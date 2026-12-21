@@ -481,7 +481,7 @@ Library* Fabric::Load(const FString& Name)
                 for (int I = 0; I < N; ++I)
                     Set->Soundings->Sound(.01 * Samples[I].X, .01 * Samples[I].Y, Samples[I].Emission - 8.f);
             }
-            const auto Asset = Quality.Nanite ? ShellAsset(Name, GroupName, Glass, K) : FString();
+            const auto Asset = Quality.Nanite ? ShellAsset(Name, GroupName, Glass, Primary) : FString();
             if (!Asset.IsEmpty())
             {
                 const auto Path = FString::Printf(TEXT("/Game/Build/%s.%s"), *Asset, *Asset);

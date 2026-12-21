@@ -28,13 +28,28 @@ struct MeshSlice
 bool ReadHeader(const FString& File, TArray<uint8>& Binary, uint32& Size, TSharedPtr<FJsonObject>& Doc);
 bool Geometry(FMeshDescription& M, const MeshSlice& Slice);
 
+// Eaves and structural ribs can span the whole hall in a few hundred
+// triangles. At one near clipmap radius they start covering large sets
+// of shadow pages together, particularly at the workshop bench.
+inline bool SpansNearClipmap(const MeshSlice& Slice)
+{
+    constexpr float RadiusCm = 2048.f;
+    FBox3f Bounds(ForceInit);
+    const auto* Points = reinterpret_cast<const Vertex*>(Slice.Data);
+    for (int32 I = 0; I < Slice.Count; ++I)
+        Bounds += FVector3f(Points[I].X, Points[I].Y, Points[I].Z);
+    return Bounds.GetSize().GetMax() >= RadiusCm;
+}
+
 // Share the same selection between the offline build and the viewer. Never
 // substitute published models, rig parts, transparent surfaces or foliage LODs.
-inline FString ShellAsset(const FString& Library, const FString& Group, bool Glass, int32 Indices)
+inline FString ShellAsset(const FString& Library, const FString& Group, bool Glass, const MeshSlice& Slice)
 {
-    if (Glass || Indices < 12000)
+    if (Glass)
         return {};
     const bool Hall = (Library == TEXT("campus") || Library == TEXT("loft")) && Group.StartsWith(TEXT("CP "));
+    if (Slice.Indices < 12000 && !(Hall && SpansNearClipmap(Slice)))
+        return {};
     const bool Pier =
         Library == TEXT("redwood") && (Group == TEXT("Marsh landing") || Group == TEXT("South suspension bridge") ||
                                        Group == TEXT("Tern footbridge") || Group == TEXT("Creek lodge"));

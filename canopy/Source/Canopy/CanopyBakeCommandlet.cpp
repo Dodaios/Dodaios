@@ -66,9 +66,9 @@ bool Shell(const FString& Name, UMaterial* Finish)
         const int64 End = Offset + int64(N) * sizeof(Canopy::Vertex) + int64(K) * sizeof(uint32);
         if (N < 3 || K < 3 || K % 3 || End > Binary.Num())
             return false;
-        const auto Asset =
-            Canopy::ShellAsset(Name, Entry->GetStringField(TEXT("name")), Entry->GetBoolField(TEXT("glass")), K);
         const Canopy::MeshSlice Slice{Binary.GetData() + Offset, N, K};
+        const auto Asset =
+            Canopy::ShellAsset(Name, Entry->GetStringField(TEXT("name")), Entry->GetBoolField(TEXT("glass")), Slice);
         Offset = End;
         if (Asset.IsEmpty())
             continue;
