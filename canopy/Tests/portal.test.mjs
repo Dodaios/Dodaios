@@ -361,9 +361,29 @@ for (const entry of ["", "&join=1", "&host=desktop&join=1"]) {
   });
 }
 
+test("a missing shader returns to the menu and only a manual retry restarts the renderer", async (context) => {
+  const { by, channels, until, requested, describe, fire } = await shell(context, {
+    entry: "&join=1",
+    status: { installed: true },
+  });
+  await until(() => channels.length === 2);
+  channels[0].deliver({ ...describe, phase_game: "materials" });
+  assert.equal(by("hud").hidden, true);
+  assert.equal(by("loading").hidden, true);
+  assert.equal(by("explain").textContent, lexicon.de.materials);
+  assert.equal(by("startText").textContent, lexicon.de.retry);
+  assert.ok(!requested.some(([path]) => path.startsWith("/manage/")));
+  fire("#start");
+  await until(() => channels.length === 3);
+  assert.deepEqual(requested.filter(([path]) => path.startsWith("/manage/")).map(([p]) => p), [
+    "/manage/stop",
+  ]);
+});
+
 for (const [label, entry, status] of [
   ["fresh install", "&join=1", { installed: false }],
   ["repair", "&join=1", { installed: true, phase_game: "damaged" }],
+  ["shader error", "&join=1", { installed: true, phase_game: "materials" }],
   ["other window installing", "&join=1", { installed: true, phase: "extracting" }],
   ["download link", "#setupLink", { installed: true, download: true }],
 ]) {
@@ -553,7 +573,9 @@ test("ferry helm keeps the camera attached and releases the throttle", async (co
   control.deliver(frame);
   const count = writes.length;
   key("v");
-  assert.equal(writes.length, count);
+  const outside = writes.slice(count);
+  assert.ok(outside.some((m) => m.type === "view" && m.value === "player"));
+  assert.ok(!outside.some((m) => m.type === "helm"));
 });
 
 test("cockpit maps letterboxed touch drags and resets a latched throttle on blur", async (context) => {
@@ -1959,4 +1981,37 @@ test("onplaying fallback remains usable after a long tab switch and a cached pag
   channels[2].deliver(frame);
   await until(() => by("entrance").hidden);
   assert.equal(by("hud").hidden, false);
+});
+
+test("third person moves only the guide and releases held controls", async (context) => {
+  const { control, window, key, writes, by, fire } = await districtPlayer(context);
+  by("frame").setPointerCapture = () => {};
+  Object.defineProperty(by("frame"), "offsetWidth", { value: 1280 });
+  for (const map of [0, 1, 2, 3]) assert.ok(viewsFor(map).includes("player"));
+  fire("#shot");
+  fire('#contents [data-view="player"]');
+  assert.deepEqual(writes.at(-1), { type: "view", value: "player" });
+  control.deliver({ ...frame, view: "player" });
+  key("w");
+  key("d");
+  key("Shift");
+  assert.deepEqual(writes.at(-1), { type: "stride", x: 1, y: 1, value: true });
+  key(" ");
+  assert.equal(writes.at(-1).type, "jump");
+  window.dispatchEvent(new window.Event("blur"));
+  assert.deepEqual(writes.at(-1), { type: "stride", x: 0, y: 0, value: false });
+  for (const [type, x] of [
+    ["pointerdown", 50],
+    ["pointermove", 100],
+    ["pointerup", 100],
+  ])
+    by("frame").dispatchEvent(new window.MouseEvent(type, { clientX: x, clientY: 100 }));
+  assert.equal(writes.at(-1).type, "orbit");
+  key("v");
+  assert.deepEqual(writes.at(-1), { type: "view", value: "home" });
+  control.deliver(frame);
+  key(" ");
+  assert.equal(writes.at(-1).type, "pause");
+  key("v");
+  assert.deepEqual(writes.at(-1), { type: "view", value: "player" });
 });

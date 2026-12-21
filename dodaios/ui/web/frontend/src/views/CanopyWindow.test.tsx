@@ -38,8 +38,9 @@ function nativeWindows() {
   vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
 }
 
-it("wakes the verified desktop installation once and joins without a second click", async () => {
-  nativeWindows();
+it.each(["Win32", "MacIntel", "Linux x86_64"])("wakes the verified %s desktop once and joins without a second click", async platform => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
   vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"))
     .mockResolvedValueOnce(Response.json({ started: true, url: "https://example.invalid" }))
     .mockResolvedValueOnce(Response.json(installed));

@@ -101,6 +101,7 @@ class NativeBuildTests(unittest.TestCase):
                 self.assertIn("--portable", plan["verify"])
                 self.assertEqual(list(plan)[-4:], ["cook", "package", "verify", "freeze"])
                 self.assertIn("Tools/freeze_unix.py", plan["freeze"])
+                self.assertIn("--installer", plan["freeze"])
                 self.assertIn(str(job.out / "Release"), plan["freeze"])
                 self.assertIn(str(job.out / "launcher.json"), plan["freeze"])
                 source_only = replace(job, source_station_only=True).plan()

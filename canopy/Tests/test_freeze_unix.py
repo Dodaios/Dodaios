@@ -18,6 +18,8 @@ from unittest.mock import patch
 from Tests.test_native_build import portable_fixture
 from Tools import freeze_unix as freezer
 
+from dodaios.ui.web import canopy_unix
+
 
 class LauncherPlanTests(unittest.TestCase):
     def test_onedir_contains_the_portal_but_never_the_game_archive(self):
@@ -186,9 +188,10 @@ class NativeSmokeTests(unittest.TestCase):
             # Exercise the actual CLI in a clean monorepo-shaped test checkout.
             tool = "Tools/freeze_unix.py"
             shutil.copyfile(freezer.ROOT / tool, build.root / tool)
-            utils = Path("dodaios/core/process_utils.py")
-            (build.root.parent / utils.parent).mkdir(parents=True)
-            shutil.copyfile(freezer.ROOT.parent / utils, build.root.parent / utils)
+            for name in ("dodaios/core/process_utils.py", "dodaios/ui/web/canopy_unix.py"):
+                utils = Path(name)
+                (build.root.parent / utils.parent).mkdir(parents=True)
+                shutil.copyfile(freezer.ROOT.parent / utils, build.root.parent / utils)
             subprocess.run(
                 build.plan()["freeze"],
                 cwd=build.root,
@@ -200,6 +203,35 @@ class NativeSmokeTests(unittest.TestCase):
             report = json.loads((build.out / "launcher.json").read_text(encoding="utf-8"))
             self.assertEqual(report["platform"], target)
             self.assertEqual(report["launcher"], freezer.LAUNCHERS[target].as_posix())
+            package = release / report["installer"]
+            self.assertEqual(freezer.sha(package), report["installer_sha256"])
+            location, launcher = canopy_unix.INSTALLATIONS[sys.platform]
+            expanded = root / "install"
+            mac = target == "Mac"
+            extract = ["pkgutil", "--expand-full"] if mac else ["dpkg-deb", "--extract"]
+            subprocess.run(
+                [*extract, str(package), str(expanded)],
+                check=True,
+                encoding="utf-8",
+                creationflags=freezer.NO_WINDOW_CREATIONFLAGS,
+            )
+            installed = expanded / ("Payload" if mac else location.relative_to("/"))
+            self.assertEqual(
+                freezer.sha(installed / "Station/Canopy.zip"), report["package_sha256"]
+            )
+            with patch.dict(canopy_unix.INSTALLATIONS, {sys.platform: (installed, launcher)}):
+                # Package extraction here is intentionally unprivileged. The
+                # desktop must refuse it without the system ownership check.
+                with self.assertRaises(ValueError):
+                    canopy_unix.verified_program(sys.platform)
+                with patch.object(canopy_unix, "_managed"):
+                    program = canopy_unix.verified_program(sys.platform)
+                    self.exercise(
+                        [str(program)], program.parent, root / "package user", frozen=True
+                    )
+                    (program.parent / "unexpected-library").write_bytes(b"extra")
+                    with self.assertRaises(ValueError):
+                        canopy_unix.verified_program(sys.platform)
             # Reproduce the smallest supported distribution without any external
             # Python sources, portal tree, game install or checkout references.
             shipped = root / "offline copy"

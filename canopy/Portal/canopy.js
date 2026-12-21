@@ -180,7 +180,7 @@ function updateGate() {
   const m = s.status;
   const operation = packageAction();
   const busy = s.arriving || !!operation || s.scene === "loading" || s.switching;
-  const problem = s.fail || m.error;
+  const problem = s.fail || m.error || (m.phase_game === "materials" && "materials");
   const repair = m.error === "runtime_changed" || m.phase_game === "damaged";
   const installed = !!m.installed;
   $("entrance").classList.toggle("preparing", busy);
@@ -195,7 +195,7 @@ function updateGate() {
         ? "repair"
         : !installed
           ? "install"
-          : ["error", "link", "unsupported"].includes(s.fail)
+          : ["error", "link", "unsupported", "materials"].includes(problem)
             ? "retry"
             : "enter",
   );
@@ -251,6 +251,7 @@ function updateGate() {
   } else if (problem) {
     tell = t(
       (repair && s.fail === "missing" ? "damaged" : s.fail) ||
+      (m.phase_game === "materials" && "materials") ||
         {
           runtime_changed: "damaged",
           missing_package: "missing",
@@ -323,7 +324,7 @@ async function reconnect(play) {
     previous !== "uninstall" &&
     s.status.installed &&
     !s.status.error &&
-    s.status.phase_game !== "damaged"
+    !["damaged", "materials"].includes(s.status.phase_game)
   )
     await enter();
 }
@@ -366,7 +367,7 @@ function finishIntro() {
       setTimeout(() => {
         if (s.scene === "world") {
           $("entrance").hidden = true;
-          if (!s.hidden) help(t("pan"));
+          if (!s.hidden) help(t(s.stats.view === "player" ? "playerHelp" : "pan"));
         }
       }, 1170);
       drawHud();
@@ -385,6 +386,7 @@ function gate() {
   cancelProductionRequest();
   clearTimeout(errorTimer);
   net.stopVideo();
+  resetStride();
   s.scene = "gate";
   s.video = s.ready = false;
   changeDrawer("");
@@ -443,6 +445,7 @@ async function start() {
   s.waiting = true;
   try {
     if (!s.connected) return await reconnect(true);
+    if (s.status.phase_game === "materials") await net.manage("stop");
     s.fail = "";
     if (
       !s.status.installed ||
@@ -893,6 +896,10 @@ function eventFrame(m) {
       s.install = false;
     }
     if (s.install && m.phase === "error") s.install = false;
+    if (m.phase_game === "materials" && s.scene !== "gate" && !s.switching) {
+      onFailure("materials");
+      return;
+    }
     if (s.scene === "world" && m.phase_game === "idle" && last.phase_game !== "idle") {
       gate();
       return;
@@ -930,6 +937,15 @@ function eventFrame(m) {
   } else if (m.type === "stats") {
     const prior = s.stats;
     if (prior.selected !== m.selected || m.view === "team") forgetExcerpts();
+    if (prior.view !== m.view) {
+      if (prior.view === "player") resetStride();
+      if (prior.view === "ferry") keys.clear();
+      if (m.view === "player") {
+        keys.clear();
+        $("stage").focus();
+        help(t("playerHelp"), 9000);
+      }
+    }
     s.stats = m;
     $("helmView").hidden = m.view !== "ferry" || !m.helm;
     if (m.view !== "ferry" || !m.helm?.power || (m.helm.auto && !prior.helm?.auto)) resetDeck();
@@ -1497,6 +1513,7 @@ function drawPanel() {
   paintText("panelTitle", t(s.drawer === "leave" ? "return" : s.drawer));
 }
 function changeDrawer(id) {
+  if (id && s.stats.view === "player") resetStride();
   if (["agent", "studio"].includes(s.drawer) && id !== s.drawer) $("contents").replaceChildren();
   s.drawer = id || "";
   const n = $("panel");
@@ -2027,6 +2044,7 @@ glass.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   if (s.drawer) changeDrawer("");
   $("stage").focus();
+  if (document.pointerLockElement === glass) return;
   glass.setPointerCapture(e.pointerId);
   touches.set(e.pointerId, [e.clientX, e.clientY]);
   if (touches.size === 2) {
@@ -2041,7 +2059,7 @@ glass.addEventListener("pointerdown", (e) => {
     y: e.clientY,
     lastX: e.clientX,
     lastY: e.clientY,
-    kind: e.button === 2 || e.altKey || e.button === 1 ? "orbit" : "pan",
+    kind: s.stats.view === "player" || e.button === 2 || e.altKey || e.button === 1 ? "orbit" : "pan",
     drag: false,
     at: clock(),
   };
@@ -2052,6 +2070,15 @@ function userMove(type, x = 0, y = 0, value = 0) {
   stopTour();
   send(type, value, { x, y });
 }
+glass.addEventListener("mousemove", (e) => {
+  if (document.pointerLockElement !== glass || s.stats.view !== "player") return;
+  if (e.movementX || e.movementY)
+    userMove(
+      "orbit",
+      Math.max(-1, Math.min(1, e.movementX / 1500)),
+      Math.max(-1, Math.min(1, e.movementY / 1500)),
+    );
+});
 glass.addEventListener("pointermove", (e) => {
   if (s.scene !== "world" || dragDeck(e)) return;
   if (!pressed && !grabs.size && s.stats.view === "ferry") {
@@ -2088,6 +2115,9 @@ function pointerUp(e) {
       const r = glass.getBoundingClientRect();
       if (s.hidden && e.pointerType === "touch") {
         showInterface(true);
+      } else if (s.stats.view === "player") {
+        if (e.pointerType === "mouse" && glass.requestPointerLock)
+          glass.requestPointerLock()?.catch(() => help(t("playerHelp")));
       } else {
         stopTour();
         awaitCamera();
@@ -2117,6 +2147,19 @@ glass.addEventListener(
   { passive: false },
 );
 const keys = new Set();
+let strideTimer;
+function stride() {
+  const x = Number(keys.has("d")) - Number(keys.has("a"));
+  const y = Number(keys.has("w")) - Number(keys.has("s"));
+  send("stride", keys.has("shift"), { x, y });
+  clearTimeout(strideTimer);
+  strideTimer = x || y ? setTimeout(stride, 65) : undefined;
+}
+function resetStride() {
+  if (document.pointerLockElement === glass) document.exitPointerLock();
+  keys.clear();
+  if (strideTimer) stride();
+}
 let lastKey = 0;
 let ferryView = 1;
 let lastHelm = -Infinity;
@@ -2150,6 +2193,27 @@ window.addEventListener("keydown", (e) => {
     else if (s.tour || s.follow) stopTour();
     else chooseView("home");
     return;
+  }
+  if (key === "v" && s.stats.view !== "ferry") {
+    resetStride();
+    if (!e.repeat) chooseView(s.stats.view === "player" ? "home" : "player");
+    return;
+  }
+  if (s.stats.view === "player") {
+    if (s.drawer && ["w", "a", "s", "d", "shift", " "].includes(key)) return;
+    if (key === " ") {
+      e.preventDefault();
+      if (!e.repeat) send("jump", true);
+      return;
+    }
+    if (["w", "a", "s", "d", "shift"].includes(key)) {
+      e.preventDefault();
+      if (!e.repeat) {
+        keys.add(key);
+        stride();
+      }
+      return;
+    }
   }
   if (key === " " && e.target.tagName === "BUTTON") return;
   if (s.stats.view === "ferry" && key === "v") {
@@ -2186,13 +2250,17 @@ window.addEventListener("keydown", (e) => {
 });
 window.addEventListener("keyup", (e) => {
   const key = e.key.toLowerCase();
-  if (keys.delete(key) && s.scene === "world" && s.stats.view === "ferry" && /^[wasd]$/.test(key))
-    steerFerry(clock());
+  if (!keys.delete(key)) return;
+  if (s.stats.view === "player" && ["w", "a", "s", "d", "shift"].includes(key)) stride();
+  if (s.scene === "world" && s.stats.view === "ferry" && /^[wasd]$/.test(key)) steerFerry(clock());
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) resetStride();
 });
 window.addEventListener("blur", () => {
   const driven = helmTimer || keys.size;
   resetDeck();
-  keys.clear();
+  resetStride();
   if (driven && s.stats.view === "ferry") steerFerry(clock());
   pressed = null;
   touches.clear();
@@ -2208,7 +2276,7 @@ function motion(now) {
     y = down("w") - down("s");
   if (s.stats.view === "ferry" && (x || y)) {
     if (now - lastHelm >= 45) steerFerry(now);
-  } else if (x || y) userMove("pan", x * dt * 0.43, y * dt * 0.32);
+  } else if (s.stats.view !== "player" && (x || y)) userMove("pan", x * dt * 0.43, y * dt * 0.32);
   x = down("e") - down("q");
   y = down("arrowdown") - down("arrowup");
   if (x || y) userMove("orbit", x * dt * 0.35, y * dt * 0.34);
@@ -2310,7 +2378,7 @@ async function arrive() {
     s.status.installed &&
     !s.status.error &&
     !packageAction() &&
-    !["damaged", "missing", "error"].includes(s.status.phase_game)
+    !["damaged", "missing", "error", "materials"].includes(s.status.phase_game)
   ) {
     await start();
   } else {

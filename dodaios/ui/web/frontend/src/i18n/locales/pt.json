@@ -458,6 +458,7 @@
     "updated": "atualizado {ago}",
     "ghost": "conta excluída",
     "bot": "Bot",
+    "file": "{count} arquivo",
     "files": "{count} arquivos",
     "receives_from": "recebe alterações de",
     "behind": "Este branch está atrás de {base}. Atualize-o.",
@@ -492,7 +493,7 @@
       "action": "Aguardando aprovação",
       "skipped": "Ignorado"
     },
-    "merge_when_ready": "Mesclar quando pronto",
+    "merge_queue_hint": "Adiciona-o à fila de mesclagem. O GitHub o mescla quando os checks passarem.",
     "method": {
       "merge": "Mesclar",
       "squash": "Squash e mesclar",
@@ -557,7 +558,7 @@
     "confirm_delete_branch": "Confirmar exclusão?",
     "done": {
       "MERGE": "Pull request mesclado",
-      "ENQUEUE": "Adicionado à fila de mesclagem",
+      "ENQUEUE": "Mesclagem solicitada: o GitHub o adiciona à fila de mesclagem assim que os checks passarem.",
       "ENABLE": "Auto-merge ativado",
       "DISABLE": "Auto-merge desativado",
       "DEQUEUE": "Removido da fila de mesclagem",
@@ -1228,6 +1229,7 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
+      "package": "Inicia o campus instalado aqui. Para instalar pela primeira vez, abre {installer} para este computador. Se usares a versão portátil, abre o Canopy e tenta novamente.",
       "window": "Abrir o campus em uma janela separada",
       "continue": "Abrir o Canopy nesta janela",
       "continue_hint": "A prévia pode abrir o campus diretamente nesta janela. Verifique se o Canopy está em execução neste computador.",
@@ -11780,6 +11782,7 @@
     "show_less": "Mostrar menos",
     "show_whole_task": "Mostrar a tarefa completa",
     "subagent_history_error": "Não foi possível carregar a conversa deste subagente.",
+    "prompt_encrypted": "O prompt do agente orquestrador foi encriptado pelo runtime do modelo e não está disponível localmente em texto simples.",
     "unstreamed_running": "A CLI deste agente não transmite os passos de um subagente. A resposta aparece aqui quando terminar.",
     "unstreamed_done": "A CLI deste agente só indicou a tarefa e a resposta, não os passos do subagente.",
     "new_thread": "Novo thread",

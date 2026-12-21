@@ -5,6 +5,7 @@ class APlayerController;
 class UCameraComponent;
 namespace Canopy
 {
+class Freight;
 struct Shot
 {
     V Focus;
@@ -27,7 +28,8 @@ public:
     bool Screen(V Place, FVector2D& UV) const;
     double Rudder = 0., Throttle = 0., InputTime = 0.;
     int FerryView = 0;
-    void Move(float Seconds);
+    void Move(float Seconds, Freight* Cargo);
+    const TArray<TSharedPtr<Sight>>& Surfaces() const { return Walls; }
     void Obstacle(Library* Section);
     bool InFrame(V Center, double Radius) const;
     double StairLift = 0.;
@@ -37,6 +39,18 @@ public:
     ACameraActor* Rig;
     UCameraComponent* Lens;
     APlayerController* Viewer = nullptr;
+    struct Player
+    {
+        V Feet = V::ZeroVector, Input = V::ZeroVector;
+        double Yaw = 0., Height = 0., SpeedZ = 0., Distance = 0., Remaining = 0.;
+        TArray<FBox> Bodies;
+        static FBox Robot(V Origin);
+        bool Approaching(V Previous, V Next) const;
+        void Advance(double Delta, double CameraYaw, const TArray<TSharedPtr<Sight>>& Obstacles, const FBox& Shuttle,
+                     Freight* Cargo = nullptr);
+    } Pilot;
+    V Spawn = V::ZeroVector;
+    FBox ShuttleBounds = FBox(ForceInit);
     Shot Now;
     Shot End;
     FString Scene = TEXT("home");
@@ -66,6 +80,7 @@ private:
     double Ground(const V& Position) const;
     void RouteFlight();
     Shot SampleFlight(double U) const;
+    void AdvancePlayer(double Delta, Freight* Cargo);
     void Fly(double Delta);
 };
 } // namespace Canopy

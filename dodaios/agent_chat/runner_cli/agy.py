@@ -259,8 +259,10 @@ def _agy_acp_model_and_effort(
     rows = catalog or agy_model_catalog(None)
     by_id = {r["id"]: r for r in rows}
     if live and catalog and model and not agy_lists(catalog, model):
-        log.warning("agent chat: agy has no model %r; using its default", model)
-        model = ""
+        raise CliUnavailable(
+            f"The selected runner does not offer {model!r} for this account. "
+            "Select an available model in the thread."
+        )
     base, suffix = _split_effort(model)
     if not base:
         resolved_effort = _common_effort(effort) if effort in _AGY_EFFORT_SUFFIXES else ""
@@ -384,7 +386,12 @@ def plan_agy(
             argv += ["--dangerously-skip-permissions"]
         if mode == "accept-edits":
             argv += ["--mode", "accept-edits"]
-    argv += agy_model_args(model, effort, _rc._agy_catalog_cached(), live=_agy_catalog_is_live())
+    # A local catalog cannot replace a model selected for a different host.
+    remote = cloud or _REMOTE_PLANNING.get()
+    argv += agy_model_args(
+        model, effort, None if remote else _rc._agy_catalog_cached(),
+        live=not remote and _agy_catalog_is_live(),
+    )
     if resume:
         argv += ["--conversation", resume]
     # Prompt on stdin: no argv length limit, and no ``-p`` that could swallow

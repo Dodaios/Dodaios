@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -23,10 +24,11 @@ from Tools.bundle import _icon  # noqa: E402
 from Tools.verify_release import program_digest, sha, verify  # noqa: E402
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS  # noqa: E402
+from dodaios.ui.web.canopy_unix import INSTALLATIONS, RECEIPT, station_digest  # noqa: E402
 
 LAUNCHERS = {
-    "Linux": Path("Canopy/Canopy"),
-    "Mac": Path("Canopy.app/Contents/MacOS/Canopy"),
+    "Linux": INSTALLATIONS["linux"][1],
+    "Mac": INSTALLATIONS["darwin"][1],
 }
 ENTRY = """from station.installer import release_is_bound
 
@@ -145,22 +147,108 @@ def freeze(release: Path, *, source: Path = ROOT) -> dict:
             "launcher": launcher.as_posix(),
             "launcher_sha256": sha(binary),
             "station_sha256": info["active_sha256"],
+            "manifest_sha256": sha(work / "package.json"),
             "package_sha256": info["package_sha256"],
             "version": info["version"],
         }
         (work / "dist" / launcher.parts[0]).rename(destination)
+        result["station_digest"] = station_digest(release, launcher, installed=False)
         return result
+
+
+def build_installer(release: Path, report: dict) -> Path:
+    """Package the verified frozen application and its two offline inputs."""
+    location, launcher = INSTALLATIONS[sys.platform]
+    mac = sys.platform == "darwin"
+    output = release / ("Canopy.pkg" if mac else "Canopy.deb")
+    if output.exists() or output.is_symlink():
+        raise FileExistsError("Choose a fresh installer destination")
+    with tempfile.TemporaryDirectory(dir=release.parent, prefix=".canopy-package-") as scratch:
+        work = Path(scratch)
+        stage = work / "payload"
+        root = stage if mac else stage / location.relative_to("/")
+        (root / "Station").mkdir(parents=True)
+        bundle = launcher.parts[0]
+        shutil.copytree(release / bundle, root / bundle, symlinks=True)
+        for name in ("package.json", "Canopy.zip"):
+            shutil.copyfile(release / "Station" / name, root / "Station" / name)
+        if (
+            sha(root / launcher) != report["launcher_sha256"]
+            or sha(root / "Station/Canopy.zip") != report["package_sha256"]
+            or sha(root / "Station/package.json") != report["manifest_sha256"]
+            or station_digest(root, launcher, installed=False) != report["station_digest"]
+        ):
+            raise ValueError("Frozen station changed before packaging")
+        (root / RECEIPT).write_text(report["station_digest"] + "\n", encoding="ascii")
+        version = report["version"]
+        if mac:
+            components = work / "bundles.plist"
+            components.write_bytes(
+                plistlib.dumps(
+                    [
+                        {
+                            "RootRelativeBundlePath": bundle,
+                            "BundleIsRelocatable": False,
+                            "BundleIsVersionChecked": False,
+                            "BundleHasStrictIdentifier": True,
+                            "BundleOverwriteAction": "upgrade",
+                        }
+                    ]
+                )
+            )
+            command = [
+                "pkgbuild",
+                "--root",
+                str(stage),
+                "--install-location",
+                str(location),
+                "--component-plist",
+                str(components),
+                "--ownership",
+                "recommended",
+                "--identifier",
+                "com.dodaios.canopy.station",
+                "--version",
+                version,
+            ]
+        else:
+            (stage / "DEBIAN").mkdir()
+            (stage / "DEBIAN/control").write_text(
+                f"Package: dodaios-canopy\nVersion: {version}\nArchitecture: amd64\n"
+                "Maintainer: Dodaios\nDescription: Local Dodaios Unreal campus\n",
+                encoding="ascii",
+            )
+            command = ["dpkg-deb", "--root-owner-group", "-Znone", "--build", str(stage)]
+        for item in (stage, *stage.rglob("*")):
+            if not item.is_symlink():
+                item.chmod(0o755 if item.is_dir() or item.stat().st_mode & 0o111 else 0o644)
+        package = work / output.name
+        subprocess.run(
+            [*command, str(package)],
+            check=True,
+            stdout=subprocess.PIPE,
+            encoding="utf-8",
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+        package.rename(output)
+    return output
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path)
     parser.add_argument("--out", type=Path, help="New launcher verification report")
+    parser.add_argument("--installer", action="store_true", help="Also build a system package")
     args = parser.parse_args()
     try:
         if args.out and (args.out.exists() or args.out.is_symlink()):
             raise FileExistsError("Choose a fresh launcher report path")
-        result = json.dumps(freeze(args.release.resolve(strict=True)), indent=2)
+        release = args.release.resolve(strict=True)
+        report = freeze(release)
+        if args.installer:
+            installer = build_installer(release, report)
+            report.update(installer=installer.name, installer_sha256=sha(installer))
+        result = json.dumps(report, indent=2)
         if args.out:
             with args.out.open("x", encoding="utf-8") as file:
                 file.write(result + "\n")

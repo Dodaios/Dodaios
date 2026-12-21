@@ -782,23 +782,27 @@ class AcpTurn:
 
     async def _on_response(self, obj: dict[str, Any], io: AcpIO) -> None:
         rid = obj.get("id")
+        # A repeated handshake reply must not start another session or send
+        # the same work order again, including while replaying hosted input.
+        if self.saw_result or (rid == _INITIALIZE_ID and self.initialized is not None):
+            return
         error = obj.get("error") if isinstance(obj.get("error"), dict) else None
         result = obj.get("result")
         if rid == _INITIALIZE_ID:
             if error is not None:
                 self._fail(f"ACP initialize failed: {_error_text(error)}")
                 return
-            self._take_initialize(result if isinstance(result, dict) else {})
+            self.initialized = result if isinstance(result, dict) else {}
+            self._take_initialize(self.initialized)
             request = self._session_request()
             if request is not None:
                 await io.write(request)
             return
-        if rid == _SESSION_ID:
+        if rid == _SESSION_ID and not self._acp_session:
             await self._on_session(error, result, io)
         elif self._setup and rid == self._setup[0][0]["id"]:
             await self._on_setup(error, io)
-        elif rid == _PROMPT_ID and not self.saw_result:
-            # With a result already there, this only answers a cancel.
+        elif rid == _PROMPT_ID:
             await self._on_prompt_answer(error, result, io)
 
     async def _on_session(self, error: dict[str, Any] | None, result: Any, io: AcpIO) -> None:

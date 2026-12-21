@@ -91,6 +91,7 @@ class _RolloutCacheEntry:
     updated_ms: int
     events: list[dict[str, Any]]
     prompt: str = ""
+    prompt_encrypted: bool = False
     tail: bytes = b""
 
 
@@ -114,6 +115,7 @@ class DiscoveredSubagent:
     role: str = ""
     path: str = ""
     prompt: str = ""
+    prompt_encrypted: bool = False
     model: str = ""
     runner: str = ""
     started_ms: int = 0
@@ -123,7 +125,7 @@ class DiscoveredSubagent:
     events: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "thread_id": self.thread_id,
             "parent_thread_id": self.parent_thread_id,
             "nickname": self.nickname,
@@ -138,6 +140,9 @@ class DiscoveredSubagent:
             "summary": self.summary,
             "events": self.events,
         }
+        if self.prompt_encrypted:
+            out["prompt_encrypted"] = True
+        return out
 
 
 #: Backwards-compatible alias kept for callers and tests that imported the Codex name.
@@ -529,6 +534,41 @@ def _spawn_prompt(payload: dict[str, Any]) -> str:
     return ""
 
 
+_AGENT_MESSAGE_PAYLOAD_RE: Final = re.compile(r"(?:^|\n)Payload:\s*\r?\n?", re.IGNORECASE)
+
+
+def _agent_message_assignment(payload: dict[str, Any]) -> tuple[str, bool]:
+    """Extract the task prompt or encrypted-payload flag from a Codex ``agent_message``."""
+    content = payload.get("content")
+    has_encrypted = False
+    texts: list[str] = []
+    if isinstance(content, str):
+        texts.append(content)
+    elif isinstance(content, list):
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            ptype = part.get("type")
+            if ptype == "encrypted_content":
+                has_encrypted = True
+            elif ptype in ("input_text", "text") and isinstance(part.get("text"), str):
+                texts.append(part["text"])
+    combined = "\n".join(t for t in texts if t).strip()
+    match = _AGENT_MESSAGE_PAYLOAD_RE.search(combined)
+    if match:
+        body = combined[match.end() :].strip()
+        if body:
+            return body, False
+        if has_encrypted:
+            return "", True
+        return "", False
+    if has_encrypted and not combined:
+        return "", True
+    if combined and not combined.startswith("Message Type:"):
+        return combined, False
+    return "", has_encrypted
+
+
 def _assignment(obj: dict[str, Any]) -> str:
     payload = obj.get("payload")
     if not isinstance(payload, dict):
@@ -560,14 +600,35 @@ def _apply_lifecycle(obj: dict[str, Any], state: _RolloutCacheEntry) -> None:
         state.last_text = str(event.get("message") or state.last_text)
 
 
+def _apply_rollout_prompt(obj: dict[str, Any], state: _RolloutCacheEntry) -> None:
+    if state.prompt:
+        return
+    raw_payload = obj.get("payload")
+    if (
+        obj.get("type") == "response_item"
+        and isinstance(raw_payload, dict)
+        and raw_payload.get("type") == "agent_message"
+    ):
+        prompt_text, encrypted = _agent_message_assignment(raw_payload)
+        if prompt_text:
+            state.prompt = prompt_text
+            state.prompt_encrypted = False
+        elif encrypted:
+            state.prompt_encrypted = True
+    elif state.start > 0:
+        found = _assignment(obj)
+        if found:
+            state.prompt = found
+            state.prompt_encrypted = False
+
+
 def _apply_rollout_record(
     obj: dict[str, Any], state: _RolloutCacheEntry, include_events: bool
 ) -> None:
     ordinal = obj.get("ordinal")
     if state.start > 0 and (not isinstance(ordinal, int) or ordinal < state.start):
         return
-    if state.start > 0 and not state.prompt:
-        state.prompt = _assignment(obj)
+    _apply_rollout_prompt(obj, state)
     state.updated_ms = max(state.updated_ms, _ms(obj.get("timestamp")))
     obj_type = obj.get("type")
     if obj_type == "turn_context":
@@ -610,6 +671,7 @@ def _new_state(
         updated_ms=cached.updated_ms if cached else 0,
         events=list(cached.events) if cached else [],
         prompt=cached.prompt if cached else agent.prompt,
+        prompt_encrypted=cached.prompt_encrypted if cached else agent.prompt_encrypted,
     )
 
 
@@ -692,6 +754,12 @@ def _read_rollout(
     return state
 
 
+def _needs_response_item(payload: bytes, state: _RolloutCacheEntry) -> bool:
+    if payload == b"message":
+        return True
+    return payload == b"agent_message" and not state.prompt and not state.prompt_encrypted
+
+
 def _skip_step(raw: bytes, state: _RolloutCacheEntry) -> bool:
     """Only take the timestamp of a large tool result when refreshing the sidebar."""
     envelope = _ENVELOPE.match(raw)
@@ -705,7 +773,7 @@ def _skip_step(raw: bytes, state: _RolloutCacheEntry) -> bool:
             b"task_started", b"task_complete", b"turn_aborted", b"error", b"user_message",
         }:
             return False
-        if kind == b"response_item" and payload == b"message":
+        if kind == b"response_item" and _needs_response_item(payload, state):
             return False
         if kind in (b"event_msg", b"response_item"):
             state.updated_ms = max(state.updated_ms, _ms(envelope[1].decode("ascii")))
@@ -760,6 +828,7 @@ def read_codex_subagent(
         agent.status = state.status
         agent.summary = state.last_text
         agent.prompt = state.prompt
+        agent.prompt_encrypted = state.prompt_encrypted and not state.prompt
         if include_events:
             agent.events = list(state.events)
     return agent

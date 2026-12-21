@@ -275,6 +275,8 @@ class _Snapshot:
     settled: bool = False
     failures: int = 0
     backoff_until: float = 0
+    # (repository in lower case, branch or "#<number>"), for `changed_here`.
+    subject: tuple[str, str] = ("", "")
 
 
 #: States a pull request does not leave by itself.
@@ -292,7 +294,16 @@ _BATCH_MAX_BRANCHES = 12
 @lru_cache(maxsize=256)
 def _slot(repo: str, branch: str, credential_id: str) -> _Snapshot:
     # Only a credential fingerprint is retained in the cache key, never a token.
-    return _Snapshot()
+    return _Snapshot(subject=(repo.lower(), branch))
+
+
+#: When a pull request was last changed from this app, by `_Snapshot.subject`.
+_changed: dict[tuple[str, str], float] = {}
+
+
+def _changed_since(cached: _Snapshot) -> bool:
+    """This app changed the pull request after GitHub's cached answer about it."""
+    return cached.fetched_at <= _changed.get(cached.subject, 0.0)
 
 
 _slot_lock = threading.Lock()
@@ -371,7 +382,7 @@ def _apply_snapshot_error(
 
 
 def _snapshot_is_fresh(cached: _Snapshot, live_ttl: float, now: float) -> bool:
-    if cached.fetched_at <= 0:
+    if cached.fetched_at <= 0 or _changed_since(cached):
         return False
     if cached.reason and now < cached.backoff_until:
         return True
@@ -655,7 +666,10 @@ def parse_status(target: Checkout, payload: dict[str, Any], fetched_at: float) -
 
 @lru_cache(maxsize=512)
 def _pull_slot(url: str, credential_id: str) -> _Snapshot:
-    return _Snapshot()
+    # GitHub's own address: https://github.com/<owner>/<name>/pull/<number>.
+    parts = urlsplit(url).path.strip("/").split("/")
+    repo = "/".join(parts[:2]).lower()
+    return _Snapshot(subject=(repo, f"#{parts[-1]}"))
 
 
 #: A merged pull request stays merged; only its title can still change.
@@ -674,7 +688,7 @@ def _pull_request_status(
         ttl = live_ttl
         if settled:
             ttl = _MERGED_TTL if state == "merged" else _SETTLED_TTL
-        if time.time() - cached.fetched_at >= ttl:
+        if time.time() - cached.fetched_at >= ttl or _changed_since(cached):
             owner, name = pull.repo.split("/", 1)
             try:
                 answer = github_link.graphql(
@@ -1298,6 +1312,37 @@ def board(key: str, records: list[PaneBranchRecord], *, wait: float = 0) -> dict
         "waiting": [pane for pane in current if pane not in panes] if reading else [],
         "failed": failed,
     }
+
+
+def _shows(panes: dict[str, dict[str, Any] | None], repo: str, number: int) -> bool:
+    rows = [
+        row
+        for status in panes.values()
+        if isinstance(status, dict)
+        for row in (status, *(status.get("others") or []))
+        if isinstance(row, dict)
+    ]
+    return any(
+        row.get("number") == number and str(row.get("repo") or "").lower() == repo for row in rows
+    )
+
+
+def changed_here(repo: str, number: int, branch: str = "") -> None:
+    """A pull request was just changed from this app: the boards that show it
+    ask GitHub again on their next request, instead of showing its old state
+    for as long as their cached answers last (minutes for a closed one)."""
+    now = time.time()
+    repo = repo.lower()
+    with _boards_lock:
+        # Past the longest time an answer is kept, a mark changes nothing.
+        for subject in [key for key, at in _changed.items() if now - at > _MERGED_TTL]:
+            del _changed[subject]
+        _changed[(repo, f"#{number}")] = now
+        if branch:
+            _changed[(repo, branch)] = now
+        for entry in _boards.values():
+            if _shows(entry.panes, repo, number):
+                entry.tried_at = float("-inf")
 
 
 def _due(entry: _Board | None) -> bool:

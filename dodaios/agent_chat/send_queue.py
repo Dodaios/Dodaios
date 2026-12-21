@@ -105,6 +105,24 @@ class _Queued:
     settled: bool = False
     #: Inline reply-to-message context attached from the chat composer.
     reply_to: dict[str, Any] | None = None
+    #: A prepared work order survives restart or steering separately from
+    #: the visible queue text. A person's edit invalidates that preparation.
+    delivery_text: str = ""
+    author: dict[str, str] | None = None
+
+    def receipt(self) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {}
+        if self.delivery_text:
+            kwargs["display_text"] = self.text
+        if self.author:
+            kwargs["author"] = self.author
+        return kwargs
+
+    def steer_text(self) -> str:
+        from dodaios.agent_chat.reply_context import compose_reply_prompt
+
+        message = self.delivery_text or self.text
+        return compose_reply_prompt(message, self.reply_to) if self.reply_to else message
 
 
 @dataclass(slots=True)
@@ -230,6 +248,8 @@ def _save(svc: Any, session_id: str, item: _Queued) -> None:
                 "timezone": item.timezone,
                 "away": item.away,
                 **({"reply_to": item.reply_to} if item.reply_to else {}),
+                **({"delivery_text": item.delivery_text} if item.delivery_text else {}),
+                **({"author": item.author} if item.author else {}),
             },
         )
     except Exception:  # noqa: BLE001 - the message still queues; only its durability is lost
@@ -346,6 +366,8 @@ async def enqueue_delivery(
     on_edit: Callable[[str], None] | None = None,
     on_steer: Callable[[], None] | None = None,
     attachments: list[dict[str, Any]] | None = None,
+    delivery_text: str = "",
+    author: dict[str, str] | None = None,
     persist: bool = True,
     front: bool = False,
 ) -> str:
@@ -369,6 +391,8 @@ async def enqueue_delivery(
         on_edit=on_edit,
         on_steer=on_steer,
         persist=persist,
+        delivery_text=delivery_text if delivery_text != text else "",
+        author=author,
     )
     svc._society_send_generation = getattr(svc, "_society_send_generation", 0) + 1
     if front:
@@ -448,7 +472,7 @@ async def steer_waiting(svc: Any, session_id: str, queue_id: str) -> bool:
     if index < 0:
         return False
     item = pending.items[index]
-    if item.tool_choices:
+    if item.tool_choices or pending.delivering is item or pending.steering is not None:
         return False
     if not item.attachments and thread_clear.is_clear_command(item.text):
         return False  # the thread's own command, not words for the turn (try_steer)
@@ -458,16 +482,18 @@ async def steer_waiting(svc: Any, session_id: str, queue_id: str) -> bool:
     del pending.items[index]
     pending.steering = item
     try:
+        message = item.steer_text()
         if item.attachments:
-            steered = bool(await steer(session_id, item.text, item.attachments))
+            steered = bool(await steer(session_id, message, item.attachments, **item.receipt()))
         else:
-            steered = bool(await steer(session_id, item.text))
+            steered = bool(await steer(session_id, message, **item.receipt()))
     except Exception:  # noqa: BLE001 - a refused steer keeps the message waiting
         log.warning("agent chat: waiting message %s not steered", queue_id, exc_info=True)
         steered = False
     finally:
         if pending.steering is item:
             pending.steering = None
+            pending.wake.set()
     if not steered:
         pending.items.insert(min(index, len(pending.items)), item)
         return False
@@ -550,6 +576,8 @@ async def send_waiting_now(svc: Any, session_id: str, queue_id: str) -> str:
     if index < 0:
         return ""
     item = pending.items[index]
+    if pending.delivering is item or pending.steering is not None:
+        return ""
     del pending.items[index]
     pending.items.appendleft(item)
     pending.paused = False
@@ -600,6 +628,8 @@ async def discard(svc: Any, session_id: str, queue_id: str) -> bool:
     if pending is not None:
         for item in list(pending.items):
             if item.queue_id == queue_id:
+                if pending.delivering is item:
+                    return False
                 pending.items.remove(item)
                 _forget(svc, queue_id)
                 _notify_drop(item, "removed")
@@ -633,8 +663,10 @@ async def edit_waiting(svc: Any, session_id: str, queue_id: str, text: str) -> b
     if pending is None or index < 0:
         return False
     item = pending.items[index]
-    if not (text.strip() or item.attachments):
+    if pending.delivering is item or not (text.strip() or item.attachments):
         return False
+    if text != item.text:
+        item.delivery_text = ""
     item.text = text
     if item.on_edit is not None:
         try:
@@ -811,7 +843,8 @@ async def _deliver_head(svc: Any, session_id: str, pending: _ChatQueue, head: _Q
                 if head.reply_to:
                     deliver_kwargs["reply_to"] = head.reply_to
                 turn_id = await svc.send(
-                    session_id, head.text, head.attachments, **deliver_kwargs
+                    session_id, head.delivery_text or head.text, head.attachments,
+                    **deliver_kwargs, **head.receipt(),
                 )
     except SessionBusy:  # the seat is still taken: this message simply waits longer
         return
@@ -848,7 +881,7 @@ async def _deliver_head(svc: Any, session_id: str, pending: _ChatQueue, head: _Q
 
 
 async def _drain_loop(svc: Any, session_id: str, pending: _ChatQueue) -> None:
-    while pending.items and not pending.detaching:
+    while (pending.items or pending.steering is not None) and not pending.detaching:
         # Jitter only spreads polls of several waiting chats; it is not security.
         await _wait_poll(pending)
         # A wake and a cancellation can complete together. Shutdown owns
@@ -861,7 +894,7 @@ async def _drain_loop(svc: Any, session_id: str, pending: _ChatQueue) -> None:
                 _notify_drop(item, "closed")
             pending.items.clear()
             break
-        if pending.starting or pending.paused or svc.is_running(session_id):
+        if pending.starting or pending.paused or pending.steering or svc.is_running(session_id):
             continue
         if not pending.items:  # taken back while waiting
             break
@@ -990,6 +1023,7 @@ def _requeue(svc: Any, session_id: str, queue_id: str, saved: dict[str, Any]) ->
     attachments = saved.get("attachments")
     tool_choices = saved.get("tool_choices")
     raw_reply = saved.get("reply_to")
+    author = saved.get("author")
     item = _Queued(
         queue_id,
         str(saved.get("text") or ""),
@@ -998,6 +1032,8 @@ def _requeue(svc: Any, session_id: str, queue_id: str, saved: dict[str, Any]) ->
         saved.get("timezone") if isinstance(saved.get("timezone"), str) else None,
         bool(saved.get("away")),
         reply_to=raw_reply if isinstance(raw_reply, dict) else None,
+        delivery_text=str(saved.get("delivery_text") or ""),
+        author=author if isinstance(author, dict) else None,
     )
     pending = _queues(svc).setdefault(session_id, _ChatQueue())
     svc._society_send_generation = getattr(svc, "_society_send_generation", 0) + 1

@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
+import { isWindowPaused, resetWindowActivityForTests, type WindowActivityPayload } from "@/lib/windowActivity";
 import { computersApi } from "@/lib/computersApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import { useIdeProjectsStore } from "@/store/ideProjects";
@@ -155,4 +156,56 @@ it("marks forked threads on their agent logo in the sidebar and under Pinned", (
   expect(badge.getAttribute("aria-label")).toBe("Forked from Fix login");
   const pinnedBadge = screen.getByTestId("thread-pinned-forked-s3");
   expect(pinnedBadge.getAttribute("title")).toBe("Forked chat");
+});
+
+it("keeps visible progress moving and reconciles finished rows after focus loss", () => {
+  vi.useFakeTimers();
+  resetWindowActivityForTests();
+  let send!: (payload: WindowActivityPayload) => void;
+  vi.stubGlobal("dodaiosDesktop", {
+    onWindowActivity(listener: typeof send) { send = listener; return () => {}; },
+  });
+  try {
+    isWindowPaused();
+    const rows = [session("s1", "Build"), session("s2", "Test")];
+    const busy = rows.map((row) => ({ ...row, running: true, cli_title: row.title }));
+    const loadSessions = vi.fn().mockResolvedValue(undefined);
+    useThreadChatStore.setState({ sessions: busy, loadSessions });
+    render(<ThreadTree />);
+    const list = screen.getByTestId("sidebar-chat-list");
+    expect(list.classList.contains("sidebar-chat-list")).toBe(true);
+    const spinners = () => list.querySelectorAll('.animate-spin[data-status="running"]');
+    const visible = () => document.documentElement.hasAttribute("data-window-visible");
+    const blur = { visible: true, focused: false };
+    send(blur);
+    act(() => vi.advanceTimersByTime(2500));
+    expect(isWindowPaused()).toBe(true);
+    expect(visible()).toBe(true);
+    expect(spinners()).toHaveLength(2);
+
+    loadSessions.mockClear();
+    send({ ...blur, minimized: true });
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(visible()).toBe(false);
+    expect(loadSessions).not.toHaveBeenCalled();
+
+    send(blur);
+    expect(visible()).toBe(true);
+    expect(spinners()).toHaveLength(2);
+    loadSessions.mockImplementationOnce(async () => {
+      useThreadChatStore.setState({ sessions: [rows[0], busy[1]] });
+    });
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(loadSessions).toHaveBeenCalled();
+    expect(spinners()).toHaveLength(1);
+    act(() => useThreadChatStore.setState({ sessions: rows }));
+    expect(spinners()).toHaveLength(0);
+    loadSessions.mockClear();
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(loadSessions).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    resetWindowActivityForTests();
+    vi.useRealTimers();
+  }
 });

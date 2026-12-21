@@ -18,7 +18,7 @@ from typing import Any
 from dodaios.brain.loop_control import ToolRecord
 from dodaios.core.mcp_names import TOOLS_SERVER_NAMES
 
-from .events import make_event
+from .events import PLAN_TOOL, make_event, plan_steps
 from .progress_caption import GUIDE, ProgressCaption
 from .questions import CANCELLED, MAX_ASKS_PER_TURN, for_agent
 from .secret_requests import asks_for_secret, claims_stored_secret
@@ -166,12 +166,17 @@ class TurnCompletion:
         allow_correction: bool,
         context: str | None = None,
         lead: bool = False,
+        approved_plan: bool = False,
     ) -> None:
         self.service = service
         self.handle = handle
         self.request = request
         self.context = context or request
         self.allow_correction = allow_correction
+        self.approved_plan = approved_plan
+        self.plan: list[dict[str, str]] = []
+        self.last_completed = 0
+        self.plan_attempts = 0
         # The lead's turn contract: the same post-turn checks on every seat (the
         # offer guard, the claim check against the tool log, the reply language),
         # without the society-only guards (credential field, background promises,
@@ -227,7 +232,7 @@ class TurnCompletion:
         if kind == "assistant_text":
             self.last_text = str(payload.get("text") or "")
             self.texts.append(self.last_text)
-            if self.lead:
+            if self.lead or self.approved_plan:
                 await self.handle.emit(event)
                 return
             from .background_work import has_scheduled_work, promises_background_work
@@ -252,29 +257,37 @@ class TurnCompletion:
             if name in (CREDENTIAL_TOOL, LOGIN_TOOL):
                 self.credential_asked = True
         elif kind == "tool_result":
-            name, _ = self.calls.pop(str(payload.get("call_id") or ""), ("", {}))
-            if self.lead and name:
-                text = payload.get("output")
-                text = text if isinstance(text, str) else json.dumps(text, default=str)
-                self.tool_log.append(
-                    ToolRecord(
-                        name=name,
-                        ok=not payload.get("is_error"),
-                        blocked=blocks_automatic_recovery(text[:8000]),
-                    )
-                )
-            if name == "society_propose_change" and not payload.get("is_error"):
-                output = payload.get("output")
-                if isinstance(output, str):
-                    try:
-                        output = json.loads(output)
-                    except ValueError:
-                        output = None  # Non-JSON output cannot certify a stored task.
-                if isinstance(output, dict) and output.get("applied") and output.get("task_id"):
-                    self.background_tasks.add(str(output["task_id"]))
-            if name and name not in _READS and not payload.get("is_error"):
-                self.did_work = True
+            self._record_tool_result(payload)
         await self.handle.emit(event)
+
+    def _record_tool_result(self, payload: dict[str, Any]) -> None:
+        name, args = self.calls.pop(str(payload.get("call_id") or ""), ("", {}))
+        if (
+            self.approved_plan and name in {PLAN_TOOL, "todowrite", "todo_write"}
+            and isinstance(args, dict) and not payload.get("is_error")
+        ):
+            self.plan = plan_steps(args.get("plan", args.get("todos")))
+        if self.lead and name:
+            text = payload.get("output")
+            text = text if isinstance(text, str) else json.dumps(text, default=str)
+            self.tool_log.append(
+                ToolRecord(
+                    name=name,
+                    ok=not payload.get("is_error"),
+                    blocked=blocks_automatic_recovery(text[:8000]),
+                )
+            )
+        if name == "society_propose_change" and not payload.get("is_error"):
+            output = payload.get("output")
+            if isinstance(output, str):
+                try:
+                    output = json.loads(output)
+                except ValueError:
+                    output = None  # Non-JSON output cannot certify a stored task.
+            if isinstance(output, dict) and output.get("applied") and output.get("task_id"):
+                self.background_tasks.add(str(output["task_id"]))
+        if name and name not in _READS and not payload.get("is_error"):
+            self.did_work = True
 
     async def ask(self, *args: Any) -> str:
         decision = await self.handle.request_approval(*args)
@@ -288,6 +301,8 @@ class TurnCompletion:
         if not self.finish_event or self.finish_event["payload"].get("status") != "done":
             return None
         sid = self.handle.session.session_id
+        if self.approved_plan:
+            return self._continue_plan(sid, self.finish_event["payload"])
         if self.lead:
             return await self._lead_correction(sid)
         cards = set(self.service.undelivered_questions(sid, self.handle.turn_id)) - self.answered
@@ -352,6 +367,39 @@ class TurnCompletion:
             )
             return None
         return self._offer_or_partial_correction(sid)
+
+    def _continue_plan(self, sid: str, finish: dict[str, Any]) -> str | None:
+        """Only a person's Build action owns this loop. A checklist cannot grant access."""
+        from dodaios.core.turn_language import resolve_output_language
+        from dodaios.i18n import t
+
+        completed = sum(step["status"] == "completed" for step in self.plan)
+        if (
+            not self.allow_correction
+            or not completed
+            or completed == len(self.plan)
+            or self.receipts.declined
+            or self.receipts.blocked
+            or self.receipts.unresolved
+            or self.service.pending_approvals(sid)
+            or self.last_text.rstrip().endswith(("?", "？"))
+            or "```jarvis-" in self.last_text
+        ):
+            return None
+        if completed <= self.last_completed or self.plan_attempts >= MAX_ASKS_PER_TURN + 1:
+            language = resolve_output_language(self.handle.output_language, "", self.last_text)
+            key = "build.stalled" if completed <= self.last_completed else "build.limit"
+            finish.update(status="error", error=t(key, language))
+            return None
+        self.last_completed = completed
+        self.plan_attempts += 1
+        self.last_text = ""
+        return (
+            "The checklist still shows unfinished steps. Check it against the approved plan "
+            "and actual results. Continue the next authorized step within existing permissions. "
+            "Never repeat completed actions. Update the checklist as you go. If blocked, explain "
+            "what is missing and ask for any required decision. Original request:\n" + self.context
+        )
 
     def _offer_or_partial_correction(self, sid: str) -> str | None:
         """One follow-up when the agent offered instead of acting, or paused mid-task."""

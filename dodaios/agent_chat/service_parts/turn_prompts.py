@@ -364,6 +364,7 @@ class TurnPromptsMixin(_HostBase):
         await self.send(
             session_id,
             go_ahead,
+            approved_plan=author is None,
             display_text=(
                 None
                 if go_ahead == _s.turn_prompts.PLAN_GO_AHEAD

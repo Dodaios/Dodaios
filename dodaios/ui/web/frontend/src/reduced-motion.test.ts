@@ -121,3 +121,30 @@ describe("the deliberate exceptions keep feedback visible", () => {
     expect(ping).toMatch(/transform:\s*none\s*!important/);
   });
 });
+
+it("keeps only visible chat progress running during the window pause", () => {
+  const style = document.createElement("style");
+  style.textContent = CSS.match(/html\[data-window-paused[^{}]+\{[^}]+\}/g)?.join("\n") ?? "";
+  const root = document.documentElement;
+  const list = document.createElement("div");
+  list.className = "sidebar-chat-list";
+  const spinner = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  spinner.classList.add("animate-spin");
+  const other = spinner.cloneNode() as SVGElement;
+  list.append(spinner);
+  document.head.append(style);
+  document.body.append(list, other);
+  try {
+    root.dataset.windowPaused = "true";
+    expect(getComputedStyle(spinner).animationPlayState).toBe("paused");
+    root.toggleAttribute("data-window-visible", true);
+    expect(getComputedStyle(spinner).animationPlayState).toBe("running");
+    expect(getComputedStyle(other).animationPlayState).toBe("paused");
+  } finally {
+    style.remove();
+    list.remove();
+    other.remove();
+    delete root.dataset.windowPaused;
+    root.removeAttribute("data-window-visible");
+  }
+});

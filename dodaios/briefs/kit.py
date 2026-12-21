@@ -11,8 +11,8 @@ receiving model wants to be written to, and the effort the job calls for.
 A writer gets the kit in two ways: by asking for it before it writes
 (``delegate`` with ``options.prepare``), or with the findings when its brief
 is sent back once (``dodaios.briefs.gate``). Either way it is facts and
-questions for the writer. None of it is sent to the agent, except the terms
-of the field the brief leaves unnamed (``dodaios.briefs.assemble``).
+questions for the writer. A thin handoff may also carry applicable local
+advice, separate from the terms and the original acceptance criteria.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from dodaios.briefs import field_terms, glossary, lenses, repo_facts, terms
 from dodaios.briefs import gaps as gaps_module
 from dodaios.briefs.effort import EffortChoice, choose
 from dodaios.briefs.lint import kind_of
-from dodaios.briefs.model import Order
+from dodaios.briefs.model import WRITER_COMPOSER, WRITER_SYNTHESIZER, Order
 from dodaios.briefs.profiles import NEUTRAL, Profile, profile_for
 from dodaios.rsi import domains
 
@@ -61,13 +61,15 @@ class Kit:
     gaps: list[gaps_module.Gap] = field(default_factory=list)
     profiles: list[Profile] = field(default_factory=list)
     effort: EffortChoice | None = None
+    engineering_context: str = ""
+    advice: str = ""
 
     @property
     def profile(self) -> Profile:
         return self.profiles[0] if self.profiles else NEUTRAL
 
     def as_dict(self) -> dict[str, Any]:
-        """The factual kit as the writer reads it: real repo facts, glossary, and effort only.
+        """Project evidence, glossary and optional technical advice for this request.
 
         Prescriptive style checklists (lenses, vague-word nags, standing-rule lectures)
         are omitted so frontier writers stay focused on facts rather than boilerplate.
@@ -76,6 +78,10 @@ class Kit:
         if self.kind:
             out["kind_of_work"] = self.kind
         out.update(self.facts.as_dict())
+        if self.advice:
+            out["engineering_options"] = self.advice
+        if self.engineering_context:
+            out["engineering_context"] = self.engineering_context
         if self.glossary:
             out["their_words_mean"] = [entry.as_dict() for entry in self.glossary]
         if not self.field_reading.empty:
@@ -86,6 +92,27 @@ class Kit:
         if self.effort is not None:
             out["effort"] = self.effort.as_dict()
         return out
+
+
+def _engineering(kit: Kit, order: Order, request: str, *, preparing: bool) -> None:
+    """Only supplement a thin assignment. Never turn suggestions into ticket criteria."""
+    from dodaios.agentic_ide.task_kind import KIND_IMPLEMENT, KIND_NEUTRAL
+    from dodaios.briefs import done, engineering, settings
+
+    if settings.current().check == "off" or kit.kind not in (KIND_IMPLEMENT, KIND_NEUTRAL):
+        return
+    if preparing:
+        kit.engineering_context = engineering.evidence(order.recipient.folder, request)
+    elif (
+        order.writer in (WRITER_COMPOSER, WRITER_SYNTHESIZER)
+        or len(order.draft.text()) > 500 or engineering.MARK in order.draft.text()
+        or done.done_part(order.draft.task, order.draft.criteria)
+    ):
+        return
+    # In a split request a recipient must not inherit another member's domain.
+    task = order.draft.task or order.person_words
+    pairs = engineering.local_pairs(task)
+    kit.advice = engineering.format_notes(pairs[:2])
 
 
 def build(
@@ -116,6 +143,8 @@ def build(
     request = "\n".join(part for part in (said, order.draft.task.strip()) if part)
     folder = order.recipient.folder
 
+    if files is None:
+        _engineering(kit, order, request, preparing=not with_draft)
     if folder:
         try:
             kit.glossary = glossary.lookup(folder, request, count=count_words)

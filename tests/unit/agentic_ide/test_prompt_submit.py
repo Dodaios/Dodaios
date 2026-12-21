@@ -542,6 +542,11 @@ def test_sanitize_keeps_newlines_when_asked() -> None:
     assert out == _MARKDOWN
 
 
+def test_sanitized_delivery_preserves_literal_spacing_in_snippets() -> None:
+    prompt = 'Keep exactly this:\nif valid:\n    print("two  spaces")'
+    assert sanitize_prompt(prompt, keep_newlines=True, strict=True) == prompt
+
+
 def test_sanitize_default_still_collapses_newlines() -> None:
     assert "\n" not in sanitize_prompt("a\nb\nc")
     assert sanitize_prompt(_MARKDOWN) == _ONE_LINE

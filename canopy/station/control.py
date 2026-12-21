@@ -11,8 +11,8 @@ import time
 from typing import Any
 
 VIEWS = frozenset(
-    "home map atrium studio model nozzle print proofing plotter edition "
-    "library garden line ride walk history review "
+    "home map player atrium studio model nozzle print proofing plotter edition library "
+    "garden line ride walk history review "
     "seat code face hands trio tools files bay0 bay1 bay2 output tram ferry neighbors grove".split()
 )
 SEATS = 38
@@ -84,6 +84,15 @@ def parse_command(data: Any) -> dict | None:
             return None
         if seat >= 0:
             out["seat"] = seat
+    elif kind == "jump":
+        return out
+    elif kind == "stride":
+        if type(value) is not bool:
+            return None
+        for axis in ("x", "y"):
+            if not in_range(data.get(axis), -1, 1):
+                return None
+            out[axis] = data[axis]
     elif kind in ("pan", "orbit", "zoom", "pick", "helm"):
         if kind == "helm":
             if type(value) is not int or not 1 <= value <= 4:

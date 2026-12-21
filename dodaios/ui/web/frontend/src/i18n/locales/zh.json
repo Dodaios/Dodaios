@@ -458,6 +458,7 @@
     "updated": "{ago}更新",
     "ghost": "已删除的账号",
     "bot": "机器人",
+    "file": "{count} 个文件",
     "files": "{count} 个文件",
     "receives_from": "接收来自以下分支的更改",
     "behind": "此分支落后于 {base}。请更新它。",
@@ -492,7 +493,7 @@
       "action": "等待批准",
       "skipped": "已跳过"
     },
-    "merge_when_ready": "就绪后合并",
+    "merge_queue_hint": "将其加入合并队列。检查通过后，GitHub 会合并它。",
     "method": {
       "merge": "合并",
       "squash": "压缩并合并",
@@ -557,7 +558,7 @@
     "confirm_delete_branch": "确认删除？",
     "done": {
       "MERGE": "拉取请求已合并",
-      "ENQUEUE": "已加入合并队列",
+      "ENQUEUE": "已请求合并：检查通过后，GitHub 会将其加入合并队列。",
       "ENABLE": "已启用自动合并",
       "DISABLE": "已停用自动合并",
       "DEQUEUE": "已移出合并队列",
@@ -1228,6 +1229,7 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
+      "package": "在此启动已安装的园区。首次安装时，请打开适用于此电脑的 {installer}。如果使用便携版，请先打开 Canopy，然后重试。",
       "window": "在独立窗口中打开园区",
       "continue": "在此窗口打开 Canopy",
       "continue_hint": "此预览可直接在此窗口打开园区。请确保 Canopy 已在此计算机上运行。",
@@ -11780,6 +11782,7 @@
     "show_less": "收起",
     "show_whole_task": "显示完整任务",
     "subagent_history_error": "无法加载此子智能体的对话。",
+    "prompt_encrypted": "编排智能体的提示词已由模型运行时加密，本地无法以明文查看。",
     "unstreamed_running": "此智能体的 CLI 不会流式传输子智能体的步骤。完成后其回答会显示在这里。",
     "unstreamed_done": "此智能体的 CLI 只报告了任务和回答，没有报告子智能体的步骤。",
     "new_thread": "新线程",

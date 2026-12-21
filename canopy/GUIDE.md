@@ -4,7 +4,7 @@ Canopy is the optional 3D campus in the Dodaios repository. The frontend and the
 
 ## First visit
 
-1. Use a release built for this computer. The Windows x64 setup creates **Dodaios – Canopy** on the desktop. For Linux and macOS, keep the platform launcher and its game archive together. The [build guide](Docs/Build.md) lists the supported host architectures and distribution limits.
+1. Use a release built for this computer. Open **Canopy-Setup.exe** on Windows x64, **Canopy.pkg** on macOS or **Canopy.deb** on Debian-based Linux x64. These install the station. For a portable Unix release, keep the launcher beside its game archive and start it manually. The [build guide](Docs/Build.md) lists the host architectures and distribution limits.
 2. Select the tree beside the Dodaios workspace title. The campus opens in its own resizable window. Select the tree again to focus the player while keeping its camera position. A browser can choose a tab or block popups. If a separate window cannot be created the player offers an in-app fallback. For a temporary preview address, choose **Open Canopy in this window** where offered. You can also use [the local player](http://localhost:7820/) with the station running.
 3. Choose a district. The installation button verifies and unpacks the game from the local package. If it is already installed, enter the campus. Start with **Redwood Grove**.
 4. Open the activity count and choose an active session. Pick **All three screens** to see a workstation. Select **Agent thread**, **Editor** or **Files & tools** to read an individual display. The camera can also move to the operator's shoulder, face or hands. An eligible task offers a direct transfer into the studio. The embedded host can open a recognized coding thread.
@@ -23,6 +23,8 @@ The renderer negotiates a local H.264 stream when the receiver advertises suppor
 | Gesture | Result |
 | --- | --- |
 | Click a robot, an active marker or an entry in the crew list | Go to that desk |
+| V or Third person in the camera menu | Enter the studio as the guide. V or Escape returns to the overview. |
+| WASD in third person | Move relative to the camera. Hold Shift to sprint or press Space to jump. Click the image for mouse look (Escape releases the pointer), or drag to turn. Use the wheel to zoom. |
 | Left drag or W A S D | Move across the floor plan |
 | Right drag, Q E or up and down arrows | Orbit and tilt |
 | Wheel or + and − | Zoom toward a point or along the camera axis |
@@ -39,7 +41,9 @@ The renderer negotiates a local H.264 stream when the receiver advertises suppor
 | P | Save a native lossless PNG from the Unreal viewport to Downloads. A 4K export uses about 33 MB. A compatible browser can fall back to the decoded frame if native export is unavailable. |
 | Escape | Return to the controls, close a panel or leave a camera mode |
 
-Pausing or changing simulation speed affects the world clock and motion. The underlying coding sessions continue. All viewers of one station share the world, camera, selected seat, privacy setting and clock. A shared screen or frame export can include visible code and project names.
+After entering third person, look for a taped carton (4 kg) and a metal case (24 kg) near the entrance. Walk into a load to push it. Sprint for a stronger push or make contact off centre to turn it. The loads fall, slide and collide with each other and nearby scenery. They keep their positions across camera changes and reset when the district is rebuilt. Buildings, benches, planters and tree trunks stay anchored. Staff and vehicles follow their routes. Walkers can yield to the guide.
+
+Pausing freezes the loads as well as the world clock. The speed control sets the pace of scheduled motion, while the guide and loose objects use real time. The underlying coding sessions continue. All viewers of one station share the world, camera, selected seat, privacy setting and clock. A shared screen or frame export can include visible code and project names.
 
 ## Places
 

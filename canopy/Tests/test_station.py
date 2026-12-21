@@ -518,6 +518,45 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             lambda: not self.station.surfaces and not self.station.controllers
         )
 
+    async def test_unavailable_surfaces_are_not_reported_as_a_playable_world(self):
+        await self.install()
+        viewer = await self.viewer()
+        try:
+            failure = {"type": "stats", "ready": False, "materialError": True}
+            self.station.on_stats({**failure, "materialError": "not a boolean"})
+            self.assertNotEqual(self.station.game.state, "materials")
+            with self.assertLogs(server.LOG, "ERROR") as errors:
+                self.station.on_stats(failure)
+                self.station.on_stats(failure)
+            self.assertEqual(len(errors.records), 1)
+            self.assertEqual(self.station.status()["phase_game"], "materials")
+            self.assertFalse(self.station.render_attached())
+            await self.manage("restart")
+            self.station.on_stats({"type": "stats", "ready": True, "map": 0, "view": "home"})
+            self.assertEqual(self.station.game.state, "playing")
+        finally:
+            await viewer.close()
+
+    async def test_native_player_keeps_all_render_sizes_and_districts(self):
+        await self.install()
+        self.assertEqual(self.station.game.resolution, "4k")
+        for quality, width, height in (
+            ("4k", 3840, 2160), ("1440", 2560, 1440), ("1080", 1920, 1080)
+        ):
+            response = await self.post("/manage/quality?mode=" + quality)
+            self.assertEqual(response.status, 200)
+            for district in range(4):
+                viewer = await self.viewer(district)
+                command = self.renderers[-1].command
+                self.assertIn(f"-ResX={width}", command)
+                self.assertIn(f"-ResY={height}", command)
+                self.assertIn("-ForceRes", command)
+                self.assertIn("-RenderOffscreen", command)
+                self.assertIn(f"-CanopyMap={district}", command)
+                self.assertIn("-PixelStreamingWebRTCFps=60", command)
+                await viewer.close()
+                await self.manage("stop")
+
     async def test_limited_receiver_gets_a_conservative_stream_only_on_cold_start(self):
         await self.install()
         viewer = await self.viewer(profile="compat")
@@ -539,6 +578,27 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(self.station.game.software_profile)
         await primary.close()
+
+    async def test_new_renderer_can_receive_the_first_desk_frame_after_camera_use(self):
+        await self.install()
+        viewer = await self.viewer()
+        try:
+            initial = {
+                "type": "stats", "ready": True, "map": 0, "selected": -1,
+                "view": "home", "cameraSerial": 0,
+            }
+            for action in ("quality?mode=1440", "restart"):
+                self.station.on_stats(initial)
+                self.station.request_camera({"type": "view", "value": "atrium"})
+                self.station.on_stats({**initial, "view": "atrium", "cameraSerial": 1})
+                self.assertEqual(self.station.stats["view"], "atrium")
+                await self.manage(action)
+                self.station.on_stats({**initial, "ready": False})
+                self.assertIsNone(self.station.camera_pending)
+                self.assertIs(self.station.stats.get("ready"), False)
+                self.assertFalse(self.station.selected_uid)
+        finally:
+            await viewer.close()
 
     async def test_cold_install_quality_restart_stop_and_uninstall(self):
         self.assertFalse(self.station.game.alive)

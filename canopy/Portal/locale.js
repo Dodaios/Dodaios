@@ -27,6 +27,7 @@ export const lexicon = {
     reconnect: "Reconnect",
     quitBusy: "A local operation is still in progress. Try quitting again in a moment.",
     error: "The renderer stopped. Reopen the campus to reconnect.",
+    materials: "Unreal could not load the campus materials. Try again. If this persists, install an updated Canopy package for this computer.",
     link: "The local connection has been interrupted.",
     network: "Canopy is offline. Open the desktop shortcut and try again.",
     damaged: "The game files could not be verified. Reinstall Canopy to repair them.",
@@ -176,6 +177,9 @@ export const lexicon = {
     helmView: "Ferry cameras",
     deckHelp: "Drag wheel and throttle. Buttons: power, autopilot, lights. Tap the chart to zoom.",
     engineOff: "Switch on the drive with the left button.",
+    player: "Third person · V",
+    playerHelp:
+      "WASD move · Shift sprint · Space jump · Click for mouse look or drag · Wheel zoom · V exit",
     neighbors: "Follow the neighborhood couriers",
     grove: "Redwoods",
     idleBay: "Idle",
@@ -274,6 +278,7 @@ export const lexicon = {
     reconnect: "Erneut verbinden",
     quitBusy: "Ein Vorgang läuft noch. Versuche in Kürze erneut, Canopy zu beenden.",
     error: "Unreal wurde beendet. Öffne den Campus erneut.",
+    materials: "Unreal konnte die Oberflächen des Campus nicht laden. Versuche es erneut. Wenn der Fehler bleibt, installiere ein aktualisiertes Canopy-Paket für diesen Computer.",
     link: "Die lokale Verbindung wurde unterbrochen.",
     network: "Canopy ist offline. Öffne die Desktopverknüpfung und versuche es erneut.",
     damaged:
@@ -429,6 +434,9 @@ export const lexicon = {
     deckHelp:
       "Lenkrad und Hebel ziehen. Tasten für Antrieb, Autopilot und Licht. Karte zum Zoomen antippen.",
     engineOff: "Schalte den Antrieb mit der linken Taste ein.",
+    player: "Third-Person-Modus · V",
+    playerHelp:
+      "WASD laufen · Umschalt sprinten · Leertaste springen · Klicken für Mausblick oder ziehen · Mausrad zoomen · V zurück",
     neighbors: "Stadtboten begleiten",
     grove: "Mammutbaumhain",
     idleBay: "Frei",
@@ -530,6 +538,7 @@ export const lexicon = {
     reconnect: "Volver a conectar",
     quitBusy: "Hay una operación local en curso. Vuelve a intentar salir en unos instantes.",
     error: "El motor gráfico se detuvo. Vuelve a abrir el campus para reconectarte.",
+    materials: "Unreal no pudo cargar los materiales del campus. Vuelve a intentarlo. Si el problema continúa, instala un paquete actualizado de Canopy para este equipo.",
     link: "Se interrumpió la conexión local.",
     network: "Canopy está sin conexión. Abre el acceso directo del escritorio y vuelve a intentarlo.",
     damaged: "No se pudieron verificar los archivos del juego. Reinstala Canopy para repararlos.",
@@ -683,6 +692,9 @@ export const lexicon = {
     deckHelp:
       "Arrastra el volante y la palanca. Botones de motor, piloto automático y luz. Toca el mapa para ampliar.",
     engineOff: "Enciende el motor con el botón izquierdo.",
+    player: "Tercera persona · V",
+    playerHelp:
+      "WASD moverse · Mayús correr · Espacio saltar · Clic o arrastrar para girar · Rueda zoom · V salir",
     neighbors: "Seguir a los mensajeros",
     grove: "Bosque de secuoyas",
     idleBay: "Libre",
@@ -783,6 +795,7 @@ export const lexicon = {
     reconnect: "Reconectar",
     quitBusy: "Uma operação local ainda está em andamento. Tente sair novamente em instantes.",
     error: "O motor gráfico parou. Abra o campus novamente para se reconectar.",
+    materials: "O Unreal não conseguiu carregar os materiais do campus. Tente novamente. Se o problema persistir, instale um pacote atualizado do Canopy para este computador.",
     link: "A conexão local foi interrompida.",
     network: "O Canopy está offline. Abra o atalho na área de trabalho e tente novamente.",
     damaged: "Não foi possível verificar os arquivos do jogo. Reinstale o Canopy para repará-los.",
@@ -937,6 +950,9 @@ export const lexicon = {
     deckHelp:
       "Arraste o volante e a alavanca. Botões de motor, piloto automático e luz. Toque no mapa para ampliar.",
     engineOff: "Ligue o motor com o botão esquerdo.",
+    player: "Terceira pessoa · V",
+    playerHelp:
+      "WASD mover · Shift correr · Espaço pular · Clique ou arraste para girar · Roda zoom · V sair",
     neighbors: "Acompanhar os entregadores",
     grove: "Bosque de sequoias",
     idleBay: "Livre",
@@ -1035,6 +1051,7 @@ export const lexicon = {
     reconnect: "重新连接",
     quitBusy: "本地操作仍在进行中。请稍后再尝试退出。",
     error: "渲染器已停止。请重新打开园区以恢复连接。",
+    materials: "虚幻引擎无法加载园区材质。请重试。如果问题仍然存在，请安装适用于此电脑的新版 Canopy 软件包。",
     link: "本地连接已中断。",
     network: "Canopy 已离线。请通过桌面快捷方式打开后重试。",
     damaged: "无法验证游戏文件。请重新安装 Canopy 以修复文件。",
@@ -1183,6 +1200,8 @@ export const lexicon = {
     helmView: "渡轮视角",
     deckHelp: "拖动方向盘和油门。三个按钮依次控制动力、自动驾驶和灯光。轻触地图缩放。",
     engineOff: "按左侧按钮启动动力。",
+    player: "第三人称 · V",
+    playerHelp: "WASD 移动 · Shift 冲刺 · 空格跳跃 · 点击或拖动旋转 · 滚轮缩放 · V 退出",
     neighbors: "跟随社区信使",
     grove: "红杉林",
     idleBay: "空闲",

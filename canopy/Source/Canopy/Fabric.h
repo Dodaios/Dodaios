@@ -54,7 +54,7 @@ struct Placement
 {
     USceneComponent* Parent = nullptr;
     TArray<USceneComponent*> Pivots;
-    TArray<UStaticMeshComponent*> Pieces;
+    TArray<UStaticMeshComponent*> Pieces, Articulated;
 };
 FVector Point(double X, double Y, double Z);
 FString Serial(const TCHAR* Prefix, int I);
@@ -63,6 +63,7 @@ class Fabric
 public:
     explicit Fabric(UWorld* Space);
     ~Fabric();
+    bool SurfacesReady() const { return bSurfacesReady; }
     Library* Load(const FString& Name);
     bool Contains(const FString& Name) const { return Libraries.Contains(Name); }
     Library* Receive(const FString& Code);
@@ -83,6 +84,7 @@ public:
     int32 DrawSets = 0;
 
 private:
+    bool bSurfacesReady = false;
     TMap<FString, TUniquePtr<Library>> Libraries;
     TMap<FString, UMaterialInstanceDynamic*> Materials;
     TArray<UStaticMesh*> Held;

@@ -14,7 +14,7 @@ import { errorKey, getDetail, keyOf, takePrefetched, urlOf, type Detail, type Li
 import "@/views/codeReview/review.css";
 import { SidePanelOnScreen } from "../sidePanelOnScreen";
 import {
-  checksOf, checksState, checksSummary, groupChecks, mergeMethods, panelKey, pickMergeMethod, primaryControl,
+  checksOf, checksState, checksSummary, groupChecks, mergeMethods, panelKey, pickMergeMethod, primaryControl, shownState,
   type MergeMethod, type PullRequestCheck,
 } from "./pullRequestModel";
 import {
@@ -62,12 +62,7 @@ function useMergeMethod(pr: Detail): [MergeMethod, (method: MergeMethod) => void
   return [pickMergeMethod(mergeMethods(pr), saved), choose];
 }
 
-function stateTone(pr: Detail): string {
-  if (pr.state === "MERGED") return PULL_REQUEST_TONE.merged;
-  if (pr.state === "CLOSED") return PULL_REQUEST_TONE.closed;
-  if (pr.isInMergeQueue || pr.mergeQueueEntry) return PULL_REQUEST_TONE.queued;
-  return pr.isDraft ? PULL_REQUEST_TONE.draft : PULL_REQUEST_TONE.open;
-}
+const stateTone = (pr: Detail): string => PULL_REQUEST_TONE[shownState(pr)];
 
 /** Copies its own text on a click and shows that it did. */
 function CopyableCode({ value, label, testId, className }: { value: string; label: string; testId: string; className?: string }) {
@@ -188,7 +183,7 @@ function PullRequestDetail({ pr, refresh, refreshing, onBack }: { pr: Detail; re
   </>;
   const size = (small: boolean) => <span data-testid={small ? undefined : "pr-size"} className={cn("ml-auto inline-flex shrink-0 items-baseline justify-end gap-2 tabular-nums", small ? "text-[11px]" : "text-xs")}>
     <button type="button" onClick={() => select("code")} className="inline-flex items-baseline gap-1 hover:text-foreground">
-      <FileDiff aria-hidden className="h-3.5 w-3.5 self-center" />{small ? pr.changedFiles : t("files", { count: pr.changedFiles })}
+      <FileDiff aria-hidden className="h-3.5 w-3.5 self-center" />{small ? pr.changedFiles : t(pr.changedFiles === 1 ? "file" : "files", { count: pr.changedFiles })}
     </button>
     <span className="font-mono"><span className="text-[#1a7f37] dark:text-[#3fb950]">+{pr.additions}</span>{" "}<span className="text-[#cf222e] dark:text-[#f85149]">−{pr.deletions}</span></span>
   </span>;
@@ -270,7 +265,7 @@ function PullRequestDetail({ pr, refresh, refreshing, onBack }: { pr: Detail; re
       {pr.partial && <p className="px-4 pt-2 text-xs text-muted-foreground">{t("partial")}</p>}
       {view === "summary" && <PullRequestSummary pr={pr} checks={checks} run={run} pending={pending} />}
       {view === "timeline" && <PullRequestTimeline pr={pr} order={order} />}
-      {view === "code" && <Suspense fallback={<Loading />}><Changes pr={pr} notes={notes} update={updateNotes} refresh={refresh} /></Suspense>}
+      {view === "code" && <Suspense fallback={<Loading />}><Changes pr={pr} notes={notes} update={updateNotes} refresh={refresh} wrap /></Suspense>}
       {view === "artifacts" && <PullRequestArtifacts pr={pr} />}
     </div>
     {asking && <div data-testid="pr-ask" className="absolute inset-x-0 bottom-14 z-20 px-2">

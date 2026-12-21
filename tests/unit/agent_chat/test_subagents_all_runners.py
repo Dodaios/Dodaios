@@ -848,3 +848,69 @@ def test_receipts_match_spawn_calls_even_if_siblings_reply_in_reverse_order(tmp_
     agents = subagent_discovery.agy_subagents("parent-1", roots=[root], include_events=False)
     assert [(a.thread_id, a.prompt) for a in agents] == [("second", "Second"), ("first", "First")]
     assert not subagent_discovery.agy_subagents("parent-1", roots=[root], thread_id="unrelated")
+
+
+def test_agy_falls_back_to_child_user_input_when_spawn_has_no_prompt(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    parent_path = (
+        root / "brain" / "parent-fallback" / ".system_generated" / "logs" / "transcript.jsonl"
+    )
+    child_path = (
+        root / "brain" / "child-fallback" / ".system_generated" / "logs" / "transcript.jsonl"
+    )
+    parent_path.parent.mkdir(parents=True)
+    child_path.parent.mkdir(parents=True)
+    parent_path.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "tool_calls": [
+                            {"id": "c1", "name": "invoke_subagent", "args": {"Role": "Auditor"}}
+                        ],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "GENERIC",
+                        "tool_call_id": "c1",
+                        "content": (
+                            'Created the following subagent:\n{"conversationId": "child-fallback"}'
+                        ),
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    child_path.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "step_index": 0,
+                        "type": "USER_INPUT",
+                        "content": "Inspect the auth middleware for race conditions.",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "step_index": 1,
+                        "type": "PLANNER_RESPONSE",
+                        "status": "DONE",
+                        "content": "No races found.",
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    for include in (False, True):
+        (agent,) = subagent_discovery.agy_subagents(
+            "parent-fallback", roots=[root], include_events=include
+        )
+        assert agent.prompt == "Inspect the auth middleware for race conditions."
+        assert agent.status == "done"

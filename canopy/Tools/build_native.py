@@ -98,6 +98,9 @@ class Build:
                 raise ValueError("Install the native build dependencies in canopy/requirements.txt")
             if self.target == "Linux" and not shutil.which("objdump"):
                 raise FileNotFoundError("Linux builds require binutils (objdump)")
+            package_tool = "pkgbuild" if self.target == "Mac" else "dpkg-deb"
+            if not shutil.which(package_tool):
+                raise FileNotFoundError(f"Missing native packaging tool: {package_tool}")
         tools = ["node", "powershell.exe" if self.target == "Win64" else "bash"]
         if not self.skip_art:
             tools.append(self.blender)
@@ -255,6 +258,7 @@ class Build:
                 *python,
                 "Tools/freeze_unix.py",
                 release,
+                "--installer",
                 "--out",
                 str(self.out / "launcher.json"),
             ]

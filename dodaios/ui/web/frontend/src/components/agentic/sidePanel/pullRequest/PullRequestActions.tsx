@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight, Bot, Check, ChevronDown, CircleDot, Copy, FolderGit2, GitBranch, GitMerge, GitPullRequest,
-  GitPullRequestClosed, GitPullRequestDraft, Link2, ListOrdered, MessageCircleQuestion, MessageSquare, MoreHorizontal,
+  GitPullRequestClosed, GitPullRequestDraft, Link2, MessageCircleQuestion, MessageSquare, MoreHorizontal,
   RefreshCw, RotateCcw, Trash2, TriangleAlert, X,
 } from "lucide-react";
 import { useT } from "@/i18n";
@@ -13,7 +13,12 @@ import { fetchLinkedFolders, fetchRemotes, prepareGit } from "@/lib/gitApi";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { openWebLink, showPullRequest } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { errorKey, submit, urlOf, type Decision, type Detail } from "@/views/codeReview/api";
-import { canWrite, mergeBlocked, panelKey, settle, viewerApproved, type MergeMethod, type PrimaryControl } from "./pullRequestModel";
+import {
+  canWrite, mergeBlocked, panelKey, settle, shownState, viewerApproved, type MergeMethod, type PrimaryControl, type ShownState,
+} from "./pullRequestModel";
+import { GitHubIcon, type GitHubIconName } from "@/components/agentic/GitHubIcon";
+import { PULL_REQUEST_TONE } from "@/components/agentic/pullRequestTone";
+import { refreshPullRequest } from "@/components/agentic/useSessionGitHub";
 import { POPUP, usePopover, usePrText } from "./pullRequestParts";
 import { useInlineConfirm } from "./useInlineConfirm";
 
@@ -38,6 +43,7 @@ export function useDecision(pr: Detail) {
     try {
       const answer = await submit(pr, decision);
       client.setQueryData<Detail>(panelKey(pr), (shown) => (shown ? settle(shown, decision) : shown));
+      refreshPullRequest(pr.repo, pr.number);
       if (ANNOUNCED.has(decision.action)) {
         const queued = decision.action === "MERGE" && pr.isMergeQueueEnabled;
         toast("success", t(queued ? "done.ENQUEUE" : `done.${decision.action}`));
@@ -62,6 +68,8 @@ export const CONTROL =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60";
 const BLUE = "bg-accent text-accent-foreground hover:bg-accent/90";
 const OUTLINE = "border border-border bg-transparent text-foreground hover:bg-secondary";
+/** A button waiting for its second click stands out, so the wait is not missed. */
+const ARMED = "ring-2 ring-accent/50 ring-offset-2 ring-offset-background";
 
 function Badge({ tone, icon, children, testId }: { tone: string; icon: ReactNode; children: ReactNode; testId: string }) {
   return <span data-testid={testId} className={cn("inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs font-medium", tone)}>
@@ -71,6 +79,20 @@ function Badge({ tone, icon, children, testId }: { tone: string; icon: ReactNode
 
 export const MERGE_LABEL: Record<MergeMethod, string> = { MERGE: "merge", SQUASH: "squash", REBASE: "rebase" };
 
+const STATE_ICON: Record<ShownState, GitHubIconName> = {
+  open: "git-pull-request", draft: "git-pull-request-draft", queued: "git-merge-queue",
+  merged: "git-merge", closed: "git-pull-request-closed",
+};
+
+/**
+ * GitHub's own symbol for where the pull request stands right now, never for
+ * what a button would do: an open pull request keeps the open symbol on Merge.
+ */
+export function StateIcon({ pr }: { pr: Detail }) {
+  const state = shownState(pr);
+  return <GitHubIcon name={STATE_ICON[state]} width={14} height={14} data-state={state} data-testid="pr-state-icon" className="shrink-0" />;
+}
+
 /** The header's one prominent control, which depends on where the pull request stands. */
 export function PrimaryAction({ pr, control, method, pending, run }: {
   pr: Detail; control: PrimaryControl; method: MergeMethod; pending: string | null; run: RunDecision;
@@ -79,22 +101,22 @@ export function PrimaryAction({ pr, control, method, pending, run }: {
   const confirm = useInlineConfirm(pr.repo + "#" + pr.number);
   const busy = pending !== null;
   if (control === "merged") {
-    return <Badge testId="pr-state-merged" tone="border-border text-[#8250df] dark:text-[#ab7df8]" icon={<GitMerge className="h-3.5 w-3.5" />}>{t("state.merged")}</Badge>;
+    return <Badge testId="pr-state-merged" tone={cn("border-border", PULL_REQUEST_TONE.merged)} icon={<StateIcon pr={pr} />}>{t("state.merged")}</Badge>;
   }
   if (control === "closed") {
-    return <Badge testId="pr-state-closed" tone="border-border text-destructive" icon={<GitPullRequestClosed className="h-3.5 w-3.5" />}>{t("state.closed")}</Badge>;
+    return <Badge testId="pr-state-closed" tone={cn("border-border", PULL_REQUEST_TONE.closed)} icon={<StateIcon pr={pr} />}>{t("state.closed")}</Badge>;
   }
   if (control === "queued") {
     const position = pr.mergeQueueEntry?.position;
     return <QuickTooltip side="bottom" content={t("queued_hint")}>
-      <Badge testId="pr-state-queued" tone="border-transparent bg-accent/10 text-accent" icon={<ListOrdered className="h-3.5 w-3.5" />}>
+      <Badge testId="pr-state-queued" tone={cn("border-border", PULL_REQUEST_TONE.queued)} icon={<StateIcon pr={pr} />}>
         {position ? t("queued_at", { position }) : t("queued")}
       </Badge>
     </QuickTooltip>;
   }
   if (control === "armed") {
     return <QuickTooltip side="bottom" content={t("armed_hint")}>
-      <Badge testId="pr-state-armed" tone="border-transparent bg-accent/10 text-accent" icon={<GitMerge className="h-3.5 w-3.5" />}>{t("armed")}</Badge>
+      <Badge testId="pr-state-armed" tone={cn("border-border", PULL_REQUEST_TONE.open)} icon={<StateIcon pr={pr} />}>{t("armed")}</Badge>
     </QuickTooltip>;
   }
   if (control === "resolve") {
@@ -102,22 +124,22 @@ export function PrimaryAction({ pr, control, method, pending, run }: {
     return <QuickTooltip side="bottom" content={t(agent ? "resolve_hint_agent" : "resolve_hint")}>
       <button type="button" data-testid="pr-primary" className={cn(CONTROL, "border border-destructive/50 text-destructive hover:bg-destructive/10")}
         onClick={() => void (agent ? openCodingThread(agent.thread) : openWebLink(urlOf(pr) + "/conflicts"))}>
-        <TriangleAlert className="h-3.5 w-3.5" />{t("resolve")}
+        <StateIcon pr={pr} />{t("resolve")}
       </button>
     </QuickTooltip>;
   }
   if (control === "ready") {
     return <button type="button" data-testid="pr-primary" disabled={busy} className={cn(CONTROL, BLUE)}
       onClick={() => void run({ action: "READY" })}>
-      <GitPullRequest className="h-3.5 w-3.5" />{pending === "READY" ? t("working") : t("ready")}
+      <StateIcon pr={pr} />{pending === "READY" ? t("working") : t("ready")}
     </button>;
   }
   if (control === "auto") {
     const armed = confirm.isArmed("ENABLE");
     return <QuickTooltip side="bottom" content={armed ? t("confirm_auto") : t("auto_hint")}>
-      <button type="button" data-testid="pr-primary" disabled={busy} className={cn(CONTROL, BLUE)}
+      <button type="button" data-testid="pr-primary" disabled={busy} className={cn(CONTROL, BLUE, armed && ARMED)}
         {...confirm.props("ENABLE", () => void run({ action: "ENABLE", method }))}>
-        {armed ? <Check className="h-3.5 w-3.5" /> : <GitMerge className="h-3.5 w-3.5" />}
+        <StateIcon pr={pr} />
         {pending === "ENABLE" ? t("enabling") : armed ? t("confirm_auto") : t("auto")}
       </button>
     </QuickTooltip>;
@@ -125,12 +147,14 @@ export function PrimaryAction({ pr, control, method, pending, run }: {
   if (control === "merge") {
     const blocked = mergeBlocked(pr);
     const armed = confirm.isArmed("MERGE");
-    const label = pr.isMergeQueueEnabled ? t("merge_when_ready") : t(`method.${MERGE_LABEL[method]}`);
-    return <QuickTooltip side="bottom" content={blocked ? t(`blocked.${blocked}`) : armed ? t("confirm_hint") : label}>
+    // With a queue the button still says what it does; where it goes is the tooltip's.
+    const label = pr.isMergeQueueEnabled ? t("method.merge") : t(`method.${MERGE_LABEL[method]}`);
+    const hint = blocked ? t(`blocked.${blocked}`) : armed ? t("confirm_hint") : pr.isMergeQueueEnabled ? t("merge_queue_hint") : label;
+    return <QuickTooltip side="bottom" content={hint}>
       <button type="button" data-testid="pr-primary" disabled={busy} aria-disabled={blocked ? true : undefined}
-        className={cn(CONTROL, BLUE, blocked && "cursor-not-allowed opacity-60 hover:bg-accent")}
+        className={cn(CONTROL, BLUE, blocked && "cursor-not-allowed opacity-60 hover:bg-accent", armed && ARMED)}
         {...(blocked ? {} : confirm.props("MERGE", () => void run({ action: "MERGE", method })))}>
-        {armed ? <Check className="h-3.5 w-3.5" /> : <GitMerge className="h-3.5 w-3.5" />}
+        <StateIcon pr={pr} />
         {pending === "MERGE" ? t("merging") : armed ? t("confirm_merge") : label}
       </button>
     </QuickTooltip>;

@@ -30,12 +30,12 @@ simply finds the work where it was.
 from __future__ import annotations
 
 import asyncio
-import fnmatch
 import hashlib
 import logging
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -49,6 +49,10 @@ from typing import TypeVar
 from dodaios.computers.remote_terminal import SshPtyPool
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
+from .secret_paths import SECRET_PATTERNS as SECRET_PATTERNS
+from .secret_paths import SECRET_TEMPLATES as SECRET_TEMPLATES
+from .secret_paths import is_secret_name as is_secret_name
+
 log = logging.getLogger(__name__)
 
 REMOTE_ROOT = "jarvis-workspaces"
@@ -57,28 +61,6 @@ MAX_TARBALL_BYTES = 300 * 1024 * 1024
 #: A new (uncommitted) file bigger than this stays on this machine.
 MAX_FILE_BYTES = 50 * 1024 * 1024
 _SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".cache", ".mypy_cache", ".next"}
-#: File names that hold credentials. Matched on the base name, case-insensitive.
-SECRET_PATTERNS = (
-    ".env",
-    ".env.*",
-    "*.pem",
-    "*.key",
-    "*.p12",
-    "*.pfx",
-    "*.tfvars",
-    "*credentials*.json",
-    "id_rsa*",
-    "id_dsa*",
-    "id_ecdsa*",
-    "id_ed25519*",
-    ".netrc",
-    ".pypirc",
-    ".npmrc",
-    "login data",
-    "cookies",
-)
-#: Templates that document a secret's shape without holding one.
-SECRET_TEMPLATES = (".env.example", ".env.sample", ".env.template", ".env.dist")
 _IDENTITY_ENV = {
     "GIT_AUTHOR_NAME": "Dodaios",
     "GIT_AUTHOR_EMAIL": "jarvis@localhost",
@@ -152,14 +134,6 @@ class Placement:
     offload_snapshot: str | None
     #: New files that were NOT sent (secrets, oversized), relative paths.
     left_behind: tuple[str, ...] = field(default=())
-
-
-def is_secret_name(path: str) -> bool:
-    """True for a file whose name says it holds credentials."""
-    name = PurePosixPath(path.replace("\\", "/")).name.casefold()
-    if name in SECRET_TEMPLATES:
-        return False
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in SECRET_PATTERNS)
 
 
 def left_behind_note(paths: tuple[str, ...] | list[str]) -> str:
@@ -240,7 +214,10 @@ def _stage_working_tree(top: Path, head: str | None, index: Path) -> tuple[str, 
     if not own_index.is_absolute():
         own_index = top / own_index
     if own_index.is_file():
-        index.write_bytes(own_index.read_bytes())
+        # Keep the index's time stamp: git re-reads an entry written in the same
+        # tick as the index ("racily clean"); a copy with a later time would hide
+        # a same-size edit made in that tick.
+        shutil.copy2(own_index, index)
         # A file the user marked "assume unchanged" would keep its old content
         # in the copy: ``add -A`` does not look at it. Clear that mark in the
         # private copy only. (Skip-worktree marks stay: a sparse checkout's

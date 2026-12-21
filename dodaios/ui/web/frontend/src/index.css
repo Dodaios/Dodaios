@@ -18,15 +18,30 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Pause every CSS animation/pseudo-element while the desktop window is hidden
-   or minimized (`windowActivity.ts` toggles `data-window-paused` on <html>) so
-   idle background windows burn zero GPU/compositor ticks. The attribute is
-   set only when the window itself is gone or idle. Focus in the side browser
-   does not count: that used to freeze the loading spinners in place. */
+/* Pause animations in hidden and unfocused windows. Only visible chat progress
+   keeps turning on blur, at the speed set by the motion preference below. */
 html[data-window-paused="true"] *,
 html[data-window-paused="true"] *::before,
 html[data-window-paused="true"] *::after {
   animation-play-state: paused !important;
+}
+
+html[data-window-paused="true"][data-window-visible] .sidebar-chat-list .animate-spin {
+  animation-play-state: running !important;
+}
+
+/* Keep both animations on the SVG so they follow the same window pause.
+   The dash is centered halfway around a path normalized to 100 units. */
+@keyframes thread-ring-sweep {
+  from { stroke-dasharray: 41.38 100; stroke-dashoffset: -29.31; }
+  to { stroke-dasharray: 78.94 100; stroke-dashoffset: -10.53; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .thread-spinner.animate-spin {
+    animation: spin calc(4s / 3) linear infinite,
+      thread-ring-sweep 1s cubic-bezier(0.37, 0, 0.63, 1) -0.5s infinite alternate;
+  }
 }
 
 /* App-wide scrollbars — PLAIN (non-@layer) CSS on purpose, same reason as the
