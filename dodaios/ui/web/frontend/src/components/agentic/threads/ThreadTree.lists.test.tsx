@@ -218,13 +218,19 @@ it("shows on each row what the thread is doing, from the session itself", () => 
   render(<ThreadTree />);
   const status = (id: string) => screen.getByTestId(`thread-row-${id}`).querySelector("[data-status]")?.getAttribute("data-status") ?? null;
   expect(status("busy")).toBe("running");
+  const ring = screen.getByTestId("thread-row-busy").querySelector('svg[data-status="running"]');
+  expect(ring?.classList.contains("animate-spin")).toBe(true);
+  expect(ring?.getAttribute("aria-label")).toBeTruthy();
+  expect(ring?.querySelector("circle")?.getAttribute("pathLength")).toBe("100");
   expect(status("asks")).toBe("question");
   // Changed since it was last looked at.
   expect(status("news")).toBe("unseen");
   expect(status("old")).toBeNull();
   // A folder shut by hand still says that one of its threads is working.
   fireEvent.click(screen.getByRole("button", { name: "Collapse Site" }));
-  expect(within(screen.getByTestId("thread-project-header-p2")).getByLabelText("1 working")).toBeTruthy();
+  const folded = within(screen.getByTestId("thread-project-header-p2")).getByLabelText("1 working");
+  expect(folded.classList.contains("thread-spinner")).toBe(true);
+  expect(folded.getAttribute("aria-hidden")).toBeNull();
 });
 
 it("writes out at a row's end only what waits for the person; work keeps its spinner and news its dot", () => {
