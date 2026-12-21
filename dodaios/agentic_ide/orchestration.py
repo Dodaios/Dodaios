@@ -1841,7 +1841,8 @@ class WorkspaceOrchestrator:
             return args, None
         try:
             recipients = await self._brief_recipients(args, action)
-            decision = await handoff.check(args, recipients)
+            before = await asyncio.to_thread(self.threads.said_before)
+            decision = await handoff.check({**args, handoff.BEFORE_KEY: before}, recipients)
         except Exception:  # noqa: BLE001 - the check must not cost the person their hand-off
             from loguru import logger
 

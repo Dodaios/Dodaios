@@ -318,8 +318,11 @@ def _check_scope_guards(
     add: Any,
 ) -> None:
     """Shared scope guardrails: unasked git brakes and edit/read-only inversions."""
+    # A limit in the brief is the person's when they set it in this message or
+    # shortly before it: "not merged yet" one message before "yes, go" still holds.
+    limits = f"{theirs} {order.said_before}"
     brake = _GIT_BRAKE.search(brief)
-    if brake is not None and not _PERSON_LIMIT.search(theirs):
+    if brake is not None and not _PERSON_LIMIT.search(limits):
         add(
             "git_brake",
             "This holds the agent back from shipping, and neither the person's words nor "
@@ -333,7 +336,7 @@ def _check_scope_guards(
         read_only is not None
         and person
         and classify(person) == KIND_IMPLEMENT
-        and not _PERSON_LIMIT.search(theirs)
+        and not _PERSON_LIMIT.search(limits)
     ):
         add(
             "read_only_added",

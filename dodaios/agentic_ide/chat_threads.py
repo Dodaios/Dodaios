@@ -58,6 +58,11 @@ RECENT_S: Final[float] = 24 * 3600
 MAX_STATUS_THREADS: Final[int] = 20
 #: How many of a thread's newest events its state is read from.
 _STATE_EVENTS: Final[int] = 400
+#: What counts as said shortly before an order: the person's last messages of
+#: the asking conversation, this many at most and no older than this.
+_BEFORE_MESSAGES: Final[int] = 3
+_BEFORE_WINDOW_S: Final[float] = 30 * 60.0
+_BEFORE_CHARS: Final[int] = 2_000
 #: After a restart a thread's turn may be carried over and reattached; one that
 #: has not shown up again this long after the first look is taken to be lost.
 _REATTACH_GRACE_S: Final[float] = 90.0
@@ -218,6 +223,30 @@ class ChatThreads:
         except Exception as exc:  # noqa: BLE001 - no chat service means no threads
             logger.debug("Chat threads: no chat service: {}", exc)
             return None
+
+    def said_before(self) -> str:
+        """What the person told the asking conversation shortly before this message.
+
+        The brief check reads it for the limits they set (``dodaios.briefs``).
+        Empty outside a chat turn the person started. Blocking: one read of
+        that conversation's newest events.
+        """
+        from dodaios.agent_chat.events import person_words
+        from dodaios.core.chat_turn import current_chat_turn
+
+        turn, service = current_chat_turn.get(), self.service()
+        if turn is None or not turn.direct_user or service is None:
+            return ""
+        since_ms = (time.time() - _BEFORE_WINDOW_S) * 1000
+        recent = [
+            event
+            for event in service.store.list_events(turn.session_id, tail=_STATE_EVENTS)
+            if event.get("ts_ms", 0) >= since_ms
+        ]
+        said = [row["content"] for row in person_words(recent)]
+        if said and said[-1].strip() == turn.user_text.strip():
+            said.pop()  # the message being answered: the order's own words
+        return "\n".join(said[-_BEFORE_MESSAGES:])[-_BEFORE_CHARS:]
 
     def _listen(self, service: Any) -> None:
         from dodaios.orchestrator.verification.recorder import recorder

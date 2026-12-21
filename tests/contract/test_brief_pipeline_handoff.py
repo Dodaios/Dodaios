@@ -15,6 +15,7 @@ from dodaios.agent_chat.events import make_event
 from dodaios.briefs import log as brief_log
 from dodaios.briefs import standing
 from dodaios.briefs.profiles import CODEX
+from dodaios.core.chat_turn import ChatTurn, current_chat_turn
 from dodaios.orchestrator import jobs
 from tests.contract.test_workspace_chat_threads import (  # noqa: F401 - fixtures
     Rig,
@@ -86,6 +87,31 @@ async def test_the_revision_is_sent_assembled_and_the_thread_shows_the_brief(rig
     )
     assert message["payload"]["typed"] == STRONG
     assert result["brief"]["brief_id"].startswith("brief_")
+
+
+async def _asked_in_a_chat(rig: Rig, *said: str) -> dict[str, Any]:
+    """Create an agent from a lead chat in which the person said ``said``, the last now."""
+    lead = rig.service.create_session(provider="claude-api", surface="jarvis")
+    for text in said:
+        rig.service.store.append_event(lead.session_id, make_event("user_message", {"text": text}))
+    token = current_chat_turn.set(ChatTurn(lead.session_id, "t1", said[-1], True, "trace"))
+    try:
+        return await rig.orchestrator.run(
+            {"action": "create", "cli": "Codex", "prompt": STRONG + " Do not merge."}
+        )
+    finally:
+        current_chat_turn.reset(token)
+
+
+async def test_a_limit_from_the_message_before_is_still_the_persons(rig: Rig, briefs_on):
+    nobodys = await _asked_in_a_chat(rig, "yes, go ahead")
+    theirs = await _asked_in_a_chat(
+        rig, "the upload is broken, fix it, but do not merge yet", "yes, go ahead"
+    )
+
+    assert nobodys["status"] == "needs_revision", nobodys
+    assert [row["code"] for row in nobodys["fix"]] == ["git_brake"]
+    assert theirs["status"] == "created", theirs
 
 
 async def test_no_effort_named_means_the_job_decides_and_a_named_one_stays(rig: Rig, briefs_on):

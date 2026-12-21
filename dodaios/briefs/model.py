@@ -96,6 +96,10 @@ class Order:
     recipient: Recipient = field(default_factory=Recipient)
     #: The person's own message the order came out of, verbatim; empty when unknown.
     person_words: str = ""
+    #: What they said in the same conversation shortly before it. An order often
+    #: comes out of more than one message and the last may only say "yes": read
+    #: for the limits they set, never sent to the agent.
+    said_before: str = ""
     #: The person's standing wishes for every brief (``dodaios.core.brief_wishes``).
     wishes: str = ""
     #: The writer's own conversation, for the one-revision bookkeeping.

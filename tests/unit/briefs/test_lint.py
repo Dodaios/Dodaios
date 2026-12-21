@@ -133,6 +133,27 @@ def test_without_the_persons_words_a_git_brake_is_only_noted():
     assert "git_brake" not in _codes(found)
 
 
+def test_a_limit_they_set_one_message_earlier_still_holds():
+    draft = BriefDraft(task="Fix the upload. Do not merge.", criteria=GOOD.criteria)
+    earlier = "can you fix the upload? but do not merge it yet, I look at it first"
+    answered = Order(
+        writer="lead", draft=draft, person_words="yes, go ahead", said_before=earlier
+    )
+    assert "git_brake" not in _codes(lint.check(answered))
+    # Without that message the limit is nobody's.
+    assert "git_brake" in _codes(lint.check(_order(draft, said="yes, go ahead")))
+
+
+def test_an_earlier_limit_does_not_make_a_new_request_an_analysis():
+    # "don't push yet" belonged to the order before; this request is its own.
+    draft = BriefDraft(task="The build takes ten minutes. Find the cause and fix it.")
+    order = Order(
+        writer="lead", draft=draft, person_words="check why the build is slow",
+        said_before="fix the login, but don't push yet",
+    )
+    assert "change_not_asked" not in _codes(lint.check(order))
+
+
 def test_read_only_is_not_added_to_a_request_for_a_change():
     draft = BriefDraft(task="Look into the upload. Report only; change nothing.")
     found = lint.check(_order(draft, said="fix the upload, it is broken"))

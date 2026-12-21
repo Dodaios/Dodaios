@@ -40,6 +40,7 @@ from dodaios.briefs.profiles import Profile, profile_for
 from dodaios.rsi import domains
 
 __all__ = [
+    "BEFORE_KEY",
     "PARTS_KEY",
     "WORDS_KEY",
     "Delivery",
@@ -65,6 +66,8 @@ log = logging.getLogger(__name__)
 PARTS_KEY: Final[str] = "_brief_parts"
 #: The argument a tool without a chat turn (a voice call) passes the person's words in.
 WORDS_KEY: Final[str] = "_person_words"
+#: The argument a hand-off passes the person's earlier messages of the conversation in.
+BEFORE_KEY: Final[str] = "_person_before"
 #: The longest a hand-off waits for the look-up and the check. Everything
 #: inside has its own, shorter limit; this one holds when the machine itself
 #: is slow.
@@ -152,6 +155,7 @@ def order_from(
         draft=_draft(args),
         recipient=recipient,
         person_words=words,
+        said_before=str(args.get(BEFORE_KEY) or ""),
         wishes=_wishes(),
         writer_session=session or conversation,
     )

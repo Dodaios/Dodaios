@@ -170,6 +170,12 @@ structural or scope hazards hold a brief back once for revision:
 - a git limit the person did not ask for, a "change nothing" on a request for a
   change, or a change ordered when they asked for an analysis only.
 
+A limit in a brief is the person's when they set it in the message the order
+came out of or shortly before it: an order often comes out of more than one
+message, and the last may only say "yes, go". So the check also reads their
+last three messages of the same conversation from the half hour before. Those
+are read for limits only and are never sent to the agent.
+
 Style observations (numbered procedures, vague words, missing or generic
 done-when lines, capital-letter rules, unlabelled guesses, non-English prose,
 missing starting points) are recorded passively as notes in `briefs.db` and
