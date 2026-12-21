@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,7 +19,12 @@ from typing import Any
 import pytest
 
 from dodaios.agent_chat import plain_chat
-from dodaios.agent_chat.runner_cli import claude_cloud_stream, cloud_runner
+from dodaios.agent_chat.runner_cli import (
+    claude_cloud_stream,
+    cloud_runner,
+    codex_cloud_wham,
+    codex_cloud_ws,
+)
 from dodaios.agent_chat.runner_cli import drive as drive_mod
 
 
@@ -230,3 +236,185 @@ def test_pictures_go_natively_only_where_they_arrive(
 ) -> None:
     """Where the CLI cannot take the picture, its description stays in the prompt."""
     assert plain_chat.native_images_reach(runner, computer_id) is reaches
+
+
+@pytest.mark.asyncio
+async def test_cloud_wait_has_no_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = asyncio.get_running_loop()
+    clock = loop.time
+    elapsed = 0.0
+    monkeypatch.setattr(loop, "time", lambda: clock() + elapsed)
+    client = codex_cloud_ws._CodexCloudWsClient(None, _Handle(), new_thread=False)
+    task = asyncio.create_task(codex_cloud_ws._wait_for_turn_or_cancel(client, None))
+    await asyncio.sleep(0)
+    elapsed += 7 * 86400
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert not task.done()
+    client.turn_done.set()
+    assert await task is False
+    assert client.turn_status == "done"
+
+
+@pytest.mark.asyncio
+async def test_unchanged_pending_status_survives_days(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loop = asyncio.get_running_loop()
+    clock = loop.time
+    elapsed = 0.0
+    monkeypatch.setattr(loop, "time", lambda: clock() + elapsed)
+
+    async def advance(*args: Any) -> bool:
+        nonlocal elapsed
+        elapsed += 86400
+        return False
+
+    replies = iter(["[PENDING]", "[PENDING]", "[READY]"])
+
+    async def status(*args: Any, **kwargs: Any):
+        return 1, next(replies), "", False
+
+    monkeypatch.setattr(cloud_runner, "_run_subproc", status)
+    monkeypatch.setattr(cloud_runner, "_sleep_cancellable", advance)
+    state, _, stopped = await cloud_runner._poll_codex_task(
+        ["codex"], "task", cwd=tmp_path, env={}, cancel=None
+    )
+    assert (state, stopped) == ("ready", False)
+    queued = codex_cloud_wham.CodexTaskDetails("task", "pending", "queued", "", (), (), "", "")
+    ready = codex_cloud_wham.CodexTaskDetails("task", "ready", "completed", "", (), (), "", "")
+    snapshots = iter([queued, None, queued, ready])
+    monkeypatch.setattr(codex_cloud_wham, "_sleep_wait", advance)
+    monkeypatch.setattr(codex_cloud_wham, "get_wham_task_details", lambda *a, **kw: next(snapshots))
+    assert await codex_cloud_wham.poll_wham_task(
+        _Handle(), "task", env={}, cancel=None, reattach=True
+    ) == (ready, False)
+
+
+@pytest.mark.asyncio
+async def test_quiet_stream_retries_unknown_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(claude_cloud_stream, "_IDLE_LIMIT_S", 0.0)
+    ctx = SimpleNamespace(has_pending_prompts=lambda: False, idle_for=lambda: 86400, cse_id="s")
+
+    async def offline(*args: Any) -> str:
+        return ""
+
+    monkeypatch.setattr(claude_cloud_stream, "_session_status", offline)
+    assert await claude_cloud_stream._still_working(None, ctx)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("acknowledged", [False, True])
+async def test_socket_loss_resumes_without_repeating_prompt_or_progress(
+    monkeypatch: pytest.MonkeyPatch,
+    acknowledged: bool,
+) -> None:
+    from websockets.asyncio.server import serve
+
+    calls = []
+    progress = {"id": "p", "type": "agentMessage", "text": "Working", "phase": "commentary"}
+    final = {"id": "f", "type": "agentMessage", "text": "Done"}
+    turn = {"id": "original", "status": "completed", "items": [progress, final]}
+
+    async def server(ws: Any) -> None:
+        async for raw in ws:
+            req = json.loads(raw)
+            method = req["method"]
+            calls.append(method)
+            if "id" not in req:
+                continue
+            result = {}
+            if method == "turn/start":
+                if not acknowledged:
+                    await ws.close()
+                    return
+                result = {"turn": {"id": "original"}}
+            elif method == "thread/start":
+                result = {"thread": {"id": "thread"}}
+            elif method == "thread/resume":
+                assert req["params"] == {"threadId": "thread"}
+                result = {"thread": {"id": "thread", "turns": [turn]}}
+            await ws.send(json.dumps({"id": req["id"], "result": result}))
+            if method == "turn/start":
+                frame = {"method": "item/completed", "params": {"item": progress}}
+                await ws.send(json.dumps(frame))
+                await ws.close()
+
+    handle = _Handle()
+    async with serve(server, "127.0.0.1", 0) as listener:
+        port = listener.sockets[0].getsockname()[1]
+        monkeypatch.setenv("DODAIOS_CODEX_CLOUD_WS", "1")
+        monkeypatch.setenv("DODAIOS_CODEX_CLOUD_WS_URL", f"ws://127.0.0.1:{port}/")
+        async with asyncio.timeout(8):
+            result = await codex_cloud_ws.run_codex_cloud_ws_turn(
+                handle,
+                prompt="Go",
+                access_token="fake",  # noqa: S106
+                cancel=handle.cancel,
+            )
+    if not acknowledged:
+        assert result.admitted and result.status == "error"
+        assert calls.count("turn/start") == 1
+        return
+    assert result.admitted and result.status == "done"
+    assert calls.count("turn/start") == calls.count("thread/resume") == 1
+    assert [e["payload"]["text"] for e in handle.events if e["kind"] == "assistant_text"] == [
+        "Working",
+        "Done",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rejected_cloud_read_ends_even_while_waiting_for_followup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def denied(*args: Any) -> None:
+        raise urllib.error.HTTPError("https://example.invalid", 403, "Denied", None, None)
+
+    monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda env: ("fake", "acct"))
+    monkeypatch.setattr(codex_cloud_wham, "_chatgpt_get_json", denied)
+    async with asyncio.timeout(5):
+        result, stopped = await codex_cloud_wham.poll_wham_task(
+            _Handle(), "task", env={}, cancel=None, parent_id="parent"
+        )
+    assert not stopped and result is not None
+    assert result.state == "failed" and "403" in result.error
+
+
+@pytest.mark.asyncio
+async def test_stop_interrupts_the_active_cloud_turn() -> None:
+    calls = []
+
+    async def call(method: str, params: dict[str, str], **kwargs: Any) -> None:
+        calls.append((method, params))
+
+    handle = _Handle()
+    client = SimpleNamespace(
+        turn_done=asyncio.Event(), thread_id="thread", active_turn_id="active", call=call
+    )
+    handle.cancel.set()
+    assert await codex_cloud_ws._wait_for_turn_or_cancel(client, handle.cancel)
+    assert calls == [("turn/interrupt", {"threadId": "thread", "turnId": "active"})]
+
+
+@pytest.mark.asyncio
+async def test_offline_reattach_does_not_finish_after_silence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    replies = iter([503, 200])
+    ctx = SimpleNamespace(idle_for=lambda: 86400, is_turn_done=lambda: True)
+
+    async def fetch(*args: Any, **kwargs: Any) -> int:
+        return next(replies)
+
+    async def backoff(*args: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(claude_cloud_stream, "_fetch_paged_events", fetch)
+    monkeypatch.setattr(claude_cloud_stream, "_wait_backoff", backoff)
+    assert await claude_cloud_stream._catch_up_on_reattach(None, ctx, "s", None, None) == (
+        True,
+        None,
+    )
+    assert list(replies) == []
