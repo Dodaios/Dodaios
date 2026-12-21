@@ -1,6 +1,6 @@
 import { createContext, useMemo } from "react";
 import { pullRequestOfUrl } from "@/store/idePullRequest";
-import { useThreadGitHub } from "@/components/agentic/useSessionGitHub";
+import { usePassiveThreadGitHub } from "@/components/agentic/useSessionGitHub";
 import { pullRequestsOf } from "@/components/agentic/threads/ThreadPullRequests";
 import { rewriteMarkdownProse } from "./chatLinks";
 import type { TimelineItem, TurnItem } from "./reduce";
@@ -39,14 +39,13 @@ function validRepo(repo: string | null | undefined): string | null {
 export function extractTurnPullRequests(turn: TurnItem): Map<number, string> {
   const found = new Map<number, string>();
   const scan = (text: string) => {
-    if (!text.includes("github.com/")) return;
+    if (!text.includes("/pull/")) return;
     GITHUB_PR_URL_RE.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = GITHUB_PR_URL_RE.exec(text)) !== null) {
-      const repo = validRepo(match[1]);
-      const num = Number(match[2]);
-      if (repo && Number.isSafeInteger(num) && !found.has(num)) {
-        found.set(num, repo);
+      const ref = pullRequestOfUrl(match[0]);
+      if (ref && !found.has(ref.number)) {
+        found.set(ref.number, ref.repo);
       }
     }
   };
@@ -70,7 +69,7 @@ export function extractTurnPullRequests(turn: TurnItem): Map<number, string> {
 
 function collectMarkdownPrs(markdown: string, base?: ReadonlyMap<number, string>): Map<number, string> {
   const known = new Map<number, string>(base);
-  if (markdown.includes("github.com/")) {
+  if (markdown.includes("/pull/")) {
     GITHUB_PR_URL_RE.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = GITHUB_PR_URL_RE.exec(markdown)) !== null) {
@@ -143,7 +142,7 @@ export function useThreadPullRequestContext(
   sessionId: string | null,
   timelineItems: readonly TimelineItem[],
 ): ChatPullRequestRepoContext {
-  const { status: threadGitHub } = useThreadGitHub(
+  const threadGitHub = usePassiveThreadGitHub(
     sessionId && !sessionId.startsWith("agent:") ? sessionId : undefined,
   );
   return useMemo<ChatPullRequestRepoContext>(() => {
