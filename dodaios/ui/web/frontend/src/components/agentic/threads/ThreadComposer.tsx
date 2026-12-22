@@ -47,7 +47,7 @@ import {
   useBrowserAnnotationsStore,
   type BrowserAnnotationBundle,
 } from "../sidePanel/browser/browserAnnotations";
-import { QuestionPanel } from "./ThreadQuestionPanel";
+import { QuestionPanel, useOpenQuestion } from "./ThreadQuestionPanel";
 import { ThreadCloudShortcut } from "./ThreadHandoff";
 
 /**
@@ -826,10 +826,11 @@ export function ThreadComposer({
 
   const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || fileComments.length > 0 || debugContext.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
   const error = problem || lastError || "";
+  const hasOpenQuestion = useOpenQuestion(timeline) !== null;
 
   return <div className="selection-text-only mx-auto w-full max-w-[760px]">
     {error && <p role="alert" className="mb-2 px-4 text-xs text-destructive">{error}</p>}
-    {tray}
+    {!hasOpenQuestion && tray}
     <QueuedMessages sessionId={activeSessionId} entries={rows} paused={paused} running={running} steers={steers}
       onPausedChange={setPaused} onProblem={setProblem} onGiveBack={giveBackHere} />
     <QuestionPanel key={`q:${threadKey}`} timeline={timeline} />

@@ -1,8 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatEvent, AgentChatProvider, AgentChatSession } from "@/lib/agentChatApi";
+import { EMPTY_TIMELINE } from "@/components/agentchat/reduce";
 import { createAgentChatStore } from "@/store/agentChat";
 import { ThreadComposer } from "./ThreadComposer";
+import { SubagentDock } from "./ThreadSubagents";
+import { listSubagents } from "./subagents";
 import { useRecalledMessages } from "./recalledMessages";
 import { ThreadChatContext } from "./threadModel";
 import { useComposerQuotesStore } from "./threadQuotes";
@@ -20,10 +23,11 @@ const provider: AgentChatProvider = {
 
 let nextThread = 0;
 
-function mount({ existing = true, connected = true, prepareDraft = vi.fn(async () => "/worktree") }: {
+function mount({ existing = true, connected = true, prepareDraft = vi.fn(async () => "/worktree"), tray }: {
   existing?: boolean;
   connected?: boolean;
   prepareDraft?: () => Promise<string | null>;
+  tray?: React.ReactNode;
 } = {}) {
   const threadKey = `composer-${++nextThread}`;
   const store = createAgentChatStore("agent", "threads");
@@ -46,24 +50,26 @@ function mount({ existing = true, connected = true, prepareDraft = vi.fn(async (
     send, cancel, setDraft,
   }));
 
-  const composer = (key = threadKey, onScreen = true) => (
+  const composer = (key = threadKey, onScreen = true, currentTray = tray) => (
     <ThreadChatContext.Provider value={store}>
       <ThreadComposer threadKey={key} prepareDraft={prepareDraft} onSessionCreated={onSessionCreated}
-        autoFocusNonce={0} onScreen={onScreen} />
+        autoFocusNonce={0} onScreen={onScreen} tray={currentTray} />
     </ThreadChatContext.Provider>
   );
   const view = render(composer());
   const box = screen.getByTestId("thread-composer-input") as HTMLTextAreaElement;
   const write = (value: string) => fireEvent.change(box, { target: { value } });
   const clickSend = () => fireEvent.click(screen.getByTestId("thread-send"));
-  const show = (key?: string, onScreen?: boolean) => view.rerender(composer(key, onScreen));
+  const show = (key?: string, onScreen?: boolean, currentTray?: React.ReactNode) =>
+    view.rerender(composer(key, onScreen, currentTray === undefined ? tray : currentTray));
   return { store, session, send, cancel, setDraft, onSessionCreated, threadKey, box, write, clickSend, show };
 }
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 afterEach(() => {
@@ -466,5 +472,177 @@ describe("ThreadComposer", () => {
     write("Just text");
     clickSend();
     expect(send).toHaveBeenCalledExactlyOnceWith("Just text", [], [], expect.any(Function), undefined);
+  });
+
+  it("hides the entire sub-agent tray while a question card is open and restores it with live status", () => {
+    const { store, threadKey, show } = mount();
+    const renderDock = () => {
+      const entries = listSubagents(store.getState().timeline.items);
+      return <SubagentDock entries={entries} openId={null} onOpen={vi.fn()} />;
+    };
+    act(() => {
+      store.getState().ingest({ seq: 1, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1" } });
+      store.getState().ingest({
+        seq: 2, ts_ms: 1010, kind: "subagent_started",
+        payload: { turn_id: "t1", agent_id: "a1", description: "Audit layout", status: "running", background: true },
+      });
+    });
+    show(threadKey, true, renderDock());
+
+    // Expand the dock so header, progress bar and rows are all visible before the question arrives.
+    fireEvent.click(screen.getByTestId("thread-subagent-dock-toggle"));
+    expect(screen.getByTestId("thread-subagent-dock")).toBeTruthy();
+    expect(screen.getByTestId("thread-subagent-dock-list")).toBeTruthy();
+    expect(screen.getByTestId("thread-subagent-progress")).toBeTruthy();
+
+    // Open a question card: the entire sub-agent tray must disappear with no leftover strip.
+    act(() => {
+      store.getState().ingest({
+        seq: 3, ts_ms: 1020, kind: "question_required",
+        payload: {
+          turn_id: "t1", question_id: "q1",
+          questions: [{ question: "Which section?", options: [{ label: "Heading" }, { label: "Body" }] }],
+        },
+      });
+    });
+    show(threadKey, true, renderDock());
+    expect(screen.getByTestId("thread-question")).toBeTruthy();
+    expect(screen.queryByTestId("thread-subagent-dock")).toBeNull();
+    expect(screen.queryByTestId("thread-subagent-dock-list")).toBeNull();
+    expect(screen.queryByTestId("thread-subagent-progress")).toBeNull();
+
+    // Collapsing the question card keeps the panel open, so the tray stays hidden.
+    fireEvent.click(screen.getByRole("button", { name: /close/i }));
+    expect(screen.queryByTestId("thread-subagent-dock")).toBeNull();
+
+    // Sub-agent finishes while the question is open, then question resolves: tray restores with "done" status.
+    act(() => {
+      store.getState().ingest({
+        seq: 4, ts_ms: 1030, kind: "subagent_finished",
+        payload: { turn_id: "t1", agent_id: "a1", status: "done", summary: "All clean" },
+      });
+      store.getState().ingest({
+        seq: 5, ts_ms: 1040, kind: "question_resolved",
+        payload: { turn_id: "t1", question_id: "q1", answers: [{ option_index: 0 }] },
+      });
+    });
+    show(threadKey, true, renderDock());
+    expect(screen.queryByTestId("thread-question")).toBeNull();
+    expect(screen.getByTestId("thread-subagent-dock")).toBeTruthy();
+    expect(screen.getByTestId("thread-subagent-count").textContent).toContain("1 sub-agent");
+    expect(screen.getByTestId("thread-subagent-count").textContent).not.toContain("working");
+  });
+
+  it("keeps the sub-agent tray hidden across multiple questions, submission delays, and errors", async () => {
+    const firstSubmit = deferred<void>();
+    const retrySubmit = deferred<void>();
+    const submitQuestion = vi.fn()
+      .mockImplementationOnce(() => firstSubmit.promise)
+      .mockImplementationOnce(() => retrySubmit.promise);
+    const { store, threadKey, show } = mount();
+    store.setState({ submitQuestion });
+
+    const renderDock = () => (
+      <SubagentDock entries={listSubagents(store.getState().timeline.items)} openId={null} onOpen={vi.fn()} />
+    );
+    act(() => {
+      store.getState().ingest({ seq: 1, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1" } });
+      store.getState().ingest({
+        seq: 2, ts_ms: 1010, kind: "subagent_started",
+        payload: { turn_id: "t1", agent_id: "a1", description: "Check docs", background: true },
+      });
+      store.getState().ingest({
+        seq: 3, ts_ms: 1020, kind: "question_required",
+        payload: {
+          turn_id: "t1", question_id: "q-multi",
+          questions: [
+            { question: "First choice?", options: [{ label: "Alpha" }, { label: "Beta" }] },
+            { question: "Second choice?", options: [{ label: "One" }, { label: "Two" }] },
+          ],
+        },
+      });
+    });
+    show(threadKey, true, renderDock());
+    expect(screen.queryByTestId("thread-subagent-dock")).toBeNull();
+
+    // Advance from question 1 to question 2.
+    fireEvent.click(screen.getByRole("button", { name: /Alpha/i }));
+    expect(screen.getByText("Second choice?")).toBeTruthy();
+    expect(screen.queryByTestId("thread-subagent-dock")).toBeNull();
+
+    // Pick question 2 and submit: stays hidden while request is in-flight.
+    fireEvent.click(screen.getByRole("button", { name: /One/i }));
+    fireEvent.click(screen.getByTestId("thread-question-continue"));
+    await waitFor(() => expect(submitQuestion).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("thread-subagent-dock")).toBeNull();
+
+    // Submission fails with an error: panel stays open with alert and tray stays hidden.
+    await act(async () => {
+      firstSubmit.reject(new Error("Network timeout"));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByText("Network timeout")).toBeTruthy());
+    expect(screen.queryByTestId("thread-subagent-dock")).toBeNull();
+
+    // Retry succeeds, stays hidden until the server's question_resolved arrives, then restores.
+    fireEvent.click(screen.getByTestId("thread-question-continue"));
+    await waitFor(() => expect(submitQuestion).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("thread-subagent-dock")).toBeNull();
+    await act(async () => {
+      retrySubmit.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("thread-subagent-dock")).toBeNull();
+    act(() => {
+      store.getState().ingest({
+        seq: 4, ts_ms: 1050, kind: "question_resolved",
+        payload: { turn_id: "t1", question_id: "q-multi", answers: [{ option_index: 0 }, { option_index: 0 }] },
+      });
+    });
+    show(threadKey, true, renderDock());
+    expect(screen.queryByTestId("thread-question")).toBeNull();
+    expect(screen.getByTestId("thread-subagent-dock")).toBeTruthy();
+  });
+
+  it("updates tray visibility immediately when switching between threads with and without open questions", () => {
+    const { store, session, threadKey, show } = mount();
+    const renderDock = () => (
+      <SubagentDock entries={listSubagents(store.getState().timeline.items)} openId={null} onOpen={vi.fn()} />
+    );
+    act(() => {
+      store.getState().ingest({ seq: 1, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1" } });
+      store.getState().ingest({
+        seq: 2, ts_ms: 1010, kind: "subagent_started",
+        payload: { turn_id: "t1", agent_id: "a1", description: "Worker A", background: true },
+      });
+      store.getState().ingest({
+        seq: 3, ts_ms: 1020, kind: "question_required",
+        payload: {
+          turn_id: "t1", question_id: "q-thread-1",
+          questions: [{ question: "Proceed?", options: [{ label: "Go" }] }],
+        },
+      });
+    });
+    show(threadKey, true, renderDock());
+    expect(screen.getByTestId("thread-question")).toBeTruthy();
+    expect(screen.queryByTestId("thread-subagent-dock")).toBeNull();
+
+    // Switch to another thread that has sub-agents but no open question.
+    const otherKey = "composer-other-thread";
+    act(() => {
+      store.setState({
+        activeSessionId: otherKey,
+        activeSession: { ...session, session_id: otherKey },
+        timeline: EMPTY_TIMELINE,
+      });
+      store.getState().ingest({ seq: 1, ts_ms: 2000, kind: "turn_started", payload: { turn_id: "t2" } });
+      store.getState().ingest({
+        seq: 2, ts_ms: 2010, kind: "subagent_started",
+        payload: { turn_id: "t2", agent_id: "a2", description: "Worker B", background: true },
+      });
+    });
+    show(otherKey, true, renderDock());
+    expect(screen.queryByTestId("thread-question")).toBeNull();
+    expect(screen.getByTestId("thread-subagent-dock")).toBeTruthy();
   });
 });
