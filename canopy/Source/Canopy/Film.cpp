@@ -213,6 +213,11 @@ bool Film::Take(FString Name, int Id, bool Cut)
                 Name == TEXT("ferry") || Name == TEXT("neighbors");
     Clearance = 1.;
     Track = V::ZeroVector;
+    Piloting = Lever = ChartDetail = false;
+    Powered = true;
+    Rudder = Throttle = InputTime = 0.;
+    FerryLights = -1;
+    FerryView = 0;
     Scene = Name;
     Seat = Id;
     End = Destination;
@@ -232,6 +237,39 @@ void Film::Steer(const J& Event)
     const double DX = FMath::Clamp(Num(Event, TEXT("x")), -1., 1.);
     const double DY = FMath::Clamp(Num(Event, TEXT("y")), -1., 1.);
     const FString Op = Word(Event, TEXT("type"));
+    if (Op == TEXT("helm") && Scene == TEXT("ferry"))
+    {
+        const FString Action = Word(Event, TEXT("action"));
+        if (Action == TEXT("lights"))
+            FerryLights = FerryLights == 1 ? 0 : 1;
+        else if (Action == TEXT("chart"))
+            ChartDetail = !ChartDetail;
+        else if (Action == TEXT("power") || Action == TEXT("auto"))
+        {
+            if (Action == TEXT("power"))
+                Powered = !Powered;
+            Piloting = Action == TEXT("power") || !Powered || !Piloting;
+            Rudder = Throttle = InputTime = 0.;
+            Lever = false;
+        }
+        else if (Action.IsEmpty() && Powered)
+        {
+            Piloting = true;
+            Rudder = DX;
+            Throttle = DY;
+            Lever = Flag(Event, TEXT("lever"));
+            InputTime = FPlatformTime::Seconds();
+        }
+        const int Next = FMath::Clamp(int(Num(Event, TEXT("value"))), 1, 4);
+        if (Next != FerryView)
+        {
+            FerryView = Next;
+            InTransit = false;
+            Snapped = true;
+            Track = V::ZeroVector;
+        }
+        return;
+    }
     if (Scene == TEXT("player"))
     {
         if (Op == TEXT("stride"))
@@ -325,6 +363,19 @@ void Film::Steer(const J& Event)
     Ease = 17.;
     Scene = TEXT("free");
 }
+void Film::Ferry(const T& Pose)
+{
+    if (FerryView == 2 || FerryView == 3)
+    {
+        const auto Local = [&](double X, double Y, double Z) { return Pose.TransformPosition(Point(X, Y, Z)); };
+        End = FerryView == 2 ? Shot(Local(-.47, -.77, 1.72), Local(-.37, -2., 1.19), 94.)
+                             : Shot(Local(0., 2.38, 1.74), Local(0., -1., 1.32), 90.);
+        Now = End;
+        return;
+    }
+    Attach(Pose.GetLocation(), Pose.GetUnitAxis(EAxis::Y));
+}
+
 void Film::Attach(V Position, V Direction, double Boarding)
 {
     if (!Following)
@@ -355,8 +406,13 @@ void Film::Attach(V Position, V Direction, double Boarding)
     }
     else if (Scene == TEXT("ferry"))
     {
-        Target = Shot(Position - Front * 1340. - Side * 970. + V(0., 0., 575.),
-                      Position - Front * 116. + V(0., 0., 91.), 58.);
+        if (FerryView == 1)
+            Target = Shot(Position - Front * 1250. + V(0., 0., 620.), Position + V(0., 0., 67.), 64.);
+        else if (FerryView == 4)
+            Target = Shot(Position + Front * 1090. + Side * 570. + V(0., 0., 520.), Position + V(0., 0., 94.), 53.);
+        else
+            Target = Shot(Position - Front * 1340. - Side * 970. + V(0., 0., 575.),
+                          Position - Front * 116. + V(0., 0., 91.), 58.);
     }
     else if (Map == 1)
         Target = Shot(Position - Front * 817. + Side * 148. + V(0., 0., 234.),
@@ -701,7 +757,23 @@ void Film::Move(float Delta, Freight* Cargo)
         Now.Fov = FMath::Lerp(Now.Fov, End.Fov, Weight);
     }
     Eye = Now.Position();
-    Eye.Z = FMath::Max(Eye.Z, 26.);
+    if (Scene == TEXT("ferry") && !InTransit)
+    {
+        // The camera crosses the suspension bridge up to 16 m before or after the boat.
+        // Ease the actual eye below the deck, including during turns and reverse travel.
+        const double Gap = FMath::Abs(Eye.X - 3580.);
+        const double Lift = FMath::SmoothStep(350., 1500., Gap);
+        Eye.Z = FMath::Min(Eye.Z, FMath::Lerp(26., 360., Lift));
+
+        // Keep exterior views offshore of the covered boarding pier, including its corners.
+        if (FerryView != 2 && FerryView != 3)
+        {
+            const double Approach = FMath::SmoothStep(1600., 2900., FMath::Abs(Eye.X + 3750.));
+            Eye.Y = FMath::Lerp(FMath::Max(Eye.Y, 11550.), Eye.Y, Approach);
+        }
+    }
+    else
+        Eye.Z = FMath::Max(Eye.Z, 26.);
     if (!InTransit && (Scene == TEXT("walk") || Scene == TEXT("free") || Scene == TEXT("player")) &&
         Now.Range < 1080.)
     {

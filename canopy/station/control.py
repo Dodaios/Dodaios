@@ -24,6 +24,31 @@ def in_range(number: Any, lo: float, hi: float) -> bool:
     return type(number) in (float, int) and lo <= number <= hi and math.isfinite(number)
 
 
+def valid_helm(event: dict) -> bool:
+    view = event.get("ferryView")
+    state = event.get("helm")
+    if event.get("view") != "ferry" or type(view) is not int or view not in range(5):
+        return False
+    if not isinstance(state, dict):
+        return False
+    fields = {"power", "auto", "detail", "speed", "wheel", "handle", "lights"}
+    pins = {"start", "pilot", "lamp", "rim", "grip", "chart"} if view == 2 else set()
+    if not fields <= state.keys() <= fields | pins:
+        return False
+    if any(type(state[k]) is not bool for k in ("power", "auto", "detail")):
+        return False
+    if not in_range(state["speed"], -1.21, 4.01) or not in_range(state["lights"], -1, 1):
+        return False
+    if any(not in_range(state[k], -1, 1) for k in ("wheel", "handle")):
+        return False
+    return all(
+        isinstance(state[k], dict)
+        and state[k].keys() == {"x", "y"}
+        and all(in_range(v, 0, 1) for v in state[k].values())
+        for k in pins & state.keys()
+    )
+
+
 def parse_command(data: Any) -> dict | None:
     if not isinstance(data, dict):
         return None
@@ -91,7 +116,19 @@ def parse_command(data: Any) -> dict | None:
             if not in_range(data.get(axis), -1, 1):
                 return None
             out[axis] = data[axis]
-    elif kind in ("pan", "orbit", "zoom", "pick"):
+    elif kind in ("pan", "orbit", "zoom", "pick", "helm"):
+        if kind == "helm":
+            if type(value) is not int or not 1 <= value <= 4:
+                return None
+            out["value"] = value
+            if "action" in data:
+                if data["action"] not in ("lights", "chart", "power", "auto", "view"):
+                    return None
+                out["action"] = data["action"]
+            if "lever" in data:
+                if type(data["lever"]) is not bool:
+                    return None
+                out["lever"] = data["lever"]
         for key in ("x", "y"):
             p = data.get(key, 0)
             if not in_range(p, 0 if kind == "pick" else -1, 1):

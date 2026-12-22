@@ -48,6 +48,65 @@ inline Passage Sail(double Seconds, double Length, double Pier)
     return {Pier + Cruise * (T - Ramp * .5), Cruise};
 }
 
+// Pilot input is measured in simulated seconds. The surveyed channel narrows
+// at the landing so even hard rudder cannot carry the bow through the pier.
+struct Helm
+{
+    Passage Trip{};
+    double Offset = 0., Angle = 0., Clock = 0.;
+    bool Manual = false;
+    double Charge = 1.;
+    double Wheel = 0., Handle = 0.;
+
+    void Step(double Time, double Dt, double Length, double Pier, bool Driving, double Rudder, double Throttle,
+              bool SetSpeed = false)
+    {
+        if (!Manual)
+            Trip = Sail(Time + Clock, Length, Pier);
+        if (Driving)
+        {
+            if (SetSpeed)
+            {
+                const double Target = Throttle * (Throttle < 0. ? 1.2 : 4.);
+                Trip.Speed += std::clamp(Target - Trip.Speed, -1.65 * Dt, 1.65 * Dt);
+            }
+            else
+            {
+                Trip.Speed = std::clamp(Trip.Speed + Throttle * Dt * 1.65, -1.2, 4.);
+                if (Throttle == 0.)
+                    Trip.Speed *= std::exp(-.65 * Dt);
+            }
+            Trip.Meters += Trip.Speed * Dt;
+        }
+        else if (Manual)
+        {
+            // Invert the acceleration and deceleration ramps to rejoin at the same position.
+            const double D = std::fmod(std::fmod(Trip.Meters - Pier, Length) + Length, Length);
+            double Phase = D / 2.7 + 3.;
+            if (D < 8.1)
+                Phase = std::sqrt(12. * D / 2.7);
+            else if (Length - D < 8.1)
+                Phase = Length / 2.7 + 6. - std::sqrt(12. * (Length - D) / 2.7);
+            Clock = Phase + Length / 2.7 + 14. - (Length - Pier) / 2.7 - 3. - Time;
+        }
+        Manual = Driving;
+        // A simulated electric pack recharges at rest and discharges with propulsive load.
+        const double Load = std::abs(Trip.Speed) / 4.;
+        Charge = std::clamp(Charge + Dt * (Load < .015 ? .003 : -Load * Load / 1800.), 0., 1.);
+        const double Demand = Driving ? Throttle : Trip.Speed / 4.;
+        Handle += (Demand - Handle) * (1. - std::exp(-12. * Dt));
+        Wheel += ((Driving ? Rudder : 0.) - Wheel) * (1. - std::exp(-13. * Dt));
+        const double Gap = std::abs(std::remainder(Trip.Meters - Pier, Length));
+        const double Width = std::clamp((Gap - 15.) / 18., 0., 1.);
+        const double Turn = Driving ? Rudder * Width * .42 : 0.;
+        Angle += (Turn - Angle) * (1. - std::exp(-4. * Dt));
+        Offset += std::sin(Angle) * Trip.Speed * Dt;
+        if (!Driving)
+            Offset *= std::exp(-Dt);
+        Offset = std::clamp(Offset, -2.2 * Width, 2.2 * Width);
+    }
+};
+
 struct Spring
 {
     double Value = 0., Velocity = 0.;
@@ -108,7 +167,8 @@ public:
         // The hull is 7.9 m long. Apply pressure along both submerged strakes,
         // introduce air at the bows and in each propeller jet, then let it decay.
         std::fill(Pressure.begin(), Pressure.end(), 0.f);
-        const float Speed = float(Boat.Speed / 2.7);
+        const float Speed = float(std::abs(Boat.Speed) / 2.7);
+        const double Jet = Boat.Speed / 2.7;
         const int X0 = int(Boat.X / Cell - Left), Y0 = int(Boat.Y / Cell - Bottom);
         for (int Y = Y0 - 29; Y <= Y0 + 29; ++Y)
             for (int X = X0 - 29; X <= X0 + 29; ++X)
@@ -122,7 +182,9 @@ public:
                 const double Section = std::max(0., 1. - Body);
                 Pressure[I] = float(.34 * Section * Section);
                 const double Bow =
-                    std::max(0., 1. - (Along - 2.72) * (Along - 2.72) - (Side - .31) * (Side - .31) / .16);
+                    Boat.Speed < 0.
+                        ? 0.
+                        : std::max(0., 1. - (Along - 2.72) * (Along - 2.72) - (Side - .31) * (Side - .31) / .16);
                 const double Stern = std::max(0., 1. - (Along + 3.64) * (Along + 3.64) - Side * Side / .35);
                 if (Stern > 0.)
                     Pressure[I] += float(.062 * Speed * Stern * std::sin(Time * 14. + 21. * Side));
@@ -135,8 +197,8 @@ public:
                         std::copysign(1., Across) * Speed * (Bow > 0. ? 1.24 + .32 * Pulse : .08 * Pulse);
                     auto& P = Water[I];
                     P.Air = std::max(P.Air, Speed * float((.92 * Bow + .71 * Stern) * (.85 + .15 * Pulse)));
-                    P.DriftX = float(Out * Boat.FrontY - .58 * Speed * Stern * Boat.FrontX);
-                    P.DriftY = float(-Out * Boat.FrontX - .58 * Speed * Stern * Boat.FrontY);
+                    P.DriftX = float(Out * Boat.FrontY - .58 * Jet * Stern * Boat.FrontX);
+                    P.DriftY = float(-Out * Boat.FrontX - .58 * Jet * Stern * Boat.FrontY);
                 }
             }
         std::fill(Next.begin(), Next.end(), Sample{});

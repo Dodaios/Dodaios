@@ -6,6 +6,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 HERE = Path(__file__).resolve().parent
@@ -41,11 +42,39 @@ def verify_ferry(boat, pivot, deps):
                 raise AssertionError(f"Missing submerged hull at {(x, y)}")
     if mesh.ray_cast((0, 0, -1), (0, 0, 1), 1)[0] is not None:
         raise AssertionError("The water channel between the hulls must be clear")
-    # Check only the annulus, stopping short of the rear seats.
-    for x, z, rim in ((0, 1.885, False), (1.25, 1.885, True), (0, 3.14, True)):
-        hit = mesh.ray_cast((x, 4.3, z), (0, -1, 0), 1.2)[0]
-        if (hit is not None) != rim:
-            raise AssertionError(f"Unexpected stern ring profile at {(x, z)}")
+    # Verify both lounge arms, a clear aisle and headroom under the roof.
+    for x, y, low, high in (
+        (0, 3.53, 1.04, 1.08),
+        (-0.85, 2.65, 1.04, 1.08),
+        (0.85, 2.65, 1.04, 1.08),
+        (0, 2.5, 0.63, 0.65),
+    ):
+        hit = mesh.ray_cast((x, y, 3), (0, 0, -1), 3)[0]
+        if hit is None or not low < hit.z < high:
+            raise AssertionError(f"Unexpected boarding deck at {(x, y)}")
+    for x in (-0.16, 0, 0.16):
+        for i in range(32):
+            if mesh.ray_cast((x, -1 + i * 0.1, 0.66), (0, 0, 1), 1.32)[0] is not None:
+                raise AssertionError("Obstructed cabin aisle")
+    if mesh.ray_cast((-0.47, -0.77, 1.72), (0, -1, 0), 0.95)[0] is not None:
+        raise AssertionError("Blocked helm sightline")
+
+
+def verify_wheel(joint):
+    """Check legroom and the bottom of the speed readout across the full steering range."""
+    mesh = joint.children[0]
+    faces = [poly.vertices[:] for poly in mesh.data.polygons]
+    eye = Vector((-0.47, -0.77, 1.72))
+    for angle in np.linspace(-1.98, 1.98, 21):
+        pose = joint.matrix_local @ Matrix.Rotation(angle, 4, "Y") @ mesh.matrix_local
+        points = [pose @ vertex.co for vertex in mesh.data.vertices]
+        if min(point.z for point in points) - 0.642 < 0.53:
+            raise AssertionError("Wheel enters the knee space above the deck")
+        wheel = BVHTree.FromPolygons(points, faces)
+        for x in (-0.58, -0.48, -0.38):
+            sight = Vector((x, -1.783, 1.488)) - eye
+            if wheel.ray_cast(eye, sight.normalized(), sight.length)[0] is not None:
+                raise AssertionError("Wheel obscures the instrument cluster")
 
 
 def verify_landing(landing):
@@ -86,6 +115,10 @@ def verify():
         return BVHTree.FromObject(members[name], deps)
 
     verify_ferry(members["Horizon 01"], members["GroveFerry"], deps)
+    for name in ("HelmWheel", "HelmThrottle"):
+        if members[name].parent != members["GroveFerry"] or not members[name].children:
+            raise AssertionError(f"Unattached ferry control: {name}")
+    verify_wheel(members["HelmWheel"])
     verify_landing(tree("Marsh landing"))
     ground = tree("Arroyo watershed")
     pavement = tree("Town pavement")

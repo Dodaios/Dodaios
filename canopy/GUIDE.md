@@ -96,7 +96,9 @@ Pausing freezes the loads as well as the world clock. The speed control sets the
 - **Foundry Quay** replaces the timber shell with a brick railway works around an oak courtyard, with warehouses and a waterfront skyline. Follow the train across the arch bridge.
 - **Sienna Mesa** places the studio below stratified cliffs, solar arrays and a cable line. Ride with a suspended cabin to the upper station.
 
-In Redwood Grove, open the camera menu and select **Ride the ferry** to follow the two hulls into the inlet. The launch slows down at the landing, rests for eight seconds and accelerates away. A moving surface grid simulates the wake and foam around the boat. Six points on the hulls sample the same swells as the water material. The boat follows a fixed navigation route.
+In Redwood Grove, open the camera menu and select **Ride the ferry** to follow the two hulls into the inlet. The launch slows down at the landing, rests for eight seconds and accelerates away. A moving surface grid simulates the wake and foam around the boat. Six points on the hulls sample the same swells as the water material. Press **W/S** to accelerate, brake or reverse and **A/D** to steer within the marked ferry channel. The available steering range narrows near the landing. Press **V** to cycle between the helm, passenger aisle, bow and chase cameras. Select the ferry again to return control to the automatic pilot.
+
+In the ferry view, press **V** or tap the camera button next to pause to enter the helm. Drag the wheel around its hub to steer. Release it to center. Drag the throttle up for forward speed or below the middle mark for reverse. The lever holds the selected speed after release. Return it to the middle to stop. **W/S** take over from the lever. The three buttons below the chart switch propulsion, automatic pilot and lighting, from left to right. Tap the chart to change its scale. Switching cameras preserves the driving mode.
 
 The [HORIZON 01 design notes](Docs/Horizon-01.md) include the river illustration and four-view blueprint for the catamaran.
 

@@ -23,7 +23,7 @@ import aiohttp
 from aiohttp import web
 
 from station import PAGES
-from station.control import Seats, Tunnel, parse_command
+from station.control import Seats, Tunnel, parse_command, valid_helm
 from station.delivery import Shelf, catalogue_busy
 from station.history import History
 from station.impressions import MAX_IMAGE, SUFFIXES, PrintError
@@ -1112,6 +1112,8 @@ class Station:
             )
         ):
             return
+        if ("ferryView" in event or "helm" in event) and not valid_helm(event):
+            return
         work_sample = event.get("workshop")
         # A detached renderer runs at a reduced frame rate until idle
         # shutdown. Accept only ticketed machine checkpoints in that window.
@@ -1131,6 +1133,8 @@ class Station:
                 "ready",
                 "selected",
                 "view",
+                "ferryView",
+                "helm",
                 "time",
                 "scene",
                 "speed",
