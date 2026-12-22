@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import { ArrowUp, AtSign, Hammer, ListChecks, Loader2, ShieldAlert, Square } from "lucide-react";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { userAttachments } from "@/components/agentchat/userAttachment";
+import { outboxEntry } from "@/components/agentchat/outbox";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
 import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
 import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
@@ -372,6 +373,7 @@ export function ThreadComposer({
   const connections = chat((state) => state.connections);
   const liveModels = chat((state) => state.liveModels);
   const busy = chat((state) => state.busy);
+  const outbox = chat((state) => state.outbox);
   const lastError = chat((state) => state.lastError);
   const [value, setValueState] = useState(() => drafts.get(threadKey) ?? "");
   // Follow-ups waiting for the next turn live on the server (they survive a
@@ -383,6 +385,13 @@ export function ThreadComposer({
       typed: typeof item.data.typed === "string" ? item.data.typed : undefined,
       attachments: userAttachments(item.data.attachments),
     }] : []), [timeline.items]);
+  // A follow-up stands in the tray from the keystroke on, not from the server's answer.
+  const rows = useMemo(() => {
+    const onTheirWay = (outbox ?? []).filter((entry) => entry.waits && entry.sessionId === activeSessionId);
+    return onTheirWay.length
+      ? [...queue, ...onTheirWay.map(({ id, item }) => ({ id, text: item.text, typed: item.text, attachments: item.attachments, sending: true }))]
+      : queue;
+  }, [queue, outbox, activeSessionId]);
   // After Stop the queue waits: the person halted the agent, it must not start the next job.
   const [paused, setPaused] = useState(false);
   const [problem, setProblem] = useState("");
@@ -604,6 +613,9 @@ export function ThreadComposer({
     // that creation (the store's send lane), never on a second worktree.
     if (!store.activeSessionId && !store.busy) {
       setStarting(true);
+      // A fresh worktree takes seconds: the message is drawn before it is made.
+      const drawn = outboxEntry(null, text, attachments, Date.now());
+      chat.setState((state) => ({ outbox: [...(state.outbox ?? []), drawn] }));
       try {
         const cwd = await prepareDraft();
         if (cwd === null) return false;
@@ -616,6 +628,8 @@ export function ThreadComposer({
         return false;
       } finally {
         setStarting(false);
+        // The send below draws its own copy in the same tick.
+        chat.setState((state) => ({ outbox: (state.outbox ?? []).filter((entry) => entry.id !== drawn.id) }));
       }
     }
     const outcome = await chat.getState().send(text, attachments, [], (session) => {
@@ -816,7 +830,7 @@ export function ThreadComposer({
   return <div className="selection-text-only mx-auto w-full max-w-[760px]">
     {error && <p role="alert" className="mb-2 px-4 text-xs text-destructive">{error}</p>}
     {tray}
-    <QueuedMessages sessionId={activeSessionId} entries={queue} paused={paused} running={running} steers={steers}
+    <QueuedMessages sessionId={activeSessionId} entries={rows} paused={paused} running={running} steers={steers}
       onPausedChange={setPaused} onProblem={setProblem} onGiveBack={giveBackHere} />
     <QuestionPanel key={`q:${threadKey}`} timeline={timeline} />
     <div className="relative rounded-[20px]">

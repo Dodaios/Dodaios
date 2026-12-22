@@ -147,6 +147,7 @@ function selectElement(element: HTMLElement) {
 
 beforeEach(() => {
   localStorage.clear();
+  useThreadChatStore.setState({ outbox: [] });
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView ??= () => {};

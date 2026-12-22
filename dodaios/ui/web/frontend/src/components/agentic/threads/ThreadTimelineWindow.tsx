@@ -148,6 +148,7 @@ export function useThreadTimelineWindow<T>({
   onAwayChange,
   lastUserItemId = null,
   showTaskFirst = false,
+  instant = false,
 }: {
   items: readonly T[];
   opening?: boolean;
@@ -161,6 +162,8 @@ export function useThreadTimelineWindow<T>({
   lastUserItemId?: string | null;
   /** Open a delegated conversation at its task even when a long history follows. */
   showTaskFirst?: boolean;
+  /** The first items are the person's own fresh message: no fade-in. */
+  instant?: boolean;
 }) {
   const [settled, setSettled] = useState<string | null | typeof OPENING>(OPENING);
   const [windowLimit, setWindowLimit] = useState(THREAD_INITIAL_WINDOW);
@@ -408,6 +411,7 @@ export function useThreadTimelineWindow<T>({
     revealAnim.current = null;
     const content = scroller.current?.firstElementChild;
     if (
+      instant ||
       !content ||
       typeof content.animate !== "function" ||
       prefersReducedMotion()
@@ -421,7 +425,7 @@ export function useThreadTimelineWindow<T>({
       ],
       { duration: 130, easing: "cubic-bezier(0.2, 0, 0, 1)" },
     );
-  }, [sessionId, hasItems, scroller]);
+  }, [sessionId, hasItems, scroller, instant]);
 
   useEffect(() => {
     // An excerpt is already small. Keep the first full paint bounded too,
