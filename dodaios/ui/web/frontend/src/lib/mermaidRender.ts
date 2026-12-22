@@ -1,11 +1,9 @@
 import DOMPurify from "dompurify";
 
-import type { VisualSkin } from "@/components/outputs/RenderedFence";
-
 export const MAX_MERMAID_CHARS = 20_000;
 
 /** Load just the diagram grammar in use. The result goes into the sandboxed visual frame. */
-export async function renderMermaid(code: string, skin: VisualSkin, surface: string): Promise<string> {
+export async function renderMermaid(code: string, surface: string): Promise<string> {
   if (code.length > MAX_MERMAID_CHARS) throw new Error("diagram too long");
   const { renderAsync } = await import("pele/lazy");
   const { svg } = await renderAsync(code, {
@@ -23,8 +21,8 @@ export async function renderMermaid(code: string, skin: VisualSkin, surface: str
   const drawing = fragment?.querySelector("svg");
   if (!drawing) throw new Error("missing diagram");
   const palette = {
-    bg: surface, fg: skin.fg, muted: skin.muted, line: skin.muted,
-    border: skin.muted, surface: skin.surface, "surface-alt": skin.line, accent: skin.accent,
+    bg: surface, fg: "var(--fg)", muted: "var(--muted)", line: "var(--muted)",
+    border: "var(--muted)", surface: "var(--surface)", "surface-alt": "var(--line)", accent: "var(--accent)",
   };
   for (const [name, value] of Object.entries(palette)) drawing.style.setProperty(`--pele-${name}`, value);
   return drawing.outerHTML;

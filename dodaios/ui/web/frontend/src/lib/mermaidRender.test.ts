@@ -1,11 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { MAX_MERMAID_CHARS, renderMermaid } from "./mermaidRender";
 
-const skin = {
-  fg: "#222", muted: "#555", line: "#ccc", surface: "#eee",
-  accent: "#147", ok: "#080", warn: "#aa0", bad: "#c00",
-};
-
 const examples = [
   "flowchart LR\n A --> B",
   "mindmap\n  root((Project))\n    Chat\n    Search",
@@ -47,15 +42,15 @@ describe("chat diagrams", () => {
   afterAll(() => { vi.restoreAllMocks(); });
 
   it.each(examples)("renders %s in the sandbox palette", async code => {
-    const svg = await renderMermaid(code, skin, "#fff");
+    const svg = await renderMermaid(code, "#fff");
     expect(svg).toContain("<svg");
     expect(svg).toContain("viewBox");
-    expect(svg).toContain("--pele-accent");
+    expect(svg).toContain("--pele-accent: var(--accent)");
     expect(svg).not.toMatch(/<(?:script|foreignObject|image|a)\b/i);
   });
 
   it("refuses oversized or invalid input", async () => {
-    await expect(renderMermaid("x".repeat(MAX_MERMAID_CHARS + 1), skin, "#fff")).rejects.toThrow();
-    await expect(renderMermaid("invalid", skin, "#fff")).rejects.toThrow();
+    await expect(renderMermaid("x".repeat(MAX_MERMAID_CHARS + 1), "#fff")).rejects.toThrow();
+    await expect(renderMermaid("invalid", "#fff")).rejects.toThrow();
   });
 });
