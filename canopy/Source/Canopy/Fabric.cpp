@@ -1,10 +1,13 @@
 #include "Fabric.h"
+#include "Misc/Base64.h"
+#include "SceneMesh.h"
 #include "Wake.h"
 #include "Sight.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Dom/JsonObject.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -22,24 +25,6 @@
 
 namespace Canopy
 {
-struct MeshSlice
-{
-    const uint8* Data;
-    int32 Count;
-    int32 Indices;
-};
-namespace
-{
-#pragma pack(push, 1)
-struct Vertex
-{
-    float X, Y, Z;
-    int16 NX, NY, NZ;
-    uint8 Red, Green, Blue, Kind, Grain, Metal;
-    float Emission;
-};
-#pragma pack(pop)
-static_assert(sizeof(Vertex) == 28);
 bool ReadHeader(const FString& File, TArray<uint8>& Binary, uint32& Size, J& Doc)
 {
     if (!FFileHelper::LoadFileToArray(Binary, *File) || Binary.Num() < 10 ||
@@ -53,6 +38,8 @@ bool ReadHeader(const FString& File, TArray<uint8>& Binary, uint32& Size, J& Doc
     return FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Doc) && Doc.IsValid();
 }
 
+namespace
+{
 enum class EGeometrySet : uint8
 {
     Bodies,
@@ -130,8 +117,9 @@ T ReadTransform(const J& From)
     Rot.Normalize();
     return T(Rot, V(Q(0), Q(1), Q(2)), V(Q(7), Q(8), Q(9)));
 }
-void Configure(UStaticMeshComponent* Part, USceneComponent* Anchor, UStaticMesh* Mesh, bool Glass,
-               bool CaptureOnly = false)
+} // namespace
+void Fabric::Configure(UStaticMeshComponent* Part, USceneComponent* Anchor, UStaticMesh* Mesh, bool Glass,
+                       bool CaptureOnly) const
 {
     Part->SetMobility(EComponentMobility::Movable);
     Part->SetupAttachment(Anchor);
@@ -143,8 +131,9 @@ void Configure(UStaticMeshComponent* Part, USceneComponent* Anchor, UStaticMesh*
     if (CaptureOnly)
         Part->SetVisibleInSceneCaptureOnly(true);
     Part->SetStaticMesh(Mesh);
+    if (!Mesh->HasAnyFlags(RF_Transient))
+        Part->SetMaterial(0, Finish(TEXT("Finish")));
 }
-} // namespace
 
 V Point(double X, double Y, double Z)
 {
@@ -163,7 +152,7 @@ Fabric::Fabric(UWorld* Space)
     Root = Pivot(nullptr, T::Identity);
     const auto Platform = GetFeatureLevelShaderPlatform(Space->GetFeatureLevel());
     for (const TCHAR* Type : {TEXT("Finish"), TEXT("Glazing"), TEXT("Display"), TEXT("Strata"), TEXT("Pigment"),
-                              TEXT("Viewport"), TEXT("River")})
+                              TEXT("Viewport"), TEXT("River"), TEXT("Airframe"), TEXT("Vapor")})
     {
         FString Asset = FString::Printf(TEXT("/Game/Surfaces/%s.%s"), Type, Type);
         UMaterial* M = LoadObject<UMaterial>(nullptr, *Asset);
@@ -187,6 +176,22 @@ Fabric::Fabric(UWorld* Space)
         auto* Inst = UMaterialInstanceDynamic::Create(M, Host);
         Inst->AddToRoot();
         Materials.Add(Type, Inst);
+    }
+    if (!Quality.Eco)
+    {
+        auto* FinishMaterial = Finish(TEXT("Finish"));
+        auto* Timber = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Build/Timber.Timber"));
+        auto* Mineral = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Build/Mineral.Mineral"));
+        if (!Timber || !Mineral)
+        {
+            UE_LOG(LogTemp, Error, TEXT("Canopy missing surface detail maps"));
+            return;
+        }
+        FinishMaterial->SetTextureParameterValue(TEXT("Timber"), Timber);
+        FinishMaterial->SetTextureParameterValue(TEXT("Mineral"), Mineral);
+        FinishMaterial->SetScalarParameterValue(TEXT("Relief"), Quality.Detailed ? 1.f : .75f);
+        UE_LOG(LogTemp, Display, TEXT("Canopy relief ready: timber %dx%d, mineral %dx%d"), Timber->GetSizeX(),
+               Timber->GetSizeY(), Mineral->GetSizeX(), Mineral->GetSizeY());
     }
     bSurfacesReady = true;
     UE_LOG(LogTemp, Display, TEXT("Canopy surfaces ready: %d on %s"), Materials.Num(), *LexToString(Platform));
@@ -216,7 +221,7 @@ USceneComponent* Fabric::Pivot(USceneComponent* Parent, const T& Rel)
     Node->RegisterComponent();
     return Node;
 }
-static bool Geometry(FMeshDescription& M, const MeshSlice& Slice)
+bool Geometry(FMeshDescription& M, const MeshSlice& Slice)
 {
     const auto* Data = Slice.Data;
     const int32 Count = Slice.Count, Indices = Slice.Indices;
@@ -406,6 +411,18 @@ Library* Fabric::Load(const FString& Name)
     TSet<FString> Joined, TrailMatches;
     TUniquePtr<Library> Built = MakeUnique<Library>();
     auto* Set = Built.Get();
+    if (Name == TEXT("kestrel"))
+    {
+        const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
+        if (Doc->TryGetArrayField(TEXT("airspace"), Maps) && Maps->Num() == 4)
+            for (const auto& Field : *Maps)
+            {
+                auto& Tile = Set->Airspace.AddDefaulted_GetRef();
+                if (!FBase64::Decode(Field->AsString(), Tile) ||
+                    (Tile.Num() != 544 * 544 && Tile.Num() != 1024 * 1024 && Tile.Num() != 1536 * 1536))
+                    return nullptr;
+            }
+    }
     const bool Exterior =
         Name == TEXT("redwood") || Name == TEXT("mesa") || Name == TEXT("circuit") || Name == TEXT("harbor");
     if (Exterior || Name == TEXT("campus") || Name == TEXT("loft") || Name == TEXT("garden") ||
@@ -432,7 +449,7 @@ Library* Fabric::Load(const FString& Name)
             if (K.Key.StartsWith(TEXT("Tree_")))
                 Set->Blockers->Trunk(K.Value.Location);
     int64 Offset = 8 + Size;
-    int32 ReducedParts = 0;
+    int32 ReducedParts = 0, CookedParts = 0, Cards = 0, Fields = 0;
     int64 FullCount = 0, FarCount = 0;
     const bool Printable = Name.Len() == 24 || Name == TEXT("apex") || Name == TEXT("resin") ||
                            Name == TEXT("frame") || Name == TEXT("cage");
@@ -484,11 +501,37 @@ Library* Fabric::Load(const FString& Name)
                 for (int I = 0; I < N; ++I)
                     Set->Soundings->Sound(.01 * Samples[I].X, .01 * Samples[I].Y, Samples[I].Emission - 8.f);
             }
-            Mesh = Create(Primary,
-                          EstuaryWater ? TEXT("River")
-                          : Glass      ? TEXT("Glazing")
-                                       : TEXT("Finish"),
-                          Far, Printable);
+            const bool Airframe = Name == TEXT("kestrel") && GroupName.StartsWith(TEXT("CP Airframe - "));
+            const auto Asset = Quality.Nanite && !Airframe ? ShellAsset(Name, GroupName, Glass, Primary) : FString();
+            if (!Asset.IsEmpty())
+            {
+                const auto Path = FString::Printf(TEXT("/Game/Build/%s.%s"), *Asset, *Asset);
+                Mesh = LoadObject<UStaticMesh>(nullptr, *Path);
+                if (Mesh && Mesh->HasValidNaniteData())
+                {
+                    Mesh->AddToRoot();
+                    Held.Add(Mesh);
+                    ++CookedParts;
+                    const auto& Levels = Mesh->GetRenderData()->LODResources;
+                    if (!Levels.IsEmpty())
+                    {
+                        Cards += Levels[0].CardRepresentationData != nullptr;
+                        Fields += Levels[0].DistanceFieldData != nullptr;
+                    }
+                }
+                else
+                {
+                    Mesh = nullptr;
+                    UE_LOG(LogTemp, Warning, TEXT("Canopy reverting to runtime geometry for %s"), *GroupName);
+                }
+            }
+            if (!Mesh)
+                Mesh = Create(Primary,
+                              Airframe       ? TEXT("Airframe")
+                              : EstuaryWater ? TEXT("River")
+                              : Glass        ? TEXT("Glazing")
+                                             : TEXT("Finish"),
+                              Far, Printable);
         }
         if (!Mesh)
         {
@@ -555,6 +598,9 @@ Library* Fabric::Load(const FString& Name)
     }
     if (Offset != Binary.Num())
         return nullptr;
+    if (CookedParts > 0)
+        UE_LOG(LogTemp, Display, TEXT("Canopy %s: %d Nanite meshes, %d card sets, %d distance fields"), *Name,
+               CookedParts, Cards, Fields);
     if (!Trail.IsEmpty())
     {
         if (TrailMatches.Num() != Trail.Num())

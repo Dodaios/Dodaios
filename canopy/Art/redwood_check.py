@@ -77,6 +77,23 @@ def verify_wheel(joint):
                 raise AssertionError("Wheel obscures the instrument cluster")
 
 
+def verify_landing(landing):
+    from redwood_quay import DECK
+    from redwood_survey import PIER
+
+    # Check the walking surface and the drain below each joint. A single
+    # solid top underneath the planks would cover all the open seams.
+    for i in range(100):
+        x = PIER + (i - 49.5) * 0.2036
+        top = support(landing, x, -111.15, DECK, 0.012)
+        if abs(top - (DECK - 0.001)) > 0.0005:
+            raise AssertionError(f"Bad landing height at board {i}")
+        if i:
+            drain = support(landing, x - 0.1018, -111.15, DECK, 0.09)
+            if not 0.05 < top - drain < 0.06:
+                raise AssertionError(f"Closed joint at board {i}")
+
+
 def verify():
     from redwood_blocks import BRIDGES, LOTS
     from redwood_survey import (
@@ -101,6 +118,7 @@ def verify():
         if members[name].parent != members["GroveFerry"] or not members[name].children:
             raise AssertionError(f"Unattached ferry control: {name}")
     verify_wheel(members["HelmWheel"])
+    verify_landing(tree("Marsh landing"))
     ground = tree("Arroyo watershed")
     guideway = tree("Arroyo guideway")
     water = tree("Tidal reach")

@@ -21,7 +21,7 @@ public:
     bool Take(FString Name, int Id = -1, bool Cut = false);
     void FrameTeam(const TArray<int32>& Crew, const TArray<V>& Sites, bool Cut);
     void Steer(const J& Event);
-    void Attach(V Position, V Forward);
+    void Attach(V Position, V Forward, double Boarding = 0.);
     void Ferry(const T& Pose);
     bool Piloting = false, Powered = true, Lever = false, ChartDetail = false;
     int FerryLights = -1;
@@ -29,6 +29,7 @@ public:
     double Rudder = 0., Throttle = 0., InputTime = 0.;
     int FerryView = 0;
     void Move(float Seconds, Freight* Cargo);
+    void PilotView(V From, FQuat Look, double Fov);
     const TArray<TSharedPtr<Sight>>& Surfaces() const { return Walls; }
     void Obstacle(Library* Section);
     bool InFrame(V Center, double Radius) const;
@@ -68,6 +69,7 @@ private:
     TArray<TSharedPtr<Sight>> Walls;
     double Clearance = 1.;
     bool Snapped = false;
+    TOptional<FQuat> PilotLook;
     double Ease = 7.;
     Shot Start;
     Shot TeamShot;

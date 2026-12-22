@@ -10,6 +10,22 @@ Canopy is the optional 3D campus in the Dodaios repository. The frontend and the
 4. Open the activity count and choose an active session. Pick **All three screens** to see a workstation. Select **Agent thread**, **Editor** or **Files & tools** to read an individual display. The camera can also move to the operator's shoulder, face or hands. An eligible task offers a direct transfer into the studio. The embedded host can open a recognized coding thread.
 5. For a second display, move the standalone player to that display and press **F**. Use **T** for a guided camera tour or choose **Follow active agents** from the activity panel. Press **H** for an unobstructed view. The optional score and room sounds start only after an audio action.
 
+Select **Kestrel 06** in the camera menu in any district to watch the rooftop transfer. The shuttle brings up to six active agents at a time. They walk down the ramp to the lift. Departing agents make the reverse trip after their session finishes or leaves the connected roster. Waiting for input keeps an agent on site. Flights follow scene time, including pause and speed controls. Desk activity stays live throughout the transfer. Choose 4K before entering for close inspection. The aircraft samples the district around the pad for paint, metal and cockpit reflections. That environment refreshes on a district or substantial lighting change. Screen-space reflections add moving details in view.
+
+### Fly Kestrel 06
+
+Select **Kestrel 06** in the camera list and choose **Board Kestrel 06**. The current service finishes first. Walk through the retractable hatch and choose **Cockpit**, **Cabin** or **Chase**. Drag to look around. Start the engines and wait for the spool readout to reach 100%. Sound follows the existing audio switch.
+
+Hold **R** to add thrust and **F** to reduce it. Lift off near 60%, then trim to arrest the climb. **W/S** pitch, **A/D** bank and **Q/E** yaw. Inputs apply torques and returning the keys to neutral damps rotation without levelling the aircraft. **T/G** swing the engines toward cruise or vertical lift. Climb clear of trees before transitioning. Hold **Shift** for additional thrust and watch the heat gauge. **C** switches cameras, **I** shows the guide, **Space** pauses, **Z** resets and **Esc** returns control to the shuttle.
+
+Follow the H 06 bearing back. For touchdown, keep the aircraft within 2.7 metres of the centre, below 2.25 m/s descent, below 2.6 m/s lateral speed, under eight degrees of pitch and bank and close to vertical thrust. Shut down and disembark. The connected roster continues to update during the flight.
+
+This is a fictional flight model. District boundaries are 1,502 metres in Redwood, 990 at the harbor and 510 elsewhere. The ceiling is 360 metres above the pad. Ground contact uses sampled aircraft points and a two-metre elevation grid of static scenery. The grid approximates vegetation and excludes moving traffic. Condensation and exhaust are visual effects. An impact or boundary crossing ends the attempt and offers a reset.
+
+For repeatable acceptance run `python -m Tools.flight_rehearsal --game <cooked-game> --channel chrome --out <new-directory>` in the campus checkout with the QA and Playwright dependencies. It runs two independent browser flights using temporary synthetic profiles and records screenshots and telemetry.
+
+### Automatic camera
+
 Automatic following waits for a connected roster. It prioritizes recent confirmed writes and checks, visits the selected desk, then switches to the hands or a monitor. A delegation can trigger an overhead team view. Matching production receipts take the camera from the author's display to the assigned machine and exhibition. A new task at the same seat cannot inherit a visit. The camera rests when work stops, pauses while a drawer is open and yields to manual camera input.
 
 To see a specific collaboration, select a seat, open its details and choose **Show team on campus**. Numbered markers and lines represent confirmed assignments, including completed assignments still on the roster. A new task at the same anchor desk clears the old group. A user's own coding thread remains in Dodaios and can be reopened through the desktop header when the session is recognized.
@@ -17,6 +33,33 @@ To see a specific collaboration, select a seat, open its details and choose **Sh
 The **30 fps** option reduces graphics work for extended observation. If all viewing pages report that they are hidden, the station requests 12 fps. Losing keyboard focus alone leaves the chosen rate unchanged. The default 4K mode requests 3840 × 2160 at up to 60 fps. 2560 × 1440 and 1920 × 1080 are also available. Changing the video resolution restarts the renderer. The readout separates renderer time from the receiving player's frame count. A first visit to a district can take several seconds. Mesh buffers are cached in memory until the renderer exits.
 
 The renderer negotiates a local H.264 stream when the receiver advertises support. A launch from a VP-family receiver without H.264 uses a lower bandwidth profile with a 30 fps stream ceiling. The first client to start the renderer sets the shared stream profile. If controls keep updating while the picture stalls for seven seconds, the player attempts one video reconnection. Closing the studio and choosing a smaller resolution is available when playback keeps failing.
+
+## Graphics profiles
+
+Choose a profile next to the resolution on the title screen, or open **Settings**
+in the campus. The profiles set the rendering effects, output resolution and
+frame rate limit together. The rate is a ceiling. Camera position, graphics
+hardware, concurrent work and decoder capabilities affect actual playback.
+
+| Profile | Output | Limit | Rendering |
+|---|---|---|---|
+| Eco | 1920 × 1080 | 30 fps | Procedural surfaces, lower fog and shadow resolution |
+| Balanced | 2560 × 1440 | 60 fps | Filtered wood and mineral detail with moderate reflection and shadow settings |
+| Ultra | 3840 × 2160 | 60 fps | Full material relief, volumetric clouds and selected shadow-casting lights |
+| Cinematic | 3840 × 2160 | 30 fps | Finer fog, a higher quality video preset on compatible receivers and enhanced architectural lighting on supported GPUs |
+
+Ultra is the normal starting profile. Select a different resolution or the
+30 fps switch to override those parts of the profile. Select its card again
+to restore both defaults. All windows share the station's choices until it
+exits. Changing profile or resolution restarts the renderer for all viewers.
+If the picture stalls, return to the title screen and choose Eco.
+
+The Cinematic renderer can use Nanite on prepared structural meshes, Virtual
+Shadow Maps and software Lumen. On unsupported hardware the standard geometry,
+cascaded shadows and screen space reflections remain available. Look for the
+individual boards on the ferry landing, folded leaves on the promenade benches
+and shifting highlights on a courier's enamel. The workstation display keeps
+its own unlit material.
 
 ## Controls
 

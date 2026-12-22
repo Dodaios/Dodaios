@@ -13,7 +13,8 @@ from typing import Any
 VIEWS = frozenset(
     "home map player atrium studio model nozzle print proofing plotter edition library "
     "garden line ride walk history review "
-    "seat code face hands trio tools files bay0 bay1 bay2 output tram ferry neighbors grove".split()
+    "seat code face hands trio tools files bay0 bay1 bay2 output kestrel "
+    "tram ferry neighbors grove".split()
 )
 SEATS = 38
 DISPLAY = 0
@@ -56,6 +57,30 @@ def parse_command(data: Any) -> dict | None:
     if not isinstance(kind, str):
         return None
     out = {"type": kind}
+    if kind == "flight":
+        if value == "keys":
+            mask = data.get("mask")
+            if type(mask) is not int or not 0 <= mask <= 2047:
+                return None
+            return {"type": kind, "value": value, "mask": mask}
+        if value == "look":
+            x, y = data.get("x"), data.get("y")
+            if not in_range(x, -1, 1) or not in_range(y, -1, 1):
+                return None
+            return {"type": kind, "value": value, "x": x, "y": y}
+        if value not in (
+            "board",
+            "seat",
+            "cabin",
+            "chase",
+            "start",
+            "stop",
+            "leave",
+            "reset",
+            "cancel",
+        ):
+            return None
+        return {"type": kind, "value": value}
     if kind in ("pause", "cycle", "drift", "detail", "eco", "automatic"):
         if type(value) is not bool:
             return None
@@ -78,9 +103,7 @@ def parse_command(data: Any) -> dict | None:
         seat = data.get("seat", -1)
         if type(seat) is not int or not -1 <= seat < SEATS:
             return None
-        if (value in ("seat", "face", "code", "hands", "trio", "tools", "files")) != (
-            seat >= 0
-        ):
+        if (value in ("seat", "face", "code", "hands", "trio", "tools", "files")) != (seat >= 0):
             return None
         if seat >= 0:
             out["seat"] = seat
@@ -153,9 +176,7 @@ class Seats:
             if uid not in self.by_id:
                 parent = self.by_id.get(actor.get("parent_id", ""))
                 if parent is not None:
-                    pair = sorted(
-                        free, key=lambda n: (n // 4 != parent // 4, abs(n - parent), n)
-                    )
+                    pair = sorted(free, key=lambda n: (n // 4 != parent // 4, abs(n - parent), n))
                     pick = pair[0]
                 else:
                     pick = min(free)
@@ -245,11 +266,7 @@ class Tunnel(asyncio.DatagramProtocol):
                 # Preserve the selected terminal even when its seat has no
                 # code excerpt. The current program remains on every desk.
                 for index, actor in enumerate(rows):
-                    if (
-                        actor
-                        and index != self._priority_seat
-                        and not actor.get("excerpt")
-                    ):
+                    if actor and index != self._priority_seat and not actor.get("excerpt"):
                         actor.pop("terminal", None)
                 block = self._pack(payload)
             if roster and len(block) > 61500:

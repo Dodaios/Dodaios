@@ -414,7 +414,7 @@ class ParkedWorkBoard:
         return out
 
     def stop(self, session_id: str) -> int:
-        """Drop the chat's background waits; the delegated work itself runs on.
+        """Drop the chat's waits and their owned plans. Independent jobs run on.
 
         Called when the chat is deleted, and for a stop pressed while no turn
         is running: then the waits are all there is to stop. A stop pressed
@@ -422,6 +422,7 @@ class ParkedWorkBoard:
         """
         parked = self._parked.pop(session_id, [])
         for item in parked:
+            item.gate.cancel_owned()
             item.gate.stop.set()
         self._drop(session_id)
         return len(parked)

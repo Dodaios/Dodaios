@@ -263,6 +263,8 @@ class TurnHost:
 
     # ------------------------------------------------------------ lifecycle
     async def serve(self, state_path: Path) -> None:
+        from dodaios.terminal.pty_host import host_process_times
+
         server = await asyncio.start_server(
             self._on_connect, host="127.0.0.1", port=0, limit=MAX_FRAME_BYTES
         )
@@ -277,7 +279,7 @@ class TurnHost:
                 "token": self._token,
                 "proto": PROTOCOL_VERSION,
                 "started_at": time.time(),
-                "boot_time": _boot_time(),
+                **host_process_times(),
             },
         )
         logger.info(
@@ -816,16 +818,6 @@ def _remove_state(path: Path, pid: int) -> None:
             path.unlink()
         except OSError as exc:
             logger.debug("Turn host: state file not removed: {}", exc)
-
-
-def _boot_time() -> float:
-    try:
-        import psutil
-
-        return float(psutil.boot_time())
-    except Exception as exc:  # noqa: BLE001 - optional evidence, never fatal
-        logger.debug("Turn host: boot time unavailable: {}", exc)
-        return 0.0
 
 
 def _configure_logging(log_path: Path | None) -> None:

@@ -762,7 +762,12 @@ class WorkspaceOrchestrator:
         )
         if previous is not None:
             return previous
-        result = await self._create(args, trace_id=trace_id, claim=claim)
+        if "tasks" in args or "_plan" in args:
+            from .coding_plan import launch
+
+            result = await launch(self, args)
+        else:
+            result = await self._create(args, trace_id=trace_id, claim=claim)
         result["request_id"] = claim.call_id
         await asyncio.to_thread(self.ledger.finish, *claim, result)
         return result

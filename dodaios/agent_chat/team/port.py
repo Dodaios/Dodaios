@@ -34,6 +34,7 @@ class TurnResult:
     #: ``None`` when the runner did not report a price (subscription seats).
     cost_usd: float | None = None
     duration_ms: int = 0
+    turn_id: str = ""
 
 
 def _plain_error(error: Any) -> str:
@@ -158,19 +159,19 @@ class ChatTurns:
         terminal = await asyncio.to_thread(svc.store.turn_terminal, session_id, turn_id)
         payload = (terminal or {}).get("payload") or {}
         cost = payload.get("cost_usd")
-        base = {
-            "cost_usd": float(cost) if isinstance(cost, int | float) else None,
-            "duration_ms": int(payload.get("duration_ms") or 0),
-        }
+        price = float(cost) if isinstance(cost, int | float) else None
+        duration = int(payload.get("duration_ms") or 0)
         if terminal is None or payload.get("status") == "cancelled":
             # Stopped from outside (the member's own thread, or the app going
             # down): the member stays in the team and is asked again on Resume.
-            return TurnResult("timeout", error="The turn was stopped.", **base)
+            return TurnResult(
+                "timeout", error="The turn was stopped.", cost_usd=price, duration_ms=duration
+            )
         if payload.get("status") not in _DONE:
             return TurnResult(
                 "failed",
                 error=_plain_error(payload.get("error") or payload.get("status") or "no result"),
-                **base,
+                cost_usd=price, duration_ms=duration,
             )
         events = await asyncio.to_thread(svc.store.list_events, session_id, tail=400)
         text = next(
@@ -185,7 +186,7 @@ class ChatTurns:
         )
         # A turn can end well without a word (a build that only edited files);
         # whether that is an answer is the coordinator's call, per step.
-        return TurnResult("ok", text=text, **base)
+        return TurnResult("ok", text=text, turn_id=turn_id, cost_usd=price, duration_ms=duration)
 
     def remodel(self, session_id: str, model: str) -> None:
         session = self._svc.store.get_session(session_id)

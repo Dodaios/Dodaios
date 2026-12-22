@@ -600,6 +600,65 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await viewer.close()
 
+    async def test_graphics_profiles_bind_resolution_rate_and_renderer_across_a_restart(self):
+        await self.install()
+        state = self.station.status()
+        self.assertEqual(
+            (state["graphics"], state["quality"], state["eco"]), ("ultra", "4k", False)
+        )
+        for bad in (
+            "4k&preset=unknown",
+            "1440&preset=eco",
+            "1080&preset=",
+            "4k&preset=-unattended",
+        ):
+            self.assertEqual((await self.post("/manage/quality?mode=" + bad)).status, 400)
+        self.assertEqual(self.station.status()["graphics"], "ultra")
+        for key, mode, width, fps in (
+            ("eco", "1080", 1920, 30),
+            ("balanced", "1440", 2560, 60),
+            ("ultra", "4k", 3840, 60),
+            ("cinematic", "4k", 3840, 30),
+        ):
+            self.assertEqual(state["profiles"][key], (mode, fps))
+            choice = f"quality?mode={mode}&preset={key}"
+            if not self.renderers:
+                status = await (await self.post("/manage/" + choice)).json()
+                self.assertEqual(status["graphics"], key)
+                self.assertFalse(self.renderers)
+            else:
+                await self.manage(choice)
+            viewer = await self.viewer()
+            self.assertEqual(self.station.frame_budget(), fps)
+            self.assertIn(f"-ResX={width}", self.renderers[-1].command)
+            self.assertIn(f"-CanopyGraphics={key}", self.renderers[-1].command)
+            self.assertEqual(
+                "-ForceDPCVars=r.TSR.AsyncCompute=1,r.RDG.TransientAllocator=0"
+                in self.renderers[-1].command,
+                self.target == "Windows",
+            )
+            encoder = "HighQuality" if key == "cinematic" else "Default"
+            self.assertIn(
+                f"-PixelStreamingEncoderQualityPreset={encoder}", self.renderers[-1].command
+            )
+            await viewer.close()
+        await self.manage("quality?mode=1440")
+        self.assertEqual(self.station.game.graphics, "cinematic")
+        self.assertTrue(self.station.eco)
+        self.assertIn("-ResX=2560", self.renderers[-1].command)
+
+    async def test_cinematic_never_overrides_the_software_receiver_ceiling(self):
+        await self.install()
+        choice = await self.post("/manage/quality?mode=4k&preset=cinematic")
+        self.assertEqual(choice.status, 200)
+        viewer = await self.viewer(profile="compat")
+        command = self.renderers[-1].command
+        self.assertIn("-CanopyGraphics=cinematic", command)
+        self.assertIn("-PixelStreamingEncoderQualityPreset=Default", command)
+        self.assertIn("-PixelStreamingWebRTCFps=30", command)
+        self.assertIn("-PixelStreamingWebRTCMaxBitrate=34000000", command)
+        await viewer.close()
+
     async def test_cold_install_quality_restart_stop_and_uninstall(self):
         self.assertFalse(self.station.game.alive)
         self.assertFalse((self.base / "Runtime").exists())
@@ -708,6 +767,34 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await updated.json())["active"])
         self.assertIsNone(self.station.site)
         self.assertEqual(self.station.page_rev, 2)
+
+    async def test_flight_telemetry_and_exclusive_pilot_release(self):
+        await self.install()
+        video = await self.viewer()
+        pilot = await self.controller()
+        other = await self.controller()
+        data = dict.fromkeys(
+            "stage lens rpm power tilt fuel heat height speed climb roll pitch "
+            "heading home limit bearing impact".split(), 0
+        )
+        data.update(air=False, stall=False, hot=False, boost=False)
+        stats = {"type": "stats", "map": 0, "view": "kestrel", "selected": -1, "ready": True}
+        self.station.on_stats({**stats, "flight": data})
+        self.assertEqual(self.station.stats["flight"], data)
+        self.station.on_stats({**stats, "flight": {**data, "stall": "bad"}})
+        self.assertEqual(self.station.stats["flight"], data)
+        with patch.object(self.station.bus, "send") as send:
+            await pilot.send_json({"type": "flight", "value": "board"})
+            await eventually(lambda: self.station.pilot is not None)
+            await other.send_json({"type": "flight", "value": "keys", "mask": 512})
+            await pilot.send_json({"type": "flight", "value": "keys", "mask": 1})
+            await eventually(lambda: any(c.args[0].get("mask") == 1 for c in send.call_args_list))
+            await pilot.close()
+            await eventually(lambda: self.station.pilot is None)
+            commands = [c.args[0] for c in send.call_args_list if c.args[0].get("type") == "flight"]
+            self.assertEqual([cmd["value"] for cmd in commands], ["board", "keys", "cancel"])
+        await other.close()
+        await video.close()
 
     async def test_photo_requires_a_live_view_and_cannot_take_a_path(self):
         self.assertTrue(self.initial["nativePhoto"])
@@ -1059,6 +1146,11 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         frame = await receive(ctrl, "frame", lambda p: "excerpt" in p["agents"][0])
         row = frame["agents"][0]
         self.assertEqual(row["excerpt"]["artifact"], kind)
+        # A concurrent inbox scan legitimately returns 409 before a desk
+        # import can start. Align the handoff with the end of a real scan.
+        shelf = self.station.shelf
+        with patch.object(shelf, "collect", wraps=shelf.collect) as scan:
+            await eventually(lambda: scan.called and not self.station.asset_lock.locked())
         return ctrl, {
             "agent": row["id"],
             "receipt": row["receipt"],

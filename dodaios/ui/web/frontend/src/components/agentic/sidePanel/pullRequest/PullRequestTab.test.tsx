@@ -40,6 +40,7 @@ beforeEach(async () => {
   linked = {};
   refusal = null;
   holdReads = false;
+  useEventStore.setState({ toasts: [] });
   current = detail();
   usePullRequestPanelStore.setState({ current: { repo: "org/app", number: 12 }, recent: [] });
   vi.stubGlobal("fetch", vi.fn(async (raw: string, init?: RequestInit) => {
@@ -87,13 +88,15 @@ describe("the Pull request tab", () => {
   it("merges only on the second click, bound to the revision on screen", async () => {
     mount();
     const merge = await screen.findByTestId("pr-primary");
+    holdReads = true;
     fireEvent.click(merge);
     expect(merge.textContent).toBe("Confirm merge?");
     expect(posts).toEqual([]);
     fireEvent.click(merge);
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toMatchObject({ repo: "org/app", number: 12, head: HEAD, action: "MERGE", method: "MERGE" });
-    await waitFor(() => expect(useEventStore.getState().toasts.at(-1)?.message).toBe("Pull request merged"));
+    expect(await screen.findByTestId("pr-state-merged")).toBeTruthy();
+    expect(useEventStore.getState().toasts).toEqual([]);
   });
 
   it("disarms a merge that was not confirmed in time", async () => {
@@ -136,10 +139,12 @@ describe("the Pull request tab", () => {
     mount();
     const merge = await screen.findByTestId("pr-primary");
     expect(merge.textContent).toBe("Merge");
+    holdReads = true;
     fireEvent.click(merge);
     fireEvent.click(merge);
     await waitFor(() => expect(posts[0]).toMatchObject({ action: "MERGE" }));
-    await waitFor(() => expect(useEventStore.getState().toasts.at(-1)?.message).toBe("Merge requested: GitHub adds it to the merge queue as soon as its checks pass."));
+    expect(await screen.findByTestId("pr-state-armed")).toBeTruthy();
+    expect(useEventStore.getState().toasts).toEqual([]);
   });
 
   it("arms auto-merge while checks still run, and marks a draft ready", async () => {

@@ -197,7 +197,7 @@ bool Film::Take(FString Name, int Id, bool Cut)
         else
             Destination = Shot(C + X * 93 + Y * 153 + Z * 77, C + Y * 39 - Z * 3, 59.);
     }
-    else if (Name == TEXT("ride") || Name == TEXT("walk") ||
+    else if (Name == TEXT("kestrel") || Name == TEXT("ride") || Name == TEXT("walk") ||
              (Map == 0 && (Name == TEXT("tram") || Name == TEXT("ferry") || Name == TEXT("neighbors"))))
     {
         if (Map == 0 && Name == TEXT("ride"))
@@ -209,8 +209,8 @@ bool Film::Take(FString Name, int Id, bool Cut)
     ShoulderToScreen = !Cut && !InTransit && !Drift && Id >= 0 && Seat == Id &&
                        (((Scene == TEXT("seat") || Scene == TEXT("trio")) && Name == TEXT("code")) ||
                         (Scene == TEXT("code") && (Name == TEXT("seat") || Name == TEXT("trio"))));
-    Following = Name == TEXT("ride") || Name == TEXT("walk") || Name == TEXT("tram") || Name == TEXT("ferry") ||
-                Name == TEXT("neighbors");
+    Following = Name == TEXT("kestrel") || Name == TEXT("ride") || Name == TEXT("walk") || Name == TEXT("tram") ||
+                Name == TEXT("ferry") || Name == TEXT("neighbors");
     Clearance = 1.;
     Track = V::ZeroVector;
     Piloting = Lever = ChartDetail = false;
@@ -376,7 +376,7 @@ void Film::Ferry(const T& Pose)
     Attach(Pose.GetLocation(), Pose.GetUnitAxis(EAxis::Y));
 }
 
-void Film::Attach(V Position, V Direction)
+void Film::Attach(V Position, V Direction, double Boarding)
 {
     if (!Following)
         return;
@@ -388,6 +388,11 @@ void Film::Attach(V Position, V Direction)
         const double StepHeight = FMath::Clamp(StairLift, -46., 240.);
         const V From = Position - Front * 338. + Side * 61. + V(0., 0., 225. + StepHeight);
         Target = Shot(From, Position + Front * 17. + V(0., 0., 107.), 63.);
+    }
+    else if (Scene == TEXT("kestrel"))
+    {
+        Target = Shot(Position + FMath::Lerp(Point(-14.6, -15.6, 8.9), Point(8.9, -5.4, 8.7), Boarding),
+                      Position + Point(-.45, -.7 - 3.4 * Boarding, 1.1), 53. - 2. * Boarding);
     }
     else if (Scene == TEXT("neighbors"))
     {
@@ -589,6 +594,13 @@ double Film::Ground(const V& Position) const
     return FMath::Lerp(FMath::Lerp(Cap(I, K), Cap(I + 1, K), SX - I),
                        FMath::Lerp(Cap(I, K + 1), Cap(I + 1, K + 1), SX - I), SY - K);
 }
+void Film::PilotView(V From, FQuat Look, double Fov)
+{
+    InTransit = false;
+    Track = V::ZeroVector;
+    PilotLook = Look;
+    Now = End = Shot(From, From + Look.GetForwardVector() * 300., Fov);
+}
 FBox Film::Player::Robot(V Origin)
 {
     return FBox(Origin - V(28., 28., 0.), Origin + V(28., 28., 168.));
@@ -717,6 +729,14 @@ void Film::Move(float Delta, Freight* Cargo)
 {
     if (Viewer && Viewer->GetViewTarget() != Rig)
         Viewer->SetViewTarget(Rig);
+    if (PilotLook)
+    {
+        Eye = Now.Position();
+        Rig->SetActorLocationAndRotation(Eye, PilotLook.GetValue());
+        Lens->SetFieldOfView(Now.Fov);
+        PilotLook.Reset();
+        return;
+    }
     if (Scene == TEXT("player"))
         AdvancePlayer(Delta, Cargo);
     else if (Drift && !Following)

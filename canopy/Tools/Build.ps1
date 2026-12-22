@@ -6,7 +6,7 @@ param(
     [string]$Python = "python",
     [string]$Frontend = $env:DODAIOS_FRONTEND,
     [string]$Output = "",
-    [string]$Version = "0.5.9",
+    [string]$Version = "0.6.0",
     [int]$Parallel = 3,
     [switch]$SkipArt,
     [switch]$RegenerateMaterials,
@@ -24,7 +24,7 @@ $Output = [IO.Path]::GetFullPath($Output)
 if (Test-Path -LiteralPath $Output) { throw 'A new output path is required.' }
 [IO.Directory]::CreateDirectory($Output) | Out-Null
 $Art = @('campus','garden','stations','robots','robots_far','forest','redwood','cedars','cedars_mid','trail','circuit','loft','harbor','mesa',
-    'pitlane','sandstone','tug','apex','cage','frame','resin','instruments','archive','review')
+    'pitlane','sandstone','tug','kestrel','apex','cage','frame','resin','instruments','archive','review')
 $cfg = Get-Content -Raw -LiteralPath (Join-Path $Engine 'Build\Build.version') | ConvertFrom-Json
 if ($cfg.MajorVersion -ne 5 -or $cfg.MinorVersion -ne 9) { throw 'This checkout targets Unreal Engine 5.9.' }
 if ($Parallel -lt 1 -or $Parallel -gt 32) { throw 'Use 1 through 32 parallel build actions.' }
@@ -43,6 +43,8 @@ try {
         # Pin the CPU worker count for reproducible distant-rig collapse order.
         & $Blender -b --threads 2 --factory-startup --python-exit-code 1 --python "$Root\Art\weave.py" -- @Art
         Assert-CanopyBuildStep 'Blender export'
+        & $Blender -b --factory-startup --python-exit-code 1 --python "$Root\Art\kestrel_check.py"
+        Assert-CanopyBuildStep 'Kestrel pivot and door clearance'
         & $Blender -b --factory-startup --python-exit-code 1 --python "$Root\Art\contact.py"
         Assert-CanopyBuildStep 'Interior contact shading'
     }
@@ -53,6 +55,8 @@ try {
         $_.Extension -ne '.cny' -or $_.BaseName -notin $Art
     }
     if ($Unexpected) { throw 'Unexpected scene files. Move private imports out of Saved/Scene before packaging.' }
+    & $Python -B Tools/airspace.py $Data
+    Assert-CanopyBuildStep 'Flight clearance maps'
     & $Python -B Tools/meshcheck.py $Data --out "$Output\Geometry"
     Assert-CanopyBuildStep 'Geometry validation'
     & $Python -B Art/cedars_check.py $Data
@@ -61,13 +65,17 @@ try {
     Assert-CanopyBuildStep 'Street planting continuity'
     & "$Engine\Build\BatchFiles\Build.bat" CanopyEditor Win64 Development "-Project=$Project" -WaitMutex -NoHotReloadFromIDE -NoUBA -NoUBALocal "-MaxParallelActions=$Parallel"
     Assert-CanopyBuildStep 'Editor module'
-    if ($RegenerateMaterials -or !(Test-Path "$Root\Content\Surfaces\Finish.uasset") -or !(Test-Path "$Root\Content\Surfaces\River.uasset")) {
+    if ($RegenerateMaterials -or !(Test-Path "$Root\Content\Surfaces\Vapor.uasset") -or !(Test-Path "$Root\Content\Surfaces\Airframe.uasset") -or !(Test-Path "$Root\Content\Surfaces\Finish.uasset") -or !(Test-Path "$Root\Content\Surfaces\River.uasset")) {
         & "$Engine\Binaries\Win64\UnrealEditor-Cmd.exe" $Project -NoSound -nosplash -nop4 -NullRHI -Unattended -NoLiveCoding -run=pythonscript "-script=$Root\Tools\surfaces.py"
         Assert-CanopyBuildStep 'Procedural material graph generation'
     }
+    & $Python -B Tools/relief.py
+    Assert-CanopyBuildStep 'Surface detail maps'
+    & "$Engine\Binaries\Win64\UnrealEditor-Cmd.exe" $Project -NoSound -nosplash -nop4 -NullRHI -Unattended -NoLiveCoding -run=CanopyBake
+    Assert-CanopyBuildStep 'Architectural meshes and surface textures'
     $Cooked = Join-Path $Output 'Game'
     $CookLog = Join-Path $Output 'BuildCookRun.log'
-    & "$Engine\Build\BatchFiles\RunUAT.bat" -WaitForUATMutex BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development -noCompileEditor -utf8output -unattended -build -cook -map=/Engine/Maps/Entry -stage -pak -iostore -archive "-archivedirectory=$Cooked" -nodebuginfo -nocompile -nocompileuat "-ubtargs=-NoUBA -NoUBALocal -MaxParallelActions=$Parallel" 2>&1 | Tee-Object -FilePath $CookLog
+    & "$Engine\Build\BatchFiles\RunUAT.bat" -WaitForUATMutex BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development -noCompileEditor -utf8output -unattended -build -cook -map=/Engine/Maps/Entry -stage -pak -iostore -archive "-archivedirectory=$Cooked" -nodebuginfo -nocompile -nocompileuat "-ubtargs=-WaitMutex -NoUBA -NoUBALocal -MaxParallelActions=$Parallel" 2>&1 | Tee-Object -FilePath $CookLog
     Assert-CanopyBuildStep 'Windows staging'
     # UE can return 0 after substituting its default material. Treat that
     # result as a broken package even when the archive itself is readable.
