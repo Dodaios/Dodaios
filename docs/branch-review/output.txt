@@ -1,0 +1,38 @@
+1. Branch
+$ python -B -m unittest
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.001s
+
+OK
+
+2. Late retry
+$ python -B -m unittest
+..F...
+======================================================================
+FAIL: test_late_retry (test_jobs.Jobs.test_late_retry)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "test_jobs.py", line 37, in test_late_retry
+    self.assertEqual(self.q.owner(42), "B")
+AssertionError: None != 'B'
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.002s
+
+FAILED (failures=1)
+
+--- a/jobs.py
++++ b/jobs.py
+@@ -21,2 +21,2 @@
+         """A worker can return its own job to the queue for another attempt."""
+-        self.db.execute("UPDATE jobs SET owner = NULL WHERE id = ?", (job,))
++        self.db.execute("UPDATE jobs SET owner = NULL WHERE id = ? AND owner = ?", (job, worker))
+
+3. Ownership check
+$ python -B -m unittest
+......
+----------------------------------------------------------------------
+Ran 6 tests in 0.002s
+
+OK
