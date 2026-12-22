@@ -92,6 +92,7 @@ class Station:
         self.args.captures = None
         self.closed = asyncio.Event()
         self.controllers = set()
+        self.pilot = None
         self.surfaces = {}
         self.feed = None
         self.roots = allowed_roots(args.base)
@@ -763,6 +764,9 @@ class Station:
             clear()
 
     def revoke_selection(self):
+        if self.pilot is not None:
+            self.bus.send({"type": "flight", "value": "cancel"})
+        self.pilot = None
         self.forget_windows()
         self.stats = {}
         self.stats_at = 0.0
@@ -881,6 +885,33 @@ class Station:
                 if not cmd:
                     continue
                 op = cmd["type"]
+                if op == "flight":
+                    if (
+                        not self.game.alive
+                        or self.game.stopping
+                        or self.camera_pending
+                        or self.stats.get("view") != "kestrel"
+                    ):
+                        continue
+                    if self.pilot is None and cmd["value"] == "board":
+                        self.pilot = ws
+                    if self.pilot is not ws:
+                        continue
+                    self.bus.send(cmd)
+                    if cmd["value"] == "cancel":
+                        self.pilot = None
+                    continue
+                if (
+                    self.pilot is not None
+                    and self.pilot is not ws
+                    and op in ("pause", "rate", "pan", "orbit", "zoom", "rise")
+                ):
+                    continue
+                if op in CAMERAS and self.pilot is not None:
+                    if self.pilot is not ws:
+                        continue
+                    self.bus.send({"type": "flight", "value": "cancel"})
+                    self.pilot = None
                 if op == "detail" or (
                     self._holding and op in ("pan", "zoom", "rise", "orbit", "drift")
                 ):
@@ -953,6 +984,9 @@ class Station:
                 if op in CAMERAS or op in ("lang", "detail"):
                     self.recheck.set()
         finally:
+            if self.pilot is ws:
+                self.pilot = None
+                self.bus.send({"type": "flight", "value": "cancel"})
             self.controllers.discard(ws)
             self.surfaces.pop(ws, None)
             if not self.controllers:
@@ -1086,6 +1120,7 @@ class Station:
             if event.get("ready") and self.production.report(work_sample):
                 self.production_frame()
             return
+        flight_data = event.get("flight")
         event = {
             key: value
             for key, value in event.items()
@@ -1175,6 +1210,44 @@ class Station:
             if self.production.report(work_sample):
                 self.production_frame()
             event["workshop"] = self.production.public()
+        flight = flight_data
+        if flight is not None and self.game.alive and event.get("view") == "kestrel":
+            if not isinstance(flight, dict):
+                return
+            flight = {"limit": 510, **flight}
+            allowed = {
+                "stage",
+                "lens",
+                "rpm",
+                "power",
+                "tilt",
+                "fuel",
+                "heat",
+                "height",
+                "speed",
+                "climb",
+                "roll",
+                "pitch",
+                "heading",
+                "home",
+                "limit",
+                "bearing",
+                "impact",
+                "air",
+                "stall",
+                "hot",
+                "boost",
+            }
+            if set(flight) != allowed or not all(
+                type(v) is bool
+                if k in {"air", "stall", "hot", "boost"}
+                else type(v) in (float, int) and math.isfinite(v) and abs(v) < 100000
+                for k, v in flight.items()
+            ):
+                return
+            event["flight"] = flight
+            if flight["stage"] == 0 and self.stats.get("flight", {}).get("stage"):
+                self.pilot = None
         self.stats = event
         self.stats_at = time.monotonic()
         if self.game.alive and not self.game.stopping:

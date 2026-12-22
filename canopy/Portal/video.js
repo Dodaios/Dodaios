@@ -137,8 +137,14 @@ export class Channel {
   cancelFrameWait() {
     this.frameWait = null;
   }
-  async play(map) {
+  async play(map, keepViewer = false) {
+    // The station releases the pilot when the last screen disconnects.
+    // Keep that screen registered until the replacement has been accepted.
+    const old = keepViewer && this.stream?.readyState === WebSocket.OPEN;
+    const previous = old ? { stream: this.stream, peer: this.peer } : null;
+    if (previous) this.stream = this.peer = null;
     this.stopVideo();
+    this.previous = previous;
     const id = this.generation;
     const socket = (this.stream = this.socket("screen", {
       map: String(map),
@@ -155,6 +161,9 @@ export class Channel {
     const candidates = [];
     let active = false;
     const me = () => id === this.generation;
+    socket.onopen = () => {
+      if (me()) this.closePrevious();
+    };
     peer.onicecandidate = ({ candidate }) => {
       if (me() && candidate) send({ type: "iceCandidate", candidate: candidate.toJSON() });
     };
@@ -241,8 +250,14 @@ export class Channel {
         });
     };
   }
+  closePrevious() {
+    this.previous?.stream.close();
+    this.previous?.peer?.close();
+    this.previous = null;
+  }
   stopVideo() {
     this.generation++;
+    this.closePrevious();
     this.cancelFrameWait();
     if (this.callback) this.node.cancelVideoFrameCallback?.(this.callback);
     this.node.onplaying = null;

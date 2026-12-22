@@ -190,7 +190,7 @@ async function shell(context, options = {}) {
       this.url = new URL(url);
       channels.push(this);
       this.readyState = 1;
-      queueMicrotask(() => this.onopen?.());
+      if (!options.holdReplacement || channels.length < 3) queueMicrotask(() => this.onopen?.());
     }
     deliver(data) {
       this.onmessage?.({ data: JSON.stringify(data) });
@@ -375,9 +375,10 @@ test("a missing shader returns to the menu and only a manual retry restarts the 
   assert.ok(!requested.some(([path]) => path.startsWith("/manage/")));
   fire("#start");
   await until(() => channels.length === 3);
-  assert.deepEqual(requested.filter(([path]) => path.startsWith("/manage/")).map(([p]) => p), [
-    "/manage/stop",
-  ]);
+  assert.deepEqual(
+    requested.filter(([path]) => path.startsWith("/manage/")).map(([p]) => p),
+    ["/manage/stop"],
+  );
 });
 
 for (const [label, entry, status] of [
@@ -923,8 +924,58 @@ test("leaving the player aborts an in-flight batch before the next body can be s
   assert.equal(writes.length, sent);
 });
 
+test("flight controls release held thrust, switch lenses and return input to the campus", async (context) => {
+  const { window, control, writes, by, fire } = await districtPlayer(context);
+  const flight = {
+    stage: 0,
+    lens: 0,
+    rpm: 0,
+    power: 0,
+    tilt: 0,
+    height: 0,
+    speed: 0,
+    home: 0,
+    bearing: 0,
+    fuel: 1,
+    heat: 0,
+    roll: 0,
+    pitch: 0,
+    climb: 0,
+    heading: 270,
+    impact: 0,
+  };
+  const show = (stage) => control.deliver({ ...frame, view: "kestrel", flight: { ...flight, stage } });
+  show(0);
+  fire('[data-flight="board"]');
+  assert.deepEqual(writes.at(-1), { type: "flight", value: "board" });
+  show(3);
+  fire('[data-flight="cabin"]');
+  assert.equal(writes.at(-1).value, "cabin");
+  fire('[data-flight="start"]');
+  assert.equal(writes.at(-1).value, "start");
+  show(5);
+  const tap = (key, code) => window.dispatchEvent(new window.KeyboardEvent("keydown", { key, code }));
+  tap("r", "KeyR");
+  tap("w", "KeyW");
+  assert.deepEqual(writes.at(-1), { type: "flight", value: "keys", mask: 5 });
+  window.dispatchEvent(new window.KeyboardEvent("keyup", { key: "w", code: "KeyW" }));
+  assert.equal(writes.at(-1).mask, 1);
+  window.dispatchEvent(new window.Event("blur"));
+  assert.equal(writes.at(-2).mask, 0);
+  assert.equal(writes.at(-1).type, "pause");
+  show(8);
+  fire('[data-flight="reset"]');
+  assert.equal(writes.at(-1).value, "reset");
+  control.deliver(frame);
+  assert.equal(by("flight").hidden, true);
+});
+
 test("Redwood transit and the three desk screens target only their current map or selected seat", async (context) => {
   const { control, by, fire, key, writes, describe } = await districtPlayer(context);
+  fire("#shot");
+  fire('#contents [data-view="kestrel"]');
+  assert.deepEqual(writes.at(-1), { type: "view", value: "kestrel" });
+  for (const map of [0, 1, 2, 3]) assert.ok(viewsFor(map).includes("kestrel"));
   for (const view of ["tram", "ferry", "neighbors", "grove"]) {
     fire("#shot");
     fire('#contents [data-view="' + view + '"]');
@@ -1893,6 +1944,83 @@ test("only bounded, live prewarm totals appear in the opening view", async (cont
   document.dispatchEvent(new window.Event("visibilitychange"));
   assert.notEqual(deadlines.get(140000), first);
   assert.equal(channels[1].readyState, 1);
+});
+
+for (const recovers of [true, false]) {
+  test("a missing first frame retries only the stream, recovered=" + recovers, async (context) => {
+    const { by, channels, until, requested, getPeer, document, window, advance } = await shell(
+      context,
+      {
+        entry: "&join=1",
+        status: ready,
+        manualClock: true,
+      },
+    );
+    await until(() => channels.length === 2);
+    const [control, original] = channels;
+    control.deliver({ ...frame, ready: false });
+    advance(30000);
+    control.deliver(frame);
+    await delay(470);
+    assert.equal(channels.length, 2);
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new window.Event("visibilitychange"));
+    advance(17000);
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new window.Event("visibilitychange"));
+    control.deliver(frame);
+    await delay(470);
+    assert.equal(channels.length, 2);
+    advance(8100);
+    control.deliver(frame);
+    await until(() => channels.length === 3);
+    assert.equal(original.readyState, 3);
+    assert.equal(channels[2].url.pathname, "/screen");
+    assert.equal(by("hud").hidden, true);
+    if (recovers) {
+      getPeer().ontrack({ track: { kind: "video" } });
+      by("screen").frame(100, { width: 1920, height: 1080, presentedFrames: 1 });
+      await until(() => by("entrance").hidden);
+      assert.equal(by("hud").hidden, false);
+    } else {
+      advance(12100);
+      control.deliver(frame);
+      await until(() => by("explain").textContent === lexicon.de.unsupported);
+      assert.equal(by("options").hidden, false);
+    }
+    assert.equal(control.readyState, 1);
+    assert.equal(channels.length, 3);
+    assert.ok(requested.every(([path]) => !path.startsWith("/manage/")));
+  });
+}
+
+test("boarding keeps its viewer until the replacement screen connects", async (context) => {
+  const { by, channels, until, getPeer, advance } = await shell(context, {
+    status: ready,
+    manualClock: true,
+    holdReplacement: true,
+    entry: "&join=1",
+  });
+  await until(() => channels.length === 2);
+  const [control, original] = channels;
+  const boarding = { ...frame, view: "kestrel", flight: { stage: 2, lens: 0, rpm: 0 } };
+  const render = () => {
+    getPeer().ontrack({ track: { kind: "video" } });
+    control.deliver(boarding);
+    by("screen").frame(100, { width: 3840, height: 2160, presentedFrames: 1 });
+  };
+  render();
+  await until(() => by("entrance").hidden);
+  advance(7600);
+  control.deliver(boarding);
+  await until(() => channels.length === 3);
+  assert.equal(original.readyState, 1);
+  channels[2].onopen();
+  assert.equal(original.readyState, 3);
+  render();
+  assert.equal(control.readyState, 1);
+  assert.equal(by("transfer").hidden, true);
+  assert.equal(by("flight").hidden, false);
 });
 
 test("a visible stalled decoder gets one media-only recovery with no extra commands", async (context) => {

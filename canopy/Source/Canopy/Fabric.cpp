@@ -1,4 +1,5 @@
 #include "Fabric.h"
+#include "Misc/Base64.h"
 #include "SceneMesh.h"
 #include "Wake.h"
 #include "Sight.h"
@@ -151,7 +152,7 @@ Fabric::Fabric(UWorld* Space)
     Root = Pivot(nullptr, T::Identity);
     const auto Platform = GetFeatureLevelShaderPlatform(Space->GetFeatureLevel());
     for (const TCHAR* Type : {TEXT("Finish"), TEXT("Glazing"), TEXT("Display"), TEXT("Strata"), TEXT("Pigment"),
-                              TEXT("Viewport"), TEXT("River")})
+                              TEXT("Viewport"), TEXT("River"), TEXT("Airframe"), TEXT("Vapor")})
     {
         FString Asset = FString::Printf(TEXT("/Game/Surfaces/%s.%s"), Type, Type);
         UMaterial* M = LoadObject<UMaterial>(nullptr, *Asset);
@@ -410,6 +411,18 @@ Library* Fabric::Load(const FString& Name)
     TSet<FString> Joined, TrailMatches;
     TUniquePtr<Library> Built = MakeUnique<Library>();
     auto* Set = Built.Get();
+    if (Name == TEXT("kestrel"))
+    {
+        const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
+        if (Doc->TryGetArrayField(TEXT("airspace"), Maps) && Maps->Num() == 4)
+            for (const auto& Field : *Maps)
+            {
+                auto& Tile = Set->Airspace.AddDefaulted_GetRef();
+                if (!FBase64::Decode(Field->AsString(), Tile) ||
+                    (Tile.Num() != 544 * 544 && Tile.Num() != 1024 * 1024 && Tile.Num() != 1536 * 1536))
+                    return nullptr;
+            }
+    }
     const bool Exterior =
         Name == TEXT("redwood") || Name == TEXT("mesa") || Name == TEXT("circuit") || Name == TEXT("harbor");
     if (Exterior || Name == TEXT("campus") || Name == TEXT("loft") || Name == TEXT("garden") ||
@@ -488,7 +501,8 @@ Library* Fabric::Load(const FString& Name)
                 for (int I = 0; I < N; ++I)
                     Set->Soundings->Sound(.01 * Samples[I].X, .01 * Samples[I].Y, Samples[I].Emission - 8.f);
             }
-            const auto Asset = Quality.Nanite ? ShellAsset(Name, GroupName, Glass, Primary) : FString();
+            const bool Airframe = Name == TEXT("kestrel") && GroupName.StartsWith(TEXT("CP Airframe - "));
+            const auto Asset = Quality.Nanite && !Airframe ? ShellAsset(Name, GroupName, Glass, Primary) : FString();
             if (!Asset.IsEmpty())
             {
                 const auto Path = FString::Printf(TEXT("/Game/Build/%s.%s"), *Asset, *Asset);
@@ -513,9 +527,10 @@ Library* Fabric::Load(const FString& Name)
             }
             if (!Mesh)
                 Mesh = Create(Primary,
-                              EstuaryWater ? TEXT("River")
-                              : Glass      ? TEXT("Glazing")
-                                           : TEXT("Finish"),
+                              Airframe       ? TEXT("Airframe")
+                              : EstuaryWater ? TEXT("River")
+                              : Glass        ? TEXT("Glazing")
+                                             : TEXT("Finish"),
                               Far, Printable);
         }
         if (!Mesh)

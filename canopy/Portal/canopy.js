@@ -76,6 +76,7 @@ $("transit").after(destination);
 $("transfer").setAttribute("role", "status");
 let restoringVideo = 0,
   allowVideoRetry = 0;
+let firstFrameDue = 0;
 let connecting = null;
 let removeTimer;
 const frames = new Map();
@@ -271,7 +272,7 @@ function updateGate() {
   } else if (problem) {
     tell = t(
       (repair && s.fail === "missing" ? "damaged" : s.fail) ||
-      (m.phase_game === "materials" && "materials") ||
+        (m.phase_game === "materials" && "materials") ||
         {
           runtime_changed: "damaged",
           missing_package: "missing",
@@ -349,6 +350,7 @@ async function reconnect(play) {
     await enter();
 }
 function onVideo() {
+  firstFrameDue = 0;
   s.video = true;
   s.latest = clock();
   if (restoringVideo) {
@@ -387,7 +389,7 @@ function finishIntro() {
       setTimeout(() => {
         if (s.scene === "world") {
           $("entrance").hidden = true;
-          if (!s.hidden) help(t(s.third ? "playerHelp" : "pan"));
+          if (!s.hidden && !flightData()) help(t(s.third ? "playerHelp" : "pan"));
         }
       }, 1170);
       drawHud();
@@ -398,6 +400,7 @@ function finishIntro() {
 }
 function gate() {
   s.arriving = false;
+  firstFrameDue = 0;
   restoringVideo = allowVideoRetry = 0;
   clearTimeout(slowTimer);
   clearTimeout(openingTimer);
@@ -499,6 +502,7 @@ function armLoadingTimeout() {
   }
 }
 async function enter() {
+  firstFrameDue = 0;
   s.scene = "loading";
   reportDisplay();
   s.cameraReady = s.video = s.ready = s.changing = false;
@@ -973,6 +977,10 @@ function eventFrame(m) {
     const changed = receiveWorkshop(m.workshop);
     s.ready = m.ready;
     s.latest = clock();
+    if (s.scene === "loading" && !s.video && !document.hidden) {
+      if (!m.ready) firstFrameDue = 0;
+      else if (!firstFrameDue) firstFrameDue = s.latest + 8000;
+    }
     if (s.scene === "loading" && s.video && m.ready && m.map !== s.selected) {
       if (!s.changing) {
         s.changing = true;
@@ -1305,6 +1313,7 @@ async function toggleSound(on = !s.audio) {
   drawPanel();
 }
 function drawHud() {
+  drawFlight();
   tellHost();
   const m = s.stats,
     who = s.feed.agents?.[m.selected];
@@ -1538,6 +1547,7 @@ function changeDrawer(id) {
   if (id && s.third) resetStride();
   if (["agent", "studio"].includes(s.drawer) && id !== s.drawer) $("contents").replaceChildren();
   s.drawer = id || "";
+  drawFlight();
   const n = $("panel");
   n.hidden = !id;
   n.classList.toggle("right", ["agent", "sun", "config", "studio", "leave"].includes(id));
@@ -1868,6 +1878,8 @@ function choose(b) {
   const a = b.dataset;
   $("tip").hidden = true;
   if (b.getAttribute("aria-disabled") === "true") return note(t("productionBusy"));
+  if (a.flight) return flightAction(a.flight);
+  if (a.axis) return;
   if (a.action) {
     action(a.action).catch(() => {
       s.install = false;
@@ -1983,6 +1995,10 @@ glass.addEventListener("pointerdown", (e) => {
   glass.classList.add("dragging");
 });
 function userMove(type, x = 0, y = 0, value = 0) {
+  if (flightData()?.stage) {
+    if (type === "pan" || type === "orbit") flightCommand("look", { x: -x, y: -y });
+    return;
+  }
   cameraSerial++;
   stopTour();
   send(type, value, { x, y });
@@ -2059,7 +2075,13 @@ function pointerUp(e) {
   touches.delete(e.pointerId);
   if (!touches.size) glass.classList.remove("dragging");
   if (pressed && e.pointerId === pressed.id) {
-    if (e.type === "pointerup" && !pressed.drag && clock() - pressed.at < 680 && e.button === 0) {
+    if (
+      !flightData()?.stage &&
+      e.type === "pointerup" &&
+      !pressed.drag &&
+      clock() - pressed.at < 680 &&
+      e.button === 0
+    ) {
       const r = glass.getBoundingClientRect();
       if (s.hidden && e.pointerType === "touch") {
         showInterface(true);
@@ -2091,6 +2113,313 @@ glass.addEventListener(
   },
   { passive: false },
 );
+
+// Flight controls remain local to the campus player and use its authenticated
+// channel. Held controls expire on the renderer if the last key-up is lost.
+const flightBits = {
+  KeyR: 1,
+  KeyF: 2,
+  KeyW: 4,
+  KeyS: 8,
+  KeyA: 16,
+  KeyD: 32,
+  KeyQ: 64,
+  KeyE: 128,
+  KeyT: 256,
+  KeyG: 512,
+  ShiftLeft: 1024,
+  ShiftRight: 1024,
+};
+const flightKeys = new Set(),
+  flightTouches = new Map();
+let flightPulse,
+  flightLayout = "",
+  showingFlightHelp = false;
+function flightData() {
+  return s.scene === "world" && s.stats.view === "kestrel" ? s.stats.flight : null;
+}
+function flightCommand(value, fields = {}) {
+  send("flight", value, fields);
+}
+function sendFlightInput() {
+  let mask = 0;
+  if (
+    flightData()?.stage === 5 &&
+    !restoringVideo &&
+    !s.stats.paused &&
+    !document.hidden &&
+    !s.drawer
+  ) {
+    for (const key of flightKeys) mask |= flightBits[key];
+    for (const bit of flightTouches.values()) mask |= bit;
+  }
+  flightCommand("keys", { mask });
+  for (const button of $$("#flight [data-axis]"))
+    button.classList.toggle("held", Boolean(mask & Number(button.dataset.axis)));
+  if (mask && !flightPulse) flightPulse = setInterval(sendFlightInput, 90);
+  if (!mask) {
+    clearInterval(flightPulse);
+    flightPulse = undefined;
+  }
+}
+function releaseFlight() {
+  if (!flightPulse && !flightKeys.size && !flightTouches.size) return;
+  flightKeys.clear();
+  flightTouches.clear();
+  sendFlightInput();
+}
+function flightAction(cmd) {
+  const f = flightData();
+  if (!f) return;
+  if (cmd === "help") {
+    showingFlightHelp = !showingFlightHelp;
+    flightLayout = "";
+    drawFlight();
+    return;
+  }
+  if (cmd === "board") {
+    stopTour();
+    changeDrawer("");
+    keys.clear();
+    showingFlightHelp = false;
+    if (s.stats.paused) send("pause", false);
+    if (s.stats.speed !== 1) send("rate", 1);
+  }
+  if (cmd === "cancel" || cmd === "reset") {
+    showingFlightHelp = false;
+    if (s.stats.paused) send("pause", false);
+  }
+  if (cmd === "cancel" || cmd === "reset" || cmd === "stop") releaseFlight();
+  flightCommand(cmd);
+  $("stage").focus();
+}
+function flightShortcut(e) {
+  const f = flightData();
+  if (!f || s.drawer) return false;
+  const code = e.code;
+  if (!f.stage && code !== "Enter") return false;
+  if (code in flightBits) {
+    e.preventDefault();
+    if (f.stage === 5 && !e.repeat && !s.stats.paused) {
+      flightKeys.add(code);
+      sendFlightInput();
+    }
+    return true;
+  }
+  const next = ["cabin", "chase", "seat"][f.lens];
+  const command = {
+    KeyC: next,
+    Enter: f.stage === 0 ? "board" : f.stage === 3 ? "start" : f.stage === 8 ? "reset" : null,
+    KeyX: f.stage === 3 ? "start" : "stop",
+    KeyL: "leave",
+    Escape: "cancel",
+    KeyI: "help",
+    KeyZ: "reset",
+  }[code];
+  if (command && (code !== "Enter" || e.target.tagName !== "BUTTON")) {
+    e.preventDefault();
+    if (!e.repeat) flightAction(command);
+    return true;
+  }
+  if (
+    f.stage &&
+    (code === "ArrowLeft" || code === "ArrowRight" || code === "ArrowDown" || code === "ArrowUp")
+  ) {
+    e.preventDefault();
+    flightCommand("look", {
+      x: code === "ArrowLeft" ? -0.045 : code === "ArrowRight" ? 0.045 : 0,
+      y: code === "ArrowUp" ? 0.055 : code === "ArrowDown" ? -0.055 : 0,
+    });
+    return true;
+  }
+  return false;
+}
+function drawFlight() {
+  const f = flightData(),
+    box = $("flight");
+  if (!f || s.drawer) {
+    box.hidden = true;
+    releaseFlight();
+    if (!f) {
+      flightLayout = "";
+      showingFlightHelp = false;
+    }
+    return;
+  }
+  box.hidden = false;
+  $("hint").hidden = true;
+  const stage = f.stage;
+  box.classList.toggle("in-flight", stage >= 3 && stage <= 6);
+  box.classList.toggle("has-guide", showingFlightHelp);
+  box.classList.toggle("at-controls", f.lens === 0);
+  const lost = stage === 8;
+  const flying = stage === 5;
+  const available = stage >= 3 && stage <= 6;
+  if (!flying || s.stats.paused) releaseFlight();
+  const layout = [stage, f.lens, showingFlightHelp, s.lang].join("/");
+  if (layout !== flightLayout) {
+    flightLayout = layout;
+    const button = (cmd, key, primary = false) =>
+      '<button type="button" class="' +
+      (primary ? "go" : "") +
+      '" data-flight="' +
+      cmd +
+      '">' +
+      t(key) +
+      "</button>";
+    const lens = ["seat", "cabin", "chase"]
+      .map(
+        (cmd, i) =>
+          '<button type="button" data-flight="' +
+          cmd +
+          '" aria-pressed="' +
+          (i === f.lens) +
+          '">' +
+          t(["pit", "salon", "chase"][i]) +
+          "</button>",
+      )
+      .join("");
+    const meters = ["velocity", "height", "climb", "thrust", "vector", "fuel", "heat"]
+      .map((key) => "<div><small>" + t(key) + '</small><b id="fly-' + key + '"></b></div>')
+      .join("");
+    const pairs = [
+      ["R", "F", "thrust"],
+      ["W", "S", "pitchAxis"],
+      ["A", "D", "bankAxis"],
+      ["Q", "E", "yawAxis"],
+      ["T", "G", "vector"],
+    ];
+    const pad = pairs
+      .map(
+        ([a, b, label], i) =>
+          "<div><span>" +
+          t(label) +
+          '</span><button data-axis="' +
+          (1 << (2 * i)) +
+          '">' +
+          a +
+          '</button><button data-axis="' +
+          (2 << (2 * i)) +
+          '">' +
+          b +
+          "</button></div>",
+      )
+      .join("");
+    box.innerHTML =
+      (stage
+        ? '<div class="fly-label"><b>K06</b><span role="status">' +
+          t(
+            [
+              "",
+              "pendingFlight",
+              "boarding",
+              "onDeck",
+              "spooling",
+              "flightActive",
+              "spinDown",
+              "departing",
+              "flightLost",
+            ][stage],
+          ) +
+          '</span><output id="fly-rpm"></output></div>'
+        : "") +
+      (available ? '<div class="fly-data">' + meters + "</div>" : "") +
+      (available
+        ? '<div class="fly-range"><span id="fly-home"></span><strong id="fly-alert"></strong></div>'
+        : "") +
+      (lost ? "<p>" + t(["", "hardLanding", "impact", "flightLimit"][f.impact]) + "</p>" : "") +
+      (showingFlightHelp
+        ? '<section class="fly-help"><p>' +
+          t("airGuide") +
+          "</p><p>" +
+          t("landingGuide").replace("{limit}", f.limit) +
+          "</p><p>" +
+          t("keyGuide") +
+          "</p></section>"
+        : "") +
+      (flying
+        ? '<div class="fly-pad">' + pad + '<button data-axis="1024">' + t("boost") + "</button></div>"
+        : "") +
+      '<div class="fly-actions">' +
+      (!stage ? button("board", "board", true) : "") +
+      (stage === 3 ? button("start", "ignition", true) + button("leave", "walkOff") : "") +
+      (flying || stage === 4 ? button("stop", "shutDown") : "") +
+      (available ? lens : "") +
+      (lost ? button("reset", "retryFlight", true) : "") +
+      (available || !stage ? button("help", "flightHelp") : "") +
+      (stage ? button("cancel", "endFlight") : "") +
+      "</div>" +
+      (flying && f.lens !== 1
+        ? '<div class="fly-reticle" aria-hidden="true"><div id="fly-bank"><i></i><i></i></div><b>+</b><small id="fly-course"></small></div>'
+        : "");
+  }
+  const shutdown = box.querySelector('[data-flight="stop"]');
+  if (shutdown) shutdown.hidden = f.air;
+  if (stage) paintText("fly-rpm", Math.round(100 * f.rpm) + "% N1");
+  if (available) {
+    for (const [k, v] of Object.entries({
+      velocity: Math.round(f.speed) + " km/h",
+      height: f.height.toFixed(1) + " m",
+      climb: (f.climb > 0 ? "+" : "") + f.climb.toFixed(1) + " m/s",
+      thrust: Math.round(f.power * 100) + "%",
+      vector: Math.round(f.tilt * 90) + "°",
+      fuel: Math.round(f.fuel * 100) + "%",
+      heat: Math.round(f.heat * 100) + "%",
+    }))
+      paintText("fly-" + k, v);
+    paintText(
+      "fly-home",
+      "H 06   " +
+        Math.round(f.home) +
+        " m  " +
+        (f.home < 1 ? "◎" : (f.bearing < 0 ? "◀ " : "▶ ") + Math.round(Math.abs(f.bearing)) + "°"),
+    );
+    paintText(
+      "fly-alert",
+      t(
+        f.hot
+          ? "overheat"
+          : f.stall
+            ? "stall"
+            : f.home > f.limit * 0.8 || f.height > 300
+              ? "nearLimit"
+              : f.boost
+                ? "boost"
+                : f.air && f.height < 9 && f.climb < -2.25
+                  ? "sink"
+                  : flying && !f.air
+                    ? "liftHint"
+                    : "",
+      ),
+    );
+  }
+  if ($("fly-bank")) {
+    $("fly-bank").style.transform =
+      "translateY(" + Math.max(-92, Math.min(92, f.pitch * 3.1)) + "px) rotate(" + -f.roll + "deg)";
+    paintText("fly-course", String(Math.round(f.heading) % 360).padStart(3, "0") + "°");
+  }
+}
+$("flight").addEventListener("pointerdown", (e) => {
+  const target = e.target.closest("[data-axis]");
+  if (!target) return;
+  e.preventDefault();
+  target.setPointerCapture(e.pointerId);
+  flightTouches.set(e.pointerId, Number(target.dataset.axis));
+  sendFlightInput();
+});
+for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  $("flight").addEventListener(event, (e) => {
+    if (flightTouches.delete(e.pointerId)) sendFlightInput();
+  });
+}
+window.addEventListener("keyup", (e) => {
+  if (flightKeys.delete(e.code)) sendFlightInput();
+});
+window.addEventListener("blur", () => {
+  releaseFlight();
+  if (flightData()?.stage === 5 && !s.stats.paused) send("pause", true);
+});
+
 const keys = new Set();
 let strideTimer;
 function stride() {
@@ -2119,6 +2448,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (s.scene !== "world") return;
+  if (flightShortcut(e)) return;
   if (key === "escape") {
     // Browsers usually keep this first press to themselves. Where the page
     // sees it too, it still only frees the pointer.
@@ -2214,6 +2544,14 @@ function motion(now) {
 // without restarting the shared game, changing resolution or replaying a
 // stale desk selection. A persistent failure goes back to the quality menu.
 function recoverVideo(now) {
+  // Cold map loads have their own budget. Once the renderer is live, a
+  // missing first frame needs the same recovery as a stalled decoder.
+  if (s.scene === "loading" && !s.video && firstFrameDue && now >= firstFrameDue) {
+    if (!net.connected || now - s.latest > 5000) return onFailure("link");
+    if (restoringVideo) return onFailure("unsupported");
+    firstFrameDue = now + 12000;
+    return retryVideo(now);
+  }
   if (s.scene !== "world" || s.switching) return;
   if (restoringVideo) {
     if (now - restoringVideo > 16000) onFailure("unsupported");
@@ -2233,8 +2571,9 @@ function retryVideo(now) {
   forgetExcerpts();
   tellHost();
   if (s.drawer === "agent") changeDrawer("");
-  if (!s.changing) showTransfer();
-  net.play(s.stats.map).catch(() => {
+  if (s.scene === "world" && !s.changing) showTransfer();
+  releaseFlight();
+  net.play(s.stats.map, Boolean(flightData()?.stage)).catch(() => {
     if (restoringVideo === now) onFailure("unsupported");
   });
 }
@@ -2247,6 +2586,8 @@ function tick() {
   recoverVideo(clock());
 }
 document.addEventListener("visibilitychange", () => {
+  firstFrameDue = 0;
+  if (document.hidden) releaseFlight();
   reportDisplay();
   armLoadingTimeout();
   if (document.hidden) pauseArrival();
@@ -2261,6 +2602,7 @@ document.addEventListener("visibilitychange", () => {
 });
 let restoreWorld = false;
 window.addEventListener("pagehide", (event) => {
+  releaseFlight();
   clearInterval(ticker);
   cancelProductionRequest();
   cancelArrival();

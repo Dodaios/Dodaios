@@ -1717,3 +1717,282 @@ h1 {
     width: 100% !important;
   }
 }
+
+/* Kestrel's flight instruments leave the windscreen and the player toolbar clear. */
+#flight {
+  position: absolute;
+  z-index: 4;
+  bottom: calc(var(--edge) + 3.8rem);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  color: #e7f3f5;
+  background: linear-gradient(120deg, #0d1822f0, #0a1219eb);
+  border: 1px solid #87b6c251;
+  border-radius: 1rem;
+  padding: 0.42rem;
+  box-shadow: 0 10px 28px #0810174a;
+  max-width: calc(100vw - 2 * var(--edge));
+  width: max-content;
+  font-size: 0.79rem;
+  backdrop-filter: blur(16px);
+}
+#flight button {
+  font-size: inherit;
+  border-radius: 0.6rem;
+  padding: 0.48rem 0.68rem;
+  min-height: 2rem;
+}
+#flight button.go {
+  background: #ffc384;
+  color: #211712;
+  font-weight: 650;
+}
+#flight button[aria-pressed="true"],
+#flight button:active {
+  color: #b5efff;
+  background: #33627691;
+}
+.fly-actions,
+.fly-label,
+.fly-data,
+.fly-range,
+.fly-pad,
+.fly-pad div {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.fly-actions {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.fly-label {
+  padding: 0.24rem 0.52rem;
+  gap: 0.68rem;
+}
+.fly-label b {
+  font: 700 0.88rem var(--mono);
+  color: #ffb56e;
+  letter-spacing: 0.12em;
+}
+.fly-label output {
+  margin-left: auto;
+  font: 0.78rem var(--mono);
+  color: #95e3f2;
+}
+.fly-data {
+  border-block: 1px solid #92c1d02b;
+  padding: 0.55rem 0.5rem;
+  gap: 1.04rem;
+  justify-content: space-between;
+}
+.fly-data small {
+  display: block;
+  font-size: 0.67rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #aec2cc;
+}
+.fly-data b {
+  font: 600 0.94rem var(--mono);
+  white-space: nowrap;
+  color: #d5faff;
+}
+.fly-range {
+  padding: 0.28rem 0.52rem;
+  font: 0.79rem var(--mono);
+  color: #94deea;
+}
+.fly-range strong {
+  margin-left: auto;
+  color: #ffc07b;
+}
+.fly-help {
+  padding: 0.24rem 0.7rem;
+  max-width: min(40rem, 88vw);
+  font-size: 0.85rem;
+  line-height: 1.48;
+}
+#flight p {
+  max-width: 38rem;
+  margin: 0.5rem;
+}
+.fly-pad {
+  padding: 0.24rem 0.38rem;
+  gap: 0.56rem;
+  flex-wrap: wrap;
+  justify-content: center;
+  touch-action: none;
+}
+.fly-pad span {
+  font-size: 0.72rem;
+  color: #aeccd6;
+}
+#flight .fly-pad button {
+  font: 600 0.74rem var(--mono);
+  padding: 0.32rem;
+  background: #7795ad29;
+  min-width: 1.66rem;
+  min-height: 1.65rem;
+  touch-action: none;
+}
+#flight .fly-pad button:active {
+  background: #94deea;
+  color: #0c1a25;
+}
+.fly-reticle {
+  position: absolute;
+  pointer-events: none;
+  bottom: calc(50vh - var(--edge) - 3.8rem);
+  left: 50%;
+  color: #96ffdf;
+  filter: drop-shadow(0 1px 2px #092825);
+  font-family: var(--mono);
+}
+.fly-reticle b {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  font-size: 1.24rem;
+}
+.fly-reticle small {
+  position: absolute;
+  transform: translate(-50%, -3rem);
+  font-size: 0.8rem;
+}
+#fly-bank {
+  position: absolute;
+}
+#fly-bank i {
+  position: absolute;
+  width: 3.3rem;
+  left: 1.1rem;
+  border-top: 2px solid currentColor;
+  border-left: 2px solid currentColor;
+  height: 0.39rem;
+}
+#fly-bank i + i {
+  left: auto;
+  right: 1.1rem;
+  border-right: 2px solid currentColor;
+  border-left: 0;
+}
+@media (max-width: 850px), (max-height: 660px) {
+  #flight {
+    font-size: 0.75rem;
+    bottom: calc(var(--edge) + 3.55rem);
+    max-width: 96vw;
+  }
+  #flight button {
+    min-height: 1.8rem;
+    padding: 0.27rem 0.42rem;
+  }
+  .fly-pad span {
+    display: none;
+  }
+  .fly-data {
+    gap: 0.47rem;
+    padding: 0.28rem;
+  }
+  .fly-data b {
+    font-size: 0.77rem;
+  }
+  .fly-data small {
+    font-size: 0.57rem;
+  }
+  .fly-pad {
+    gap: 0.28rem;
+  }
+  .fly-help {
+    max-height: 26vh;
+    overflow: auto;
+  }
+}
+@media (max-width: 580px) {
+  .fly-data {
+    flex-wrap: wrap;
+  }
+  .fly-pad div {
+    gap: 0.09rem;
+  }
+  .fly-reticle {
+    display: none;
+  }
+  .fly-label {
+    font-size: 0.78rem;
+  }
+}
+
+#flight .fly-pad button.held {
+  background: #94deea;
+  color: #0c1a25;
+}
+@media (min-width: 950px) and (min-height: 650px) {
+  #flight.in-flight {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    backdrop-filter: none;
+    padding: 0;
+    pointer-events: none;
+  }
+  .in-flight .fly-actions,
+  .in-flight .fly-label,
+  .in-flight .fly-range,
+  .in-flight .fly-data,
+  .in-flight .fly-help,
+  .in-flight .fly-pad {
+    pointer-events: auto;
+    background: #0b141de6;
+    border: 1px solid #9de0ef45;
+    backdrop-filter: blur(14px);
+  }
+  .in-flight .fly-actions {
+    padding: 0.25rem;
+    border-radius: 0.72rem;
+  }
+  .in-flight .fly-label,
+  .in-flight .fly-range,
+  .in-flight .fly-data {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 35rem;
+  }
+  .in-flight .fly-label {
+    bottom: calc(100vh - var(--edge) * 2 - 5.63rem);
+    height: 1.83rem;
+    border-bottom: none;
+    border-radius: 0.8rem 0.8rem 0 0;
+  }
+  .in-flight .fly-data {
+    bottom: calc(100vh - var(--edge) * 2 - 8.78rem);
+    height: 3.15rem;
+    border-block-color: #9de0ef1a;
+    padding-inline: 0.74rem;
+    gap: 0.45rem;
+  }
+  .in-flight .fly-range {
+    bottom: calc(100vh - var(--edge) * 2 - 10.37rem);
+    height: 1.59rem;
+    border-top: none;
+    border-radius: 0 0 0.8rem 0.8rem;
+  }
+  .in-flight .fly-help {
+    border-radius: 0.8rem;
+    max-width: 31rem;
+    margin: 0 auto 0.42rem;
+  }
+  .in-flight .fly-pad {
+    margin-bottom: 0.41rem;
+    border-radius: 0.75rem;
+  }
+  .in-flight .fly-reticle {
+    bottom: calc(56vh - var(--edge) - 3.8rem);
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  #flight.in-flight:not(.has-guide) .fly-pad {
+    display: none;
+  }
+}
