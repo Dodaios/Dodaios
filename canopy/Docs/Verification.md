@@ -15,7 +15,7 @@ Each release below records its own measurements. Historical media and local
 test reports under `Out/` are workstation artifacts, excluded from Git.
 They are available only on machines that retained those specific runs.
 
-# Canopy 0.6.1 on Windows
+# Canopy 0.6.2 on Windows
 
 The operators type the recorded edits and commands of their sessions. The
 [standalone check](../Tests/typist.cpp) replays each script through the
