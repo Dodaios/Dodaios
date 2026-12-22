@@ -121,6 +121,7 @@ class CameraPrivacy(unittest.IsolatedAsyncioTestCase):
             status=lambda: {"installed": True},
             staging=True,
             resolution="4k",
+            graphics="ultra",
             tick=lambda: None,
         )
         self.native = []

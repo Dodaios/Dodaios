@@ -9,6 +9,7 @@ import {
   machines,
   ownerSeat,
   panel,
+  profiles,
   projectedTeam,
   qualityName,
   resolutions,
@@ -203,7 +204,25 @@ function updateGate() {
   $("stamp").textContent = m.version ? "V " + m.version : "";
   $("stamp").hidden = busy;
   $("options").hidden = !s.connected;
+  $("options").title = t("quality");
   $("options").querySelector("span").textContent = qualityName[m.quality] || "4K UHD";
+  const preset = $("gateProfile");
+  preset.hidden = !s.connected || !m.profiles;
+  if (!preset.hidden) {
+    preset.setAttribute("aria-label", t("graphics"));
+    if (preset.lang !== s.lang) {
+      preset.lang = s.lang;
+      preset.replaceChildren(
+        ...profiles.map((key) => {
+          const item = document.createElement("option");
+          item.value = key;
+          item.textContent = t("profile_" + key);
+          return item;
+        }),
+      );
+    }
+    preset.value = m.graphics;
+  }
   $("startLinks").hidden = busy || !s.connected || !!s.quit;
   const nativeDownload = window.parent !== window && params.get("host") === "desktop";
   $("setupLink").hidden = busy || !s.connected || !m.download || nativeDownload;
@@ -501,13 +520,20 @@ async function enter() {
     if (s.scene === "loading") finishIntro();
   }, 520);
 }
-async function resolution(mode) {
+function chooseProfile(key) {
+  if (!profiles.includes(key) || !s.status.profiles) return;
+  const [mode, fps] = s.status.profiles[key];
+  if (s.status.graphics === key && s.status.quality === mode && s.status.eco === (fps === 30)) return;
+  return resolution(mode, key);
+}
+$("gateProfile").addEventListener("change", (e) => chooseProfile(e.target.value));
+async function resolution(mode, preset) {
   if (
     !s.connected ||
     s.quit ||
     packageAction() ||
     !resolutions.includes(mode) ||
-    s.status.quality === mode ||
+    (!preset && s.status.quality === mode) ||
     s.switching
   )
     return;
@@ -523,9 +549,13 @@ async function resolution(mode) {
   s.boot = clock();
   updateGate();
   try {
-    const status = await net.manage("quality?mode=" + mode);
+    const status = await net.manage("quality?mode=" + mode + (preset ? "&preset=" + preset : ""));
     if (link !== net.control) return;
     s.status.quality = status.quality || mode;
+    if (preset) {
+      s.status.graphics = preset;
+      s.status.eco = s.status.profiles[preset][1] === 30;
+    }
     s.switching = false;
     // The local streamer handshake serializes shutdown, restart and attach.
     if (world) await enter();
@@ -1335,13 +1365,16 @@ function drawHud() {
       t("server") +
       "  " +
       Number(m.fps || 0).toFixed(1) +
-      " fps   " +
+      " " +
+      t("fps") +
+      "   " +
       Number(m.ms || 0).toFixed(1) +
       " ms\n" +
       t("viewer") +
       "  " +
       (net.fps || "—") +
-      " fps";
+      " " +
+      t("fps");
     if (m.game_ms && m.render_ms) {
       block.textContent +=
         "\n" +
@@ -1854,7 +1887,8 @@ function choose(b) {
     send("time", Number(a.hour));
     s.stats.cycle = false;
     drawPanel();
-  } else if (a.quality) resolution(a.quality);
+  } else if (a.preset) chooseProfile(a.preset);
+  else if (a.quality) resolution(a.quality);
   else if (a.exhibit || a.edition) submitMedia(!!a.edition, [null], a.edition || a.exhibit);
 }
 $("stage").addEventListener("click", (e) => {
@@ -2350,7 +2384,7 @@ function resetStride() {
 }
 let lastKey = 0;
 window.addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === "INPUT") return;
+  if (e.ctrlKey || e.altKey || e.metaKey || ["INPUT", "SELECT"].includes(e.target.tagName)) return;
   const key = e.key.toLowerCase();
   if (key === "escape" && s.quit === "confirmQuit") {
     action("cancelQuit");

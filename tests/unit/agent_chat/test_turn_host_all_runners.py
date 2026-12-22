@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -220,8 +219,7 @@ async def test_turns_a_restart_would_end_flags_preparing_and_unhosted_turns(
         svc._preparing[s_prep.session_id] = service_mod._Running("t-prep", asyncio.Event())
 
         monkeypatch.setattr(turn_host_client, "host_available", lambda: True)
-        monkeypatch.setattr(turn_host_client, "_client", SimpleNamespace(connected=True))
-        monkeypatch.setattr(turn_host_client, "live_turn_ids", lambda: {"t-hosted"})
+        monkeypatch.setattr(turn_host_client, "restart_safe_turn_ids", lambda: {"t-hosted"})
 
         would_end = svc.turns_a_restart_would_end()
         assert s_hosted.session_id not in would_end

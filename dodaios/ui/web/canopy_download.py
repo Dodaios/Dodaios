@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import stat
 import tempfile
@@ -14,12 +15,14 @@ from dodaios.platform import user_dirs
 
 # These are release pins, independent of the launcher, its manifest and any
 # files it serves. Bump both when shipping a new offline installer.
-CANOPY_SETUP_SIZE = 712723698
-CANOPY_SETUP_SHA256 = "024ba981c1334061d053c04da12fc2ffd38e5883ada2002e70d260ecad29ad0e"
-# The station with the renderer restart fix uses the same cooked game.
+CANOPY_SETUP_SIZE = 792552726
+CANOPY_SETUP_SHA256 = "1d9cf503acfea421c94ea77a8edcdc529845883fa1e9b51550339ad005e8361d"
+# Both preceding stations share the original Horizon game archive.
+_HORIZON_SETUP = (712723698, "024ba981c1334061d053c04da12fc2ffd38e5883ada2002e70d260ecad29ad0e")
 _QUALITY_SETUP = (712726764, "166c4e70c388b5d4191e66e5ea4b05649aa539fdbe7e3c0040191b2c6825ddb0")
 _INSTALLER = "Canopy-Setup.exe"
 _SAVE_LOCK = threading.Lock()
+_LOG = logging.getLogger(__name__)
 
 
 def _linked(info: os.stat_result) -> bool:
@@ -38,13 +41,18 @@ def _require_directory(directory: Path) -> None:
             raise ValueError("Unsafe installer directory")
 
 
-def _verified(path: Path, info: os.stat_result, output: IO[bytes] | None = None) -> bool:
+def _verified(
+    path: Path, info: os.stat_result, output: IO[bytes] | None = None, *, current: bool = False
+) -> bool:
     """Hash exactly the pinned bytes, optionally staging that very same stream."""
+    pins = {(CANOPY_SETUP_SIZE, CANOPY_SETUP_SHA256)}
+    if not current:
+        pins.update((_HORIZON_SETUP, _QUALITY_SETUP))
     if (
         _linked(info)
         or not stat.S_ISREG(info.st_mode)
         or info.st_nlink != 1
-        or info.st_size not in (CANOPY_SETUP_SIZE, _QUALITY_SETUP[0])
+        or not any(info.st_size == size for size, _ in pins)
     ):
         return False
     digest = hashlib.sha256()
@@ -60,9 +68,7 @@ def _verified(path: Path, info: os.stat_result, output: IO[bytes] | None = None)
             digest.update(chunk)
             if output is not None:
                 output.write(chunk)
-        if source.read(1) or (info.st_size, digest.hexdigest()) not in {
-            (CANOPY_SETUP_SIZE, CANOPY_SETUP_SHA256), _QUALITY_SETUP,
-        }:
+        if source.read(1) or (info.st_size, digest.hexdigest()) not in pins:
             return False
         after = path.lstat()
         return (
@@ -74,7 +80,7 @@ def _verified(path: Path, info: os.stat_result, output: IO[bytes] | None = None)
         )
 
 
-def _publish(source: Path, target: Path) -> None:
+def _publish(source: Path, target: Path, *, current: bool = False) -> None:
     """Only make an executable name visible after verification, without clobbering."""
     _require_directory(source.parent)
     info = source.lstat()
@@ -84,7 +90,7 @@ def _publish(source: Path, target: Path) -> None:
             dir=target.parent, prefix=".canopy-", suffix=".part", delete=False
         ) as out:
             pending = Path(out.name)
-            if not _verified(source, info, out.file):
+            if not _verified(source, info, out.file, current=current):
                 raise ValueError("Unverified installer")
             out.flush()
             os.fsync(out.fileno())
@@ -93,7 +99,9 @@ def _publish(source: Path, target: Path) -> None:
         # Verify the actual flushed file too. A same-size edit to the partial
         # file must not acquire an executable name.
         written = pending.lstat()
-        if not os.path.samestat(staged, written) or not _verified(pending, written):
+        if not os.path.samestat(staged, written) or not _verified(
+            pending, written, current=current
+        ):
             raise ValueError("Staged installer changed")
         if os.name == "nt":
             # Windows rename fails if the destination appeared during the copy.
@@ -115,6 +123,7 @@ def save_verified_installer() -> Path:
         downloads.mkdir(exist_ok=True)
         _require_directory(downloads)
         target = None
+        previous = None
         # Bound the search and check past gaps left by deleted older downloads.
         for index in range(32):
             candidate = downloads / (_INSTALLER if not index else f"Canopy-Setup-{index}.exe")
@@ -126,10 +135,11 @@ def save_verified_installer() -> Path:
                 if target is None:
                     target = candidate
                 continue
-            if _verified(candidate, info):
+            if _verified(candidate, info, current=True):
                 return candidate
-        if target is None:
-            raise FileExistsError("No installer filename available")
+            if previous is None and not _linked(info) and info.st_size != CANOPY_SETUP_SIZE:
+                if _verified(candidate, info):
+                    previous = candidate
 
         local = user_dirs.real_local_app_data() or os.environ.get("LOCALAPPDATA")
         if not local:
@@ -144,7 +154,20 @@ def save_verified_installer() -> Path:
         except FileNotFoundError:
             # Older releases only provide their copy in the installed station.
             source = root / "Canopy" / "Station" / _INSTALLER
+            current = False
+            if previous is not None:
+                try:
+                    _require_directory(source.parent)
+                    installed = source.lstat()
+                except FileNotFoundError:
+                    _LOG.debug("Canopy setup is offline. Reusing an earlier verified download.")
+                    return previous
+                if _linked(installed) or installed.st_size != CANOPY_SETUP_SIZE:
+                    return previous
         else:
             source = cache / _INSTALLER
-        _publish(source, target)
+            current = True
+        if target is None:
+            raise FileExistsError("No installer filename available")
+        _publish(source, target, current=current)
         return target

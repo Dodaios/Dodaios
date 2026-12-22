@@ -15,6 +15,12 @@ from station.installer import Installer, release_is_bound
 log = logging.getLogger(__name__)
 NO_WINDOW_CREATIONFLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 DIMENSIONS = {"4k": (3840, 2160), "1440": (2560, 1440), "1080": (1920, 1080)}
+PROFILES = {
+    "eco": ("1080", 30),
+    "balanced": ("1440", 60),
+    "ultra": ("4k", 60),
+    "cinematic": ("4k", 30),
+}
 
 
 def renderer_environment() -> dict[str, str] | None:
@@ -54,6 +60,7 @@ class Game:
         self.stopping = False
         self.tried = False
         self.resolution = args.quality
+        self.graphics = "ultra" if self.resolution == "4k" else "balanced"
         self.software_profile = False
         self.zone = 0
         self.launched = 0.0
@@ -68,7 +75,7 @@ class Game:
     def status(self):
         if self.staging:
             return dict(
-                version="0.5.9-dev",
+                version="0.6.0-dev",
                 phase="installed",
                 installed=True,
                 progress=100,
@@ -88,8 +95,9 @@ class Game:
         width, height = DIMENSIONS[self.resolution]
         # This stream never leaves the machine. Fast camera moves over a forest
         # at native UHD need more data than a stationary close-up of a desk.
+        cinematic = self.graphics == "cinematic" and not self.software_profile
         floor, initial, ceiling = {
-            "4k": (26, 58, 92),
+            "4k": (26, 78, 124) if cinematic else (26, 58, 92),
             "1440": (28, 54, 95),
             "1080": (14, 33, 54),
         }[self.resolution]
@@ -109,6 +117,7 @@ class Game:
             "-windowed",
             f"-ResX={width}",
             f"-ResY={height}",
+            f"-CanopyGraphics={self.graphics}",
             "-unattended",
             "-NoLiveCoding",
             "-NoSound",
@@ -126,20 +135,23 @@ class Game:
             + "/engine/"
             + self.link.nonce,
             "-PixelStreamingEncoderCodec=H264",
-            # Keep D3D12 for rendering. On NVENC hardware use the CUDA
-            # interop path to avoid increasing private commit during idle
-            # and active video alike. Other encoder families ignore it.
+            # On D3D12 the first frame after a restart can fault in the
+            # transient heap while the base pass and TSR overlap. Use pooled
+            # targets and only run independent TSR work asynchronously.
             *(
-                ["-AVCodecs.NvEnc.D3D12UsesCUDA=true"]
+                [
+                    "-ForceDPCVars=r.TSR.AsyncCompute=1,r.RDG.TransientAllocator=0",
+                    # Keep NVENC on CUDA interop to bound private commit.
+                    "-AVCodecs.NvEnc.D3D12UsesCUDA=true",
+                ]
                 if self.installer.platform == "Windows"
                 else []
             ),
             "-PixelStreamingWebRTCFps=" + ("30" if self.software_profile else "60"),
             "-PixelStreamingWebRTCNegotiateCodecs=true",
             "-PixelStreamingWebRTCDisableReceiveVideo=true",
-            # The interactive NVENC mode shortened long frame intervals in
-            # the UHD route trial. Keep native dimensions and rate limits.
-            "-PixelStreamingEncoderQualityPreset=Default",
+            # Only the slow-camera profile trades encode latency for detail.
+            "-PixelStreamingEncoderQualityPreset=" + ("HighQuality" if cinematic else "Default"),
             f"-PixelStreamingWebRTCMinBitrate={floor * 1_000_000}",
             f"-PixelStreamingWebRTCMaxBitrate={ceiling * 1_000_000}",
             f"-PixelStreamingWebRTCStartBitrate={initial * 1_000_000}",

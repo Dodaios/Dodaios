@@ -37,6 +37,7 @@ import json
 import logging
 import os
 import time
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -335,9 +336,29 @@ async def run_tool(tool: Any, args: dict[str, Any], ctx: ExecutionContext) -> To
 def _hand_off(
     tool: Any, args: dict[str, Any], ctx: ExecutionContext, task: asyncio.Task[Any]
 ) -> ToolResult | None:
-    name = str(getattr(tool, "name", "tool"))
-    title = _title(tool, args)
+    return _register(
+        str(getattr(tool, "name", "tool")), _title(tool, args), ctx, task, jobs.new_job_id()
+    )
+
+
+def start_plan(
+    title: str, run: Callable[[str], Coroutine[Any, Any, ToolResult]],
+) -> ToolResult:
+    """Reserve one lead-owned wait and cancellation handle before any child can start."""
+    if not can_register_delegated_work():
+        return ToolResult(False, None, "A coding plan requires an active user chat turn.")
     job_id = jobs.new_job_id()
+    task = asyncio.create_task(run(job_id))
+    result = _register("coding_plan", _clip(title, 100), None, task, job_id)
+    if result is None:
+        task.cancel()
+        return ToolResult(False, None, "The coding plan could not be registered.")
+    return result
+
+
+def _register(
+    name: str, title: str, ctx: ExecutionContext | None, task: asyncio.Task[Any], job_id: str,
+) -> ToolResult | None:
     probe = _probe(job_id)
     started = jobs.start(
         "async_tool", job_id=job_id, ctx=ctx, title=title, target=name, probe=probe,
@@ -345,7 +366,14 @@ def _hand_off(
     )
     if started is None:
         return None
-    work = DelegatedWork(key=f"async:{job_id}", name=title, probe=jobs.probe_for(job_id) or probe)
+    def cancel_plan() -> None:
+        if not task.done() and not task.cancelling():
+            task.cancel()
+
+    work = DelegatedWork(
+        key=f"async:{job_id}", name=title, probe=jobs.probe_for(job_id) or probe,
+        cancel_owned=cancel_plan if name == "coding_plan" else None,
+    )
     if not register_delegated_work(work):
         jobs.finish(job_id, "cancelled", summary="No conversation could receive the result.")
         return None
@@ -377,7 +405,7 @@ def cancel_running(job_id: str) -> bool:
 
 
 def stop(job_id: str) -> str:
-    """Cancel a running async job: ``stopped``, ``finished`` or ``unknown``."""
+    """Plans stay in 'stopping' until every child has unwound."""
     job = jobs.get_ledger().get(job_id)
     if job is None or job.kind != "async_tool":
         return "unknown"
@@ -385,6 +413,10 @@ def stop(job_id: str) -> str:
         return "finished"
     entry = _running.get(job_id)
     label = job.title or "The tool"
+    if job.target == "coding_plan" and entry is not None:
+        if not entry.task.done() and not entry.task.cancelling():
+            entry.task.cancel()
+        return "stopping" if entry.task.cancelling() else "finished"
     if entry is None or entry.task.done():
         # Its process is gone (a restart): close the row honestly.
         jobs.finish(job_id, "cancelled", summary=f"{label} was stopped on request.")
@@ -404,5 +436,6 @@ __all__ = [
     "read_result",
     "report_for",
     "run_tool",
+    "start_plan",
     "stop",
 ]

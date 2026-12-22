@@ -221,6 +221,18 @@ class Build:
                 "-run=pythonscript",
                 f"-script={self.root / 'Tools/surfaces.py'}",
             ]
+        commands["relief"] = [*python, "Tools/relief.py"]
+        commands["architecture"] = [
+            str(self.editor),
+            project,
+            "-NoSound",
+            "-nosplash",
+            "-nop4",
+            "-NullRHI",
+            "-Unattended",
+            "-NoLiveCoding",
+            "-run=CanopyBake",
+        ]
         commands["cook"] = [
             "bash",
             str(self.scripts / "RunUAT.sh"),

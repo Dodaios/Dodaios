@@ -10,7 +10,7 @@ overridden with `--frontend` or `DODAIOS_FRONTEND`.
 Select the tree in the desktop sidebar. Canopy opens in an independent
 window and prefers a different available display. Selecting the tree again
 should focus that same window without restarting the camera or the stream.
-The installed 0.5.9 player enters the campus once and keeps the loading
+The installed 0.6.0 player enters the campus once and keeps the loading
 art visible until the chosen district, first frame and initial workstation
 paint are ready. If the workstation renderer stalls, the scene can still
 open after a 16-second wait for its first paint.
@@ -121,6 +121,34 @@ materials and Unreal intermediates are shared within that checkout.
 Keep all other files out of this directory. The opt-in
 `--regenerate-materials` rebuilds the material assets in the working tree.
 
+Every native build runs `Tools/relief.py` and the editor's `CanopyBake`
+commandlet before cooking. The first generates a 4096² timber field and a
+2048² mineral field in `Intermediate/Relief`. The latter builds their linear
+texture assets with mipmaps and prepares static architectural meshes from
+the audited scene libraries. The cook includes the generated assets under
+`Content/Build`. Keep that directory local. Never substitute assets prepared
+from a different scene. Only the small material graphs under `Content/Surfaces`
+are tracked in source control.
+
+The shared mesh reader supplies the same normals, vertex pigments and two
+material channels to the runtime and the editor. The first UV pair contains
+roughness and metal content. The second holds a material identifier and
+emission or survey data. Nanite simplification must preserve those discrete
+values. Large opaque hall parts qualify by extent as well as triangle count.
+Even a low-polygon eave can span the 20.48 m near shadow radius. Glass,
+foliage levels, moving parts, screens and submitted objects stay on their
+existing paths. The floor bake excludes the guide and freight templates.
+Their final positions are determined during play.
+
+For a graphics comparison, launch a staging station with a generated rehearsal
+profile. Pause the world, fix the time and camera, and compare the native PNG
+with the decoded frame at identical dimensions. Check moving cameras separately.
+Inspect the renderer log for `Canopy graphics` and the counts of prebuilt meshes,
+and verify the chosen profile on both sides of a district change. Use
+`Tools/native_stillness.py` to investigate repeated changes at rest. In
+Cinematic, include both `platform` and `glass`. A direct cut from the path
+to the workshop can stress the shadow cache more than a smooth camera move.
+
 ## Check the result
 
 The native Unix build calls Unreal AutomationTool to build, cook, stage and
@@ -206,7 +234,15 @@ are expected. Check local images for smaller defects and monitor readability.
 
 The test opens the frozen station,
 installs the packaged game, exercises pause and resume, visits all four
-districts in 4K and changes resolution twice. It checks Unreal viewport
+districts in 4K and changes resolution twice. It then selects Balanced, Eco
+and Cinematic in the running player. The final 4K pass repeats the district
+tour. In Redwood it switches from the walking camera to the model bench.
+In the other districts it follows the race car, train and cable car. Each
+camera check requires both the decoded video and the simulation to advance.
+The check verifies the profile, rate limit, full-size detail maps where
+applicable and the prepared architecture in all four libraries on
+Nanite-capable devices. When Lumen runs, every prepared mesh must report
+surface cards and a distance field. The check also covers Unreal viewport
 dimensions, decoded video dimensions, moving video, visible content and
 the workstation paint. If the renderer rejects missing surfaces, check
 `Logs/Theatre.log` for the specific surface and active shader platform.
@@ -235,6 +271,12 @@ The automated tests use synthetic Mach-O and ELF inputs to exercise package
 creation, manifest checks and failures. The tests never execute those inputs.
 A real editor build, launch, display and streaming test on each target remains
 necessary for native release qualification.
+
+The Windows station uses pooled render targets and limits asynchronous TSR
+to passes independent of the current frame. During a resolution change a
+fresh D3D12 renderer must present its first frame without a transient heap
+fault. Check repeated cold starts as well as district changes. These settings
+apply only to the local game process.
 
 ```sh
 cd canopy

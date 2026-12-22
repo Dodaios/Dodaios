@@ -201,8 +201,10 @@ def test_start_rejects_linked_station_even_if_bytes_match(
         "_KESTREL_SHA256",
         "_KESTREL_UHD_SHA256",
         "_QUALITY_SHA256",
+        "_HORIZON_SHA256",
         "_KESTREL_FLIGHT_SHA256",
         "_KESTREL_INTERIOR_SHA256",
+        "_KESTREL_060_SHA256",
     ],
 )
 def test_earlier_station_keeps_its_own_game_inventory(
@@ -309,6 +311,45 @@ def test_quality_update_is_bound_to_its_own_installer_bytes(
     result = _client().post(_PATH)
     assert result.status_code == 200
     assert Path(result.json()["saved_path"]).read_bytes() == update
+
+
+@pytest.mark.parametrize("cache", [False, True])
+def test_current_graphics_package_wins_over_a_verified_older_download(
+    source: Path, monkeypatch: pytest.MonkeyPatch, cache: bool
+) -> None:
+    older = b"Previous station"
+    pin = (len(older), hashlib.sha256(older).hexdigest())
+    monkeypatch.setattr(canopy_download, "_HORIZON_SETUP", pin)
+    if cache:
+        cached = source.parents[2] / "Packages" / "Canopy" / canopy_download.CANOPY_SETUP_SHA256
+        cached.mkdir(parents=True)
+        source.rename(cached / _SETUP)
+    folder = user_dirs.downloads_dir()
+    folder.mkdir()
+    previous = folder / _SETUP
+    previous.write_bytes(older)
+    result = _client().post(_PATH)
+    assert result.status_code == 200
+    assert Path(result.json()["saved_path"]).read_bytes() == _BYTES
+    assert previous.read_bytes() == older
+    assert _client().post(_PATH).json() == result.json()
+
+
+def test_previous_package_is_valid_offline_but_cannot_replace_the_current_cache(
+    source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    older = b"Previous station"
+    pin = (len(older), hashlib.sha256(older).hexdigest())
+    monkeypatch.setattr(canopy_download, "_HORIZON_SETUP", pin)
+    source.write_bytes(older)
+    result = _client().post(_PATH)
+    assert result.status_code == 200
+    source.unlink()
+    assert _client().post(_PATH).json() == result.json()
+    cached = source.parents[2] / "Packages" / "Canopy" / canopy_download.CANOPY_SETUP_SHA256
+    cached.mkdir(parents=True)
+    (cached / _SETUP).write_bytes(older)
+    assert _client().post(_PATH).status_code == 409
 
 
 def test_damaged_offline_package_is_never_published(source: Path) -> None:

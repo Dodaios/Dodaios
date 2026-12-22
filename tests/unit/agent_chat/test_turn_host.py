@@ -1601,6 +1601,105 @@ async def test_a_restarted_app_closes_the_question_cards_only_the_old_process_wa
     assert events[-1]["payload"]["status"] == "done"
 
 
+async def test_clock_sync_during_restart_keeps_parallel_threads_and_their_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app_host_mode: Any
+) -> None:
+    import psutil
+
+    from dodaios.terminal import pty_host_client
+
+    host, task, port = await _start_host(tmp_path)
+    state = tmp_path / "state.json"
+    monkeypatch.setattr(turn_host_client, "_state_path", lambda: state)
+    monkeypatch.setattr(turn_host_client, "spool_dir", lambda: tmp_path / "spool")
+    monkeypatch.setattr(turn_host_client, "_client", None)
+    # This test's process serves the real host protocol.
+    argv = ["python", "-m", turn_host_client.MODULE]
+    monkeypatch.setattr(psutil.Process, "cmdline", lambda self: argv)
+    recorded = json.loads(state.read_text(encoding="utf-8"))
+    assert recorded["create_time"] == psutil.Process().create_time()
+    shifted = recorded["boot_time"] - 6.516
+    monkeypatch.setattr(pty_host_client, "_current_boot_time", lambda: shifted)
+    store = AgentChatStore(tmp_path / "threads.db")
+    first = await _client(port)
+    threads = {}
+    child = (
+        "import json, sys\n"
+        "def item(kind, text):\n"
+        " print(json.dumps({'type':'item.completed','item':"
+        "{'id':text,'type':kind,'text':text}}), flush=True)\n"
+        "item('reasoning', 'missed')\n"
+        "sys.stdin.readline()\n"
+        "item('reasoning', 'live')\n"
+        "item('agent_message', 'finished')\n"
+        "print(json.dumps({'type':'turn.completed','usage':{}}), flush=True)\n"
+    )
+    try:
+        for i in range(2):
+            session = store.create_session(
+                provider="openai-codex", model="m", effort="", cwd=str(tmp_path), surface="agent"
+            )
+            sid = session.session_id
+            meta = {
+                "turn_id": f"t{i}",
+                "session_id": sid,
+                "runner": "codex-cli",
+                "shape": "codex",
+                "keep_stdin": True,
+                "started_at": time.time(),
+            }
+            store.append_event(sid, {"kind": "turn_started", "ts_ms": 1000, "payload": meta})
+            cli = await first.spawn(
+                [sys.executable, "-c", child],
+                cwd=str(tmp_path),
+                env=None,
+                stdin="",
+                keep_stdin=True,
+                meta=meta,
+            )
+            threads[sid] = cli.pid
+            # The old app read this line but detached before acknowledging it.
+            assert b"missed" in await asyncio.wait_for(cli.stdout.readline(), 10)
+        first.detach()
+        svc = AgentChatService(store)
+        streams = {sid: svc.subscribe(sid) for sid in threads}
+        assert all(svc.reports_running(sid) for sid in threads)
+        await asyncio.wait_for(svc.wait_reattached(), 10)
+
+        async def next_progress(sid: str) -> str:
+            async with asyncio.timeout(10):
+                while True:
+                    event = await streams[sid].get()
+                    assert event["kind"] != "turn_finished"
+                    if event["kind"] == "reasoning":
+                        return str(event["payload"]["text"])
+
+        for sid in threads:
+            assert await next_progress(sid) == "missed"
+        assert all(svc.reports_running(sid) for sid in threads)
+        assert svc.turns_a_restart_would_end() == []
+        client = await turn_host_client.get_client(start=False)
+        assert client is not None
+        assert {c.meta["session_id"]: c.pid for c in client.live()} == threads
+        for proc in client.live():
+            assert proc.stdin is not None
+            proc.stdin.write(b"go\n")
+        for sid in threads:
+            assert await next_progress(sid) == "live"
+            await _carried_on(svc, sid)
+            events = store.list_events(sid)
+            progress = [e["payload"]["text"] for e in events if e["kind"] == "reasoning"]
+            finishes = [e["payload"]["status"] for e in events if e["kind"] == "turn_finished"]
+            assert progress == ["missed", "live"]
+            assert finishes == ["done"]
+            assert not svc.reports_running(sid)
+    finally:
+        first.detach()
+        turn_host_client.detach_all()
+        await _stop(host, task)
+        store.close()
+
+
 async def test_a_transient_socket_drop_reconnects_and_keeps_the_turn_alive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

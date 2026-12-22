@@ -17,10 +17,12 @@ from dodaios.ui.web.canopy_download import _linked, _require_directory
 
 # Pin the frozen application, its game inventory and every player resource
 # independently of any local files. The frozen station verifies the game.
-CANOPY_ACTIVE_SHA256 = "4f252791aca1d1eae42c2fa8875d99c3fd2249d8037dcd2032291745ebaf9aa2"
+CANOPY_ACTIVE_SHA256 = "dde68a10f94a40a41155c9401f79d39045e0bbedf85de5970d04e541fb0c2e7f"
+_HORIZON_SHA256 = "4f252791aca1d1eae42c2fa8875d99c3fd2249d8037dcd2032291745ebaf9aa2"
 _QUALITY_SHA256 = "03a9f328b3bd92e21009b949b7c60894aefe03b52a230f6fa3201005efdd7fcd"
 _STUDIO_SHA256 = "d20bb7d377bb476998d7da63c5f10cf663ab4a424f34aecb9debde4953401965"
 _ESTUARY_SHA256 = "578c66134bacf516ed6a73dee56fac49c12389c26d3d285a44a3dee4fcb95dc0"
+_KESTREL_060_SHA256 = "4d3097251029bc2f1993d99bcf10ebeb770acb5d28f90a80583ccd32cc4cf9da"
 _KESTREL_INTERIOR_SHA256 = "cf1ff5bcc1de3056c3ad7a33419deec86021a34efbdc055e8f33467cecc4f9a0"
 _KESTREL_FLIGHT_SHA256 = "f2f4416cb74a818b1a154acbe2dc50ce0340def13a502c6cceaeed70c1197455"
 _KESTREL_UHD_SHA256 = "a89a50dc74d5ebf134538c07b150160ae74cf1d30ce4d5894929533fac832d06"
@@ -103,7 +105,9 @@ def _verified_program(root: Path, locks: ExitStack) -> Path:
         files = _FILES
         pins = {
             CANOPY_ACTIVE_SHA256,
+            _HORIZON_SHA256,
             _QUALITY_SHA256,
+            _KESTREL_060_SHA256,
             _KESTREL_INTERIOR_SHA256,
             _KESTREL_FLIGHT_SHA256,
             _KESTREL_UHD_SHA256,

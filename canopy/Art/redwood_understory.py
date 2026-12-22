@@ -146,8 +146,8 @@ class _Bed:
         return origin + delta * max(0.0, scale)
 
 
-def _blade(b, points, faces, material):
-    """Blend incident directions across the cupped blade, including its rim."""
+def smooth_patch(b, points, faces, material):
+    """Blend incident face normals at the vertices of a small patch."""
     normals = [v(0, 0) for _ in points]
     for i, j, k in faces:
         a = points[i]
@@ -204,7 +204,7 @@ def scrub_near(b, seed):
         faces = [(0, 1, 2), (0, 2, 3), (7, 10, 8), (8, 10, 9)]
         for j in (1, 2, 4, 5):
             faces.extend(((j, j + 3, j + 1), (j + 1, j + 3, j + 4)))
-        _blade(b, points, faces, material)
+        smooth_patch(b, points, faces, material)
 
 
 def ferns_near(b, seed):
@@ -240,7 +240,7 @@ def ferns_near(b, seed):
                     faces.extend(((a, j, c), (c, j, j + 1)))
                 else:
                     faces.extend(((a, c, j), (c, j + 1, j)))
-        _blade(b, points, faces, material)
+        smooth_patch(b, points, faces, material)
 
 
 def grass_near(b, seed):
@@ -264,7 +264,7 @@ def grass_near(b, seed):
                 center = root.lerp(tip, t) + UP * (0.054 * t * (1 - t))
                 points.extend((center + along * 0.002, center - along * 0.002))
             points.append(tip)
-            _blade(b, points, _strip(points), "Oat straw")
+            smooth_patch(b, points, _strip(points), "Oat straw")
             for j in range(7):
                 start = points[j]
                 drift = width * (0.033 if j % 2 else -0.029) + along * r.uniform(
@@ -274,7 +274,7 @@ def grass_near(b, seed):
                 hub = start.lerp(finish, 0.56)
                 side = UP.cross(drift).normalized() * 0.007
                 keel = hub + drift * 0.17
-                _blade(
+                smooth_patch(
                     b,
                     [start, hub - side, keel, hub + side, finish],
                     [(0, 1, 2), (0, 2, 3), (1, 4, 2), (2, 4, 3)],
@@ -299,7 +299,7 @@ def grass_near(b, seed):
                     span = curl * (0.71 if primary else 0.37)
                     points.extend((bed.reach(center, span), bed.reach(center, -span)))
                 points.append(end)
-                _blade(b, points, _strip(points), material)
+                smooth_patch(b, points, _strip(points), material)
 
 
 def placement(x, y, direction, length, width, height):

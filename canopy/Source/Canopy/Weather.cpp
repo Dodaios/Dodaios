@@ -26,9 +26,11 @@ void Fabric::Wind(double Seconds, float Strength)
             const V Position = Base.GetLocation();
             const double Wave = FMath::Sin(Seconds * .57 + Position.X * .00057 + Position.Y * .00092);
             const double Branch = FMath::Sin(Seconds * .84 + Position.Y * .0021 + Position.X * .00054 + I * .183);
-            const double Force = Strength * (.00143 * Wave + .00077 * Branch);
+            const double Gust = FMath::Sin(Seconds * .23 - Position.Y * .00029 + Position.X * .00013);
+            const double Force = Strength * (1. + .43 * Gust) * (.00143 * Wave + .00077 * Branch);
             Row.Present[I] = Base;
-            Row.Present[I].SetRotation(FQuat(V(.31, .95073656, 0.).GetSafeNormal(), Force) * Base.GetRotation());
+            const V Axis = V(.31 + .17 * Gust, .95, 0.).GetSafeNormal();
+            Row.Present[I].SetRotation(FQuat(Axis, Force) * Base.GetRotation());
         }
         Row.Foliage->BatchUpdateInstancesTransforms(0, Row.Present, Row.Last, false, false, false);
         Swap(Row.Present, Row.Last);

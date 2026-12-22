@@ -6,7 +6,7 @@ param(
     [string]$Python = "python",
     [string]$Frontend = $env:DODAIOS_FRONTEND,
     [string]$Output = "",
-    [string]$Version = "0.5.9",
+    [string]$Version = "0.6.0",
     [int]$Parallel = 3,
     [switch]$SkipArt,
     [switch]$RegenerateMaterials,
@@ -69,6 +69,10 @@ try {
         & "$Engine\Binaries\Win64\UnrealEditor-Cmd.exe" $Project -NoSound -nosplash -nop4 -NullRHI -Unattended -NoLiveCoding -run=pythonscript "-script=$Root\Tools\surfaces.py"
         Assert-CanopyBuildStep 'Procedural material graph generation'
     }
+    & $Python -B Tools/relief.py
+    Assert-CanopyBuildStep 'Surface detail maps'
+    & "$Engine\Binaries\Win64\UnrealEditor-Cmd.exe" $Project -NoSound -nosplash -nop4 -NullRHI -Unattended -NoLiveCoding -run=CanopyBake
+    Assert-CanopyBuildStep 'Architectural meshes and surface textures'
     $Cooked = Join-Path $Output 'Game'
     $CookLog = Join-Path $Output 'BuildCookRun.log'
     & "$Engine\Build\BatchFiles\RunUAT.bat" -WaitForUATMutex BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development -noCompileEditor -utf8output -unattended -build -cook -map=/Engine/Maps/Entry -stage -pak -iostore -archive "-archivedirectory=$Cooked" -nodebuginfo -nocompile -nocompileuat "-ubtargs=-WaitMutex -NoUBA -NoUBALocal -MaxParallelActions=$Parallel" 2>&1 | Tee-Object -FilePath $CookLog

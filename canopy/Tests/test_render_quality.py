@@ -11,6 +11,7 @@ from Tools.qualify_native import (
     appearance,
     compare_windows,
     request_exit,
+    verify_profiles,
     verify_renderer,
 )
 
@@ -40,6 +41,49 @@ class RenderQualityTests(unittest.TestCase):
         verify_renderer(logs)
         with self.assertRaisesRegex(ValueError, "fallback"):
             verify_renderer(logs + "\nLogMaterial: Warning: Default Material will be used in game.")
+        with self.assertRaisesRegex(ValueError, "marking overflow"):
+            verify_renderer(
+                logs + "\nLogRenderer: Warning: [VSM] Non-Nanite Marking Job Queue overflow."
+            )
+        with self.assertRaisesRegex(ValueError, "GPU fault"):
+            verify_renderer(logs + "\nDevice 0 Removed: DXGI_ERROR_DEVICE_HUNG")
+
+    def test_each_preset_has_its_expected_surface_inputs(self):
+        base = (
+            f"Canopy surfaces ready: {len(MATERIALS)} on METAL_SM6\nworkstation paint confirmed\n"
+        )
+        detail = "Canopy relief ready: timber 4096x4096, mineral 2048x2048\n"
+        standard = [
+            base + "Canopy graphics eco: Nanite=0",
+            base + detail + "Canopy graphics balanced: Nanite=0",
+            base + detail + "Canopy graphics ultra: Nanite=0",
+        ]
+        cinematic = (
+            base + detail + "Canopy graphics cinematic: Nanite=1 virtual shadows=1 Lumen=1\n"
+        )
+        mesh = "\n".join(
+            f"Canopy {name}: 2 Nanite meshes, 2 card sets, 2 distance fields"
+            for name in ("campus", "loft", "redwood", "mesa")
+        )
+        verify_profiles([*standard, cinematic + mesh])
+        verify_profiles([*standard, cinematic.replace("=1", "=0")])
+        with self.assertRaisesRegex(ValueError, "profile"):
+            verify_profiles(standard)
+        with self.assertRaisesRegex(ValueError, "surface maps"):
+            verify_profiles([*standard, cinematic.replace("4096", "256") + mesh])
+        for missing in (
+            "",
+            mesh.splitlines()[0],
+            mesh.replace("mesa: 2", "mesa: 0"),
+            mesh + "\nCanopy reverting to runtime geometry for CP Eave",
+        ):
+            with self.assertRaisesRegex(ValueError, "architecture"):
+                verify_profiles([*standard, cinematic + missing])
+        for label in ("card sets", "distance fields"):
+            partial = mesh.replace(f"2 {label}", f"1 {label}", 1)
+            with self.assertRaisesRegex(ValueError, "Lumen"):
+                verify_profiles([*standard, cinematic + partial])
+            verify_profiles([*standard, cinematic.replace("Lumen=1", "Lumen=0") + partial])
 
     def test_unchanged_geometry_rejects_flat_or_discoloured_surfaces(self):
         y, x = np.indices((576, 1024))

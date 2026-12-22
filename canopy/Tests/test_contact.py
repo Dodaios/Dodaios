@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import numpy as np
 
+import numpy as np
 from Art.contact import VERTEX, basis, read, save, tessellate, triangles
 
 
@@ -30,9 +30,7 @@ class FloorTests(unittest.TestCase):
         self.obj = {
             "name": "test",
             "glass": False,
-            "instances": [
-                {"node": -1, "t": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]}
-            ],
+            "instances": [{"node": -1, "t": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]}],
         }
 
     def test_tessellation_preserves_winding_area_and_shared_diagonal(self):
@@ -47,9 +45,7 @@ class FloorTests(unittest.TestCase):
             a, b, c = top["xyz"][faces].transpose(1, 0, 2)
             area = np.cross(b - a, c - a)
             self.assertGreater(area[:, 2].min(), 0)
-            self.assertAlmostEqual(
-                float(np.sum(area[:, 2], dtype="f8") / 2.0), 210**2, delta=0.01
-            )
+            self.assertAlmostEqual(float(np.sum(area[:, 2], dtype="f8") / 2.0), 210**2, delta=0.01)
             self.assertTrue(np.all(top["rough"] == 94))
             np.testing.assert_array_equal(self.v[self.faces[2]], side[walls[0]])
 
@@ -73,6 +69,16 @@ class FloorTests(unittest.TestCase):
         xf["node"] = -1
         self.obj["glass"] = True
         self.assertEqual(list(triangles([block])), [])
+
+    def test_runtime_guide_and_cargo_leave_no_permanent_floor_shadows(self):
+        self.obj["instances"][0]["t"][2] = 21.0
+        blocks = [
+            ({**self.obj, "name": name}, self.v, self.faces)
+            for name in ("Guide_Boot", "Guide_Carton", "Guide_Case")
+        ]
+        self.assertEqual(list(triangles(blocks)), [])
+        rail = ({**self.obj, "name": "Guide rail"}, self.v, self.faces)
+        self.assertEqual(len(list(triangles([rail]))), 1)
 
     def test_new_index_stream_is_readable_without_any_sidecar(self):
         with TemporaryDirectory() as folder:

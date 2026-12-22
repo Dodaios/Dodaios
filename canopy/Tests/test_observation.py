@@ -251,12 +251,17 @@ class ObservationTests(unittest.TestCase):
     ):
         import os
 
+        # emit() advances one millisecond per event, even on a single clock tick.
+        # Keep the whole sequence and the later disk edit in the past.
+        self.now -= 6000
         folder = (self.root / "Project").resolve()
         folder.mkdir()
         self.db.execute("UPDATE agent_chat_sessions SET cwd=?", (str(folder),))
         uid = self.start()
         path = folder / "engine.py"
         path.write_text("def build():\n    return 17\n", encoding="utf-8")
+        stamp = self.now * 1_000_000
+        os.utime(path, ns=(stamp, stamp))
         arg = {"changes": [{"path": str(path), "kind": "add"}]}
         self.write("Edit", arg, result="done")
         feed = StudioFeed(self.root, workspaces=[folder])

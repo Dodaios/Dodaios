@@ -560,6 +560,57 @@ async function districtPlayer(context, onplaying = false, media) {
   return { ...player, key, present, control, deadlines };
 }
 
+const graphics = {
+  graphics: "ultra",
+  profiles: { eco: ["1080", 30], balanced: ["1440", 60], ultra: ["4k", 60], cinematic: ["4k", 30] },
+  eco: false,
+};
+
+test("the title screen selects a profile without starting the game", async (context) => {
+  const { by, window, until, requested, channels } = await shell(context, {
+    status: { ...ready, ...graphics },
+  });
+  const picker = by("gateProfile");
+  assert.equal(picker.hidden, false);
+  assert.equal(picker.value, "ultra");
+  assert.equal(picker.options.length, 4);
+  picker.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  picker.value = "eco";
+  picker.dispatchEvent(new window.Event("change", { bubbles: true }));
+  await until(() => requested.at(-1)?.[0] === "/manage/quality?mode=1080&preset=eco");
+  await until(() => !by("call").hidden);
+  assert.equal(by("options").textContent.trim(), "1080p");
+  assert.equal(picker.value, "eco");
+  assert.equal(channels.length, 1);
+});
+
+test("the selected card shows manual overrides and restores its own defaults", async (context) => {
+  const { by, control, fire, describe, requested, until } = await districtPlayer(context);
+  control.deliver({ ...describe, ...graphics, quality: "1080", eco: true, phase_game: "playing" });
+  fire('[data-drawer="config"]');
+  assert.match(by("contents").querySelector('[data-preset="ultra"]').textContent, /1080p · 30 FPS/);
+  fire('[data-preset="ultra"]');
+  await until(() => requested.at(-1)?.[0] === "/manage/quality?mode=4k&preset=ultra");
+});
+
+test("switching between two UHD profiles reopens the player only once", async (context) => {
+  const { by, control, fire, describe, requested, channels, until } = await districtPlayer(context);
+  control.deliver({ ...describe, ...graphics, phase_game: "playing" });
+  fire('[data-drawer="config"]');
+  const content = by("contents");
+  assert.equal(content.querySelectorAll("[data-preset]").length, 4);
+  assert.equal(content.querySelector('[aria-pressed="true"][data-preset]').dataset.preset, "ultra");
+  fire('[data-preset="ultra"]');
+  assert.equal(channels.length, 2);
+  fire('[data-preset="cinematic"]');
+  await until(() => channels.length === 3);
+  assert.equal(channels[1].readyState, 3);
+  assert.deepEqual(
+    requested.filter(([p]) => p.startsWith("/manage/quality")).map(([p]) => p),
+    ["/manage/quality?mode=4k&preset=cinematic"],
+  );
+});
+
 const work = {
   id: "c".repeat(24),
   source: "agent",

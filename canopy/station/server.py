@@ -33,7 +33,7 @@ from station.linked import linked_workspaces
 from station.observation import StudioFeed
 from station.outputs import Deliveries
 from station.photos import PhotoError, Photos
-from station.process import DIMENSIONS, Game
+from station.process import DIMENSIONS, PROFILES, Game
 from station.production import MEDIA, SOLIDS, Production
 from station.setup_copy import verified_setup
 from station.stream import Signalling, emit, packets
@@ -240,6 +240,8 @@ class Station:
             "phase_game": self.game.state,
             **self.game.status(),
             "quality": self.game.resolution,
+            "graphics": self.game.graphics,
+            "profiles": PROFILES,
             "extra": self.expose,
             "eco": self.eco,
             "model": self.model,
@@ -326,10 +328,17 @@ class Station:
             raise web.HTTPBadRequest()
         if op == "quality":
             quality = request.query.get("mode", "")
-            if quality not in DIMENSIONS:
+            preset = request.query.get("preset")
+            if quality not in DIMENSIONS or (
+                preset is not None and (preset not in PROFILES or PROFILES[preset][0] != quality)
+            ):
                 raise web.HTTPBadRequest()
+            if preset is not None:
+                self.game.graphics = preset
+                self.eco = PROFILES[preset][1] == 30
             self.game.resolution = quality
             if not self.game.alive:
+                await self.publish(self.status())
                 return web.json_response(self.status())
         self.operation = op
         self.action = asyncio.create_task(self.perform(op))
