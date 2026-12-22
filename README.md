@@ -70,8 +70,14 @@ Invoke-RestMethod https://raw.githubusercontent.com/Dodaios/Dodaios/main/install
 
 ## Quick start
 
-1. Open Dodaios or run `dodaios`. [Connect a model](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md).
-2. Open a trusted project. For a read-only trial with Codex, sign in and choose **Plan**.
+1. Open Dodaios from the app menu or run this command in a terminal.
+
+   ```sh
+   dodaios
+   ```
+
+2. [Connect a model](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md) and open a trusted project. For a read-only trial with Codex, sign in and choose **Plan**.
+
 3. Ask Dodaios, “Which file starts this app? Show me the command to run it.”
 
 ## Privacy and permissions
