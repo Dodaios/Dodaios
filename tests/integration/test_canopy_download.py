@@ -194,7 +194,7 @@ def test_start_rejects_linked_station_even_if_bytes_match(
 @pytest.mark.parametrize(
     "release",
     [
-        "_HORIZON_SHA256", "_ARRIVAL_SHA256", "_SHADERS_SHA256",
+        "_VISTA_SHA256", "_HORIZON_SHA256", "_ARRIVAL_SHA256", "_SHADERS_SHA256",
         "_ESTUARY_SHA256", "_STUDIO_SHA256", "_QUALITY_SHA256",
     ],
 )

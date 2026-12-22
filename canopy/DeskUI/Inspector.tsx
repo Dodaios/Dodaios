@@ -89,6 +89,19 @@ function TerminalView({ rows }: { rows: (ShellRow & { stamp?: string })[] }) {
         data-shell-input=""
         className="relative flex min-h-0 flex-1 flex-col justify-end overflow-hidden p-2.5 font-mono text-[13px] leading-5 text-foreground"
       >
+        {(d.passed > 0 || d.failed > 0) && (
+          <div className="mb-1 flex items-center gap-3 text-muted-foreground">
+            <span>{words.checks}</span>
+            <span className="text-success">
+              {d.passed} {words.done}
+            </span>
+            {d.failed > 0 && (
+              <span className="text-destructive">
+                {d.failed} {words.error}
+              </span>
+            )}
+          </div>
+        )}
         {rows.map((entry, i) => (
           <div className="flex min-w-0 shrink-0 items-start gap-2 py-0.5" key={i}>
             <span className="max-w-[30%] shrink-0 truncate text-accent">{d.project}</span>
@@ -114,19 +127,6 @@ function TerminalView({ rows }: { rows: (ShellRow & { stamp?: string })[] }) {
             </span>
           </div>
         ))}
-        {(d.passed > 0 || d.failed > 0) && (
-          <div className="mt-1 flex items-center gap-3 text-muted-foreground">
-            <span>{words.checks}</span>
-            <span className="text-success">
-              {d.passed} {words.done}
-            </span>
-            {d.failed > 0 && (
-              <span className="text-destructive">
-                {d.failed} {words.error}
-              </span>
-            )}
-          </div>
-        )}
         {!busy && (
           <div data-testid="terminal-prompt" className="mt-2 flex items-center gap-2">
             <span className="max-w-[45%] truncate text-accent">{d.project}</span>

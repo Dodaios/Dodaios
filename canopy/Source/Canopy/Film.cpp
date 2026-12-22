@@ -193,7 +193,7 @@ bool Film::Take(FString Name, int Id, bool Cut)
         else if (Name == TEXT("hands"))
             // Over the left forearm. Both hands, the mouse and the printed
             // legends stay in the picture, the right way up for a reader.
-            Destination = Shot(C + X * 46 + Y * 71 + Z * 31, C - X * 5 + Y * 46 - Z * 33, 46.);
+            Destination = Shot(C + X * 46 + Y * 71 + Z * 31, C - X * 12 + Y * 48 - Z * 33, 55.);
         else if (Name == TEXT("face"))
             Destination = Shot(C + X * 75 + Y * 8 + Z * 59, C + Y * 85 + Z * 23, 60.);
         else
