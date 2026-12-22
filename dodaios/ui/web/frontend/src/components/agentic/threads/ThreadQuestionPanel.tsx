@@ -31,12 +31,25 @@ function openQuestion(timeline: Timeline): { block: ToolBlock; question: Questio
   return null;
 }
 
-export function QuestionPanel({ timeline }: { timeline: Timeline }) {
+/**
+ * The active coding-agent question card currently displayed above the composer,
+ * or null when no unanswered question is open. Shared by `QuestionPanel` and
+ * `ThreadComposer` so the sub-agent tray hides for the exact lifetime of the panel.
+ */
+export function useOpenQuestion(
+  timeline: Timeline,
+): { sessionId: string; block: ToolBlock; question: QuestionState } | null {
   const chat = useThreadChat();
   const sessionId = chat((state) => state.activeSessionId);
   const open = openQuestion(useQuestionPreview() ?? timeline);
   if (!open || !sessionId || !open.question.answers.includes(null)) return null;
-  const id = JSON.stringify(["thread", sessionId, open.question.questionId]);
+  return { sessionId, ...open };
+}
+
+export function QuestionPanel({ timeline }: { timeline: Timeline }) {
+  const open = useOpenQuestion(timeline);
+  if (!open) return null;
+  const id = JSON.stringify(["thread", open.sessionId, open.question.questionId]);
   return <QuestionSeries key={id} id={id} question={open.question} />;
 }
 
