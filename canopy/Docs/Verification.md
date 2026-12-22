@@ -30,7 +30,8 @@ group views and in third person beside the desks. In a sampled sequence the
 lit Shift and T keys matched the capital T that had just appeared in the
 editor. Turning off the source switch in third person removed code and
 commands from the nearby displays, and turning it on brought them back.
-The furniture audit found no obstruction for the revised keyboard camera at
+A desk whose operator was still on the campus shuttle stayed quiet and began
+typing after the operator sat down. The furniture audit found no obstruction for the revised keyboard camera at
 any of the 38 desks. This run did not cover 4K, macOS or Linux rendering.
 
 # Canopy 0.6.0 on Windows
