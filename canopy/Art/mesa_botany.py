@@ -3,7 +3,7 @@
 from math import cos, sin, pi, tau, sqrt
 from random import Random
 
-from mesa_base import UP, v
+from mesa_base import AXIS, CROSS, LOW, UP, v
 from stations_kit import xf, bezier
 
 GOLDEN = pi * (3.0 - sqrt(5.0))
@@ -473,6 +473,8 @@ def scatter(site, canyon, walk, road):
         tree.balance()
         return tree
 
+    foot = LOW + AXIS * -13.71
+    landing = v(foot.x * AXIS.x + foot.y * AXIS.y, foot.x * CROSS.x + foot.y * CROSS.y)
     path_distance = distances(walk)
     road_distance = distances(road)
     rng = site.rand
@@ -503,6 +505,15 @@ def scatter(site, canyon, walk, road):
         ):
             return False
         if abs(x) < 4.03 + radius and -50.0 < y < -21.0:
+            return False
+        # The door threshold with its flares, and the drive to the solar gate.
+        if abs(x) < 5.95 + radius and -28.8 < y < -23.6:
+            return False
+        if -106.0 < x < -76.8 + radius and -28.6 - radius < y < -20.0:
+            return False
+        if abs(v(x, y).dot(AXIS) - landing.x) < 3.5 + radius and (
+            abs(v(x, y).dot(CROSS) - landing.y) < 3.2 + radius
+        ):
             return False
         if (
             -100.89 - radius < x < -62.08 + radius

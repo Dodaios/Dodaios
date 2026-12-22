@@ -50,13 +50,14 @@ its own unlit material.
 | Gesture | Result |
 | --- | --- |
 | Click a robot, an active marker or an entry in the crew list | Go to that desk |
-| V or Third person in the camera menu | Enter the studio as the guide. V or Escape returns to the overview. |
-| WASD in third person | Move relative to the camera. Hold Shift to sprint or press Space to jump. Click the image for mouse look (Escape releases the pointer), or drag to turn. Use the wheel to zoom. |
+| V or Third person in the camera menu | Enter the studio as the guide. The camera menu and its arrows stay hidden until you leave. V returns to the overview. |
+| WASD in third person | Move relative to the camera. Hold Shift to sprint or press Space to jump. Use the wheel to zoom. |
+| Mouse in third person | Look around, no button needed. Escape frees the pointer to reach the controls, and a click on the image takes it back. A second Escape returns to the overview. Where the browser does not allow a captured pointer, moving it over the image turns the camera and one Escape leaves. On a touch screen, drag to look and tap the home button to leave. |
 | Left drag or W A S D | Move across the floor plan |
 | Right drag, Q E or up and down arrows | Orbit and tilt |
 | Wheel or + and − | Zoom toward a point or along the camera axis |
 | R and C | Raise and lower the focus |
-| Left and right arrows | Previous and next camera |
+| Left and right arrows | Previous and next camera, except in third person |
 | 0 or Home | Studio overview |
 | 1 through 4 | Change district |
 | Space | Pause or resume scene time |

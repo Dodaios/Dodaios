@@ -653,18 +653,18 @@ def perimeter_lane(b, path):
         piece(14.077, 14.173, -0.479, "white")
         if i % 5 < 2:
             piece(12.405, 12.489, -0.478, "white")
-        if pt[0].y < -12.6:
-            piece(14.245, 15.811, -0.489, "barrier")
-            piece(15.713, 15.781, -0.481, "white")
-    for s in (-1, 1):
-        b.box(
-            (s * 42.436, 66.1, -0.479),
-            (6.453, 3.682, 0.053),
-            "pit macadam",
-            0.319,
-            0.008,
-            n=3,
-        )
+        if max(-pt[0].y, -nxt[0].y) > 12.6:
+            # The footway widens from the road edge instead of starting square.
+            ends = [14.245 + 1.566 * ramp(12.6, 21.0, -row[0].y) for row in (pt, nxt)]
+            for inner, outer, z, key in (
+                (None, 0.0, -0.489, "barrier"),
+                (-0.098, -0.03, -0.481, "white"),
+            ):
+                rows = []
+                for (p, _, n), end in zip((pt, nxt), ends, strict=True):
+                    low = 14.245 if inner is None else max(14.18, end + inner)
+                    rows.append([p + n * d + UP * z for d in (low, end + outer)])
+                strip(b, rows, key, open_loop=True)
 
 
 def direction_panel(b):

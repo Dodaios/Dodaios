@@ -16,6 +16,7 @@ from redwood_land import (
     terrain_at,
     resample,
 )
+from redwood_blocks import links
 from redwood_detail import rock, planted, bench, lantern, small_tree, carpet, thicket
 
 HALF_X = 35.48
@@ -469,7 +470,7 @@ def lake_bank(site):
             rock(site, loc, rng.uniform(0.61, 1.462))
 
 
-def trail_mesh(b, pts, width, level, paved):
+def trail_mesh(b, pts, width, level):
     path = frames(pts, False)
     r = width * 0.5
     strip(
@@ -486,41 +487,21 @@ def trail_mesh(b, pts, width, level, paved):
             ]
             for p, _, n in path
         ],
-        "slate" if paved else "dune",
+        "slate",
         open_loop=True,
     )
-    if paved:
-        rng = Random(311)
-        count = round(width / 0.792)
-        for (p, _, n), (q, _, m) in zip(path, path[1:]):
-            for j in range(count):
-                lo = width * (j / count - 0.5)
-                hi = width * ((j + 1) / count - 0.5)
-                stone_plate(
-                    b,
-                    (p + n * lo, p + n * hi, q + m * hi, q + m * lo),
-                    level + 0.008,
-                    rng.choice(("cloud", "chalk", "cloud", "dune")),
-                    bevel=True,
-                )
-    else:
-        for s in (-1, 1):
-            strip(
+    rng = Random(311)
+    count = round(width / 0.792)
+    for (p, _, n), (q, _, m) in zip(path, path[1:]):
+        for j in range(count):
+            lo = width * (j / count - 0.5)
+            hi = width * ((j + 1) / count - 0.5)
+            stone_plate(
                 b,
-                [
-                    [
-                        p + n * (s * r + d) + UP * (level + z)
-                        for d, z in (
-                            (-0.034, -0.046),
-                            (-0.032, 0.018),
-                            (0.032, 0.018),
-                            (0.034, -0.046),
-                        )
-                    ]
-                    for p, _, n in path
-                ],
-                "heart",
-                open_loop=True,
+                (p + n * lo, p + n * hi, q + m * hi, q + m * lo),
+                level + 0.008,
+                rng.choice(("cloud", "chalk", "cloud", "dune")),
+                bevel=True,
             )
 
 
@@ -529,14 +510,16 @@ def wayfinding(site):
     routes = []
     for i, (center, normal, w) in enumerate(CROSSES):
         p = center + normal * (4.104 + DECK - 0.023)
-        end = (v(0, -39.984), v(55.213, -8.5), v(-57.232, 10.5), v(-18.0, 45.369))[i]
+        # The south court fills its crossing with the woodland path completely.
+        end = (v(0, -40.647), v(55.213, -8.5), v(-57.232, 10.5), v(-18.0, 45.369))[i]
         pts = resample([p, end], round((p - end).length / 0.787))
         site.instance(
-            f"Landing {i}", xf(), lambda b: trail_mesh(b, pts, w, WALK - 0.012, True)
+            f"Landing {i}", xf(), lambda b: trail_mesh(b, pts, w, WALK - 0.008)
         )
         routes.append((pts, w * 0.5))
         for s in (-1, 1):
-            for f in (0.209, 0.791):
+            # The woodland path runs through the far half of the south court.
+            for f in (0.209, 0.791) if i else (0.209,):
                 q = p.lerp(end, f) + UP.cross(normal) * s * (w * 0.5 + 0.317)
                 site.instance("Path lantern", xf(q + UP * SOIL), lantern)
                 planted(
@@ -554,14 +537,19 @@ def wayfinding(site):
         q = bezier(*(v(*x) for x in controls), 22)
         pts += q[1:] if pts else q
     chain = resample(pts, 195)
-    site.instance(
-        "Woodland loop", xf(), lambda b: trail_mesh(b, chain, 2.638, -0.469, False)
-    )
     routes.append((chain, 1.319))
+    from redwood_walks import curve
+
+    branches = [q for knots in links() for q in curve(knots)]
+    branches += [q for pts, _ in routes[:4] for q in pts]
+
+    def verge(q):
+        return min((q - p).length for p in branches) > 2.6
+
     for i, (p, t, n) in enumerate(frames(chain, False)):
-        if i % 9 == 2 and abs(p.x) > 4 and i not in (2, 191):
+        if i % 9 == 2 and abs(p.x) > 4 and verge(p + n * 1.553):
             site.instance("Path lantern", xf(p + n * 1.553 + UP * SOIL), lantern)
-        if i % 7 == 3 and abs(p.x) > 4:
+        if i % 7 == 3 and abs(p.x) > 4 and verge(p + n * 1.973):
             planted(site, p + n * 1.973 + UP * SOIL, "Fern", 1.318)
         if i % 6 == 1 and abs(p.x) > 44 and p.y < -22:
             rock(site, p + n * 2.71 + UP * SOIL, site.rng.uniform(0.346, 0.787))

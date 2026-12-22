@@ -2002,3 +2002,116 @@ test("third person moves only the guide and releases held controls", async (cont
   key("v");
   assert.deepEqual(writes.at(-1), { type: "view", value: "player" });
 });
+
+test("third person hides the camera picker until the viewer leaves", async (context) => {
+  const { control, document, key, writes, by, fire, advance } = await districtPlayer(context);
+  const third = () => document.body.classList.contains("third");
+  fire("#shot");
+  assert.equal(by("panel").hidden, false);
+  key("v");
+  assert.ok(third(), "the picker goes with the request, not with its confirmation");
+  assert.equal(by("panel").hidden, true);
+  control.deliver(frame);
+  assert.ok(third(), "stats sent before the request do not bring it back");
+  control.deliver({ ...frame, view: "player" });
+  const sent = writes.length;
+  key("ArrowRight");
+  key("ArrowLeft");
+  assert.equal(writes.length, sent);
+  key("Escape");
+  assert.deepEqual(writes.at(-1), { type: "view", value: "home" });
+  assert.ok(!third());
+  control.deliver({ ...frame, view: "player" });
+  assert.ok(!third());
+  control.deliver(frame);
+  // The arrows never step into it from another camera either.
+  for (const view of viewsFor(0)) {
+    control.deliver({ ...frame, view });
+    if (view === "player") continue;
+    key("ArrowRight");
+    key("ArrowLeft");
+  }
+  assert.ok(!writes.slice(sent).some((x) => x.value === "player"));
+  control.deliver(frame);
+  key("v");
+  advance(3000);
+  control.deliver(frame);
+  assert.ok(!third(), "a request the game never honours expires");
+  control.deliver({ ...frame, view: "player" });
+  assert.ok(third(), "another viewer can enter it for everyone");
+});
+
+test("mouse look needs no button, keeps fast flicks and survives a refused pointer lock", async (context) => {
+  const { control, document, window, key, writes, by, fire } = await districtPlayer(context);
+  const glass = by("frame");
+  let locked = null,
+    asked = 0,
+    refuse = false;
+  Object.defineProperty(document, "pointerLockElement", { get: () => locked });
+  document.hasFocus = () => true;
+  document.exitPointerLock = () => {
+    locked = null;
+    document.dispatchEvent(new window.Event("pointerlockchange"));
+  };
+  glass.requestPointerLock = async () => {
+    asked++;
+    if (refuse) throw new Error("refused");
+    locked = glass;
+    document.dispatchEvent(new window.Event("pointerlockchange"));
+  };
+  const point = (type, x, y = 100, pointerType = "mouse") => {
+    const e = new window.MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true });
+    Object.defineProperty(e, "pointerType", { value: pointerType });
+    glass.dispatchEvent(e);
+  };
+  const orbits = () => writes.filter((x) => x.type === "orbit");
+  const settle = () => new Promise((done) => window.setTimeout(done, 80));
+
+  key("v");
+  assert.equal(asked, 1, "the key press itself asks for the pointer");
+  control.deliver({ ...frame, view: "player" });
+  assert.equal(locked, glass, "the confirmation keeps it");
+  for (let i = 0; i < 10; i++) {
+    const e = new window.MouseEvent("mousemove");
+    Object.defineProperties(e, { movementX: { value: 300 }, movementY: { value: -30 } });
+    glass.dispatchEvent(e);
+  }
+  assert.equal(orbits().length, 0, "movement waits for the next frame");
+  await settle();
+  assert.equal(orbits().length, 2);
+  assert.ok(Math.abs(orbits().reduce((sum, e) => sum + e.x, 0) - 2) < 1e-9);
+  assert.ok(Math.abs(orbits().reduce((sum, e) => sum + e.y, 0) + 0.2) < 1e-9);
+
+  key("Escape");
+  assert.equal(locked, null, "the first Escape frees the pointer");
+  assert.ok(document.body.classList.contains("third"));
+  point("pointermove", 100);
+  point("pointermove", 400);
+  await settle();
+  assert.equal(orbits().length, 2, "a freed pointer can reach the controls");
+  point("pointerdown", 400);
+  assert.equal(locked, glass);
+  fire('[data-drawer="config"]');
+  assert.equal(locked, null, "a drawer needs the pointer");
+  key("Escape");
+  key("v");
+  assert.equal(locked, null);
+  control.deliver(frame);
+
+  refuse = true;
+  fire("#shot");
+  fire('#contents [data-view="player"]');
+  assert.equal(asked, 3, "the menu click asks as well");
+  control.deliver({ ...frame, view: "player" });
+  point("pointermove", 100);
+  point("pointermove", 250);
+  point("pointerdown", 250);
+  point("pointermove", 400);
+  await settle();
+  const free = orbits().slice(2);
+  assert.ok(Math.abs(free.reduce((sum, e) => sum + e.x, 0) - 0.2) < 1e-9);
+  key("v");
+  point("pointermove", 700);
+  await settle();
+  assert.deepEqual(writes.at(-1), { type: "view", value: "home" });
+});

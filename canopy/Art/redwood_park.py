@@ -1,7 +1,10 @@
 """Windward headlands, coast cypress and layered pine woodland for the wet circuit."""
 
+from functools import lru_cache
 from math import sin, cos, pi, tau, hypot, exp
 from random import Random
+
+import numpy as np
 
 from redwood_land import SOIL, UP, v, ramp, terrain_at, frames, strip, heading, resample
 from stations_kit import xf, bezier
@@ -61,6 +64,23 @@ def shore(x):
     )
 
 
+@lru_cache(maxsize=1)
+def track_knots():
+    from circuit import controls
+
+    line = [q for c in controls() for q in bezier(*(v(*k) for k in c), 16)[:-1]]
+    return np.array([(q.x, q.y) for q in line])
+
+
+@lru_cache(maxsize=None)
+def roadside(x, y):
+    """Zero under the track and its service road, one on the open hillside."""
+    if abs(x) > 112 or not -80 < y < 102:
+        return 1.0
+    knots = track_knots()
+    return ramp(21.8, 32.0, float(np.hypot(knots[:, 0] - x, knots[:, 1] - y).min()))
+
+
 def park_grade(x, y):
     # The developed core, including race-control foundations, remains at a constant datum.
     edge = y - shore(x)
@@ -89,7 +109,9 @@ def park_grade(x, y):
     ) + ramp(56.0, 84.0, abs(x)) * 1.68 * (1 - ramp(-20.0, 8.0, y)) * (
         0.5 + 0.5 * cos(0.188 * x - 0.136 * y)
     )
-    grade = SOIL + rise * hill + slope * ridge + shoulder * 2.917 + swales
+    # The banks start beyond the service road instead of burying its outer lane.
+    grade = SOIL + rise * hill + slope * ridge
+    grade += (shoulder * 2.917 + swales) * roadside(x, y)
     grade += ramp(49.0, 57.0, -y) * (east_cap + west_cap)
     # Continuous sand shelf below the Pacific avoids a terrain horizon at the coast.
     return (WATER - 9.0) * (1 - ramp(-8.0, 4.0, edge)) + grade * ramp(-8.0, 4.0, edge)
@@ -713,7 +735,10 @@ def bay(site):
     for i in range(83):
         x = i * 1.291 - 54.5
         y = walk_y(x)
-        path.append(v(x, y, terrain_at(x, y, True) + 0.584))
+        # Both ends run down to the grass, so the deck can be walked onto.
+        lift = 0.554 * ramp(0.0, 6.0, min(i, 82 - i) * 1.291) + 0.03
+        slope = 0.5 * abs(terrain_at(x, y + 1.1, True) - terrain_at(x, y - 1.1, True))
+        path.append(v(x, y, terrain_at(x, y, True) + max(lift, slope + 0.03)))
     site.instance("Cliff walk", xf(), lambda b: boardwalk(b, path))
 
 

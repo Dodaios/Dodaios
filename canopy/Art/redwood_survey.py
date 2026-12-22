@@ -7,6 +7,7 @@ from math import cos, hypot, pi, sin, tau
 SOIL = -0.517
 WALK = -0.432
 PIER = -37.5
+QUAY = -77.0
 TIDE = -3.2
 RAIL = 6.60
 STATIONS = ((0, -67), (94, 5), (0, 77), (-94, 5))
@@ -209,4 +210,4 @@ def bridge_level(distance, end, fraction):
 
 def gangway_level(y):
     f = max(0, min(1, (-y - 90.1) / 18.9))
-    return -0.411 + (TIDE + 0.56 + 0.411) * f
+    return WALK + (TIDE + 0.56 - WALK) * f

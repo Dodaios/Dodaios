@@ -121,6 +121,9 @@ p {
 #frame.dragging {
   cursor: grabbing;
 }
+.third #frame {
+  cursor: default;
+}
 #screen {
   display: block;
   width: 100%;
@@ -379,6 +382,19 @@ i[data-icon="up"] {
 }
 #scenes {
   max-width: 36%;
+}
+.third #scenes,
+.third #selection {
+  display: none;
+}
+/* Without a keyboard the home button is the only way out of third person. */
+@media (hover: none) {
+  .third #scenes {
+    display: flex;
+  }
+  .third #scenes button:not([data-view="home"]) {
+    display: none;
+  }
 }
 #shot,
 #selection button:first-child,
