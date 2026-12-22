@@ -29,12 +29,13 @@ curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/instal
 **Windows · PowerShell**
 
 ```powershell
-Invoke-RestMethod https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | Invoke-Expression
+Invoke-RestMethod https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 |
+  Invoke-Expression
 ```
 
 [Installer source](https://github.com/Dodaios/Dodaios/tree/main/install) · [Manual setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Headless Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
 
-![Dodaios demo session with a spoken request, two coding threads and a jump to an earlier message.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+![Dodaios demo session with a spoken request, two coding threads and a jump to an earlier message.](https://raw.githubusercontent.com/Dodaios/Dodaios/76680d6f8b6ac73fd367ef44896d92811d19d172/assets/demo/readme/hero.webp)
 
 ## Quick start
 
