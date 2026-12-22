@@ -119,6 +119,12 @@ or a log alone cannot prove an update. A runner that reports neither a
 receipt nor a branch can only be matched from a call-free turn's answer
 and the creation time. Verified links survive restarts.
 
+A fork starts with a copy of its source's calls, which alone prove nothing:
+the fork may turn to something else. A pull request named there gets the
+icon on the fork's row once the fork goes on with it: it commits to that
+branch, a push to it shows up in a call or in a landing log it reads, or it
+marks the pull request ready or merges it.
+
 ## Thread view
 
 - **New thread:** the "New chat" row in the sidebar's head, or the pen on a hovered project row. The empty thread asks what
