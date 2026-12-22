@@ -1079,8 +1079,12 @@ async def run_cli_turn(
     if not handle.continuation:
         _pf.clear_user_stopped(session.session_id)
     from dodaios.agent_chat.catalog import OLLAMA_IDS
+    from dodaios.core.coding_plan import planned_session
 
-    pinned = getattr(session, "provider", "") in OLLAMA_IDS
+    pinned = (
+        getattr(session, "provider", "") in OLLAMA_IDS
+        or planned_session.get() == session.session_id
+    )
     if not pinned and not identity and not handle.cancel.is_set():
         handle, runner, resume = await _preemptive_provider_failover(handle, runner, resume)
         session = handle.session

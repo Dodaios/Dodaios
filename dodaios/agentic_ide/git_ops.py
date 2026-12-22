@@ -811,7 +811,10 @@ def _worktree_setup_message(target: Path, main_root: Path, name: str) -> str:
     return f"Created a worktree for {name}."
 
 
-def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: str = "") -> Prepared:
+def prepare(
+    folder: str | Path, mode: PrepareMode, *, branch: str = "", base: str = "",
+    run_setup: bool = True,
+) -> Prepared:
     """Do the git half of opening a workspace/agent in ``folder``; say where to run it."""
     path = _folder(folder)
     if mode == "current":
@@ -895,7 +898,7 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
             folder=str(_sub_folder(path, root, target)),
             branch=name,
             created=True,
-            message=_worktree_setup_message(target, main_root, name),
+            message=_worktree_setup_message(target, main_root, name) if run_setup else "",
         )
     raise GitError(f"Unknown git option {mode!r}.", code="invalid")
 
