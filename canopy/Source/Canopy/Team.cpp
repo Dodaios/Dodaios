@@ -195,6 +195,13 @@ Team::Team(Fabric& Scene, Library* Stations, Library* Hall, Monitors& ScreensIn,
         Add(West->Location, TEXT("agy-cli"), Mode::Match, Post::West);
     if (const auto* East = Stations->Marks.Find(TEXT("ProofEast")))
         Add(East->Location, TEXT("codex-cli"), Mode::Compare, Post::East);
+    TArray<T> Seats;
+    for (int I = 0; I < 38; ++I)
+        Seats.Add(Cast[I].Mount);
+    Keys = MakeUnique<Keyboard>(Scene, Seats);
+    // The cast is complete. Its members keep their addresses from here on.
+    for (int I = 0; I < 38; ++I)
+        Screens.Follow(I, Cast[I].Typist);
     for (int I = 0; I < Groups.Num(); ++I)
     {
         const auto& G = Groups[I];
@@ -234,7 +241,7 @@ void Team::Frame(const J& Message)
         const bool Valid = !Actor.IsEmpty() && !Receipt.IsEmpty();
         const bool Same = Valid && Actor == Word(Previous, TEXT("id")) && Receipt == Word(Previous, TEXT("receipt"));
         const auto Task = Valid ? DeskTask(Worker.Job) : CanopyMotion::EDeskTask::Rest;
-        const auto Replay = Worker.Desk.Observe(Task, DeskEvent(Worker.Job), Same, FMath::Max(LastTime, 0.), WallMs);
+        Worker.Desk.Observe(Task, DeskEvent(Worker.Job), Same, FMath::Max(LastTime, 0.), WallMs);
         if (!Shapes.Contains(Badge))
             Badge = TEXT("generic");
         if (Badge != Worker.Badge)
@@ -279,8 +286,22 @@ void Team::Frame(const J& Message)
                 Worker.Job->SetStringField(TEXT("partner"), Label);
             }
         }
-        Screens.Update(I, Worker.Job, Replay);
+        Screens.Update(I, Worker.Job);
+        // The station sends steps only for a desk that a person is watching.
+        const bool Watched = Valid && Worker.Job->HasTypedField<EJson::Array>(TEXT("work"));
+        Worker.Typist.Observe(Watched ? std::string(TCHAR_TO_UTF8(*Actor)) : std::string(),
+                              Watched ? MonitorFeed::Steps(Worker.Job, MonitorFeed::FReceipt::Read(Worker.Job).Edit)
+                                      : std::vector<CanopyMotion::FDeskItem>(),
+                              WallMs);
     }
+}
+void Team::Mice(Library* Stations, const Placement& Fixtures)
+{
+    Pointers.SetNum(38);
+    for (int32 I = 0; I < Stations->Nodes.Num(); ++I)
+        for (int32 Seat = 0; Seat < 38; ++Seat)
+            if (Fixtures.Pivots.IsValidIndex(I) && Stations->Nodes[I].Name == *Serial(TEXT("Mouse"), Seat))
+                Pointers[Seat] = {Fixtures.Pivots[I], Stations->Nodes[I].Rest};
 }
 TArray<int32> Team::GroupFor(int32 Seat) const
 {
@@ -346,9 +367,26 @@ void Team::Pose(Body& Worker, int I, double Clock, const Film& Camera)
                 Elevation = Path.Walking.Sample(Travel + Period - 338.).Origin.Z - Walk->Origin.Z;
         }
     }
+    CanopyMotion::FDeskPose Hands = Worker.Desk.Sample(Clock);
+    if (Worker.Mode == Mode::Desk)
+    {
+        Worker.Typist.Advance(Clock, Worker.Typist.Sample(Hands, Clock));
+        Hands = Worker.Typist.Sample(Hands, Clock);
+        Worker.Typist.Pressed(Clock, [&](const CanopyMotion::FStroke& Stroke) { Keys->Press(I, Stroke.Key); });
+        if (Pointers.IsValidIndex(I) && Pointers[I].Node)
+        {
+            const double Held = Hands.Mouse > .9 ? 1. : 0.;
+            if (Held > 0.)
+            {
+                T Place = Pointers[I].Rest;
+                Place.AddToTranslation(Place.TransformVectorNoScale(V(.1 * Hands.MouseX, -.1 * Hands.MouseY, 0.)));
+                Pointers[I].Node->SetRelativeTransform(Place);
+            }
+        }
+    }
     const float Seed = I * 1.0199f;
-    const PoseFrame Sample(Worker.Mode, Clock, Seed, 1.f, Walk ? &Walk.GetValue() : nullptr,
-                           Worker.Desk.Sample(Clock), FloorMotion.Sample(Worker.Post));
+    const PoseFrame Sample(Worker.Mode, Clock, Seed, 1.f, Walk ? &Walk.GetValue() : nullptr, Hands,
+                           FloorMotion.Sample(Worker.Post));
     for (int B = 0; B < Template->Nodes.Num(); ++B)
     {
         const Joint& Bone = Template->Nodes[B];
@@ -366,6 +404,7 @@ void Team::Update(double Seconds, Film& Camera)
     {
         for (int I = 0; I < Cast.Num(); ++I)
             Pose(Cast[I], I, Seconds, Camera);
+        Keys->Show();
         for (int Index = 0; Index < Groups.Num(); ++Index)
         {
             auto& Group = Groups[Index];

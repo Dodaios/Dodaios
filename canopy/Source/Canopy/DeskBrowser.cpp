@@ -96,7 +96,7 @@ struct DeskBrowser::FState
     uint64 Scope = 0, SubmittedScope = 0;
     uint64 Revision = 0, Sent = 0, Epoch = 0;
     uint64 Paints = 0, After = 0, Drawn = 0, Published = 0;
-    double SentAt = 0., LastDraw = 0.;
+    double SentAt = 0., LastDraw = 0., ClockAt = -1., ClockRate = -1.;
     int32 Retries = 0;
     bool Started = false, Disabled = false, Acknowledged = false, Rendering = false, Visible = false;
 
@@ -325,6 +325,11 @@ struct DeskBrowser::FState
         // authority bypasses the queue by revoking its predecessor immediately.
         if (AwaitedTitle.IsEmpty() && Sent != Revision)
             Send(Now);
+        // An update for the same desk and turn replaces only its next step. The
+        // current one stays in motion while the page prepares the update.
+        if (!AwaitedTitle.IsEmpty() && !Acknowledged && Visible && !Rendering && Paints != Drawn &&
+            Now - LastDraw >= .95 / BrowserRate)
+            Draw(Now);
         if (!AwaitedTitle.IsEmpty())
         {
             // The page acknowledges after commit, then flips an innocuous
@@ -389,6 +394,20 @@ void DeskBrowser::Clear()
 void DeskBrowser::Tick()
 {
     State->Advance();
+}
+
+void DeskBrowser::Clock(double Seconds, double Rate)
+{
+    if (!State->Window || State->Disabled || !State->Window->IsInitialized() ||
+        State->Window->GetDocumentLoadingState() != EWebBrowserDocumentState::Completed)
+        return;
+    const double Now = FPlatformTime::Seconds();
+    if (Now - State->ClockAt < .25 && FMath::IsNearlyEqual(Rate, State->ClockRate, .001))
+        return;
+    State->ClockAt = Now;
+    State->ClockRate = Rate;
+    State->Window->ExecuteJavascript(
+        FString::Printf(TEXT("window.canopyClock&&window.canopyClock(%.4f,%.3f);"), Seconds, Rate));
 }
 
 UTextureRenderTarget2D* DeskBrowser::Atlas() const

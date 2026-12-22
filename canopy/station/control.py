@@ -205,6 +205,17 @@ class Tunnel(asyncio.DatagramProtocol):
                 payload = {**payload, "agents": rows}
             block = self._pack(payload)
             if roster and len(block) > 61500:
+                # Desks beside the selected one lose their close-up first. With
+                # nothing selected the first desk that has one keeps it.
+                kept = self._priority_seat
+                if kept < 0:
+                    kept = next((i for i, a in enumerate(rows) if a and a.get("excerpt")), -1)
+                for index, actor in enumerate(rows):
+                    if actor and index != kept:
+                        actor.pop("excerpt", None)
+                        actor.pop("work", None)
+                block = self._pack(payload)
+            if roster and len(block) > 61500:
                 # Preserve the selected terminal even when its seat has no
                 # code excerpt. The current program remains on every desk.
                 for index, actor in enumerate(rows):

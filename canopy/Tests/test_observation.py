@@ -76,7 +76,7 @@ class ObservationTests(unittest.TestCase):
         feed = StudioFeed(root)
         self.assertEqual(feed.roster(), {"online": False, "agents": []})
         self.assertEqual(
-            feed.frame([]), {"online": False, "agents": [], "excerpts": {}}
+            feed.frame([]), {"online": False, "agents": [], "excerpts": {}, "work": {}}
         )
         self.assertIsNone(feed.excerpt("a" * 20))
         self.assertFalse(root.exists())
@@ -694,7 +694,7 @@ class ObservationTests(unittest.TestCase):
                 self.emit("tool_result", call_id="s", is_error=False, output="hidden")
                 self.assertEqual(self.agent()["shell_state"], "done")
                 frame = self.feed.frame([uid])
-                self.assertNotIn("hidden", str(frame))
+                self.assertNotIn("hidden", str(frame["agents"]))
                 self.assertFalse(frame["excerpts"])
         for receipt, expected in (
             ({"is_error": True}, "error"),

@@ -2057,6 +2057,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             projection["excerpts"][seats[0]]["lines"], ["-old()", "+branch()"]
         )
         self.assertFalse(other.exists())
+        self.assertEqual(list(projection.pop("work")), seats)
         self.assert_public(projection)
 
 

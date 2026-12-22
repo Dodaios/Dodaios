@@ -3,7 +3,8 @@
 Only projections of protocol metadata and matched edit fields are read. Neither
 chat text nor ordinary tool output is displayed. An explicit, matched name-only
 edit may supply a bounded snapshot in a registered local workspace.
-Shell labels are fixed vocabulary. A completed shell label reflects a receipt
+Shell labels are fixed vocabulary on the roster. A watched desk also receives its
+latest commands, searches and opened file names, with private values masked. A completed shell label reflects a receipt
 from the runner, not an independent verification of the process or its effects.
 """
 
@@ -15,6 +16,7 @@ import hashlib
 import json
 import logging
 import re
+import shlex
 import sqlite3
 import threading
 import time
@@ -37,6 +39,8 @@ _LIFECYCLE_WINDOW = 8192
 _LIFECYCLE_LIMIT = 4 * _AGENTS
 _RECENT = 4
 _TERMINAL_ROWS = 6
+_STEPS = 6
+_COMMAND = 240
 _LAST_TIME = 253402214399000
 _WRITES = 24
 _LINES = 12
@@ -96,6 +100,17 @@ _SEARCH = set(
 )
 _DELEGATE = set("task delegate spawnagent subagent agent".split())
 _BUILD = set("build runbuild compile".split())
+_PATH_KEYS = (
+    "file_path",
+    "filePath",
+    "path",
+    "Path",
+    "target_file",
+    "TargetFile",
+    "AbsolutePath",
+    "absolute_path",
+)
+_STEP_TOOLS = (("command", _SHELL), ("open", _READ), ("find", _SEARCH))
 
 _PRIVATE = re.compile(
     r"(?i)(?:api[ ._-]?key|passw|passwd|passphrase|secret|credential|bearer|auth[o_-]|"
@@ -292,31 +307,29 @@ _PROGRAMS = {
     powershell Get-Content Get-ChildItem Select-String Get-Item Get-Location
     """.split()
 }
+_COMMAND_KEYS = ("cmd", "command", "CommandLine", "command_line", "commandLine")
 _TEST_PROGRAMS = {"pytest", "mypy", "vitest", "jest", "eslint", "ctest"}
 _BUILD_PROGRAMS = {"make", "ninja", "msbuild", "rustc", "javac", "tsc"}
 _TEST_SUBCOMMANDS = {"test", "check", "lint", "typecheck"}
 _BUILD_SUBCOMMANDS = {"build", "compile"}
 
 
-def _shell_label(raw: Any) -> str:
-    if len(_text(raw)) > 512:
-        return "Shell"
+def _command(raw: Any) -> str:
     command = _text(raw).strip()
     if command.startswith(("[", "{")):
         args = _decoded(command)
         if isinstance(args, dict):
-            args = next(
-                (
-                    args[key]
-                    for key in ("cmd", "command", "CommandLine", "command_line")
-                    if key in args
-                ),
-                None,
-            )
+            args = next((args[key] for key in _COMMAND_KEYS if key in args), None)
         if isinstance(args, list) and all(isinstance(part, str) for part in args):
-            command = " ".join(args)
-        else:
-            command = _text(args)
+            return " ".join(args)
+        return _text(args)
+    return command
+
+
+def _shell_label(raw: Any) -> str:
+    if len(_text(raw)) > 512:
+        return "Shell"
+    command = _command(raw)
     # A compound script receipt does not establish a result for the first command.
     if any(symbol in command for symbol in (";", "|", "&", "\n", "\r", "$(")):
         return "Shell"
@@ -346,6 +359,81 @@ def _shell_label(raw: Any) -> str:
     if program == "cmake" and rest and rest[0] == "--build":
         return "cmake --build"
     return program
+
+
+# A person types the inner line, not the shell that a runner wraps around it.
+_WRAPPER = re.compile(
+    r"""(?is)^(?:"[^"\r\n]*[\\/]|[^\s"]*[\\/])?(?:pwsh|powershell|bash|zsh|sh|cmd)(?:\.exe)?"?"""
+    r"""(?:\s+-(?:NoProfile|NoLogo|NonInteractive|ExecutionPolicy\s+\w+))*"""
+    r"""\s+(?:-Command|-lc|-c|/c)\s+(.+)$"""
+)
+_MASK = "•••"
+_PIECE = re.compile(r"""\s+|"[^"]*"|'[^']*'|[^\s"']+|["']""")
+_SENSITIVE = re.compile(
+    r"(?i)(?:key|token|secret|passw|passphrase|pwd|auth|cred|bearer|cookie|session)"
+)
+_ASSIGNED = re.compile(_SENSITIVE.pattern + r"[\w.-]*\s*[=:]\s*(?=\S)")
+_ROOTED = re.compile(r"(?i)^(?:[A-Z]:[\\/]|/(?:[a-z]/)?(?:home|users|root)/)[^<>|*?\"']*$")
+_PERSON = re.compile(r"(?i)(?:^|[\\/])(?:home|users)[\\/][^\\/]*$")
+
+
+def _masked(line: str) -> str:
+    """Keep the shape of a command. Values that could identify or unlock are masked."""
+    # Authorization headers and unquoted values can run to the end of a line.
+    assigned = _ASSIGNED.search(line)
+    if assigned:
+        line = line[: assigned.end()]
+    result: list[str] = []
+    follow = False
+    for piece in _PIECE.findall(line):
+        if piece.isspace():
+            result.append(" ")
+            continue
+        quote = piece[0] if len(piece) > 1 and piece[0] in "\"'" else ""
+        body = piece[1:-1] if quote else piece
+        if follow:
+            result.append(_MASK)
+            follow = False
+            continue
+        if _SENSITIVE.search(body) and re.fullmatch(r"--?[\w-]{1,40}", body):
+            result.append(body)
+            follow = True
+            continue
+        if _ROOTED.match(body):
+            if _PERSON.search(body):
+                body, follow = _MASK, not quote
+            else:
+                leaf = re.split(r"[\\/]", body.rstrip("\\/"))[-1]
+                body = "…/" + leaf if _safe(leaf) else _MASK
+        elif quote and re.search(r"\s", body):
+            body = _masked(body)
+        elif not _safe(body):
+            body = _MASK
+        result.append(quote + body + quote)
+    shown = re.sub(r"•••(?:\s*•••)+", _MASK, "".join(result) + (_MASK if assigned else ""))
+    # A pattern spread across words cannot pass because its parts looked harmless.
+    return shown if _safe(shown.replace(_MASK, " ").replace("…/", " ")) else _MASK
+
+
+def _shown_command(raw: Any) -> str:
+    text = _command(raw)
+    if len(text) > 65536 or "-----BEGIN " in text:
+        return ""
+    if wrapped := _WRAPPER.match(text):
+        text = wrapped[1].strip()
+        try:
+            inner = shlex.split(text)
+        except ValueError:
+            inner = []  # An unbalanced quote stays exactly as the runner wrote it.
+        if len(inner) == 1:
+            text = inner[0]
+    rows = [row for line in text.splitlines() if (row := _printable(line))]
+    shown = "\n".join(_masked(row[:1024]) for row in rows[:4])
+    clipped = len(rows) > 4 or len(shown.encode("utf-16-le")) > 2 * _COMMAND
+    if not clipped:
+        return shown
+    shown = shown.encode("utf-16-le")[: 2 * _COMMAND - 4].decode("utf-16-le", "ignore")
+    return shown.rstrip() + " …"
 
 
 def _activity(name: str, shell: str) -> str:
@@ -529,6 +617,9 @@ class _Agent:
     # Keyed by starting sequence, not completion order. This transient
     # projection spans only the bounded tail and contains no terminal text.
     commands: dict[int, tuple[str, str, int, int | None]] = field(default_factory=dict)
+    # Commands, reads and searches by call sequence. The text of a step is only
+    # loaded for a watched desk, after the whole turn has been checked.
+    steps: dict[int, tuple[str, str, int, int | None]] = field(default_factory=dict)
     limited: bool = False
     # Keyed by call sequence, inserted in receipt order. A conflicting second
     # receipt can retract the first before we publish counts or recent events.
@@ -719,6 +810,7 @@ def _thread(db: sqlite3.Connection, session: sqlite3.Row, now: int) -> list[_Age
                 for actor in actors.values():
                     # The missing row could be a conflicting second receipt.
                     actor.commands.clear()
+                    actor.steps.clear()
                     actor.writes.clear()
                     actor.snapshot_call = 0
                     actor.limited = True
@@ -747,6 +839,7 @@ def _thread(db: sqlite3.Connection, session: sqlite3.Row, now: int) -> list[_Age
                 next_runner = _runner(target) or "unknown"
                 if switched.runner != next_runner:
                     switched.commands.clear()
+                    switched.steps.clear()
                 switched.runner = next_runner
             continue
         if current == turn and kind in ("tool_call", "tool_result"):
@@ -800,6 +893,7 @@ def _thread(db: sqlite3.Connection, session: sqlite3.Row, now: int) -> list[_Age
                     previous = pending.get(identity)
                     if previous:
                         actor.commands.pop(previous[0], None)
+                        actor.steps.pop(previous[0], None)
                     if previous and previous[0] == actor.shell_seq and actor.shell:
                         actor.shell_state = "unknown"
                     pending[identity] = (0, "", "")
@@ -818,6 +912,14 @@ def _thread(db: sqlite3.Connection, session: sqlite3.Row, now: int) -> list[_Age
                     actor.last_write = 0
                     actor.snapshot_call = 0
                 seen.add(identity)
+                step = next((k for k, tools in _STEP_TOOLS if name in tools), "")
+                if (
+                    step
+                    and identity not in disputed
+                    and (name not in _SHELL or event["unambiguous_command"])
+                    and 0 < at <= _LAST_TIME
+                ):
+                    actor.steps[seq] = (step, "running", at, None)
                 if name in _SHELL:
                     actor.shell = _text(shell) or "Shell"
                     actor.shell_seq, actor.shell_state = seq, "running"
@@ -855,7 +957,11 @@ def _thread(db: sqlite3.Connection, session: sqlite3.Row, now: int) -> list[_Age
                         else:
                             actor.commands.pop(started)
                 else:
+                    trailer = None
                     outcome = _outcome(status)
+                if step := actor.steps.get(started):
+                    code = _process_exit(status, trailer, outcome) if name in _SHELL else None
+                    actor.steps[started] = (step[0], outcome, step[2], code)
                 if outcome in ("done", "error", "cancelled"):
                     actor.results[started] = (phase, outcome, at)
                     matched[identity] = started
@@ -875,6 +981,7 @@ def _thread(db: sqlite3.Connection, session: sqlite3.Row, now: int) -> list[_Age
                 if prior := matched.pop(identity, None):
                     actor.results.pop(prior)
                     actor.commands.pop(prior, None)
+                    actor.steps.pop(prior, None)
                     actor.writes = [w for w in actor.writes if w[0] != prior]
                     if actor.shell_seq == prior:
                         actor.shell_state = "unknown"
@@ -1753,6 +1860,36 @@ def _evidence(
     return len(files), excerpt
 
 
+def _work(db: sqlite3.Connection, actor: _Agent) -> list[list[Any]]:
+    """The latest steps of one watched desk, oldest first, ready to be typed."""
+    result: list[list[Any]] = []
+    for seq, (kind, state, at, code) in reversed(actor.steps.items()):
+        row = db.execute(
+            "SELECT json_extract(payload,'$.input') FROM agent_chat_events "
+            "WHERE session_id=? AND seq=? AND length(CAST(payload AS BLOB)) < 262144",
+            (actor.sid, seq),
+        ).fetchone()
+        raw = _text(row[0]) if row else ""
+        if kind == "command":
+            text = _shown_command(raw)
+        else:
+            args = _decoded(raw)
+            args = args if isinstance(args, dict) else {}
+            keys = _PATH_KEYS if kind == "open" else ("pattern", "query", "Query", "regex")
+            value = next((args[k] for k in keys if _text(args.get(k))), "")
+            if kind == "open":
+                text = PurePosixPath(_relative(value, actor.cwd)).name
+            else:
+                text = _masked(_printable(value)[:4096])[:80]
+        if text.strip(" •…"):
+            if state == "running" and actor.state not in _ACTIVE:
+                state = "unknown"
+            result.append([seq, kind, state, at, code, text])
+        if len(result) == _STEPS:
+            break
+    return result[::-1]
+
+
 @dataclass(slots=True)
 class _RosterCache:
     until: int
@@ -1866,7 +2003,7 @@ class StudioFeed:
             for i, (row, key, _) in enumerate(candidates):
                 if i >= _AGENTS or row["limited"]:
                     observed.discard(key)
-        agents, excerpts = [], {}
+        agents, excerpts, work = [], {}, {}
         for row, key, actor in candidates[:_AGENTS]:
             if actor is not None:
                 root = _absolute(actor.cwd.rstrip("/\\"))
@@ -1902,6 +2039,8 @@ class StudioFeed:
                 )
                 if snippet:
                     excerpts[actor.uid] = snippet
+                if actor.uid in selected:
+                    work[actor.uid] = _work(db, actor)
                 row = actor.row(files)
                 # Spread full refreshes over separate polls without delaying
                 # invalidation on a new event, projection change or clear.
@@ -1918,7 +2057,7 @@ class StudioFeed:
             for key, item in fresh.items()
             if key not in counts or len(item.rows) == counts[key]
         }
-        return {"online": True, "agents": agents, "excerpts": excerpts}
+        return {"online": True, "agents": agents, "excerpts": excerpts, "work": work}
 
     def roster(self) -> Row:
         frame = self._read([], _Selection(int(time.time() * 1000), {}))
@@ -1971,7 +2110,7 @@ class StudioFeed:
         return None
 
     def _read(self, selected_ids: list[str], selection: _Selection) -> Row:
-        offline = {"online": False, "agents": [], "excerpts": {}}
+        offline = {"online": False, "agents": [], "excerpts": {}, "work": {}}
         selected = (
             {
                 value

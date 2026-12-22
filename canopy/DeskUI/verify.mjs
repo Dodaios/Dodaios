@@ -112,22 +112,59 @@ async function project(data) {
   }
   assert.equal(d.title, "canopy:" + epoch, JSON.stringify(failures));
 }
+async function until(condition) {
+  for (let i = 0; i < 200 && !condition(); i++) await new Promise((next) => w.setTimeout(next, 20));
+}
 const count = (query) => d.querySelectorAll(query).length;
-const edit = {
-  name: "loft.cpp",
-  lines: ["int main() {", "  return 42;", "}"],
+// The clock stands between two keys: "  return 4" is typed, "2;" is not.
+const live = {
+  edit: {
+    id: "e1",
+    name: "loft.cpp",
+    operation: "edit",
+    encoding: "utf8",
+    eol: "lf",
+    partial: true,
+    start: 100,
+    commit: 4000,
+    end: 4300,
+    keys: [
+      [500, 1, 10],
+      [3000, 1, 12],
+    ],
+    ghosts: [],
+    hunks: [
+      { line: 119, old: "int main() {", text: "", at: 0, remove: 0, drop: false },
+      { line: -1, old: "", text: "  return 42;", at: 0, remove: 0, drop: false },
+      { line: -1, old: "}", text: "", at: 0, remove: 0, drop: false },
+    ],
+  },
+  shell: [{ text: "cmake --build out", state: "done", exit: 0 }],
+  search: "int main",
+  opened: "guide.md",
   paths: ["loft.cpp", "panel.ts"],
-  offset: 119,
-  diff: false,
-  revision: "a".repeat(20),
-  operation: "edit",
-  snapshot: true,
-  truncated: true,
-  encoding: "utf8",
-  eol: "lf",
-  start: 1,
-  end: 2,
-  step: 11,
+  start: 100,
+  moves: [[0, 300, 0, 1, 0, 1]],
+};
+const typing = {
+  ...live,
+  edit: { ...live.edit, start: -1000000 },
+  start: 101,
+  moves: [[0, 200, 1, 0, 0, 1]],
+  step: {
+    id: "s1",
+    kind: "command",
+    text: "ctest --output-on-failure",
+    state: "running",
+    start: 101,
+    commit: 3000,
+    end: 3400,
+    keys: [
+      [400, 0, 5],
+      [2500, 0, 25],
+    ],
+    ghosts: [],
+  },
 };
 try {
   new Script(code, { filename: "offline-desk.js" }).runInContext(dom.getInternalVMContext(), {
@@ -153,8 +190,9 @@ try {
       shell: "cmake --build",
       shellState: "done",
       recent: [{ phase: "writing", result: "done", stamp: "12:01:02" }],
-      edit,
+      live,
     };
+    w.canopyClock(101, 0);
     await project(state);
     assert.equal(count("[data-cabinet]"), 3);
     assert.equal(count('[data-testid="sidebar"]'), 1);
@@ -187,8 +225,23 @@ try {
     assert.ok(status().includes(words.replay) && status().includes(words.limited));
     assert.ok(status().includes("120") && status().includes("UTF-8"));
     assert.equal(count('[data-testid="terminal-prompt"]'), 1);
+    const shell = () => d.querySelector('[data-testid="thread-terminal-drawer"]').textContent;
+    assert.match(shell(), /cmake --build out.*exit 0/);
+    assert.equal(d.querySelector("[data-search-input]").textContent, "int main");
+    assert.equal(d.querySelector("[data-opened-file]").textContent, "guide.md");
+    assert.equal(count("[data-pointer]"), 1);
+    await project({ ...state, live: typing });
+    w.canopyClock(102, 0);
+    await until(() => d.querySelector('[data-testid="terminal-typing"]')?.textContent === "ctest");
+    assert.equal(d.querySelector('[data-testid="terminal-typing"]').textContent, "ctest");
+    assert.equal(count('[data-testid="terminal-prompt"]'), 0);
+    w.canopyClock(104.2, 0);
+    await until(() => count('[data-testid="terminal-typing"]') === 0);
+    assert.equal(count('[data-testid="terminal-typing"]'), 0);
+    assert.ok(shell().includes("ctest --output-on-failure") && shell().includes(words.running));
     await project({
       ...state,
+      live: undefined,
       terminal: [{ label: "ctest", stamp: "12:01:03", state: "running" }],
     });
     const time = d.querySelector('[data-testid="thread-terminal-drawer"] time');
@@ -197,37 +250,19 @@ try {
     assert.equal(count('[data-testid="terminal-prompt"]'), 0);
     await project({
       ...state,
-      edit: { ...edit, step: 28 },
+      live: { ...live, edit: { ...live.edit, start: -1000000 } },
       product: { format: "GLB", triangles: 94846, width: 0, height: 0, paper: false },
       scope: epoch + 3,
     });
     assert.equal(count("[data-workpiece]"), 1);
     assert.ok(!status().includes(words.replay) && status().includes(words.limited));
     assert.equal(count('[data-testid="ide-explorer"]'), 0);
-    await project({
-      ...state,
-      edit: {
-        ...edit,
-        revision: "b".repeat(20),
-        diff: true,
-        snapshot: false,
-        lines: ["-before()", "+after()", "-earlier()", "+later()"],
-        positions: [99, 101, 497, 500],
-        offset: 100,
-        truncated: false,
-        encoding: undefined,
-        eol: undefined,
-        step: 28,
-      },
-    });
-    assert.ok(status().includes("500") && !status().includes("UTF-8"));
-    assert.ok(status().includes(words.limited));
     const previous = epoch;
     await project({
       ...state,
       seat: 2,
       scope: epoch + 9,
-      edit: undefined,
+      live: undefined,
       runner: "",
       project: "Other",
       label: "Second",

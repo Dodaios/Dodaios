@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Dom/JsonObject.h"
+#include "Typist.h"
 
 // One read-only observer projection. Never retain JSON payloads in display state.
 namespace Canopy::MonitorFeed
@@ -366,4 +367,93 @@ struct FReceipt
         return Data;
     }
 };
+
+inline CanopyMotion::FText16 Units(const FString& Text)
+{
+    CanopyMotion::FText16 Out;
+    Out.reserve(Text.Len());
+    for (TCHAR C : Text)
+        Out.push_back(char16_t(C));
+    return Out;
+}
+
+inline FString Text(const CanopyMotion::FText16& Units)
+{
+    FString Out;
+    Out.Reserve(int32(Units.size()));
+    for (char16_t C : Units)
+        Out.AppendChar(TCHAR(C));
+    return Out;
+}
+
+// The steps of a watched desk: its confirmed edit and its latest commands,
+// searches and opened files. The observer has already masked private values.
+inline std::vector<CanopyMotion::FDeskItem> Steps(const FObject& Job, const FEdit& Edit)
+{
+    using namespace CanopyMotion;
+    std::vector<FDeskItem> Result;
+    auto Bytes = [](const FString& Value) { return std::string(TCHAR_TO_UTF8(*Value)); };
+    if (!Edit.Lines.IsEmpty() && !Edit.Revision.IsEmpty())
+    {
+        FDeskItem Item;
+        Item.Id = "e" + Bytes(Edit.Revision);
+        Item.Step = EDeskStep::Edit;
+        Item.Stamp = Edit.Timestamp;
+        Item.Text = Units(Edit.Name);
+        std::vector<FText16> Rows;
+        for (const FString& Line : Edit.Lines)
+            Rows.push_back(Units(Line));
+        if (Edit.bDiff)
+            Item.Hunks = PatchHunks(Rows, std::vector<int>(Edit.Positions.begin(), Edit.Positions.end()));
+        else if (Edit.bSnapshot)
+            Item.Hunks = FileHunks(Rows, Edit.Offset, Edit.ChangeStart, Edit.ChangeEnd);
+        else
+            Item.Hunks = FileHunks(Rows, 0, 0, int(Rows.size()));
+        Item.Encoding = Bytes(Edit.Encoding);
+        Item.Eol = Bytes(Edit.Eol);
+        Item.Operation = Bytes(Edit.Operation);
+        Item.Partial = Edit.bLimited || !Edit.bSnapshot || Edit.Offset != 1;
+        Item.State = "done";
+        Result.push_back(MoveTemp(Item));
+    }
+    const TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
+    if (!Job || !Job->TryGetArrayField(TEXT("work"), Rows) || !Rows || Rows->Num() > 6)
+        return Result;
+    for (const auto& Entry : *Rows)
+    {
+        const TArray<TSharedPtr<FJsonValue>>* Fields = nullptr;
+        if (!Entry || !Entry->TryGetArray(Fields) || !Fields || Fields->Num() != 6)
+            continue;
+        const auto& R = *Fields;
+        double Serial = 0., Stamp = 0., Code = 0.;
+        FString Kind, State, Line;
+        if (!R[0] || !R[0]->TryGetNumber(Serial) || !R[1] || !R[1]->TryGetString(Kind) || !R[2] ||
+            !R[2]->TryGetString(State) || !R[3] || !R[3]->TryGetNumber(Stamp) || !R[4] || !R[5] ||
+            !R[5]->TryGetString(Line) || !(Serial >= 1. && Serial < 9e15) ||
+            !(Stamp >= 1. && Stamp < 253402214399000.) || Line.IsEmpty() || Line.Len() > 260 ||
+            !Printable(Line.Replace(TEXT("\n"), TEXT(" ")), 260))
+            continue;
+        FDeskItem Item;
+        if (Kind == TEXT("command"))
+            Item.Step = EDeskStep::Command;
+        else if (Kind == TEXT("find"))
+            Item.Step = EDeskStep::Find;
+        else if (Kind == TEXT("open") && FileName(Line))
+            Item.Step = EDeskStep::Open;
+        else
+            continue;
+        Item.Id = "s" + std::to_string(std::int64_t(Serial));
+        Item.Stamp = std::int64_t(Stamp);
+        Item.Text = Units(Line);
+        Item.State = Bytes(Status(State));
+        if (R[4]->Type == EJson::Number && R[4]->TryGetNumber(Code) && Code == FMath::FloorToDouble(Code) &&
+            FMath::Abs(Code) < 4294967296.)
+        {
+            Item.HasExit = true;
+            Item.Exit = std::int64_t(Code);
+        }
+        Result.push_back(MoveTemp(Item));
+    }
+    return Result;
+}
 } // namespace Canopy::MonitorFeed

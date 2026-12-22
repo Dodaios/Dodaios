@@ -34,7 +34,7 @@ export const useNavSidebarStore = Object.assign(
   (select: any) => {
     const view = useContext(Surface);
     const data = useDesk();
-    return select({ collapsed: view === "tools" || (view === "thread" && !!data.edit) });
+    return select({ collapsed: view === "tools" || (view === "thread" && !!data.live?.edit) });
   },
   { getState: () => ({ toggle: inert, toggleExtensions: inert }) },
 );
