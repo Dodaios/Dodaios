@@ -10,13 +10,50 @@
 <h1 align="center">Dodaios</h1>
 
 <p align="center">
-  <strong>Your personal AI agent for software development.</strong><br>
-  Describe a change by voice or text. Dodaios can look up earlier project decisions, brief your coding agents and bring their results back to the same chat.
+  <strong>One desktop chat for AI coding agents like Codex and Claude Code.</strong><br>
+  Switching terminals means repeating instructions and piecing together results.
+  Describe a change by voice or text. Dodaios can look up project decisions, assign each tool a task and report back in the same chat.
 </p>
 
-![Dodaios sends one coding agent to check model settings and another to add inline replies.](https://raw.githubusercontent.com/Dodaios/Dodaios/00027e89c1869d9742b20f99eb9c1856baea3dfa/assets/demo/readme/hero.webp)
+![Codex checks speed settings. Antigravity adds a reply arrow. Both report back to Dodaios, where the developer quotes an answer.](https://raw.githubusercontent.com/Dodaios/Dodaios/00027e89c1869d9742b20f99eb9c1856baea3dfa/assets/demo/readme/hero.webp)
+
+In the scripted demo, Codex checks for extra charges while Antigravity adds quoted replies.
+
+## Example
+
+We told Dodaios that only the current owner can release a job in [Relay](https://github.com/Dodaios/Dodaios/blob/d9f96de0b4e869f0317b3676f16124cafa33518d/docs/branch-review/README.md), our test project.
+
+> Can we ship the retry change in Relay?
+
+Dodaios checked that rule with Codex. Five tests passed, but Codex found that a previous owner could still release the job. We added a failing test and requested a fix. Codex updated `jobs.py` and [all six tests passed](https://github.com/Dodaios/Dodaios/blob/d9f96de0b4e869f0317b3676f16124cafa33518d/docs/branch-review/output.txt).
+
+## Beyond the terminal
+
+- [Dictate a task](https://github.com/Dodaios/Dodaios/blob/main/docs/product/everyday-use/dictation.md) once. Dodaios can pass earlier decisions to each agent.
+- [Review changed lines](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md) and test output in each agent’s conversation.
+- [Pair your phone](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md) to answer questions and approve actions on the go.
+
+## Requirements
+
+[64-bit Windows, macOS or glibc-based Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md), Python 3.11–3.14, Git and internet access for installation. macOS also needs Xcode Command Line Tools.
+
+Dodaios is free. For OpenAI, Anthropic or Google Gemini, use a supported subscription or API key. Provider fees may apply.
+
+[Ollama](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) can run a downloaded model offline without either. Tools and cloud fallbacks can still send data out.
+
+<details>
+<summary>Supported command-line tools (CLIs) and model providers</summary>
+
+- [Coding CLIs](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md) include Codex, Claude Code, Cursor CLI, OpenCode, Kimi Code, Grok Build, Antigravity, DeepSeek Harness and Devin. GLM Coding Plan uses Claude Code.
+- [Model providers](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md) include OpenAI, Anthropic, Google Gemini, Vertex AI, xAI, DeepSeek, OpenRouter and NVIDIA NIM. LiteLLM and local OpenAI-compatible servers also work.
+
+</details>
+
+**[Beta](https://github.com/Dodaios/Dodaios/blob/v7.3.1/pyproject.toml#L50)** · Dodaios can miss earlier decisions. [Checks](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) may finish after the agent replies.
 
 ## Install
+
+[Inspect the scripts](https://github.com/Dodaios/Dodaios/tree/main/install) before running them or [install manually](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md).
 
 **macOS / Linux**
 
@@ -31,28 +68,21 @@ Invoke-RestMethod https://raw.githubusercontent.com/Dodaios/Dodaios/main/install
   Invoke-Expression
 ```
 
-[**Download**](https://github.com/Dodaios/Dodaios/releases/latest) · [Installer source](https://github.com/Dodaios/Dodaios/tree/main/install) · [Manual setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Headless Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
-
 ## Quick start
 
-Open Dodaios from the app menu or start it from a terminal.
+1. Open Dodaios or run `dodaios`. [Connect a model](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md).
+2. Open a trusted project. For a read-only trial with Codex, sign in and choose **Plan**.
+3. Ask Dodaios, “Which file starts this app? Show me the command to run it.”
 
-```sh
-dodaios
-```
+## Privacy and permissions
 
-[Connect a model](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md) and open a project. To delegate work, sign in to your coding CLI and check its [permissions](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md).
+Dodaios [stores chats and logs locally](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md), but cloud services can receive prompts, history, code, tool output and microphone audio.
 
-Stay in chat for the results, or open **Agents** to compare threads, inspect the diff and run tests in the terminal.
-
-[Docs](#documentation) · [Discord](https://discord.gg/x7USduHxbc) · [Website](https://dodaios.ai/)
+Switch from the default **Bypass permissions** to [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md) to approve Dodaios edits and commands. [Separate CLI permissions and Codex auto-review](https://github.com/Dodaios/Dodaios/blob/main/dodaios/agent_chat/permissions.py)
 
 ## Documentation
 
-- **Assistant** · [Voice](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/start-your-first-voice-conversation.md) · [Conversation history](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) · [Phone](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md)
-- **Coding** · [Agent briefs](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) · [Threads and workspaces](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md) · [Verification](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md)
-- **Setup** · [Providers](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md) · [Local models](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) · [CLI](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md)
-- **Support** · [Troubleshooting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) · [Privacy](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md) · [Security](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md)
+[Voice](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/start-your-first-voice-conversation.md) · [Conversation history](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) · [Task assignment](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) · [CLI reference](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md) · [Headless Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md) · [Troubleshooting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) · [Security](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md)
 
 <details>
 <summary>Other languages</summary>
@@ -61,9 +91,9 @@ Stay in chat for the results, or open **Agents** to compare threads, inspect the
 
 </details>
 
-## Development
+## Contributing
 
-[Contributing](https://github.com/Dodaios/Dodaios/blob/main/.github/CONTRIBUTING.md) · [Issues](https://github.com/Dodaios/Dodaios/issues) · [Discussions](https://github.com/Dodaios/Dodaios/discussions)
+[Contributing guide](https://github.com/Dodaios/Dodaios/blob/main/.github/CONTRIBUTING.md) · [Issues](https://github.com/Dodaios/Dodaios/issues) · [Discussions](https://github.com/Dodaios/Dodaios/discussions) · [Discord](https://discord.gg/x7USduHxbc) · [Website](https://dodaios.ai/) · [Releases](https://github.com/Dodaios/Dodaios/releases/latest)
 
 ## Contributors
 

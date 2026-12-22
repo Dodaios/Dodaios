@@ -8,17 +8,17 @@ Developers who return to a project after working on something else. They may alr
 
 ## The promise
 
-> **Your personal AI agent for software development.**
+> **One desktop chat for AI coding agents like Codex and Claude Code.**
 >
-> Describe a change by voice or text. Dodaios can look up earlier project decisions, brief your coding agents and bring their results back to the same chat.
+> Switching terminals means repeating instructions and piecing together results. Describe a change by voice or text. Dodaios can look up project decisions, assign each tool a task and report back in the same chat.
 
-“Personal” means the assistant can refer to an earlier exchange with you. It does not imply perfect recall or exclusive access to a model. [Conversation history](adr/0045-lead-keeps-one-endless-conversation.md) and [recall](lead-recall.md) explain the scope. Long histories are summarized. Ask for the source of a decision if accuracy matters.
+The personal assistant can look up earlier decisions and pass them to coding tools. Long histories can lose detail. [Conversation history](adr/0045-lead-keeps-one-endless-conversation.md) and [recall](lead-recall.md) explain the scope.
 
 ## How the README is built
 
-Start with the product name and one short paragraph about the personal agent. Follow it immediately with the full-window recording, then installation. Keep the macOS and Linux command and the Windows command in separate copyable blocks.
+Start with the problem and the role of the desktop assistant. Keep the full window visible. Identify the prepared responses in the demo. Separate that illustration from the actual Codex run in a test repository. The test harness added the failing test and requested the fix.
 
-Let the recording stand on its own. Use meaningful alternative text. Keep the startup command, provider setup and permissions close at hand. Put longer examples in the documentation.
+Keep the three benefits and setup choices above the install commands. Keep the two installer blocks copyable. Surface the beta limitations, data flow and default permission mode. Preserve the language menu and contributor markers.
 
 ## Updating the README
 
