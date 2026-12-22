@@ -60,6 +60,7 @@ const s = {
   boot: 0,
   cameraReady: false,
   latest: 0,
+  third: false,
 };
 const t = (k) => lexicon[s.lang]?.[k] || lexicon.en[k] || k;
 const word = (k) => s.words[s.lang]?.[k] || s.words.en?.[k] || "—";
@@ -388,7 +389,7 @@ function finishIntro() {
       setTimeout(() => {
         if (s.scene === "world") {
           $("entrance").hidden = true;
-          if (!s.hidden && !flightData()) help(t(s.stats.view === "player" ? "playerHelp" : "pan"));
+          if (!s.hidden && !flightData()) help(t(s.third ? "playerHelp" : "pan"));
         }
       }, 1170);
       drawHud();
@@ -971,16 +972,9 @@ function eventFrame(m) {
   } else if (m.type === "stats") {
     const prior = s.stats;
     if (prior.selected !== m.selected || m.view === "team") forgetExcerpts();
-    if (prior.view !== m.view) {
-      if (prior.view === "player") resetStride();
-      if (prior.view === "ferry") keys.clear();
-      if (m.view === "player") {
-        keys.clear();
-        $("stage").focus();
-        help(t("playerHelp"), 9000);
-      }
-    }
+    if (prior.view === "ferry" && m.view !== "ferry") keys.clear();
     s.stats = m;
+    syncThird();
     $("helmView").hidden = m.view !== "ferry" || !m.helm;
     if (m.view !== "ferry" || !m.helm?.power || (m.helm.auto && !prior.helm?.auto)) resetDeck();
     if (m.view === "ferry" && m.ferryView && !grabs.size && !keys.size && clock() - lastHelm > 450)
@@ -1555,7 +1549,7 @@ function drawPanel() {
   paintText("panelTitle", t(s.drawer === "leave" ? "return" : s.drawer));
 }
 function changeDrawer(id) {
-  if (id && s.stats.view === "player") resetStride();
+  if (id && s.third) resetStride();
   if (["agent", "studio"].includes(s.drawer) && id !== s.drawer) $("contents").replaceChildren();
   s.drawer = id || "";
   drawFlight();
@@ -1598,8 +1592,10 @@ function chooseView(key, seat = -1, automatic = false) {
     drawPins();
   }
   if (s.drawer !== "agent" && s.drawer !== "studio" && s.drawer !== "history") changeDrawer("");
-  if (key === "map" || key === "home") changeDrawer("");
+  if (key === "map" || key === "home" || key === "player") changeDrawer("");
   if (s.drawer === "studio" && !automatic && innerWidth <= 760) changeDrawer("");
+  askedView = { third: key === "player", until: clock() + 2500 };
+  syncThird();
   send("drift", false);
   if (seat >= 0) send(key, seat);
   else send("view", key);
@@ -1610,8 +1606,26 @@ function chooseView(key, seat = -1, automatic = false) {
   }
   if (!automatic) audio.accent("select");
 }
+// The stats confirm a view several packets after it was asked for. Follow the
+// request until then, so the camera picker never flashes on the way in or out.
+let askedView = null;
+function syncThird() {
+  const actual = s.stats.view === "player";
+  if (askedView && (askedView.third === actual || clock() > askedView.until)) askedView = null;
+  const third = askedView ? askedView.third : actual;
+  if (third === s.third) return;
+  s.third = third;
+  document.body.classList.toggle("third", third);
+  if (!third) return resetStride();
+  pointerFreed = false;
+  keys.clear();
+  if (s.drawer === "views") changeDrawer("");
+  $("stage").focus();
+  help(t("playerHelp"), 9000);
+}
 function cycleView(delta) {
-  const list = viewsFor(s.stats.map);
+  if (s.third) return;
+  const list = viewsFor(s.stats.map).filter((k) => k !== "player");
   let i = list.indexOf(s.stats.view);
   if (i < 0) i = 0;
   chooseView(list[(i + delta + list.length) % list.length]);
@@ -1905,7 +1919,10 @@ function choose(b) {
 }
 $("stage").addEventListener("click", (e) => {
   const button = e.target.closest("button");
-  if (button && !button.disabled) choose(button);
+  if (!button || button.disabled) return;
+  choose(button);
+  // A locked pointer would swallow every later tap on a touch screen.
+  if (button.dataset.view === "player" && e.pointerType !== "touch") capturePointer();
 });
 $("contents").addEventListener("input", (e) => {
   if (e.target.id === "hour") {
@@ -2090,8 +2107,9 @@ glass.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   if (s.drawer) changeDrawer("");
   $("stage").focus();
-  if (document.pointerLockElement === glass) return;
-  glass.setPointerCapture(e.pointerId);
+  if (s.third && e.pointerType === "mouse") return capturePointer();
+  if (document.pointerLockElement === glass) document.exitPointerLock();
+  else glass.setPointerCapture(e.pointerId);
   touches.set(e.pointerId, [e.clientX, e.clientY]);
   if (touches.size === 2) {
     const [a, b] = [...touches.values()];
@@ -2105,7 +2123,7 @@ glass.addEventListener("pointerdown", (e) => {
     y: e.clientY,
     lastX: e.clientX,
     lastY: e.clientY,
-    kind: s.stats.view === "player" || e.button === 2 || e.altKey || e.button === 1 ? "orbit" : "pan",
+    kind: s.third || e.button === 2 || e.altKey || e.button === 1 ? "orbit" : "pan",
     drag: false,
     at: clock(),
   };
@@ -2120,21 +2138,58 @@ function userMove(type, x = 0, y = 0, value = 0) {
   stopTour();
   send(type, value, { x, y });
 }
-glass.addEventListener("mousemove", (e) => {
-  if (document.pointerLockElement !== glass || s.stats.view !== "player") return;
-  if (e.movementX || e.movementY)
-    userMove(
-      "orbit",
-      Math.max(-1, Math.min(1, e.movementX / 1500)),
-      Math.max(-1, Math.min(1, e.movementY / 1500)),
-    );
+// Third person looks around without a held button. The pointer is locked when
+// the browser allows it. Otherwise the free pointer turns the camera, unless
+// the viewer released the lock to reach the controls.
+let pointerFreed = false,
+  hover = null,
+  turnX = 0,
+  turnY = 0,
+  turnFrame = 0;
+function capturePointer() {
+  if (document.pointerLockElement === glass) return;
+  pointerFreed = false;
+  // A refusal needs no message: the free pointer turns the camera as well.
+  glass.requestPointerLock?.()?.catch(() => {});
+}
+document.addEventListener("pointerlockchange", () => {
+  hover = null;
+  if (document.pointerLockElement !== glass) pointerFreed = true;
+  else if (!s.third) document.exitPointerLock();
 });
+function look(x, y) {
+  if (!s.third || s.scene !== "world" || s.changing || s.drawer) return;
+  turnX += x / 1500;
+  turnY += y / 1500;
+  turnFrame ||= requestAnimationFrame(turn);
+}
+// One command per frame. A command carries at most 1, so a fast flick keeps
+// its remainder for the next frame.
+function turn() {
+  turnFrame = 0;
+  if (!s.third) turnX = turnY = 0;
+  const x = Math.max(-1, Math.min(1, turnX)),
+    y = Math.max(-1, Math.min(1, turnY));
+  if (!x && !y) return;
+  turnX -= x;
+  turnY -= y;
+  userMove("orbit", x, y);
+  if (turnX || turnY) turnFrame = requestAnimationFrame(turn);
+}
+glass.addEventListener("mousemove", (e) => {
+  if (document.pointerLockElement === glass) look(e.movementX, e.movementY);
+});
+glass.addEventListener("pointerleave", () => (hover = null));
 glass.addEventListener("pointermove", (e) => {
   if (s.scene !== "world" || dragDeck(e)) return;
   if (!pressed && !grabs.size && s.stats.view === "ferry") {
     const part = deckTarget(e);
     glass.style.cursor =
       part === "rim" ? "grab" : part === "grip" ? "ns-resize" : part ? "pointer" : "";
+  }
+  if (e.pointerType === "mouse" && document.pointerLockElement !== glass) {
+    if (hover && !pointerFreed && document.hasFocus()) look(e.clientX - hover[0], e.clientY - hover[1]);
+    hover = [e.clientX, e.clientY];
   }
   if (s.hidden && e.clientX > innerWidth * 0.7 && e.clientY < innerHeight * 0.28) wakeButton();
   if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
@@ -2171,10 +2226,7 @@ function pointerUp(e) {
       const r = glass.getBoundingClientRect();
       if (s.hidden && e.pointerType === "touch") {
         showInterface(true);
-      } else if (s.stats.view === "player") {
-        if (e.pointerType === "mouse" && glass.requestPointerLock)
-          glass.requestPointerLock()?.catch(() => help(t("playerHelp")));
-      } else {
+      } else if (!s.third) {
         stopTour();
         awaitCamera();
         cameraSerial++;
@@ -2552,18 +2604,22 @@ window.addEventListener("keydown", (e) => {
   if (s.scene !== "world") return;
   if (flightShortcut(e)) return;
   if (key === "escape") {
-    if (s.hidden) showInterface(true);
+    // Browsers usually keep this first press to themselves. Where the page
+    // sees it too, it still only frees the pointer.
+    if (document.pointerLockElement === glass) document.exitPointerLock();
+    else if (s.hidden) showInterface(true);
     else if (s.drawer) changeDrawer("");
     else if (s.tour || s.follow) stopTour();
     else chooseView("home");
     return;
   }
-  if (key === "v" && s.stats.view !== "ferry") {
-    resetStride();
-    if (!e.repeat) chooseView(s.stats.view === "player" ? "home" : "player");
+  if (key === "v" && (s.third || s.stats.view !== "ferry")) {
+    if (e.repeat) return;
+    chooseView(s.third ? "home" : "player");
+    if (s.third) capturePointer();
     return;
   }
-  if (s.stats.view === "player") {
+  if (s.third) {
     if (s.drawer && ["w", "a", "s", "d", "shift", " "].includes(key)) return;
     if (key === " ") {
       e.preventDefault();
@@ -2615,8 +2671,8 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("keyup", (e) => {
   const key = e.key.toLowerCase();
   if (!keys.delete(key)) return;
-  if (s.stats.view === "player" && ["w", "a", "s", "d", "shift"].includes(key)) stride();
-  if (s.scene === "world" && s.stats.view === "ferry" && /^[wasd]$/.test(key)) steerFerry(clock());
+  if (s.third && ["w", "a", "s", "d", "shift"].includes(key)) stride();
+  else if (s.scene === "world" && s.stats.view === "ferry" && /^[wasd]$/.test(key)) steerFerry(clock());
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) resetStride();
@@ -2638,9 +2694,9 @@ function motion(now) {
   const down = (k) => (keys.has(k) ? 1 : 0);
   let x = down("a") - down("d"),
     y = down("w") - down("s");
-  if (s.stats.view === "ferry" && (x || y)) {
+  if (!s.third && s.stats.view === "ferry" && (x || y)) {
     if (now - lastHelm >= 45) steerFerry(now);
-  } else if (s.stats.view !== "player" && (x || y)) userMove("pan", x * dt * 0.43, y * dt * 0.32);
+  } else if (!s.third && (x || y)) userMove("pan", x * dt * 0.43, y * dt * 0.32);
   x = down("e") - down("q");
   y = down("arrowdown") - down("arrowup");
   if (x || y) userMove("orbit", x * dt * 0.35, y * dt * 0.34);

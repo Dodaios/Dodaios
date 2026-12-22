@@ -5,7 +5,7 @@ from random import Random
 
 from redwood_blocks import avenue
 from redwood_land import SOIL, UP, heading, v
-from redwood_survey import PIER, TIDE, elevation, gangway_level
+from redwood_survey import PIER, QUAY, TIDE, WALK, elevation, gangway_level
 from redwood_transit import handrail
 from redwood_understory import smooth_patch
 from stations_kit import xf
@@ -83,7 +83,7 @@ def decking(b):
 
 def pier(b):
     # A flush approach continues from the shore promenade over the high-water line.
-    b.box((PIER, -82.11, -0.547), (3.748, 16.046, 0.271), "wood", 0.123, n=2)
+    b.box((PIER, (QUAY - 90.1) / 2, WALK - 0.136), (3.748, QUAY + 90.1, 0.271), "wood")
     for j in range(71):
         y = -90.1 - (j + 0.5) * 18.9 / 71
         b.box(
@@ -94,8 +94,8 @@ def pier(b):
         )
     for s in (-1, 1):
         x = PIER + s * 1.739
-        handrail(b, (x, -80, -0.411), (x, -90.1, -0.411), 5)
-        handrail(b, (x, -90.17, -0.418), (x, -109, DECK), 12)
+        handrail(b, (x, QUAY - 0.1, WALK), (x, -90.1, WALK), 7)
+        handrail(b, (x, -90.17, WALK - 0.007), (x, -109, DECK), 12)
         b.rod((x, -90.1, -0.621), (x, -109.4, DECK - 0.217), 0.181, "slate", n=7)
         for y in (-87.65, -92.64, -97.63, -102.62, -107.61):
             h = gangway_level(y)

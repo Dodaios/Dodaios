@@ -95,13 +95,14 @@ def verify_landing(landing):
 
 
 def verify():
-    from redwood_blocks import BRIDGES, LOTS
+    from redwood_blocks import BRIDGES, LOTS, avenue
     from redwood_survey import (
         HEIGHT_GRID,
         RAIL,
         SAMPLES,
         SOUNDINGS,
         TIDE,
+        WALK,
         bridge_level,
         elevation,
     )
@@ -120,6 +121,7 @@ def verify():
     verify_wheel(members["HelmWheel"])
     verify_landing(tree("Marsh landing"))
     ground = tree("Arroyo watershed")
+    pavement = tree("Town pavement")
     guideway = tree("Arroyo guideway")
     water = tree("Tidal reach")
     transit = 0
@@ -202,9 +204,32 @@ def verify():
             h = bridge_level(length, level, f)
             if abs(support(deck, x, y, h, 0.025) - h) > 0.012:
                 raise AssertionError(f"Broken deck {i} at {(x, y, h)}")
+        # Step from the walk onto the deck, on the center line and at both sides.
+        dx, dy = ((b - a) / length for a, b in zip(start, end, strict=True))
+        for side in (-1.5, 0, 1.5):
+            x, y = start[0] - dy * side, start[1] + dx * side
+            before = support(pavement, x - dx * 0.05, y - dy * 0.05, WALK, 0.02)
+            after = support(deck, x + dx * 0.05, y + dy * 0.05, WALK, 0.02)
+            if abs(before - after) > 0.008:
+                raise AssertionError(f"Step onto deck {i} at {(x, y)}")
+    walks = 0
+    for outer in (False, True):
+        for i in range(320):
+            a, b = avenue(i, outer), avenue(i + 1, outer)
+            n = hypot(b[0] - a[0], b[1] - a[1])
+            for side in (-1.4, -0.7, 0, 0.7, 1.4):
+                x = a[0] + (b[1] - a[1]) / n * side
+                y = a[1] - (b[0] - a[0]) / n * side
+                # One surface only: no second path, plaza or deck lies above it.
+                support(pavement, x, y, WALK, 0.001)
+                over = pavement.ray_cast((x, y, WALK + 0.002), (0, 0, 1), 2)[0]
+                below = pavement.ray_cast((x, y, WALK - 0.002), (0, 0, -1), 0.05)[0]
+                if over is not None or below is not None:
+                    raise AssertionError(f"Stacked pavement at {(x, y)}")
+                walks += 1
     for i, lot in enumerate(LOTS):
-        x, y = lot.door()
-        support(tree(f"Doorstep {i}"), x, y, -0.439, 0.004)
+        x, y = lot.door(0.05)
+        support(pavement, x, y, WALK, 0.004)
         if abs(support(ground, lot.x, lot.y, -0.517, 0.2) + 0.517) > 0.01:
             raise AssertionError(f"Building {i} is not on the town terrace")
     for i, x in enumerate(HEIGHT_GRID):
@@ -215,7 +240,7 @@ def verify():
     print(
         f"Checked {roots} tree roots, {planted} planting beds, {transit} trackside vertices, "
         f"{SAMPLES * 2} rail contacts, {SOUNDINGS} soundings, {len(LOTS)} thresholds, "
-        f"600 bridge points and {len(HEIGHT_GRID) ** 2} hill anchors. "
+        f"{walks} walk points, 600 bridge points and {len(HEIGHT_GRID) ** 2} hill anchors. "
         f"Worst root error {max_error:.6f} m."
     )
 

@@ -232,7 +232,7 @@ export const lexicon = {
     engineOff: "Switch on the drive with the left button.",
     player: "Third person · V",
     playerHelp:
-      "WASD move · Shift sprint · Space jump · Click for mouse look or drag · Wheel zoom · V exit",
+      "WASD move · Mouse or drag to look · Shift sprint · Space jump · Wheel zoom · Esc frees the pointer, click to resume · V exit",
     neighbors: "Follow the neighborhood couriers",
     grove: "Redwoods",
     idleBay: "Idle",
@@ -543,7 +543,7 @@ export const lexicon = {
     engineOff: "Schalte den Antrieb mit der linken Taste ein.",
     player: "Third-Person-Modus · V",
     playerHelp:
-      "WASD laufen · Umschalt sprinten · Leertaste springen · Klicken für Mausblick oder ziehen · Mausrad zoomen · V zurück",
+      "WASD laufen · Maus bewegen oder ziehen zum Umsehen · Umschalt sprinten · Leertaste springen · Mausrad zoomen · Esc gibt den Mauszeiger frei, Klick zum Fortsetzen · V zurück",
     neighbors: "Stadtboten begleiten",
     grove: "Mammutbaumhain",
     idleBay: "Frei",
@@ -855,7 +855,7 @@ export const lexicon = {
     engineOff: "Enciende el motor con el botón izquierdo.",
     player: "Tercera persona · V",
     playerHelp:
-      "WASD moverse · Mayús correr · Espacio saltar · Clic o arrastrar para girar · Rueda zoom · V salir",
+      "WASD moverse · Ratón o arrastrar para mirar · Mayús correr · Espacio saltar · Rueda zoom · Esc libera el puntero, clic para continuar · V salir",
     neighbors: "Seguir a los mensajeros",
     grove: "Bosque de secuoyas",
     idleBay: "Libre",
@@ -1167,7 +1167,7 @@ export const lexicon = {
     engineOff: "Ligue o motor com o botão esquerdo.",
     player: "Terceira pessoa · V",
     playerHelp:
-      "WASD mover · Shift correr · Espaço pular · Clique ou arraste para girar · Roda zoom · V sair",
+      "WASD mover · Mouse ou arraste para olhar · Shift correr · Espaço pular · Roda zoom · Esc libera o ponteiro, clique para continuar · V sair",
     neighbors: "Acompanhar os entregadores",
     grove: "Bosque de sequoias",
     idleBay: "Livre",
@@ -1468,7 +1468,8 @@ export const lexicon = {
     deckHelp: "拖动方向盘和油门。三个按钮依次控制动力、自动驾驶和灯光。轻触地图缩放。",
     engineOff: "按左侧按钮启动动力。",
     player: "第三人称 · V",
-    playerHelp: "WASD 移动 · Shift 冲刺 · 空格跳跃 · 点击或拖动旋转 · 滚轮缩放 · V 退出",
+    playerHelp:
+      "WASD 移动 · 移动鼠标或拖动环视 · Shift 冲刺 · 空格跳跃 · 滚轮缩放 · Esc 释放指针，点击继续 · V 退出",
     neighbors: "跟随社区信使",
     grove: "红杉林",
     idleBay: "空闲",

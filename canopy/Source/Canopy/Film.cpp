@@ -746,11 +746,14 @@ void Film::Move(float Delta, Freight* Cargo)
     else
     {
         const double Weight = Snapped ? 1. : 1. - FMath::Exp(-Delta * Ease);
+        // Mouse look trails by about 20 ms, just enough to even out the
+        // arrival of the browser's per-frame commands.
+        const double Turn = Scene == TEXT("player") && !Snapped ? 1. - FMath::Exp(-Delta * 48.) : Weight;
         Snapped = false;
         Now.Focus = FMath::Lerp(Now.Focus, End.Focus, Weight);
         Now.Range = FMath::Lerp(Now.Range, End.Range, Weight);
-        Now.Yaw += Weight * FMath::FindDeltaAngleDegrees(Now.Yaw, End.Yaw);
-        Now.Pitch = FMath::Lerp(Now.Pitch, End.Pitch, Weight);
+        Now.Yaw += Turn * FMath::FindDeltaAngleDegrees(Now.Yaw, End.Yaw);
+        Now.Pitch = FMath::Lerp(Now.Pitch, End.Pitch, Turn);
         Now.Fov = FMath::Lerp(Now.Fov, End.Fov, Weight);
     }
     Eye = Now.Position();

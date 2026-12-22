@@ -1,59 +1,16 @@
 """Pedestrian circulation, tidal crossings and cliffside viewing rooms."""
 
-from math import ceil, cos, pi, sin, tau
+from math import ceil, cos, hypot, pi, sin, tau
 
+from pavement import Network
 from redwood_blocks import BRIDGES, LANDINGS, LOTS, Setbacks, avenue, links
 from redwood_land import UP, frames, heading, resample, strip, v
-from redwood_survey import bridge_level, elevation
+from redwood_survey import PIER, QUAY, STATIONS, WALK, bridge_level, elevation
+from redwood_transit import FORECOURT
 from stations_kit import xf
 
-
-def path_mesh(b, pts, w, level, loop, material):
-    """Flush stone center with a dark drain and two thin cedar shoulders."""
-    path = frames(pts, loop)
-    for low, high, key in (
-        (-w + 0.143, w - 0.143, material),
-        (-w + 0.056, -w + 0.143, "slate"),
-        (w - 0.143, w - 0.056, "slate"),
-        (-w, -w + 0.056, "beam"),
-        (w - 0.056, w, "beam"),
-    ):
-        strip(
-            b,
-            [[p + n * low + UP * level, p + n * high + UP * level] for p, _, n in path],
-            key,
-            open_loop=not loop,
-        )
-    for s in (-1, 1):
-        strip(
-            b,
-            [
-                [
-                    p + n * (w * s) + UP * level,
-                    p + n * ((w + 0.135) * s) + UP * (level - 0.209),
-                ]
-                for p, _, n in path
-            ],
-            "dune",
-            open_loop=not loop,
-            reverse=s < 0,
-        )
-    if not loop:
-        for i in (0, -1):
-            p, _, n = path[i]
-            b.add(
-                [
-                    p + n * x + UP * z
-                    for x, z in (
-                        (-w, level),
-                        (w, level),
-                        (w + 0.135, level - 0.209),
-                        (-w - 0.135, level - 0.209),
-                    )
-                ],
-                [(0, 1, 2, 3)],
-                "slate",
-            )
+# Pale cedar outside, then a dark drain, on both sides of every walk.
+KERB = ((0.056, "beam"), (0.087, "slate"))
 
 
 def curve(controls):
@@ -228,7 +185,7 @@ def bridge(b, pts, suspension):
 
 def lookout(b, center, z, tall):
     x, y = center
-    b.cyl((x, y, z - 0.297), 7.511, 0.576, "wood", n=56)
+    b.cyl((x, y, z - 0.291), 7.511, 0.576, "wood", n=56)
     b.cyl((x, y, z - 0.578), 7.61, 0.153, "bronze", n=56)
     b.cyl((x, y, z - 0.019), 6.53, 0.038, "dune", n=56)
     for i in range(16):
@@ -295,53 +252,84 @@ def lookout(b, center, z, tall):
         b.cyl((x, y, z + 4.61), 1.63, 0.127, "beam", n=24)
 
 
+def pavement(routes, streets, lanes, steps):
+    """Every walk of the town in one plane, main routes before their branches."""
+    town = Network()
+    edge = sum(w for w, _ in KERB)
+    for pts, w in routes[:4]:
+        # The four courts keep their split stone. Only the kerb runs round them.
+        start, end = pts[0], pts[-1]
+        t = (end - start).normalized()
+        town.path((start - t * edge, end + t * edge), w + edge, None)
+        for p, side in ((start, -1), (end, 1)):
+            if side < 0 or p.y > -40:
+                q = p + t * side * edge
+                town.void(q.x, q.y, 2 * edge, 2 * w + 1, (t.x, t.y))
+    for pts, w, key in streets:
+        town.path(pts, w, key, loop=True)
+    town.path(*routes[4], "dune")
+    for pts, w in lanes:
+        town.path(pts, w, "chalk")
+    away, length, width, corner = FORECOURT
+    for j, (x, y) in enumerate(STATIONS):
+        c, s = ((1, 0), (0, 1), (-1, 0), (0, -1))[j]
+        town.slab(x - s * away, y + c * away, length, width, "dune", corner, (c, s))
+    for pts, lot in zip(steps, LOTS, strict=True):
+        town.path(pts, 1.21, "dune")
+        x, y = lot.door(-1)
+        town.void(x, y, 2, 3.4, (sin(lot.yaw), -cos(lot.yaw)))
+    # Each deck continues a short spur, so it opens into the walk without a lip.
+    for x, y, u, t, half in (
+        (PIER, QUAY, 0, -1, 1.874),
+        *(
+            (a, b, x - a, y - b, 1.79 if j else 2.04)
+            for j, ((a, b), (x, y), _) in enumerate(BRIDGES)
+        ),
+    ):
+        n = hypot(u, t)
+        u, t = u / n, t / n
+        town.path(((x - u * 4, y - t * 4), (x + u, y + t)), half, "dune")
+        town.void(x + u, y + t, 2, 2 * half + 1, (u, t))
+    return town
+
+
 def promenades(site, routes):
     reserve = Setbacks()
     site.section("Pedestrian streets")
     for pts, w in routes:
         for p in pts:
             reserve.reserve(p.x, p.y, w + 0.15)
-    paths = []
+    paths, streets = [], []
     for outer in (False, True):
         pts = [v(*avenue(i, outer)) for i in range(320)]
         w = 1.64 if outer else 2.12
-        level = -0.454 if outer else -0.458
         route = "Shore" if outer else "Civic"
         for index, pt in enumerate(pts):
-            site.anchor(f"{route}_{index:03}", xf((pt.x, pt.y, level)))
-        label = "Estuary promenade" if outer else "Civic avenue"
-        site.instance(
-            label,
-            xf(),
-            lambda b: path_mesh(b, pts, w, level, True, "dune" if outer else "cloud"),
-        )
+            site.anchor(f"{route}_{index:03}", xf((pt.x, pt.y, WALK)))
+        streets.append((pts, w, "dune" if outer else "cloud"))
         paths.append((resample(pts, 640, True), w))
     for j, knots in enumerate(links()):
-        pts = curve(knots)
-        w = 1.52 if j else 1.344
-        site.instance(
-            f"Walkway {j}",
-            xf(),
-            lambda b: path_mesh(b, pts, w, -0.447 if j else -0.464, False, "chalk"),
-        )
-        paths.append((pts, w))
+        paths.append((curve(knots), 1.52 if j else 1.344))
     for pts, w in paths:
         for p in pts:
             reserve.reserve(p.x, p.y, w + 0.14)
     # Reach the nearest public walk from the actual door of every building.
-    for j, lot in enumerate(LOTS):
+    steps = []
+    for lot in LOTS:
         p = v(*lot.door())
         q = min(
             (q for pts, w in paths for q in pts), key=lambda q: (q - p).length_squared
         )
         pts = resample([v(*lot.door(-0.914)), q], max(3, ceil((q - p).length) + 1))
-        site.instance(
-            f"Doorstep {j}",
-            xf(),
-            lambda b: path_mesh(b, pts, 1.21, -0.439, False, "dune"),
-        )
+        steps.append(pts)
         for pt in pts:
             reserve.reserve(pt.x, pt.y, 1.38)
+    town = pavement(routes, streets, paths[2:], steps)
+    site.instance(
+        "Town pavement",
+        xf(),
+        lambda b: town.build(b, WALK, KERB, (0.206, 0.32, "dune")),
+    )
     site.section("Estuary footbridges")
     for j, (a, b, z) in enumerate(BRIDGES):
         pts = crossing(a, b, z)
