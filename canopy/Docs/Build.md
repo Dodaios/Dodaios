@@ -225,7 +225,7 @@ Use the same revision and browser codec. Keep the report with each release.
 The `compared_to_windows` field is false for an independent capture.
 
 The test waits for the entrance and travel overlays to disappear, pauses
-the scene and hides the controls. It checks all seven cooked material
+the scene and hides the controls. It checks all nine cooked material
 shaders and the workstation paint on each renderer start. It compares
 geometry and 144 regions of colour and edge detail to the Windows reference.
 This catches broad losses of surface detail even when geometry still has
@@ -250,6 +250,22 @@ Regenerate a damaged source material with `--regenerate-materials` and
 repeat the target cook. A different video resolution cannot repair a missing shader.
 Keep screenshots and logs local. A hosted Canopy run checks the package
 pipeline and player without graphics hardware. It cannot certify GPU output.
+
+### Rehearse a Kestrel flight
+
+From `canopy`, pass the packaged game executable for the target and the
+scene directory from the same build. Use a new output folder for each run.
+For example, on Windows run
+
+```sh
+python -m Tools.flight_rehearsal --game Out/Windows/Game/Windows/Canopy/Binaries/Win64/Canopy.exe --scene Saved/Scene --channel chrome --out Out/Windows/Flights
+```
+
+The rehearsal opens two isolated browser sessions, checks the decoded
+resolution and flies with the player controls. Inspect the screenshots
+and telemetry for boarding, cabin view, engine startup, tilt transition,
+boost, banking, recovery, soft touchdown and handoff to the shuttle.
+Use `--quality 1440` or `--quality 1080` for additional runs.
 
 The automated tests use synthetic Mach-O and ELF inputs to exercise package
 creation, manifest checks and failures. The tests never execute those inputs.

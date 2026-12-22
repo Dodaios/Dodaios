@@ -194,8 +194,17 @@ def test_start_rejects_linked_station_even_if_bytes_match(
 @pytest.mark.parametrize(
     "release",
     [
-        "_HORIZON_SHA256", "_ARRIVAL_SHA256", "_SHADERS_SHA256",
-        "_ESTUARY_SHA256", "_STUDIO_SHA256", "_QUALITY_SHA256",
+        "_ARRIVAL_SHA256",
+        "_SHADERS_SHA256",
+        "_ESTUARY_SHA256",
+        "_STUDIO_SHA256",
+        "_KESTREL_SHA256",
+        "_KESTREL_UHD_SHA256",
+        "_QUALITY_SHA256",
+        "_HORIZON_SHA256",
+        "_KESTREL_FLIGHT_SHA256",
+        "_KESTREL_INTERIOR_SHA256",
+        "_KESTREL_060_SHA256",
     ],
 )
 def test_earlier_station_keeps_its_own_game_inventory(

@@ -46,6 +46,7 @@ struct Library
     TArray<Joint> Nodes;
     TArray<Instance> Parts;
     TMap<FString, Fixture> Marks;
+    TArray<TArray<uint8>> Airspace;
     TMap<FString, TArray<T>> Luminaires;
     TMap<FString, UStaticMesh*> Neighbors;
     UStaticMesh* Spray = nullptr;
