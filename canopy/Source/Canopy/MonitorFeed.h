@@ -386,43 +386,63 @@ inline FString Text(const CanopyMotion::FText16& Units)
     return Out;
 }
 
-// The steps of a watched desk: its confirmed edit and its latest commands,
-// searches and opened files. The observer has already masked private values.
-inline std::vector<CanopyMotion::FDeskItem> Steps(const FObject& Job, const FEdit& Edit)
+// One editor page: [line, before, after, has before, has after] per block.
+inline bool Sheet(const TSharedPtr<FJsonValue>& Value, CanopyMotion::FDeskItem& Item)
+{
+    const FObject* Page = nullptr;
+    const TArray<TSharedPtr<FJsonValue>>* Blocks = nullptr;
+    if (!Value || !Value->TryGetObject(Page) || !Page || !*Page)
+        return false;
+    const FString Name = Field(*Page, TEXT("name"), 128);
+    if (!FileName(Name) || !(*Page)->TryGetArrayField(TEXT("blocks"), Blocks) || !Blocks || Blocks->IsEmpty() ||
+        Blocks->Num() > 64)
+        return false;
+    int32 Size = 0;
+    for (const auto& Entry : *Blocks)
+    {
+        const TArray<TSharedPtr<FJsonValue>>* Fields = nullptr;
+        double Line = 0.;
+        FString Before, After;
+        bool Old = false, New = false;
+        if (!Entry || !Entry->TryGetArray(Fields) || !Fields || Fields->Num() != 5 ||
+            !(*Fields)[0]->TryGetNumber(Line) || !(*Fields)[1]->TryGetString(Before) ||
+            !(*Fields)[2]->TryGetString(After) || !(*Fields)[3]->TryGetBool(Old) || !(*Fields)[4]->TryGetBool(New) ||
+            !(Line >= -1. && Line <= 9999999.))
+            return false;
+        Size += Before.Len() + After.Len();
+        if (Size > 8192 || !Printable(Before.Replace(TEXT("\n"), TEXT(" ")), 8192) ||
+            !Printable(After.Replace(TEXT("\n"), TEXT(" ")), 8192))
+            return false;
+        if (Old && New && Before == After)
+            Item.Hunks.push_back({int(Line), Units(Before)});
+        else
+        {
+            auto Hunk = CanopyMotion::Replacement(int(Line), Units(Before), Units(After));
+            Hunk.Drop = !New;
+            Item.Hunks.push_back(MoveTemp(Hunk));
+        }
+    }
+    const FString Op = Field(*Page, TEXT("op"), 8);
+    Item.File = Units(Name);
+    Item.Operation = TCHAR_TO_UTF8(*Op);
+    Item.Partial = Flag(*Page, TEXT("partial"));
+    return true;
+}
+
+// The steps of a watched desk, oldest first: written code, commands, searches
+// and opened files. The observer has already masked private values.
+inline std::vector<CanopyMotion::FDeskItem> Steps(const FObject& Job)
 {
     using namespace CanopyMotion;
     std::vector<FDeskItem> Result;
     auto Bytes = [](const FString& Value) { return std::string(TCHAR_TO_UTF8(*Value)); };
-    if (!Edit.Lines.IsEmpty() && !Edit.Revision.IsEmpty())
-    {
-        FDeskItem Item;
-        Item.Id = "e" + Bytes(Edit.Revision);
-        Item.Step = EDeskStep::Edit;
-        Item.Stamp = Edit.Timestamp;
-        Item.Text = Units(Edit.Name);
-        std::vector<FText16> Rows;
-        for (const FString& Line : Edit.Lines)
-            Rows.push_back(Units(Line));
-        if (Edit.bDiff)
-            Item.Hunks = PatchHunks(Rows, std::vector<int>(Edit.Positions.begin(), Edit.Positions.end()));
-        else if (Edit.bSnapshot)
-            Item.Hunks = FileHunks(Rows, Edit.Offset, Edit.ChangeStart, Edit.ChangeEnd);
-        else
-            Item.Hunks = FileHunks(Rows, 0, 0, int(Rows.size()));
-        Item.Encoding = Bytes(Edit.Encoding);
-        Item.Eol = Bytes(Edit.Eol);
-        Item.Operation = Bytes(Edit.Operation);
-        Item.Partial = Edit.bLimited || !Edit.bSnapshot || Edit.Offset != 1;
-        Item.State = "done";
-        Result.push_back(MoveTemp(Item));
-    }
     const TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
-    if (!Job || !Job->TryGetArrayField(TEXT("work"), Rows) || !Rows || Rows->Num() > 6)
+    if (!Job || !Job->TryGetArrayField(TEXT("work"), Rows) || !Rows || Rows->Num() > 8)
         return Result;
     for (const auto& Entry : *Rows)
     {
         const TArray<TSharedPtr<FJsonValue>>* Fields = nullptr;
-        if (!Entry || !Entry->TryGetArray(Fields) || !Fields || Fields->Num() != 6)
+        if (!Entry || !Entry->TryGetArray(Fields) || !Fields || Fields->Num() != 7)
             continue;
         const auto& R = *Fields;
         double Serial = 0., Stamp = 0., Code = 0.;
@@ -434,7 +454,10 @@ inline std::vector<CanopyMotion::FDeskItem> Steps(const FObject& Job, const FEdi
             !Printable(Line.Replace(TEXT("\n"), TEXT(" ")), 260))
             continue;
         FDeskItem Item;
-        if (Kind == TEXT("command"))
+        const bool Paged = Sheet(R[6], Item);
+        if (Kind == TEXT("code") && Paged)
+            Item.Step = EDeskStep::Edit;
+        else if (Kind == TEXT("command"))
             Item.Step = EDeskStep::Command;
         else if (Kind == TEXT("find"))
             Item.Step = EDeskStep::Find;
@@ -442,7 +465,8 @@ inline std::vector<CanopyMotion::FDeskItem> Steps(const FObject& Job, const FEdi
             Item.Step = EDeskStep::Open;
         else
             continue;
-        Item.Id = "s" + std::to_string(std::int64_t(Serial));
+        // One call can both write a file and run it.
+        Item.Id = (Item.Step == EDeskStep::Edit ? "e" : "s") + std::to_string(std::int64_t(Serial));
         Item.Stamp = std::int64_t(Stamp);
         Item.Text = Units(Line);
         Item.State = Bytes(Status(State));

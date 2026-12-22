@@ -427,7 +427,7 @@ function Overview({ data }: { data: DeskData }) {
 
 export const Thread = memo(function Thread({ data }: { data: DeskData }) {
   const side = useContext(Surface) === "thread";
-  if (side && !data.live?.edit) return <Overview data={data} />;
+  if (side && !data.live) return <Overview data={data} />;
   const mark = providerFor(data.runner);
   const title = data.project || mark?.label || data.label || data.words.agent;
   return (

@@ -18,7 +18,7 @@ FDeskItem Command(std::string Id, FText16 Text, std::string State = "running", s
 
 FDeskItem Edit(std::string Id, std::vector<FHunk> Hunks, std::int64_t At = Now)
 {
-    return {std::move(Id), EDeskStep::Edit, At, u"app.py", std::move(Hunks)};
+    return {std::move(Id), EDeskStep::Edit, At, u"app.py", u"app.py", std::move(Hunks)};
 }
 
 // Forward kinematics of a finger, from the same wrist and joints as the rig.
@@ -159,13 +159,13 @@ void EachCharacterHasItsKey()
 
 void EditsRetypeTheDifference()
 {
-    const auto Hunks =
-        PatchHunks({u"-    total = count(rows)", u"+    total = measure(rows)", u"-    log(total)"}, {12, 12, 40});
-    assert(Hunks.size() == 2);
-    assert(Hunks[0].Line == 12 && Hunks[0].Text == u"measure" && Hunks[0].Remove == 5);
-    assert(Hunks[1].Line == 40 && Hunks[1].Drop && Hunks[1].Text.empty());
-    const auto Split = PatchHunks({u"-    write(dump(x))", u"+    open()", u"+    close(x)"}, {});
-    assert(Split[0].At == 4 && Split[0].Remove == 14 && Split[0].Text.back() == u')');
+    FHunk Gone = Replacement(40, u"    log(total)", {});
+    Gone.Drop = true;
+    const std::vector<FHunk> Hunks{Replacement(12, u"    total = count(rows)", u"    total = measure(rows)"), Gone};
+    assert(Hunks[0].Text == u"measure" && Hunks[0].Remove == 5);
+    assert(Hunks[1].Text.empty() && Hunks[1].Remove > 0);
+    const auto Split = Replacement(0, u"    write(dump(x))", u"    open()\n    close(x)");
+    assert(Split.At == 4 && Split.Remove == 14 && Split.Text.back() == u')');
     FTypist Desk;
     Desk.Observe("a", {Edit("e1", Hunks)}, Now);
     Desk.Advance(0., {});
@@ -178,12 +178,6 @@ void EditsRetypeTheDifference()
         Drags += Move.Button == 2;
     assert(Drags == 2);
 
-    // Insertions and unknown line numbers. No positions means no gutter.
-    const auto Loose = PatchHunks({u"+a", u"+b"}, {});
-    assert(Loose.size() == 1 && Loose[0].Line == 0 && Loose[0].Text == u"a\nb");
-    const auto File = FileHunks({u"one", u"two", u"three"}, 7, 1, 2);
-    assert(File.size() == 3 && File[0].Line == 7 && File[1].Line == -1 && File[1].Text == u"two");
-    assert(FileHunks({u"one"}, 1, 0, 0).size() == 1 && !FileHunks({u"one"}, 1, 0, 0)[0].Changes());
 }
 
 void LongBlocksStayReadable()
@@ -239,6 +233,21 @@ void Queueing()
     T += Desk.Script.End;
     Desk.Advance(T, {});
     assert(Desk.Script.Item.Step == EDeskStep::Edit);
+    // Code from earlier in the session opens in the editor without a key press.
+    auto Old = Edit("p", {{1, {}, u"past"}}, Now - 600000);
+    Desk.Observe("a", {Old}, Now);
+    assert(Desk.Document.Item.Id == "p" && Desk.Document.Start < 0. && Desk.Waiting() == 3);
+    // A command that prints a file brings it up once it has run.
+    auto Look = Command("v", u"cat app.py", "done", Now + 30);
+    Look.File = u"app.py";
+    Look.Hunks = {{1, u"import os"}};
+    FTypist Reader;
+    Reader.Observe("a", {}, Now);
+    Reader.Observe("a", {Look}, Now + 31);
+    Reader.Advance(0., {});
+    assert(Reader.Watched() && Reader.Document.Item.Id.empty());
+    Reader.Advance(Reader.Script.End, {});
+    assert(Reader.Document.Item.Id == "v" && Reader.Shell.size() == 1);
     // Another agent at this desk inherits nothing.
     Desk.Observe("b", {}, Now);
     assert(!Desk.Active() && Desk.Waiting() == 0 && Desk.Shell.empty() && Desk.Document.Item.Id.empty());

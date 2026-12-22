@@ -99,8 +99,7 @@ const edit = {
     ...timeline,
     name: "loft.cpp",
     operation: "edit",
-    encoding: "",
-    eol: "",
+    state: "done",
     partial: true,
     hunks: [
       { line: 3, old: "int n = 2;", text: "1", at: 8, remove: 1, drop: false },

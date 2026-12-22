@@ -122,8 +122,7 @@ const live = {
     id: "e1",
     name: "loft.cpp",
     operation: "edit",
-    encoding: "utf8",
-    eol: "lf",
+    state: "done",
     partial: true,
     start: 100,
     commit: 4000,
@@ -195,7 +194,8 @@ try {
     w.canopyClock(101, 0);
     await project(state);
     assert.equal(count("[data-cabinet]"), 3);
-    assert.equal(count('[data-testid="sidebar"]'), 1);
+    // The open editor has the whole middle screen.
+    assert.equal(count('[data-testid="sidebar"]'), 0);
     assert.equal(count('[data-testid="window-caption"]'), 3);
     assert.equal(count('[data-testid="window-controls"]'), 3);
     assert.equal(count('[data-testid="preview-caption"]'), 3);
@@ -211,11 +211,7 @@ try {
       assert.equal(toggle.getAttribute("aria-expanded"), before);
     }
     assert.equal(count('[data-testid="thread-handoff"]'), 0);
-    for (const id of ["section-nav-sidebar", "sidebar-search", "sidebar-assistant"]) {
-      const control = d.querySelector(`[data-testid="${id}"]`);
-      assert.ok(control, id);
-      control.click();
-    }
+
     assert.equal(count('[data-cabinet="center"] [data-testid="code-editor-tabbar"]'), 1);
     assert.equal(count('[data-cabinet="center"] textarea[placeholder]'), 0);
     assert.equal(count('[data-cabinet="thread"] [data-testid="thread-view"]'), 1);
@@ -223,7 +219,7 @@ try {
     assert.ok(d.body.textContent.includes("loft.cpp"));
     const status = () => d.querySelector('[data-testid="code-editor-status"]').textContent;
     assert.ok(status().includes(words.replay) && status().includes(words.limited));
-    assert.ok(status().includes("120") && status().includes("UTF-8"));
+    assert.ok(status().includes("120"));
     assert.equal(count('[data-testid="terminal-prompt"]'), 1);
     const shell = () => d.querySelector('[data-testid="thread-terminal-drawer"]').textContent;
     assert.match(shell(), /cmake --build out.*exit 0/);
@@ -244,6 +240,11 @@ try {
       live: undefined,
       terminal: [{ label: "ctest", stamp: "12:01:03", state: "running" }],
     });
+    for (const id of ["section-nav-sidebar", "sidebar-search", "sidebar-assistant"]) {
+      const control = d.querySelector(`[data-testid="${id}"]`);
+      assert.ok(control, id);
+      control.click();
+    }
     const time = d.querySelector('[data-testid="thread-terminal-drawer"] time');
     assert.equal(time.textContent, "12:01:03");
     assert.equal(time.previousElementSibling.textContent, words.running);

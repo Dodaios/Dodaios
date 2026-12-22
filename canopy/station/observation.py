@@ -30,6 +30,7 @@ from typing import Any
 
 from station import artifacts
 from station.live_files import LineWindow, read_local
+from station.workbench import Workbench, edited, file_name, reading, script
 
 log = logging.getLogger(__name__)
 Row = dict[str, Any]
@@ -40,6 +41,8 @@ _LIFECYCLE_LIMIT = 4 * _AGENTS
 _RECENT = 4
 _TERMINAL_ROWS = 6
 _STEPS = 6
+_SHEETS = 2
+_LOOKBACK = 4000
 _COMMAND = 240
 _LAST_TIME = 253402214399000
 _WRITES = 24
@@ -110,7 +113,9 @@ _PATH_KEYS = (
     "AbsolutePath",
     "absolute_path",
 )
-_STEP_TOOLS = (("command", _SHELL), ("open", _READ), ("find", _SEARCH))
+_FIND_KEYS = ("pattern", "query", "Query", "regex")
+_LINE_KEYS = ("offset", "StartLine", "start_line")
+_STEP_TOOLS = (("command", _SHELL), ("code", _WRITE), ("open", _READ), ("find", _SEARCH))
 
 _PRIVATE = re.compile(
     r"(?i)(?:api[ ._-]?key|passw|passwd|passphrase|secret|credential|bearer|auth[o_-]|"
@@ -415,9 +420,10 @@ def _masked(line: str) -> str:
     return shown if _safe(shown.replace(_MASK, " ").replace("…/", " ")) else _MASK
 
 
-def _shown_command(raw: Any) -> str:
+def _typed(raw: Any) -> str:
+    """The line that a person would type, without the runner's own shell."""
     text = _command(raw)
-    if len(text) > 65536 or "-----BEGIN " in text:
+    if len(text) > 65536:
         return ""
     if wrapped := _WRAPPER.match(text):
         text = wrapped[1].strip()
@@ -427,6 +433,16 @@ def _shown_command(raw: Any) -> str:
             inner = []  # An unbalanced quote stays exactly as the runner wrote it.
         if len(inner) == 1:
             text = inner[0]
+    return text
+
+
+def _shown_command(raw: Any) -> str:
+    return _shown(_typed(raw))
+
+
+def _shown(text: str) -> str:
+    if "-----BEGIN " in text:
+        return ""
     rows = [row for line in text.splitlines() if (row := _printable(line))]
     shown = "\n".join(_masked(row[:1024]) for row in rows[:4])
     clipped = len(rows) > 4 or len(shown.encode("utf-16-le")) > 2 * _COMMAND
@@ -633,6 +649,7 @@ class _Agent:
     # Sequential calls can reuse a runner ID. A local snapshot additionally
     # requires a unique active pair and the exact echoed list of destinations.
     snapshot_call: int = 0
+    child: str = ""
 
     def row(self, files: int) -> Row:
         recent = [item for item in self.results.values() if item[2]]
@@ -873,6 +890,7 @@ def _thread(db: sqlite3.Connection, session: sqlite3.Row, now: int) -> list[_Age
                 at,
                 owner.uid if owner else "",
                 receipt=_key(turn_key, child),
+                child=child,
             )
         actor = actors[child]
         if actor.state not in _ACTIVE:
@@ -1860,34 +1878,121 @@ def _evidence(
     return len(files), excerpt
 
 
-def _work(db: sqlite3.Connection, actor: _Agent) -> list[list[Any]]:
+def _step_rows(
+    bench: Workbench, cwd: str, step: tuple[int, str, str, int, int | None], raw: str
+) -> list[list[Any]]:
+    """One recorded call as a person would do it: write code, then run it."""
+    seq, kind, state, at, code = step
+    args = _decoded(raw)
+    if kind == "code":
+        sheet = edited(bench, args, raw, cwd, state == "done")
+        return [[seq, kind, state, at, None, sheet["name"], sheet]] if sheet else []
+    args = args if isinstance(args, dict) else {}
+    if kind == "find":
+        value = next((args[k] for k in _FIND_KEYS if _text(args.get(k))), "")
+        text, sheet = _masked(_printable(value)[:4096])[:80], None
+    elif kind == "open":
+        value = next((args[k] for k in _PATH_KEYS if _text(args.get(k))), "")
+        first = next((_number(args[k]) for k in _LINE_KEYS if k in args), 1)
+        text, sheet = file_name(value), bench.opened(value, cwd, max(0, first - 1))
+    else:
+        text, sheet = _typed(raw), None
+        if found := script(text):
+            name, body, text = found
+            if name == "patch":
+                sheet = bench.patched(body, cwd)
+            else:
+                sheet = bench.written(name, cwd, "write", body)
+            rows = [[seq, "code", state, at, None, sheet["name"], sheet]] if sheet else []
+            text = _shown(text)
+            return rows + ([[seq, kind, state, at, code, text, None]] if text.strip(" •…") else [])
+        if look := reading(text):
+            sheet = bench.opened(look[0], cwd, look[1])
+        text = _shown(text)
+    return [[seq, kind, state, at, code, text, sheet]] if text.strip(" •…") else []
+
+
+_INPUT = """
+SELECT json_extract(payload,'$.input') FROM agent_chat_events
+WHERE session_id=? AND seq=? AND length(CAST(payload AS BLOB)) < 262144
+"""
+_EARLIER_CALLS = """
+SELECT seq, ts_ms, json_extract(payload,'$.name'), json_extract(payload,'$.input'),
+ json_extract(payload,'$.call_id')
+FROM agent_chat_events WHERE session_id=? AND seq>? AND seq<? AND kind='tool_call'
+ AND length(CAST(payload AS BLOB)) < 262144 AND json_valid(payload)
+ AND coalesce(json_extract(payload,'$.agent_id'),'')=?
+ORDER BY seq DESC
+"""
+_EARLIER_RECEIPT = """
+SELECT json_type(payload,'$.is_error') FROM agent_chat_events
+WHERE session_id=? AND seq>? AND kind='tool_result' AND json_valid(payload)
+ AND json_extract(payload,'$.call_id')=? ORDER BY seq LIMIT 1
+"""
+
+
+def _work(db: sqlite3.Connection, actor: _Agent, bench: Workbench) -> list[list[Any]]:
     """The latest steps of one watched desk, oldest first, ready to be typed."""
     result: list[list[Any]] = []
+    sheets = {"code": 0, "view": 0}
     for seq, (kind, state, at, code) in reversed(actor.steps.items()):
-        row = db.execute(
-            "SELECT json_extract(payload,'$.input') FROM agent_chat_events "
-            "WHERE session_id=? AND seq=? AND length(CAST(payload AS BLOB)) < 262144",
-            (actor.sid, seq),
-        ).fetchone()
-        raw = _text(row[0]) if row else ""
-        if kind == "command":
-            text = _shown_command(raw)
-        else:
-            args = _decoded(raw)
-            args = args if isinstance(args, dict) else {}
-            keys = _PATH_KEYS if kind == "open" else ("pattern", "query", "Query", "regex")
-            value = next((args[k] for k in keys if _text(args.get(k))), "")
-            if kind == "open":
-                text = PurePosixPath(_relative(value, actor.cwd)).name
-            else:
-                text = _masked(_printable(value)[:4096])[:80]
-        if text.strip(" •…"):
-            if state == "running" and actor.state not in _ACTIVE:
-                state = "unknown"
-            result.append([seq, kind, state, at, code, text])
-        if len(result) == _STEPS:
+        if state == "running" and actor.state not in _ACTIVE:
+            state = "unknown"
+        if kind == "code" and state not in ("running", "done"):
+            continue
+
+        def build(step=(seq, kind, state, at, code)):
+            row = db.execute(_INPUT, (actor.sid, step[0])).fetchone()
+            return _step_rows(bench, actor.cwd, step, _text(row[0]) if row else "")
+
+        for row in reversed(bench.cached((actor.sid, seq, state), build)):
+            share = "code" if row[1] == "code" else "view"
+            if row[6]:
+                sheets[share] += 1
+                if sheets[share] > _SHEETS:
+                    if share == "code":
+                        continue
+                    row = [*row[:6], None]
+            result.append(row)
+        if len(result) >= _STEPS:
             break
-    return result[::-1]
+    result = result[: _STEPS + 1][::-1]
+    if not any(row[1] == "code" for row in result):
+        first = min(actor.steps, default=1 << 60)
+        if earlier := _earlier_code(db, actor, bench, first):
+            result.insert(0, earlier)
+    return result
+
+
+def _earlier_code(
+    db: sqlite3.Connection, actor: _Agent, bench: Workbench, before: int
+) -> list[Any] | None:
+    """The code that was last open at this desk, from before the visible steps."""
+    checked, found = bench.history.get(actor.uid, (0, None))
+    high = db.execute(
+        "SELECT max(seq) FROM agent_chat_events WHERE session_id=?", (actor.sid,)
+    ).fetchone()[0]
+    before = min(before, _number(high) + 1)
+    floor = max(checked, before - _LOOKBACK)
+    if before - 1 > floor:
+        for seq, at, tool, raw, call in db.execute(
+            _EARLIER_CALLS, (actor.sid, floor, before, actor.child)
+        ):
+            name = _bare(tool)
+            kind = "code" if name in _WRITE else "command" if name in _SHELL else ""
+            if not kind or (kind == "command" and not ("<<" in _text(raw) or "@'" in _text(raw))):
+                continue
+            rows = _step_rows(bench, actor.cwd, (seq, kind, "done", _number(at), None), _text(raw))
+            code = next((row for row in rows if row[1] == "code"), None)
+            if code and kind == "code":
+                receipt = db.execute(_EARLIER_RECEIPT, (actor.sid, seq, call)).fetchone()
+                if not receipt or receipt[0] != "false":
+                    continue
+            if code:
+                found = code
+                break
+        bench.history[actor.uid] = (before - 1, found)
+    return found
 
 
 @dataclass(slots=True)
@@ -1926,6 +2031,7 @@ class StudioFeed:
         self._offers: dict[str, _Offer] = {}
         self._windows: dict[tuple[str, str, str], LineWindow] = {}
         self._window_lock = threading.Lock()
+        self._bench = Workbench()
 
     def same_scope(self, other: StudioFeed | None) -> bool:
         """A routine registration refresh may reuse only identical read scopes."""
@@ -1940,6 +2046,7 @@ class StudioFeed:
         """Immediately revoke history, including a read still in flight."""
         with self._window_lock:
             self._windows = {}
+            self._bench = Workbench()
 
     def _project(
         self, db: sqlite3.Connection, selected: set[str], selection: _Selection
@@ -1948,6 +2055,7 @@ class StudioFeed:
         # full paths, event bodies or code. A selected session is always read
         # again inside this transaction, even if its sequence is unchanged.
         now = selection.now
+        bench = self._bench
         prior = self._metadata
         fresh: dict[str, _RosterCache] = {}
         candidates: list[tuple[Row, str, _Agent | None]] = []
@@ -2040,7 +2148,7 @@ class StudioFeed:
                 if snippet:
                     excerpts[actor.uid] = snippet
                 if actor.uid in selected:
-                    work[actor.uid] = _work(db, actor)
+                    work[actor.uid] = _work(db, actor, bench)
                 row = actor.row(files)
                 # Spread full refreshes over separate polls without delaying
                 # invalidation on a new event, projection change or clear.

@@ -75,7 +75,7 @@ class WorkTests(unittest.TestCase):
 
     def work(self):
         rows = self.feed.frame([self.uid])["work"][self.uid]
-        return [(kind, state, code, text) for _, kind, state, _, code, text in rows]
+        return [(kind, state, code, text) for _, kind, state, _, code, text, _ in rows]
 
     def step(self, name, args, call="a", **result):
         self.emit("tool_call", call_id=call, name=name, input=args)
@@ -85,9 +85,7 @@ class WorkTests(unittest.TestCase):
     def test_steps_follow_the_turn_in_order(self):
         self.step("Read", {"file_path": "src/app.py"}, is_error=False)
         self.step("Grep", {"pattern": "def main"}, is_error=False)
-        self.step(
-            "Bash", {"command": "git status"}, is_error=False, output="hidden\n[exit 0]"
-        )
+        self.step("Bash", {"command": "git status"}, is_error=False, output="hidden\n[exit 0]")
         self.step("Bash", {"command": "npm test"})
         self.assertEqual(
             self.work(),
@@ -121,6 +119,38 @@ class WorkTests(unittest.TestCase):
         rows = self.work()
         self.assertEqual([row[3] for row in rows], [f"echo {i}" for i in range(3, 9)])
         self.assertEqual({row[1] for row in rows}, {"unknown"})
+
+    def test_code_is_a_step_of_its_own_wherever_it_was_written(self):
+        # A linked working copy lies outside of the session's own folder.
+        self.step(
+            "Edit",
+            {"file_path": "D:/copies/one/app.py", "old_string": "a = 1", "new_string": "a = 2"},
+            is_error=False,
+        )
+        self.step("Bash", {"command": "python - <<'E'\nprint(3)\nE"}, call="b")
+        rows = self.feed.frame([self.uid])["work"][self.uid]
+        self.assertEqual([row[1] for row in rows], ["code", "code", "command"])
+        self.assertEqual(rows[0][6]["blocks"][0][1:3], ["a = 1", "a = 2"])
+        self.assertEqual(rows[1][5], "script.py")
+        self.assertEqual(rows[2][5], "python - <<'E' …")
+        # The person sees code while the program still runs.
+        self.assertEqual(rows[1][2], "running")
+
+    def test_a_rejected_edit_never_reaches_the_editor(self):
+        self.step("Write", {"path": "a.py", "content": "x = 1"}, is_error=True)
+        self.assertEqual(self.work(), [])
+
+    def test_the_editor_keeps_the_last_code_of_the_session(self):
+        self.step("Write", {"path": "a.py", "content": "x = 1"}, is_error=False)
+        self.step("Write", {"path": "b.py", "content": "x = 2"}, is_error=True)
+        for i in range(400):
+            self.emit("reasoning", text="hidden")
+        self.step("Bash", {"command": "git status"}, call="b", is_error=False)
+        rows = self.feed.frame([self.uid])["work"][self.uid]
+        self.assertEqual([row[1] for row in rows], ["code", "command"])
+        self.assertEqual(rows[0][6]["name"], "a.py")
+        self.feed.forget_windows()
+        self.assertEqual(self.feed._bench.history, {})
 
 
 if __name__ == "__main__":

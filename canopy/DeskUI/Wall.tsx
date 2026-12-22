@@ -130,9 +130,7 @@ const Cell = memo(function Cell(seat: PublicSeat & { live?: LiveDesk }) {
                 data-cabinet={role}
                 className="relative isolate flex h-full w-full overflow-hidden bg-background text-foreground"
               >
-                {(role === "center" || (role === "thread" && !seat.live?.edit)) && (
-                  <Sidebar width={260} />
-                )}
+                {role !== "tools" && !seat.live && <Sidebar width={260} />}
                 <main className="relative flex min-w-0 flex-1 flex-col">
                   <div className="h-8 shrink-0" data-testid="caption-rule" />
                   <div className="jarvis-sheet relative flex min-h-0 flex-1 flex-col">
@@ -142,7 +140,7 @@ const Cell = memo(function Cell(seat: PublicSeat & { live?: LiveDesk }) {
                         <Inspector />
                       ) : inactive && role === "center" ? (
                         <EmptyThread />
-                      ) : role === "center" && seat.live?.edit ? (
+                      ) : role === "center" && seat.live ? (
                         <MiniEditor live={seat.live} />
                       ) : (
                         <Thread data={data} />

@@ -9,8 +9,10 @@ import {
   languageName,
   monaco,
 } from "canopy:editor-runtime";
-import type { DeskData } from "../contract";
-import { elapsed, liveUntil, pageAt, pageId, usePlayback, type Page } from "../playback";
+import { Code2 } from "lucide-react";
+import type { DeskData, LiveEdit } from "../contract";
+import { useT } from "../i18n";
+import { elapsed, liveUntil, pageAt, pageId, pageOf, usePlayback, type Page } from "../playback";
 import { spots } from "../spots";
 import "./editor.css";
 
@@ -30,6 +32,10 @@ function createSurface(node: HTMLDivElement, page: Page, language: string) {
   text.setEOL(monaco.editor.EndOfLineSequence.LF);
   const editor = monaco.editor.create(node, {
     ...EDITOR_OPTIONS,
+    // Zoomed like an editor that a visitor reads from behind the chair.
+    fontSize: 19,
+    lineHeight: 27,
+    minimap: { enabled: false },
     // Monaco measures before its first font and layout pass. Start at the
     // size of the mounted desktop surface.
     dimension: { width: node.clientWidth, height: node.clientHeight },
@@ -67,7 +73,7 @@ function createSurface(node: HTMLDivElement, page: Page, language: string) {
       const place = editor.getScrolledVisiblePosition(text.getPositionAt(offset));
       const box = node.getBoundingClientRect();
       const scale = node.clientWidth ? box.width / node.clientWidth : 1;
-      return place && { x: box.left + place.left * scale, y: box.top + (place.top + 9) * scale };
+      return place && { x: box.left + place.left * scale, y: box.top + (place.top + 13) * scale };
     },
     paint(next: Page, created: boolean) {
       if (text.getValue() !== next.source) text.setValue(next.source);
@@ -156,10 +162,34 @@ function Surface({
   );
 }
 
-/** Only an authorized receipt can supply this ephemeral document. */
+/** A watched desk always has its editor open, before the first code as well. */
 export function Editor({ data }: { data: DeskData }) {
   const live = data.live!;
-  const edit = live.edit!;
+  const id = usePlayback(
+    () => pageOf(live)?.id ?? "",
+    (value) => value,
+    liveUntil(live),
+  );
+  const edit = pageOf(live);
+  if (!edit) return <EmptyEditor />;
+  return <Document key={id} edit={edit} data={data} />;
+}
+
+function EmptyEditor() {
+  const t = useT();
+  return (
+    <div
+      data-testid="code-editor-empty"
+      className="flex h-full flex-col items-center justify-center gap-4 bg-background text-muted-foreground"
+    >
+      <Code2 className="h-14 w-14 opacity-40" strokeWidth={1.4} />
+      <span className="text-xl">{t("code_editor.open_file")}</span>
+    </div>
+  );
+}
+
+function Document({ edit, data }: { edit: LiveEdit; data: DeskData }) {
+  const live = data.live!;
   const page = usePlayback(
     () => pageAt(edit, live.moves, elapsed(edit.start)),
     pageId,
@@ -167,24 +197,23 @@ export function Editor({ data }: { data: DeskData }) {
   );
   const language = languageFor(edit.name);
   const whole = !edit.partial;
-  const notice = [page.playing && data.words.replay, !whole && data.words.limited]
+  const notice = [
+    page.playing && data.words.replay,
+    edit.state === "error" && data.words.error,
+    !whole && data.words.limited,
+  ]
     .filter(Boolean)
     .join(" · ");
   const before = page.source.slice(0, page.caret);
   const row = before.split("\n").length;
   const cursor = {
     language: languageName(language),
-    line: edit.keys.length || page.playing ? page.numbers[row - 1] || 0 : 0,
+    line: page.numbers[row - 1] || 0,
     column: before.length - before.lastIndexOf("\n"),
     selected: 0,
     ...(whole ? indentation(page.source.split("\n")) : {}),
   };
-  const file = {
-    name: edit.name,
-    paths: live.paths ?? [],
-    encoding: edit.encoding,
-    eol: edit.eol,
-  };
+  const file = { name: edit.name, paths: live.paths ?? [] };
   return (
     <Frame
       file={file}

@@ -173,3 +173,7 @@ export const liveUntil = (live: LiveDesk) =>
     live.step ? live.step.start + live.step.end / 1000 : 0,
     live.edit ? live.edit.start + live.edit.end / 1000 : 0,
   ) + 0.2;
+
+/** The page in front: a step brings its file up when it is carried out. */
+export const pageOf = (live: LiveDesk, now = studioTime()): LiveEdit | undefined =>
+  live.step?.view && elapsed(live.step.start, now) >= live.step.commit ? live.step.view : live.edit;

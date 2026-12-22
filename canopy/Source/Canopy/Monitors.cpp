@@ -79,6 +79,27 @@ TSharedRef<FJsonObject> Line(const CanopyMotion::FDeskItem& Item)
     return Out;
 }
 
+void Page(const CanopyMotion::FDeskItem& Item, FJsonObject& Out)
+{
+    Out.SetStringField(TEXT("name"), MonitorFeed::Text(Item.File));
+    Out.SetStringField(TEXT("operation"), UTF8_TO_TCHAR(Item.Operation.c_str()));
+    Out.SetStringField(TEXT("state"), UTF8_TO_TCHAR(Item.State.c_str()));
+    Out.SetBoolField(TEXT("partial"), Item.Partial);
+    TArray<TSharedPtr<FJsonValue>> Hunks;
+    for (const auto& Hunk : Item.Hunks)
+    {
+        auto Block = MakeShared<FJsonObject>();
+        Block->SetNumberField(TEXT("line"), Hunk.Line);
+        Block->SetStringField(TEXT("old"), MonitorFeed::Text(Hunk.Old));
+        Block->SetStringField(TEXT("text"), MonitorFeed::Text(Hunk.Text));
+        Block->SetNumberField(TEXT("at"), Hunk.At);
+        Block->SetNumberField(TEXT("remove"), Hunk.Remove);
+        Block->SetBoolField(TEXT("drop"), Hunk.Drop);
+        Hunks.Add(MakeShared<FJsonValueObject>(Block));
+    }
+    Out.SetArrayField(TEXT("hunks"), MoveTemp(Hunks));
+}
+
 // Everything a desk page needs to play its own keystrokes, once per step.
 TSharedRef<FJsonObject> Live(const CanopyMotion::FTypist& Desk)
 {
@@ -88,27 +109,9 @@ TSharedRef<FJsonObject> Live(const CanopyMotion::FTypist& Desk)
     const auto& Document = Editing ? Desk.Script : Desk.Document;
     if (!Document.Item.Id.empty())
     {
-        const auto& Item = Document.Item;
         auto Edit = MakeShared<FJsonObject>();
         Timeline(Document, *Edit);
-        Edit->SetStringField(TEXT("name"), MonitorFeed::Text(Item.Text));
-        Edit->SetStringField(TEXT("operation"), UTF8_TO_TCHAR(Item.Operation.c_str()));
-        Edit->SetStringField(TEXT("encoding"), UTF8_TO_TCHAR(Item.Encoding.c_str()));
-        Edit->SetStringField(TEXT("eol"), UTF8_TO_TCHAR(Item.Eol.c_str()));
-        Edit->SetBoolField(TEXT("partial"), Item.Partial);
-        TArray<TSharedPtr<FJsonValue>> Hunks;
-        for (const auto& Hunk : Item.Hunks)
-        {
-            auto Block = MakeShared<FJsonObject>();
-            Block->SetNumberField(TEXT("line"), Hunk.Line);
-            Block->SetStringField(TEXT("old"), MonitorFeed::Text(Hunk.Old));
-            Block->SetStringField(TEXT("text"), MonitorFeed::Text(Hunk.Text));
-            Block->SetNumberField(TEXT("at"), Hunk.At);
-            Block->SetNumberField(TEXT("remove"), Hunk.Remove);
-            Block->SetBoolField(TEXT("drop"), Hunk.Drop);
-            Hunks.Add(MakeShared<FJsonValueObject>(Block));
-        }
-        Edit->SetArrayField(TEXT("hunks"), MoveTemp(Hunks));
+        Page(Document.Item, *Edit);
         Out->SetObjectField(TEXT("edit"), Edit);
     }
     TArray<TSharedPtr<FJsonValue>> Shell, Moves;
@@ -127,6 +130,17 @@ TSharedRef<FJsonObject> Live(const CanopyMotion::FTypist& Desk)
             Step->SetStringField(TEXT("kind"), Script.Item.Step == EDeskStep::Command ? TEXT("command")
                                                : Script.Item.Step == EDeskStep::Find  ? TEXT("find")
                                                                                       : TEXT("open"));
+            if (!Script.Item.Hunks.empty())
+            {
+                // The file this step opens. It replaces the page at "commit".
+                auto View = MakeShared<FJsonObject>();
+                CanopyMotion::FDeskScript Still;
+                Still.Item = Script.Item;
+                Still.Start = -1e6;
+                Timeline(Still, *View);
+                Page(Script.Item, *View);
+                Step->SetObjectField(TEXT("view"), View);
+            }
             Out->SetObjectField(TEXT("step"), Step);
         }
         for (const auto& Move : Script.Moves)
@@ -302,18 +316,13 @@ struct Monitors::FState
     TSharedPtr<FJsonObject> LiveView(int32 Seat) const
     {
         const auto* Typist = Seat >= 0 && Seat < EmptyDesk ? Typists[Seat] : nullptr;
-        return Typist && Watched(Seat) &&
-                       (Typist->Active() || !Typist->Shell.empty() || !Typist->Document.Item.Id.empty())
-                   ? Live(*Typist).ToSharedPtr()
-                   : nullptr;
+        return Typist && Watched(Seat) && Typist->Watched() ? Live(*Typist).ToSharedPtr() : nullptr;
     }
 
     // Steps that the station withdrew leave the tile before its next paint.
     bool Withdrawn(int32 Seat) const
     {
-        const auto* Typist = Typists[Seat];
-        return LiveOnWall[Seat] &&
-               !(Typist && (Typist->Active() || !Typist->Shell.empty() || !Typist->Document.Item.Id.empty()));
+        return LiveOnWall[Seat] && !(Typists[Seat] && Typists[Seat]->Watched());
     }
 
     // The nearest occupied desks in view. A short memory keeps a desk alive

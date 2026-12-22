@@ -176,9 +176,10 @@ struct FDeskItem
     EDeskStep Step = EDeskStep::Command;
     std::int64_t Stamp = 0;
     FText16 Text;
+    // The editor page: the typed change, or the file that a step brings up.
+    FText16 File;
     std::vector<FHunk> Hunks;
-    // Verified facts about an edited file, for its tab and status bar.
-    std::string Encoding, Eol, Operation;
+    std::string Operation;
     bool Partial = true;
     // running, done, error, cancelled or unknown
     std::string State;
@@ -251,56 +252,6 @@ inline FHunk Replacement(int Line, const FText16& Old, const FText16& New)
         Old.substr(Old.size() - Tail).find(u'\n') == FText16::npos)
         Tail = 0;
     return {Line, Old, New.substr(Head, New.size() - Head - Tail), int(Head), int(Old.size() - Head - Tail)};
-}
-
-inline std::vector<FHunk> PatchHunks(const std::vector<FText16>& Rows, const std::vector<int>& Positions)
-{
-    std::vector<FHunk> Result;
-    const bool Anchored = Positions.size() == Rows.size();
-    for (size_t I = 0; I < Rows.size();)
-    {
-        FText16 Sides[2];
-        int Count[2] = {}, First[2] = {}, Last[2] = {};
-        for (; I < Rows.size() && !Rows[I].empty(); ++I)
-        {
-            const int Side = Rows[I][0] == u'+';
-            const int Number = Anchored ? Positions[I] : 0;
-            if ((!Side && Count[1]) || (Count[Side] && Number != (Last[Side] ? Last[Side] + 1 : 0)))
-                break;
-            if (Count[Side]++)
-                Sides[Side] += u'\n';
-            else
-                First[Side] = Number;
-            Last[Side] = Number;
-            Sides[Side].append(Rows[I], 1);
-        }
-        if (!Count[0] && !Count[1])
-            break;
-        auto Next = Replacement(Count[1] ? First[1] : First[0], Sides[0], Sides[1]);
-        Next.Drop = !Count[1];
-        Result.push_back(std::move(Next));
-    }
-    return Result;
-}
-
-inline std::vector<FHunk> FileHunks(const std::vector<FText16>& Rows, int Offset, int Start, int End)
-{
-    auto Join = [&](int From, int To)
-    {
-        FText16 Out;
-        for (int I = From; I < To; ++I)
-            Out += (I > From ? u"\n" : u"") + Rows[I];
-        return Out;
-    };
-    const int Total = int(Rows.size());
-    std::vector<FHunk> Result;
-    if (Start > 0)
-        Result.push_back({Offset, Join(0, Start)});
-    if (Start < End)
-        Result.push_back({Start > 0 ? -1 : Offset, {}, Join(Start, End)});
-    if (End < Total)
-        Result.push_back({End > 0 ? -1 : Offset, Join(End, Total)});
-    return Result;
 }
 
 // Hand geometry from Art/robots.py. The pads must land where a key is.
@@ -742,6 +693,12 @@ class FTypist
 
     void Record(const FDeskItem& Item)
     {
+        if (!Item.Hunks.empty() || Item.Step == EDeskStep::Edit)
+        {
+            Document = {};
+            Document.Item = Item;
+            Document.Start = -1e6;
+        }
         if (Item.Step == EDeskStep::Command)
         {
             Shell.push_back(Item);
@@ -752,12 +709,6 @@ class FTypist
             Search = Item.Text;
         else if (Item.Step == EDeskStep::Open)
             Opened = Item.Text;
-        else
-        {
-            Document = {};
-            Document.Item = Item;
-            Document.Start = -1e6;
-        }
     }
 
 public:
@@ -768,6 +719,7 @@ public:
     int Revision = 0;
 
     bool Active() const { return Busy; }
+    bool Watched() const { return !Owner.empty(); }
     size_t Waiting() const { return Queue.size(); }
 
     void Clear()
@@ -815,7 +767,9 @@ public:
             // A person who walks up joins the current work. Older steps are
             // already on the screen, and nothing is typed a second time.
             const bool Recent = WallMs - Item.Stamp < 60000 && I + 2 >= Items.size();
-            if (First && !Recent && Item.State != "running")
+            // Code from earlier in the session fills the editor, it is not typed.
+            const bool Past = WallMs - Item.Stamp > 180000;
+            if (Past || (First && !Recent && Item.State != "running"))
             {
                 Record(Item);
                 ++Revision;

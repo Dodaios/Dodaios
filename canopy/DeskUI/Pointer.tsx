@@ -15,7 +15,7 @@ type Point = { x: number; y: number };
 function target(live: LiveDesk, move: Move, ms: number): Point | null {
   const [, , place, block, offset] = move;
   const edit = live.edit;
-  if (place === 0 && edit && spots.locate && edit.start === live.start) {
+  if (place === 0 && edit && !live.step && spots.locate && edit.start === live.start) {
     // Blocks above this one may already have a different length.
     const page = pageAt(edit, [], ms);
     let start = 0;

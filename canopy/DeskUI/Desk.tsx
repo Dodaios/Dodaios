@@ -24,7 +24,7 @@ function AppWindow({ role, data }: { role: WindowRole; data: DeskData }) {
         data-cabinet={role}
         className="relative isolate flex h-full w-full overflow-hidden bg-background text-foreground"
       >
-        {(center || (role === "thread" && !data.live?.edit)) && <Sidebar width={260} />}
+        {role !== "tools" && !data.live && <Sidebar width={260} />}
         <main className="relative flex min-w-0 flex-1 flex-col">
           <div className="h-8 shrink-0" data-testid="caption-rule" />
           <div className="jarvis-sheet relative flex min-h-0 flex-1 flex-col">
@@ -32,7 +32,7 @@ function AppWindow({ role, data }: { role: WindowRole; data: DeskData }) {
             <div className="relative flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground">
               {role === "tools" ? (
                 <Inspector />
-              ) : center && data.live?.edit ? (
+              ) : center && data.live ? (
                 <Editor data={data} />
               ) : (
                 <Thread data={data} />

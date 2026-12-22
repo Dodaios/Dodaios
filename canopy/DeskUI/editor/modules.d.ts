@@ -1,6 +1,6 @@
 declare module "canopy:editor-frame" {
   export function Frame(props: {
-    file: { name: string; paths: string[]; encoding: string; eol: string };
+    file: { name: string; paths: string[] };
     cursor: {
       language: string;
       line: number;

@@ -1,10 +1,10 @@
 /** The editor of a nearby desk on the shared sheet. It has the proportions of
  * the real one and plays the same keys, without a second code engine. */
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
-import type { LiveDesk } from "./contract";
-import { elapsed, liveUntil, pageAt, pageId, usePlayback } from "./playback";
+import type { LiveDesk, LiveEdit } from "./contract";
+import { elapsed, liveUntil, pageAt, pageId, pageOf, usePlayback } from "./playback";
 
-const ROWS = 28;
+const ROWS = 21;
 const TOKENS =
   /(\/\/.*|#(?![\w-]*[;{]).*|<!--.*)|("[^"]*"?|'[^']*'?|`[^`]*`?)|\b(async|await|break|case|class|const|def|elif|else|export|except|extends|false|False|finally|fn|for|from|function|if|import|in|interface|let|None|new|not|null|of|pub|raise|return|self|static|struct|switch|this|throw|true|True|try|type|var|void|while|with|yield)\b|(\b\d[\d._]*\b)/g;
 
@@ -26,7 +26,20 @@ function Code({ text }: { text: string }) {
 }
 
 export function MiniEditor({ live }: { live: LiveDesk }) {
-  const edit = live.edit!;
+  const id = usePlayback(
+    () => pageOf(live)?.id ?? "",
+    (value) => value,
+    liveUntil(live),
+  );
+  const edit = pageOf(live);
+  return edit ? (
+    <Sheet key={id} live={live} edit={edit} />
+  ) : (
+    <div data-testid="mini-editor" className="h-full bg-background" />
+  );
+}
+
+function Sheet({ live, edit }: { live: LiveDesk; edit: LiveEdit }) {
   const page = usePlayback(
     () => pageAt(edit, live.moves, elapsed(edit.start)),
     pageId,
@@ -46,16 +59,16 @@ export function MiniEditor({ live }: { live: LiveDesk }) {
           {page.dirty && <span className="h-1.5 w-1.5 rounded-full bg-foreground/70" />}
         </span>
       </div>
-      <div className="min-h-0 flex-1 overflow-hidden pt-9 font-mono text-[13px] leading-[19px]">
+      <div className="min-h-0 flex-1 overflow-hidden pt-9 font-mono text-[19px] leading-[27px]">
         {rows.slice(top, top + ROWS).map((text, i) => (
-          <div key={i} className="flex h-[19px] whitespace-pre">
-            <span className="w-14 shrink-0 pr-4 text-right text-muted-foreground/60">
+          <div key={i} className="flex h-[27px] whitespace-pre">
+            <span className="w-20 shrink-0 pr-5 text-right text-muted-foreground/60">
               {page.numbers[top + i] || ""}
             </span>
             {top + i === row ? (
               <span className="flex-1 bg-foreground/[0.06]">
                 <Code text={text.slice(0, column)} />
-                <span className="inline-block h-4 w-0.5 translate-y-[3px] bg-foreground" />
+                <span className="inline-block h-6 w-[3px] translate-y-[5px] bg-foreground" />
                 <span data-ghost="">{page.ghost}</span>
                 <Code text={text.slice(column)} />
               </span>

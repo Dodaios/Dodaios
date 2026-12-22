@@ -47,8 +47,7 @@ const edit = {
   id: "e1",
   name: "loft.cpp",
   operation: "edit",
-  encoding: "",
-  eol: "",
+  state: "done",
   partial: true,
   start: 10,
   commit: 5000,
@@ -155,7 +154,7 @@ async function isolatedEditor() {
         "const labels=" + JSON.stringify(labels) + ";",
         'import {setClock} from "../playback";',
         "window.canopyClock=setClock;",
-        'window.show=(edit,lang="de")=>{const live=edit&&{edit,moves:edit.moves||[],shell:[],search:"",opened:"",paths:["loft.cpp","style.css"]};const data={live,words:labels[lang],lang};',
+        'window.show=(edit,lang="de")=>{const live=edit&&{edit:edit.id?edit:undefined,step:edit.step,moves:edit.moves||[],shell:[],search:"",opened:"",paths:["loft.cpp","style.css"]};const data={live,words:labels[lang],lang};',
         "flushSync(()=>root.render(edit?<Current.Provider value={data}><Editor data={data}/></Current.Provider>:null))};",
       ].join("\n"),
       resolveDir: here,
@@ -289,8 +288,7 @@ test("actual desktop code, live keystrokes and revocation without workers", { sk
   const fixture = {
     ...edit,
     partial: true,
-    encoding: "utf8",
-    eol: "lf",
+
     ghosts: [],
     keys: [
       [1000, 1, 8],
@@ -334,7 +332,7 @@ test("actual desktop code, live keystrokes and revocation without workers", { sk
   await settle();
   assert.equal(w.document.querySelector("[data-dirty]"), null);
   assert.ok(status().startsWith(labels.de.limited));
-  assert.match(status(), /120.*UTF-8LFC\+\+/);
+  assert.match(status(), /120.*C\+\+/);
   assert.doesNotMatch(status(), /Gespeichert|Leerzeichen/);
   assert.equal(w.document.querySelectorAll(".canopy-observed-caret").length, 1);
   assert.deepEqual(numbers("#desk"), ["119", "120", "121"]);
@@ -343,8 +341,6 @@ test("actual desktop code, live keystrokes and revocation without workers", { sk
     ...fixture,
     id: "whole",
     partial: false,
-    encoding: "utf8-bom",
-    eol: "crlf",
     hunks: fixture.hunks.map((hunk, i) => (i ? hunk : { ...hunk, line: 1 })),
   };
   for (const [lang, words] of Object.entries(labels)) {
@@ -354,7 +350,6 @@ test("actual desktop code, live keystrokes and revocation without workers", { sk
     seek(9000);
     await settle();
     assert.ok(status().startsWith(catalogs[lang].code_editor.status.saved));
-    assert.ok(status().includes(catalogs[lang].code_editor.encoding_scripts.utf8_bom));
   }
   // Suggestions and selections use the live widget, not a second overlay.
   w.show({ ...edit, id: "gaps", moves });
@@ -390,6 +385,40 @@ test("actual desktop code, live keystrokes and revocation without workers", { sk
   assert.equal(w.injected, undefined);
   assert.equal(w.count(), 1);
   assert.equal(w.document.querySelectorAll("#desk script").length, 0);
+  // A file that a command opens replaces the page when the command has run.
+  const still = {
+    ...fixture,
+    id: "view",
+    start: -1e6,
+    name: "guide.py",
+    keys: [],
+    hunks: [{ line: 40, old: "x = 1", text: "", at: 0, remove: 0, drop: false }],
+  };
+  const step = {
+    id: "s1",
+    kind: "command",
+    text: "cat guide.py",
+    state: "done",
+    start: 10,
+    commit: 900,
+    end: 1200,
+    keys: [],
+    ghosts: [],
+    view: still,
+  };
+  seek(500);
+  w.show({ ...fixture, step });
+  await settle();
+  assert.doesNotMatch(text('[data-testid="code-editor-tabbar"]'), /guide/);
+  seek(1000);
+  await settle();
+  assert.match(text('[data-testid="code-editor-tabbar"]'), /^guide\.py/);
+  assert.deepEqual(numbers("#desk"), ["40"]);
+  // A watched desk shows its editor before the first code.
+  w.show({ id: "" });
+  await settle();
+  assert.ok(w.document.querySelector('[data-testid="code-editor-empty"]'));
+  assert.equal(w.count(), 0);
   // Revoke in the middle of a word. Nothing may paint afterwards.
   seek(1200);
   w.show(fixture);

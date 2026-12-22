@@ -22,11 +22,11 @@ export type Hunk = {
   /** The whole block disappears. */
   drop: boolean;
 };
+/** One editor page. A file that a step only opens has no keys. */
 export type LiveEdit = Timed & {
   name: string;
   operation: string;
-  encoding: string;
-  eol: string;
+  state: string;
   partial: boolean;
   hunks: Hunk[];
 };
@@ -37,7 +37,7 @@ export type ShellLine = { text: string; state: string; exit?: number };
 export type Move = [number, number, number, number, number, number];
 export type LiveDesk = {
   edit?: LiveEdit;
-  step?: Timed & ShellLine & { kind: "command" | "find" | "open" };
+  step?: Timed & ShellLine & { kind: "command" | "find" | "open"; view?: LiveEdit };
   shell: ShellLine[];
   search: string;
   opened: string;

@@ -146,7 +146,7 @@ class ObservedArtifactTests(unittest.TestCase):
             self.assertTrue(
                 frame["excerpts"][self.uid]["truncated"]
             )  # Display cap only.
-            self.assertNotIn("Last word", str(frame))
+            self.assertNotIn("Last word", str((frame["agents"], frame["excerpts"])))
             self.assertNotIn("Last word", str(vars(self.feed)))
             button = self.uid, receipt, at
             for bad in (

@@ -366,10 +366,7 @@ void Team::Frame(const J& Message)
         // The station sends steps only for a desk that a person is watching.
         // An empty chair types nothing while its operator is on the shuttle.
         const bool Watched = Valid && Worker.Visible && Worker.Job->HasTypedField<EJson::Array>(TEXT("work"));
-        Worker.Typist.Observe(Watched ? std::string(TCHAR_TO_UTF8(*Actor)) : std::string(),
-                              Watched ? MonitorFeed::Steps(Worker.Job, MonitorFeed::FReceipt::Read(Worker.Job).Edit)
-                                      : std::vector<CanopyMotion::FDeskItem>(),
-                              WallMs);
+        Worker.Typist.Observe(Watched ? std::string(TCHAR_TO_UTF8(*Actor)) : std::string(), Watched ? MonitorFeed::Steps(Worker.Job) : std::vector<CanopyMotion::FDeskItem>(), WallMs);
     }
 }
 void Team::Mice(Library* Stations, const Placement& Fixtures)
