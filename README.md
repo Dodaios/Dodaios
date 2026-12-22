@@ -14,7 +14,7 @@
   Describe a change by voice or text. Dodaios can look up earlier project decisions, brief your coding agents and bring their results back to the same chat.
 </p>
 
-![Dodaios demo session with a spoken request, two coding threads and a jump to an earlier message.](https://raw.githubusercontent.com/Dodaios/Dodaios/76680d6f8b6ac73fd367ef44896d92811d19d172/assets/demo/readme/hero.webp)
+![Dodaios sends one coding agent to check model settings and another to add inline replies.](https://raw.githubusercontent.com/Dodaios/Dodaios/6cb4c416e39a1e4bc995c15be3a5cd4fb46effd0/assets/demo/readme/hero.webp)
 
 ## Install
 
