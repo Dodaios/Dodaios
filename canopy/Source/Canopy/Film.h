@@ -22,6 +22,12 @@ public:
     void FrameTeam(const TArray<int32>& Crew, const TArray<V>& Sites, bool Cut);
     void Steer(const J& Event);
     void Attach(V Position, V Forward, double Boarding = 0.);
+    void Ferry(const T& Pose);
+    bool Piloting = false, Powered = true, Lever = false, ChartDetail = false;
+    int FerryLights = -1;
+    bool Screen(V Place, FVector2D& UV) const;
+    double Rudder = 0., Throttle = 0., InputTime = 0.;
+    int FerryView = 0;
     void Move(float Seconds, Freight* Cargo);
     void PilotView(V From, FQuat Look, double Fov);
     const TArray<TSharedPtr<Sight>>& Surfaces() const { return Walls; }
@@ -78,6 +84,5 @@ private:
     Shot SampleFlight(double U) const;
     void AdvancePlayer(double Delta, Freight* Cargo);
     void Fly(double Delta);
-    bool Screen(V Place, FVector2D& UV) const;
 };
 } // namespace Canopy

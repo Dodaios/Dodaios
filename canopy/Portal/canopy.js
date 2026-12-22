@@ -972,8 +972,13 @@ function eventFrame(m) {
   } else if (m.type === "stats") {
     const prior = s.stats;
     if (prior.selected !== m.selected || m.view === "team") forgetExcerpts();
+    if (prior.view === "ferry" && m.view !== "ferry") keys.clear();
     s.stats = m;
     syncThird();
+    $("helmView").hidden = m.view !== "ferry" || !m.helm;
+    if (m.view !== "ferry" || !m.helm?.power || (m.helm.auto && !prior.helm?.auto)) resetDeck();
+    if (m.view === "ferry" && m.ferryView && !grabs.size && !keys.size && clock() - lastHelm > 450)
+      ferryView = m.ferryView;
     const changed = receiveWorkshop(m.workshop);
     s.ready = m.ready;
     s.latest = clock();
@@ -1594,6 +1599,11 @@ function chooseView(key, seat = -1, automatic = false) {
   send("drift", false);
   if (seat >= 0) send(key, seat);
   else send("view", key);
+  if (key === "ferry") {
+    resetDeck();
+    ferryView = 1;
+    if (!automatic) help(t("helm"), 8500);
+  }
   if (!automatic) audio.accent("select");
 }
 // The stats confirm a view several packets after it was asked for. Follow the
@@ -1717,6 +1727,8 @@ async function quitStation() {
 }
 async function action(key) {
   switch (key) {
+    case "helmView":
+      return switchHelm();
     case "start":
       return start();
     case "download":
@@ -1966,9 +1978,132 @@ const glass = $("frame");
 const touches = new Map();
 let pressed = null,
   pinch = 0;
+// Positions come from the rendered camera, in video coordinates without letterboxing.
+const grabs = new Map();
+let helmTimer = 0,
+  rudder = 0,
+  lever = null;
+function deckPoint(e) {
+  const box = glass.getBoundingClientRect();
+  return { x: (e.clientX - box.left) / box.width, y: (e.clientY - box.top) / box.height };
+}
+function deckTarget(e) {
+  const { view, ferryView, helm } = s.stats;
+  if (view !== "ferry" || ferryView !== 2 || !helm) return "";
+  const p = deckPoint(e);
+  for (const [part, w, h] of [
+    ["start", 0.032, 0.05],
+    ["pilot", 0.032, 0.05],
+    ["lamp", 0.032, 0.05],
+    ["grip", 0.065, 0.085],
+    ["rim", 0.126, 0.222],
+    ["chart", 0.151, 0.116],
+  ]) {
+    const center = helm[part];
+    if (!center) continue;
+    const dx = Math.abs(p.x - center.x) / w,
+      dy = Math.abs(p.y - center.y) / h;
+    if (part === "rim" ? dx * dx + dy * dy <= 1 : dx <= 1 && dy <= 1) return part;
+  }
+  return "";
+}
+function resetDeck() {
+  grabs.clear();
+  rudder = 0;
+  lever = null;
+  clearInterval(helmTimer);
+  helmTimer = 0;
+  glass.style.cursor = "";
+}
+function deckPulse() {
+  if (s.scene !== "world" || s.stats.view !== "ferry" || document.hidden) {
+    resetDeck();
+    return;
+  }
+  steerFerry(clock());
+  if (!grabs.size && !lever) resetDeck();
+}
+function grabDeck(e) {
+  const part = deckTarget(e);
+  if (!part || e.button !== 0) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  stopTour();
+  if (s.drawer) changeDrawer("");
+  if (part !== "rim" && part !== "grip") {
+    const action = { start: "power", pilot: "auto", lamp: "lights", chart: "chart" }[part];
+    if (action === "power" || action === "auto") resetDeck();
+    send("helm", 2, { action });
+    return true;
+  }
+  if (!s.stats.helm.power) {
+    help(t("engineOff"));
+    return true;
+  }
+  if ([...grabs.values()].some((g) => g.part === part)) return true;
+  glass.setPointerCapture(e.pointerId);
+  const p = deckPoint(e),
+    center = s.stats.helm[part];
+  const dx = p.x - center.x,
+    dy = (p.y - center.y) * 0.5625;
+  grabs.set(e.pointerId, {
+    part,
+    p,
+    center,
+    angle: Math.atan2(dy, dx),
+    central: Math.hypot(dx, dy) < 0.043,
+    initial: part === "grip" ? s.stats.helm.handle : rudder,
+  });
+  if (part === "grip") lever = s.stats.helm.handle;
+  ferryView = 2;
+  glass.style.cursor = "grabbing";
+  if (!helmTimer) helmTimer = setInterval(deckPulse, 90);
+  deckPulse();
+  return true;
+}
+function dragDeck(e) {
+  const g = grabs.get(e.pointerId);
+  if (!g) return false;
+  const p = deckPoint(e);
+  const clamp = (v) => Math.max(-1, Math.min(1, v));
+  if (g.part === "grip") {
+    lever = clamp(g.initial + (g.p.y - p.y) * 6);
+    if (Math.abs(lever) < 0.075) lever = 0;
+  } else if (g.central) rudder = clamp((p.x - g.p.x) * 7);
+  else {
+    const a = Math.atan2((p.y - g.center.y) * 0.5625, p.x - g.center.x);
+    const delta = a - g.angle;
+    rudder = clamp(rudder + Math.atan2(Math.sin(delta), Math.cos(delta)) / 1.98);
+    g.angle = a;
+  }
+  if (clock() - lastHelm >= 24) deckPulse();
+  return true;
+}
+function dropDeck(e) {
+  const g = grabs.get(e.pointerId);
+  if (!g) return false;
+  if (e.type === "pointerup") dragDeck(e);
+  grabs.delete(e.pointerId);
+  if (g.part === "rim") rudder = 0;
+  if (e.type !== "pointerup") lever = null;
+  if (!grabs.size) glass.style.cursor = "";
+  deckPulse();
+  return true;
+}
+function switchHelm() {
+  if (s.stats.view !== "ferry") return;
+  ferryView = (ferryView % 4) + 1;
+  stopTour();
+  if (keys.size || helmTimer) steerFerry(clock());
+  else send("helm", ferryView, { action: "view" });
+  if (ferryView === 2 && !s.hidden) help(t("deckHelp"), 6000);
+}
+
+glass.addEventListener("lostpointercapture", dropDeck);
 glass.addEventListener("contextmenu", (e) => e.preventDefault());
 glass.addEventListener("pointerdown", (e) => {
   if (s.scene !== "world" || e.target.closest("button")) return;
+  if (grabDeck(e) || grabs.size) return;
   e.preventDefault();
   if (s.drawer) changeDrawer("");
   $("stage").focus();
@@ -2046,7 +2181,12 @@ glass.addEventListener("mousemove", (e) => {
 });
 glass.addEventListener("pointerleave", () => (hover = null));
 glass.addEventListener("pointermove", (e) => {
-  if (s.scene !== "world") return;
+  if (s.scene !== "world" || dragDeck(e)) return;
+  if (!pressed && !grabs.size && s.stats.view === "ferry") {
+    const part = deckTarget(e);
+    glass.style.cursor =
+      part === "rim" ? "grab" : part === "grip" ? "ns-resize" : part ? "pointer" : "";
+  }
   if (e.pointerType === "mouse" && document.pointerLockElement !== glass) {
     if (hover && !pointerFreed && document.hasFocus()) look(e.clientX - hover[0], e.clientY - hover[1]);
     hover = [e.clientX, e.clientY];
@@ -2072,6 +2212,7 @@ glass.addEventListener("pointermove", (e) => {
   }
 });
 function pointerUp(e) {
+  if (dropDeck(e)) return;
   touches.delete(e.pointerId);
   if (!touches.size) glass.classList.remove("dragging");
   if (pressed && e.pointerId === pressed.id) {
@@ -2435,6 +2576,19 @@ function resetStride() {
   if (strideTimer) stride();
 }
 let lastKey = 0;
+let ferryView = 1;
+let lastHelm = -Infinity;
+function steerFerry(now) {
+  stopTour();
+  lastHelm = now;
+  const axis = (plus, minus) => Number(keys.has(plus)) - Number(keys.has(minus));
+  if (keys.has("w") || keys.has("s")) lever = null;
+  send("helm", ferryView, {
+    x: axis("d", "a") || rudder,
+    y: lever ?? axis("w", "s"),
+    ...(lever !== null ? { lever: true } : {}),
+  });
+}
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey || ["INPUT", "SELECT"].includes(e.target.tagName)) return;
   const key = e.key.toLowerCase();
@@ -2459,7 +2613,7 @@ window.addEventListener("keydown", (e) => {
     else chooseView("home");
     return;
   }
-  if (key === "v") {
+  if (key === "v" && (s.third || s.stats.view !== "ferry")) {
     if (e.repeat) return;
     chooseView(s.third ? "home" : "player");
     if (s.third) capturePointer();
@@ -2482,6 +2636,11 @@ window.addEventListener("keydown", (e) => {
     }
   }
   if (key === " " && e.target.tagName === "BUTTON") return;
+  if (s.stats.view === "ferry" && key === "v") {
+    e.preventDefault();
+    if (!e.repeat) switchHelm();
+    return;
+  }
   const shortcuts = {
     h: "hide",
     p: "photo",
@@ -2511,13 +2670,18 @@ window.addEventListener("keydown", (e) => {
 });
 window.addEventListener("keyup", (e) => {
   const key = e.key.toLowerCase();
-  if (keys.delete(key) && s.third && ["w", "a", "s", "d", "shift"].includes(key)) stride();
+  if (!keys.delete(key)) return;
+  if (s.third && ["w", "a", "s", "d", "shift"].includes(key)) stride();
+  else if (s.scene === "world" && s.stats.view === "ferry" && /^[wasd]$/.test(key)) steerFerry(clock());
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) resetStride();
 });
 window.addEventListener("blur", () => {
+  const driven = helmTimer || keys.size;
+  resetDeck();
   resetStride();
+  if (driven && s.stats.view === "ferry") steerFerry(clock());
   pressed = null;
   touches.clear();
   glass.classList.remove("dragging");
@@ -2530,7 +2694,9 @@ function motion(now) {
   const down = (k) => (keys.has(k) ? 1 : 0);
   let x = down("a") - down("d"),
     y = down("w") - down("s");
-  if (!s.third && (x || y)) userMove("pan", x * dt * 0.43, y * dt * 0.32);
+  if (!s.third && s.stats.view === "ferry" && (x || y)) {
+    if (now - lastHelm >= 45) steerFerry(now);
+  } else if (!s.third && (x || y)) userMove("pan", x * dt * 0.43, y * dt * 0.32);
   x = down("e") - down("q");
   y = down("arrowdown") - down("arrowup");
   if (x || y) userMove("orbit", x * dt * 0.35, y * dt * 0.34);

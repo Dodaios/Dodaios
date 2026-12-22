@@ -227,6 +227,10 @@ export const lexicon = {
       "T/G tilt to cruise or hover. Gain height first. Shift boosts until hot. Return within {limit} m and below 360 m. Land level at H 06 with tilt at 0°, drift below 2.6 m/s and descent below 2.25 m/s.",
     keyGuide: "C camera · drag to look · Space pause · Z reset · Esc return to shuttle",
     ferry: "Ride the ferry",
+    helm: "W/S Accelerate and brake or reverse · A/D Steer · V Change camera",
+    helmView: "Ferry cameras",
+    deckHelp: "Drag wheel and throttle. Buttons: power, autopilot, lights. Tap the chart to zoom.",
+    engineOff: "Switch on the drive with the left button.",
     player: "Third person · V",
     playerHelp:
       "WASD move · Mouse or drag to look · Shift sprint · Space jump · Wheel zoom · Esc frees the pointer, click to resume · V exit",
@@ -534,6 +538,11 @@ export const lexicon = {
       "Erst Höhe gewinnen. T/G schwenkt die Düsen in den Reiseflug oder zurück. Shift gibt Boost. Bleib im Radius von {limit} m und unter 360 m Höhe. Auf H 06 waagerecht mit 0° Düsenneigung, unter 2,6 m/s seitlich und 2,25 m/s abwärts landen.",
     keyGuide: "C Kamera · Ziehen zum Umsehen · Leertaste Pause · Z Neustart · Esc zurück zum Shuttle",
     ferry: "Mit der Fähre fahren",
+    helm: "W/S Gas und Bremse oder rückwärts · A/D Lenken · V Kamera wechseln",
+    helmView: "Fährkameras",
+    deckHelp:
+      "Lenkrad und Hebel ziehen. Tasten für Antrieb, Autopilot und Licht. Karte zum Zoomen antippen.",
+    engineOff: "Schalte den Antrieb mit der linken Taste ein.",
     player: "Third-Person-Modus · V",
     playerHelp:
       "WASD laufen · Maus bewegen oder ziehen zum Umsehen · Umschalt sprinten · Leertaste springen · Mausrad zoomen · Esc gibt den Mauszeiger frei, Klick zum Fortsetzen · V zurück",
@@ -841,6 +850,11 @@ export const lexicon = {
       "Gana altura. T/G para crucero o vuelo vertical. Shift da impulso. Límites {limit} m y 360 m de altura. Aterriza nivelado en H 06 a 0°, deriva menor de 2,6 m/s y descenso menor de 2,25 m/s.",
     keyGuide: "C cámara · arrastra para mirar · Espacio pausa · Z reinicia · Esc salir",
     ferry: "En ferri",
+    helm: "W/S Acelerar y frenar o retroceder · A/D Girar · V Cambiar cámara",
+    helmView: "Cámaras del ferri",
+    deckHelp:
+      "Arrastra el volante y la palanca. Botones de motor, piloto automático y luz. Toca el mapa para ampliar.",
+    engineOff: "Enciende el motor con el botón izquierdo.",
     player: "Tercera persona · V",
     playerHelp:
       "WASD moverse · Ratón o arrastrar para mirar · Mayús correr · Espacio saltar · Rueda zoom · Esc libera el puntero, clic para continuar · V salir",
@@ -1148,6 +1162,11 @@ export const lexicon = {
       "Ganhe altura. T/G para cruzeiro ou voo vertical. Shift dá impulso. Limites de {limit} m e 360 m de altura. Pouse nivelado em H 06 a 0°, deriva abaixo de 2,6 m/s e descida abaixo de 2,25 m/s.",
     keyGuide: "C câmera · arraste para olhar · Espaço pausa · Z reinicia · Esc sair",
     ferry: "Passeio de balsa",
+    helm: "W/S Acelerar e frear ou recuar · A/D Virar · V Mudar câmera",
+    helmView: "Câmeras da balsa",
+    deckHelp:
+      "Arraste o volante e a alavanca. Botões de motor, piloto automático e luz. Toque no mapa para ampliar.",
+    engineOff: "Ligue o motor com o botão esquerdo.",
     player: "Terceira pessoa · V",
     playerHelp:
       "WASD mover · Mouse ou arraste para olhar · Shift correr · Espaço pular · Roda zoom · Esc libera o ponteiro, clique para continuar · V sair",
@@ -1446,6 +1465,10 @@ export const lexicon = {
       "先爬升。T/G 切换巡航和悬停，Shift 加力。半径 {limit} 米，限高 360 米。水平降落在 H 06，倾角 0°，水平速度低于 2.6 米/秒，下降低于 2.25 米/秒。",
     keyGuide: "C 视角 · 拖动环视 · 空格暂停 · Z 重置 · Esc 退出",
     ferry: "乘坐渡轮",
+    helm: "W/S 加速、刹车或倒船 · A/D 转向 · V 切换视角",
+    helmView: "渡轮视角",
+    deckHelp: "拖动方向盘和油门。三个按钮依次控制动力、自动驾驶和灯光。轻触地图缩放。",
+    engineOff: "按左侧按钮启动动力。",
     player: "第三人称 · V",
     playerHelp:
       "WASD 移动 · 移动鼠标或拖动环视 · Shift 冲刺 · 空格跳跃 · 滚轮缩放 · Esc 释放指针，点击继续 · V 退出",

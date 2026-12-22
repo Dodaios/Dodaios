@@ -10,10 +10,23 @@ namespace Canopy
 {
 using Estuary::Wake;
 
-River::River(Fabric& Scene, Library& District) : Material(Scene.Finish(TEXT("River")))
+River::River(Fabric& Scene, Library& District, const Placement& Parts) : Material(Scene.Finish(TEXT("River")))
 {
     Channel.Read(&District, TEXT("Inlet_"), true);
     Surface.Survey = District.Soundings.Get();
+    for (int I = 0; I < District.Nodes.Num(); ++I)
+    {
+        const auto& Bone = District.Nodes[I];
+        if (Bone.Name == TEXT("HelmWheel"))
+        {
+            Wheel = Parts.Pivots[I];
+            WheelRest = Bone.Rest;
+        }
+        else if (Bone.Name == TEXT("HelmThrottle"))
+            Lever = Parts.Pivots[I];
+        else if (Bone.Name == TEXT("GroveFerry"))
+            Instruments = MountInstruments(Scene, Parts.Pivots[I]);
+    }
     double Nearest = TNumericLimits<double>::Max();
     for (int I = 0; I < Channel.Knots.Num(); ++I)
     {
@@ -47,12 +60,14 @@ River::River(Fabric& Scene, Library& District) : Material(Scene.Finish(TEXT("Riv
     }
 }
 
-Estuary::Hull River::Position(double Seconds, T& Pose) const
+Estuary::Hull River::Position(T& Pose) const
 {
-    const auto Trip = Estuary::Sail(Seconds, Channel.Length * .01, Berth);
+    const auto& Trip = Pilot.Trip;
     const double S = Trip.Meters * 100.;
-    const V At = Channel.At(S);
-    const V Forward = (Channel.At(S + 245.) - Channel.At(S - 245.)).GetSafeNormal2D();
+    const V Along = (Channel.At(S + 245.) - Channel.At(S - 245.)).GetSafeNormal2D();
+    const V Side = V::CrossProduct(V::UpVector, Along);
+    const V At = Channel.At(S) + Side * (Pilot.Offset * 100.);
+    const V Forward = Along * FMath::Cos(Pilot.Angle) + Side * FMath::Sin(Pilot.Angle);
     Pose = T(FRotationMatrix::MakeFromYZ(Forward, V::UpVector).ToQuat(), At);
     return {At.X * .01, At.Y * .01, Forward.X, Forward.Y, Trip.Speed};
 }
@@ -69,7 +84,11 @@ void River::Advance(double Seconds, USceneComponent* Boat, Film& Camera)
         while (Tick < Target)
         {
             const double Time = ++Tick * Wake::Dt;
-            const auto Hull = Position(Time, Pose);
+            const bool Driving = Camera.Scene == TEXT("ferry") && Camera.Piloting;
+            const bool Fresh = Driving && Camera.Powered && FPlatformTime::Seconds() - Camera.InputTime < .35;
+            Pilot.Step(Time, Wake::Dt, Channel.Length * .01, Berth, Driving, Fresh ? Camera.Rudder : 0.,
+                       Fresh ? Camera.Throttle : 0., Fresh && Camera.Lever);
+            const auto Hull = Position(Pose);
             Surface.Step(Hull, Time);
             if (Beads)
                 Emit(Hull, Pose, Time);
@@ -78,16 +97,22 @@ void River::Advance(double Seconds, USceneComponent* Boat, Film& Camera)
         if (Beads)
             Scatter(Seconds);
     }
-    Position(Seconds, Pose);
-    const V Course = Pose.GetUnitAxis(EAxis::Y);
-    const V At = Pose.GetLocation();
+    Position(Pose);
     Pose.AddToTranslation(V(0., 0., 100. * Surface.Heave.Value));
     Pose.SetRotation(Pose.GetRotation() * FQuat(V::RightVector, Surface.Roll.Value) *
                      FQuat(V::ForwardVector, Surface.Pitch.Value));
     Boat->SetRelativeTransform(Pose);
     Material->SetScalarParameterValue(TEXT("Seconds"), Seconds);
+    BoatPose = Pose;
+    if (Wheel)
+        Wheel->SetRelativeRotation(WheelRest.GetRotation() * FQuat(V::RightVector, -Pilot.Wheel * 1.98));
+    if (Lever)
+        Lever->SetRelativeRotation(FQuat(V::ForwardVector, -Pilot.Handle * .51));
     if (Camera.Scene == TEXT("ferry"))
-        Camera.Attach(At, Course);
+    {
+        Camera.Ferry(Pose);
+        Paint(Camera, Seconds);
+    }
 }
 
 void River::Emit(const Estuary::Hull& Hull, const T& Pose, double Time)

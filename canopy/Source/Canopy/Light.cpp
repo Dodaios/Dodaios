@@ -221,9 +221,12 @@ void Light::ValleyNight(const Library& Beyond, const Placement& DistrictParts)
         }
         else if (Id == TEXT("GroveFerry"))
         {
+            FerryStart = Lamps.Num();
+            Lamp(Point(0., -1.68, .87), 140.f, 4.f, Brass, Car);
             Lamp(Point(0., 1.09, 2.19), 346.f, 8.f, Brass, Car);
             Lamp(Point(0., -.61, 2.15), 295.f, 5.f, Linen, Car);
-            Beam(Point(0., -2.54, 2.22), Point(0., -9.74, -.12), 1600.f, 149.f, 9.f, 24.f, Linen, Car);
+            Beam(Point(0., -3.15, .55), Point(0., -9.74, -.12), 1600.f, 149.f, 9.f, 24.f, Linen, Car);
+            FerryEnd = Lamps.Num();
         }
     }
     for (double X : {-41.9, -37.5, -33.1})
@@ -399,6 +402,14 @@ void Light::District(Library* Beyond, const Placement& DistrictParts, int32 Id)
     }
     PriorMap = -1;
 }
+void Light::SetFerryLights(int Mode)
+{
+    if (Mode != FerryMode)
+    {
+        FerryMode = Mode;
+        PriorTime = -900.;
+    }
+}
 void Light::Update(double Seconds, double Time, int32 Map, double Range)
 {
     auto* Surface = Scene.Finish(TEXT("Finish"));
@@ -499,7 +510,8 @@ void Light::Update(double Seconds, double Time, int32 Map, double Range)
     {
         const double Level = I < FloorCount ? FMath::Lerp((I < 8 ? .128 : .107), (I < 8 ? .113 : .061), Day)
                                             : 1. - FMath::SmoothStep(.1, .99, Day);
-        Lamps[I]->SetIntensity(Watts[I] * Level);
+        const bool Override = I >= FerryStart && I < FerryEnd && FerryMode >= 0;
+        Lamps[I]->SetIntensity(Watts[I] * (Override ? FerryMode : Level));
     }
     Surface->SetScalarParameterValue(TEXT("Light"), .87 + .71 * Day);
     Surface->SetScalarParameterValue(TEXT("Wet"), Wet ? 1. : .05);

@@ -2,7 +2,7 @@
 
 from math import atan2, pi
 
-from redwood_ferry import FINISHES, launch
+from redwood_ferry import FINISHES, LEVER, WHEEL, launch, throttle, wheel
 from redwood_land import UP, WALK, frames, heading, shade, strip, v
 from redwood_riders import saloon
 from redwood_survey import (
@@ -223,6 +223,7 @@ def moving(site, name, at, mesh, make, rot=0.0):
     pivot = site.anchor(name, at, move=name)
     item = site.instance(mesh, xf(rot=rot), make)
     item.parent = pivot
+    return pivot
 
 
 def transit(site):
@@ -263,4 +264,10 @@ def transit(site):
     )
     for i in range(SOUNDINGS):
         site.anchor(f"Inlet_{i:03}", xf((*ferry_point(i), TIDE)))
-    moving(site, "GroveFerry", xf((*ferry_point(0), TIDE), pi), "Horizon 01", launch)
+    boat = moving(site, "GroveFerry", xf((*ferry_point(0), TIDE), pi), "Horizon 01", launch)
+    for name, point, build, tilt in (
+        ("HelmWheel", WHEEL, wheel, 0.31),
+        ("HelmThrottle", LEVER, throttle, 0.0),
+    ):
+        joint = moving(site, name, xf(point, (tilt, 0, 0)), name + " mesh", build)
+        joint.parent = boat

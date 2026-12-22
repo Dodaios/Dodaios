@@ -560,6 +560,70 @@ async function districtPlayer(context, onplaying = false, media) {
   return { ...player, key, present, control, deadlines };
 }
 
+test("ferry helm keeps the camera attached and releases the throttle", async (context) => {
+  const { control, window, key, writes } = await districtPlayer(context);
+  control.deliver({ ...frame, view: "ferry" });
+  key("w");
+  key("d");
+  for (const value of [2, 3, 4, 1]) {
+    key("v");
+    assert.deepEqual(writes.at(-1), { type: "helm", value, x: 1, y: 1 });
+  }
+  for (const key of ["w", "d"]) window.dispatchEvent(new window.KeyboardEvent("keyup", { key }));
+  assert.deepEqual(writes.at(-1), { type: "helm", value: 1, x: 0, y: 0 });
+  control.deliver(frame);
+  const count = writes.length;
+  key("v");
+  const outside = writes.slice(count);
+  assert.ok(outside.some((m) => m.type === "view" && m.value === "player"));
+  assert.ok(!outside.some((m) => m.type === "helm"));
+});
+
+test("cockpit maps letterboxed touch drags and resets a latched throttle on blur", async (context) => {
+  const { control, window, by, writes } = await districtPlayer(context);
+  const surface = by("frame");
+  surface.getBoundingClientRect = () => ({ left: 80, top: 50, width: 1000, height: 562.5 });
+  surface.setPointerCapture = () => {};
+  const helm = {
+    power: true,
+    handle: 0,
+    rim: { x: 0.5, y: 0.6 },
+    grip: { x: 0.8, y: 0.6 },
+    chart: { x: 0.22, y: 0.33 },
+    start: { x: 0.16, y: 0.6 },
+    pilot: { x: 0.25, y: 0.6 },
+    lamp: { x: 0.34, y: 0.6 },
+  };
+  control.deliver({ ...frame, view: "ferry", ferryView: 2, helm });
+  function pointer(type, id, x, y) {
+    const event = new window.MouseEvent(type, { clientX: x + 80, clientY: y + 50, bubbles: true });
+    Object.defineProperties(event, { pointerId: { value: id }, pointerType: { value: "touch" } });
+    surface.dispatchEvent(event);
+  }
+  for (const [x, y, action] of [
+    [220, 186, "chart"],
+    [160, 338, "power"],
+    [250, 338, "auto"],
+    [340, 338, "lights"],
+  ]) {
+    pointer("pointerdown", 1, x, y);
+    pointer("pointerup", 1, x, y);
+    assert.deepEqual(writes.at(-1), { type: "helm", value: 2, action });
+  }
+  pointer("pointerdown", 1, 800, 338);
+  pointer("pointerup", 1, 800, 240);
+  assert.ok(writes.at(-1).lever && writes.at(-1).y > 0.95);
+  pointer("pointerdown", 2, 500, 230);
+  pointer("pointermove", 2, 610, 338);
+  await new Promise((resolve) => setTimeout(resolve, 130));
+  assert.ok(writes.at(-1).x > 0.7 && writes.at(-1).y > 0.95);
+  pointer("pointerup", 2, 610, 338);
+  assert.equal(writes.at(-1).x, 0);
+  window.dispatchEvent(new window.Event("blur"));
+  assert.deepEqual(writes.at(-1), { type: "helm", value: 2, x: 0, y: 0 });
+  assert.ok(!writes.some((m) => ["pick", "pan"].includes(m.type)));
+});
+
 const graphics = {
   graphics: "ultra",
   profiles: { eco: ["1080", 30], balanced: ["1440", 60], ultra: ["4k", 60], cinematic: ["4k", 30] },
