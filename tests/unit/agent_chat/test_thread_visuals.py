@@ -45,6 +45,8 @@ def test_the_guide_survives_a_windows_command_line() -> None:
     assert "\n" not in VISUALS_GUIDE and "\r" not in VISUALS_GUIDE
     assert '"' not in VISUALS_GUIDE and "%" not in VISUALS_GUIDE
     assert len(VISUALS_GUIDE) < 1500
+    assert "Prefer mindmap" in VISUALS_GUIDE
+    assert "only when explicitly requested" in VISUALS_GUIDE
 
 
 def test_the_guide_names_what_the_thread_draws() -> None:

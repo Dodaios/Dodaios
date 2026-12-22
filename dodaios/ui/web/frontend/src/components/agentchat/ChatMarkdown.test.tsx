@@ -14,14 +14,22 @@ afterEach(() => {
   renderMermaid.mockReset();
 });
 
+async function requestPreview() {
+  const button = await screen.findByTestId("visual-preview");
+  expect(screen.queryByTestId("inline-html-frame")).toBeNull();
+  fireEvent.click(button);
+}
+
 describe("chat visual fences", () => {
   it.each(["HTML", "htm", "text/html"])("previews %s instead of leaving source", async language => {
     render(<ChatMarkdown text={`\`\`\`${language}\n<div>Visual card</div>\n\`\`\``} />);
+    await requestPreview();
     expect((await screen.findByTestId("inline-html-frame")).getAttribute("srcdoc")).toContain("Visual card");
   });
 
   it.each(["SVG", "xml", "image/svg+xml", ""])("previews SVG with the %s label", async language => {
     render(<ChatMarkdown text={`\`\`\`${language}\n<svg width="80" height="40"><rect width="80" height="40"/></svg>\n\`\`\``} />);
+    await requestPreview();
     const frame = await screen.findByTestId("inline-html-frame");
     // Drawn in the sandboxed frame, and able to scale down to the conversation's width.
     expect(frame.getAttribute("srcdoc")).toContain('<svg viewBox="0 0 80 40" width="80" height="40">');
@@ -39,6 +47,7 @@ describe("chat visual fences", () => {
     expect(screen.queryByTestId("inline-html-frame")).toBeNull();
     expect(screen.queryByText(/chart\.png/)).toBeNull();
     rerender(<ChatMarkdown text={text + marker} />);
+    await requestPreview();
     expect((await screen.findByTestId("inline-html-frame")).getAttribute("srcdoc")).toContain(code);
     expect(screen.queryByTestId("rendered-fence-pending")).toBeNull();
   });
@@ -47,6 +56,7 @@ describe("chat visual fences", () => {
     const done = "```svg\n<svg viewBox=\"0 0 4 4\"><title>Done</title></svg>\n```";
     render(<ChatMarkdown text={`${done}\n\nNext:\n\n\`\`\`html\n<div>half`} />);
     expect(await screen.findByTestId("rendered-fence-pending")).toBeTruthy();
+    await requestPreview();
     expect((await screen.findAllByTestId("rendered-fence")).map(fence => fence.getAttribute("data-language"))).toEqual(["svg"]);
   });
 
@@ -57,7 +67,17 @@ describe("chat visual fences", () => {
     expect(screen.queryByTestId("inline-html-frame")).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
     vi.useRealTimers();
+    await requestPreview();
     expect((await screen.findByTestId("inline-html-frame")).getAttribute("srcdoc")).toContain("Never closed");
+  });
+
+  it("requires another click when the markup changes", async () => {
+    const { rerender } = render(<ChatMarkdown text={"```html\n<div>First</div>\n```"} />);
+    await requestPreview();
+    expect(await screen.findByTestId("inline-html-frame")).toBeTruthy();
+    rerender(<ChatMarkdown text={"```html\n<div>Second</div>\n```"} />);
+    expect(screen.queryByTestId("inline-html-frame")).toBeNull();
+    expect(screen.getByTestId("visual-preview")).toBeTruthy();
   });
 
   it("draws a mermaid block as a diagram, with its text behind Source", async () => {
@@ -351,6 +371,8 @@ describe("a page an answer shows", () => {
     const fetched = vi.fn(async () => new Response(page));
     vi.stubGlobal("fetch", fetched);
     const { container } = render(<ChatMarkdown text={`Here it is:\n\n![Latency report](<${stored}>)`} />);
+    expect(fetched).not.toHaveBeenCalled();
+    await requestPreview();
     const frame = await screen.findByTestId("inline-html-frame");
     expect(fetched).toHaveBeenCalledWith(stored);
     expect(frame.getAttribute("srcdoc")).toContain("<h1>Latency</h1>");
@@ -367,9 +389,18 @@ describe("a page an answer shows", () => {
     expect(fence.closest("p")).toBeNull();
   });
 
+  it("keeps a stored SVG closed until requested", async () => {
+    const src = stored.replace("media.html", "drawing.svg");
+    const { container } = render(<ChatMarkdown text={`![Drawing](<${src}>)`} />);
+    expect(container.querySelector("img")).toBeNull();
+    await requestPreview();
+    expect(container.querySelector("img")).toBeTruthy();
+  });
+
   it("says so when the stored page cannot be read", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("gone", { status: 404 })));
     render(<ChatMarkdown text={`![Report](<${stored}>)`} />);
+    await requestPreview();
     expect(await screen.findByRole("status")).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("cannot be loaded"));
     expect(screen.queryByTestId("inline-html-frame")).toBeNull();

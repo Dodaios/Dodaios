@@ -18,7 +18,7 @@ export function MermaidFence({ code }: { code: string }) {
 
   useEffect(() => {
     let alive = true;
-    renderMermaid(code, theme === "dark", appSkin(theme), appSurface(theme))
+    renderMermaid(code, appSkin(theme), appSurface(theme))
       .then((svg) => { if (alive) setDrawn({ code, theme, svg }); })
       .catch(() => { if (alive) setDrawn({ code, theme, svg: null }); });
     return () => { alive = false; };
