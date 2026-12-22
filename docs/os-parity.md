@@ -702,10 +702,12 @@ including `/clear`, `/resume` and compaction, so a reboot resumes the current
 one rather than the launch id (herdrdev/herdr#4059). Verified live on Windows
 with Claude Code 2.1.283; POSIX runs the same script through `sys.executable`.
 
-"Rebooted" is measured, not guessed: the host records the machine's boot time
-(`psutil.boot_time()`, all three OSes), and a host whose process is alive in
-this boot but slow to answer raises `HostUnreachable` — the app waits instead
-of resuming a second copy of each agent. Windows only: the host is started
+The terminal and chat hosts record their process creation time. The app checks
+the PID, entry point and creation time before reconnecting. This survives a
+Windows clock sync that shifts the estimated boot time. For older hosts the
+state publication time provides a fallback. A slow terminal host raises
+`HostUnreachable` so the app waits. Automatic updates wait when a running
+local chat cannot be traced to its connected host. Windows only: the host is started
 with `CREATE_BREAKAWAY_FROM_JOB`, and when the app's job refuses breakaway,
 through WMI `Win32_Process.Create` (verified: parent `WmiPrvSE.exe`, ConPTY
 output works); POSIX uses `start_new_session`, which no job semantics can

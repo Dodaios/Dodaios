@@ -113,7 +113,7 @@ def _read_state(path: Path) -> dict[str, Any] | None:
 def _host_alive(state: dict[str, Any] | None) -> bool:
     from dodaios.terminal.pty_host_client import host_is_alive
 
-    return host_is_alive(state, module=MODULE)
+    return host_is_alive(state, module=MODULE, frozen_flag=FROZEN_FLAG)
 
 
 def host_running() -> bool:
@@ -1018,6 +1018,24 @@ def live_turn_ids() -> set[str]:
     return {str(cli.meta.get("turn_id") or "") for cli in client.live()} - {""}
 
 
+def restart_safe_turn_ids() -> set[str]:
+    """Turns the next app can find through the same host's state file."""
+    client = _client
+    if client is None or not client.connected or not host_available():
+        return set()
+    state = _read_state(_state_path())
+    if (
+        not state
+        or state.get("pid") != client.host_pid
+        or state.get("proto") != PROTOCOL_VERSION
+        or not state.get("port")
+        or not state.get("token")
+        or not _host_alive(state)
+    ):
+        return set()
+    return live_turn_ids() if client is _client else set()
+
+
 def live_processes() -> tuple[int, list[tuple[int, dict[str, Any]]]]:
     """The host's process id and every CLI it runs, each as ``(pid, meta)``.
 
@@ -1112,6 +1130,7 @@ __all__ = [
     "live_turn_ids",
     "may_hold_turns",
     "read_spool",
+    "restart_safe_turn_ids",
     "spawn",
     "spool_dir",
     "spooled_cli",
