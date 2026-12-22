@@ -15,6 +15,8 @@ export interface QueuedEntry {
   typed?: string;
   /** Files attached to this queued message. */
   attachments?: UserAttachment[];
+  /** Still on its way to the server, so there is nothing to edit, send or take back yet. */
+  sending?: boolean;
 }
 
 function attachmentVisualKind(file: UserAttachment): "image" | "video" | "file" {
@@ -357,7 +359,7 @@ export function QueuedMessages({
     <ul className="flex max-h-[50vh] flex-col overflow-y-auto px-1.5 pb-1">
       {entries.map((entry) => {
         const expanded = entry.id === openId;
-        const rowBusy = busyById[entry.id] ?? null;
+        const rowBusy = entry.sending ? "send" : busyById[entry.id] ?? null;
         const attachments = entry.attachments ?? [];
         return <li key={entry.id} data-testid="thread-queue-item" data-open={expanded || undefined}
           className={cn("group rounded-xl transition-colors", expanded ? "bg-card" : "hover:bg-card/70")}>
@@ -365,7 +367,7 @@ export function QueuedMessages({
             <button type="button" data-testid="thread-queue-open" aria-expanded={expanded}
               aria-label={t(expanded ? "ide_threads.queue_close" : "ide_threads.queue_open")}
               title={t(expanded ? "ide_threads.queue_close" : "ide_threads.queue_open")}
-              onClick={() => toggle(entry)}
+              disabled={entry.sending} onClick={() => toggle(entry)}
               className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-start text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <ChevronUp className={cn("h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150", expanded && "rotate-180")} />
               {!expanded && <QueuedAttachmentBadge attachments={attachments} broken={broken} onBroken={markBroken} />}

@@ -13,6 +13,7 @@ import { ChatFileIcon, ChatFileStat, ChatPathDrag, ChatPathOpener, ChatPathPrefe
 import { pictureUrls, ThreadImageFolder, viewedImages } from "./threadPictures";
 export { pictureUrls } from "./threadPictures";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
+import { isUnrecorded } from "@/components/agentchat/outbox";
 import { ChatPullRequestContext, useThreadPullRequestContext } from "@/components/agentchat/prInlineLinks";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
@@ -692,14 +693,17 @@ function WorkingFor({ since }: { since: number }) {
  * Screen readers hear "Working for 12s".
  */
 function WorkingLine({ since, starting, turn, usage }: {
-  since: number; starting: boolean; turn: TurnItem;
+  since: number; starting: boolean;
+  /** Absent while the message is still on its way and no turn exists. */
+  turn?: TurnItem;
   /** Tokens so far (`usage_delta`): new input up, output down, as a coding CLI shows them. */
   usage?: Record<string, number> | null;
 }) {
   const t = useT();
   const lang = t("trace_report.locale");
   const sent = inputTokens(usage);
-  const agents = (useContext(CurrentSubagents) ?? listSubagents([turn])).filter((entry) => entry.turnId === turn.id && entry.status === "running").length;
+  const known = useContext(CurrentSubagents);
+  const agents = turn ? (known ?? listSubagents([turn])).filter((entry) => entry.turnId === turn.id && entry.status === "running").length : 0;
   const made = outputTokens(usage);
   const tokens = sent || made != null ? fill(t("thread_turn.tokens_hint"), {
     input: formatTokens(sent?.fresh ?? 0), cached: formatTokens(sent?.cached ?? 0), output: formatTokens(made ?? 0),
@@ -1198,6 +1202,10 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
     }
     return null;
   }, [timelineItems]);
+  // Sent, not recorded yet: the agent shows as getting ready right under the message.
+  const newest = timelineItems[timelineItems.length - 1];
+  const sendingSince = newest?.type === "user" && isUnrecorded(newest)
+    && !timelineItems.some((entry) => entry.type === "turn" && entry.status === "running") ? newest.tsMs : null;
   const lastTurnId = useMemo(() => [...timelineItems].reverse().find((e) => e.type === "turn")?.id ?? null, [timelineItems]);
   const { shown, hiddenCount, expandEarlier, revealIndex, deferThreshold, handleScroll, jumpToEnd } = useThreadTimelineWindow({
     items: timelineItems,
@@ -1210,6 +1218,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
     lead,
     onAwayChange: setAway,
     lastUserItemId,
+    instant: isUnrecorded(timelineItems[0]),
   });
 
   const itemsRef = useRef(items);
@@ -1259,6 +1268,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
             </div>
           ))}
         </ThreadSessionId.Provider>
+        {sendingSince !== null && <WorkingLine since={sendingSince} starting />}
       </div>
     </div>
     <ThreadPromptRail items={timelineItems} shown={shown} scroller={scroller} pinned={pinned} revealIndex={revealIndex} />

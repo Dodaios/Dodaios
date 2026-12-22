@@ -14,6 +14,7 @@ import { MemoryNoticeViewer, MemoryUpdateNotice, memoryNoticePath, memoryNoticeT
 import { TeamReportNotice } from "./TeamReportNotice";
 import { foldMemoryNotices } from "./memoryNotices";
 import { foldRepeatedThreadStatus } from "@/components/agentic/threads/openCodingThread";
+import { withOutbox } from "@/components/agentchat/outbox";
 import { mergeOutgoingMessages, useOutgoingMessages } from "@/components/agentchat/useOutgoingMessages";
 /**
  * The model card's chat column, kept deliberately plain (maintainer,
@@ -290,6 +291,8 @@ function SpecialistChat({ agent, roster, composerExtras }: AgentChatPanelProps) 
     new Map(roster.map((member) => [member.agentId, member.name])),
   ), [visibleItems, outgoing, agent.agentId, agent.name, roster]);
   const view = useTranscriptView(sessionReady ? sessionId : null, allItems);
+  const outbox = useAgentChat((s) => s.outbox);
+  const drawnItems = useMemo(() => withOutbox(view.items, outbox, sessionId), [view.items, outbox, sessionId]);
 
   // Open the agent's own session before the browser paints. Waiting on bind /
   // catalog / sessions left the previous specialist's transcript on screen
@@ -338,7 +341,7 @@ function SpecialistChat({ agent, roster, composerExtras }: AgentChatPanelProps) 
           <AgentConversationsBar agentId={agent.agentId} agentName={agent.name} displayName={displayName} />
         </div>
       </ChatTopChrome>
-      <Transcript key={`${sessionId ?? agent.agentId}:${view.boundaryId}`} items={view.items} agent={agent} roster={roster} onDecide={decide}
+      <Transcript key={`${sessionId ?? agent.agentId}:${view.boundaryId}`} items={drawnItems} agent={agent} roster={roster} onDecide={decide}
         onRetry={sessionReady && !busy ? (text) => void send(text) : undefined} />
       {sessionReady && socketState !== "open" && socketState !== "idle" ? (
         <p role="status" className="px-4 pb-1 text-xs text-muted-foreground">
@@ -394,7 +397,8 @@ function JarvisChat({ agent, roster }: AgentChatPanelProps) {
   // answering turn off), and neither are background records.
   const unanswered = useMemo(() => withoutAnsweredResults(items), [items]);
   const view = useTranscriptView(activeSessionId, unanswered);
-  const shownItems = useMemo(() => withoutBackgroundNotices(view.items), [view.items]);
+  const outbox = useAgentChat((s) => s.outbox);
+  const shownItems = useMemo(() => withOutbox(withoutBackgroundNotices(view.items), outbox, activeSessionId), [view.items, outbox, activeSessionId]);
 
   useEffect(() => {
     void loadCatalog();

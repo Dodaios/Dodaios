@@ -57,7 +57,7 @@ import {
 } from "@/lib/agentChatApi";
 import { reconcileParkedWaiting } from "@/components/agentchat/backgroundWork";
 import { replyMetaFromPayload } from "@/components/agentchat/replyTo";
-import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswering, noteApprovalRule, reduceEvent, runningTurn, settleApproval, type Timeline, type TurnItem } from "@/components/agentchat/reduce";
+import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswering, noteApprovalRule, reduceEvent, runningTurn, settleApproval, waitsInBackground, type Timeline, type TurnItem } from "@/components/agentchat/reduce";
 import { isClearCommand } from "@/lib/threadClear";
 import { markAnswered } from "@/components/society/attention/attentionStore";
 import { openQuestionOf } from "@/components/agentchat/questions/questionModel";
@@ -121,6 +121,8 @@ const LIST_RETRY_MS = 750;
  * the next read of the conversation shows what was recorded.
  */
 const OUTBOX_GIVE_UP_MS = 30_000;
+/** The same for a message the backend queued: its waiting line is only a socket frame away. */
+const QUEUED_GIVE_UP_MS = 1_500;
 /** Focus and visibility events closer together than this resync only once. */
 const WAKE_RESYNC_MIN_MS = 3_000;
 
@@ -1255,6 +1257,8 @@ export function createAgentChatStore(
         // The message shows in the chat now, not when the backend has
         // prepared its turn and the socket brought it back a second later.
         const outgoing = isVisible() && !clears ? outboxEntry(lane.sessionId, content, attachments, Date.now(), replyMetaFromPayload(replyTo), st.timeline.lastSeq) : null;
+        const live = runningTurn(st.timeline);
+        if (outgoing && surface === "agent" && live && !waitsInBackground(live)) outgoing.waits = true;
         set({ busy: true, lastError: null, ...(outgoing ? { outbox: [...(get().outbox ?? []), outgoing] } : {}) });
         // Serialize transport admission, not agent execution. A second send
         // shares an unfinished session creation and reaches the server in order.
@@ -1303,8 +1307,8 @@ export function createAgentChatStore(
           const sent = await sendAgentChatMessage(sid, content, attachments, toolChoices, delivery, replyTo);
           // A message steered into the running turn, answered beside it or
           // waiting in a queue is drawn there, never as a message of its own.
-          if (outgoing && (sent.ritual || sent.steered || sent.queued || sent.side_thread || sent.aside)) dropOutgoing(outgoing.id);
-          else if (outgoing) setTimeout(() => dropOutgoing(outgoing.id), OUTBOX_GIVE_UP_MS);
+          if (outgoing && (sent.ritual || sent.steered || (sent.queued && !outgoing.waits) || sent.side_thread || sent.aside)) dropOutgoing(outgoing.id);
+          else if (outgoing) setTimeout(() => dropOutgoing(outgoing.id), sent.queued ? QUEUED_GIVE_UP_MS : OUTBOX_GIVE_UP_MS);
           if (sent.ritual || sent.aside || sent.cleared) {
             // The message was a ritual's phrase, a side question (/btw) or a
             // thread's /clear: its card (or the emptied thread) is the answer
@@ -1323,6 +1327,10 @@ export function createAgentChatStore(
             && !turnsBefore.has(sent.turn_id)
             && get().timeline.items.some((item) => item.type === "turn" && item.id === sent.turn_id);
           if (!started) sentAt.set(sid, promptedAt);
+          if (outgoing && started) dropOutgoing(outgoing.id);
+          else if (outgoing && sent.turn_id) {
+            set({ outbox: (get().outbox ?? []).map((entry) => entry.id === outgoing.id ? { ...entry, turnId: sent.turn_id } : entry) });
+          }
           set((state) => patchPromptedSessions(state, sid, promptedAt, (row) => aligned(row, state.timeline)));
           announceRunning(sid, true);
           if (surface === "jarvis") writeDraft(DRAFT_KEY, st.draft);

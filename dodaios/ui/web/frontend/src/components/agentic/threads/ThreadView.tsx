@@ -7,6 +7,7 @@ import { fetchLinkedRepos, prepareGit } from "@/lib/gitApi";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { TimelineItem } from "@/components/agentchat/reduce";
+import { withOutbox } from "@/components/agentchat/outbox";
 import { useEventStore } from "@/store/events";
 import { fill, translate, useT } from "@/i18n";
 import { useIdeChatStore } from "@/store/ideChat";
@@ -90,6 +91,7 @@ export function ThreadView({ onScreen, column }: {
   const activeSessionId = chatStore((state) => state.activeSessionId);
   const activeSession = chatStore((state) => state.activeSession);
   const timeline = chatStore((state) => state.timeline);
+  const outbox = chatStore((state) => state.outbox);
   const recalled = useRecalledMessages((state) => (activeSessionId ? state.bySession[activeSessionId] : undefined));
   const draft = chatStore((state) => state.draft);
   const catalog = chatStore((state) => state.catalog);
@@ -331,14 +333,19 @@ export function ThreadView({ onScreen, column }: {
   const agents = useMemo(() => merged === parentItems ? announced : listSubagents(merged), [merged, parentItems, announced]);
   // Only a new card changes the parent timeline. Existing cards consume their
   // current status directly, independently of the size of the conversation.
-  const items = agents.length === announced.length ? parentItems : merged;
+  const recordedItems = agents.length === announced.length ? parentItems : merged;
+  // A sent message shows with the keystroke; its record arrives seconds later.
+  // Before its thread exists it belongs to the draft it was sent from only.
+  const outboxId = selection.sessionId ?? activeSessionId;
+  const items = useMemo(() => withOutbox(recordedItems, outbox, outboxId), [recordedItems, outbox, outboxId]);
+  const draftItems = isDraft && (outboxId || startingIn.current === project?.id) ? items : NO_ITEMS;
   const agentPath = useMemo(() => (openAgent ? subagentPath(agents, openAgent) : []), [agents, openAgent]);
   const selected = agentPath.at(-1) ?? null;
   const transcript = useSubagentTranscript(discovery, selected);
   const agent = useMemo(() => withTranscript(selected, transcript.data), [selected, transcript.data]);
   const awaitingHistory = transcript.pending || transcript.failed;
   const agentItems = useMemo(() => (agent ? subagentTimeline(agent, awaitingHistory) : []), [agent, awaitingHistory]);
-  const userCount = timeline.items.filter((item) => item.type === "user").length;
+  const userCount = items.filter((item) => item.type === "user").length;
 
   // The sidebar lists the open thread's sub-agents under it — the main
   // column's thread only; a side column never overwrites or clears those rows.
@@ -449,6 +456,8 @@ export function ThreadView({ onScreen, column }: {
   const memberOf = selection.fromTeam || session?.team_id || "";
   const [buildBefore, buildAfter = ""] = t("ide_threads.build_in").split("{project}");
   const empty = isDraft && timeline.items.length === 0;
+  // The first message is on its way: the draft already reads as its conversation.
+  const sendingFirst = empty && draftItems.length > 0;
 
   // The CLI the thread runs, whose plan usage the bar shows. A thread placed on
   // another SSH computer spends that machine's login, which this one cannot read;
@@ -518,15 +527,16 @@ export function ThreadView({ onScreen, column }: {
         onHide={toggleOverview} onNavigate={() => setOverviewPeek(false)} />
     </div>}
     {empty && project
-      ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-16">
-        <h2 className="font-display-serif text-center text-[32px] font-normal leading-tight tracking-tight text-foreground-strong sm:text-[38px]">
+      // One tree for both looks: the composer keeps its words, files and errors if the send fails.
+      ? <div className={sendingFirst ? "flex min-h-0 flex-1 flex-col pt-9" : "flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-16"}>
+        {sendingFirst ? <ThreadTimeline items={draftItems} sessionId={null} bottomInset={0} folder={folder} /> : <h2 className="font-display-serif text-center text-[32px] font-normal leading-tight tracking-tight text-foreground-strong sm:text-[38px]">
           {buildBefore}
           <button ref={projectAnchor} type="button" aria-haspopup="menu" aria-expanded={projectMenu} onClick={() => setProjectMenu(!projectMenu)}
             className="inline-flex items-center gap-1 rounded-lg px-1.5 font-normal text-foreground-strong underline decoration-border-strong underline-offset-4 transition-colors hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             data-testid="thread-project-picker">
             {isCloud && effectiveCloudRepo ? effectiveCloudRepo : project.name}<ChevronDown aria-hidden className="h-5 w-5 text-muted-foreground" />
           </button>{buildAfter}
-        </h2>
+        </h2>}
         <ThreadPopover anchor={projectAnchor} open={projectMenu} onClose={() => setProjectMenu(false)} label={t("ide_threads.projects")} width={260}>
           <div role="menu">
             {visible.map((entry) => <ThreadMenuItem key={entry.id} label={entry.name} selected={entry.id === project.id}
@@ -535,7 +545,7 @@ export function ThreadView({ onScreen, column }: {
             <ThreadMenuItem icon={<FolderPlus className="h-3.5 w-3.5" />} label={t("ide_threads.connect_another")} onSelect={() => { setProjectMenu(false); connectProject(); }} />
           </div>
         </ThreadPopover>
-        <div className="selection-text-only mt-7 w-full">
+        <div className={sendingFirst ? "selection-text-only w-full px-5 pb-4 pt-6" : "selection-text-only mt-7 w-full"}>
           <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce + (onScreen ? 1 : 0)} strip={strip} onScreen={onScreen} />
         </div>
       </div>

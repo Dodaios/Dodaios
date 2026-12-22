@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { preloadLocalModel } from "@/lib/agentChatApi";
 import { joinProviderOptions } from "@/store/agentChat";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
+import { withOutbox } from "@/components/agentchat/outbox";
 import { DictationButton } from "@/components/agentchat/DictationButton";
 import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
@@ -62,6 +63,7 @@ export function SideChatTab() {
   const liveModels = useSideChatStore((state) => state.liveModels);
   const draft = useSideChatStore((state) => state.draft);
   const timeline = useSideChatStore((state) => state.timeline);
+  const outbox = useSideChatStore((state) => state.outbox);
   const sessions = useSideChatStore((state) => state.sessions);
   const activeSessionId = useSideChatStore((state) => state.activeSessionId);
   const activeSession = useSideChatStore((state) => state.activeSession);
@@ -148,7 +150,8 @@ export function SideChatTab() {
   const hasFiles = files.attachments.length > 0;
   const canSend = (message.trim().length > 0 || hasQuotes || hasFiles || dictation.awaitingText)
     && !running && files.analyzing === 0 && Boolean(provider?.connected);
-  const started = timeline.items.length > 0;
+  const items = useMemo(() => withOutbox(timeline.items, outbox, activeSessionId), [timeline.items, outbox, activeSessionId]);
+  const started = items.length > 0;
 
   const send = useCallback(async () => {
     if (dictation.awaitingText) {
@@ -241,7 +244,7 @@ export function SideChatTab() {
       </header>
 
       {started
-        ? <ThreadTimeline items={timeline.items} sessionId={activeSessionId} bottomInset={0} tone="chat"
+        ? <ThreadTimeline items={items} sessionId={activeSessionId} bottomInset={0} tone="chat"
           onQuote={(selectedText) => { useComposerQuotesStore.getState().addQuote(SIDE_CHAT_QUOTE_KEY, selectedText); }} />
         : <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center" data-testid="side-chat-empty">
           <h2 className="text-xl font-medium text-foreground-strong">{t("ide_side_panel.chat.empty_title")}</h2>
