@@ -1,4 +1,4 @@
-import type { ChatAttachment } from "@/lib/agentChatApi";
+import type { ChatAttachment, SentMessage } from "@/lib/agentChatApi";
 import type { NoticeItem, ReplyToMeta, Timeline, TimelineItem, UserItem } from "./reduce";
 import { bindSentPreview, pendingPreviewFor } from "./sentPreviews";
 
@@ -102,6 +102,25 @@ function matches(entries: readonly OutboxEntry[], items: readonly TimelineItem[]
     done.set(entry.id, match);
   }
   return done;
+}
+
+/**
+ * A sent message whose own `user_message` never came back (the backend wrote
+ * it differently, or the socket missed it) stops being drawn after this long;
+ * the next read of the conversation shows what was recorded.
+ */
+const GIVE_UP_MS = 30_000;
+/** The same for a queued message: its waiting line is only a socket frame away. */
+const QUEUED_GIVE_UP_MS = 1_500;
+
+/**
+ * How long the drawn message may still wait for its record once the backend
+ * answered. 0: it was steered into the running turn, answered beside it or
+ * waits in a queue, and is drawn there, never as a message of its own.
+ */
+export function outboxPatienceMs(entry: OutboxEntry, sent: SentMessage): number {
+  if (sent.queued) return entry.waits ? QUEUED_GIVE_UP_MS : 0;
+  return sent.ritual || sent.steered || sent.side_thread || sent.aside ? 0 : GIVE_UP_MS;
 }
 
 /** Its waiting line, or the turn started for it, is on screen, so the drawn copy is done. */

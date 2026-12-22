@@ -63,7 +63,7 @@ import { markAnswered } from "@/components/society/attention/attentionStore";
 import { openQuestionOf } from "@/components/agentchat/questions/questionModel";
 import { jitteredDelay, requestConnect } from "../lib/connectBudget";
 import { HISTORY_CHANGED, reuseHistoryRows } from "@/lib/historyRequests";
-import { outboxEntry, settleOutbox, type OutboxEntry } from "@/components/agentchat/outbox";
+import { outboxEntry, outboxPatienceMs, settleOutbox, type OutboxEntry } from "@/components/agentchat/outbox";
 import { bestModelId } from "@/lib/modelRanking";
 import { onLadder } from "@/lib/effortLadder";
 import { catalogRereads } from "@/lib/catalogRereads";
@@ -115,14 +115,6 @@ export const FRAME_IDLE_MS = 45_000;
 export const TURN_START_GRACE_MS = 60_000;
 /** Wait before asking again for a session list whose reads were all invalidated. */
 const LIST_RETRY_MS = 750;
-/**
- * A sent message whose own `user_message` never came back (the backend wrote
- * it differently, or the socket missed it) stops being drawn after this long;
- * the next read of the conversation shows what was recorded.
- */
-const OUTBOX_GIVE_UP_MS = 30_000;
-/** The same for a message the backend queued: its waiting line is only a socket frame away. */
-const QUEUED_GIVE_UP_MS = 1_500;
 /** Focus and visibility events closer together than this resync only once. */
 const WAKE_RESYNC_MIN_MS = 3_000;
 
@@ -566,6 +558,10 @@ export function createAgentChatStore(
     function dropOutgoing(id: string): void {
       const outbox = get().outbox ?? [];
       if (outbox.some((entry) => entry.id === id)) set({ outbox: outbox.filter((entry) => entry.id !== id) });
+    }
+
+    function amendOutgoing(id: string, patch: Partial<OutboxEntry>): void {
+      set({ outbox: (get().outbox ?? []).map((entry) => entry.id === id ? { ...entry, ...patch } : entry) });
     }
 
     function connect(sessionId: string, afterSeq: number): void {
@@ -1289,10 +1285,7 @@ export function createAgentChatStore(
             }
             lane.sessionId = session.session_id;
             sendLanes.set(session.session_id, lane);
-            if (outgoing) {
-              outgoing.sessionId = session.session_id;
-              set({ outbox: (get().outbox ?? []).map((entry) => entry.id === outgoing.id ? { ...outgoing } : entry) });
-            }
+            if (outgoing) amendOutgoing(outgoing.id, { sessionId: session.session_id });
             set({ sessions: [session, ...get().sessions.filter((s) => s.session_id !== session.session_id)] });
             onSessionCreated?.(session);
             if (visible) {
@@ -1305,10 +1298,9 @@ export function createAgentChatStore(
           await (patchQueues.get(sid) ?? Promise.resolve()).catch(() => undefined);
           await stopping.get(sid);
           const sent = await sendAgentChatMessage(sid, content, attachments, toolChoices, delivery, replyTo);
-          // A message steered into the running turn, answered beside it or
-          // waiting in a queue is drawn there, never as a message of its own.
-          if (outgoing && (sent.ritual || sent.steered || (sent.queued && !outgoing.waits) || sent.side_thread || sent.aside)) dropOutgoing(outgoing.id);
-          else if (outgoing) setTimeout(() => dropOutgoing(outgoing.id), sent.queued ? QUEUED_GIVE_UP_MS : OUTBOX_GIVE_UP_MS);
+          const patience = outgoing ? outboxPatienceMs(outgoing, sent) : 0;
+          if (outgoing && patience) setTimeout(() => dropOutgoing(outgoing.id), patience);
+          else if (outgoing) dropOutgoing(outgoing.id);
           if (sent.ritual || sent.aside || sent.cleared) {
             // The message was a ritual's phrase, a side question (/btw) or a
             // thread's /clear: its card (or the emptied thread) is the answer
@@ -1328,9 +1320,7 @@ export function createAgentChatStore(
             && get().timeline.items.some((item) => item.type === "turn" && item.id === sent.turn_id);
           if (!started) sentAt.set(sid, promptedAt);
           if (outgoing && started) dropOutgoing(outgoing.id);
-          else if (outgoing && sent.turn_id) {
-            set({ outbox: (get().outbox ?? []).map((entry) => entry.id === outgoing.id ? { ...entry, turnId: sent.turn_id } : entry) });
-          }
+          else if (outgoing && sent.turn_id) amendOutgoing(outgoing.id, { turnId: sent.turn_id });
           set((state) => patchPromptedSessions(state, sid, promptedAt, (row) => aligned(row, state.timeline)));
           announceRunning(sid, true);
           if (surface === "jarvis") writeDraft(DRAFT_KEY, st.draft);

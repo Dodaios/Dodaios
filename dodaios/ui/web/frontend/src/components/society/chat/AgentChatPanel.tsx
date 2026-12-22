@@ -14,7 +14,6 @@ import { MemoryNoticeViewer, MemoryUpdateNotice, memoryNoticePath, memoryNoticeT
 import { TeamReportNotice } from "./TeamReportNotice";
 import { foldMemoryNotices } from "./memoryNotices";
 import { foldRepeatedThreadStatus } from "@/components/agentic/threads/openCodingThread";
-import { withOutbox } from "@/components/agentchat/outbox";
 import { mergeOutgoingMessages, useOutgoingMessages } from "@/components/agentchat/useOutgoingMessages";
 /**
  * The model card's chat column, kept deliberately plain (maintainer,
@@ -47,7 +46,7 @@ import { useVoiceCall } from "@/components/agentic/useVoiceCall";
 import { transcriptFromTimeline } from "@/components/home/assistantStatus";
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
 
-import { AgentChatStoreProvider, useAgentChat, useAgentChatApi } from "@/components/agentchat/AgentChatStoreContext";
+import { AgentChatStoreProvider, useAgentChat, useAgentChatApi, useWithOutbox } from "@/components/agentchat/AgentChatStoreContext";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
@@ -291,8 +290,7 @@ function SpecialistChat({ agent, roster, composerExtras }: AgentChatPanelProps) 
     new Map(roster.map((member) => [member.agentId, member.name])),
   ), [visibleItems, outgoing, agent.agentId, agent.name, roster]);
   const view = useTranscriptView(sessionReady ? sessionId : null, allItems);
-  const outbox = useAgentChat((s) => s.outbox);
-  const drawnItems = useMemo(() => withOutbox(view.items, outbox, sessionId), [view.items, outbox, sessionId]);
+  const drawnItems = useWithOutbox(view.items, sessionId);
 
   // Open the agent's own session before the browser paints. Waiting on bind /
   // catalog / sessions left the previous specialist's transcript on screen
@@ -397,8 +395,7 @@ function JarvisChat({ agent, roster }: AgentChatPanelProps) {
   // answering turn off), and neither are background records.
   const unanswered = useMemo(() => withoutAnsweredResults(items), [items]);
   const view = useTranscriptView(activeSessionId, unanswered);
-  const outbox = useAgentChat((s) => s.outbox);
-  const shownItems = useMemo(() => withOutbox(withoutBackgroundNotices(view.items), outbox, activeSessionId), [view.items, outbox, activeSessionId]);
+  const shownItems = useWithOutbox(useMemo(() => withoutBackgroundNotices(view.items), [view.items]), activeSessionId);
 
   useEffect(() => {
     void loadCatalog();
@@ -791,12 +788,10 @@ export function Transcript({
     [rawItems],
   );
   // Follow the newest while the view sits at the end — the rule every
-  // conversation surface shares (hooks/useStickToBottom). This used to scroll
-  // a bottom sentinel into view on `[items.length, busy]` only, so a
-  // reasoning trace or answer that STREAMS — growing in place, no new item —
-  // never pulled the view along and the reader scrolled by hand. The hook
-  // watches the content's own size too, so growth follows; scrolled up, the
-  // reader keeps their place and gets a button back.
+  // conversation surface shares (hooks/useStickToBottom). The hook watches the
+  // content's own size too, so a reasoning trace or answer that STREAMS —
+  // growing in place, no new item — is followed; scrolled up, the reader keeps
+  // their place and gets a button back.
   const { rootRef, contentRef, atEnd, jumpToEnd, follow } = useStickToBottom();
   // The scroller itself too: past 80 px from the end it offers the way back.
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
