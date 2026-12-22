@@ -23,8 +23,10 @@ async def check_controls(page: Page, station: Station) -> None:
     maps = page.locator("#sites button")
     language = page.locator("#language")
     quality = page.locator("#options")
+    profile = page.locator("#gateProfile")
     await expect(start).to_be_enabled()
     await expect(quality).to_be_visible()
+    await expect(profile).to_have_value("ultra")
     await expect(page.locator("#remove")).to_be_hidden()
     await expect(page.locator("#setupLink")).to_be_hidden()
     await expect(maps).to_have_count(4)
@@ -39,10 +41,29 @@ async def check_controls(page: Page, station: Station) -> None:
         name = (await language.inner_text()).lower()
         await expect(page.locator("html")).to_have_attribute("lang", name)
         labels[name] = await start.inner_text()
+        await expect(profile).to_have_attribute("lang", name)
+        assert len(set(await profile.locator("option").all_text_contents())) == 4
         await language.click()
     assert set(labels) == {"de", "en", "es", "pt", "zh"}
     assert len(set(labels.values())) == 5 and all(labels.values())
     await expect(language).to_have_text("DE")
+
+    for key, mode, eco in (
+        ("eco", "1080", True),
+        ("balanced", "1440", False),
+        ("cinematic", "4k", True),
+        ("ultra", "4k", False),
+    ):
+        async with page.expect_response(
+            lambda r: urlsplit(r.url).path == "/manage/quality"
+        ) as change:
+            await profile.select_option(key)
+        assert (await change.value).status == 200
+        await expect(profile).to_be_visible()
+        await expect(profile).to_have_value(key)
+        state = station.status()
+        assert (state["graphics"], state["quality"], state["eco"]) == (key, mode, eco)
+        assert not station.game.alive
 
     for mode, text in (("1440", "1440p"), ("1080", "1080p"), ("4k", "4K UHD")):
         await quality.click()
@@ -54,7 +75,7 @@ async def check_controls(page: Page, station: Station) -> None:
         await page.set_viewport_size({"width": width, "height": height})
         await quality.focus()
         await page.locator("#entrance").evaluate("el => el.scrollTo(200, 200)")
-        for element in (start, language, quality, maps.first, maps.last):
+        for element in (start, language, quality, profile, maps.first, maps.last):
             await expect(element).to_be_in_viewport(ratio=0.95)
     await page.locator("#quit").click()
     await expect(page.locator("#quitPanel")).to_be_visible()
@@ -121,4 +142,4 @@ async def check_browser(root: Path) -> None:
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         asyncio.run(check_browser(Path(work).resolve()))
-    print("Verified four districts, five locales, three resolutions and recovery controls.")
+    print("Verified four districts, five locales, four profiles, three resolutions and recovery.")

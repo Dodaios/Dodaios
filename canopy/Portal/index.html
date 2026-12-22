@@ -139,9 +139,12 @@
             <button type="button" class="primary" data-action="start" id="start" disabled>
               <span id="startText"></span><i data-icon="arrow"></i>
             </button>
-            <button type="button" id="options" data-action="quality" class="quiet" hidden>
-              <i data-icon="display"></i><span></span>
-            </button>
+            <div id="renderSettings">
+              <button type="button" id="options" data-action="quality" class="quiet" hidden>
+                <i data-icon="display"></i><span></span>
+              </button>
+              <select id="gateProfile" hidden></select>
+            </div>
           </div>
           <p id="explain" aria-live="polite"></p>
           <div id="quitPanel" role="group" aria-labelledby="quitMessage" hidden>

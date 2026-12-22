@@ -25,7 +25,8 @@ def pack(b):
 def freight(b, heavy):
     # Both cases have the same envelope so mass is apparent when pushed.
     if heavy:
-        b.box((0, 0, 0), (0.46, 0.38, 0.36), "ocean", 0.032, 0.018)
+        # Recess the paint under both metal caps to avoid coplanar faces.
+        b.box((0, 0, 0), (0.46, 0.38, 0.32), "ocean", 0.032, 0.018)
         for z in (-0.148, 0.148):
             b.box((0, 0, z), (0.48, 0.4, 0.064), "alloy", 0.033, 0.009)
         for x in (-0.157, 0.157):

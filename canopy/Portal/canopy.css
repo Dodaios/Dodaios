@@ -656,6 +656,38 @@ i[data-icon="up"] {
   border-radius: 0.73rem;
   background: #0002;
 }
+#contents .profiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.38rem;
+  margin-bottom: 0.5rem;
+}
+#contents .profiles button {
+  display: grid;
+  gap: 0.3rem;
+  justify-content: start;
+  padding: 0.68rem 0.74rem;
+  border: 1px solid var(--hair);
+  background: #ffffff04;
+  text-align: left;
+}
+#contents .profiles button:hover {
+  background: #ffffff0d;
+}
+#contents .profiles button[aria-pressed="true"] {
+  border-color: var(--sun);
+  color: #ffe3b4;
+  background: #edb77717;
+}
+#contents .profiles button b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#contents .profiles button small {
+  margin: 0;
+  color: var(--ash);
+  font-size: 0.72rem;
+}
 #contents .choice button {
   padding: 0.4rem 0.1rem;
   flex: 1;
@@ -1184,9 +1216,38 @@ h1 {
 }
 #call {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1.15rem;
   margin-top: clamp(1.7rem, 5.25vh, 5rem);
+}
+#renderSettings {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.2rem;
+  border-radius: 0.85rem;
+  border: 1px solid var(--hair);
+  background: #18221ce6;
+}
+#renderSettings:has(#options[hidden]) {
+  display: none;
+}
+#renderSettings #options {
+  margin: 0;
+  color: var(--ivory);
+}
+#gateProfile {
+  color: var(--ivory);
+  padding: 0.3rem 0.6rem;
+  border: none;
+  border-left: 1px solid var(--hair);
+  background: transparent;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+#gateProfile option {
+  background: #18221c;
 }
 .primary {
   color: #142016;
