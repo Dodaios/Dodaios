@@ -24,15 +24,22 @@ of the row centre, 0.2 to 1.2 mm above the cap. No other finger touches a key.
 Each character becomes visible at the stroke that produces it. The keyboard
 map covers all printable ASCII characters.
 
-The packaged Windows game ran against an isolated synthetic roster of 14
-sessions at 1920 × 1080. It held about 60 fps in the desk, keyboard, shell and
-group views and in third person beside the desks. In a sampled sequence the
-lit Shift and T keys matched the capital T that had just appeared in the
-editor. Turning off the source switch in third person removed code and
-commands from the nearby displays, and turning it on brought them back.
-A desk whose operator was still on the campus shuttle stayed quiet and began
-typing after the operator sat down. The furniture audit found no obstruction for the revised keyboard camera at
-any of the 38 desks. This run did not cover 4K, macOS or Linux rendering.
+The packaged Windows game ran on a real roster of 38 seats, read from the
+session database without writing to it, at 1920 × 1080 and about 60 fps. A
+photograph of every centre display showed the code editor on all 38 desks.
+On 32 of them it held code or a file of that session. The other six sessions
+had neither written nor opened a file that the station may read. One session
+was filmed while it wrote a program: the same lines appeared character by
+character in the editor, and the shell typed its command afterwards. Desks
+whose operator had left kept their last code. Turning off the source switch
+removed code and commands, and turning it on brought them back.
+
+An earlier test used only a synthetic roster and missed that most real
+sessions write code through shell programs, patches and separate working
+copies. A scan of 28,339 recorded steps with 709,618 lines found no home
+folder, issued token or complete address in the masked text. An earlier
+furniture audit found no obstruction for the revised keyboard camera at any of the 38
+desks. This run did not cover 4K, macOS or Linux rendering.
 
 # Canopy 0.6.0 on Windows
 

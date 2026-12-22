@@ -15,8 +15,8 @@ from dodaios.platform import user_dirs
 
 # These are release pins, independent of the launcher, its manifest and any
 # files it serves. Bump both when shipping a new offline installer.
-CANOPY_SETUP_SIZE = 796809297
-CANOPY_SETUP_SHA256 = "e0d925a19b595c7d2b5dbc7b9c39d982f5926bfec4c7d1a2826fc8dc8a84b3aa"
+CANOPY_SETUP_SIZE = 796703027
+CANOPY_SETUP_SHA256 = "d9a1947a3054073afd5e62d9c75677286c056b712eb9015dd00e073f2b883542"
 _VISTA_SETUP = (792552726, "1d9cf503acfea421c94ea77a8edcdc529845883fa1e9b51550339ad005e8361d")
 # The two stations before that share the original Horizon game archive.
 _HORIZON_SETUP = (712723698, "024ba981c1334061d053c04da12fc2ffd38e5883ada2002e70d260ecad29ad0e")
