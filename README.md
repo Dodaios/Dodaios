@@ -9,14 +9,12 @@
 
 <h1 align="center">Dodaios</h1>
 
-<p align="center">A personal AI agent for developers.</p>
-
 <p align="center">
-  <a href="https://github.com/Dodaios/Dodaios/releases/latest"><strong>Download</strong></a> ·
-  <a href="#documentation">Docs</a> ·
-  <a href="https://discord.gg/x7USduHxbc">Discord</a> ·
-  <a href="https://dodaios.ai/">Website</a>
+  <strong>Your personal AI agent for software development.</strong><br>
+  Describe a change by voice or text. Dodaios can look up earlier project decisions, brief your coding agents and bring their results back to the same chat.
 </p>
+
+![Dodaios demo session with a spoken request, two coding threads and a jump to an earlier message.](https://raw.githubusercontent.com/Dodaios/Dodaios/76680d6f8b6ac73fd367ef44896d92811d19d172/assets/demo/readme/hero.webp)
 
 ## Install
 
@@ -33,13 +31,11 @@ Invoke-RestMethod https://raw.githubusercontent.com/Dodaios/Dodaios/main/install
   Invoke-Expression
 ```
 
-[Installer source](https://github.com/Dodaios/Dodaios/tree/main/install) · [Manual setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Headless Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
-
-![Dodaios demo session with a spoken request, two coding threads and a jump to an earlier message.](https://raw.githubusercontent.com/Dodaios/Dodaios/76680d6f8b6ac73fd367ef44896d92811d19d172/assets/demo/readme/hero.webp)
+[**Download**](https://github.com/Dodaios/Dodaios/releases/latest) · [Installer source](https://github.com/Dodaios/Dodaios/tree/main/install) · [Manual setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Headless Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
 
 ## Quick start
 
-Start the desktop app from the terminal.
+Open Dodaios from the app menu or start it from a terminal.
 
 ```sh
 dodaios
@@ -47,7 +43,9 @@ dodaios
 
 [Connect a model](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md) and open a project. To delegate work, sign in to your coding CLI and check its [permissions](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md).
 
-Tell Dodaios what you want to change by voice or text. It can brief your coding agents and bring their results back to the same chat.
+Stay in chat for the results, or open **Agents** to compare threads, inspect the diff and run tests in the terminal.
+
+[Docs](#documentation) · [Discord](https://discord.gg/x7USduHxbc) · [Website](https://dodaios.ai/)
 
 ## Documentation
 
