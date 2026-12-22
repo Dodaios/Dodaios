@@ -1,6 +1,6 @@
 declare module "canopy:editor-frame" {
   export function Frame(props: {
-    edit: import("../contract").DeskEdit;
+    file: { name: string; paths: string[] };
     cursor: {
       language: string;
       line: number;
@@ -9,9 +9,9 @@ declare module "canopy:editor-frame" {
       tabSize?: number;
       insertSpaces?: boolean;
     };
-    changes: string;
     notice: string;
     saved: boolean;
+    dirty: boolean;
     children: import("react").ReactNode;
   }): import("react").ReactElement;
 }

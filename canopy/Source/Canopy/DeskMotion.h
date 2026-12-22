@@ -54,6 +54,18 @@ struct FDeskPose
 {
     double Reach = 0., Mouse = 0., Strokes = 0., Gaze = 0., Nod = 0.;
 
+    // A watched desk plays real strokes. Each hand has an exact wrist target
+    // over the keys and its own finger presses, thumb last.
+    struct FKeyHand
+    {
+        double Weight = 0., X = 0., Y = 0., Lift = 0.;
+        double Press[5] = {};
+    };
+    FKeyHand Keys[2];
+    double MouseX = 0., MouseY = 0., Click = 0., Wheel = 0.;
+    // Pad travel from the hover height to a pressed key, in millimetres.
+    static constexpr double Travel = 7.4;
+
     struct FWrist
     {
         double X, Y, Z, Yaw, Pole;
@@ -79,12 +91,21 @@ struct FDeskPose
             X += 8. * Strokes * (Sign * std::sin(3.1 * Time) + .5 * std::sin(2.04 * Time));
             Y += 10. * Strokes * Sign * std::cos(3.2 * Time);
         }
-        const double Z = 704. + 115. * Up + 19. * Arc + (2. * M + 17. * Across) * Forward;
-        return {Sign * X, Y, Z, Sign * (-11. + 8. * M), Sign * (.83 - .44 * Forward)};
+        double Z = 704. + 115. * Up + 19. * Arc + (2. * M + 17. * Across) * Forward;
+        X *= Sign;
+        const auto& Hand = Keys[Side];
+        X += (Hand.X - X) * Hand.Weight + MouseX * M;
+        Y += (Hand.Y - Y) * Hand.Weight + MouseY * M;
+        Z += Hand.Lift * Hand.Weight;
+        return {X, Y, Z, Sign * (-11. + 8. * M), Sign * (.83 - .44 * Forward)};
     }
 
     double Tap(int Side, int Finger, double Time) const
     {
+        if (Keys[Side].Weight > 0.)
+            return Keys[Side].Press[Finger] * Keys[Side].Weight;
+        if (Side && Mouse > .9)
+            return Finger == 0 ? Click : Finger == 1 ? Wheel : 0.;
         // Alternating hands, unequal intervals and a short pause between runs.
         if (Strokes <= 0.)
             return 0.;
@@ -100,13 +121,18 @@ struct FDeskPose
 
     FKnuckles Finger(int Side, int Index, double Time) const
     {
-        static constexpr double Links[4][3] = {{80., 35., 35.}, {83., 38., 38.}, {81., 35., 34.}, {76., 30., 29.}};
-        constexpr double Degree = 3.14159265358979323846 / 180.;
         const double Press = Tap(Side, Index, Time);
-        const double Curl = 12.5 + Index * 1.35 + 6. * Press;
         // A fixed relative depth lifts fingers on the transfer arc. With
         // a wrist at 819 mm the lowest pad reaches 768.6, above the legends.
-        const double Depth = 43. + (Side ? 3. * Mouse : 0.) + 7.4 * Press;
+        const double Lift = Keys[Side].Lift * Keys[Side].Weight;
+        return Knuckles(Index, 43. + (Side ? 3. * Mouse : 0.) - Lift * .3 + Travel * Press, Press);
+    }
+
+    static FKnuckles Knuckles(int Index, double Depth, double Press)
+    {
+        static constexpr double Links[4][3] = {{80., 35., 35.}, {83., 38., 38.}, {81., 35., 34.}, {76., 30., 29.}};
+        constexpr double Degree = 3.14159265358979323846 / 180.;
+        const double Curl = 12.5 + Index * 1.35 + 6. * Press;
         const auto& L = Links[Index];
         const double Remain = Depth - L[0] * std::sin(6. * Degree) - L[1] * std::sin((6. + Curl) * Degree);
         auto Angle = [Remain](double Length, double Pad)

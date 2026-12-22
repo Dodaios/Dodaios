@@ -52,7 +52,7 @@ struct Setting
     TUniquePtr<Neighbors> Residents, Guide;
     J Orders;
     bool DeskPermission = false;
-    TSharedPtr<class DeskBrowser> Desktop;
+    TSharedPtr<class DeskBrowser> Desktop, Board;
     TUniquePtr<Monitors> Screens;
     Flights AirService;
     TUniquePtr<Team> People;

@@ -1,5 +1,6 @@
 #pragma once
 #include "Fabric.h"
+#include "Keyboard.h"
 #include "Kestrel.h"
 #include "Pilot.h"
 #include "RobotMotion.h"
@@ -39,6 +40,7 @@ struct Body
     CanopyMotion::EMode Mode = CanopyMotion::EMode::Desk;
     CanopyMotion::EShopPost Post = CanopyMotion::EShopPost::None;
     CanopyMotion::FDeskMotion Desk;
+    CanopyMotion::FTypist Typist;
     J Job;
     TArray<T> Bones;
 };
@@ -50,6 +52,8 @@ public:
     void Reflect(Fabric& Scene, const V& Eye, double Time);
     void Production(const CanopyMotion::FShopInput& Input) { Machines = Input; }
     void Frame(const J& Message);
+    // The mouse on a desk slides with the hand that holds it.
+    void Mice(Library* Stations, const Placement& Fixtures);
     TArray<int32> GroupFor(int32 Seat) const;
     TArray<V> Spots;
     TArray<Body> Cast;
@@ -85,6 +89,13 @@ private:
     TArray<Cluster> Groups;
     TArray<int32> JointIds;
     TSet<FName> Shapes;
+    struct Mouse
+    {
+        USceneComponent* Node = nullptr;
+        T Rest;
+    };
+    TArray<Mouse> Pointers;
+    TUniquePtr<Keyboard> Keys;
     bool Dirty = true;
     bool Settled = false;
     double LastTime = -100.;

@@ -15,9 +15,10 @@ from dodaios.platform import user_dirs
 
 # These are release pins, independent of the launcher, its manifest and any
 # files it serves. Bump both when shipping a new offline installer.
-CANOPY_SETUP_SIZE = 792552726
-CANOPY_SETUP_SHA256 = "1d9cf503acfea421c94ea77a8edcdc529845883fa1e9b51550339ad005e8361d"
-# Both preceding stations share the original Horizon game archive.
+CANOPY_SETUP_SIZE = 796703027
+CANOPY_SETUP_SHA256 = "d9a1947a3054073afd5e62d9c75677286c056b712eb9015dd00e073f2b883542"
+_VISTA_SETUP = (792552726, "1d9cf503acfea421c94ea77a8edcdc529845883fa1e9b51550339ad005e8361d")
+# The two stations before that share the original Horizon game archive.
 _HORIZON_SETUP = (712723698, "024ba981c1334061d053c04da12fc2ffd38e5883ada2002e70d260ecad29ad0e")
 _QUALITY_SETUP = (712726764, "166c4e70c388b5d4191e66e5ea4b05649aa539fdbe7e3c0040191b2c6825ddb0")
 _INSTALLER = "Canopy-Setup.exe"
@@ -47,7 +48,7 @@ def _verified(
     """Hash exactly the pinned bytes, optionally staging that very same stream."""
     pins = {(CANOPY_SETUP_SIZE, CANOPY_SETUP_SHA256)}
     if not current:
-        pins.update((_HORIZON_SETUP, _QUALITY_SETUP))
+        pins.update((_VISTA_SETUP, _HORIZON_SETUP, _QUALITY_SETUP))
     if (
         _linked(info)
         or not stat.S_ISREG(info.st_mode)

@@ -2,9 +2,9 @@
 #include "DeskBrowser.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
-#include "DeskMotion.h"
 #include "Film.h"
 #include "MonitorFeed.h"
+#include "Typist.h"
 
 #include "Dom/JsonObject.h"
 #include "Engine/Canvas.h"
@@ -24,7 +24,6 @@ namespace Canopy
 {
 namespace
 {
-using MonitorFeed::FEdit;
 using MonitorFeed::Field;
 using MonitorFeed::FObject;
 using MonitorFeed::FReceipt;
@@ -37,10 +36,118 @@ enum class EDeskPanel : uint8
     Actions
 };
 
-constexpr int32 ReplaySteps = 28;
 constexpr int32 RefreshHz = 16;
+constexpr int32 NearDesks = 6;
 
 const FLinearColor Room = FLinearColor::FromSRGBColor(FColor(17, 18, 19));
+
+TSharedPtr<FJsonValue> Row(std::initializer_list<double> Numbers)
+{
+    TArray<TSharedPtr<FJsonValue>> Items;
+    for (double Number : Numbers)
+        Items.Add(MakeShared<FJsonValueNumber>(Number));
+    return MakeShared<FJsonValueArray>(MoveTemp(Items));
+}
+
+double Milliseconds(double Seconds)
+{
+    return FMath::RoundToDouble(Seconds * 1000.);
+}
+
+void Timeline(const CanopyMotion::FDeskScript& Script, FJsonObject& Out)
+{
+    Out.SetStringField(TEXT("id"), UTF8_TO_TCHAR(Script.Item.Id.c_str()));
+    Out.SetNumberField(TEXT("start"), Script.Start);
+    Out.SetNumberField(TEXT("commit"), Milliseconds(Script.Commit));
+    Out.SetNumberField(TEXT("end"), Milliseconds(Script.End));
+    TArray<TSharedPtr<FJsonValue>> Keys, Ghosts;
+    for (const auto& Key : Script.Reveals)
+        Keys.Add(Row({Milliseconds(Key.At), double(Key.Hunk), double(Key.Count)}));
+    for (const auto& Ghost : Script.Ghosts)
+        Ghosts.Add(Row({Milliseconds(Ghost.From), Milliseconds(Ghost.Until), double(Ghost.Hunk), double(Ghost.End)}));
+    Out.SetArrayField(TEXT("keys"), MoveTemp(Keys));
+    Out.SetArrayField(TEXT("ghosts"), MoveTemp(Ghosts));
+}
+
+TSharedRef<FJsonObject> Line(const CanopyMotion::FDeskItem& Item)
+{
+    auto Out = MakeShared<FJsonObject>();
+    Out->SetStringField(TEXT("text"), MonitorFeed::Text(Item.Text));
+    Out->SetStringField(TEXT("state"), UTF8_TO_TCHAR(Item.State.c_str()));
+    if (Item.HasExit)
+        Out->SetNumberField(TEXT("exit"), double(Item.Exit));
+    return Out;
+}
+
+void Page(const CanopyMotion::FDeskItem& Item, FJsonObject& Out)
+{
+    Out.SetStringField(TEXT("name"), MonitorFeed::Text(Item.File));
+    Out.SetStringField(TEXT("operation"), UTF8_TO_TCHAR(Item.Operation.c_str()));
+    Out.SetStringField(TEXT("state"), UTF8_TO_TCHAR(Item.State.c_str()));
+    Out.SetBoolField(TEXT("partial"), Item.Partial);
+    TArray<TSharedPtr<FJsonValue>> Hunks;
+    for (const auto& Hunk : Item.Hunks)
+    {
+        auto Block = MakeShared<FJsonObject>();
+        Block->SetNumberField(TEXT("line"), Hunk.Line);
+        Block->SetStringField(TEXT("old"), MonitorFeed::Text(Hunk.Old));
+        Block->SetStringField(TEXT("text"), MonitorFeed::Text(Hunk.Text));
+        Block->SetNumberField(TEXT("at"), Hunk.At);
+        Block->SetNumberField(TEXT("remove"), Hunk.Remove);
+        Block->SetBoolField(TEXT("drop"), Hunk.Drop);
+        Hunks.Add(MakeShared<FJsonValueObject>(Block));
+    }
+    Out.SetArrayField(TEXT("hunks"), MoveTemp(Hunks));
+}
+
+// Everything a desk page needs to play its own keystrokes, once per step.
+TSharedRef<FJsonObject> Live(const CanopyMotion::FTypist& Desk)
+{
+    using namespace CanopyMotion;
+    auto Out = MakeShared<FJsonObject>();
+    const bool Editing = Desk.Active() && Desk.Script.Item.Step == EDeskStep::Edit;
+    const auto& Document = Editing ? Desk.Script : Desk.Document;
+    if (!Document.Item.Id.empty())
+    {
+        auto Edit = MakeShared<FJsonObject>();
+        Timeline(Document, *Edit);
+        Page(Document.Item, *Edit);
+        Out->SetObjectField(TEXT("edit"), Edit);
+    }
+    TArray<TSharedPtr<FJsonValue>> Shell, Moves;
+    for (const auto& Item : Desk.Shell)
+        Shell.Add(MakeShared<FJsonValueObject>(Line(Item)));
+    Out->SetArrayField(TEXT("shell"), MoveTemp(Shell));
+    Out->SetStringField(TEXT("search"), MonitorFeed::Text(Desk.Search));
+    Out->SetStringField(TEXT("opened"), MonitorFeed::Text(Desk.Opened));
+    if (Desk.Active())
+    {
+        const auto& Script = Desk.Script;
+        if (!Editing)
+        {
+            auto Step = Line(Script.Item);
+            Timeline(Script, *Step);
+            Step->SetStringField(TEXT("kind"), Script.Item.Step == EDeskStep::Command ? TEXT("command")
+                                               : Script.Item.Step == EDeskStep::Find  ? TEXT("find")
+                                                                                      : TEXT("open"));
+            if (!Script.Item.Hunks.empty())
+            {
+                // The file this step opens. It replaces the page at "commit".
+                auto View = MakeShared<FJsonObject>();
+                Timeline(CanopyMotion::FTypist::Finished(Script.Item), *View);
+                Page(Script.Item, *View);
+                Step->SetObjectField(TEXT("view"), View);
+            }
+            Out->SetObjectField(TEXT("step"), Step);
+        }
+        for (const auto& Move : Script.Moves)
+            Moves.Add(Row({Milliseconds(Move.From), Milliseconds(Move.To), double(int(Move.Spot)), double(Move.Hunk),
+                           double(Move.Offset), double(Move.Button)}));
+        Out->SetNumberField(TEXT("start"), Script.Start);
+    }
+    Out->SetArrayField(TEXT("moves"), MoveTemp(Moves));
+    return Out;
+}
 
 struct FDeskProduct
 {
@@ -72,7 +179,6 @@ struct FPanel
     int32 LastFrame = INDEX_NONE;
     int32 LastTile = -2;
     uint64 LastAtlas = 0;
-    double ReplayStart = -1.;
     TWeakObjectPtr<UMaterialInstanceDynamic> LastViewport;
     TWeakObjectPtr<UProceduralMeshComponent> Mesh;
     TStrongObjectPtr<UCanvasRenderTarget2D> Target;
@@ -162,6 +268,12 @@ struct Monitors::FState
     FObject Words;
     TStrongObjectPtr<UCanvasRenderTarget2D> Wall;
     FString OnWall[EmptyDesk], Pending[EmptyDesk];
+    const CanopyMotion::FTypist* Typists[EmptyDesk] = {};
+    int32 Shown[EmptyDesk] = {};
+    bool LiveOnWall[EmptyDesk] = {}, PendingLive[EmptyDesk] = {};
+    TMap<int32, double> Visits;
+    TArray<int32> Around;
+    uint64 WallPaint = 0;
     bool WallDirty = true, WaitingForWall = false;
     double WallNext = 0.;
     uint64 WallSerial = 0, Requested = 0;
@@ -172,16 +284,17 @@ struct Monitors::FState
     TStrongObjectPtr<UMaterialInterface> ViewBase;
     FDeskProduct Product;
     DeskBrowser& Desktop;
+    DeskBrowser& Board;
     uint32 Scope = 0;
     FString Grant;
     int32 DeskSeat = INDEX_NONE;
-    int32 PriorStep = INDEX_NONE;
+    int32 Played = -1;
     bool bRefresh = true;
     float Brightness = -1.f;
 
     FState(UWorld* InWorld, AActor* InOwner, UMaterialInterface* InBase, UMaterialInterface* InViewBase,
-           DeskBrowser& InDesktop)
-        : World(InWorld), Owner(InOwner), Base(InBase), ViewBase(InViewBase), Desktop(InDesktop)
+           DeskBrowser& InDesktop, DeskBrowser& InBoard)
+        : World(InWorld), Owner(InOwner), Base(InBase), ViewBase(InViewBase), Desktop(InDesktop), Board(InBoard)
     {
         // A dynamic instance cannot parent another dynamic instance. Use
         // the compiled surface exactly as the publication desk does.
@@ -191,19 +304,62 @@ struct Monitors::FState
         Seats.Reserve(40);
     }
 
-    // The shared wide view contains no source, project path, terminal,
-    // image, account or model. Keep it in a different GPU allocation, so
-    // clearing a private editor cannot expose that editor elsewhere.
-    void PublicSheet()
+    // A desk may show its steps while it is selected or close to the camera.
+    bool Watched(int32 Seat) const
+    {
+        return Seat >= 0 && !(Seat == Previous && bRevoked) && (Seat == Previous || Around.Contains(Seat));
+    }
+
+    TSharedPtr<FJsonObject> LiveView(int32 Seat) const
+    {
+        const auto* Typist = Seat >= 0 && Seat < EmptyDesk ? Typists[Seat] : nullptr;
+        return Typist && Watched(Seat) && Typist->Watched() ? Live(*Typist).ToSharedPtr() : nullptr;
+    }
+
+    // Steps that the station withdrew leave the tile before its next paint.
+    bool Withdrawn(int32 Seat) const { return LiveOnWall[Seat] && !(Typists[Seat] && Typists[Seat]->Watched()); }
+
+    // The nearest occupied desks in view. A short memory keeps a desk alive
+    // while a post or another robot crosses the picture.
+    void Survey(const Film& Camera)
     {
         const double Now = FPlatformTime::Seconds();
-        if (DeskSeat >= 0)
+        TArray<TPair<double, int32>> Found;
+        for (const FPanel& Screen : Panels)
         {
-            Desktop.Clear();
-            DeskSeat = INDEX_NONE;
-            Grant.Empty();
-            PriorStep = INDEX_NONE;
-            WallNext = 0.;
+            if (Screen.Role != EDeskPanel::Editor || Seats.FindChecked(Screen.Seat).Id.IsEmpty())
+                continue;
+            const double Distance = FVector::Dist(Camera.Eye, Screen.Center);
+            if (Distance < 1400. && Camera.InFrame(Screen.Center, 90.))
+                Visits.Add(Screen.Seat, Now);
+            const double* Seen = Visits.Find(Screen.Seat);
+            if (Seen && Now - *Seen < 1.4 && Distance < 1700.)
+                Found.Emplace(Distance, Screen.Seat);
+        }
+        Found.Sort([](const auto& A, const auto& B) { return A.Key < B.Key; });
+        Around.Reset();
+        for (const auto& Pair : Found)
+            if (Around.Num() < NearDesks)
+                Around.Add(Pair.Value);
+    }
+
+    // The shared sheet has a GPU allocation of its own, so clearing the desk
+    // in focus cannot expose that desk elsewhere. It carries source only for
+    // desks near the camera, with the same permission as the close view.
+    void Sheet()
+    {
+        const double Now = FPlatformTime::Seconds();
+        bool Moving = false;
+        for (int32 I = 0; I < EmptyDesk; ++I)
+        {
+            const bool Visible = Typists[I] && Watched(I);
+            const int32 Revision = Visible ? Typists[I]->Revision : -1;
+            Moving |= Visible;
+            if (Shown[I] != Revision)
+            {
+                Shown[I] = Revision;
+                WallDirty = true;
+            }
         }
         if (!WaitingForWall && WallDirty && Words && Now >= WallNext)
         {
@@ -232,6 +388,12 @@ struct Monitors::FState
                 Row->SetNumberField(TEXT("files"), Actor->Files);
                 Row->SetNumberField(TEXT("passed"), Actor->Passed);
                 Row->SetNumberField(TEXT("failed"), Actor->Failed);
+                PendingLive[I] = false;
+                if (const auto Steps = LiveView(I))
+                {
+                    Row->SetObjectField(TEXT("live"), Steps);
+                    PendingLive[I] = true;
+                }
                 Rows.Add(MakeShared<FJsonValueObject>(Row));
             }
             View->SetArrayField(TEXT("seats"), MoveTemp(Rows));
@@ -239,15 +401,17 @@ struct Monitors::FState
             auto Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Data);
             if (FJsonSerializer::Serialize(View, Writer))
             {
-                Desktop.Project(0, FString::Printf(TEXT("roster:%llu"), ++Requested), Data);
+                Board.Project(0, FString::Printf(TEXT("roster:%llu"), ++Requested), Data);
                 WaitingForWall = true;
                 WallDirty = false;
-                WallNext = Now + 1.6;
+                WallNext = Now + (Moving ? .35 : 1.6);
             }
         }
-        Desktop.Tick();
-        auto* Atlas = Desktop.Atlas();
-        if (!WaitingForWall || !Atlas || !World.IsValid())
+        Board.Tick();
+        // Null until the page acknowledges this exact roster. After that each
+        // new paint is another moment of the same desks.
+        auto* Atlas = Board.Atlas();
+        if (!Atlas || !World.IsValid() || (!WaitingForWall && WallPaint == Board.Serial()))
             return;
         if (!Wall.IsValid())
         {
@@ -269,35 +433,41 @@ struct Monitors::FState
                                FLinearColor::White, BLEND_Opaque, 0.f, FVector2D::ZeroVector);
         UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(World.Get(), Context);
         Wall->UpdateResourceImmediate(false);
-        for (int32 I = 0; I < EmptyDesk; ++I)
-            OnWall[I] = MoveTemp(Pending[I]);
-        WaitingForWall = false;
-        ++WallSerial;
-        if (WallSerial == 1)
+        if (WaitingForWall)
+            for (int32 I = 0; I < EmptyDesk; ++I)
+            {
+                OnWall[I] = MoveTemp(Pending[I]);
+                LiveOnWall[I] = PendingLive[I];
+            }
+        WallPaint = Board.Serial();
+        if (WaitingForWall && ++WallSerial == 1)
             UE_LOG(LogTemp, Display, TEXT("Canopy desk: public workstation sheet ready"));
+        WaitingForWall = false;
     }
 
     // A seat can receive only the public fields already projected by
     // MonitorFeed, plus the current explicitly exposed excerpt. Raw host
     // events, session identifiers and file-system locations stay outside CEF.
-    void Present(int32 Seat, int32 Step)
+    void Present(int32 Seat)
     {
         const FReceipt* Actor = Seats.Find(Seat);
         if (!Actor || !Words || (Seat == Previous && bRevoked))
         {
-            PublicSheet();
+            if (DeskSeat >= 0)
+            {
+                Desktop.Clear();
+                DeskSeat = INDEX_NONE;
+                Grant.Empty();
+            }
+            Desktop.Tick();
             return;
         }
-        if (WaitingForWall)
-        {
-            WallDirty = true;
-            WaitingForWall = false;
-        }
         const auto& Edit = Actor->Edit;
-        const bool ShowEdit = !Actor->Id.IsEmpty() && !Edit.Lines.IsEmpty() && Seat == Previous;
+        const TSharedPtr<FJsonObject> Steps = Actor->Id.IsEmpty() ? nullptr : LiveView(Seat);
+        const int32 Revision = Steps ? Typists[Seat]->Revision : -1;
         const bool ShowProduct = ModelSeat == Seat && Seat == Previous && !Actor->Receipt.IsEmpty() &&
                                  ModelReceipt == Actor->Receipt && Product.Surface.IsValid();
-        const FString Auth = Actor->Id + TEXT("/") + Actor->Receipt + (ShowEdit ? TEXT("/editor") : TEXT("/desk")) +
+        const FString Auth = Actor->Id + TEXT("/") + Actor->Receipt + (Steps ? TEXT("/live") : TEXT("/desk")) +
                              (ShowProduct ? TEXT("/product") : TEXT("/logs"));
         if (Seat != DeskSeat || !Grant.Equals(Auth, ESearchCase::CaseSensitive))
         {
@@ -306,7 +476,7 @@ struct Monitors::FState
             Grant = Auth;
             bRefresh = true;
         }
-        if (!bRefresh && PriorStep == Step)
+        if (!bRefresh && Played == Revision)
         {
             Desktop.Tick();
             return;
@@ -354,40 +524,13 @@ struct Monitors::FState
             }
             View->SetArrayField(TEXT("terminal"), MoveTemp(History));
         }
-        if (ShowEdit)
+        if (Steps)
         {
-            auto Source = MakeShared<FJsonObject>();
-            Source->SetStringField(TEXT("name"), Edit.Name);
-            Source->SetStringField(TEXT("revision"), Edit.Revision);
-            Source->SetStringField(TEXT("operation"), Edit.Operation);
-            Source->SetBoolField(TEXT("diff"), Edit.bDiff);
-            Source->SetBoolField(TEXT("snapshot"), Edit.bSnapshot);
-            Source->SetNumberField(TEXT("offset"), Edit.Offset);
-            Source->SetBoolField(TEXT("truncated"), Edit.bLimited);
-            if (!Edit.Encoding.IsEmpty())
-                Source->SetStringField(TEXT("encoding"), Edit.Encoding);
-            if (!Edit.Eol.IsEmpty())
-                Source->SetStringField(TEXT("eol"), Edit.Eol);
-            if (!Edit.Positions.IsEmpty())
-            {
-                TArray<TSharedPtr<FJsonValue>> Positions;
-                for (int32 Number : Edit.Positions)
-                    Positions.Add(MakeShared<FJsonValueNumber>(Number));
-                Source->SetArrayField(TEXT("positions"), MoveTemp(Positions));
-            }
-            Source->SetNumberField(TEXT("start"), Edit.ObservedChange() ? Edit.ChangeStart : 0);
-            Source->SetNumberField(TEXT("end"), Edit.bSnapshot ? Edit.ChangeEnd : Edit.Lines.Num());
-            Source->SetNumberField(TEXT("step"), Step);
-            auto Strings = [](const TArray<FString>& Values)
-            {
-                TArray<TSharedPtr<FJsonValue>> Items;
-                for (const auto& Value : Values)
-                    Items.Add(MakeShared<FJsonValueString>(Value));
-                return Items;
-            };
-            Source->SetArrayField(TEXT("lines"), Strings(Edit.Lines));
-            Source->SetArrayField(TEXT("paths"), Strings(Edit.Files));
-            View->SetObjectField(TEXT("edit"), Source);
+            TArray<TSharedPtr<FJsonValue>> Paths;
+            for (const FString& File : Edit.Files)
+                Paths.Add(MakeShared<FJsonValueString>(File));
+            Steps->SetArrayField(TEXT("paths"), MoveTemp(Paths));
+            View->SetObjectField(TEXT("live"), Steps);
         }
         if (ShowProduct)
         {
@@ -404,7 +547,7 @@ struct Monitors::FState
         if (FJsonSerializer::Serialize(View, Writer))
         {
             Desktop.Project(Seat, Grant, Data);
-            PriorStep = Step;
+            Played = Revision;
             bRefresh = false;
         }
         else
@@ -415,6 +558,7 @@ struct Monitors::FState
     ~FState()
     {
         Desktop.Clear();
+        Board.Clear();
         for (FPanel& Screen : Panels)
         {
             if (UProceduralMeshComponent* Component = Screen.Mesh.Get())
@@ -424,8 +568,8 @@ struct Monitors::FState
 };
 
 Monitors::Monitors(UWorld* World, AActor* Owner, UMaterialInterface* ScreenBase, UMaterialInterface* ViewBase,
-                   DeskBrowser& Desktop)
-    : State(MakeUnique<FState>(World, Owner, ScreenBase, ViewBase, Desktop))
+                   DeskBrowser& Desktop, DeskBrowser& Board)
+    : State(MakeUnique<FState>(World, Owner, ScreenBase, ViewBase, Desktop, Board))
 {
 }
 
@@ -510,7 +654,18 @@ void Monitors::Add(int32 Seat, const FTransform& Frame, float WidthCm, float Hei
     State->Seats.FindOrAdd(Seat);
 }
 
-void Monitors::Update(int32 Seat, TSharedPtr<FJsonObject> Job, const CanopyMotion::FDeskReplay& Replay)
+void Monitors::Follow(int32 Seat, const CanopyMotion::FTypist& Typist)
+{
+    if (Seat >= 0 && Seat < EmptyDesk)
+        State->Typists[Seat] = &Typist;
+}
+
+const TArray<int32>& Monitors::Near() const
+{
+    return State->Around;
+}
+
+void Monitors::Update(int32 Seat, TSharedPtr<FJsonObject> Job)
 {
     FReceipt& Existing = State->Seats.FindOrAdd(Seat);
     FReceipt Latest = FReceipt::Read(Job);
@@ -531,15 +686,7 @@ void Monitors::Update(int32 Seat, TSharedPtr<FJsonObject> Job, const CanopyMotio
     Existing = MoveTemp(Latest);
     for (FPanel& Screen : State->Panels)
         if (Screen.Seat == Seat)
-        {
             Screen.bDirty = true;
-            // A late selection can join an in-progress edit, never restart it.
-            const FEdit& Edit = Existing.Edit;
-            const bool bMatched = Screen.Role == EDeskPanel::Editor && (!Edit.bSnapshot || Edit.ObservedChange()) &&
-                                  !Edit.Lines.IsEmpty() && !Edit.Operation.IsEmpty() && !Edit.Revision.IsEmpty() &&
-                                  Edit.Timestamp == Replay.Stamp;
-            Screen.ReplayStart = bMatched ? Replay.Start : -1.;
-        }
 }
 
 void Monitors::Product(int32 Seat, const FString& Receipt, const FString& Format, UTexture* Texture, int32 Triangles,
@@ -619,7 +766,7 @@ void Monitors::Language(TSharedPtr<FJsonObject> Lexicon)
         Screen.bDirty = true;
 }
 
-void Monitors::Tick(double Seconds, const Film& Camera)
+void Monitors::Tick(double Seconds, double Rate, const Film& Camera)
 {
     UWorld* World = State->World.Get();
     if (!World || !FApp::CanEverRender())
@@ -642,28 +789,21 @@ void Monitors::Tick(double Seconds, const Film& Camera)
         State->Previous = Selected;
         State->bRevoked = false;
     }
+    State->Survey(Camera);
     // Erase all other source, including late arrivals for a former seat. A
     // return visit must wait for another observation from the controller.
     for (auto& Pair : State->Seats)
-        if ((Pair.Key != Selected || State->bRevoked) && !Pair.Value.Edit.Lines.IsEmpty())
+        if (!State->Watched(Pair.Key) && !Pair.Value.Edit.Lines.IsEmpty())
             Pair.Value.Edit = {};
 
     const int32 Frame = FMath::FloorToInt(FMath::Fmod(FMath::Max(0., Seconds), 43200.) * RefreshHz);
-    // In a free orbit select the nearest facing display for typography only.
-    // Changing camera distance never grants access to a source excerpt.
+    // In a free orbit or on foot the nearest facing display gets full detail.
     int32 MainSeat = Selected;
     double Closest = 720.;
-    int32 MainStep = ReplaySteps;
     for (const FPanel& Screen : State->Panels)
     {
         if (Screen.Role != EDeskPanel::Editor)
             continue;
-        if (Selected == Screen.Seat && Screen.ReplayStart >= 0.)
-        {
-            const double Progress =
-                (Seconds - Screen.ReplayStart) * ReplaySteps / CanopyMotion::FDeskReplay::Duration;
-            MainStep = FMath::FloorToInt(FMath::Clamp(Progress, 0., double(ReplaySteps)));
-        }
         if (Selected >= 0)
             continue;
         const auto Delta = EyeCm - Screen.Center;
@@ -675,7 +815,11 @@ void Monitors::Tick(double Seconds, const Film& Camera)
             MainSeat = Screen.Seat;
         }
     }
-    State->Present(MainSeat, MainStep);
+    // The page paints a few frames behind the hands. Send it slightly ahead.
+    for (DeskBrowser* Page : {&State->Desktop, &State->Board})
+        Page->Clock(Seconds + .07 * Rate, Rate);
+    State->Present(MainSeat);
+    State->Sheet();
     UTextureRenderTarget2D* Atlas = State->DeskSeat >= 0 ? State->Desktop.Atlas() : nullptr;
     struct FRequest
     {
@@ -693,10 +837,14 @@ void Monitors::Tick(double Seconds, const Film& Camera)
         const auto& Job = State->Seats.FindChecked(Screen.Seat);
         const double Distance = FVector::Dist(EyeCm, Screen.Center);
         const bool Large = MainSeat == Screen.Seat && Atlas;
-        const bool HasTile = !Job.Id.IsEmpty() && State->OnWall[Screen.Seat] == Job.Id + Job.Receipt;
+        const bool HasTile =
+            !Job.Id.IsEmpty() && State->OnWall[Screen.Seat] == Job.Id + Job.Receipt && !State->Withdrawn(Screen.Seat);
         auto* Source = Large ? Atlas : State->Wall.Get();
         const int32 Tile = Large ? INDEX_NONE : !Source ? -2 : HasTile ? Screen.Seat : EmptyDesk;
-        const uint64 Revision = Large ? State->Desktop.Serial() : State->WallSerial;
+        // Only a desk that is typing follows each paint of the sheet.
+        const uint64 Revision = Large                            ? State->Desktop.Serial()
+                                : State->LiveOnWall[Screen.Seat] ? (uint64(1) << 40) + State->WallPaint
+                                                                 : State->WallSerial;
         const FDeskProduct* Product = nullptr;
         if (Large && Screen.Role == EDeskPanel::Actions && Selected == Screen.Seat && State->ModelSeat == Selected &&
             !State->bRevoked && !Job.Receipt.IsEmpty() && Job.Receipt == State->ModelReceipt)

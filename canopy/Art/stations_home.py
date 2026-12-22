@@ -124,6 +124,18 @@ def keyboard(b):
     b.box((0.176, 0.068, 0.018), (0.019, 0.0018, 0.001), "ready")
 
 
+def mouse(b):
+    """The operator slides this one, so it is not part of the table mesh."""
+    b.lathe(
+        (0, 0, 0),
+        [(0, 0.020), (0.004, 0.033), (0.016, 0.032), (0.027, 0.024), (0.031, 0.016)],
+        "black",
+        n=16,
+        oval=1.62,
+    )
+    b.box((0, -0.018, 0.030), (0.006, 0.021, 0.004), "gray", 0.002)
+
+
 def cad_mouse(b):
     b.lathe(
         (0, 0, 0),
@@ -192,14 +204,6 @@ def table(b):
     b.box((0, -0.478, 0.741), (0.844, 0.374, 0.002), "slate", 0.030, n=5)
     with b.at((0, -0.435, 0.742), pi):
         keyboard(b)
-    b.lathe(
-        (-0.300, -0.439, 0.742),
-        [(0, 0.020), (0.004, 0.033), (0.016, 0.032), (0.027, 0.024), (0.031, 0.016)],
-        "black",
-        n=16,
-        oval=1.62,
-    )
-    b.box((-0.300, -0.457, 0.772), (0.006, 0.021, 0.004), "gray", 0.002)
     b.box((-0.666, -0.888, 0.758), (0.226, 0.165, 0.036), "dark", 0.027, 0.005, n=4)
     b.box((-0.666, -0.888, 0.778), (0.218, 0.157, 0.008), "gray", 0.025, 0.002, n=4)
     for x in (-0.72, -0.693, -0.666):
@@ -618,6 +622,11 @@ def offices(shop):
                 seat = axis @ xf((0, SEAT_Y * s, 0), pi if s < 0 else 0.0)
                 shop.anchor(f"Seat_{seat_no:02}", seat)
                 shop.instance("Oak lift desk", seat, table)
+                hand = seat @ xf((-0.300, -0.439, 0.742))
+                pivot = shop.anchor(f"Mouse_{seat_no:02}", hand, move=f"Mouse_{seat_no:02}")
+                body = shop.instance("Pointing device", hand, mouse)
+                body.parent = pivot
+                body.matrix_world = hand
                 desk_displays.mount(shop, seat, seat_no)
                 cover = "slate" if (seat_no + pod) % 5 else "saddle"
                 shop.instance("Swivel | " + cover, seat, lambda b: chair(b, cover))

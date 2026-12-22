@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Dom/JsonObject.h"
+#include "Typist.h"
 
 // One read-only observer projection. Never retain JSON payloads in display state.
 namespace Canopy::MonitorFeed
@@ -366,4 +367,117 @@ struct FReceipt
         return Data;
     }
 };
+
+inline CanopyMotion::FText16 Units(const FString& Text)
+{
+    CanopyMotion::FText16 Out;
+    Out.reserve(Text.Len());
+    for (TCHAR C : Text)
+        Out.push_back(char16_t(C));
+    return Out;
+}
+
+inline FString Text(const CanopyMotion::FText16& Units)
+{
+    FString Out;
+    Out.Reserve(int32(Units.size()));
+    for (char16_t C : Units)
+        Out.AppendChar(TCHAR(C));
+    return Out;
+}
+
+// One editor page: [line, before, after, has before, has after] per block.
+inline bool Sheet(const TSharedPtr<FJsonValue>& Value, CanopyMotion::FDeskItem& Item)
+{
+    const FObject* Page = nullptr;
+    const TArray<TSharedPtr<FJsonValue>>* Blocks = nullptr;
+    if (!Value || !Value->TryGetObject(Page) || !Page || !*Page)
+        return false;
+    const FString Name = Field(*Page, TEXT("name"), 128);
+    if (!FileName(Name) || !(*Page)->TryGetArrayField(TEXT("blocks"), Blocks) || !Blocks || Blocks->IsEmpty() ||
+        Blocks->Num() > 64)
+        return false;
+    int32 Size = 0;
+    for (const auto& Entry : *Blocks)
+    {
+        const TArray<TSharedPtr<FJsonValue>>* Fields = nullptr;
+        double Line = 0.;
+        FString Before, After;
+        bool Old = false, New = false;
+        if (!Entry || !Entry->TryGetArray(Fields) || !Fields || Fields->Num() != 5 ||
+            !(*Fields)[0]->TryGetNumber(Line) || !(*Fields)[1]->TryGetString(Before) ||
+            !(*Fields)[2]->TryGetString(After) || !(*Fields)[3]->TryGetBool(Old) || !(*Fields)[4]->TryGetBool(New) ||
+            !(Line >= -1. && Line <= 9999999.))
+            return false;
+        Size += Before.Len() + After.Len();
+        if (Size > 8192 || !Printable(Before.Replace(TEXT("\n"), TEXT(" ")), 8192) ||
+            !Printable(After.Replace(TEXT("\n"), TEXT(" ")), 8192))
+            return false;
+        if (Old && New && Before == After)
+            Item.Hunks.push_back({int(Line), Units(Before)});
+        else
+        {
+            auto Hunk = CanopyMotion::Replacement(int(Line), Units(Before), Units(After));
+            Hunk.Drop = !New;
+            Item.Hunks.push_back(MoveTemp(Hunk));
+        }
+    }
+    const FString Op = Field(*Page, TEXT("op"), 8);
+    Item.File = Units(Name);
+    Item.Operation = TCHAR_TO_UTF8(*Op);
+    Item.Partial = Flag(*Page, TEXT("partial"));
+    return true;
+}
+
+// The steps of a watched desk, oldest first: written code, commands, searches
+// and opened files. The observer has already masked private values.
+inline std::vector<CanopyMotion::FDeskItem> Steps(const FObject& Job)
+{
+    using namespace CanopyMotion;
+    std::vector<FDeskItem> Result;
+    auto Bytes = [](const FString& Value) { return std::string(TCHAR_TO_UTF8(*Value)); };
+    const TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
+    if (!Job || !Job->TryGetArrayField(TEXT("work"), Rows) || !Rows || Rows->Num() > 8)
+        return Result;
+    for (const auto& Entry : *Rows)
+    {
+        const TArray<TSharedPtr<FJsonValue>>* Fields = nullptr;
+        if (!Entry || !Entry->TryGetArray(Fields) || !Fields || Fields->Num() != 7)
+            continue;
+        const auto& R = *Fields;
+        double Serial = 0., Stamp = 0., Code = 0.;
+        FString Kind, State, Line;
+        if (!R[0] || !R[0]->TryGetNumber(Serial) || !R[1] || !R[1]->TryGetString(Kind) || !R[2] ||
+            !R[2]->TryGetString(State) || !R[3] || !R[3]->TryGetNumber(Stamp) || !R[4] || !R[5] ||
+            !R[5]->TryGetString(Line) || !(Serial >= 1. && Serial < 9e15) ||
+            !(Stamp >= 1. && Stamp < 253402214399000.) || Line.IsEmpty() || Line.Len() > 260 ||
+            !Printable(Line.Replace(TEXT("\n"), TEXT(" ")), 260))
+            continue;
+        FDeskItem Item;
+        const bool Paged = Sheet(R[6], Item);
+        if (Kind == TEXT("code") && Paged)
+            Item.Step = EDeskStep::Edit;
+        else if (Kind == TEXT("command"))
+            Item.Step = EDeskStep::Command;
+        else if (Kind == TEXT("find"))
+            Item.Step = EDeskStep::Find;
+        else if (Kind == TEXT("open") && FileName(Line))
+            Item.Step = EDeskStep::Open;
+        else
+            continue;
+        // One call can both write a file and run it.
+        Item.Id = (Item.Step == EDeskStep::Edit ? "e" : "s") + std::to_string(std::int64_t(Serial));
+        Item.Stamp = std::int64_t(Stamp);
+        Item.Text = Units(Line);
+        Item.State = Bytes(Status(State));
+        if (R[4]->Type == EJson::Number && R[4]->TryGetNumber(Code) && Code == FMath::FloorToDouble(Code) &&
+            FMath::Abs(Code) < 4294967296.)
+        {
+            Item.HasExit = true;
+            Item.Exit = std::int64_t(Code);
+        }
+        Result.push_back(MoveTemp(Item));
+    }
+    return Result;
+}
 } // namespace Canopy::MonitorFeed

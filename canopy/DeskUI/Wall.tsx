@@ -1,13 +1,15 @@
-/** Public, low-resolution desktops for the rest of the studio. */
-import { memo, useMemo } from "react";
+/** Low-resolution desktops for the rest of the studio. A desk near the camera
+ * can also carry its live steps, with the person's source permission. */
+import { memo, useMemo, useRef } from "react";
 import { FolderPlus } from "lucide-react";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
 import { Surface } from "./adapter";
-import type { DeskData, WallData } from "./contract";
+import type { DeskData, LiveDesk, WallData } from "./contract";
 import { Current, useT } from "./i18n";
 import { Thread } from "./thread/Thread";
 import { Inspector } from "./Inspector";
+import { MiniEditor } from "./MiniEditor";
 import "./wall.css";
 
 const IDLE = 38;
@@ -99,7 +101,7 @@ const PANELS = ["thread", "center", "tools"] as const;
 
 // Only public, scalar properties enter the memoized cell. A new roster packet
 // cannot repaint all 114 screens just because it has new object identities.
-const Cell = memo(function Cell(seat: PublicSeat) {
+const Cell = memo(function Cell(seat: PublicSeat & { live?: LiveDesk }) {
   const inactive = seat.seat === IDLE;
   const data: DeskData = {
     ...seat,
@@ -128,7 +130,7 @@ const Cell = memo(function Cell(seat: PublicSeat) {
                 data-cabinet={role}
                 className="relative isolate flex h-full w-full overflow-hidden bg-background text-foreground"
               >
-                {role !== "tools" && <Sidebar width={260} />}
+                {role !== "tools" && !seat.live && <Sidebar width={260} />}
                 <main className="relative flex min-w-0 flex-1 flex-col">
                   <div className="h-8 shrink-0" data-testid="caption-rule" />
                   <div className="jarvis-sheet relative flex min-h-0 flex-1 flex-col">
@@ -138,6 +140,8 @@ const Cell = memo(function Cell(seat: PublicSeat) {
                         <Inspector />
                       ) : inactive && role === "center" ? (
                         <EmptyThread />
+                      ) : role === "center" && seat.live ? (
+                        <MiniEditor live={seat.live} />
                       ) : (
                         <Thread data={data} />
                       )}
@@ -158,12 +162,32 @@ export function Wall({ wall }: { wall: WallData }) {
   // vocabulary used by the public views and react to a real language change.
   const key = JSON.stringify(LABELS.map((k) => [k, wall.words[k] || ""]));
   const words = useMemo(() => Object.fromEntries(JSON.parse(key)), [key]);
+  // Each packet is fresh JSON. Keep the object of an unchanged desk, so its
+  // keys keep playing and no other screen repaints.
+  const known = useRef(new Map<number, { text: string; live: LiveDesk }>());
+  const liveSeat = (index: number, live?: LiveDesk) => {
+    if (!live) {
+      known.current.delete(index);
+      return undefined;
+    }
+    const text = JSON.stringify(live);
+    if (known.current.get(index)?.text !== text) known.current.set(index, { text, live });
+    return known.current.get(index)!.live;
+  };
   return (
     <div data-wall="" aria-hidden="true">
       {Array.from({ length: IDLE }, (_, index) => {
         const row = wall.seats[index];
         if (!row || row.seat !== index) return null;
-        return <Cell key={index} {...publicSeat(row, index)} lang={wall.lang} words={words} />;
+        return (
+          <Cell
+            key={index}
+            {...publicSeat(row, index)}
+            live={liveSeat(index, row.live)}
+            lang={wall.lang}
+            words={words}
+          />
+        );
       })}
       <Cell key={IDLE} {...publicSeat({ state: "idle" }, IDLE)} lang={wall.lang} words={words} />
     </div>

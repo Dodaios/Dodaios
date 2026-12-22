@@ -47,6 +47,7 @@ APPS = frozenset(
 )
 MAX_MODEL = 64 * 1024 * 1024
 DESK_VIEWS = frozenset(("seat", "trio", "tools", "files", "face", "code", "hands"))
+NEAR_DESKS = 6
 CAMERAS = DESK_VIEWS | {"view", "pick", "team", "map"}
 
 
@@ -106,6 +107,8 @@ class Station:
         self.camera_pending = None
         self.camera_sent_at = 0.0
         self.camera_supported = False
+        # Occupied desks around the camera, nearest first. Reported by the game.
+        self.near: tuple[int, ...] = ()
         self.selected_uid = ""
         self._displayed = None
         self._holding = False
@@ -770,6 +773,7 @@ class Station:
         self.forget_windows()
         self.stats = {}
         self.stats_at = 0.0
+        self.near = ()
         self.camera_pending = None
         self.selected_uid = ""
         self.redact()
@@ -1099,6 +1103,14 @@ class Station:
                 or event.get("ready") is not False
             ):
                 return
+        near = event.get("near", [])
+        if (
+            not isinstance(near, list)
+            or len(near) > NEAR_DESKS
+            or any(type(i) is not int or i not in range(38) for i in near)
+            or len(set(near)) != len(near)
+        ):
+            return
         marks = event.get("pins", [])
         if (
             not isinstance(marks, list)
@@ -1252,6 +1264,9 @@ class Station:
             event["flight"] = flight
             if flight["stage"] == 0 and self.stats.get("flight", {}).get("stage"):
                 self.pilot = None
+        if tuple(near) != self.near:
+            self.near = tuple(near)
+            self.recheck.set()
         self.stats = event
         self.stats_at = time.monotonic()
         if self.game.alive and not self.game.stopping:
@@ -1289,7 +1304,15 @@ class Station:
                         else -1
                     )
                     uid = self.selected_uid if seat >= 0 and self.expose else ""
-                    snapshot = await asyncio.to_thread(self.feed.frame, [uid] if uid else [])
+                    # A walk past the desks shows the same excerpts as a visit.
+                    # The person's source switch governs both.
+                    around = {
+                        i: self.seats.identity(i)
+                        for i in self.near
+                        if self.expose and i != seat and self.render_attached()
+                    }
+                    watched = [i for i in (uid, *around.values()) if i]
+                    snapshot = await asyncio.to_thread(self.feed.frame, watched)
                 if self._holding:
                     # A read that was already running when the camera moved
                     # may revoke continuity. It can never grant a new seat.
@@ -1330,6 +1353,8 @@ class Station:
                 preview = snapshot["excerpts"].get(uid)
                 if uid:
                     delay = 0.24
+                elif around:
+                    delay = 0.35
                 elif any(r and r.get("active") for r in rows):
                     delay = 0.55
                 if uid and preview and visible[seat]:
@@ -1359,9 +1384,21 @@ class Station:
                 self._displayed = self._desk_key() if projecting else None
                 self._displayed_at = time.monotonic()
                 self._holding = False
+                # Commands and neighbouring desks exist only in the picture. The
+                # receiver keeps the edit of the one desk a person selected.
+                scene = list(visible)
+                for i, actor in {seat: uid, **around}.items():
+                    if actor and scene[i] and scene[i]["id"] == actor:
+                        preview = snapshot["excerpts"].get(actor)
+                        scene[i] = {
+                            **scene[i],
+                            **({"excerpt": preview} if preview else {}),
+                            "work": snapshot["work"].get(actor, []),
+                        }
                 self.bus.send(
                     {
                         **self.frame,
+                        "agents": scene,
                         "words": {
                             **self.words.get(self.language, {}),
                             "language": self.language,

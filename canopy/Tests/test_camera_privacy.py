@@ -75,6 +75,7 @@ class Feed:
                 for actor in self.actors
                 if actor["id"] in ids
             },
+            work={i: [[7, "command", "running", 123, None, "step-" + i[:4]]] for i in ids},
         )
 
 
@@ -153,6 +154,34 @@ class CameraPrivacy(unittest.IsolatedAsyncioTestCase):
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+    async def test_a_walk_shows_neighbours_only_in_the_picture_and_only_with_permission(self):
+        s = self.station
+        s.on_stats(stats(selected=-1, view="player", near=[1]))
+        n = len(self.frames())
+        task = asyncio.create_task(s.observe())
+        try:
+            await until(lambda: any("step-2222" in str(f) for f in self.frames()[n:]))
+            scene = self.frames()[-1]
+            self.assertFalse(scene["projecting"])
+            self.assertNotIn("excerpt", scene["agents"][0])
+            self.assertEqual(scene["agents"][1]["excerpt"]["agent_id"], "2" * 20)
+            self.assertNotIn("excerpt", str(s.frame))
+            self.assertNotIn("step-", str(s.frame))
+            s.expose = False
+            s.redact()
+            s.recheck.set()
+            n = len(self.frames())
+            await until(lambda: len(self.frames()) > n)
+            self.assertNotIn("excerpt", str(self.frames()[n - 1 :]))
+            self.assertNotIn("step-", str(self.frames()[n - 1 :]))
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        for near in ([0] * 2, [38], [True], list(range(7)), "0", None):
+            before = s.stats
+            s.on_stats(stats(selected=-1, view="player", near=near))
+            self.assertIs(s.stats, before)
 
     def redacted(self):
         self.assertTrue(self.frames())

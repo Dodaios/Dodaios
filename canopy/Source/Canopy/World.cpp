@@ -141,12 +141,15 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
     }
     if (!Desktop)
         Desktop = MakeShared<DeskBrowser>();
-    Screens =
-        MakeUnique<Monitors>(Space, Draw.Host, Draw.Finish(TEXT("Display")), Draw.Finish(TEXT("Viewport")), *Desktop);
+    if (!Board)
+        Board = MakeShared<DeskBrowser>();
+    Screens = MakeUnique<Monitors>(Space, Draw.Host, Draw.Finish(TEXT("Display")), Draw.Finish(TEXT("Viewport")),
+                                   *Desktop, *Board);
     auto* Studio = Draw.Load(TEXT("review"));
     Draw.Place(Studio);
     Conference = MakeUnique<Review>(Draw, Studio);
     People = MakeUnique<Team>(Draw, Desks, Shell, *Screens, Studio, AirService);
+    People->Mice(Desks, Fixtures);
     Press = MakeUnique<Publication>(*this);
     Line = MakeUnique<Workshop>(*this);
     Guide = MakeUnique<Neighbors>(Draw, Desks->Neighbors);
@@ -467,7 +470,7 @@ void World::Change(int32 Id)
         Floor = MakeUnique<Setting>(Space, Camera, Id);
         if (Floor->Ready)
             PrepareTravel();
-        if (Floor->Desktop && FApp::CanEverRender())
+        if (Floor->Board && FApp::CanEverRender())
             FirstDisplayDeadline = FPlatformTime::Seconds() + 16.;
     }
     Ready = Floor->Ready;
@@ -625,7 +628,7 @@ void World::Report()
     // Only the first reveal needs to wait for an authorized desk paint.
     if (Ready && FirstDisplayDeadline > 0.)
     {
-        if (Floor->Desktop && Floor->Desktop->Serial() > 0)
+        if (Floor->Board && Floor->Board->Serial() > 0)
         {
             FirstDisplayDeadline = 0.;
             UE_LOG(LogTemp, Display, TEXT("Canopy entry: workstation paint confirmed"));
@@ -685,6 +688,10 @@ void World::Report()
                 M->SetNumberField(TEXT("progress"), Floor->Line->Progress(Floor->Exhibited));
         }
         M->SetArrayField(TEXT("pins"), Camera.Pins(Floor->People->Spots));
+        TArray<TSharedPtr<FJsonValue>> Near;
+        for (int32 Seat : Floor->Screens->Near())
+            Near.Add(MakeShared<FJsonValueNumber>(Seat));
+        M->SetArrayField(TEXT("near"), MoveTemp(Near));
     }
     if (auto* Viewport = Space->GetGameViewport(); Viewport && Viewport->Viewport)
     {
@@ -741,7 +748,7 @@ void World::Tick(float DeltaSeconds)
         Floor->Guide->Play(Camera, DT);
         Floor->Daylight->Update(SceneTime, Time, Map, Camera.Now.Range);
         Floor->People->Reflect(Floor->Draw, Camera.Eye, Time);
-        Floor->Screens->Tick(SceneTime, Camera);
+        Floor->Screens->Tick(SceneTime, Paused ? 0. : Rate, Camera);
         Floor->Press->Update(SceneTime, Camera);
         Floor->Conference->Update(SceneTime, Camera.Eye);
     }

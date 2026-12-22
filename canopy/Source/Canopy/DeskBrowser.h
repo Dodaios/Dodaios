@@ -20,6 +20,8 @@ public:
     void Project(int32 Seat, const FString& Receipt, const FString& Json);
     void Clear();
     void Tick();
+    // The page plays each keystroke itself. Only the studio clock crosses over.
+    void Clock(double Seconds, double Rate);
 
     // Null while loading, on invalidation, or before the first authorized paint.
     UTextureRenderTarget2D* Atlas() const;

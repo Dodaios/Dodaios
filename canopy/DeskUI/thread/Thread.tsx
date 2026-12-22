@@ -38,7 +38,8 @@ import {
 } from "canopy:thread-parts";
 import { PetMark, Surface } from "../adapter";
 import { useDesk } from "../i18n";
-import type { DeskAction, DeskData, DeskEdit } from "../contract";
+import { elapsed, usePlayback } from "../playback";
+import type { DeskAction, DeskData, LiveEdit } from "../contract";
 
 const marks: Record<string, ReactNode> = {
   writing: <Pencil />,
@@ -106,7 +107,7 @@ function Picker({
   );
 }
 
-// A replay changes the editor step on each frame. Keep the actual composer
+// A keystroke can change the editor on each frame. Keep the actual composer
 // controls mounted throughout that animation.
 function Model() {
   const t = useT();
@@ -198,23 +199,24 @@ function Step({ action, words }: { action: DeskAction; words: DeskData["words"] 
   );
 }
 
-function EditEvidence({ edit, words }: { edit: DeskEdit; words: DeskData["words"] }) {
-  const label = edit.snapshot
-    ? words.saved_view
-    : edit.operation === "create"
-      ? words.created
-      : words.edited;
-  const lines = edit.diff
-    ? edit.lines.map((value) => ({
-        kind: value[0] === "+" ? ("add" as const) : ("del" as const),
-        text: value.slice(1),
-      }))
-    : [];
-  // The typed replay lives on the editor surface. Show the related work on
-  // the thread only after that replay, and never reconstruct unseen lines.
-  const showDiff = edit.diff && edit.step >= 28 && lines.length > 0;
-  const start = edit.start < edit.end ? Math.max(0, edit.start - 2) : 0;
-  const showCode = !edit.diff && edit.step >= 28 && edit.lines.length > 0;
+function EditEvidence({ edit, words }: { edit: LiveEdit; words: DeskData["words"] }) {
+  const label = edit.operation === "create" ? words.created : words.edited;
+  // The conversation shows the change only after the hands have saved it.
+  const saved = usePlayback(
+    () => elapsed(edit.start) >= edit.commit,
+    String,
+    edit.start + edit.commit / 1000 + 0.2,
+  );
+  const rows = (text: string, kind: "add" | "del") =>
+    text ? text.split("\n").map((line) => ({ kind, text: line })) : [];
+  const lines = edit.hunks
+    .filter((hunk) => hunk.remove > 0 || hunk.text)
+    .flatMap((hunk) => [
+      ...rows(hunk.old, "del"),
+      ...(hunk.drop
+        ? []
+        : rows(hunk.old.slice(0, hunk.at) + hunk.text + hunk.old.slice(hunk.at + hunk.remove), "add")),
+    ]);
   return (
     <StepRow
       icon={edit.operation === "create" ? <FilePlus2 /> : <Pencil />}
@@ -226,7 +228,7 @@ function EditEvidence({ edit, words }: { edit: DeskEdit; words: DeskData["words"
       startOpen
       testId="thread-screen-edit"
     >
-      {showDiff ? (
+      {saved && lines.length > 0 ? (
         <div className="[&_pre]:!max-h-[88px]">
           <DiffView
             files={[
@@ -241,10 +243,6 @@ function EditEvidence({ edit, words }: { edit: DeskEdit; words: DeskData["words"
             ]}
           />
         </div>
-      ) : showCode ? (
-        <pre className="m-0 max-h-28 overflow-hidden rounded-lg border border-border px-3 py-2 font-mono text-xs leading-5 text-foreground-secondary">
-          {edit.lines.slice(start, start + 4).join("\n")}
-        </pre>
       ) : null}
     </StepRow>
   );
@@ -252,7 +250,8 @@ function EditEvidence({ edit, words }: { edit: DeskEdit; words: DeskData["words"
 
 function Timeline({ data }: { data: DeskData }) {
   const t = useT();
-  const { words, edit } = data;
+  const { words } = data;
+  const edit = data.live?.edit;
   const recent = data.recent.slice(0, 4).reverse();
   const shell = data.shell && data.shell !== "Shell" ? data.shell : "";
   const liveCommand = data.running && data.shellState === "running";
@@ -428,7 +427,7 @@ function Overview({ data }: { data: DeskData }) {
 
 export const Thread = memo(function Thread({ data }: { data: DeskData }) {
   const side = useContext(Surface) === "thread";
-  if (side && !data.edit) return <Overview data={data} />;
+  if (side && !data.live) return <Overview data={data} />;
   const mark = providerFor(data.runner);
   const title = data.project || mark?.label || data.label || data.words.agent;
   return (

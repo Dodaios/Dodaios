@@ -201,6 +201,7 @@ def test_start_rejects_linked_station_even_if_bytes_match(
         "_KESTREL_SHA256",
         "_KESTREL_UHD_SHA256",
         "_QUALITY_SHA256",
+        "_VISTA_SHA256",
         "_HORIZON_SHA256",
         "_KESTREL_FLIGHT_SHA256",
         "_KESTREL_INTERIOR_SHA256",

@@ -9,8 +9,11 @@ import {
   languageName,
   monaco,
 } from "canopy:editor-runtime";
-import type { DeskData, DeskEdit } from "../contract";
-import { project, type WindowFrame } from "./projection";
+import { Code2 } from "lucide-react";
+import type { DeskData, LiveEdit } from "../contract";
+import { useT } from "../i18n";
+import { elapsed, liveUntil, pageAt, pageId, pageOf, usePlayback, type Page } from "../playback";
+import { spots } from "../spots";
 import "./editor.css";
 
 function gutter(numbers: number[]) {
@@ -22,16 +25,22 @@ function gutter(numbers: number[]) {
   };
 }
 
-function createSurface(node: HTMLDivElement, frame: WindowFrame, language: string) {
+function createSurface(node: HTMLDivElement, page: Page, language: string) {
   applyTheme(document.documentElement.classList.contains("dark"));
-  const text = monaco.editor.createModel(frame.source, language);
-  const before = frame.before !== undefined ? monaco.editor.createModel(frame.before, language) : null;
-  const options = {
+  const text = monaco.editor.createModel(page.source, language);
+  // Offsets count one unit per line break, whatever the platform prefers.
+  text.setEOL(monaco.editor.EndOfLineSequence.LF);
+  const editor = monaco.editor.create(node, {
     ...EDITOR_OPTIONS,
-    // Monaco measures a nested diff container before its first font/layout
-    // pass. Start both panes at the size of the mounted desktop surface.
+    // Zoomed like an editor that a visitor reads from behind the chair.
+    fontSize: 19,
+    lineHeight: 27,
+    minimap: { enabled: false },
+    // Monaco measures before its first font and layout pass. Start at the
+    // size of the mounted desktop surface.
     dimension: { width: node.clientWidth, height: node.clientHeight },
     theme: "jarvis",
+    model: text,
     readOnly: true,
     domReadOnly: true,
     contextmenu: false,
@@ -43,135 +52,177 @@ function createSurface(node: HTMLDivElement, frame: WindowFrame, language: strin
     wordBasedSuggestions: "off" as const,
     quickSuggestions: false,
     tabIndex: -1,
-    ...gutter(frame.numbers),
+    ...gutter(page.numbers),
     renderLineHighlightOnlyWhenFocus: false,
     cursorBlinking: "solid" as const,
-  };
-  forceTokenizeVisible(text, frame.line);
-  const diff = before
-    ? monaco.editor.createDiffEditor(node, {
-        ...options,
-        minimap: { enabled: false },
-        stickyScroll: { enabled: false },
-        scrollbar: { ...EDITOR_OPTIONS.scrollbar, vertical: "hidden", verticalScrollbarSize: 0 },
-        originalEditable: false,
-        renderSideBySide: true,
-        useInlineViewWhenSpaceIsLimited: true,
-        renderSideBySideInlineBreakpoint: 900,
-      })
-    : null;
-  // Own the debounced comparison as well as both text models. A receipt
-  // can be revoked while Monaco still has a recomputation scheduled.
-  const comparison = before && diff ? diff.createViewModel({ original: before, modified: text }) : null;
-  if (before && diff && comparison) {
-    forceTokenizeVisible(before);
-    diff.setModel(comparison);
-    diff.getOriginalEditor().updateOptions(gutter(frame.beforeNumbers));
-  }
-  const editor = diff?.getModifiedEditor() ?? monaco.editor.create(node, { ...options, model: text });
+  });
   const marks = editor.createDecorationsCollection();
+  let numbers = page.numbers.join(",");
   let active = true;
   // CEF can have its first frame ready before the local mono face is decoded.
   const metrics = () => {
     if (!active) return;
     monaco.editor.remeasureFonts();
-    (diff ?? editor).layout({ width: node.clientWidth, height: node.clientHeight });
-    diff?.getOriginalEditor().render(true);
+    editor.layout({ width: node.clientWidth, height: node.clientHeight });
     editor.render(true);
   };
   if (document.fonts) void document.fonts.ready.then(metrics);
   return {
-    paint(next: WindowFrame, edit: DeskEdit) {
+    /** Where a character is on the page, for the operator's arrow. */
+    locate(offset: number) {
+      const place = editor.getScrolledVisiblePosition(text.getPositionAt(offset));
+      const box = node.getBoundingClientRect();
+      const scale = node.clientWidth ? box.width / node.clientWidth : 1;
+      return place && { x: box.left + place.left * scale, y: box.top + (place.top + 13) * scale };
+    },
+    paint(next: Page, created: boolean) {
       if (text.getValue() !== next.source) text.setValue(next.source);
-      if (before && before.getValue() !== next.before) before.setValue(next.before ?? "");
-      forceTokenizeVisible(text, next.line);
-      const position = { lineNumber: next.line, column: next.column };
-      editor.setPosition(position);
-      const hints = [];
-      if (next.caret && !diff) {
-        const color = edit.operation === "create" ? "added" : "modified";
-        hints.push({
-          range: new monaco.Range(next.begin + 1, 1, next.line, 1),
-          options: { isWholeLine: true, linesDecorationsClassName: "jarvis-gutter-" + color },
-        });
+      const rows = next.numbers.join(",");
+      if (rows !== numbers) {
+        numbers = rows;
+        editor.updateOptions(gutter(next.numbers));
       }
-      if (next.caret)
+      const caret = text.getPositionAt(next.caret);
+      forceTokenizeVisible(text, caret.lineNumber);
+      editor.setPosition(caret);
+      const point = monaco.Range.fromPositions(caret);
+      const hints: { range: InstanceType<typeof monaco.Range>; options: object }[] = next.touched.map(
+        ([from, to]) => ({
+          range: new monaco.Range(from, 1, to, 1),
+          options: {
+            isWholeLine: true,
+            linesDecorationsClassName: "jarvis-gutter-" + (created ? "added" : "modified"),
+          },
+        }),
+      );
+      if (next.selection)
         hints.push({
-          range: new monaco.Range(next.line, next.column, next.line, next.column),
-          options: { afterContentClassName: "canopy-observed-caret", showIfCollapsed: true },
+          range: monaco.Range.fromPositions(
+            text.getPositionAt(next.selection[0]),
+            text.getPositionAt(next.selection[1]),
+          ),
+          options: { inlineClassName: "canopy-selection" },
+        });
+      hints.push({
+        range: point,
+        options: { beforeContentClassName: "canopy-observed-caret", showIfCollapsed: true },
+      });
+      if (next.ghost)
+        hints.push({
+          range: point,
+          options: {
+            showIfCollapsed: true,
+            after: { content: next.ghost, inlineClassName: "canopy-ghost" },
+          },
         });
       marks.set(hints);
-      editor.revealPositionInCenterIfOutsideViewport(position, monaco.editor.ScrollType.Immediate);
-      diff?.getOriginalEditor().render(true);
+      editor.revealPositionInCenterIfOutsideViewport(caret, monaco.editor.ScrollType.Immediate);
       editor.render(true);
     },
     dispose() {
       active = false;
       marks.clear();
-      if (diff) {
-        diff.setModel(null);
-        comparison?.dispose();
-        diff.dispose();
-      } else {
-        editor.setModel(null);
-        editor.dispose();
-      }
-      before?.dispose();
+      editor.setModel(null);
+      editor.dispose();
       text.dispose();
     },
   };
 }
 
-function Surface({ edit, frame, language }: { edit: DeskEdit; frame: WindowFrame; language: string }) {
+function Surface({
+  id,
+  page,
+  created,
+  language,
+}: {
+  id: string;
+  page: Page;
+  created: boolean;
+  language: string;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const surface = useRef<ReturnType<typeof createSurface> | null>(null);
-  // Each native step arrives as fresh JSON. Reuse models across all steps
-  // of the same view, even though its arrays have new identities.
-  const rows = frame.numbers.join(",");
-  const priorRows = frame.beforeNumbers.join(",");
+  // One model per document. Each key changes its text, never the widget.
   useLayoutEffect(() => {
     if (!host.current) return;
-    const lens = createSurface(host.current, frame, language);
+    const lens = createSurface(host.current, page, language);
     surface.current = lens;
+    spots.locate = lens.locate;
     return () => {
       surface.current = null;
+      if (spots.locate === lens.locate) spots.locate = null;
       lens.dispose();
     };
-  }, [edit.name, edit.diff, edit.revision, rows, priorRows, language]);
+  }, [id, language]);
   useLayoutEffect(() => {
-    surface.current?.paint(frame, edit);
+    surface.current?.paint(page, created);
   });
   return (
     <div className="absolute inset-0 overflow-hidden" ref={host} data-testid="code-editor-surface" />
   );
 }
 
-/** Only an authorized receipt can supply these ephemeral text models. */
+/** A watched desk always has its editor open, before the first code as well. */
 export function Editor({ data }: { data: DeskData }) {
-  const edit = data.edit;
-  if (!edit?.lines?.length) return null;
-  const frame = project(edit);
+  const live = data.live!;
+  const id = usePlayback(
+    () => pageOf(live)?.id ?? "",
+    (value) => value,
+    liveUntil(live),
+  );
+  const edit = pageOf(live);
+  if (!edit) return <EmptyEditor />;
+  return <Document key={id} edit={edit} data={data} />;
+}
+
+function EmptyEditor() {
+  const t = useT();
+  return (
+    <div
+      data-testid="code-editor-empty"
+      className="flex h-full flex-col items-center justify-center gap-4 bg-background text-muted-foreground"
+    >
+      <Code2 className="h-14 w-14 opacity-40" strokeWidth={1.4} />
+      <span className="text-xl">{t("code_editor.open_file")}</span>
+    </div>
+  );
+}
+
+function Document({ edit, data }: { edit: LiveEdit; data: DeskData }) {
+  const live = data.live!;
+  const page = usePlayback(
+    () => pageAt(edit, live.moves, elapsed(edit.start)),
+    pageId,
+    liveUntil(live),
+  );
   const language = languageFor(edit.name);
-  const saved = edit.snapshot && !edit.diff && edit.offset === 1 && edit.truncated === false;
-  const notice = [frame.rolling && data.words.replay, !saved && data.words.limited]
+  const whole = !edit.partial;
+  const notice = [
+    page.playing && data.words.replay,
+    edit.state === "error" && data.words.error,
+    !whole && data.words.limited,
+  ]
     .filter(Boolean)
     .join(" · ");
+  const before = page.source.slice(0, page.caret);
+  const row = before.split("\n").length;
   const cursor = {
     language: languageName(language),
-    line: frame.caret ? frame.numbers[frame.line - 1] : 0,
-    column: frame.column,
+    line: page.numbers[row - 1] || 0,
+    column: before.length - before.lastIndexOf("\n"),
     selected: 0,
-    ...(saved ? indentation(edit.lines) : {}),
+    ...(whole ? indentation(page.source.split("\n")) : {}),
   };
+  const file = { name: edit.name, paths: live.paths ?? [] };
   return (
     <Frame
-      edit={edit}
+      file={file}
       cursor={cursor}
-      changes={data.words.changes}
       notice={notice}
-      saved={saved && !frame.rolling}
+      saved={whole && !page.playing}
+      dirty={page.dirty}
     >
-      <Surface edit={edit} frame={frame} language={language} />
+      <Surface id={edit.id} page={page} created={edit.operation === "create"} language={language} />
     </Frame>
   );
 }

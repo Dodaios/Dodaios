@@ -15,6 +15,32 @@ Each release below records its own measurements. Historical media and local
 test reports under `Out/` are workstation artifacts, excluded from Git.
 They are available only on machines that retained those specific runs.
 
+# Canopy 0.6.2 on Windows
+
+The operators type the recorded edits and commands of their sessions. The
+[standalone check](../Tests/typist.cpp) replays each script through the
+kinematics of the hand. Every pad lands within its key cap and within 0.3 mm
+of the row centre, 0.2 to 1.2 mm above the cap. No other finger touches a key.
+Each character becomes visible at the stroke that produces it. The keyboard
+map covers all printable ASCII characters.
+
+The packaged Windows game ran on a real roster of 38 seats, read from the
+session database without writing to it, at 1920 × 1080 and about 60 fps. A
+photograph of every centre display showed the code editor on all 38 desks.
+On 32 of them it held code or a file of that session. The other six sessions
+had neither written nor opened a file that the station may read. One session
+was filmed while it wrote a program: the same lines appeared character by
+character in the editor, and the shell typed its command afterwards. Desks
+whose operator had left kept their last code. Turning off the source switch
+removed code and commands, and turning it on brought them back.
+
+An earlier test used only a synthetic roster and missed that most real
+sessions write code through shell programs, patches and separate working
+copies. A scan of 28,436 recorded steps with 699,951 lines found no home
+folder, issued token or complete address in the masked text. An earlier
+furniture audit found no obstruction for the revised keyboard camera at any of the 38
+desks. This run did not cover 4K, macOS or Linux rendering.
+
 # Canopy 0.6.0 on Windows
 
 The Windows x64 build uses Unreal 5.9 and Blender 5.0.1. The geometry audit

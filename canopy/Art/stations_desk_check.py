@@ -38,7 +38,7 @@ FURNITURE = ("Oak lift desk", "Swivel | ", "Triptych | Carriage")
 # Offsets in station metres, adapted from the camera presets in Film.cpp.
 SHOTS = {
     "code": ((0, 0.53, 0.031), (0, 0, 0)),
-    "hands": ((0.65, 0.56, 0.25), (0, 0.28, -0.30)),
+    "hands": ((0.46, 0.71, 0.31), (-0.12, 0.48, -0.33)),
     "face": ((0.75, 0.08, 0.59), (0, 0.85, 0.23)),
     "seat": ((0.93, 1.53, 0.77), (0, 0.39, -0.03)),
     "wide": ((0.09, 1.32, 1.66), (0.01, 0.11, -0.04)),

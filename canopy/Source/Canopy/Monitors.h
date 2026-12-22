@@ -10,7 +10,7 @@ class UWorld;
 
 namespace CanopyMotion
 {
-struct FDeskReplay;
+class FTypist;
 }
 
 namespace Canopy
@@ -22,19 +22,24 @@ class Monitors final
 {
 public:
     Monitors(UWorld* World, AActor* Owner, UMaterialInterface* ScreenBase, UMaterialInterface* ViewBase,
-             DeskBrowser& Desktop);
+             DeskBrowser& Desktop, DeskBrowser& Board);
     ~Monitors();
 
     Monitors(const Monitors&) = delete;
     Monitors& operator=(const Monitors&) = delete;
 
     void Add(int32 Seat, const FTransform& Frame, float WidthCm, float HeightCm, const TCHAR* Prefix);
-    void Update(int32 Seat, TSharedPtr<FJsonObject> Job, const CanopyMotion::FDeskReplay& Replay);
+    void Update(int32 Seat, TSharedPtr<FJsonObject> Job);
+    // The screens present the same timeline that moves this operator's hands.
+    void Follow(int32 Seat, const CanopyMotion::FTypist& Typist);
     // Each loan lasts one tick. With no matching author the panel returns to
     // the action list even if the scene is paused.
     void Product(int32 Seat, const FString& Receipt, const FString& Format, UTexture* Texture, int32 Triangles,
                  bool Replaced);
-    void Tick(double Seconds, const Film& Camera);
+    void Tick(double Seconds, double Rate, const Film& Camera);
+    // Occupied desks around the camera, nearest first. The station may answer
+    // with their steps. It applies the person's source permission.
+    const TArray<int32>& Near() const;
     void Language(TSharedPtr<FJsonObject> Lexicon);
 
 private:
