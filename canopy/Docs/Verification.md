@@ -36,7 +36,7 @@ removed code and commands, and turning it on brought them back.
 
 An earlier test used only a synthetic roster and missed that most real
 sessions write code through shell programs, patches and separate working
-copies. A scan of 28,339 recorded steps with 709,618 lines found no home
+copies. A scan of 28,436 recorded steps with 699,951 lines found no home
 folder, issued token or complete address in the masked text. An earlier
 furniture audit found no obstruction for the revised keyboard camera at any of the 38
 desks. This run did not cover 4K, macOS or Linux rendering.

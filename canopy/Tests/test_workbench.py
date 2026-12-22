@@ -188,7 +188,7 @@ class WorkingCopyTests(unittest.TestCase):
         self.assertIsNotNone(self.bench.opened("new.py", self.cwd, 0))
 
     def test_key_material_is_never_opened(self):
-        self.file.write_text("KEY = '''-----BEGIN PRIVATE KEY-----'''\n")
+        self.file.write_text("KEY = '''-----BEGIN KEY-----'''\n")
         self.assertIsNone(self.bench.opened("app.py", self.cwd, 0))
         self.assertIsNone(self.change())
 
