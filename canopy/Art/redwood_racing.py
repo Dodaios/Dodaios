@@ -3,7 +3,7 @@
 from math import pi
 from random import Random
 from stations_kit import RX, bezier, xf
-from redwood_land import SOIL, frames, strip, v
+from redwood_land import SOIL, UP, frames, strip, v
 
 
 def digits(b, text, height, color, weight=0.106):
@@ -228,7 +228,9 @@ def pit_surface(b, path):
                     v(s * x, edge(s * x, 14.234) + 0.2, SOIL - 0.05),
                 ]
             )
-        strip(b, rows, "pit macadam", open_loop=True, reverse=s > 0)
+        # Shade the slight fall as level, or the wet asphalt mirrors a hard edge.
+        flat = [[UP] * len(row) for row in rows]
+        strip(b, rows, "pit macadam", open_loop=True, reverse=s > 0, normals=flat)
         x, y = s * PIT_END, edge(s * PIT_END, 14.234)
         b.add(
             [v(x, y, PIT), v(x, 76.017, PIT), v(x, 76.017, -0.6), v(x, y, -0.6)],
