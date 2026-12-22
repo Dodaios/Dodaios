@@ -177,7 +177,6 @@ void EditsRetypeTheDifference()
     for (const auto& Move : Desk.Script.Moves)
         Drags += Move.Button == 2;
     assert(Drags == 2);
-
 }
 
 void LongBlocksStayReadable()
@@ -255,6 +254,18 @@ void Queueing()
     Desk.Observe("a", {Command("3", u"npm test", "done", Now - 4000)}, Now);
     assert(Desk.Waiting() == 0 && Desk.Shell.size() == 1);
     Desk.Observe("", {}, Now);
+    // The operator leaves in the middle of a line. The editor stays, complete.
+    FTypist Left;
+    Left.Observe("a", {Edit("w", {{1, {}, u"done = True"}}), Command("4", u"npm test")}, Now);
+    Left.Advance(5., {});
+    assert(Left.Active() && Left.Waiting() == 1);
+    Left.Observe("a", {}, Now, false);
+    Left.Advance(5.1, {});
+    assert(Left.Watched() && !Left.Active() && Left.Waiting() == 0 && Left.Shell.size() == 1);
+    assert(Left.Document.Item.Id == "w" && Left.Document.Start < 0.);
+    assert(Left.Document.Reveals.back().Count == int(Left.Document.Item.Hunks[0].Text.size()));
+    Left.Observe("a", {Edit("x", {{1, {}, u"more = 1"}})}, Now, false);
+    assert(!Left.Active() && Left.Waiting() == 0 && Left.Document.Item.Id == "x");
     FDeskPose Generic;
     Generic.Strokes = 1.;
     assert(Desk.Sample(Generic, T).Strokes == 1.);

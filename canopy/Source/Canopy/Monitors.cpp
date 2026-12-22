@@ -134,10 +134,7 @@ TSharedRef<FJsonObject> Live(const CanopyMotion::FTypist& Desk)
             {
                 // The file this step opens. It replaces the page at "commit".
                 auto View = MakeShared<FJsonObject>();
-                CanopyMotion::FDeskScript Still;
-                Still.Item = Script.Item;
-                Still.Start = -1e6;
-                Timeline(Still, *View);
+                Timeline(CanopyMotion::FTypist::Finished(Script.Item), *View);
                 Page(Script.Item, *View);
                 Step->SetObjectField(TEXT("view"), View);
             }
@@ -320,10 +317,7 @@ struct Monitors::FState
     }
 
     // Steps that the station withdrew leave the tile before its next paint.
-    bool Withdrawn(int32 Seat) const
-    {
-        return LiveOnWall[Seat] && !(Typists[Seat] && Typists[Seat]->Watched());
-    }
+    bool Withdrawn(int32 Seat) const { return LiveOnWall[Seat] && !(Typists[Seat] && Typists[Seat]->Watched()); }
 
     // The nearest occupied desks in view. A short memory keeps a desk alive
     // while a post or another robot crosses the picture.

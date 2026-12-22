@@ -178,6 +178,15 @@ class WorkingCopyTests(unittest.TestCase):
         note = {"file_path": str(self.root.parent / "diary.md"), "content": "dear diary"}
         self.assertIsNone(edited(self.bench, note, "", self.cwd, True))
 
+    def test_files_that_the_project_ignores_are_not_opened(self):
+        (self.root / ".gitignore").write_text("data/\n")
+        (self.root / "data").mkdir()
+        for name in ("data/app.py", "new.py"):
+            (self.root / name).write_text("x = 1\n")
+        self.assertIsNone(self.bench.opened("data/app.py", self.cwd, 0))
+        self.assertIsNone(self.change(path="data/app.py"))
+        self.assertIsNotNone(self.bench.opened("new.py", self.cwd, 0))
+
     def test_key_material_is_never_opened(self):
         self.file.write_text("KEY = '''-----BEGIN PRIVATE KEY-----'''\n")
         self.assertIsNone(self.bench.opened("app.py", self.cwd, 0))

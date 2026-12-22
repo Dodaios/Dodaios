@@ -691,13 +691,25 @@ class FTypist
             Document = Script;
     }
 
+public:
+    // A page that nobody types any more shows all of its text.
+    static FDeskScript Finished(const FDeskItem& Item)
+    {
+        FDeskScript S;
+        S.Item = Item;
+        S.Start = -1e6;
+        for (int I = 0; I < int(Item.Hunks.size()); ++I)
+            if (Item.Hunks[I].Changes())
+                S.Reveals.push_back({0., I, int(Item.Hunks[I].Text.size())});
+        return S;
+    }
+
+private:
     void Record(const FDeskItem& Item)
     {
         if (!Item.Hunks.empty() || Item.Step == EDeskStep::Edit)
         {
-            Document = {};
-            Document.Item = Item;
-            Document.Start = -1e6;
+            Document = Finished(Item);
         }
         if (Item.Step == EDeskStep::Command)
         {
@@ -733,7 +745,8 @@ public:
         *this = std::move(Next);
     }
 
-    void Observe(const std::string& Actor, std::vector<FDeskItem> Items, std::int64_t WallMs)
+    // Without an operator in the chair the screens keep the finished work.
+    void Observe(const std::string& Actor, std::vector<FDeskItem> Items, std::int64_t WallMs, bool Seated = true)
     {
         if (Actor.empty())
         {
@@ -769,7 +782,7 @@ public:
             const bool Recent = WallMs - Item.Stamp < 60000 && I + 2 >= Items.size();
             // Code from earlier in the session fills the editor, it is not typed.
             const bool Past = WallMs - Item.Stamp > 180000;
-            if (Past || (First && !Recent && Item.State != "running"))
+            if (!Seated || Past || (First && !Recent && Item.State != "running"))
             {
                 Record(Item);
                 ++Revision;
@@ -777,6 +790,15 @@ public:
             else
                 // Nothing on the screens changes until its turn comes.
                 Queue.push_back(std::move(Item));
+        }
+        if (!Seated && (Busy || !Queue.empty()))
+        {
+            Script.Start = -1e6;
+            Retire();
+            for (const auto& Item : Queue)
+                Record(Item);
+            Queue.clear();
+            ++Revision;
         }
         // Far behind, finished commands go straight to the history.
         while (Queue.size() > 4)

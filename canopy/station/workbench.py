@@ -368,15 +368,32 @@ class Workbench:
                 self._roots.popitem(last=False)
         return self._roots[full]
 
-    @staticmethod
-    def _root(file: Path) -> tuple[Path, str] | None:
+    def _root(self, file: Path) -> tuple[Path, str] | None:
         for parent in list(file.parents)[:14]:
             # A home folder under version control is not a project.
             if parent == Path.home() or parent.parent == parent:
                 return None
             if os.path.lexists(parent / ".git"):
-                return parent, file.relative_to(parent).as_posix()
+                name = file.relative_to(parent).as_posix()
+                # What a project keeps out of version control stays private.
+                done = self._run(parent, "check-ignore", "-q", "--", name)
+                return (parent, name) if done and done.returncode == 1 else None
         return None
+
+    def _run(self, root: Path, *command: str) -> subprocess.CompletedProcess | None:
+        if not self._git:
+            return None
+        try:
+            return subprocess.run(
+                [self._git, "-C", str(root), *command],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=3,
+                creationflags=_NO_WINDOW,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None  # The desk then shows only what the call itself carries.
 
     def written(self, path: str, cwd: str, op: str, text: str) -> Sheet | None:
         """A file whose whole text is part of the call."""
@@ -398,21 +415,9 @@ class Workbench:
 
     def _committed(self, place: tuple[Path, str]) -> list[str]:
         """The last commit's version, for the first change seen in a file."""
-        if not self._git:
-            return []
-        try:
-            done = subprocess.run(
-                [self._git, "-C", str(place[0]), "cat-file", "blob", f"HEAD:{place[1]}"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=3,
-                creationflags=_NO_WINDOW,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
+        done = self._run(place[0], "cat-file", "blob", f"HEAD:{place[1]}")
+        if not done or done.returncode or len(done.stdout) > _FILE:
             return []  # Without a base version the whole file counts as new.
-        if done.returncode or len(done.stdout) > _FILE:
-            return []
         return done.stdout.decode("utf-8-sig", "replace").splitlines()
 
     def saved(self, path: str, cwd: str, op: str) -> Sheet | None:
