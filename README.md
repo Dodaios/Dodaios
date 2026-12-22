@@ -1,126 +1,62 @@
-# Dodaios
+<p align="center">
+  <a href="https://dodaios.ai/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-dark.svg">
+      <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-light.svg" width="64" height="64" alt="">
+    </picture>
+  </a>
+</p>
 
-[![Release](https://img.shields.io/github/v/release/Dodaios/Dodaios?style=flat-square&label=release&color=2563eb)](https://github.com/Dodaios/Dodaios/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/Dodaios/Dodaios/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Dodaios/Dodaios/actions/workflows/ci.yml)
-[![Downloads](https://img.shields.io/github/downloads/Dodaios/Dodaios/total?style=flat-square&label=downloads&color=15803d)](https://github.com/Dodaios/Dodaios/releases)
-[![License](https://img.shields.io/badge/license-Apache%202.0-64748b?style=flat-square)](https://github.com/Dodaios/Dodaios/blob/main/LICENSE)
+<h1 align="center">Dodaios</h1>
 
-**Dodaios translates your ideas into better prompts for coding agents.** Turn rough ideas, messy prompts and voice notes into a separate brief for each agent. Dodaios can look up the matching files and your project's test commands first, and it attaches your own words to the brief. It runs the agents from one chat and brings their test results back to you.
+<p align="center">A personal AI agent for developers.</p>
 
-[**Install**](#install) · [Coding agent orchestrator](#coding-agent-orchestrator) · [Agentic IDE](#agentic-ide) · [Quick start](#quick-start) · [Docs](#documentation) · [Discord](https://discord.gg/x7USduHxbc)
-
-## Coding agent orchestrator
-
-In this demo, one agent checks which of ten runners support faster responses on your current plan. A second adds inline replies to chat. Dodaios gives each agent a separate [brief](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) and brings both sets of test results back to you. You decide what to merge.
-
-https://github.com/user-attachments/assets/4dbb2663-d81d-4182-9230-52a9b645eb92
+<p align="center">
+  <a href="https://github.com/Dodaios/Dodaios/releases/latest"><strong>Download</strong></a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="https://discord.gg/x7USduHxbc">Discord</a> ·
+  <a href="https://dodaios.ai/">Website</a>
+</p>
 
 ## Install
 
-Choose one command. You can [read the installer](https://github.com/Dodaios/Dodaios/tree/main/install) before running it.
-
-**Windows** · PowerShell, as your regular user
-
-```powershell
-Invoke-RestMethod https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | Invoke-Expression
-```
-
-**macOS and Linux** · Terminal
+**macOS / Linux**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash
 ```
 
-**Linux server** · Headless
+**Windows · PowerShell**
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash -s -- --headless
+```powershell
+Invoke-RestMethod https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | Invoke-Expression
 ```
 
-Prefer a direct download? [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [Mac with Apple silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [Intel Mac](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux x86_64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage) · [Installation guide](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md)
+[Installer source](https://github.com/Dodaios/Dodaios/tree/main/install) · [Manual setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Headless Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
 
-## Agentic IDE
-
-Five tests pass, but a reviewer spots a race. Can a late retry from one worker release a job that another worker already owns?
-
-Follow the pull request from **Code Review** to a local commit. One agent writes a failing test. Another fixes the query. Compare their [threads](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md) side by side, run the suite in the terminal, then inspect the stress test in the browser tab before staging the patch in Git.
-
-![Agentic IDE showing an inline review, two coding agents, a failing test, a fix and a local commit](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/agents.webp)
-
-The demo uses a local project with scripted agent messages and a simulated pull request. The Git history, diffs and test results come from the project. All six tests passed after the fix. Across 3,200 attempts by 32 workers, each of the 100 jobs was claimed exactly once.
+![Dodaios demo session with a spoken request, two coding threads and a jump to an earlier message.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
 
 ## Quick start
 
-1. **Connect a model** in [first-run setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md). You can also use a [local model](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md).
-2. **Connect a coding agent.** Install a supported coding CLI on the same computer and sign in. One CLI can run both threads in the example below.
-3. **Open a repository you trust.** Pick a feature branch with its test dependencies installed. Review the agent’s permissions first. Some agents run with full access by default.
+Start the desktop app from the terminal.
 
-Paste this into Dodaios Chat. Replace `main` if your base branch has a different name.
-
-~~~text
-Review this branch against main with two coding agents.
-
-Ask one to find the change most likely to break an existing workflow.
-Ask the other to run the relevant tests and look for a missing case.
-
-Bring both findings back here with file paths and test output.
-Do not edit files, commit, push or merge.
-~~~
-
-Open **Agents** to follow both threads, or stay in chat and wait for the review. You can also follow along from a [paired phone](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md).
-
-<details>
-<summary><strong>Check your setup from a terminal</strong></summary>
-
-To start the desktop app from a terminal, run
-
-```bash
+```sh
 dodaios
 ```
 
-With Dodaios running, check the connection, the active model provider and the coding CLIs Dodaios can see.
+[Connect a model](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md) and open a project. To delegate work, sign in to your coding CLI and check its [permissions](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md).
 
-```bash
-dodaios system status
-dodaios brain status
-dodaios clis list
-```
-
-[CLI reference](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md)
-
-</details>
-
-## How Dodaios checks the work
-
-If an agent edits the code after the tests pass, Dodaios keeps the check open until the tests pass again. You can ask for a rerun in the original chat.
-
-> Rerun the affected tests on the latest revision. Show me the command and its output.
-
-For a full [verification verdict](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md), Dodaios also scans the diff for weakened checks and looks up GitHub checks on the relevant commit. Local tests alone leave the run **unverified**.
-
-## Access and privacy
-
-Coding agents run with the permissions of their tools on your machine. For parallel edits, use [separate Git worktrees](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md#a-worktree-of-its-own-per-thread). Automatic worktrees are off by default.
-
-Your choice of model and coding agent affects what leaves your computer. Enter credentials in **API Keys & Providers**. Keep secrets out of prompts and screenshots.
-
-[Permissions](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md) · [Local data and privacy](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md) · [Security policy](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md)
+Tell Dodaios what you want to change by voice or text. It can brief your coding agents and bring their results back to the same chat.
 
 ## Documentation
 
-[Website](https://dodaios.ai/) · [First-run setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md)
-
-| I want to… | Start here |
-| --- | --- |
-| Connect a provider or subscription | [Models and accounts](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md) |
-| Work with coding agents | [Threads and workspaces](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md) · [Shared team threads](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-team-threads.md) |
-| Start a task by voice | [First voice call](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/start-your-first-voice-conversation.md) |
-| Run Dodaios on a server | [Headless deployment](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md) |
-| Extend Dodaios | [Plugins](https://github.com/Dodaios/Dodaios/blob/main/docs/product/extend-and-automate/plugins.md) · [Skills](https://github.com/Dodaios/Dodaios/blob/main/docs/product/extend-and-automate/skills.md) |
-| Fix a setup problem | [Troubleshooting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) |
+- **Assistant** · [Voice](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/start-your-first-voice-conversation.md) · [Conversation history](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) · [Phone](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md)
+- **Coding** · [Agent briefs](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) · [Threads and workspaces](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md) · [Verification](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md)
+- **Setup** · [Providers](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md) · [Local models](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) · [CLI](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md)
+- **Support** · [Troubleshooting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) · [Privacy](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md) · [Security](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md)
 
 <details>
-<summary><strong>Other languages</strong></summary>
+<summary>Other languages</summary>
 
 [简体中文](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md) · [Español](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md) · [हिन्दी](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md) · [العربية](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md) · [Français](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md) · [বাংলা](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md) · [Português (Brasil)](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md) · [Русский](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md) · [Bahasa Indonesia](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md) · [日本語](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md)
 
@@ -128,16 +64,7 @@ Your choice of model and coding agent affects what leaves your computer. Enter c
 
 ## Development
 
-To run the coding-agent tests from source, install Git, Python 3.11 through 3.14 and [uv](https://docs.astral.sh/uv/).
-
-```bash
-git clone https://github.com/Dodaios/Dodaios.git
-cd Dodaios
-uv sync --frozen --extra dev --no-editable
-uv run --no-sync python -m pytest tests/contract/test_workspace_chat_threads.py
-```
-
-[Contributing guide](https://github.com/Dodaios/Dodaios/blob/main/.github/CONTRIBUTING.md) · [Report a bug](https://github.com/Dodaios/Dodaios/issues/new/choose) · [Discuss an idea](https://github.com/Dodaios/Dodaios/discussions)
+[Contributing](https://github.com/Dodaios/Dodaios/blob/main/.github/CONTRIBUTING.md) · [Issues](https://github.com/Dodaios/Dodaios/issues) · [Discussions](https://github.com/Dodaios/Dodaios/discussions)
 
 ## Contributors
 
