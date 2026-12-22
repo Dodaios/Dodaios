@@ -148,7 +148,7 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
     auto* Studio = Draw.Load(TEXT("review"));
     Draw.Place(Studio);
     Conference = MakeUnique<Review>(Draw, Studio);
-    People = MakeUnique<Team>(Draw, Desks, Shell, *Screens, Studio);
+    People = MakeUnique<Team>(Draw, Desks, Shell, *Screens, Studio, AirService);
     People->Mice(Desks, Fixtures);
     Press = MakeUnique<Publication>(*this);
     Line = MakeUnique<Workshop>(*this);
@@ -530,6 +530,11 @@ void World::Control(const J& Message)
         Change(Wanted);
     if (HasReceipt)
         CameraReceipt = int32(Incoming);
+    if (Op == TEXT("flight") && Floor && Floor->People && Camera.Scene == TEXT("kestrel"))
+    {
+        Floor->People->Aviator.command(Message);
+        return;
+    }
     if (Op == TEXT("frame"))
     {
         Latest = Message;
@@ -668,6 +673,8 @@ void World::Report()
     M->SetBoolField(TEXT("drift"), Camera.Drift);
     if (Floor && Floor->People)
     {
+        if (Camera.Scene == TEXT("kestrel"))
+            M->SetObjectField(TEXT("flight"), Floor->People->Aviator.report());
         M->SetNumberField(TEXT("triangles"), double(Floor->Draw.Triangles));
         M->SetNumberField(TEXT("volumes"), FMath::Clamp(Floor->Recorded, 0, 72));
         M->SetStringField(TEXT("object"), Floor->Exhibited);
@@ -737,6 +744,7 @@ void World::Tick(float DeltaSeconds)
         Camera.Move(DT, Floor->Cargo.Get());
         Floor->Guide->Play(Camera, DT);
         Floor->Daylight->Update(SceneTime, Time, Map, Camera.Now.Range);
+        Floor->People->Reflect(Floor->Draw, Camera.Eye, Time);
         Floor->Screens->Tick(SceneTime, Paused ? 0. : Rate, Camera);
         Floor->Press->Update(SceneTime, Camera);
         Floor->Conference->Update(SceneTime, Camera.Eye);

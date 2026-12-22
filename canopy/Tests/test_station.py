@@ -768,6 +768,34 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.station.site)
         self.assertEqual(self.station.page_rev, 2)
 
+    async def test_flight_telemetry_and_exclusive_pilot_release(self):
+        await self.install()
+        video = await self.viewer()
+        pilot = await self.controller()
+        other = await self.controller()
+        data = dict.fromkeys(
+            "stage lens rpm power tilt fuel heat height speed climb roll pitch "
+            "heading home limit bearing impact".split(), 0
+        )
+        data.update(air=False, stall=False, hot=False, boost=False)
+        stats = {"type": "stats", "map": 0, "view": "kestrel", "selected": -1, "ready": True}
+        self.station.on_stats({**stats, "flight": data})
+        self.assertEqual(self.station.stats["flight"], data)
+        self.station.on_stats({**stats, "flight": {**data, "stall": "bad"}})
+        self.assertEqual(self.station.stats["flight"], data)
+        with patch.object(self.station.bus, "send") as send:
+            await pilot.send_json({"type": "flight", "value": "board"})
+            await eventually(lambda: self.station.pilot is not None)
+            await other.send_json({"type": "flight", "value": "keys", "mask": 512})
+            await pilot.send_json({"type": "flight", "value": "keys", "mask": 1})
+            await eventually(lambda: any(c.args[0].get("mask") == 1 for c in send.call_args_list))
+            await pilot.close()
+            await eventually(lambda: self.station.pilot is None)
+            commands = [c.args[0] for c in send.call_args_list if c.args[0].get("type") == "flight"]
+            self.assertEqual([cmd["value"] for cmd in commands], ["board", "keys", "cancel"])
+        await other.close()
+        await video.close()
+
     async def test_photo_requires_a_live_view_and_cannot_take_a_path(self):
         self.assertTrue(self.initial["nativePhoto"])
         self.assertEqual((await self.client.post("/photo")).status, 403)
