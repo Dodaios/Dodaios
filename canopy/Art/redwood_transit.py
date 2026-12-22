@@ -31,7 +31,9 @@ PALETTE = {
     "reed": ((0.337, 0.398, 0.103), "leaf", 0.481),
 }
 BOARD = RAIL + 0.678
-PLAZA = WALK + 0.006
+# The paved forecourt itself belongs to the joined town pavement.
+PLAZA = WALK
+FORECOURT = (7.551, 27.305, 12.81, 2.0)
 
 
 def handrail(b, a, end, steps, height=1.09):
@@ -83,7 +85,6 @@ def flight(b):
 
 def station(b):
     """The lift and upper landing both open onto the inward platform."""
-    b.box((0, 7.551, PLAZA - 0.16), (27.305, 12.81, 0.32), "dune", 2, 0.032, n=5)
     b.box((0, 3.715, BOARD - 0.244), (25.91, 4.636, 0.488), "guide", 0.08, 0.021, n=2)
     b.box((0, 1.571, BOARD + 0.003), (25.81, 0.228, 0.018), "beam")
     b.box((0, 1.423, BOARD - 0.139), (25.79, 0.084, 0.093), "waylight")
