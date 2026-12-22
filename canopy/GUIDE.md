@@ -66,13 +66,14 @@ its own unlit material.
 | Gesture | Result |
 | --- | --- |
 | Click a robot, an active marker or an entry in the crew list | Go to that desk |
-| V or Third person in the camera menu | Enter the studio as the guide. V or Escape returns to the overview. |
-| WASD in third person | Move relative to the camera. Hold Shift to sprint or press Space to jump. Click the image for mouse look (Escape releases the pointer), or drag to turn. Use the wheel to zoom. |
+| V or Third person in the camera menu | Enter the studio as the guide. The camera menu and its arrows stay hidden until you leave. V returns to the overview. |
+| WASD in third person | Move relative to the camera. Hold Shift to sprint or press Space to jump. Use the wheel to zoom. |
+| Mouse in third person | Look around, no button needed. Escape frees the pointer to reach the controls, and a click on the image takes it back. A second Escape returns to the overview. Where the browser does not allow a captured pointer, moving it over the image turns the camera and one Escape leaves. On a touch screen, drag to look and tap the home button to leave. |
 | Left drag or W A S D | Move across the floor plan |
 | Right drag, Q E or up and down arrows | Orbit and tilt |
 | Wheel or + and − | Zoom toward a point or along the camera axis |
 | R and C | Raise and lower the focus |
-| Left and right arrows | Previous and next camera |
+| Left and right arrows | Previous and next camera, except in third person |
 | 0 or Home | Studio overview |
 | 1 through 4 | Change district |
 | Space | Pause or resume scene time |
@@ -172,7 +173,7 @@ node DeskUI/thread/check.mjs ../dodaios/ui/web/frontend
 .\Tools\Render.ps1 -Details
 ~~~
 
-The versioned Blender construction modules under `Art` generate all four editable scenes. Use `blender --background --factory-startup --python-exit-code 1 --python Art/master.py -- --variant redwood --out Out/redwood --save`. Repeat with fresh output directories for `circuit`, `harbor` and `mesa`. The output is `Canopy.blend` in each directory. Store local artist copies under `Art/Masters`. Only changes made to the construction modules are reproduced by a fresh build. The geometry exports preserve evaluated triangle meshes, transforms, articulated parts and finish parameters. The floor contact pass samples the surrounding geometry using Blender's bounding volume hierarchy. The Unreal material graphs are in `Content/Surfaces`.
+The versioned Blender construction modules under `Art` generate all four editable scenes. Use `blender --background --factory-startup --python-exit-code 1 --python Art/master.py -- --variant redwood --out Out/redwood --save`. Repeat with fresh output directories for `circuit`, `harbor` and `mesa`. The output is `Canopy.blend` in each directory. Store local artist copies under `Art/Masters`. Only changes made to the construction modules are reproduced by a fresh build. `Art/pavement.py` joins the strokes of a path or road network into one surface with rounded mouths and a kerb that follows the joined outline. Add a path to its district's network instead of laying a second strip over an existing one, and start a bridge deck where the network leaves a void for it. The geometry exports preserve evaluated triangle meshes, transforms, articulated parts and finish parameters. The floor contact pass samples the surrounding geometry using Blender's bounding volume hierarchy. The Unreal material graphs are in `Content/Surfaces`.
 
 Adding `--preview` or `--render` selects a detected Cycles GPU. You can select one explicitly with `--device OPTIX`, `METAL`, `CUDA`, `HIP` or `ONEAPI`. Use `--device CPU` to opt into software rendering of the Blender proof only. This setting does not affect the real-time Unreal renderer.
 

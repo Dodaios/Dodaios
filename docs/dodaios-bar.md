@@ -30,6 +30,11 @@ recorded in the dictation history (`dodaios/trigger/backends/solo_hold.py`).
 bar. The default is 100 %, the design size above; it was 135 % for the earlier,
 larger bar, which made the small pill too big.
 
+On Windows and Linux (X11) the bar is sized for the monitor it is on, from that
+monitor's true pixel density, and again each time it moves to another monitor.
+This keeps its physical size the same on a 4K and a WQHD screen. macOS already
+evens this out through its own points.
+
 ## Place
 
 The default place is centred, 12 pt above the bottom of the screen's work

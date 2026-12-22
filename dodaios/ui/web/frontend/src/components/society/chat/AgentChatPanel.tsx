@@ -46,7 +46,7 @@ import { useVoiceCall } from "@/components/agentic/useVoiceCall";
 import { transcriptFromTimeline } from "@/components/home/assistantStatus";
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
 
-import { AgentChatStoreProvider, useAgentChat, useAgentChatApi } from "@/components/agentchat/AgentChatStoreContext";
+import { AgentChatStoreProvider, useAgentChat, useAgentChatApi, useWithOutbox } from "@/components/agentchat/AgentChatStoreContext";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
@@ -290,6 +290,7 @@ function SpecialistChat({ agent, roster, composerExtras }: AgentChatPanelProps) 
     new Map(roster.map((member) => [member.agentId, member.name])),
   ), [visibleItems, outgoing, agent.agentId, agent.name, roster]);
   const view = useTranscriptView(sessionReady ? sessionId : null, allItems);
+  const drawnItems = useWithOutbox(view.items, sessionId);
 
   // Open the agent's own session before the browser paints. Waiting on bind /
   // catalog / sessions left the previous specialist's transcript on screen
@@ -338,7 +339,7 @@ function SpecialistChat({ agent, roster, composerExtras }: AgentChatPanelProps) 
           <AgentConversationsBar agentId={agent.agentId} agentName={agent.name} displayName={displayName} />
         </div>
       </ChatTopChrome>
-      <Transcript key={`${sessionId ?? agent.agentId}:${view.boundaryId}`} items={view.items} agent={agent} roster={roster} onDecide={decide}
+      <Transcript key={`${sessionId ?? agent.agentId}:${view.boundaryId}`} items={drawnItems} agent={agent} roster={roster} onDecide={decide}
         onRetry={sessionReady && !busy ? (text) => void send(text) : undefined} />
       {sessionReady && socketState !== "open" && socketState !== "idle" ? (
         <p role="status" className="px-4 pb-1 text-xs text-muted-foreground">
@@ -394,7 +395,7 @@ function JarvisChat({ agent, roster }: AgentChatPanelProps) {
   // answering turn off), and neither are background records.
   const unanswered = useMemo(() => withoutAnsweredResults(items), [items]);
   const view = useTranscriptView(activeSessionId, unanswered);
-  const shownItems = useMemo(() => withoutBackgroundNotices(view.items), [view.items]);
+  const shownItems = useWithOutbox(useMemo(() => withoutBackgroundNotices(view.items), [view.items]), activeSessionId);
 
   useEffect(() => {
     void loadCatalog();
@@ -787,12 +788,10 @@ export function Transcript({
     [rawItems],
   );
   // Follow the newest while the view sits at the end — the rule every
-  // conversation surface shares (hooks/useStickToBottom). This used to scroll
-  // a bottom sentinel into view on `[items.length, busy]` only, so a
-  // reasoning trace or answer that STREAMS — growing in place, no new item —
-  // never pulled the view along and the reader scrolled by hand. The hook
-  // watches the content's own size too, so growth follows; scrolled up, the
-  // reader keeps their place and gets a button back.
+  // conversation surface shares (hooks/useStickToBottom). The hook watches the
+  // content's own size too, so a reasoning trace or answer that STREAMS —
+  // growing in place, no new item — is followed; scrolled up, the reader keeps
+  // their place and gets a button back.
   const { rootRef, contentRef, atEnd, jumpToEnd, follow } = useStickToBottom();
   // The scroller itself too: past 80 px from the end it offers the way back.
   const [scroller, setScroller] = useState<HTMLElement | null>(null);

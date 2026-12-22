@@ -45,6 +45,7 @@ vi.mock("@/lib/chatLibraryApi", async (importOriginal) => ({
   fetchProjectLaunchers: vi.fn().mockResolvedValue({ file_manager: true, editors: [{ id: "code", label: "VS Code" }], remote_url: null, remote_label: null }),
 }));
 
+import { inspectGit, prepareGit } from "@/lib/gitApi";
 import { ThreadView } from "./ThreadView";
 import { resetTypeaheadCache } from "@/components/agentchat/useComposerTypeahead";
 import { ThreadTree } from "./ThreadTree";
@@ -102,6 +103,7 @@ beforeEach(() => {
   useIdeProjectsStore.setState({ projects: [project], activeWorkspaceId: null });
   useIdeThreadsStore.setState({ layout: "threads", selection: { projectId: "p1", sessionId: null }, projectOf: {}, seen: {}, archived: {}, focusNonce: 0 });
   useThreadChatStore.getState().newChat();
+  useThreadChatStore.setState({ outbox: [] });
   useThreadSubagentsStore.setState({ sessionId: null, rows: [], open: null });
 });
 
@@ -156,6 +158,98 @@ describe("ThreadView", () => {
     expect(api.sendAgentChatMessage.mock.calls[0][1]).toBe("fix the login test");
     await waitFor(() => expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: "s1" }));
     expect(useIdeThreadsStore.getState().projectOf).toEqual({ s1: "p1" });
+  });
+
+  describe("a sent message", () => {
+    /** The server takes its time; `answer()` lets it through, so the thread is free for the next test. */
+    const heldAnswer = () => {
+      let answer: () => void = () => {};
+      api.sendAgentChatMessage.mockReturnValue(new Promise((resolve) => { answer = () => resolve({ turn_id: "" }); }));
+      return () => act(async () => answer());
+    };
+    const type = (value: string) => {
+      const box = screen.getByTestId("thread-composer-input") as HTMLTextAreaElement;
+      fireEvent.change(box, { target: { value } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      return box;
+    };
+
+    it("is in the thread, with the agent getting ready, before the server answers", async () => {
+      useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
+      useThreadChatStore.setState({ sessions: [sessionRow()] });
+      api.fetchAgentChatSessions.mockResolvedValue([sessionRow()]);
+      const answer = heldAnswer();
+      render(<ThreadView onScreen />);
+      await waitFor(() => expect(useThreadChatStore.getState().draft.provider).toBe("claude-api"));
+      act(() => useThreadChatStore.getState().ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "earlier" } }));
+
+      const box = type("make it instant");
+      // No await: this is the frame of the keystroke itself.
+      expect(box.value).toBe("");
+      expect(screen.getAllByTestId("thread-user-message").at(-1)!.textContent).toContain("make it instant");
+      expect(screen.getByTestId("thread-working").textContent).toContain("Getting ready");
+
+      act(() => useThreadChatStore.getState().ingest({ seq: 2, ts_ms: 1001, kind: "user_message", payload: { text: "make it instant" } }));
+      expect(screen.getAllByTestId("thread-user-message")).toHaveLength(2);
+      await answer();
+    });
+
+    it("shows while a new thread's worktree is made, and comes back with the reason when that fails", async () => {
+      let fail: (error: Error) => void = () => {};
+      vi.mocked(prepareGit).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+      vi.mocked(inspectGit).mockResolvedValue({ is_repo: true, branch: "main", branches: ["main"], changes: [], remotes: [] } as never);
+      render(<ThreadView onScreen />);
+      await waitFor(() => expect(useThreadChatStore.getState().draft.cwd).toBe("/repo"));
+      await waitFor(() => expect(useThreadChatStore.getState().draft.provider).toBe("claude-api"));
+      fireEvent.click(await screen.findByTestId("thread-worktree-toggle"));
+
+      const box = type("start in a worktree");
+      expect(screen.getByTestId("thread-user-message").textContent).toContain("start in a worktree");
+      expect(screen.queryByText(/What should we build in/)).toBeNull();
+      expect(screen.getByTestId("thread-composer-input")).toBe(box);
+      expect(api.createAgentChatSession).not.toHaveBeenCalled();
+
+      await act(async () => fail(new Error("no space left")));
+      expect(screen.queryByTestId("thread-user-message")).toBeNull();
+      expect(screen.getByText(/What should we build in/)).toBeTruthy();
+      expect(box.value).toBe("start in a worktree");
+      expect(screen.getByRole("alert").textContent).toBe("no space left");
+    });
+
+    it("stays out of another project's draft", async () => {
+      api.createAgentChatSession.mockReturnValue(new Promise(() => {}));
+      useIdeProjectsStore.setState({ projects: [project, { ...project, id: "p2", path: "/two", name: "Two" }] });
+      render(<ThreadView onScreen />);
+      await waitFor(() => expect(useThreadChatStore.getState().draft.provider).toBe("claude-api"));
+      type("for the first project");
+      expect(screen.getByTestId("thread-user-message")).toBeTruthy();
+      act(() => useIdeThreadsStore.getState().newThread("p2"));
+      expect(screen.queryByTestId("thread-user-message")).toBeNull();
+    });
+
+    it("waits in the tray at once while the agent works, then becomes the server's row", async () => {
+      useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
+      useThreadChatStore.setState({ sessions: [sessionRow()] });
+      api.fetchAgentChatSessions.mockResolvedValue([sessionRow()]);
+      api.fetchAgentChatQueue.mockResolvedValue({ paused: false, items: [] });
+      const answer = heldAnswer();
+      render(<ThreadView onScreen />);
+      await waitFor(() => expect(useThreadChatStore.getState().draft.provider).toBe("claude-api"));
+      const store = useThreadChatStore.getState();
+      act(() => {
+        store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "refactor the parser" } });
+        store.ingest({ seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1", provider: "claude-api", model: "", effort: "high", runner: "claude-cli" } });
+      });
+      type("then the docs");
+      expect(screen.getByTestId("thread-queue-item").textContent).toContain("then the docs");
+      expect((screen.getByTestId("thread-queue-send-now") as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getAllByTestId("thread-user-message")).toHaveLength(1);
+
+      act(() => store.ingest({ seq: 3, ts_ms: 1000, kind: "notice", payload: { kind: "message_queued", queue_id: "q1", text: "then the docs" } }));
+      expect(screen.getAllByTestId("thread-queue-item")).toHaveLength(1);
+      expect((screen.getByTestId("thread-queue-send-now") as HTMLButtonElement).disabled).toBe(false);
+      await answer();
+    });
   });
 
   it("names the agent's own shortcuts in the empty box", async () => {

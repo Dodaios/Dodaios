@@ -364,6 +364,15 @@ export function refreshPullRequest(repo: string, number: number): void {
   quietListeners.forEach((listener) => listener());
 }
 
+/** The thread whose badge shows this pull request (one it opened), if this window has read one. */
+export function threadShowing(repo: string, number: number): string {
+  let found = "";
+  for (const [key, board] of remembered) {
+    if (key.startsWith(THREAD_PREFIX) && shows(board, repo, number)) found = threadOf(key);
+  }
+  return found;
+}
+
 /** Forget every remembered answer; tests only. */
 export function resetSessionGitHubForTests() {
   remembered.clear();

@@ -9,7 +9,7 @@ import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useEventStore } from "@/store/events";
-import { fetchLinkedFolders, fetchRemotes, prepareGit } from "@/lib/gitApi";
+import { fetchRemotes, prepareGit } from "@/lib/gitApi";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { openWebLink, showPullRequest } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { errorKey, submit, urlOf, type Decision, type Detail } from "@/views/codeReview/api";
@@ -21,6 +21,7 @@ import { PULL_REQUEST_TONE } from "@/components/agentic/pullRequestTone";
 import { refreshPullRequest } from "@/components/agentic/useSessionGitHub";
 import { POPUP, usePopover, usePrText } from "./pullRequestParts";
 import { useInlineConfirm } from "./useInlineConfirm";
+import { repoFolder, useConflictHandoff } from "./conflictHandoff";
 
 export type RunDecision = (decision: Decision) => Promise<boolean>;
 
@@ -112,15 +113,7 @@ export function PrimaryAction({ pr, control, method, pending, run }: {
       <Badge testId="pr-state-armed" tone={cn("border-border", PULL_REQUEST_TONE.open)} icon={<StateIcon pr={pr} />}>{t("armed")}</Badge>
     </QuickTooltip>;
   }
-  if (control === "resolve") {
-    const agent = pr.agents?.[0];
-    return <QuickTooltip side="bottom" content={t(agent ? "resolve_hint_agent" : "resolve_hint")}>
-      <button type="button" data-testid="pr-primary" className={cn(CONTROL, "border border-destructive/50 text-destructive hover:bg-destructive/10")}
-        onClick={() => void (agent ? openCodingThread(agent.thread) : openWebLink(urlOf(pr) + "/conflicts"))}>
-        <StateIcon pr={pr} />{t("resolve")}
-      </button>
-    </QuickTooltip>;
-  }
+  if (control === "resolve") return <ResolveConflicts pr={pr} />;
   if (control === "ready") {
     return <button type="button" data-testid="pr-primary" disabled={busy} className={cn(CONTROL, BLUE)}
       onClick={() => void run({ action: "READY" })}>
@@ -153,6 +146,17 @@ export function PrimaryAction({ pr, control, method, pending, run }: {
     </QuickTooltip>;
   }
   return null;
+}
+
+function ResolveConflicts({ pr }: { pr: Detail }) {
+  const t = usePrText();
+  const handoff = useConflictHandoff(pr);
+  return <QuickTooltip side="bottom" content={t("resolve_hint", { base: pr.baseRefName })}>
+    <button type="button" data-testid="pr-primary" disabled={handoff.busy} onClick={() => void handoff.start()}
+      className={cn(CONTROL, "border border-destructive/50 text-destructive hover:bg-destructive/10")}>
+      <StateIcon pr={pr} />{handoff.busy ? t("preparing") : t("resolve")}
+    </button>
+  </QuickTooltip>;
 }
 
 /** Approve in two clicks; a started line-comment review is finished in the composer instead. */
@@ -223,9 +227,7 @@ export function CheckoutMenu({ pr }: { pr: Detail }) {
     setBusy(true);
     const toast = useEventStore.getState().pushToast;
     try {
-      // Which folder holds the repository costs a git call per project: asked on use, not on every open.
-      const folders = await client.fetchQuery({ queryKey: ["git", "linked-folders"], queryFn: ({ signal }) => fetchLinkedFolders(signal), staleTime: 300_000 });
-      const folder = folders?.[pr.repo.toLowerCase()];
+      const folder = await repoFolder(client, pr.repo);
       if (!folder) {
         toast("info", t("checkout_no_folder", { repo: pr.repo }));
         return;
