@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  gitHubTargetId, peekGitHubReading, refreshPullRequest, resetSessionGitHubForTests, threadGitHubTarget, useGitHubReadings,
+  gitHubTargetId, peekGitHubReading, refreshPullRequest, resetSessionGitHubForTests, threadGitHubTarget, threadShowing, useGitHubReadings,
   useSessionGitHub, useSessionGitHubPane, useThreadGitHub, type SessionGitHubStatus,
 } from "./useSessionGitHub";
 import { resetConnectBudgetForTests } from "@/lib/connectBudget";
@@ -351,4 +351,16 @@ it("wakes a finished thread whose pull request is reopened here", async () => {
 
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(hook.result.current.status?.state).toBe("open");
+});
+
+it("knows which thread opened a pull request from the badges it has read", async () => {
+  vi.stubGlobal("fetch", batchFetch((id) => ({
+    panes: { thread: { ...value, number: id === "s-7" ? 7 : 8 } }, refreshing: false, age: 0, waiting: [],
+  })));
+  renderHook(() => useSessionGitHubPane("thread:s-7", "thread"));
+  renderHook(() => useSessionGitHubPane("thread:s-8", "thread"));
+  await act(() => vi.advanceTimersByTimeAsync(200));
+
+  expect(threadShowing("Owner/Repo", 7)).toBe("s-7");
+  expect(threadShowing("owner/repo", 9)).toBe("");
 });

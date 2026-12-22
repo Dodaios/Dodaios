@@ -22,6 +22,7 @@ let refusal: Response | null = null;
 let holdReads = false;
 const posts: Record<string, unknown>[] = [];
 const git: { path: string; body: Record<string, unknown> }[] = [];
+const chats: { path: string; body: Record<string, unknown> }[] = [];
 const json = (body: object, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -37,6 +38,7 @@ beforeEach(async () => {
   localStorage.clear();
   posts.length = 0;
   git.length = 0;
+  chats.length = 0;
   linked = {};
   refusal = null;
   holdReads = false;
@@ -58,6 +60,11 @@ beforeEach(async () => {
     if (url.pathname === "/api/agentic-ide/git/fetch" || url.pathname === "/api/agentic-ide/git/prepare") {
       git.push({ path: url.pathname, body: JSON.parse(String(init?.body)) });
       return json({ ok: true, folder: "/work/app-pr", branch: "feature/panel", created: true, message: "Worktree ready" });
+    }
+    if (url.pathname.startsWith("/api/agent-chat/sessions")) {
+      const body = JSON.parse(String(init?.body));
+      chats.push({ path: url.pathname, body });
+      return url.pathname.endsWith("/messages") ? json({ turn_id: "turn" }) : json({ session_id: "s9", ...body }, 201);
     }
     return json({ detail: "Not Found" }, 404);
   }));
@@ -317,16 +324,41 @@ describe("the Pull request tab", () => {
     expect(cards[1].querySelector("iframe")?.getAttribute("sandbox")).toBe("");
   });
 
-  it("lays out the history and resolves conflicts through the agent's thread", async () => {
+  it("lays out the history and hands conflicts to the thread that opened the pull request", async () => {
     current = detail({ mergeable: "CONFLICTING", agents: [{ thread: "t1", title: "Panel work", name: "Runner", model: "m" }],
       history: { totalCount: 1, nodes: [{ commit: { oid: HEAD, messageHeadline: "Add a panel", committedDate: "2026-12-01T08:30:00Z", author: { name: "Sam" } } }] } });
     mount();
     fireEvent.click(await screen.findByTestId("pr-primary"));
-    expect(thread).toHaveBeenCalledWith("t1");
+    await waitFor(() => expect(thread).toHaveBeenCalledWith("t1"));
+    expect(chats.map((chat) => chat.path)).toEqual(["/api/agent-chat/sessions/t1/messages"]);
+    expect(chats[0].body.text).toContain("Its branch is `feature/panel`");
     fireEvent.click(screen.getByTestId("pr-tab-timeline"));
     expect(screen.getAllByTestId("pr-timeline-entry").map((entry) => entry.dataset.kind)).toEqual(["commit", "opened"]);
     fireEvent.click(screen.getByTestId("pr-timeline-order"));
     expect(screen.getAllByTestId("pr-timeline-entry").map((entry) => entry.dataset.kind)).toEqual(["opened", "commit"]);
+  });
+
+  it("starts a coding agent on the pull request's branch to resolve its conflicts", async () => {
+    current = detail({ mergeable: "CONFLICTING", headRef: { id: "ref" }, headRepository: { nameWithOwner: "org/app" } });
+    linked = { "org/app": "/work/app" };
+    localStorage.setItem("jarvis.ide.threadSeat.v1", JSON.stringify({ provider: "claude-api", model: "m1", effort: "high", permissionMode: "default" }));
+    mount();
+    const button = await screen.findByTestId("pr-primary");
+    expect(button.textContent).toBe("Resolve conflicts");
+    fireEvent.click(button);
+
+    await waitFor(() => expect(thread).toHaveBeenCalledWith("s9"));
+    expect(git.map((call) => call.body)).toEqual([
+      { folder: "/work/app" },
+      { folder: "/work/app", mode: "new_worktree", branch: "feature/panel", base: "origin/feature/panel" },
+    ]);
+    expect(chats[0]).toMatchObject({ path: "/api/agent-chat/sessions",
+      body: { provider: "claude-api", model: "m1", effort: "high", permission_mode: "default", cwd: "/work/app-pr", surface: "agent" } });
+    expect(chats[1].path).toBe("/api/agent-chat/sessions/s9/messages");
+    const prompt = String(chats[1].body.text);
+    expect(prompt).toContain("Pull request #12 (https://github.com/org/app/pull/12) conflicts with its base branch `main`.");
+    expect(prompt).toContain("Its branch `feature/panel` is checked out in this folder");
+    expect(prompt).toContain("then push the branch");
   });
 
   it("says what went wrong when GitHub is not connected", async () => {
