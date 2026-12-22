@@ -22,16 +22,14 @@ import { refreshPullRequest } from "@/components/agentic/useSessionGitHub";
 import { POPUP, usePopover, usePrText } from "./pullRequestParts";
 import { useInlineConfirm } from "./useInlineConfirm";
 
-/** Lifecycle decisions that say so in a toast once GitHub took them. */
-const ANNOUNCED = new Set(["MERGE", "ENABLE", "DISABLE", "DEQUEUE", "READY", "DRAFT", "CLOSE", "REOPEN",
-  "UPDATE_BRANCH", "DELETE_BRANCH", "REVERT", "APPROVE", "REQUEST_CHANGES", "COMMENT"]);
-
 export type RunDecision = (decision: Decision) => Promise<boolean>;
 
-/** Sends one decision about the revision on screen, then reads the pull request again. */
+/**
+ * Sends one decision about the revision on screen, then reads the pull request again.
+ * The panel itself shows an accepted decision; only a failure raises a toast.
+ */
 export function useDecision(pr: Detail) {
   const client = useQueryClient();
-  const t = usePrText();
   const review = useT();
   const [pending, setPending] = useState<string | null>(null);
   const busy = useRef(false);
@@ -39,19 +37,14 @@ export function useDecision(pr: Detail) {
     if (busy.current) return false;
     busy.current = true;
     setPending(decision.action);
-    const toast = useEventStore.getState().pushToast;
     try {
       const answer = await submit(pr, decision);
       client.setQueryData<Detail>(panelKey(pr), (shown) => (shown ? settle(shown, decision) : shown));
       refreshPullRequest(pr.repo, pr.number);
-      if (ANNOUNCED.has(decision.action)) {
-        const queued = decision.action === "MERGE" && pr.isMergeQueueEnabled;
-        toast("success", t(queued ? "done.ENQUEUE" : `done.${decision.action}`));
-      }
       if (answer.opened) showPullRequest({ repo: pr.repo, number: answer.opened });
       return true;
     } catch (error) {
-      toast("error", review("ide_review." + errorKey(error)));
+      useEventStore.getState().pushToast("error", review("ide_review." + errorKey(error)));
       return false;
     } finally {
       busy.current = false;
