@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import math
 import tempfile
 import unittest
 from pathlib import Path
 
-from Tests.test_meshcheck import IDENTITY, geometry, write
+from Tests.test_meshcheck import geometry, write
 from Tools import jointcheck
 
 STONE = (180, 166, 145)
@@ -25,9 +26,11 @@ class JointTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    def faults(self, *pieces, height=2):
+    def faults(self, *pieces, height=2, turn=0.0):
         """A main walk along Y ends at x = 0, where a side walk leaves along X."""
-        mark = {"t": [*IDENTITY[:7], 1.5, 1.5, 1], "w": 2.4, "h": height}
+        # The exporter mirrors Y, which turns the rotation the other way.
+        spin = [0, 0, -math.sin(turn / 2), math.cos(turn / 2)]
+        mark = {"t": [0, 0, 0, *spin, 1.5, 1.5, 1], "w": 2.4, "h": height}
         write(self.root, "circuit", *pieces, anchors={"Joint Side at main": mark})
         write(self.root, "campus", slab("Hall", 9000, 9000, 9100, 9100))
         (joint,) = jointcheck.check(self.root, ("circuit",))
@@ -47,6 +50,48 @@ class JointTests(unittest.TestCase):
         step = self.faults(self.main, high)
         self.assertTrue(any(f.startswith("step: 4.0 cm") for f in step), step)
         self.assertEqual(self.faults(self.main, high, height=3), [])
+
+    def test_the_mark_turns_with_its_way(self):
+        north = slab("Side", -120, 0, 120, 400)
+        south = slab("Main", -400, -400, 400, 0)
+        self.assertEqual(self.faults(south, north, turn=math.pi / 2), [])
+        self.assertTrue(self.faults(south, north, turn=-math.pi / 2 + 0.6))
+
+    def test_narrow_faults_are_found_but_board_gaps_are_not(self):
+        boards = [slab("Deck", x, -120, x + 19, 120) for x in range(0, 400, 20)]
+        self.assertEqual(self.faults(self.main, *boards), [])
+        gap = self.faults(self.main, slab("Side", 9, -120, 400, 120))
+        self.assertTrue(
+            any(f.startswith("step") or f.startswith("hole") for f in gap), gap
+        )
+        lip = self.faults(self.main, self.side, slab("Lip", 50, -130, 54, 130, z=5))
+        self.assertTrue(any(f.startswith("step: 5.0 cm") for f in lip), lip)
+        ledge = self.faults(
+            self.main, slab("Side", 0, -120, 400, 0), slab("Low", 0, 0, 400, 120, z=-6)
+        )
+        self.assertTrue(any("ledge" in f for f in ledge), ledge)
+
+    def test_a_wall_and_a_post_are_found(self):
+        wall = geometry(
+            "Wall",
+            [
+                ((90, -200, -10), (90, 200, -10), (90, 200, 300)),
+                ((90, -200, -10), (90, 200, 300), (90, -200, 300)),
+            ],
+        )
+        self.assertIn(
+            "object: Wall stands in the way", self.faults(self.main, self.side, wall)
+        )
+        post = geometry(
+            "Post",
+            [
+                ((90, 10, 0), (90, 20, 0), (90, 20, 90)),
+                ((90, 10, 0), (90, 20, 90), (90, 10, 90)),
+            ],
+        )
+        self.assertIn(
+            "object: Post stands in the way", self.faults(self.main, self.side, post)
+        )
 
     def test_a_strip_laid_over_the_main_walk_is_found(self):
         over = slab("Side", -100, -120, 400, 120, z=0.1, color=(208, 195, 170))

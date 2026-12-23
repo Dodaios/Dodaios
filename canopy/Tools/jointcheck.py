@@ -31,13 +31,15 @@ DISTRICTS = {
     "mesa": ("mesa", "campus"),
 }
 PREFIX = "Joint "
-CELL = 0.04
+CELL = 0.02
 REACH = 2.4  # metres checked before and behind each mark
 STEP = 0.015  # tallest edge that still reads and walks as one surface
 CLOSE = 0.0025  # coplanar layers flicker below this distance
 # Edge courses follow a way and must never lie inside another one: packed
-# colours of the pale cedar in the town and the brass at the canyon.
+# colours of the cedar in the town and the brass at the canyon.
 KERBS = ((206, 150, 96), (217, 159, 80))
+# A painted road edge may turn with its road, but never crosses a mouth.
+LINES = ((176, 170, 158),)
 # These stand on their own feet, or belong to the surface they lie on.
 MOVING = ("Neighbor_", "Bow spray")
 
@@ -139,7 +141,8 @@ def corridor(joint: Joint) -> tuple[np.ndarray, np.ndarray]:
     half = max(0.4, min(1.2, 0.36 * joint.width))
     return (
         np.arange(CELL / 2 - joint.reach[0], joint.reach[1], CELL),
-        np.linspace(-half, half, 9) + 0.007,
+        # Uneven columns, or a deck with boards along the way looks all gaps.
+        np.linspace(-half, half, 13) + 0.03 * np.sin(2.4 * np.arange(13)),
     )
 
 
@@ -199,6 +202,22 @@ def surface(joint: Joint, hits: np.ndarray, shape: tuple) -> tuple:
     return top, paint, below
 
 
+def over_gaps(top: np.ndarray, span: int) -> np.ndarray:
+    """Look across the gap between two boards or slabs, up to ``span`` samples.
+    Keep every lip that stands up, however narrow it is."""
+    size = 2 * span + 1
+    if len(top) < size:
+        return top
+    around = np.stack([top[k : len(top) - size + 1 + k] for k in range(size)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # no surface at all
+        middle = np.nanmedian(around, axis=0)
+    middle[np.isnan(around).sum(axis=0) > span] = np.nan
+    smooth = top.copy()
+    smooth[span:-span] = np.fmax(top[span:-span], middle)
+    return smooth
+
+
 def longest(mask: np.ndarray) -> int:
     """Longest unbroken run along the first axis."""
     best = run = np.zeros(mask.shape[1], int)
@@ -217,14 +236,7 @@ def inspect(joint: Joint, near: list) -> None:
     for one, two in below:
         pair = tuple(sorted((names[one], names[two])))
         stacked[pair] = stacked.get(pair, 0) + 1
-    # A gap between two boards is narrower than a foot. Look across it.
-    smooth = top.copy()
-    if rows > 2:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)  # a hole stays a hole
-            smooth[1:-1] = np.nanmedian(
-                np.stack((top[:-2], top[1:-1], top[2:])), axis=0
-            )
+    smooth = over_gaps(over_gaps(top, 2).T, 1).T
     total = rows * cols
     holes = int(np.isnan(smooth).sum())
     if holes > 0.004 * total and not joint.steps:
@@ -240,14 +252,26 @@ def inspect(joint: Joint, near: list) -> None:
             i = int(across.argmax())
             at = (i + 1) * CELL - joint.reach[0]
             joint.faults.append(f"step: {100 * bad:.1f} cm, {at:+.2f} m from the mark")
+        # A ledge that runs along the way divides it into two levels. Ground that
+        # falls off evenly to one side has none.
+        fall = 3 * np.median(np.diff(smooth, axis=1), axis=1)
+        for k in range(3, cols - 2):
+            sides = (smooth[:, k - 3 : k], smooth[:, k : k + 3])
+            # The highest of three, so that a gap between boards is no lower level.
+            left, right = (np.max(side, axis=1) for side in sides)
+            length = (np.abs(right - left - fall) > STEP + 0.01).sum() * CELL
+            if length > 0.3:
+                joint.faults.append(f"step: a ledge along {length:.1f} m of the way")
+                break
     for pair, count in stacked.items():
-        if count >= 12:
+        # Where one surface runs into another they are close for a few samples.
+        if count >= 3 * cols:
             joint.faults.append(f"stacked: {pair[0]} / {pair[1]} in {count} samples")
-    for kerb in KERBS:
+    for kerb in KERBS + LINES:
         run = (np.abs(paint - kerb).max(axis=2) <= 2).mean(axis=1)
         line = np.flatnonzero(run > 0.6)
         # Broad boards may share the colour. An edge course is a narrow line.
-        if 0 < len(line) <= 3 and not joint.steps:
+        if 0 < len(line) * CELL <= 0.13 and not joint.steps:
             at = u[line[0]]
             joint.faults.append(f"kerb: runs across at {at:+.2f} m")
     if joint.mouth and joint.reach[0] > 0.8:
@@ -267,12 +291,40 @@ def inspect(joint: Joint, near: list) -> None:
             if longest(line) * CELL > 0.45:
                 joint.faults.append("kerb: the edge of one way lies inside the other")
     if not joint.steps:
-        clear = hits[:, 2] - smooth[hits[:, 0].astype(int), hits[:, 1].astype(int)]
-        over = hits[(clear > 0.25) & (clear < 1.6)]
-        for index in np.unique(over[:, 4]).astype(int):
-            count = len(np.unique(over[over[:, 4] == index][:, :2], axis=0))
-            if count >= 6:
-                joint.faults.append(f"object: {names[index]} stands in the way")
+        for name in sorted(obstacles(joint, near, u, v, smooth)):
+            joint.faults.append(f"object: {name} stands in the way")
+
+
+def obstacles(joint: Joint, near: list, u, v, floor: np.ndarray) -> set[str]:
+    """Meshes with surface between knee and head height above the corridor."""
+    found = set()
+    c, s = joint.way
+    for name, _, tris, _ in near:
+        q = tris - (joint.x, joint.y, 0)
+        a, b = q[..., 0] * c + q[..., 1] * s, q[..., 1] * c - q[..., 0] * s
+        hit = (
+            (a.max(1) > u[0])
+            & (a.min(1) < u[-1])
+            & (b.max(1) > v[0])
+            & (b.min(1) < v[-1])
+        )
+        if not hit.any():
+            continue
+        p = np.stack((a[hit], b[hit], tris[hit][..., 2]), axis=2)
+        size = np.linalg.norm(p.max(1) - p.min(1), axis=1)
+        for tri, reach in zip(p, size, strict=True):
+            n = int(np.clip(np.ceil(reach / 0.08), 1, 90))
+            i, k = np.tril_indices(n + 1)
+            grid = tri[0] + (tri[1] - tri[0]) * ((i - k) / n)[:, None]
+            grid = grid + (tri[2] - tri[0]) * (k / n)[:, None]
+            row = np.floor((grid[:, 0] - u[0]) / CELL + 0.5).astype(int)
+            col = np.searchsorted(v, grid[:, 1])
+            keep = (row >= 0) & (row < len(u)) & (col > 0) & (col < len(v))
+            clear = grid[keep, 2] - floor[row[keep], col[keep]]
+            if ((clear > 0.25) & (clear < 1.6)).any():
+                found.add(name)
+                break
+    return found
 
 
 def check(

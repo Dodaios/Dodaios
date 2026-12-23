@@ -743,10 +743,10 @@ def bay(site):
     site.instance("Cliff walk", xf(), lambda b: boardwalk(b, path))
     for name, p, q in (("west", path[0], path[1]), ("east", path[-1], path[-2])):
         way = v(q.x - p.x, q.y - p.y).normalized()
-        steps = site.instance(
+        site.instance(
             f"Cliff steps, {name}", xf(), lambda b: deck_steps(b, p, way)
         )
-        joint(f"Cliff walk, {name} end", *p, way, 1.9, steps=bool(steps))
+        joint(f"Cliff walk, {name} end", *p, way, 1.9, steps=True)
 
 
 def deck_steps(b, end, way):

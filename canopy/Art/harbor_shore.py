@@ -281,10 +281,18 @@ def build(s):
     landing(s, 19.1)
     pier = s.asset("Mooring jetty")
     joint("Main entrance", 0, -24.6, LAND, (0, -1), 7, steps=True)
-    joint("Promenade at dock road", -44.175, -28.312, LAND + 0.02, (-1, 0), 3.5)
+    joint(
+        "Promenade at dock road",
+        -44.175,
+        -28.312,
+        LAND + 0.02,
+        (-1, 0),
+        3.5,
+        reach=(2.4, 1.0),
+    )
     for name, y in (("South", -22.691), ("North", 17.672)):
         put(pier, p(47.182, y, LAND))
         joint(f"{name} jetty at east quay", 47.182, y, LAND, (1, 0), 3.3)
-    for x in (-34.0, -12.0, 23.4):
+    for x in (-34.0, -12.0, 25.0):
         put(pier, p(x, 29.868, LAND), 1.570796)
         joint(f"Jetty {x:g} at north quay", x, 29.868, LAND, (0, 1), 3.3)

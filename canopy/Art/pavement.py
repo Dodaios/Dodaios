@@ -6,7 +6,7 @@ corners, and the edge courses are offsets of that joined outline, so they turn
 into each mouth instead of running through it.
 """
 
-from math import atan2, ceil, cos, floor, hypot, sin, tau
+from math import atan2, ceil, floor, hypot
 
 import bpy
 import numpy as np
@@ -81,18 +81,19 @@ class Network:
 
     def __init__(self, fillet=0.9, cell=0.125):
         self.fillet, self.cell = fillet, cell
-        self.strokes, self.names = [], []
+        self.strokes, self.names, self.lines = [], [], []
         self.voids, self.openings = [], []
 
     def path(self, points, half, key, name, loop=False):
         pts = [(p[0], p[1]) for p in points]
-        parts = []
+        parts, line = [], []
         pairs = list(zip(pts, pts[1:] + pts[:1] if loop else pts[1:]))
         for a, b in pairs:
             n = hypot(b[0] - a[0], b[1] - a[1])
             if n < 1e-6:
                 continue
             u = ((b[0] - a[0]) / n, (b[1] - a[1]) / n)
+            line.append((a, b))
             parts.append(
                 ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, *u, n, 2 * half, 0.0),
             )
@@ -103,10 +104,12 @@ class Network:
         ]
         self.strokes.append((parts, key))
         self.names.append(name)
+        self.lines.append(line)
 
     def slab(self, x, y, length, width, key, name, corner=0.0, along=(1.0, 0.0)):
         self.strokes.append((((x, y, *along, length, width, corner),), key))
         self.names.append(name)
+        self.lines.append(None)
 
     def void(self, x, y, length, width, name, along=(1.0, 0.0), clear=None):
         """Leave this rectangle to a bridge deck or a threshold, with no kerb."""
@@ -230,6 +233,8 @@ class Network:
                 hidden |= field < 0
             line = (np.abs(edge) < 0.75 * self.cell) & ~hidden
             for j in range(i + 1, len(self.fields)):
+                if not self.names[j]:
+                    continue  # only fills the flares of an earlier stroke
                 cells = set(
                     map(tuple, np.argwhere(line & (self.fields[j] < -0.05)).tolist())
                 )
@@ -252,26 +257,25 @@ class Network:
                     count += 1
                     at = np.array(patch) * self.cell + (self.x0, self.y0)
                     x, y = at.mean(axis=0)
-                    # Follow the branch itself, which may leave at an angle.
-                    ring = [(cos(q * tau / 72), sin(q * tau / 72)) for q in range(72)]
-                    way = min(
-                        ring,
-                        key=lambda w: (
-                            self._run(self.fields[j], x, y, w)[1]
-                            - 4 * float(self.sample(edge, x + w[0], y + w[1]) > 0.4)
-                        ),
+                    d = 2 * self.cell
+                    out = np.array(
+                        (
+                            self.sample(edge, x + d, y) - self.sample(edge, x - d, y),
+                            self.sample(edge, x, y + d) - self.sample(edge, x, y - d),
+                        )
                     )
-                    side = at @ (-way[1], way[0])
+                    way = self._heading(j, x, y, out / max(hypot(*out), 1e-6))
+                    side = float(np.ptp(at @ (-way[1], way[0])))
                     name = f"{self.names[j]} at {self.names[i]}"
                     yield (
                         name if count == 1 else f"{name} {count}",
                         float(x),
                         float(y),
                         way,
-                        float(np.ptp(side)),
+                        side,
                         (
-                            self._run(-self.inset, x, y, (-way[0], -way[1]))[0],
-                            self._run(self.fields[j], x, y, way)[0],
+                            self._run(-self.inset, x, y, (-way[0], -way[1]), side),
+                            self._run(self.fields[j], x, y, way),
                         ),
                         True,
                     )
@@ -281,19 +285,29 @@ class Network:
             k = int(np.argmax(inside))
             # Point away from the paving, onto the deck or the threshold.
             way = (u, v) if k == 0 else (-u, -v)
-            back = self._run(-self.inset, *ends[k], (-way[0], -way[1]))[0]
+            back = self._run(-self.inset, *ends[k], (-way[0], -way[1]), width)
             ahead = 1.6 if "deck" in name or "bridge" in name else 0.5
             yield name, *ends[k], way, width, (back, ahead), False
 
-    def _run(self, field, x, y, way):
-        """How far a corridor stays inside a field, and its mean depth there."""
+    def _heading(self, k, x, y, out):
+        """Leave a mouth along the way itself, which may meet at an angle."""
+        line = self.lines[k]
+        if line is None:
+            return tuple(map(float, out))
+        a, b = min(line, key=lambda s: float(_segment(x, y, *s)))
+        d = np.subtract(b, a) / hypot(b[0] - a[0], b[1] - a[1])
+        return tuple(map(float, d if d @ out > 0 else -d))
+
+    def _run(self, field, x, y, way, width=1.0):
+        """How far a corridor of this width stays inside a field."""
+        need = min(1.2, 0.36 * width) + 0.14
         t = np.arange(0.1, 2.45, 0.1)
-        deep = self.sample(field, x + way[0] * t, y + way[1] * t)
+        px, py = x + way[0] * t, y + way[1] * t
         stop = np.flatnonzero(
-            (deep > -0.5) | ~self._open(x + way[0] * t, y + way[1] * t)
+            (self.sample(field, px, py) > -need) | ~self._open(px, py)
         )
-        clear = float(t[stop[0]] - 0.1) if len(stop) else 2.4
-        return max(clear, 0.2), float(np.mean(np.minimum(deep, 1)))
+        # A way that meets the obstacle at an angle reaches it earlier at one side.
+        return max(float(t[stop[0]] - 0.15) if len(stop) else 2.4, 0.2)
 
     def _seams(self, depth, border):
         """Edges of a main route, where a different finish joins it."""
@@ -341,7 +355,7 @@ class Network:
         self._survey(depth)
         for name, x, y, way, width, reach, mouth in self._mouths():
             z = level(x, y) if callable(level) else level
-            steps = name.endswith("stair") or name.startswith("Door")
+            steps = name.endswith("stair") or name.startswith(("Door", "Pavilion"))
             joint(name, x, y, z, way, width, steps, reach, mouth)
         marks = [0.0]
         for w, _ in bands:

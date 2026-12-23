@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 import subprocess
 import time
 from contextlib import ExitStack
@@ -34,18 +35,31 @@ _GAME_SECONDS = 900
 _STOP_SECONDS = 60
 
 
-def _installed_setup(station: Path) -> str | None:
-    """Digest of the setup that placed this station, or None without a station."""
+def _record(path: Path) -> dict[str, Any]:
+    """A small JSON file of the installation, or nothing usable."""
     try:
-        if (station / ".canopy-station").read_bytes()[:16] != b"dodaios-canopy":
-            return None
-    except FileNotFoundError:
-        return None
-    try:
-        first = (station / ".canopy-setup").read_text(encoding="ascii")[:512].split("\n")[0]
-    except (FileNotFoundError, UnicodeDecodeError):
-        return ""  # Installed before releases left a receipt.
-    return first.strip() if re.fullmatch(r"[a-f0-9]{64}", first.strip()) else ""
+        data = json.loads(path.read_bytes()[: 1024 * 1024])
+    except (FileNotFoundError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _version(value: object) -> tuple[int, ...]:
+    """Releases carry plain dotted numbers. Anything else counts as older."""
+    text = value if isinstance(value, str) else ""
+    return tuple(map(int, text.split("."))) if re.fullmatch(r"\d+(\.\d+){0,3}", text) else ()
+
+
+def _is_older(station: Path) -> bool:
+    """Compare versions, so a newer campus than this app knows stays as it is."""
+    installed = _record(station / "package.json").get("version")
+    return _version(installed) < _version(canopy_download.CANOPY_VERSION)
+
+
+def _game_is_behind(root: Path) -> bool:
+    """A person who played before has a game. It must match the station."""
+    game = _record(root / "Runtime" / ".canopy-release.json").get("sha256")
+    return game is not None and game != _record(root / "Station" / "package.json").get("sha256")
 
 
 def _call(method: str, path: str, token: str | None = None) -> tuple[int, dict[str, Any]]:
@@ -72,17 +86,34 @@ def _session() -> dict[str, Any] | None:
     return data
 
 
-def _stop_station() -> None:
+def _released(marker: Path) -> bool:
+    """The station keeps its marker open until its renderer has closed too."""
+    process = canopy_start._process
+    if process is not None and process.poll() is None:
+        return False
+    try:
+        canopy_start._open_shared_read(marker, share=0).close()
+    except PermissionError:
+        return False
+    return True
+
+
+def _stop_station(station: Path) -> None:
     """Ask the running station to leave. It refuses while it changes the game."""
     deadline = time.monotonic() + _STOP_SECONDS
     while time.monotonic() < deadline:
         try:
             session = _session()
-            if session is None:
-                return
-            _call("POST", "/manage/exit", session["token"])
         except (HTTPException, OSError) as exc:
             log.debug("Campus station is closing (%s)", type(exc).__name__)
+            session = None
+        if session is None:
+            if _released(station / ".canopy-station"):
+                return
+        elif session.get("staging"):
+            raise ValueError("A development campus is running")
+        else:
+            _call("POST", "/manage/exit", session["token"])
         time.sleep(0.5)
     raise ValueError("The running campus did not close")
 
@@ -101,11 +132,48 @@ def _install_game() -> None:
             if session.get("installed"):
                 return
             if asked and session.get("error"):
-                raise ValueError("The campus game could not be unpacked")
+                raise ValueError(f"The campus game was not unpacked ({session['error']})")
             if not asked:
-                asked = _call("POST", "/manage/install", session["token"])[0] == 200
+                # Accepted work answers 202. A busy station answers 409.
+                asked = _call("POST", "/manage/install", session["token"])[0] in (200, 202)
         time.sleep(0.7)
     raise ValueError("The campus game was not ready in time")
+
+
+def _replace_station(setup: Path, station: Path) -> None:
+    """Run the pinned setup while nobody can exchange it or put files beside it."""
+    with ExitStack() as locks:
+        canopy_download._require_directory(setup.parent)
+        locks.enter_context(canopy_start._open_shared_read(setup))
+        canopy_download._require_directory(setup.parent)
+        if [item.name for item in setup.parent.iterdir()] != [setup.name]:
+            raise ValueError("Unexpected file beside the campus package")
+        if not canopy_download._verified(setup, setup.lstat(), current=True):
+            raise ValueError("Unverified campus package")
+        kept = set(station.parent.glob("PreviousStation-*"))
+        _stop_station(station)
+        log.info("Updating the installed campus to %s", canopy_download.CANOPY_VERSION)
+        result = subprocess.run(
+            [str(setup), "--prepare-only"],
+            cwd=setup.parent,
+            env=canopy_start._environment("win32"),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+            timeout=_SETUP_SECONDS,
+            check=False,
+        )
+    if result.returncode != 0 or _is_older(station):
+        raise ValueError(f"Campus setup ended with code {result.returncode}")
+    for folder in set(station.parent.glob("PreviousStation-*")) - kept:
+        # Setup keeps the replaced release, 1.5 GB of files that never change.
+        # Leave the folder alone as soon as it holds anything else.
+        if all(item.name in canopy_start._ALLOWED for item in folder.iterdir()):
+            try:
+                shutil.rmtree(folder)
+            except OSError as exc:
+                log.warning("The replaced campus release stays on disk (%s)", exc)
 
 
 def update_installed_studio() -> str:
@@ -114,41 +182,22 @@ def update_installed_studio() -> str:
     if not local:
         raise ValueError("Unavailable local app folder")
     root = Path(local) / "Dodaios"
-    station = root / "Canopy" / "Station"
-    pin = canopy_download.CANOPY_SETUP_SHA256
-    # Two small reads decide the usual case. Nothing is hashed on this path.
-    installed = _installed_setup(station)
-    if installed is None:
+    campus = root / "Canopy"
+    station = campus / "Station"
+    # A few small reads decide the usual case. Nothing is hashed on this path.
+    if not (station / ".canopy-station").is_file():
         return "absent"
-    if installed == pin:
+    if not _is_older(station) and not _game_is_behind(campus):
         return "current"
+    pin = canopy_download.CANOPY_SETUP_SHA256
     setup = root / "Packages" / "Canopy" / pin / "Canopy-Setup.exe"
-    if not setup.is_file():
-        log.warning("The installed campus is older than this app and no package is staged")
-        return "missing"
-    had_game = (root / "Canopy" / "Runtime" / ".canopy-release.json").is_file()
-    with canopy_start._LOCK, ExitStack() as locks:
-        if _installed_setup(station) != pin:
-            canopy_download._require_directory(setup.parent)
-            locks.enter_context(canopy_start._open_shared_read(setup))
-            if not canopy_download._verified(setup, setup.lstat(), current=True):
-                raise ValueError("Unverified campus package")
-            _stop_station()
-            log.info("Updating the installed campus")
-            result = subprocess.run(
-                [str(setup), "--prepare-only"],
-                cwd=setup.parent,
-                env=canopy_start._environment("win32"),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=NO_WINDOW_CREATIONFLAGS,
-                timeout=_SETUP_SECONDS,
-                check=False,
-            )
-            if result.returncode != 0 or _installed_setup(station) != pin:
-                raise ValueError(f"Campus setup ended with code {result.returncode}")
+    with canopy_start._LOCK:
+        if _is_older(station):
+            if not setup.is_file():
+                log.warning("The installed campus is older than this app. No package is staged")
+                return "missing"
+            _replace_station(setup, station)
     canopy_start.start_installed_studio("win32")
-    if had_game:
+    if _game_is_behind(campus):
         _install_game()
     return "updated"

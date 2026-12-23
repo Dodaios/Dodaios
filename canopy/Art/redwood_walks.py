@@ -285,7 +285,8 @@ def pavement(routes, streets, lanes, steps):
     for j, (pts, lot) in enumerate(zip(steps, LOTS, strict=True)):
         name = f"{lot.style.capitalize()} {j}"
         town.path(pts, 1.21, "dune", name)
-        x, y = lot.door(-1)
+        # Lap 4 cm over the bevelled rim of the building base.
+        x, y = lot.door(-1.04)
         out = (sin(lot.yaw), -cos(lot.yaw))
         town.void(x, y, 2, 3.4, f"Door of {name}", out, 2.42)
     # Each deck continues a short spur, so it opens into the walk without a lip.

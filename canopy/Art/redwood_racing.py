@@ -247,7 +247,15 @@ def pit_surface(b, path):
         side = "East" if s > 0 else "West"
         for name, d, width in (("Service road", 12.48, 3.4), ("Runoff", 7.75, 1.2)):
             y = edge(s * PIT_END, d)
-            joint(f"{name} at pit lane, {side}", s * PIT_END, y, PIT, (-s, 0), width)
+            joint(
+                f"{name} at pit lane, {side}",
+                s * PIT_END,
+                y,
+                PIT,
+                (-s, 0),
+                width,
+                reach=(1.4, 2.4),
+            )
         # Carry both edge lines of the service road over to those of the pit lane.
         for d, y, w, key in (
             (10.788, 65.42, 0.112, "yellow"),

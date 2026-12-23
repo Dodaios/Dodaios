@@ -54,7 +54,7 @@ def kerbs(b, path):
     foot = LOW + AXIS * (STAIR + 1)
     walk.void(foot.x, foot.y, 2, width - 0.34, "Tram stair", along)
     # The threshold keeps its own slabs. Pale stone fills its two flares.
-    for key, name in ((None, "Main threshold"), ("honed", "Threshold flare")):
+    for key, name in ((None, "Main threshold"), ("honed", "")):
         walk.slab(0, -25.64, 9.76 + 2 * edge, 2.52, key, name)
     # The bridge deck continues the walk, so the edge stops at its two corners.
     walk.slab(0, -28.4, 7.31 + 2 * edge, 1.2, "honed", "Wash bridge")
@@ -329,7 +329,7 @@ def overlook(b):
 def upper_walk(b):
     # Gentle accessible ramp across the saddle from the last riser.
     pts = bezier(
-        (12.474, 0, 0.0885),
+        (12.44, 0, 0.091),
         (18.733, 0.051, 0.172),
         (17.449, 8.734, 0.76),
         (8.886, 11.741, 0.835),

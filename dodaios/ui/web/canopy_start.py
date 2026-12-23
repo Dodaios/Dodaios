@@ -64,8 +64,11 @@ _LOCK = threading.Lock()
 _process: subprocess.Popen[bytes] | None = None
 
 
-def _open_shared_read(path: Path) -> IO[bytes]:
-    """Deny replacement and writes while reading and starting the application."""
+def _open_shared_read(path: Path, *, share: int = 1) -> IO[bytes]:
+    """Deny replacement and writes while reading and starting the application.
+
+    With ``share=0`` it fails on Windows while any other program has the file open.
+    """
     if os.name != "nt":
         return path.open("rb")
     import ctypes
@@ -85,7 +88,7 @@ def _open_shared_read(path: Path) -> IO[bytes]:
         wintypes.HANDLE,
     )
     # GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT.
-    handle = create(str(path), 0x80000000, 1, None, 3, 0x00200000, None)
+    handle = create(str(path), 0x80000000, share, None, 3, 0x00200000, None)
     if handle == wintypes.HANDLE(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
