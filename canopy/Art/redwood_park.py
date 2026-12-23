@@ -873,7 +873,8 @@ def island(b, key):
         )
     ):
         # The top is level with the bridge deck, so the road can run onto it.
-        relief = 0.0 if i > 3 else min(1.0, i * 0.62)
+        # Its shoulder lies below the deck and must not rise through it.
+        relief = 0.0 if i > 2 else min(1.0, i * 0.62)
         ring = []
         for j in range(37):
             t = tau * j / 37
@@ -948,7 +949,9 @@ def waterfront(site):
     for k in (-1, 1):
         end = bridge @ v(k * 188.0, 0, 10.304)
         name = "East" if k > 0 else "West"
-        joint(f"Channel crossing at {name} island", *end, bridge.col[0].to_2d() * k, 9)
+        way = bridge.col[0].to_2d() * k
+        # The deck lies over the shoulder of the island for 27 metres.
+        joint(f"Channel crossing at {name} island", *end, way, 9, reach=(30, 2.4))
         site.instance(
             "Bridge approach " + str(k),
             bridge @ xf((k * 192.0, 0, 0)),

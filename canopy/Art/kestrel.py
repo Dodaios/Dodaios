@@ -589,10 +589,10 @@ def deck(s):
         s.box(p(1.29 * sign, 0, 0.007), 0.51, 4.63, 0.011, "Ceramic")
         for i in range(9):
             s.box(p(-0.65 + sign * 0.94, -3.39 - i * 0.49, 0.027), 0.072, 0.28, 0.012, "Tangerine")
-        for y in (-2, 3):
-            lower = p(sign * 3, y, -18.5)
-            s.rod(lower, p(sign * 3, y, -0.55), 0.3, "Titanium", 16)
-            s.rod(p(sign * 3, y, -5), p(sign * 6, y, -0.5), 0.18, "Carbon")
+        # The outer legs stand on both sides of the north footbridge, off the walk.
+        for x, y, reach in ((3, -2, 6), (4.8, 4.2, 6.9)):
+            s.rod(p(sign * x, y, -18.5), p(sign * x, y, -0.55), 0.3, "Titanium", 16)
+            s.rod(p(sign * x, y, -5), p(sign * reach, y, -0.5), 0.18, "Carbon")
     s.box(p(0, 0, 0.007), 2.08, 0.53, 0.011, "Ceramic")
     lettering("06", p(4.79, 0, 0.029), 1.65, s.palette["Ceramic"], None)
     s.box(p(-0.65, -9.41, -9.28), 3.54, 2.55, 18.48, "Titanium", r=0.33, bevel=0.08)

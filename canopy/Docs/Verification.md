@@ -22,8 +22,13 @@ marked in the exported scene: 115 joints in Redwood Grove, 20 at the circuit,
 14 at the port and 12 in the canyon. `Tools/jointcheck.py` reads the same
 files as the game and rejects a hole, a step above 15 mm, two surfaces within
 2.5 mm, an edge course inside another way and an object standing in the way.
-The same marks applied to 0.6.0 gave 119 faulty joints, to 0.6.2 it was 25,
+The same marks applied to 0.6.0 gave 119 faulty joints, to 0.6.2 it was 26,
 and 0.6.3 has none. The build stops when a joint fails.
+
+The photographs added three faults to that list, and the audit now finds them
+too: a leg of the landing deck in front of the north footbridge, the shoulder
+of an island that rose through the channel crossing, and an open wedge at the
+rim ramp.
 
 The audit covers 72 % of the width of each way, and a middle strip of the
 station squares. 36 of the marks lie at a door or at a flight of stairs. A

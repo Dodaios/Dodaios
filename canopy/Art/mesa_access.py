@@ -329,7 +329,7 @@ def overlook(b):
 def upper_walk(b):
     # Gentle accessible ramp across the saddle from the last riser.
     pts = bezier(
-        (12.44, 0, 0.091),
+        (12.36, 0, 0.0945),
         (18.733, 0.051, 0.172),
         (17.449, 8.734, 0.76),
         (8.886, 11.741, 0.825),
