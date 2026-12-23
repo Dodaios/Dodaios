@@ -25,8 +25,8 @@ files as the game and rejects a hole, a step above 15 mm, two surfaces within
 The same marks applied to 0.6.0 gave 119 faulty joints, to 0.6.2 it was 26,
 and 0.6.3 has none. The build stops when a joint fails.
 
-The photographs added three faults to that list, and the audit now finds them
-too: a leg of the landing deck in front of the north footbridge, the shoulder
+The photographs added three faults to that list. The audit now finds the first
+two: a leg of the landing deck in front of the north footbridge, the shoulder
 of an island that rose through the channel crossing, and an open wedge at the
 rim ramp.
 
