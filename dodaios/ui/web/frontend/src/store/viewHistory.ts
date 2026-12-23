@@ -68,6 +68,8 @@ let pressedAt = -Infinity;
 let steppedAt = -Infinity;
 let showing = false;
 let walking = false;
+/** Off until the buttons are on screen: nothing is recorded before. */
+let watching = false;
 
 const keyOf = (part: PlacePart<unknown>, value: unknown) => part.key?.(value) ?? JSON.stringify(value) ?? "";
 
@@ -97,12 +99,12 @@ const samePlace = (a: Place, b: Place) => sameSection(a, b) && changedParts(a, b
 
 /** Take what the app changed on its own into the current place. */
 function settle(): void {
-  if (!showing) useViewHistoryStore.setState({ current: readPlace() });
+  if (watching && !showing) useViewHistoryStore.setState({ current: readPlace() });
 }
 
 /** Something that belongs to the place may have changed. */
 export function notePlace(): void {
-  if (showing) return;
+  if (!watching || showing) return;
   const { current, past } = useViewHistoryStore.getState();
   const next = readPlace();
   const now = performance.now();
@@ -207,10 +209,46 @@ async function walk(from: "past" | "future"): Promise<void> {
 export const goBack = () => walk("past");
 export const goForward = () => walk("future");
 
-/** Back/forward for the caption's buttons. */
-export function useViewHistory(): { canGoBack: boolean; canGoForward: boolean } {
+function press(): void {
+  settle();
+  pressedAt = performance.now();
+}
+
+/** A mouse click already counted at pointerdown; one from the keyboard has no detail. */
+function onClick(event: MouseEvent): void {
+  if (event.detail === 0) press();
+}
+
+function onKeyDown(event: KeyboardEvent): void {
+  // Autofill sends key events without a key.
+  const typing = event.key?.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
+  if (!typing) press();
+}
+
+function watch(): () => void {
+  watching = true;
   // The place the window opened on; every later one is compared with it.
-  useEffect(settle, []);
+  settle();
+  const unsubscribe = useEventStore.subscribe((state, previous) => {
+    if (state.activeSection !== previous.activeSection) notePlace();
+  });
+  window.addEventListener("pointerdown", press, true);
+  window.addEventListener("drop", press, true);
+  window.addEventListener("click", onClick, true);
+  window.addEventListener("keydown", onKeyDown, true);
+  return () => {
+    watching = false;
+    unsubscribe();
+    window.removeEventListener("pointerdown", press, true);
+    window.removeEventListener("drop", press, true);
+    window.removeEventListener("click", onClick, true);
+    window.removeEventListener("keydown", onKeyDown, true);
+  };
+}
+
+/** Back/forward for the caption's buttons, which are on screen once per window. */
+export function useViewHistory(): { canGoBack: boolean; canGoForward: boolean } {
+  useEffect(watch, []);
   const leads = (places: Place[], current: Place | null) => current !== null && places.some((place) => !samePlace(current, place));
   return {
     canGoBack: useViewHistoryStore((state) => leads(state.past, state.current)),
@@ -251,24 +289,4 @@ export function resetViewHistory(): void {
   pending.clear();
   pressedAt = steppedAt = -Infinity;
   useViewHistoryStore.setState({ current: null, past: [], future: [] });
-}
-
-function press(): void {
-  settle();
-  pressedAt = performance.now();
-}
-
-useEventStore.subscribe((state, previous) => {
-  if (state.activeSection !== previous.activeSection) notePlace();
-});
-
-if (typeof window !== "undefined") {
-  window.addEventListener("pointerdown", press, true);
-  window.addEventListener("drop", press, true);
-  // A mouse click already counted at pointerdown; one from the keyboard has no detail.
-  window.addEventListener("click", (event) => { if (event.detail === 0) press(); }, true);
-  window.addEventListener("keydown", (event) => {
-    const typing = event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
-    if (!typing) press();
-  }, true);
 }
