@@ -1,24 +1,24 @@
 # What Dodaios stands for
 
-README direction, December 22, 2026. The [earlier positioning notes](https://github.com/Dodaios/Dodaios/blob/731e3b85885c5cf8fa464262efe813b7882494a9/docs/positioning.md) preserve previous decisions and the history of the technical illustrations. Use the [claims guide](positioning-claims.md) when checking a public statement.
+README direction, December 23, 2026. The [earlier positioning notes](https://github.com/Dodaios/Dodaios/blob/731e3b85885c5cf8fa464262efe813b7882494a9/docs/positioning.md) preserve previous decisions and the history of the technical illustrations. Use the [claims guide](positioning-claims.md) when checking a public statement.
 
 ## Who it is for
 
-Developers who return to a project after working on something else. They may already use a coding CLI, an editor and several chat threads. The costly part is reconstructing a decision, finding out which work followed it and checking whether the latest change still respects it.
+Developers who already use one or more coding CLIs (Claude Code, Codex, Cursor CLI, OpenCode) and spend too much time babysitting tabs, repeating earlier decisions, and stitching results back together by hand.
 
 ## The promise
 
-> **One desktop chat for AI coding agents like Codex and Claude Code.**
+> **Stop managing your coding agents by hand.**
 >
-> Switching terminals means repeating instructions and piecing together results. Describe a change by voice or text. Dodaios can look up project decisions, assign each tool a task and report back in the same chat.
+> Dodaios is an open-source desktop app that puts one personal assistant above your coding tools. Describe what you need by text or voice — it pulls earlier project decisions, writes repo-grounded briefs for Claude Code, Codex, Cursor CLI, and OpenCode on your own plans, keys, or local models, runs them in parallel, and brings the results back to one chat.
 
-The personal assistant can look up earlier decisions and pass them to coding tools. Long histories can lose detail. [Conversation history](adr/0045-lead-keeps-one-endless-conversation.md) and [recall](lead-recall.md) explain the scope.
+The personal assistant can look up earlier decisions and pass them to coding tools. Long histories are summarized and can miss older wording. [Conversation history](adr/0045-lead-keeps-one-endless-conversation.md) and [recall](lead-recall.md) explain the scope.
 
 ## How the README is built
 
-Start with the problem and the role of the desktop assistant. Keep the full window visible. Identify the prepared responses in the demo. Separate that illustration from the actual Codex run in a test repository. The test harness added the failing test and requested the fix.
+Lead with the core pain point and a two-sentence definition of what Dodaios is. Place the silent desktop walkthrough immediately below the opening, followed directly by copyable macOS/Linux and Windows install commands, direct desktop installers, and the standalone `dodaios` launch command.
 
-Keep the three benefits and setup choices above the install commands. Keep the two installer blocks copyable. Surface the beta limitations, data flow and default permission mode. Preserve the language menu and contributor markers.
+Follow with concrete mechanisms ("Why Dodaios"), supported coding CLIs and model providers, a three-step quick start, and one candid "Good to know" section that answers subscription usage, local vs. cloud data flow, default permission modes, and current beta limits without hedging the opening. Preserve the language menu and contributor markers.
 
 ## Updating the README
 
