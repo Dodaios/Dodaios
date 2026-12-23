@@ -6,13 +6,34 @@ corners, and the edge courses are offsets of that joined outline, so they turn
 into each mouth instead of running through it.
 """
 
-from math import ceil, floor, hypot
+from math import atan2, ceil, cos, floor, hypot, sin, tau
 
+import bpy
 import numpy as np
 from mathutils import Vector
 from mathutils.geometry import delaunay_2d_cdt
 
 FAR = 99.0
+
+
+def joint(name, x, y, z, along, width, steps=False, reach=(2.4, 2.4), mouth=False):
+    """Mark where a way meets another. The mark ships with the scene.
+
+    Tools/jointcheck.py tests the surface at every mark, and the same list
+    says where to look in the running campus. +X runs into the second way.
+    Set steps where a flight of stairs begins, which is no height error.
+    The way is clear for reach metres behind and ahead of the mark. A mouth
+    must also keep both edges of the second way out of the first.
+    """
+    mark = bpy.data.objects.new("Joint " + name, None)
+    bpy.context.scene.collection.objects.link(mark)
+    if mark.name != "Joint " + name:
+        raise ValueError(f"Two joints are called {name}")
+    mark.location = x, y, z
+    mark.rotation_euler.z = atan2(along[1], along[0])
+    mark.scale = reach[1], reach[0], 1
+    mark["cp_width"] = float(width)
+    mark["cp_height"] = float(steps) + 2 * mouth
 
 
 def _box(x, y, cx, cy, ux, uy, length, width, corner=0.0):
@@ -60,9 +81,10 @@ class Network:
 
     def __init__(self, fillet=0.9, cell=0.125):
         self.fillet, self.cell = fillet, cell
-        self.strokes, self.voids = [], []
+        self.strokes, self.names = [], []
+        self.voids, self.openings = [], []
 
-    def path(self, points, half, key, loop=False):
+    def path(self, points, half, key, name, loop=False):
         pts = [(p[0], p[1]) for p in points]
         parts = []
         pairs = list(zip(pts, pts[1:] + pts[:1] if loop else pts[1:]))
@@ -80,13 +102,16 @@ class Network:
             for x, y in (pts if loop else pts[1:-1])
         ]
         self.strokes.append((parts, key))
+        self.names.append(name)
 
-    def slab(self, x, y, length, width, key, corner=0.0, along=(1.0, 0.0)):
+    def slab(self, x, y, length, width, key, name, corner=0.0, along=(1.0, 0.0)):
         self.strokes.append((((x, y, *along, length, width, corner),), key))
+        self.names.append(name)
 
-    def void(self, x, y, length, width, along=(1.0, 0.0)):
+    def void(self, x, y, length, width, name, along=(1.0, 0.0), clear=None):
         """Leave this rectangle to a bridge deck or a threshold, with no kerb."""
         self.voids.append((x, y, *along, length, width))
+        self.openings.append((name, clear or width))
 
     def _open(self, x, y):
         return np.logical_and.reduce(
@@ -197,6 +222,79 @@ class Network:
             + field[i + 1, j + 1] * a * b
         )
 
+    def _mouths(self):
+        """Every place where a stroke crosses the edge of an earlier one."""
+        for i, edge in enumerate(self.fields):
+            hidden = np.zeros(self.shape, bool)
+            for field in self.fields[:i]:
+                hidden |= field < 0
+            line = (np.abs(edge) < 0.75 * self.cell) & ~hidden
+            for j in range(i + 1, len(self.fields)):
+                cells = set(
+                    map(tuple, np.argwhere(line & (self.fields[j] < -0.05)).tolist())
+                )
+                count = 0
+                while cells:
+                    patch, todo = [], [cells.pop()]
+                    while todo:
+                        a, b = todo.pop()
+                        patch.append((a, b))
+                        for near in (
+                            (a + u, b + v)
+                            for u in (-2, -1, 0, 1, 2)
+                            for v in (-2, -1, 0, 1, 2)
+                        ):
+                            if near in cells:
+                                cells.remove(near)
+                                todo.append(near)
+                    if len(patch) < 5:
+                        continue
+                    count += 1
+                    at = np.array(patch) * self.cell + (self.x0, self.y0)
+                    x, y = at.mean(axis=0)
+                    # Follow the branch itself, which may leave at an angle.
+                    ring = [(cos(q * tau / 72), sin(q * tau / 72)) for q in range(72)]
+                    way = min(
+                        ring,
+                        key=lambda w: (
+                            self._run(self.fields[j], x, y, w)[1]
+                            - 4 * float(self.sample(edge, x + w[0], y + w[1]) > 0.4)
+                        ),
+                    )
+                    side = at @ (-way[1], way[0])
+                    name = f"{self.names[j]} at {self.names[i]}"
+                    yield (
+                        name if count == 1 else f"{name} {count}",
+                        float(x),
+                        float(y),
+                        way,
+                        float(np.ptp(side)),
+                        (
+                            self._run(-self.inset, x, y, (-way[0], -way[1]))[0],
+                            self._run(self.fields[j], x, y, way)[0],
+                        ),
+                        True,
+                    )
+        for (name, width), (x, y, u, v, length, _) in zip(self.openings, self.voids):
+            ends = [(x + u * s, y + v * s) for s in (-length / 2, length / 2)]
+            inside = [float(self.sample(self.inset, *np.array(end))) for end in ends]
+            k = int(np.argmax(inside))
+            # Point away from the paving, onto the deck or the threshold.
+            way = (u, v) if k == 0 else (-u, -v)
+            back = self._run(-self.inset, *ends[k], (-way[0], -way[1]))[0]
+            ahead = 1.6 if "deck" in name or "bridge" in name else 0.5
+            yield name, *ends[k], way, width, (back, ahead), False
+
+    def _run(self, field, x, y, way):
+        """How far a corridor stays inside a field, and its mean depth there."""
+        t = np.arange(0.1, 2.45, 0.1)
+        deep = self.sample(field, x + way[0] * t, y + way[1] * t)
+        stop = np.flatnonzero(
+            (deep > -0.5) | ~self._open(x + way[0] * t, y + way[1] * t)
+        )
+        clear = float(t[stop[0]] - 0.1) if len(stop) else 2.4
+        return max(clear, 0.2), float(np.mean(np.minimum(deep, 1)))
+
     def _seams(self, depth, border):
         """Edges of a main route, where a different finish joins it."""
         points, edges = [], []
@@ -241,12 +339,16 @@ class Network:
         """Lay the surface. Bands run inwards from the edge as (width, finish)."""
         depth = sum(w for w, _ in bands)
         self._survey(depth)
+        for name, x, y, way, width, reach, mouth in self._mouths():
+            z = level(x, y) if callable(level) else level
+            steps = name.endswith("stair") or name.startswith("Door")
+            joint(name, x, y, z, way, width, steps, reach, mouth)
         marks = [0.0]
         for w, _ in bands:
             marks.append(marks[-1] + w)
         points, edges, outline = [], [], None
         for mark in marks:
-            loops = self._contours(self.inset, mark, 0.01)
+            loops = self._contours(self.inset, mark, 0.006)
             outline = outline or loops
             for loop in loops:
                 base, n = len(points), len(loop)

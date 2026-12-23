@@ -6,7 +6,7 @@ param(
     [string]$Python = "python",
     [string]$Frontend = $env:DODAIOS_FRONTEND,
     [string]$Output = "",
-    [string]$Version = "0.6.2",
+    [string]$Version = "0.6.3",
     [int]$Parallel = 3,
     [switch]$SkipArt,
     [switch]$RegenerateMaterials,
@@ -61,6 +61,8 @@ try {
     Assert-CanopyBuildStep 'Geometry validation'
     & $Python -B Art/cedars_check.py $Data
     Assert-CanopyBuildStep 'Forest crown continuity'
+    & $Python -B Tools/jointcheck.py $Data --out "$Output\Joints.json"
+    Assert-CanopyBuildStep 'Path, road and bridge joints'
     & $Python -B Art/trail_check.py $Data --out "$Output\Trail.json"
     Assert-CanopyBuildStep 'Street planting continuity'
     & "$Engine\Build\BatchFiles\Build.bat" CanopyEditor Win64 Development "-Project=$Project" -WaitMutex -NoHotReloadFromIDE -NoUBA -NoUBALocal "-MaxParallelActions=$Parallel"

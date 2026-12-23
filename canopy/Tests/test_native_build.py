@@ -134,6 +134,7 @@ class NativeBuildTests(unittest.TestCase):
         self.assertLess(list(reuse).index("airspace"), list(reuse).index("geometry"))
         self.assertTrue({"Airframe", "Vapor"}.issubset(native.MATERIALS))
         self.assertIn("geometry", reuse)
+        self.assertIn("Tools/jointcheck.py", reuse["joints"])
 
     def test_windows_uses_existing_installer_driver(self):
         job = replace(self.config, target="Win64", skip_art=True, regenerate=True)

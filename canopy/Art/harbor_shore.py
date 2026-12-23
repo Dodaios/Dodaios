@@ -7,6 +7,7 @@ from random import Random
 
 from campus_geom import UP, Y, p
 from harbor_mesh import DOCK, LAND, SEA, put
+from pavement import joint
 
 
 def water(s):
@@ -157,12 +158,21 @@ def promenade(s):
                 rng.choice(("Paving", "Paving warm")),
                 bevel=0.006,
             )
+    # The last strip of paving meets the edge of the dock road.
+    edge = DOCK[0] + DOCK[3] / 2
+    s.box(
+        p((edge - 44.169) / 2, -28.312, LAND + 0.007),
+        -44.169 - edge,
+        8.04,
+        0.031,
+        "Paving",
+    )
     for j in range(24):
         a = p(-36.411 + j * 3.125, -32.102, LAND + 0.023)
         if abs(a.x) > 4.473:
             bollard(s, a)
     for x in (-43.942, -4.848, 4.848, 36.926):
-        s.box(p(x, -28.615, LAND + 0.028), 0.071, 7.248, 0.021, "Steel")
+        s.box(p(x, -28.615, LAND + 0.0145), 0.071, 7.248, 0.021, "Steel")
     for i in range(31):
         x = -43.715 + (i + 0.5) * 2.601
         s.box(p(x, -26.173, LAND + 0.022), 2.579, 0.138, 0.016, "Charcoal")
@@ -203,6 +213,20 @@ def promenade(s):
 
 
 def landing(s, length):
+    # A steel plate carries the way over the raised coping of the quay wall.
+    for x0, z0, x1, z1 in (
+        (-1.5, 0.006, -0.68, 0.106),
+        (-0.68, 0.106, 0.18, 0.106),
+        (0.18, 0.106, 0.86, 0.068),
+    ):
+        s.add(
+            [p(x, y, z) for x, z in ((x0, z0), (x1, z1)) for y in (-1.5, 1.5)]
+            + [
+                p(x, y, z - 0.012) for x, z in ((x0, z0), (x1, z1)) for y in (-1.5, 1.5)
+            ],
+            [(0, 2, 3, 1), (4, 5, 7, 6), (0, 4, 6, 2), (1, 3, 7, 5), (0, 1, 5, 4)],
+            "Steel",
+        )
     s.box(p(length * 0.5, 0, -0.192), length, 3.342, 0.363, "Pitch")
     n = round(length / 0.243)
     for i in range(n):
@@ -256,7 +280,11 @@ def build(s):
     promenade(s)
     landing(s, 19.1)
     pier = s.asset("Mooring jetty")
-    for y in (-22.691, 17.672):
+    joint("Main entrance", 0, -24.6, LAND, (0, -1), 7, steps=True)
+    joint("Promenade at dock road", -44.175, -28.312, LAND + 0.02, (-1, 0), 3.5)
+    for name, y in (("South", -22.691), ("North", 17.672)):
         put(pier, p(47.182, y, LAND))
-    for x in (-34.0, -12.0, 18.671):
+        joint(f"{name} jetty at east quay", 47.182, y, LAND, (1, 0), 3.3)
+    for x in (-34.0, -12.0, 23.4):
         put(pier, p(x, 29.868, LAND), 1.570796)
+        joint(f"Jetty {x:g} at north quay", x, 29.868, LAND, (0, 1), 3.3)

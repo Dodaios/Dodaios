@@ -80,6 +80,29 @@ async function probe(origin: string, signal: AbortSignal, detachedBrowser: boole
   return station.installed ? "handoff" : "unreachable";
 }
 
+type UpdateStatus = "due" | "idle" | "missing" | "failed";
+
+// The game is a separate package. Without this step an older installation
+// keeps opening although the app itself is already newer.
+async function updateInstalled(signal: AbortSignal): Promise<UpdateStatus> {
+  try {
+    const reply = await fetch("/api/downloads/canopy/update", {
+      method: "POST",
+      mode: "same-origin",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      signal,
+    });
+    // An app process from before this route has nothing to compare with.
+    if (reply.status === 404 || reply.status === 405) return "idle";
+    if (!reply.ok) return "failed";
+    return (await reply.json())?.state === "missing" ? "missing" : "idle";
+  } catch {
+    return "failed";
+  }
+}
+
 type SaveStatus = "idle" | "saving" | "saved" | "legacy" | "manual" | "save_failed" | "reveal_failed";
 
 async function saveInstaller(signal: AbortSignal): Promise<SaveStatus> {
@@ -179,6 +202,8 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
   const [showAddress, setShowAddress] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [launch, setLaunch] = useState<"idle" | "starting" | "failed">("idle");
+  const [update, setUpdate] = useState<UpdateStatus>(detached && native && windows ? "due" : "idle");
+  const [slowUpdate, setSlowUpdate] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const firstProbe = useRef(true);
   const arrival = useRef<HTMLAnchorElement>(null);
@@ -262,6 +287,19 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
   useEffect(() => {
     if (!origin || status !== "checking") return;
     const request = new AbortController();
+    if (update === "due") {
+      // The usual answer takes milliseconds. Name the wait only when it is one.
+      const slow = window.setTimeout(() => setSlowUpdate(true), 1200);
+      void updateInstalled(request.signal).then((result) => {
+        if (request.signal.aborted) return;
+        setSlowUpdate(false);
+        setUpdate(result);
+      });
+      return () => {
+        window.clearTimeout(slow);
+        request.abort();
+      };
+    }
     const timeout = window.setTimeout(() => {
       request.abort();
       setStatus("offline");
@@ -278,7 +316,7 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
       window.clearTimeout(timeout);
       request.abort();
     };
-  }, [origin, status, detached, embedded]);
+  }, [origin, status, detached, embedded, update]);
 
   const ready = typeof status === "object" ? status : null;
   const url = ready && origin ? `${origin}/?lang=${lang}` : null;
@@ -327,9 +365,11 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
       </Button>}
     </>
   );
+  const outdated = update === "failed" || update === "missing"
+    ? t(update === "failed" ? "sidebar.canopy.update_failed" : "sidebar.canopy.update_missing") : null;
   const failure = launch === "failed" && !ready ? t(packageName ? "sidebar.canopy.offline" : "sidebar.canopy.start_failed")
     : saveStatus === "save_failed" || saveStatus === "legacy" ? t("sidebar.canopy.save_failed")
-    : saveStatus === "reveal_failed" ? t("sidebar.canopy.reveal_failed") : null;
+    : saveStatus === "reveal_failed" ? t("sidebar.canopy.reveal_failed") : outdated;
   const notice = (failure || saveStatus === "saved" || saveStatus === "manual") && (
     <p role={failure ? "alert" : "status"} className="px-5 py-2 text-sm">
       {failure || t(saveStatus === "manual" ? "sidebar.canopy.manual" : "sidebar.canopy.saved")}
@@ -418,7 +458,8 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
               onClick={(event) => event.stopPropagation()}>{t("sidebar.canopy.continue")}</a>
           )}
           <Loader2 aria-hidden className="h-4 w-4 motion-safe:animate-spin" />
-          {t(launch === "starting" ? "sidebar.canopy.starting" : "common.loading")}
+          {t(slowUpdate ? "sidebar.canopy.updating"
+            : launch === "starting" ? "sidebar.canopy.starting" : "common.loading")}
         </div>
       ) : (
         <CanopyUnavailable
