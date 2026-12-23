@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents, type TurnItem } from "./reduce";
-import { liveActivities } from "./liveActivityModel";
+import { activityInfo, liveActivities } from "./liveActivityModel";
 
 function ev(kind: string, seq: number, data: Record<string, unknown> = {}) {
   return { kind, seq, ts_ms: seq * 100, payload: { turn_id: "a", ...data } };
@@ -72,5 +72,55 @@ describe("live activities", () => {
     const state = turn(tasks, ev("background_wait", 6, { tasks: ["Build", "Queue", "Queue"] }));
     expect(liveActivities(state).map(a => a.text)).toEqual(["Build", "Watch", "Queue"]);
     expect(liveActivities(turn(ev("assistant_text", 2, { text: "3 shells" })))).toEqual([]);
+  });
+});
+
+describe("activity details across updates", () => {
+  it("uses the current turn context and only shows metered prices", () => {
+    const snapshot = turn(call, ev("usage_delta", 3, {
+      context: { model: "changed", used: 240, window: 1000 },
+      usage: { input_tokens: 40, output_tokens: 5, cached_input_tokens: 10 },
+    }));
+    expect(activityInfo({ ...snapshot, permissionMode: "plan", cwd: "project", costUsd: 2, billedViaKey: true }))
+      .toMatchObject({ model: "changed", contextPercent: 24, tokens: 45, cwd: "project", permissionMode: "plan", costUsd: 2 });
+    expect(activityInfo({ ...snapshot, costUsd: 2, billedViaKey: false }).costUsd).toBeUndefined();
+  });
+
+  it("tracks queue, pause, wait dependencies, output and timeout without claiming success", () => {
+    const update = (seq: number, status: string) => ev("background_tasks", seq, {
+      tasks: [{ ...row, status, waiting_for: "Review", progress: 13, output: "working", stderr: "password=secret" }],
+    });
+    for (const status of ["queued", "paused", "waiting"]) {
+      expect(liveActivities(turn(call, launch, update(4, status)))[0]).toMatchObject({
+        status, progress: 13, output: "working", waitingFor: "Review", stderr: "•••",
+      });
+    }
+    const finish = ev("background_tasks", 6, { tasks: [], ended: [{ id: row.id, status: "timeout", stderr: "time limit" }] });
+    const [closed] = liveActivities(turn(call, launch, update(4, "queued"), update(5, "running"), finish));
+    expect(closed).toMatchObject({ status: "timeout", output: "working", stderr: "time limit", lastMs: 600 });
+    expect(closed.progress).toBeUndefined();
+  });
+
+  it("restores status on reconnect and respects terminal stderr and truncation", () => {
+    const stream = ev("tool_output", 3, { call_id: "c", output: "still running", stderr: "notice", status: "paused", truncated: true });
+    const snapshot = turn(call, stream);
+    expect(liveActivities(snapshot, true)[0].status).toBe("disconnected");
+    expect(liveActivities(snapshot)[0]).toMatchObject({ status: "paused", truncated: true, stderr: "notice" });
+    const end = ev("tool_result", 4, { call_id: "c", status: "cancelled", is_error: true, stderr: "cancelled" });
+    expect(liveActivities(turn(call, stream, end))[0]).toMatchObject({ status: "cancelled", stderr: "cancelled" });
+  });
+});
+
+it("joins an agent to its task and clears dependencies and control on timeout", () => {
+  const agent = ev("subagent_started", 2, { agent_id: "a1", description: "Test", background: true });
+  const queued = ev("background_tasks", 3, { tasks: [
+    { id: "job", kind: "agent", agent_id: "a1", text: "Test", status: "queued", waiting_for: "Build", can_stop: true },
+  ] });
+  expect(liveActivities(turn(agent, queued))).toEqual([
+    expect.objectContaining({ status: "queued", waitingFor: "Build", stopId: "job" }),
+  ]);
+  const end = ev("background_tasks", 4, { tasks: [], ended: [{ id: "job", status: "timeout" }] });
+  expect(liveActivities(turn(agent, queued, end))[0]).toMatchObject({
+    status: "timeout", waitingFor: undefined, stopId: undefined, endedMs: 400,
   });
 });

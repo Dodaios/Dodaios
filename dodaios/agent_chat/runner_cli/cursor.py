@@ -32,7 +32,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
-from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields
+from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields, terminal_fields
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
     normalize_usage,
@@ -365,6 +365,7 @@ def _cursor_tool_events(obj: dict[str, Any], st: _CursorState) -> list[dict[str,
                     "is_error": is_error,
                     "duration_ms": duration_ms,
                     **exit_fields(data.get("exitCode")),
+                    **terminal_fields(data),
                 },
             )
         )

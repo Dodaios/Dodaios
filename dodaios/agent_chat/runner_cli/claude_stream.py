@@ -24,6 +24,7 @@ from dodaios.agent_chat.subagent_events import (
     parse_launch_receipt,
     unwrap_tool_text,
 )
+from dodaios.agent_chat.terminal_activity import task_details
 from dodaios.agent_chat.turn_host import claude_result_without_model_turn
 from dodaios.core.redact import redact_secrets
 
@@ -116,7 +117,9 @@ class _ClaudeState:
     closed_tasks: set[str] = field(default_factory=set)
     task_outcomes: list[dict[str, Any]] = field(default_factory=list)
     #: The list the last ``background_tasks`` event named, as (id, text, kind, call).
-    tasks_sent: tuple[tuple[str, str, str, str], ...] = ()
+    tasks_sent: tuple[tuple[str, str, str, str, dict[str, Any]], ...] = ()
+    details: dict[str, dict[str, Any]] = field(default_factory=dict)
+    detail_sent: dict[str, float] = field(default_factory=dict)
     #: The coding-agent runner behind this Claude-shaped stream
     #: (``claude-cli``, ``glm-cli``, ``grok-cli``).
     runner: str = "claude-cli"
@@ -420,6 +423,8 @@ def _close_background_task(
     if st.open_tasks.pop(task_id, None) is None:
         return False
     st.closed_tasks.add(task_id)
+    detail = st.details.pop(task_id, {})
+    st.detail_sent.pop(task_id, None)
     st.task_types.pop(task_id, None)
     st.task_calls.pop(task_id, None)
     if st.task_kinds.pop(task_id, None) is not None:
@@ -429,15 +434,17 @@ def _close_background_task(
             "cancelled", "canceled", "killed", "was killed", "stopped", "interrupted", "aborted",
         }:
             status = "cancelled"
+        elif word in {"timed out", "timed_out", "timeout", "expired"}:
+            status = "timeout"
         elif code or word in {
-            "failure", "failed", "error", "errored", "timed out", "timed_out", "timeout", "expired",
+            "failure", "failed", "error", "errored",
         }:
             status = "failed"
         elif word in {"success", "succeeded", "completed", "complete", "done"} or code == 0:
             status = "finished"
         else:
             status = "unknown"
-        outcome: dict[str, Any] = {"id": task_id, "status": status}
+        outcome: dict[str, Any] = {**detail, "id": task_id, "status": status}
         if code is not None:
             outcome["exit_code"] = code
         st.task_outcomes.append(outcome)
@@ -455,6 +462,28 @@ def _track_started_task(st: _ClaudeState, task_id: str, obj: dict[str, Any]) -> 
         st.task_kinds[task_id] = kind
 
 
+def _task_detail(st: _ClaudeState, task_id: str, report: dict[str, Any]) -> None:
+    if task_id not in st.open_tasks:
+        return
+    details = task_details(report)
+    if not details:
+        return
+    updated = {**st.details.get(task_id, {}), **details}
+    if updated.get("status") == "running":
+        updated.pop("status")
+        updated.pop("waiting_for", None)
+    previous = st.details.get(task_id, {})
+    if updated == previous:
+        return
+    same_status = updated.get("status") == previous.get("status")
+    if same_status and str(report.get("status")) not in _TASK_ENDED_STATUSES:
+        now = time.monotonic()
+        if now - st.detail_sent.get(task_id, -1.0) < 0.25:
+            return
+        st.detail_sent[task_id] = now
+    st.details[task_id] = updated
+
+
 def _claude_track_task(obj: dict[str, Any], st: _ClaudeState) -> None:
     """Keep the set of tasks the CLI still runs, shells and agents alike."""
     subtype = str(obj.get("subtype") or "")
@@ -463,11 +492,10 @@ def _claude_track_task(obj: dict[str, Any], st: _ClaudeState) -> None:
         return
     if subtype == "task_started":
         _track_started_task(st, task_id, obj)
-        return
-    report = obj
+    raw_patch = obj.get("patch")
+    report = raw_patch if subtype == "task_updated" and isinstance(raw_patch, dict) else obj
+    _task_detail(st, task_id, report)
     if subtype == "task_updated":
-        raw_patch = obj.get("patch")
-        report = raw_patch if isinstance(raw_patch, dict) else {}
         if str(report.get("status") or "").lower() not in _TASK_ENDED_STATUSES:
             backgrounded = report.get("is_backgrounded")
             if backgrounded is True and task_id in st.open_tasks:
@@ -565,6 +593,7 @@ def _grok_json_task_output(text: str, st: _ClaudeState) -> list[dict[str, Any]]:
     result: dict[str, Any] = raw_result if isinstance(raw_result, dict) else {}
     task_id = str(result.get("task_id") or "").strip()
     status = str(result.get("status") or "").strip().lower()
+    _task_detail(st, task_id, result)
     if not task_id or status in _GROK_TASK_LIVE or status not in _TASK_ENDED_STATUSES:
         return []
     dur_secs = result.get("duration_secs")
@@ -689,6 +718,13 @@ def _claude_wait_events(st: _ClaudeState) -> list[dict[str, Any]]:
     return out
 
 
+def _changed_details(current: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value for key, value in current.items()
+        if key not in {"output", "stderr"} or previous.get(key) != value
+    }
+
+
 def _background_task_events(st: _ClaudeState) -> list[dict[str, Any]]:
     """``background_tasks`` whenever the work running beside the agent changes.
 
@@ -701,21 +737,24 @@ def _background_task_events(st: _ClaudeState) -> list[dict[str, Any]]:
         (
             task_id, text, st.task_kinds[task_id],
             st.agent_tasks.get(task_id) or st.task_calls.get(task_id, ""),
+            st.details.get(task_id, {}),
         )
         for task_id, text in st.open_tasks.items()
         if task_id in st.task_kinds
     )
     if tasks == st.tasks_sent and not st.task_outcomes:
         return []
+    previous = {row[0]: row[-1] for row in st.tasks_sent}
     st.tasks_sent = tasks
     listed = [
         # ``agent_id``: the spawning call of a background agent, which opens its conversation.
         {
             "id": task_id, "text": text, "kind": kind,
+            **_changed_details(detail, previous.get(task_id, {})),
             **({"can_stop": True} if st.can_stop_tasks else {}),
             **({"agent_id" if kind == "agent" else "call_id": call} if call else {}),
         }
-        for task_id, text, kind, call in tasks
+        for task_id, text, kind, call, detail in tasks
     ]
     payload: dict[str, Any] = {"turn_id": st.turn_id, "tasks": listed}
     if st.task_outcomes:

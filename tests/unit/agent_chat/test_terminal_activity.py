@@ -184,3 +184,38 @@ def test_shell_progress_across_stream_shapes() -> None:
     for events in [agy, oc, cursor]:
         assert [e["kind"] for e in events] == ["tool_call", "tool_output"]
         assert events[-1]["payload"]["output"] == "testing"
+
+
+def test_detached_list_recovery_and_timeout_are_scoped_by_task() -> None:
+    st = _KimiState("t")
+
+    def query(tool: str, cid: str, body: str) -> list[dict[str, Any]]:
+        call = {"id": cid, "function": {"name": tool, "arguments": "{}"}}
+        translate_kimi_line({"role": "assistant", "tool_calls": [call]}, st)
+        items = translate_kimi_line({"role": "tool", "tool_call_id": cid, "content": body}, st)
+        return [e["payload"] for e in items if e["kind"] == "background_tasks"]
+
+    active = "task_id: s1\nkind: process\nstatus: running\ndescription: Tests\npid: 42"
+    listing = "active_background_tasks: 2\n" + active + "\n---\n" + active.replace("s1", "s2")
+    rows = query("TaskList", "l", listing)
+    assert len(rows) == 1
+    assert [row["id"] for row in rows[0]["tasks"]] == ["s1", "s2"]
+    assert "call_id" not in rows[0]["tasks"][0]
+    assert not query("TaskList", "l2", "active_background_tasks: 0\nNo background tasks found.")
+    preview = "retrieval_status: timeout\n" + active + "\noutput_truncated: true\n\n[output]\n"
+    row = query("TaskOutput", "p", preview + "status: failed\nsecret=abcd12345678")[0]["tasks"][0]
+    assert row["truncated"] and "abcd12345678" not in row["output"]
+    end = query("TaskOutput", "e", "task_id: s1\nstatus: timed_out\n\n[output]\nlast line")[0]
+    assert end["ended"] == [{"id": "s1", "status": "timeout", "output": "last line"}]
+    assert [row["id"] for row in end["tasks"]] == ["s2"]
+
+
+def test_preview_preserves_resumption_and_cumulative_clip() -> None:
+    stream = TerminalActivity()
+    row = stream.preview("t", "c", "test1 " * 500, delta=True, metadata={"status": "paused"})[0]
+    assert row["payload"]["status"] == "paused"
+    meta = {"status": "running", "stderr": "warning"}
+    updated = stream.preview("t", "c", "test2 " * 500, delta=True, metadata=meta)[0]["payload"]
+    assert updated["status"] == "running"
+    assert updated["stderr"] == "warning"
+    assert updated["truncated"] and len(updated["output"]) == 4096

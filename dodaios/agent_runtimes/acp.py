@@ -50,7 +50,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
-from dodaios.agent_chat.terminal_activity import TerminalActivity
+from dodaios.agent_chat.terminal_activity import TerminalActivity, terminal_fields
 from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
@@ -1223,7 +1223,8 @@ class AcpTurn:
         if name.lower() in {"terminal", "exec", "execute", "bash", "shell", "run_command"}:
             raw = update.get("rawOutput")
             text = _content_text(update.get("content")) or (raw if isinstance(raw, str) else "")
-            for event in self._terminals.preview(self.turn_id, call_id, text, metadata=raw):
+            meta = {"status": update.get("status"), **(raw if isinstance(raw, dict) else {})}
+            for event in self._terminals.preview(self.turn_id, call_id, text, metadata=meta):
                 await io.emit(event)
 
     async def _tool_finish_if_done(self, update: dict[str, Any], io: AcpIO) -> None:
@@ -1244,6 +1245,7 @@ class AcpTurn:
         self._finished_tools.add(call_id)
         output = self._tool_output_text(update)
         is_error = status != "completed"
+        truncated = len(output) > 20_000
         output = output[:20_000]
         if images and not is_error:
             # Keep structured images intact until the shared archiver consumes them.
@@ -1258,6 +1260,9 @@ class AcpTurn:
                     "call_id": call_id,
                     "output": output or ("failed" if is_error else "done"),
                     "is_error": is_error,
+                    **terminal_fields(update.get("rawOutput")),
+                    **terminal_fields({"status": status}),
+                    **({"truncated": True} if truncated else {}),
                     "duration_ms": duration_ms,
                 },
             )

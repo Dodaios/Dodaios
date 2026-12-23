@@ -345,6 +345,12 @@ async def _send_snapshot(ws: WebSocket, svc: Any, session: Any, after: int) -> i
         separators=(",", ":"), ensure_ascii=False,
     )
     await ws.send_text(snapshot)
+    # A resumed cursor can already include the launch. Deliver tails as live
+    # frames, after all pages, without advancing the durable event sequence.
+    previews = getattr(svc.store, "tool_previews", None)
+    if d["running"] and previews is not None:
+        for event in await asyncio.to_thread(previews, session_id):
+            await ws.send_json({"type": "event", "event": event})
     return last_seq
 
 

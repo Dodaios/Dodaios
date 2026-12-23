@@ -34,7 +34,7 @@ Kinds (``payload`` keys in brackets):
                         when the CLI named no size
 ``tool_call``          [turn_id, call_id, name, input]
 ``tool_output``        [turn_id, call_id, output, pid?, cwd?, progress?]
-                        bounded transient tail while a call is still running.
+                        bounded, recoverable tail while a call is still running.
 ``tool_result``        [turn_id, call_id, output, is_error, duration_ms]
 ``tool_summary``       [turn_id, summary, call_ids]    — the CLI's short title for
                                                          the tool calls it just made
@@ -138,6 +138,7 @@ TRANSIENT_KINDS: Final[frozenset[str]] = frozenset(
     {
         # A partial raster for one open tool call. No database or replay entry.
         "image_preview",
+        # Checkpointed separately while open, never appended to conversation history.
         "tool_output",
         "text_delta",
         "reasoning_delta",

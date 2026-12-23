@@ -992,6 +992,8 @@ class SendMixin(_HostBase):
                     # on every turn.
                     "effort": _s.normalize_effort(st.session.provider, st.session.effort),
                     "runner": st.runner,
+                    "permission_mode": st.session.permission_mode,
+                    "cwd": st.session.cwd,
                     "surface": st.session.surface,
                 },
             ),

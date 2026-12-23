@@ -34,7 +34,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
-from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields
+from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields, terminal_fields
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
     normalize_usage,
@@ -347,6 +347,7 @@ def _opencode_tool_events(part: dict[str, Any], st: _OpenCodeState) -> list[dict
         finished = _opencode_tool_finish(call_id, state, args, child_id, model, st)
         if shell:
             finished[0]["payload"].update(exit_fields(metadata.get("exit")))
+            finished[0]["payload"].update(terminal_fields(metadata))
         out.extend(finished)
     elif shell:
         out.extend(
@@ -354,7 +355,7 @@ def _opencode_tool_events(part: dict[str, Any], st: _OpenCodeState) -> list[dict
                 st.turn_id,
                 call_id,
                 metadata.get("output") or state.get("output"),
-                metadata=metadata,
+                metadata={"status": state.get("status"), **metadata},
             )
         )
     return out

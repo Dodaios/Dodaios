@@ -51,7 +51,7 @@ describe("runningBackgroundTasks", () => {
   it("adds what a waiting turn names beyond its own tasks, once", () => {
     const items = thread(
       tasks([{ id: "b1", text: "pytest", kind: "shell" }], 2000),
-      event("background_wait", { turn_id: "t1", tasks: ["pytest", "Reviewer"] }, 3000),
+      event("background_wait", { turn_id: "t1", tasks: ["pytest", "Reviewer", "Reviewer"] }, 3000),
     );
     expect(runningBackgroundTasks(items).map((task) => [task.text, task.kind])).toEqual([["pytest", "shell"], ["Reviewer", "task"]]);
     const turn = items.find((item) => item.type === "turn");

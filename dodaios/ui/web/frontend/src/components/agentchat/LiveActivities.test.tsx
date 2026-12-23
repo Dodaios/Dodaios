@@ -114,6 +114,60 @@ describe("LiveActivities", () => {
     }
   });
 
+  it("groups by parent ID without joining namesakes or losing expanded output", () => {
+    render(<LiveActivities activities={[
+      task("Main shell"),
+      task("Compile", { parent: "Reviewer", parentId: "a1", output: "done" }),
+      task("Review", { parent: "Reviewer", parentId: "a2", status: "waiting", waitingFor: "CI results" }),
+    ]} />);
+    const summary = screen.getByRole("button", { name: /3 shells/ });
+    fireEvent.click(summary);
+    expect(document.getElementById(summary.getAttribute("aria-controls")!)).toBeTruthy();
+    expect(screen.getByText(/CI results/)).toBeTruthy();
+    click(/Compile/);
+    const group = screen.getByRole("button", { name: "Group by agent", pressed: false });
+    fireEvent.click(group);
+    expect(group.getAttribute("aria-pressed")).toBe("true");
+    const parents = screen.getAllByRole("list", { name: "Reviewer" });
+    expect(parents).toHaveLength(2);
+    expect(within(parents[0]).getByText("done")).toBeTruthy();
+    expect(within(parents[1]).getByText("Review")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Main agent" })).getByText("Main shell")).toBeTruthy();
+    fireEvent.click(group);
+    expect(screen.getByText("done")).toBeTruthy();
+  });
+
+  it("distinguishes paused, queued, disconnected and timed-out work", () => {
+    render(<LiveActivities activities={[
+      task("A", { status: "paused" }), task("B", { status: "queued" }),
+      task("C", { status: "timeout" }), task("D", { status: "disconnected", stopId: "stale" }),
+    ]} onStop={vi.fn()} />);
+    click(/2 shells.*1 Timed out.*1 Disconnected/);
+    expect(screen.getByText("Paused")).toBeTruthy();
+    expect(screen.getByText("Queued")).toBeTruthy();
+    click(/D Disconnected/);
+    expect(screen.queryByText("Stop")).toBeNull();
+    expect(screen.queryByText("Group by agent")).toBeNull();
+  });
+
+  it("renders reported turn values including zeros, and marks clipped output with separate stderr", async () => {
+    render(<LiveActivities info={{ model: "test-model", tokens: 10124, costUsd: 0, contextPercent: 22.5, permissionMode: "review" }}
+      activities={[task("Compile", { truncated: true, output: "checking", stderr: "missing input" })]} />);
+    click(/1 shell/);
+    expect(screen.getByText("10,124")).toBeTruthy();
+    expect(screen.getByText("22.5%")).toBeTruthy();
+    expect(screen.getByText("$0.00")).toBeTruthy();
+    expect(screen.getByText("review")).toBeTruthy();
+    expect(screen.queryByText("Working directory")).toBeNull();
+    click(/Compile/);
+    expect(screen.getByText(/most recent output/)).toBeTruthy();
+    expect(screen.getByText("missing input")).toBeTruthy();
+    vi.mocked(robustCopy).mockResolvedValueOnce(true);
+    click(/Copy error output/);
+    expect(await screen.findByText("Copied")).toBeTruthy();
+    expect(robustCopy).toHaveBeenCalledWith("missing input");
+  });
+
   it("runs one shared timer only while expanded with active timestamps", () => {
     vi.useFakeTimers();
     vi.setSystemTime(12000);
@@ -130,4 +184,18 @@ describe("LiveActivities", () => {
     expect(vi.getTimerCount()).toBe(0);
     expect(screen.getByText("1.0s")).toBeTruthy();
   });
+});
+
+it("remembers open rows only within the same chat and never restores a stop confirmation", () => {
+  const panel = (key: string) => <LiveActivities key={key} viewKey={key}
+    activities={[task("Compile", { stopId: "job" })]} onStop={vi.fn()} />;
+  const { rerender } = render(panel("one"));
+  click(/1 shell/);
+  click(/Compile/);
+  click(/^Stop$/);
+  rerender(panel("two"));
+  expect(screen.queryByText("Compile")).toBeNull();
+  rerender(panel("one"));
+  expect(screen.getByRole("button", { name: /Compile/ }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
 });

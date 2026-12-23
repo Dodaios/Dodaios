@@ -21,6 +21,13 @@ export interface BackgroundTask {
   agentId?: string;
   callId?: string;
   canStop?: boolean;
+  status?: "paused" | "queued" | "waiting";
+  waitingFor?: string;
+  output?: string;
+  stderr?: string;
+  truncated?: boolean;
+  progress?: number;
+  lastMs?: number;
   pid?: number;
   /** When it was first named (epoch ms); 0 when unknown. */
   sinceMs: number;
@@ -28,15 +35,31 @@ export interface BackgroundTask {
 
 const KINDS: ReadonlySet<string> = new Set(["shell", "monitor", "agent", "task"]);
 
+function taskDetails(row: Record<string, unknown>, ms: number, before?: BackgroundTask) {
+  const output = typeof row.output === "string" ? row.output : before?.output;
+  const stderr = typeof row.stderr === "string" ? row.stderr : before?.stderr;
+  const progress = typeof row.progress === "number" && row.progress >= 0 && row.progress <= 100
+    ? row.progress : before?.progress;
+  const changed = before?.output !== output || before?.stderr !== stderr || before?.progress !== progress;
+  const lastMs = changed ? ms : before?.lastMs;
+  return {
+    ...(output ? { output: output.slice(-16384) } : {}),
+    ...(stderr ? { stderr: stderr.slice(-16384) } : {}),
+    ...(progress !== undefined ? { progress } : {}),
+    ...(row.truncated === true || before?.truncated || (output?.length ?? 0) > 16384 || (stderr?.length ?? 0) > 16384 ? { truncated: true } : {}),
+    ...(lastMs ? { lastMs } : {}),
+  };
+}
+
 /** The list a `background_tasks` event carries; a task named before keeps its start. */
 export function backgroundTasksFrom(raw: unknown, tsMs: number, before: readonly BackgroundTask[] = []): BackgroundTask[] {
   if (!Array.isArray(raw)) return [];
-  const known = new Map(before.map((task) => [task.id, task.sinceMs]));
+  const known = new Map(before.map((task) => [task.id, task]));
   const out: BackgroundTask[] = [];
   const seen = new Set<string>();
   for (const row of raw) {
     if (!row || typeof row !== "object") continue;
-    const { id, text, kind, pid, can_stop: canStop, call_id: callId, agent_id: agentId } = row as Record<string, unknown>;
+    const { id, text, kind, pid, status, waiting_for: waitingFor, can_stop: canStop, call_id: callId, agent_id: agentId } = row as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof text !== "string" || !text.trim()) continue;
     if (seen.has(id)) continue;
     seen.add(id);
@@ -46,7 +69,10 @@ export function backgroundTasksFrom(raw: unknown, tsMs: number, before: readonly
       ...(typeof callId === "string" && callId ? { callId } : {}),
       ...(typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? { pid } : {}),
       ...(canStop === true ? { canStop: true } : {}),
-      sinceMs: known.get(id) ?? tsMs,
+      ...(status === "paused" || status === "queued" || status === "waiting" ? { status } : {}),
+      ...(typeof waitingFor === "string" && waitingFor.trim() ? { waitingFor } : {}),
+      ...taskDetails(row as Record<string, unknown>, tsMs, known.get(id)),
+      sinceMs: known.get(id)?.sinceMs ?? tsMs,
     });
   }
   return out;
@@ -137,7 +163,9 @@ export function runningBackgroundTasks(items: readonly TimelineItem[]): Backgrou
   const tasks = [...(turn.backgroundTasks ?? [])];
   const named = new Set(tasks.map((task) => task.text));
   (turn.waitingOn ?? []).forEach((text, index) => {
-    if (!named.has(text)) tasks.push({ id: `wait:${index}:${text}`, text, kind: "task", sinceMs: 0 });
+    if (named.has(text)) return;
+    named.add(text);
+    tasks.push({ id: `wait:${index}:${text}`, text, kind: "task", sinceMs: 0 });
   });
   return tasks;
 }
@@ -148,9 +176,9 @@ export interface ActivityState {
   taskSeq?: number;
 }
 
-export interface TerminalTask extends BackgroundTask {
+export interface TerminalTask extends Omit<BackgroundTask, "status"> {
   endedMs: number;
-  status: "finished" | "cancelled" | "failed" | "unknown";
+  status: "finished" | "cancelled" | "failed" | "timeout" | "unknown";
   exitCode?: number;
 }
 
@@ -164,8 +192,8 @@ export function taskSnapshot<T extends ActivityState>(state: T, raw: unknown, en
   for (const task of state.backgroundTasks ?? []) {
     if (current.has(task.id)) continue;
     const end = outcomes.get(task.id);
-    previousTasks.push({ ...task, endedMs: ms,
-      status: ["finished", "failed", "cancelled"].includes(end?.status) ? end.status : "unknown",
+    previousTasks.push({ ...task, ...taskDetails(end ?? {}, ms, task), endedMs: ms, waitingFor: undefined,
+      status: ["finished", "failed", "cancelled", "timeout"].includes(end?.status) ? end.status : "unknown",
       ...(Number.isInteger(end?.exit_code) ? { exitCode: end.exit_code } : {}),
     });
   }
@@ -174,11 +202,27 @@ export function taskSnapshot<T extends ActivityState>(state: T, raw: unknown, en
 
 export interface ToolPreview {
   liveOutput?: string;
+  stderr?: string;
+  truncated?: boolean;
+  activityStatus?: "timeout" | "cancelled" | "paused" | "queued" | "waiting";
   outputMs?: number;
   progress?: number;
   pid?: number;
   cwd?: string;
   exitCode?: number;
+}
+
+export function resultPreview(p: Record<string, unknown>, before?: ToolPreview | null): ToolPreview {
+  const err = typeof p.stderr === "string" ? p.stderr : before?.stderr;
+  return {
+    ...(before?.liveOutput ? { liveOutput: before.liveOutput, outputMs: before.outputMs } : {}),
+    ...(before?.cwd ? { cwd: before.cwd } : {}),
+    ...(before?.pid ? { pid: before.pid } : {}),
+    ...(typeof p.exit_code === "number" && Number.isInteger(p.exit_code) ? { exitCode: p.exit_code } : {}),
+    ...(p.status === "timeout" || p.status === "cancelled" ? { activityStatus: p.status } : {}),
+    ...(err ? { stderr: err.slice(-16384) } : {}),
+    ...(p.truncated === true || (err && err.length > 16384) ? { truncated: true } : {}),
+  };
 }
 
 /** An output snapshot can only update an open call and never creates one. */
@@ -190,6 +234,11 @@ export function toolPreview(turn: TurnItem, p: Record<string, unknown>, ms: numb
   const blocks = turn.blocks.slice();
   blocks[index] = {
     ...block, outputMs: ms,
+    activityStatus: p.status === "paused" || p.status === "queued" || p.status === "waiting"
+      ? p.status : p.status === "running" ? undefined : block.activityStatus,
+    truncated: p.truncated === true || (typeof p.output === "string" && p.output.length > 16384)
+      || (typeof p.stderr === "string" && p.stderr.length > 16384) || block.truncated,
+    ...(typeof p.stderr === "string" ? { stderr: p.stderr.slice(-16384) } : {}),
     ...(typeof p.output === "string" ? { liveOutput: p.output.slice(-16384) } : {}),
     ...(typeof p.progress === "number" && p.progress >= 0 && p.progress <= 100 ? { progress: p.progress } : {}),
     ...(typeof p.pid === "number" && Number.isSafeInteger(p.pid) && p.pid > 0 ? { pid: p.pid } : {}),

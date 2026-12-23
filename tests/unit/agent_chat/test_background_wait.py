@@ -576,3 +576,25 @@ def test_nested_agent_completion_does_not_finish_the_parent() -> None:
     assert [ev["payload"]["agent_id"] for ev in events] == ["inner", "outer", "inner", "outer"]
     assert events[2]["payload"]["parent_agent_id"] == "outer"
     assert events[2]["kind"] == "subagent_finished"
+
+
+def test_task_status_wait_and_timeout_preserve_reported_output() -> None:
+    lines = [
+        _task("task_started", "c", task_type="local_bash", description="Check", status="pending"),
+        _task("task_updated", "c", patch={"status": "waiting", "waiting_for": "Build"}),
+        _task("task_updated", "c", patch={"status": "running", "percent": 52}),
+        _task("task_notification", "c", status="timed_out", stderr="deadline"),
+    ]
+    state = _ClaudeState(turn_id="t")
+    updates = [
+        event["payload"]
+        for line in lines
+        for event in translate_claude_line(line, state)
+        if event["kind"] == "background_tasks"
+    ]
+    assert updates[0]["tasks"][0]["status"] == "queued"
+    assert updates[1]["tasks"][0]["waiting_for"] == "Build"
+    assert "waiting_for" not in updates[2]["tasks"][0]
+    assert updates[2]["tasks"][0]["progress"] == 52
+    assert updates[3]["ended"][0]["status"] == "timeout"
+    assert updates[3]["ended"][0]["stderr"] == "deadline"

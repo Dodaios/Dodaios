@@ -47,7 +47,9 @@ See [CLI plans](../dodaios/agent_chat/runner_cli/plans.py),
   the live preview of an open call. It can include `pid`, `cwd` and a measured
   `progress` percentage. The terminal tracker limits updates to a 4,096-character
   tail at most four times a second per call and filters credential patterns.
-  Previews are transient. The result can carry an integer `exit_code`.
+  Previews do not advance the chat sequence. The result can carry an integer
+  `exit_code`, separate `stderr`, a truncation flag and an explicit timeout
+  or cancellation. A merged stream stays merged.
 - `background_tasks.tasks` replaces the active list for that scope. Each row
   has `id`, `text` and `kind` (`shell`, `monitor`, `agent` or `task`). Optional
   `call_id` or row-level `agent_id` links a launch to its existing trace entry.
@@ -55,10 +57,23 @@ See [CLI plans](../dodaios/agent_chat/runner_cli/plans.py),
 - Optional `ended` entries report a task ID, `status` and optional `exit_code`.
   A missing outcome stays unknown. A launch result alone never proves that a
   detached process succeeded. `background_wait` names work an idle turn awaits.
-- Replay rebuilds history from stored calls, results and snapshots. A reload
-  loses transient previews until fresh output arrives. A closed turn provides
-  no live evidence for unresolved tasks. The panel cannot reconnect to an
-  arbitrary external process after a restart.
+- Explicit queued, paused and waiting states, reported dependencies and
+  output updates travel on task rows. Grouping by parent uses the call path
+  so two agents with identical names remain distinct. The interface remembers
+  expansion for the last 100 opened panels in memory, never confirmations.
+- The turn summary shows reported usage, context and metered charges. It
+  does not assign a shared cost or model limit to each process. The working
+  directory and permission mode reflect the turn at launch.
+- Replay rebuilds history from stored calls, results and snapshots. For a
+  running session the server sends the latest open previews after the last
+  snapshot page, including on incremental reconnect. Their sequence is zero.
+  The store checkpoints up to 128 tails per session in a separate table,
+  first on arrival and then at most once per two seconds of continued output
+  per cached call. Clean shutdown flushes pending updates. Abrupt termination
+  can lose the latest burst. A result, turn closure or clear removes the
+  corresponding previews. A closed turn provides no live evidence for
+  unresolved work. Only a reattached host can resume an external stream.
+  See [recovery tests](../tests/unit/agent_chat/test_activity_recovery.py).
 
 ## Actions and verification
 

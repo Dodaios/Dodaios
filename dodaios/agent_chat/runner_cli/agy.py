@@ -36,7 +36,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
-from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields
+from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields, terminal_fields
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
     normalize_usage,
@@ -724,11 +724,13 @@ def _agy_tool_events(
         finished = _agy_tool_finish(su, info, params, idx, call_id, state, st)
         if terminal:
             finished[0]["payload"].update(exit_fields(info.get("exit_code")))
+            finished[0]["payload"].update(terminal_fields({"status": state, **info}))
         out.extend(finished)
     elif terminal:
         out.extend(
             st.terminals.preview(
-                st.turn_id, call_id, _content_text(info.get("output")), metadata=info
+                st.turn_id, call_id, _content_text(info.get("output")),
+                metadata={"status": state, **info},
             )
         )
     return out

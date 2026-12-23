@@ -291,7 +291,7 @@ def _kimi_assistant_events(obj: dict[str, Any], st: _KimiState) -> list[dict[str
                 },
             )
         )
-        if name in {"Bash", "Shell", "TaskOutput", "TaskStop"}:
+        if name in {"Bash", "Shell", "TaskOutput", "TaskStop", "TaskList"}:
             st.shell_calls[call_id] = name
         if is_spawn_tool(name):
             st.spawn_calls.add(call_id)
@@ -301,6 +301,51 @@ def _kimi_assistant_events(obj: dict[str, Any], st: _KimiState) -> list[dict[str
         if usage_ev is not None:
             out.append(usage_ev)
     return out
+
+
+def _kimi_task_snapshot(output: str, st: _KimiState) -> list[dict[str, Any]]:
+    """TaskList may be partial. Only a task's own status can settle it."""
+    header, marker, preview = output.replace("\r\n", "\n").partition("\n[output]\n")
+    fields: dict[str, str] = {}
+    for line in header[:8192].splitlines():
+        key, sep, value = line.partition(": ")
+        if not sep or key == "output":
+            break
+        fields.setdefault(key, value)
+    code = fields.get("exit_code", "")
+    pid = fields.get("pid", "")
+    # A query in a resumed session may be the first record of a running shell.
+    label = fields.get("description", "") if fields.get("kind") == "process" else ""
+    return st.terminals.receipt(
+        st.turn_id,
+        "",
+        fields.get("task_id"),
+        fields.get("status"),
+        code=int(code) if re.fullmatch(r"-?\d{1,10}", code) else None,
+        pid=int(pid) if re.fullmatch(r"\d{1,15}", pid) else None,
+        label=label,
+        metadata={
+            "output": preview if marker and preview != "[no output available]" else "",
+            "truncated": fields.get("output_truncated") == "true",
+        },
+    )
+
+
+def _kimi_list_snapshots(output: str, st: _KimiState) -> list[dict[str, Any]]:
+    header, _, body = output.replace("\r\n", "\n").partition("\n")
+    count = re.fullmatch(r"(?:active_)?background_tasks: ([0-9]{1,3})", header)
+    rows = body.split("\n---\n")
+    if not count or len(rows) != int(count[1]) or len(rows) > 100:
+        return []
+    last: dict[str, Any] | None = None
+    ended: list[dict[str, Any]] = []
+    for row in rows:
+        for event in _kimi_task_snapshot(row, st):
+            last = event
+            ended.extend(event["payload"].get("ended", []))
+    if last and ended:
+        last["payload"]["ended"] = ended
+    return [last] if last else []
 
 
 def _kimi_tool_events(obj: dict[str, Any], st: _KimiState) -> list[dict[str, Any]]:
@@ -348,23 +393,9 @@ def _kimi_tool_events(obj: dict[str, Any], st: _KimiState) -> list[dict[str, Any
                 )
             )
     elif tool in {"TaskOutput", "TaskStop"}:
-        # Metadata precedes the output body. Ignore user-controlled lines inside the body.
-        fields: dict[str, str] = {}
-        for line in output[:4096].splitlines():
-            key, sep, value = line.partition(": ")
-            if not sep or key == "output":
-                break
-            fields.setdefault(key, value)
-        code = fields.get("exit_code", "")
-        out.extend(
-            st.terminals.receipt(
-                st.turn_id,
-                call_id,
-                fields.get("task_id"),
-                fields.get("status"),
-                code=int(code) if re.fullmatch(r"-?\d{1,10}", code) else None,
-            )
-        )
+        out.extend(_kimi_task_snapshot(output, st))
+    elif tool == "TaskList":
+        out.extend(_kimi_list_snapshots(output, st))
     if call_id in st.spawn_calls:
         is_receipt, child_id = parse_launch_receipt(output)
         if is_receipt:

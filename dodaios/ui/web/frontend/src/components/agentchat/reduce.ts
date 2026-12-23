@@ -17,7 +17,7 @@ import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type Approval
 import { draftBlockFrom, parseEdited, settleTimelineDraft, type DraftState } from "./reduceDraft";
 export type { DraftState };
 import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
-import { toolPreview, taskSnapshot, waitingAgentsFrom, type ActivityState, type ToolPreview, type WaitingAgent } from "./backgroundWork";
+import { resultPreview, toolPreview, taskSnapshot, waitingAgentsFrom, type ActivityState, type ToolPreview, type WaitingAgent } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
 import { messageAuthor, parseReplyTo, type ReplyToMeta } from "./replyTo";
 import { foldSuggestion, type SuggestionState } from "./promptSuggestion";
@@ -256,6 +256,9 @@ export interface SetupStep {
 export type { WaitingAgent };
 
 export interface TurnItem extends ActivityState {
+  context?: ContextReading;
+  permissionMode?: string;
+  cwd?: string;
   /** Connection changes travel with the work when the thread folds. */
   networkNotices?: NoticeItem[];
   type: "turn";
@@ -437,12 +440,13 @@ function contextReading(raw: unknown, previous: ContextReading | undefined): Con
   return { used, window: window && window > 0 ? window : kept, model: model || previous?.model || "" };
 }
 
-function withContext(tl: Timeline, raw: unknown): Timeline {
+function withContext(tl: Timeline, turnId: string, raw: unknown): Timeline {
   const next = contextReading(raw, tl.context);
   if (!next) return tl;
   const now = tl.context;
-  if (now && now.used === next.used && now.window === next.window && now.model === next.model) return tl;
-  return { ...tl, context: next };
+  const same = now && now.used === next.used && now.window === next.window && now.model === next.model;
+  const updated = same ? tl : { ...tl, context: next };
+  return updateTurn(updated, turnId, turn => turn.context === updated.context ? turn : { ...turn, context: updated.context });
 }
 
 function findTurn(items: TimelineItem[], turnId: string): number {
@@ -1072,6 +1076,8 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             model: str(p.model),
             effort: str(p.effort),
             runner: str(p.runner),
+            ...(p.permission_mode ? { permissionMode: str(p.permission_mode) } : {}),
+            ...(p.cwd ? { cwd: str(p.cwd) } : {}),
             status: "running",
             blocks: [],
             startedMs: ev.ts_ms,
@@ -1289,10 +1295,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             name: ex?.name ?? str(p.name),
             input: ex?.input,
             output: str(p.output, ""),
-            ...(ex?.liveOutput ? { liveOutput: ex.liveOutput, outputMs: ex.outputMs } : {}),
-            ...(ex?.cwd ? { cwd: ex.cwd } : {}),
-            ...(ex?.pid ? { pid: ex.pid } : {}),
-            ...(typeof p.exit_code === "number" ? { exitCode: p.exit_code } : {}),
+            ...resultPreview(p, ex),
             isError: Boolean(p.is_error),
             // The runner rarely knows how long a call took; the log does —
             // the result's timestamp minus the call's.
@@ -1415,11 +1418,11 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
     }
 
     case "context_usage":
-      return agentId ? base : withContext(base, p);
+      return agentId ? base : withContext(base, turnId, p);
 
     case "usage_delta": {
       // The main agent's newest message also says how full its window is.
-      const counted = !agentId && p.context ? withContext(base, p.context) : base;
+      const counted = !agentId && p.context ? withContext(base, turnId, p.context) : base;
       const usage = p.usage;
       if (!usage || typeof usage !== "object") return counted;
       const counts: Record<string, number> = {};
