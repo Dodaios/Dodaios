@@ -19,6 +19,7 @@ import { parseToolResult, ToolResultCard } from "./ToolResultCard";
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import {
   InlineImageLink,
+  VisualPreviewButton,
   isRemoteMedia,
   MediaGalleryContext,
   MediaPreview,
@@ -288,6 +289,7 @@ const MARKDOWN_COMPONENTS: Components = {
   },
   pre: function ChatPre({ children, node, ...props }) {
     const openFrom = useContext(OpenFenceContext);
+    const [preview, setPreview] = useState<string | null>(null);
     const fence = readFence(children);
     if (fence) {
       if (fence.language === CHART_FENCE) return <ChartBlock code={fence.code} />;
@@ -297,9 +299,12 @@ const MARKDOWN_COMPONENTS: Components = {
       }
       const language = visualFenceLanguage(fence.language, fence.code);
       if (language) {
-        const drawn = <Suspense fallback={<pre>{children}</pre>}>
-          {language === "mermaid" ? <MermaidFence code={fence.code} /> : <RenderedFence language={language} code={fence.code} />}
-        </Suspense>;
+        const identity = language + ":" + fence.code;
+        const drawn = language !== "mermaid" && preview !== identity
+          ? <VisualPreviewButton label={language.toUpperCase()} onOpen={() => setPreview(identity)} />
+          : <Suspense fallback={null}>
+              {language === "mermaid" ? <MermaidFence code={fence.code} /> : <RenderedFence language={language} code={fence.code} />}
+            </Suspense>;
         // The block the text ends in is still being written.
         const open = openFrom >= 0 && (node?.position?.end.offset ?? 0) >= openFrom;
         return open ? <WhenSettled code={fence.code}>{drawn}</WhenSettled> : drawn;

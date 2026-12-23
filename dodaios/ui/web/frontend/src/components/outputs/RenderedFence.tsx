@@ -601,11 +601,7 @@ export function RenderedFence({
   return (
     <Dialog.Root open={expanded} onOpenChange={setExpanded}>
       <figure className={FIGURE} data-testid="rendered-fence" data-language={sourceLanguage ?? language} data-mode={mode}>
-        {/* The tools stay out of the picture until the reader points at it; a touch screen always shows them. */}
-        <div className={cn(
-          "absolute right-2 top-2 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 shadow-sm transition-opacity focus-within:opacity-100 group-hover/visual:opacity-100 [@media(hover:none)]:opacity-100",
-          verifyResult || verifying ? "opacity-100" : "opacity-0",
-        )}>
+        <div className="flex flex-wrap items-center justify-end gap-0.5 px-2 py-1">
           <button
             type="button"
             data-testid="visual-verify-badge"

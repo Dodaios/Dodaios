@@ -93,6 +93,25 @@ export function isRemoteMedia(url: string): boolean {
   }
 }
 
+export function isSvgMedia(src: string): boolean {
+  if (/^data:image\/svg\+xml/i.test(src)) return true;
+  const url = new URL(src, "http://chat.local");
+  return /\.svg(?:\/(?:download|raw|view))?$/i.test(url.pathname)
+    || new URLSearchParams(url.hash.slice(1)).get("jarvis-media") === "image/svg+xml";
+}
+
+export function VisualPreviewButton({ label, onOpen }: { label: string; onOpen: () => void }) {
+  const t = useT();
+  return (
+    <button type="button" data-testid="visual-preview" onClick={onOpen}
+      className="my-2 inline-flex max-w-full items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-secondary">
+      <ImageIcon className="h-4 w-4 shrink-0" aria-hidden />
+      <span className="truncate">{label}</span>
+      <span className="text-muted-foreground">{t("code_editor.preview")}</span>
+    </button>
+  );
+}
+
 export function mediaKind(raw: string): MediaKind | null {
   if (!safeMediaUrl(raw)) return null;
   if (raw.startsWith("data:image/")) return "image";
@@ -468,6 +487,7 @@ export function MediaPreview({
   const display = useContext(PictureDisplayContext);
   const layout = useContext(PictureLayoutContext);
   const contextGallery = useContext(MediaGalleryContext);
+  const [preview, setPreview] = useState<string | null>(null);
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -493,6 +513,9 @@ export function MediaPreview({
         <MediaDownloadLink href={safe} label={label} />
       </span>
     );
+  }
+  if (safe && preview !== safe && (kind === "page" || (kind === "image" && isSvgMedia(safe)))) {
+    return <VisualPreviewButton label={label} onOpen={() => setPreview(safe)} />;
   }
   // The page's figure brings its own margins, caption and download.
   if (kind === "page" && safe) {

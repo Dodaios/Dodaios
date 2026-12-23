@@ -6,7 +6,7 @@
  * never turn into a tall vertical wall. Remote URLs, HTML pages, videos, and
  * unarchived local paths are never grouped into a strip.
  */
-import { isRemoteMedia, mediaKind, safeMediaUrl, type GalleryImage } from "./MediaPreview";
+import { isRemoteMedia, isSvgMedia, mediaKind, safeMediaUrl, type GalleryImage } from "./MediaPreview";
 
 export type { GalleryImage };
 
@@ -61,7 +61,7 @@ export function computeVisibleStripCount(
 export function isDrawableImageUrl(raw: string): boolean {
   const safe = safeMediaUrl(raw);
   if (!safe) return false;
-  if (isRemoteMedia(safe)) return false;
+  if (isRemoteMedia(safe) || isSvgMedia(safe)) return false;
   return mediaKind(safe) === "image";
 }
 

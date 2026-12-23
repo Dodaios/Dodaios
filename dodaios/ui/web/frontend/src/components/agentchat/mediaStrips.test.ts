@@ -20,6 +20,11 @@ describe("mediaStrips helpers", () => {
     expect(isDrawableImageUrl("C:/Users/me/logo.png")).toBe(false);
   });
 
+  it("keeps SVG previews out of automatic galleries", () => {
+    const images = "![Drawing](/api/media/a.svg)\n![Photo](/api/media/b.png)";
+    expect(extractMarkdownImages(images, "image")).toEqual([{ src: "/api/media/b.png", label: "Photo" }]);
+  });
+
   it("extracts ordered drawable images outside fenced code blocks", () => {
     const md = [
       "Intro",

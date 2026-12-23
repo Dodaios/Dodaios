@@ -145,8 +145,8 @@
     "dodaios/ui/pets/builtin/toasty/acts.png": "39adb09c6331506c78bb10e55dd99ccfd5394c407675328283487aea2ca95582",
     "dodaios/ui/pets/builtin/toasty/sheet.png": "9402ce15c0ff70457b20fcb75f1fde466c3b58e583afd58db94466815fb91c5a",
     "dodaios/ui/pets/template/template.png": "379cf8411e9d3b404a6467b09c4bc5995d143b89c7e313e24e3def44460aa737",
-    "dodaios/ui/web/frontend/package-lock.json": "861c75782c49229fefdebe9c238c119c78f6600ee61ce0281f08c331a0df3bc0",
-    "dodaios/ui/web/frontend/package.json": "31e6cb5535488f49b711d6f0ab6c126fb4256d1a1afc4189bff04756312a5c1d",
+    "dodaios/ui/web/frontend/package-lock.json": "58b21346bcbddab55daa9ffa06ca18cbf287f079ba3dcb7e462fd0da33630a66",
+    "dodaios/ui/web/frontend/package.json": "c110d36d1b8e14565a90e5e9899fd927b987b5ccf18d3ff1df4245035c0fb4a7",
     "dodaios/ui/web/frontend/public/THIRD_PARTY_NOTICES.txt": "45ec3fac8643526a6693dd763064d2a80e6ce89eb5fe8deba6f3b0b926aaa61a",
     "dodaios/ui/web/frontend/public/dodaios-gigi-256.png": "4f1e3423b647efbd5638fba893f69a8faf600e7995fa89aa923d108885f4575f",
     "dodaios/ui/web/frontend/public/dodaios-gigi.ico": "8c14535b043038ba822d944f41f2d0378a2e1bbfa841078ce5c0754c026f958c",
@@ -7926,6 +7926,17 @@
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/pathe/-/pathe-2.0.3.tgz"
+    },
+    "npm:pele@1.8.0": {
+      "documents": {
+        "package/LICENSE": "311bccc30de6f7b9cbfb64232bb0c911ccb2191abe316550813ae25b2c7925b9"
+      },
+      "integrity": "sha512-AYmHttE70cwNJVXdfPMCANGivFlmc3bGGpMG0GqH5S5vE3RgtEuLlkqbhRfe94Csv/ZEd1TUbv2dMUHpw4p1Bg==",
+      "license": "MIT",
+      "scopes": [
+        "dodaios/ui/web/frontend/package-lock.json"
+      ],
+      "url": "https://registry.npmjs.org/pele/-/pele-1.8.0.tgz"
     },
     "npm:perfect-freehand@1.2.0": {
       "documents": {
