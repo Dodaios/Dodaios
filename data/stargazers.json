@@ -1,10 +1,10 @@
 {
   "repo": "Dodaios/Dodaios",
-  "count": 500,
+  "count": 501,
   "forks": 215,
-  "placed": 109,
-  "stated": 130,
-  "generatedAt": "2026-12-23T11:48:31.474Z",
+  "placed": 110,
+  "stated": 131,
+  "generatedAt": "2026-12-23T13:36:44.889Z",
   "clusters": [
     {
       "lat": 22.687,
@@ -200,6 +200,13 @@
       "lon": -87.752,
       "label": "Chicago",
       "country": "United States",
+      "count": 1
+    },
+    {
+      "lat": 52.42,
+      "lon": -1.5,
+      "label": "Coventry",
+      "country": "United Kingdom",
       "count": 1
     },
     {
