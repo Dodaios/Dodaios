@@ -4,6 +4,7 @@ import { Eye, EyeOff, MoreHorizontal, RotateCcw, Star } from "lucide-react";
 
 import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/ui/combobox";
 import { useT } from "@/i18n";
+import { DRAG_SORT_CLASS, dragSortProps } from "@/lib/dragSort";
 import { applyOrder, moveBeside, reorderShown, useChatFavoritesOnly, useFavoriteModels, useModelOrder, type DropSide } from "@/lib/modelPreferences";
 import { orderBy, useProviderOrder } from "@/lib/providerOrder";
 import { cn } from "@/lib/utils";
@@ -21,9 +22,9 @@ import { useAgentRailPreferences } from "./agentRailPreferences";
  * every provider at once, so the rail is for browsing and never hides a
  * model from someone who knows its name.
  *
- * Each model has a star, and its row can be dragged to another place. A
- * starred earlier version leaves the "older models" fold. The rail's star is
- * a persisted favorites filter: providers with a starred model (and starred
+ * Each model has a star. Its row and the rail's marks can be dragged to
+ * another place with either mouse button. A starred earlier version leaves
+ * the "older models" fold. The rail's star is a persisted favorites filter: providers with a starred model (and starred
  * agents in the IDE), each showing only its starred models, or all of them
  * when a starred IDE agent has none starred. Turning the star filter off
  * restores full catalog access.
@@ -245,6 +246,12 @@ export function ComposerBrainPicker({
     saveModelOrder(groupId, reorderShown(valuesOf(starred), shown));
   }
 
+  /** The rail may show only some providers (starred, hidden); the others keep their places. */
+  function moveMark(dragged: string, target: string) {
+    const brands = (list: typeof families) => list.map(({ brand }) => brand.id);
+    moveProvider(brands(railFamilies), dragged, target, brands(families));
+  }
+
   const onOpenChange = useCallback(
     (open: boolean) => {
       if (open) {
@@ -307,12 +314,14 @@ export function ComposerBrainPicker({
       {railFamilies.map(({ family, entries, brand: s, uninstalled }, index) => (
         <RailButton
           key={family}
-          reorder={favoritesOnly || showHidden ? undefined : {
+          reorder={{
             id: s.id,
-            onMove: (dragged, target) => moveProvider(railFamilies.map((o) => o.brand.id), dragged, target),
+            // Agents that are not installed always stand last.
+            group: agentRail && uninstalled ? "uninstalled" : undefined,
+            onMove: moveMark,
             onStep: (step) => {
               const target = railFamilies[index + step];
-              if (target) moveProvider(railFamilies.map((o) => o.brand.id), s.id, target.brand.id);
+              if (target) moveMark(s.id, target.brand.id);
             },
           }}
           active={activeFamily?.family === family}
@@ -432,11 +441,10 @@ export function ComposerBrainPicker({
   );
 }
 
-/** The drag payload a rail mark carries: the provider id it stands for. */
-const RAIL_DRAG = "application/x-jarvis-provider";
-
 export interface RailReorder {
   id: string;
+  /** Marks trade places only within their group. */
+  group?: string;
   /** Drop `dragged` onto this mark's place. */
   onMove: (dragged: string, target: string) => void;
   /** Alt+Arrow: one place up (-1) or down (+1). */
@@ -463,7 +471,6 @@ export function RailButton({
   onActions?: (anchor: HTMLButtonElement) => void;
   children: ReactNode;
 }) {
-  const [dropTarget, setDropTarget] = useState(false);
   return (
     <button
       type="button"
@@ -475,26 +482,7 @@ export function RailButton({
         event.preventDefault();
         onActions(event.currentTarget);
       })}
-      draggable={Boolean(reorder)}
-      onDragStart={(event) => {
-        if (!reorder) return;
-        event.dataTransfer.setData(RAIL_DRAG, reorder.id);
-        event.dataTransfer.effectAllowed = "move";
-      }}
-      onDragOver={(event) => {
-        if (!reorder || !event.dataTransfer.types.includes(RAIL_DRAG)) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-        setDropTarget(true);
-      }}
-      onDragLeave={() => setDropTarget(false)}
-      onDrop={(event) => {
-        setDropTarget(false);
-        const dragged = event.dataTransfer.getData(RAIL_DRAG);
-        if (!reorder || !dragged) return;
-        event.preventDefault();
-        reorder.onMove(dragged, reorder.id);
-      }}
+      {...(reorder && dragSortProps(reorder.group ?? "rail", reorder.id, (target) => reorder.onMove(reorder.id, target)))}
       onKeyDown={(event) => {
         if (onActions && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
           event.preventDefault();
@@ -519,7 +507,7 @@ export function RailButton({
         "relative flex aspect-square w-full shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sheen/[0.08] hover:text-foreground",
         active && "bg-sheen/[0.06] text-foreground",
         muted && "opacity-50",
-        dropTarget && "ring-1 ring-border-strong",
+        reorder && DRAG_SORT_CLASS,
       )}
     >
       {active && (
