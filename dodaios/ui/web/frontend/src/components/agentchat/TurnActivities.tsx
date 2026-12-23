@@ -15,8 +15,8 @@ export const TurnActivities = memo(function TurnActivities({ turn, offline, onOp
   const chatSession = useContext(ActivitySession);
   const session = sessionId ?? chatSession;
   const disconnected = offline ?? turn.networkNotices?.at(-1)?.kind === "network_waiting";
-  const activities = useMemo(() => liveActivities(turn, disconnected), [turn, disconnected]);
+  const activities = useMemo(() => turn.status === "running" ? liveActivities(turn, disconnected) : [], [turn, disconnected]);
   const viewKey = session ? JSON.stringify([session, turn.id]) : undefined;
   return activities.length ? <LiveActivities key={viewKey ?? turn.id} viewKey={viewKey} activities={activities} info={activityInfo(turn)}
-    onStop={session && !disconnected && turn.status === "running" ? id => stopActivity(session, turn.id, id) : undefined} onOpenAgent={onOpenAgent} /> : null;
+    onStop={session && !disconnected ? id => stopActivity(session, turn.id, id) : undefined} onOpenAgent={onOpenAgent} /> : null;
 });
