@@ -52,6 +52,8 @@ NEAR_DESKS = 6
 # leaves earlier when another program needs the memory.
 PARK_AFTER = 5.0
 PARK_LIMIT = 1800.0
+# The hash of the running game must not compete with its first pictures.
+VERIFY_AFTER = 25.0
 CAMERAS = DESK_VIEWS | {"view", "pick", "team", "map"}
 
 
@@ -1441,7 +1443,7 @@ class Station:
             if now - last >= 1:
                 last = now
                 self.game.tick()
-                if self.game.unverified and self.game.state == "playing":
+                if self.game.unverified and now - self.game.launched > VERIFY_AFTER:
                     self.game.unverified = False
                     self.proof = asyncio.create_task(self.game.verify_running())
                 if self.game.alive and not self.game.stopping:

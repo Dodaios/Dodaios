@@ -239,8 +239,8 @@ class Game:
                 return
             self.state = "verifying"
             self.tried = True
-            # An unchanged installation starts at once. Its full check follows as
-            # soon as the scene is open, when nobody waits for the disk.
+            # An unchanged installation starts at once. Its full check follows
+            # shortly after, when nobody waits for the disk.
             self.unverified = not self.staging and await asyncio.to_thread(
                 self.installer.recognized
             )

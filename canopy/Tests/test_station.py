@@ -1932,6 +1932,19 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.renderers), 1, "The window joins the running game")
         await video.close()
 
+    async def test_a_changed_game_is_stopped_after_its_quick_start(self):
+        await self.install()
+        self.assertTrue(await asyncio.to_thread(self.station.game.installer.verify))
+        video = await self.viewer()
+        self.assertTrue(self.station.game.unverified)
+        mesh = next(self.station.game.installer.scene.glob("*.cny"))
+        mesh.write_bytes(mesh.read_bytes()[::-1])
+        self.station.game.launched -= server.VERIFY_AFTER
+        with self.assertLogs("station.process", level="ERROR"):
+            await eventually(lambda: self.station.game.state == "damaged")
+        self.assertFalse(self.station.game.alive)
+        await video.close()
+
     async def test_an_early_start_is_repeated_for_a_browser_without_h264(self):
         await self.install()
         self.station.expected = True
