@@ -741,11 +741,12 @@ contract.
 ## Whole-window zoom (2026-10-01, T2)
 
 Ctrl + `+` / `-` / `0` (Command on macOS; rebindable under Settings → Keyboard
-shortcuts) zoom the whole app window. A window starts at 125 % on a screen at
-least 1920 CSS pixels wide and at 100 % below that (`defaultAppZoomLevel` in
-`lib/appZoom.ts`). The start level is settled once per profile and stored; a
-level the person picked earlier is kept. The reset chord returns to that
-start level, not to 100 %. The level goes to the WebView engine,
+shortcuts) zoom the whole app window. The start level follows the shorter side
+of the screen in CSS pixels (system scaling included): 110 % from 1440, 125 %
+from 2160, 100 % below (`defaultAppZoomLevel` in `lib/appZoom.ts`). A level
+that was never picked follows the screen: at every start, and in the Electron
+shell also when the window is resized on another screen. A level the person
+picked is kept. The reset chord returns to the start level, not to 100 %. The level goes to the WebView engine,
 never to CSS `zoom`, so `100vh` layouts reflow instead of overflowing. The
 Electron shell zooms the asking window over its preload bridge
 (`setZoomFactor`, no backend round trip). The pywebview shell goes through
