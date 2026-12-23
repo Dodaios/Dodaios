@@ -17,7 +17,8 @@ from dodaios.ui.web.canopy_download import _linked, _require_directory
 
 # Pin the frozen application, its game inventory and every player resource
 # independently of any local files. The frozen station verifies the game.
-CANOPY_ACTIVE_SHA256 = "c020e6843e0a8e419a65240b2b08b453a161076a8c26f8b79e695e75d005494a"
+CANOPY_ACTIVE_SHA256 = "be647f6d1747e4f03fe588fe1520bf6a1998d3450443a939b18359a654eb4021"
+_DESKS_SHA256 = "c020e6843e0a8e419a65240b2b08b453a161076a8c26f8b79e695e75d005494a"
 _VISTA_SHA256 = "dde68a10f94a40a41155c9401f79d39045e0bbedf85de5970d04e541fb0c2e7f"
 _HORIZON_SHA256 = "4f252791aca1d1eae42c2fa8875d99c3fd2249d8037dcd2032291745ebaf9aa2"
 _QUALITY_SHA256 = "03a9f328b3bd92e21009b949b7c60894aefe03b52a230f6fa3201005efdd7fcd"
@@ -64,8 +65,11 @@ _LOCK = threading.Lock()
 _process: subprocess.Popen[bytes] | None = None
 
 
-def _open_shared_read(path: Path) -> IO[bytes]:
-    """Deny replacement and writes while reading and starting the application."""
+def _open_shared_read(path: Path, *, share: int = 1) -> IO[bytes]:
+    """Deny replacement and writes while reading and starting the application.
+
+    With ``share=0`` it fails on Windows while any other program has the file open.
+    """
     if os.name != "nt":
         return path.open("rb")
     import ctypes
@@ -85,7 +89,7 @@ def _open_shared_read(path: Path) -> IO[bytes]:
         wintypes.HANDLE,
     )
     # GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT.
-    handle = create(str(path), 0x80000000, 1, None, 3, 0x00200000, None)
+    handle = create(str(path), 0x80000000, share, None, 3, 0x00200000, None)
     if handle == wintypes.HANDLE(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -106,6 +110,7 @@ def _verified_program(root: Path, locks: ExitStack) -> Path:
         files = _FILES
         pins = {
             CANOPY_ACTIVE_SHA256,
+            _DESKS_SHA256,
             _VISTA_SHA256,
             _HORIZON_SHA256,
             _QUALITY_SHA256,

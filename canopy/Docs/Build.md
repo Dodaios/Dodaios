@@ -10,11 +10,12 @@ overridden with `--frontend` or `DODAIOS_FRONTEND`.
 Select the tree in the desktop sidebar. Canopy opens in an independent
 window and prefers a different available display. Selecting the tree again
 should focus that same window without restarting the camera or the stream.
-The installed 0.6.2 player enters the campus once and keeps the loading
+The installed 0.6.3 player enters the campus once and keeps the loading
 art visible until the chosen district, first frame and initial workstation
 paint are ready. If the workstation renderer stalls, the scene can still
 open after a 16-second wait for its first paint.
-Returning to the menu stays there. Installation and repair require a click.
+Returning to the menu stays there. Installation and repair require a click. An older installation is
+updated when the campus opens.
 
 For a direct browser check, use `http://localhost:7820/?join=1` with a
 running station. Use `?join=0` to inspect the menu or change quality before
@@ -28,6 +29,16 @@ reference against the chat database. It can read a complete body up to
 180,000 UTF-8 bytes from the local compressed chat store. It checks the
 digest, length and preview before applying the normal document filters.
 An incomplete or unverified excerpt cannot be transferred as a finished file.
+
+## A merged change needs a package
+
+The campus a person opens is the installed package, never the checkout. After
+a change to the game, its scenes or its player, build the package, update the
+pins in `canopy_download.py` and `canopy_start.py` and stage the setup under
+`Packages/Canopy/<sha256>` in the local Dodaios folder. Opening the campus
+compares the installed package with the pin. An older one is replaced first,
+including its game, and the window says so. Without a staged package it opens
+the installed version and says that a newer one exists.
 
 ## Editable Blender workspaces
 
@@ -114,7 +125,8 @@ python canopy/Tools/build_native.py --engine "$HOME\Epic Games\UE_5.9\Engine" --
 Use `--parallel N` to limit native compilation to 1–32 actions. Override
 Blender with `--blender /absolute/path/to/blender`. The normal build generates
 the offline monitor document, exports the 24 geometry libraries, applies
-contact shading, audits geometry and compiles the Unreal editor module.
+contact shading, audits geometry and every path, road and bridge joint, and
+compiles the Unreal editor module.
 Run one build per checkout at a time because the desktop document, scenes,
 materials and Unreal intermediates are shared within that checkout.
 `--skip-art` requires all 24 existing exports in `canopy/Saved/Scene`.
