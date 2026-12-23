@@ -231,7 +231,7 @@ void Obstruct(Sight& Blockers, const MeshSlice& Slice, const T& PlaceAt, bool Gl
     }
 }
 
-TUniquePtr<Draft> Read(const FString& Home, const FString& Name, bool Urgent)
+TUniquePtr<Draft> Read(const FString& Home, const FString& Name)
 {
     const double Start = FPlatformTime::Seconds();
     auto Made = MakeUnique<Draft>();
@@ -462,8 +462,7 @@ TUniquePtr<Draft> Read(const FString& Home, const FString& Name, bool Urgent)
                 Data->ScreenSize[1].Default = Data->Bounds.SphereRadius * (2.f * 130.f / (180.f * 2160.f));
             Made->Patterns[Index].Data = MoveTemp(Data);
         },
-        Urgent ? EParallelForFlags::Unbalanced
-               : EParallelForFlags::Unbalanced | EParallelForFlags::BackgroundPriority);
+        EParallelForFlags::Unbalanced);
     if (!Sound)
     {
         UE_LOG(LogTemp, Error, TEXT("Canopy geometry build error in %s"), *Name);
@@ -518,21 +517,6 @@ FString SceneFolder()
     return Home;
 }
 
-bool Expected(const FString& Home, const FString& Name)
-{
-    return Find(Home, Name) != INDEX_NONE;
-}
-
-void Expect(const FString& Home, const FString& Name, bool Urgent)
-{
-    if (Expected(Home, Name) || !FPaths::FileExists(FileOf(Home, Name)))
-        return;
-    Orders().Add({FileOf(Home, Name),
-                  UE::Tasks::Launch(
-                      TEXT("CanopyLibrary"), [Home, Name, Urgent] { return Read(Home, Name, Urgent); },
-                      Urgent ? UE::Tasks::ETaskPriority::High : UE::Tasks::ETaskPriority::BackgroundNormal)});
-}
-
 void ExpectDistrict(const FString& Home, int32 Id, TFunctionRef<bool(const FString&)> Known)
 {
     // The largest libraries first, so that the small ones fill the idle workers.
@@ -546,21 +530,22 @@ void ExpectDistrict(const FString& Home, int32 Id, TFunctionRef<bool(const FStri
     Names.Append({TEXT("kestrel"), TEXT("stations"), TEXT("tug"), TEXT("robots"), TEXT("apex"), TEXT("archive"),
                   TEXT("forest"), TEXT("review"), TEXT("instruments")});
     for (const TCHAR* Name : Names)
-        if (!Known(Name))
-            Expect(Home, Name, true);
+        if (!Known(Name) && Find(Home, Name) == INDEX_NONE && FPaths::FileExists(FileOf(Home, Name)))
+            Orders().Add({FileOf(Home, Name), UE::Tasks::Launch(
+                                                  TEXT("CanopyLibrary"), [Home, Name = FString(Name)]
+                                                  { return Read(Home, Name); }, UE::Tasks::ETaskPriority::High)});
 }
 
-bool Collectable(const FString& Home, const FString& Name)
+bool Settled()
 {
-    const int32 Index = Find(Home, Name);
-    return Index != INDEX_NONE && Orders()[Index].Work.IsCompleted();
+    return !Orders().ContainsByPredicate([](const Order& Item) { return !Item.Work.IsCompleted(); });
 }
 
 TUniquePtr<Draft> Collect(const FString& Home, const FString& Name)
 {
     const int32 Index = Find(Home, Name);
     if (Index == INDEX_NONE)
-        return Read(Home, Name, true);
+        return Read(Home, Name);
     auto Made = MoveTemp(Orders()[Index].Work.GetResult());
     Orders().RemoveAt(Index);
     return Made;

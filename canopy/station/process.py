@@ -128,6 +128,7 @@ class Game:
             "-nosourcecontrol",
             "-NoVSync",
             "-NoCrashDialog",
+            "-nogpucrashdebugging",
             "-NoLoadingScreen",
             "-NoMessaging",
             "-NoAnalytics",

@@ -15,8 +15,6 @@
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UnrealClient.h"
-#include "HAL/PlatformMemory.h"
-#include "RHIGlobals.h"
 #include "DynamicRHI.h"
 #include "RenderTimer.h"
 
@@ -34,11 +32,8 @@ T ModelAt(const Fixture& Mark, double Scale, double Turn = 90., bool Centered = 
     return At;
 }
 } // namespace
-Setting::Setting(UWorld* Space, Film& Camera, int32 Id) : Draw(Space)
-{
-    Build(Space, Camera, Id);
-}
-void Setting::Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds)
+Setting::Setting(UWorld* Space) : Draw(Space), Desktop(MakeShared<DeskBrowser>()), Board(MakeShared<DeskBrowser>()) {}
+void Setting::Arrange(UWorld* Space, Film& Camera, int32 Id, double Seconds)
 {
     const auto Current = Exhibited;
     const auto PriorStart = BuiltAt;
@@ -140,10 +135,6 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
         RaceTime = LastRaceTime = Arrived;
         Raceway = Draw.Place(Apex, T::Identity, true);
     }
-    if (!Desktop)
-        Desktop = MakeShared<DeskBrowser>();
-    if (!Board)
-        Board = MakeShared<DeskBrowser>();
     Screens = MakeUnique<Monitors>(Space, Draw.Host, Draw.Finish(TEXT("Display")), Draw.Finish(TEXT("Viewport")),
                                    *Desktop, *Board);
     auto* Studio = Draw.Load(TEXT("review"));
@@ -401,41 +392,16 @@ void Setting::Step(double Seconds, Film& Camera)
 World::World(UWorld* InSpace) : Space(InSpace), Camera(InSpace), Photos(InSpace)
 {
     FParse::Value(FCommandLine::Get(), TEXT("CanopyMap="), Wanted);
+    Wanted = FMath::Clamp(Wanted, 0, 3);
     CustomLight = FParse::Value(FCommandLine::Get(), TEXT("CanopyTime="), Time);
-    Change(FMath::Clamp(Wanted, 0, 3));
-    FString ShotName;
-    if (FParse::Value(FCommandLine::Get(), TEXT("CanopyView="), ShotName))
-        Camera.Take(ShotName, 0, true);
+    LastFrame = FPlatformTime::Seconds();
+    Floor = MakeUnique<Setting>(Space);
 }
 World::~World() = default;
-void World::PrepareTravel()
-{
-    // Read the other districts after the arrival, one library at a time and
-    // only on machines with ample headroom. The factory caches buffers, never
-    // an extra world or lighting rig.
-    constexpr uint64 GiB = 1024ull * 1024ull * 1024ull;
-    const auto& Home = Floor->Draw.Home;
-    while (!Travel.IsEmpty() &&
-           (Floor->Draw.Contains(Travel.Last()) || !FPaths::FileExists(Home / (Travel.Last() + TEXT(".cny")))))
-        Travel.Pop();
-    if (Travel.IsEmpty())
-        return;
-    if (Collectable(Home, Travel.Last()))
-        Floor->Draw.Load(Travel.Pop());
-    else if (!Expected(Home, Travel.Last()))
-    {
-        const auto Mem = FPlatformMemory::GetStats();
-        if (!Station.Valid() || FParse::Param(FCommandLine::Get(), TEXT("CanopyOnDemand")) ||
-            Mem.TotalPhysical < 20 * GiB || Mem.AvailablePhysical < 4 * GiB ||
-            GRHIGlobals.GpuInfo.DedicatedVideoMemory < 7 * GiB)
-            Travel.Empty();
-        else
-            Expect(Home, Travel.Last(), false);
-    }
-}
 void World::Change(int32 Id)
 {
     const double Start = FPlatformTime::Seconds();
+    const bool Arrival = Map < 0;
     Ready = false;
     Map = Wanted = Id;
     Report();
@@ -450,17 +416,14 @@ void World::Change(int32 Id)
         if (Map == 3)
             Time = 16.19;
     }
-    if (Floor)
-        Floor->Rearrange(Space, Camera, Id, SceneTime);
-    else
-    {
-        Floor = MakeUnique<Setting>(Space, Camera, Id);
-        if (Floor->Board && FApp::CanEverRender())
-            FirstDisplayDeadline = FPlatformTime::Seconds() + 16.;
-    }
+    Floor->Arrange(Space, Camera, Id, SceneTime);
     Ready = Floor->Ready;
+    Unseen = 3;
     if (Latest && Floor->People)
         Control(Latest);
+    FString ShotName;
+    if (Arrival && FParse::Value(FCommandLine::Get(), TEXT("CanopyView="), ShotName))
+        Camera.Take(ShotName, 0, true);
     LoadTime = FPlatformTime::Seconds() - Start;
     LastFrame = Station.LastSeen = FPlatformTime::Seconds();
     UE_LOG(LogTemp, Display, TEXT("Canopy opened map %d in %.2fs: %lld triangles, %d draw groups, %.1f MB on disk"),
@@ -609,22 +572,9 @@ void World::Report()
     M->SetNumberField(TEXT("map"), Map);
     if (Floor && !Floor->Draw.SurfacesReady())
         M->SetBoolField(TEXT("materialError"), true);
-    // Keep ticking the scene and the browser under the loading illustration.
-    // Only the first reveal needs to wait for an authorized desk paint.
-    if (Ready && FirstDisplayDeadline > 0.)
-    {
-        if (Floor->Board && Floor->Board->Serial() > 0)
-        {
-            FirstDisplayDeadline = 0.;
-            UE_LOG(LogTemp, Display, TEXT("Canopy entry: workstation paint confirmed"));
-        }
-        else if (FPlatformTime::Seconds() >= FirstDisplayDeadline)
-        {
-            FirstDisplayDeadline = 0.;
-            UE_LOG(LogTemp, Warning, TEXT("Canopy entry: workstation paint timed out"));
-        }
-    }
-    M->SetBoolField(TEXT("ready"), Ready && FirstDisplayDeadline == 0.);
+    // The player opens on this flag. Wait until the renderer drew the scene.
+    // The displays at the desks turn on by themselves a moment later.
+    M->SetBoolField(TEXT("ready"), Ready && Unseen == 0);
     M->SetNumberField(TEXT("scene"), SceneTime);
     M->SetStringField(TEXT("view"), Camera.Scene);
     if (Camera.Scene == TEXT("ferry") && Floor && Floor->Water)
@@ -709,10 +659,21 @@ void World::Tick(float DeltaSeconds)
     Station.Read([this](const J& Msg) { Control(Msg); });
     if (Station.Valid() && Stamp - Station.LastSeen > 120.)
         FPlatformMisc::RequestExit(false);
-    if (Map != Wanted)
+    // Keep the engine ticking until the first libraries are read. The player
+    // connects its video in the meantime.
+    if (Map != Wanted && (Map >= 0 || Settled()))
         Change(Wanted);
-    if (Ready && FirstDisplayDeadline == 0. && !Travel.IsEmpty())
-        PrepareTravel();
+    else if (Unseen > 0 && --Unseen == 0)
+    {
+        Pulse = 0.;
+        if (Shown == 0.)
+            Shown = Stamp;
+    }
+    if (Ready && !Painted && Floor->Board->Serial() > 0)
+    {
+        Painted = true;
+        UE_LOG(LogTemp, Display, TEXT("Canopy entry: workstation paint confirmed"));
+    }
     const double DT = FMath::Clamp(double(DeltaSeconds), 0., .11);
     if (!Paused)
     {
@@ -730,6 +691,9 @@ void World::Tick(float DeltaSeconds)
         Floor->Guide->Play(Camera, DT);
         Floor->Daylight->Update(SceneTime, Time, Map, Camera.Now.Range);
         Floor->People->Reflect(Floor->Draw, Camera.Eye, Time);
+        // The browser of the displays stops this thread while it starts. Let
+        // the first pictures leave before that.
+        Floor->Screens->Awake = Shown > 0. && Stamp - Shown > .4;
         Floor->Screens->Tick(SceneTime, Paused ? 0. : Rate, Camera);
         Floor->Press->Update(SceneTime, Camera);
         Floor->Conference->Update(SceneTime, Camera.Eye);

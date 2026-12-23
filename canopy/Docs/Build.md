@@ -10,10 +10,9 @@ overridden with `--frontend` or `DODAIOS_FRONTEND`.
 Select the tree in the desktop sidebar. Canopy opens in an independent
 window and prefers a different available display. Selecting the tree again
 should focus that same window without restarting the camera or the stream.
-The installed 0.6.2 player enters the campus once and keeps the loading
-art visible until the chosen district, first frame and initial workstation
-paint are ready. If the workstation renderer stalls, the scene can still
-open after a 16-second wait for its first paint.
+The installed player enters the campus once and keeps the loading art
+visible until the chosen district and its first frames are ready. The
+displays at the desks turn on a moment later.
 Returning to the menu stays there. Installation and repair require a click.
 
 For a direct browser check, use `http://localhost:7820/?join=1` with a

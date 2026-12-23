@@ -30,13 +30,11 @@ struct Draft
 inline const TCHAR* const Districts[] = {TEXT("redwood"), TEXT("circuit"), TEXT("harbor"), TEXT("mesa")};
 
 FString SceneFolder();
-/** Read a library in the background. The next Collect of the same file takes the result. */
-void Expect(const FString& Home, const FString& Name, bool Urgent);
-/** Read every library of a district that the scene does not hold yet. */
+/** Read the libraries of a district that the scene does not hold yet, on worker threads. */
 void ExpectDistrict(const FString& Home, int32 Id, TFunctionRef<bool(const FString&)> Known);
-bool Expected(const FString& Home, const FString& Name);
-/** True when Collect returns without a wait. */
-bool Collectable(const FString& Home, const FString& Name);
+/** True when no library is still being read. */
+bool Settled();
+/** Take a library, prepared before or read now. */
 TUniquePtr<Draft> Collect(const FString& Home, const FString& Name);
 void CancelOrders();
 } // namespace Canopy

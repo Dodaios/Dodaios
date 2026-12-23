@@ -25,6 +25,10 @@
       "Enabled": true
     },
     {
+      "Name": "Cascade",
+      "Enabled": true
+    },
+    {
       "Name": "PythonScriptPlugin",
       "Enabled": true,
       "TargetAllowList": [
@@ -33,6 +37,13 @@
     },
     {
       "Name": "TextureFormatOodle",
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
+    },
+    {
+      "Name": "SequencerScripting",
       "Enabled": true,
       "TargetAllowList": [
         "Editor"
