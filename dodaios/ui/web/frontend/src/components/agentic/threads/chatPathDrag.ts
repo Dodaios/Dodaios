@@ -4,6 +4,7 @@ import { toolDiff } from "@/components/agentchat/toolDiff";
 import { prefetchBesideFile } from "@/components/agentic/sidePanel/file/sideFileWorkspace";
 import { absoluteFilePath, chatSideFile, useSideFileStore, type SideFile } from "@/store/sideFile";
 import { collectThreadChanges, collectTurnChanges, matchEditedFile, matchesTouchedPath, mergeCommits } from "./chatFileDiff";
+import { resolveThreadPathContext } from "./threadFilePaths";
 
 /**
  * Resolve a file reference inside a thread answer into a draggable workspace
@@ -70,7 +71,8 @@ export function threadChatSideFile(
   const preferGitDiff = turn
     ? turn.status !== "running" && (!turnDiff || turnDiff.length > 1 || commits.length > 0)
     : true;
-  return chatSideFile(path, folder, line, folders, { diff, commits, sinceMs, preferGitDiff });
+  const { candidates, extraFolders } = resolveThreadPathContext(path, folder, answerFolders, turn, items);
+  return chatSideFile(path, folder, line, folders, { diff, commits, sinceMs, preferGitDiff, candidates, extraFolders });
 }
 
 /** Open a file or folder named in a thread answer beside the conversation with diff context. */
@@ -114,6 +116,14 @@ export function threadStepSideFile(
   items: readonly TimelineItem[] | null,
 ): SideFile {
   const diff = block.isError ? null : toolDiff(block.name, block.input, block.output);
+  const { candidates, extraFolders } = !isAbsoluteChatPath(path) && items?.length
+    ? resolveThreadPathContext(path, folder, [], null, items)
+    : { candidates: [], extraFolders: [] };
+  const resolvedContext = {
+    ...(kind === "list" ? { fromChat: true } : {}),
+    ...(candidates.length ? { candidates } : {}),
+    ...(extraFolders.length ? { extraFolders } : {}),
+  };
   if (!diff?.length && (kind === "edit" || kind === "write") && !block.isError) {
     const commits = items ? collectThreadChanges(items).commits : [];
     return {
@@ -123,7 +133,8 @@ export function threadStepSideFile(
       lookupGitDiff: true,
       ...(commits.length ? { commits } : {}),
       ...(block.startedMs > 0 ? { sinceMs: block.startedMs } : {}),
+      ...resolvedContext,
     };
   }
-  return { path, folder, diff: diff?.length ? diff : null };
+  return { path, folder, diff: diff?.length ? diff : null, ...resolvedContext };
 }

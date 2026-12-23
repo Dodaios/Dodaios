@@ -22,6 +22,10 @@ export interface SideFile {
   fromChat?: boolean;
   /** Folders the answer named in full, searched for a relative name. */
   folders?: string[];
+  /** Concrete paths observed in the turn or thread that match a relative name. */
+  candidates?: string[];
+  /** Additional absolute folders observed earlier in the thread (e.g. a worktree or archive). */
+  extraFolders?: string[];
   /** Folder to return to after opening an entry from its listing. */
   parent?: SideFile;
   /** Commit SHAs named or created by the clicked turn/thread, for diffing landed work. */
@@ -40,6 +44,8 @@ export interface BesideDiffContext {
   commits?: string[];
   sinceMs?: number;
   preferGitDiff?: boolean;
+  candidates?: string[];
+  extraFolders?: string[];
 }
 
 /**
@@ -61,6 +67,8 @@ export function chatSideFile(
     fromChat: true,
     line,
     folders,
+    ...(context?.candidates?.length ? { candidates: context.candidates } : {}),
+    ...(context?.extraFolders?.length ? { extraFolders: context.extraFolders } : {}),
     ...(context?.commits?.length ? { commits: context.commits } : {}),
     ...(context?.sinceMs ? { sinceMs: context.sinceMs } : {}),
     ...(context?.preferGitDiff ? { preferGitDiff: true } : {}),

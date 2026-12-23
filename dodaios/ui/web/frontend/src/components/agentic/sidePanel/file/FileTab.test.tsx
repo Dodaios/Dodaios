@@ -601,6 +601,96 @@ describe("files the File tab shows as themselves", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("resolves a bare media filename inside the workspace or an external archive instead of rendering a broken 404 video", async () => {
+    const externalVideo = "C:/Users/me/marketing-archive/video/Dodaios-Desktop-Demo.mp4";
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/outside-files")) {
+        const requestedPath = (JSON.parse(String(init?.body)) as { path: string }).path;
+        if (requestedPath === externalVideo) return answer({ workspace_id: "w1", path: externalVideo, kind: "file" });
+        return answer({ detail: "That file is unavailable." }, 404);
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("Dodaios-Desktop-Demo.mp4", "C:/Repo", undefined, undefined, {
+      candidates: [externalVideo],
+    }));
+    const { container } = render(<FileTab />);
+    await waitFor(() => expect(container.querySelector("video")).toBeTruthy());
+    const src = container.querySelector("video")?.getAttribute("src") ?? "";
+    expect(src).toContain(encodeURIComponent(externalVideo));
+    expect(screen.queryByText(/cannot be shown here/i)).toBeNull();
+  });
+
+  it("shows a clear not-found notice instead of a broken media error when a bare media file does not exist", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/typeahead?")) return answer({ trigger: "@", truncated: false, items: [] });
+      return answer({ detail: "That file is unavailable." }, 404);
+    });
+    act(() => openPathBeside("ghost-demo.mp4", "C:/Repo"));
+    const { container } = render(<FileTab />);
+    const notice = await screen.findByText(/ghost-demo\.mp4 is not in Repo/);
+    expect(notice).toBeTruthy();
+    expect(container.querySelector("video")).toBeNull();
+  });
+
+  it("extracts and previews Office documents in the side panel instead of refusing them as binary", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "docs/brief.docx", kind: "file" });
+      if (url.includes("/file-preview?")) {
+        return answer({
+          workspace_id: "w1",
+          path: "docs/brief.docx",
+          name: "brief.docx",
+          size: 1200,
+          media_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          text: "Quarterly launch summary",
+          truncated: false,
+          hex_preview: null,
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("docs/brief.docx", "C:/Repo"));
+    render(<FileTab />);
+    expect((await screen.findByTestId("code-editor-extracted")).textContent).toContain("Quarterly launch summary");
+  });
+
+  it("recovers cleanly when reloading a failed video or switching to another media file", async () => {
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/outside-files")) {
+        const requestedPath = (JSON.parse(String(init?.body)) as { path: string }).path;
+        return answer({ workspace_id: "w1", path: requestedPath.replace(/\\/g, "/"), kind: "file" });
+      }
+      return answer({}, 404);
+    });
+    act(() => useSideFileStore.getState().show({ path: "C:/Archive/first.mp4", folder: "", diff: null }));
+    const { container } = render(<FileTab />);
+    const firstVideo = await waitFor(() => {
+      const el = container.querySelector("video");
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    const firstSrc = firstVideo.getAttribute("src");
+    fireEvent.error(firstVideo);
+    expect(await screen.findByText("This file cannot be shown here.")).toBeTruthy();
+
+    // Reloading generates a fresh URL and retries playback.
+    fireEvent.click(screen.getByRole("button", { name: "Read the file again" }));
+    const reloadedVideo = await waitFor(() => {
+      const el = container.querySelector("video");
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    expect(reloadedVideo.getAttribute("src")).not.toBe(firstSrc);
+
+    // Switching after a failure immediately shows the next file with no stuck error state.
+    fireEvent.error(reloadedVideo);
+    expect(await screen.findByText("This file cannot be shown here.")).toBeTruthy();
+    act(() => useSideFileStore.getState().show({ path: "C:/Archive/second.mp4", folder: "", diff: null }));
+    await waitFor(() => expect(container.querySelector("video")?.getAttribute("src")).toContain("second.mp4"));
+    expect(screen.queryByText("This file cannot be shown here.")).toBeNull();
+  });
+
   it("offers to open a file it cannot read on the computer", async () => {
     fetchMock
       .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/setup.exe", kind: "file" }))

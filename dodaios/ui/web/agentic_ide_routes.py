@@ -2012,6 +2012,42 @@ _WORKSPACE_HEX_PREVIEW_BYTES = 256
 _WORKSPACE_FILE_CSP = (
     "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src 'self'; sandbox"
 )
+# Explicit web media types so X-Content-Type-Options: nosniff never fails on OSes
+# whose MIME registry omits modern formats (for example `.webp` on Windows).
+_WORKSPACE_MEDIA_TYPES: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".ico": "image/x-icon",
+    ".avif": "image/avif",
+    ".svg": "image/svg+xml",
+    ".pdf": "application/pdf",
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".webm": "video/webm",
+    ".ogv": "video/ogg",
+    ".mov": "video/quicktime",
+    ".mkv": "video/x-matroska",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
+    ".weba": "audio/webm",
+}
+
+
+def _workspace_media_type(name: str) -> str:
+    suffix = Path(name).suffix.lower()
+    if suffix in _WORKSPACE_MEDIA_TYPES:
+        return _WORKSPACE_MEDIA_TYPES[suffix]
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
 
 
 def _resolve_workspace_file(workspace_id: str, path: str) -> Path:
@@ -2035,7 +2071,7 @@ def _resolve_workspace_file(workspace_id: str, path: str) -> Path:
 def _read_workspace_file_preview(target: Path) -> dict[str, object]:
     """Extract readable text, with a small hexadecimal fallback for any binary."""
     size = target.stat().st_size
-    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    media_type = _workspace_media_type(target.name)
     text: str | None = None
     truncated = False
 
@@ -2075,7 +2111,7 @@ async def get_workspace_file(workspace_id: str, path: str) -> FileResponse:
     symlinks and rejects every target outside the selected workspace.
     """
     target = await asyncio.to_thread(_resolve_workspace_file, workspace_id, path)
-    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    media_type = _workspace_media_type(target.name)
     return FileResponse(
         target,
         media_type=media_type,
