@@ -43,6 +43,7 @@ export {
   searchPlugins,
   sortPluginsByName,
 } from "@/views/plugins/pluginSearch";
+import { useNavState } from "@/store/viewHistory";
 export { cliPrecedenceText, pluginStatusLabel, unavailableReasonText } from "@/views/plugins/pluginText";
 export { GrantExpiry, ReauthExplanation } from "@/views/plugins/reauthNotes";
 
@@ -67,7 +68,7 @@ export function PluginsView({
   const qc = useQueryClient();
   const setActiveSection = useEventStore((s) => s.setActiveSection);
   const [view, setView] = useState<"list" | "community" | "custom-apis">("list");
-  const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
+  const [ownSelectedId, setOwnSelectedId] = useNavState<string | null>("settings", "settings-plugin-open", null);
   const selectedId = controlledId !== undefined ? controlledId : ownSelectedId;
   const setSelectedId = (id: string | null) => {
     setOwnSelectedId(id);
@@ -75,7 +76,7 @@ export function PluginsView({
   };
   const [scope, setScope] = useState<PluginScope>("catalog");
   // The section whose full list is open; null on the directory's home page.
-  const [sectionId, setSectionId] = useState<string | null>(null);
+  const [sectionId, setSectionId] = useNavState<string | null>("plugins", "plugins-section", null);
   // The installed list with its connection states, instead of the directory.
   const [managing, setManaging] = useState(false);
   // Which half of the "Add a plugin" dialog is open: a server URL or a folder.
