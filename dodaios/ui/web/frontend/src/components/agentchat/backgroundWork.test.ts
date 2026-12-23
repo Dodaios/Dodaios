@@ -27,7 +27,7 @@ describe("backgroundTasksFrom", () => {
   });
 
   it("drops what is no task and reads an unknown kind as a plain task", () => {
-    expect(backgroundTasksFrom([null, "x", { id: "", text: "a" }, { id: "b", text: " " }, { id: "c", text: "Watch", kind: "monitor" }], 1))
+    expect(backgroundTasksFrom([null, "x", { id: "", text: "a" }, { id: "b", text: " " }, { id: "c", text: "Watch", kind: "future_kind" }], 1))
       .toEqual([{ id: "c", text: "Watch", kind: "task", sinceMs: 1 }]);
     expect(backgroundTasksFrom("nothing", 1)).toEqual([]);
   });

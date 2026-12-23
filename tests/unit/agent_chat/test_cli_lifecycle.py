@@ -13,7 +13,7 @@ import pytest
 from dodaios.agent_chat import runner_cli
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_api import TurnHandle
-from dodaios.agent_chat.service import AgentChatService
+from dodaios.agent_chat.service import AgentChatService, _Running
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -690,7 +690,7 @@ def _says(message_id: str, text: str) -> str:
     return f"print({json.dumps(start)!r}, flush=True)\nprint({json.dumps(body)!r}, flush=True)\n"
 
 
-async def _drive_steerable_claude(tmp_path: Path, source: str, on_wait):
+async def _drive_steerable_claude(tmp_path: Path, source: str, on_wait, *, control=False):
     """Drive a fake Claude Code whose stdin stays open; ``on_wait(steer)`` runs
     once the turn says it waits for a background task."""
     store = AgentChatStore(":memory:")
@@ -711,6 +711,12 @@ async def _drive_steerable_claude(tmp_path: Path, source: str, on_wait):
 
     handle = TurnHandle(session, "turn", emit, approve, asyncio.Event())
     handle.on_steer = lambda writer: steerer.__setitem__(0, writer)
+    if control:
+        service = AgentChatService(store)
+        run = _Running("turn", handle.cancel)
+        run.task = asyncio.current_task()
+        service._running[session.session_id] = run
+        handle.on_activity_stop = run.bind_activity_stop
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-u",
@@ -724,7 +730,10 @@ async def _drive_steerable_claude(tmp_path: Path, source: str, on_wait):
 
     async def react() -> None:
         await waited.wait()
-        await on_wait(steerer[0])
+        if control:
+            await on_wait(service, session.session_id)
+        else:
+            await on_wait(steerer[0])
 
     reaction = asyncio.create_task(react())
     try:
@@ -739,6 +748,7 @@ async def _drive_steerable_claude(tmp_path: Path, source: str, on_wait):
                     shape="claude",
                     vendor_session=None,
                     keep_stdin=True,
+                    control_init=runner_cli.claude_control_init() if control else None,
                 ),
                 "claude-cli",
                 cwd=tmp_path,
@@ -756,6 +766,9 @@ async def _drive_steerable_claude(tmp_path: Path, source: str, on_wait):
             proc.kill()
         await asyncio.wait_for(proc.wait(), 3)
         store.close()
+    if control:
+        assert run.activity_stop is None
+        assert not run.cancel.is_set()
     return outcome, proc, events, steerer
 
 
@@ -942,3 +955,57 @@ def test_each_notice_excuses_one_empty_result_only():
     # A third empty result has no notice left to answer: it ends the turn.
     runner_cli.translate_claude_line(empty, st)
     assert st.saw_result
+
+
+@pytest.mark.parametrize("reply", ["success", "error", "no-handshake"])
+async def test_stop_one_background_activity_is_acknowledged_and_turn_bound(tmp_path: Path, reply):
+    handshake = json.dumps({
+        "type": "control_response",
+        "response": {
+            "request_id": "jarvis-init",
+            "subtype": "error" if reply == "no-handshake" else "success",
+        },
+    })
+    source = (
+        "import sys, json, time\n"
+        "assert json.loads(sys.stdin.readline())['request_id'] == 'jarvis-init'\n"
+        "sys.stdin.readline()\n"
+        f"print({handshake!r}, flush=True)\n"
+        f"print({_TASK_STARTED!r}, flush=True)\n"
+        + _says("m1", "Watching.")
+        + f"print({_RESULT_LINE!r}, flush=True)\n"
+    )
+    if reply != "no-handshake":
+        source += (
+            "req = json.loads(sys.stdin.readline())\n"
+            "assert req['type'] == 'control_request'\n"
+            "assert req['request'] == {'subtype':'stop_task','task_id':'b1'}\n"
+            "print(json.dumps({'type':'control_response','response':{"
+            f"'request_id':req['request_id'],'subtype':{reply!r}}}}}), flush=True)\n"
+        )
+    else:
+        source += "time.sleep(0.3)\n"
+    source += (
+        f"print({_TASK_ENDED!r}, flush=True)\n"
+        + _says("m2", "Still working.")
+        + f"print({_RESULT_LINE!r}, flush=True)\n"
+        "sys.stdin.read()\n"
+    )
+
+    async def on_wait(service, sid):
+        assert not await service.stop_activity("other", "turn", "b1")
+        assert not await service.stop_activity(sid, "old", "b1")
+        assert not await service.stop_activity(sid, "turn", "not-a-live-id")
+        assert await service.stop_activity(sid, "turn", "b1") is (reply == "success")
+
+    outcome, proc, events, _ = await _drive_steerable_claude(
+        tmp_path, source, on_wait, control=True,
+    )
+    assert outcome.status == "done", outcome.error
+    assert proc.returncode == 0
+    snapshots = [e["payload"] for e in events if e["kind"] == "background_tasks"]
+    assert bool(snapshots[0]["tasks"][0].get("can_stop")) is (reply != "no-handshake")
+    assert snapshots[-1]["ended"] == [{"id": "b1", "status": "finished"}]
+    assert [e["payload"]["text"] for e in events if e["kind"] == "assistant_text"][-1] == (
+        "Still working."
+    )

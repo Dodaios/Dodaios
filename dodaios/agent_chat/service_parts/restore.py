@@ -594,6 +594,7 @@ class RestoreMixin(_HostBase):
             # The CLI still reads its stdin after the restart: without this, a
             # message sent mid-turn could not reach it, and "Send now" stopped
             # the whole turn, its sub-agents with it.
+            on_activity_stop=run.bind_activity_stop,
             on_steer=lambda writer: self._set_steerer(session_id, turn_id, writer),
             on_conversation=lambda vendor: self._keep_conversation(session, vendor),
         )

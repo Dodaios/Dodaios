@@ -1,0 +1,60 @@
+.live-activities {
+  container-type: inline-size;
+}
+.live-activities button:focus-visible,
+.live-activities pre:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.live-activities .activity-toggle {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 7px;
+  min-height: 34px;
+  padding: 5px 0;
+  border-radius: 6px;
+}
+.live-activities > .activity-toggle {
+  padding: 7px 10px;
+  column-gap: 14px;
+}
+.live-activities .activity-toggle:hover {
+  background: hsl(var(--muted) / 0.6);
+}
+.live-activities .activity-groups {
+  max-height: min(60vh, 30rem);
+  overflow: auto;
+}
+.live-activities .activity-groups ul {
+  margin: 0;
+  padding: 2px 10px;
+  border-top: 1px solid hsl(var(--border));
+  list-style: none;
+}
+.live-activities .activity-status {
+  color: hsl(var(--muted-foreground));
+}
+.live-activities [data-status="running"] .activity-status {
+  color: hsl(var(--success));
+}
+.live-activities [data-status="waiting"] .activity-status {
+  color: hsl(var(--warning));
+}
+.live-activities [data-status="failed"] .activity-status,
+.live-activities span[data-status="failed"] {
+  color: hsl(var(--destructive));
+}
+@container (max-width: 22rem) {
+  .live-activities li .activity-toggle {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+  .live-activities .activity-status {
+    order: 1;
+    width: 100%;
+    padding-left: 21px;
+    text-align: left;
+  }
+}

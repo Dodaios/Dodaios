@@ -34,6 +34,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
     normalize_usage,
@@ -174,6 +175,7 @@ def plan_opencode(
 @dataclass(slots=True)
 class _OpenCodeState:
     turn_id: str
+    terminals: TerminalActivity = field(default_factory=TerminalActivity, init=False)
     vendor_session: str | None = None
     status: str = "done"
     error: str | None = None
@@ -337,8 +339,24 @@ def _opencode_tool_events(part: dict[str, Any], st: _OpenCodeState) -> list[dict
                 st.turn_id, call_id, args, thread_id=child_id, description=title, model=model
             )
         )
+    shell = name.lower() in {"bash", "shell"}
+    meta = state.get("metadata")
+    metadata = meta if isinstance(meta, dict) else {}
     if str(state.get("status") or "") in {"completed", "error"}:
-        out.extend(_opencode_tool_finish(call_id, state, args, child_id, model, st))
+        st.terminals.clear(call_id)
+        finished = _opencode_tool_finish(call_id, state, args, child_id, model, st)
+        if shell:
+            finished[0]["payload"].update(exit_fields(metadata.get("exit")))
+        out.extend(finished)
+    elif shell:
+        out.extend(
+            st.terminals.preview(
+                st.turn_id,
+                call_id,
+                metadata.get("output") or state.get("output"),
+                metadata=metadata,
+            )
+        )
     return out
 
 
@@ -456,8 +474,8 @@ def translate_opencode_line(obj: dict[str, Any], st: _OpenCodeState) -> list[dic
         return _opencode_step_finish_events(obj, part, st)
 
     if kind == "error":
-        err = obj.get("error") if isinstance(obj.get("error"), dict) else {}
-        data = err.get("data") if isinstance(err.get("data"), dict) else {}
+        err = obj["error"] if isinstance(obj.get("error"), dict) else {}
+        data = err["data"] if isinstance(err.get("data"), dict) else {}
         message = data.get("message") or err.get("message") or err.get("name") or "error"
         # Terminal unless a later part shows the CLI retried and got through.
         st.status = "error"

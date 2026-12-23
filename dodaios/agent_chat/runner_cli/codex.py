@@ -45,6 +45,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
     normalize_usage,
@@ -293,6 +294,7 @@ def plan_codex(
 @dataclass(slots=True)
 class _CodexState:
     turn_id: str
+    terminals: TerminalActivity = field(default_factory=TerminalActivity, init=False)
     vendor_session: str | None = None
     status: str = "done"
     saw_result: bool = False
@@ -682,6 +684,8 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
         args: dict[str, Any]
         if itype == "command_execution":
             name, args = "RunCommand", {"command": str(item.get("command") or "")}
+            if isinstance(item.get("cwd"), str) and item["cwd"]:
+                args["cwd"] = item["cwd"]
             summary = args["command"].splitlines()[0][:200] if args["command"] else ""
         elif itype == "file_change":
             changes = item.get("changes") or []
@@ -713,7 +717,17 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
             )
             if is_mcp_spawn:
                 out.append(make_subagent_started(st.turn_id, item_id, args))
+        if itype == "command_execution" and phase == "updated":
+            out.extend(
+                st.terminals.preview(
+                    st.turn_id,
+                    item_id,
+                    item.get("aggregated_output"),
+                    metadata=item,
+                )
+            )
         if phase == "completed":
+            st.terminals.clear(item_id)
             if itype == "command_execution":
                 output = str(item.get("aggregated_output") or "")
                 code = item.get("exit_code")
@@ -746,6 +760,9 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                         "output": output,
                         "is_error": is_error,
                         "duration_ms": duration_ms,
+                        **exit_fields(
+                            item.get("exit_code") if itype == "command_execution" else None
+                        ),
                     },
                 )
             )

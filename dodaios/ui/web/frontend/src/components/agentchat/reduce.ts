@@ -17,7 +17,7 @@ import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type Approval
 import { draftBlockFrom, parseEdited, settleTimelineDraft, type DraftState } from "./reduceDraft";
 export type { DraftState };
 import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
-import { backgroundTasksFrom, waitingAgentsFrom, type BackgroundTask, type WaitingAgent } from "./backgroundWork";
+import { toolPreview, taskSnapshot, waitingAgentsFrom, type ActivityState, type ToolPreview, type WaitingAgent } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
 import { messageAuthor, parseReplyTo, type ReplyToMeta } from "./replyTo";
 import { foldSuggestion, type SuggestionState } from "./promptSuggestion";
@@ -138,7 +138,7 @@ export interface PlanState {
   decision: string | null;
 }
 
-export interface ToolBlock {
+export interface ToolBlock extends ToolPreview {
   image?: CallImage;
   kind: "tool";
   callId: string;
@@ -171,7 +171,8 @@ export type SubagentStatus = "running" | "done" | "failed" | "stopped";
  * own conversation — text, thoughts, calls, its own sub-agents — folds into
  * `blocks` from the events that name it (`agent_id`), never into the turn.
  */
-export interface SubagentState {
+export interface SubagentState extends ActivityState {
+  waitingOn?: string[];
   /** The short task title ("Explore the auth code"). */
   description: string;
   /** The vendor's agent kind ("general-purpose", "Explore"); "" when it names none. */
@@ -254,7 +255,7 @@ export interface SetupStep {
 
 export type { WaitingAgent };
 
-export interface TurnItem {
+export interface TurnItem extends ActivityState {
   /** Connection changes travel with the work when the thread folds. */
   networkNotices?: NoticeItem[];
   type: "turn";
@@ -300,8 +301,6 @@ export interface TurnItem {
   waitingOn?: string[];
   /** Structured ids/names for `waitingOn` so multi-turn waits can be deduplicated. */
   waitingAgents?: WaitingAgent[];
-  /** What runs beside the agent right now (`background_tasks`), also while it still writes. */
-  backgroundTasks?: BackgroundTask[];
   /**
    * The setup steps of a turn placed on another computer (`setup_step`), in
    * the order they began; shown until the agent's first output.
@@ -1269,6 +1268,9 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       );
     }
 
+    case "tool_output":
+      return updateHost(base, turnId, agentId, ev.ts_ms, turn => toolPreview(turn, p, ev.ts_ms));
+
     case "tool_result": {
       const callId = str(p.call_id);
       const answered = updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
@@ -1287,6 +1289,10 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             name: ex?.name ?? str(p.name),
             input: ex?.input,
             output: str(p.output, ""),
+            ...(ex?.liveOutput ? { liveOutput: ex.liveOutput, outputMs: ex.outputMs } : {}),
+            ...(ex?.cwd ? { cwd: ex.cwd } : {}),
+            ...(ex?.pid ? { pid: ex.pid } : {}),
+            ...(typeof p.exit_code === "number" ? { exitCode: p.exit_code } : {}),
             isError: Boolean(p.is_error),
             // The runner rarely knows how long a call took; the log does —
             // the result's timestamp minus the call's.
@@ -1309,7 +1315,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
 
     case "subagent_started": {
       if (!agentId) return base;
-      return updateTurn(base, turnId, (turn) =>
+      return updateHost(base, turnId, str(p.parent_agent_id), ev.ts_ms, (turn) =>
         updateSubagent(turn, agentId, ev.ts_ms, (sub) => ({
           ...sub,
           description: str(p.description) || sub.description,
@@ -1324,7 +1330,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
 
     case "subagent_progress": {
       if (!agentId) return base;
-      return updateTurn(base, turnId, (turn) =>
+      return updateHost(base, turnId, str(p.parent_agent_id), ev.ts_ms, (turn) =>
         updateSubagent(turn, agentId, ev.ts_ms, (sub) => sub.status !== "running" ? { ...sub, model: str(p.model) || sub.model } : {
           ...sub,
           model: str(p.model) || sub.model,
@@ -1341,7 +1347,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       if (!agentId) return base;
       const raw = str(p.status, "done") as SubagentStatus;
       const status = SUBAGENT_STATUSES.includes(raw) && raw !== "running" ? raw : "done";
-      return updateTurn(base, turnId, (turn) =>
+      return updateHost(base, turnId, str(p.parent_agent_id), ev.ts_ms, (turn) =>
         updateSubagent(turn, agentId, ev.ts_ms, (sub) => {
           const ended = finishSubagent({ ...sub, durationMs: num(p.duration_ms) ?? sub.durationMs }, status, ev.ts_ms, str(p.summary));
           return {
@@ -1378,6 +1384,8 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
 
     case "background_wait": {
       const tasks = Array.isArray(p.tasks) ? p.tasks.map((task) => str(task)).filter(Boolean) : [];
+      if (agentId) return updateTurn(base, turnId, turn =>
+        updateSubagent(turn, agentId, ev.ts_ms, sub => ({ ...sub, waitingOn: tasks })));
       const agents = waitingAgentsFrom(p.agents);
       return updateTurn(base, turnId, (turn) => ({
         ...turn,
@@ -1390,8 +1398,9 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
     }
 
     case "background_tasks":
-      if (agentId) return base;
-      return updateTurn(base, turnId, (turn) => ({ ...turn, backgroundTasks: backgroundTasksFrom(p.tasks, ev.ts_ms, turn.backgroundTasks) }));
+      return updateTurn(base, turnId, turn => agentId
+        ? updateSubagent(turn, agentId, ev.ts_ms, sub => taskSnapshot(sub, p.tasks, p.ended, ev.ts_ms, seq))
+        : taskSnapshot(turn, p.tasks, p.ended, ev.ts_ms, seq));
 
     case "setup_step": {
       const step = str(p.step);

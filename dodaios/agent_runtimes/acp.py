@@ -50,6 +50,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.terminal_activity import TerminalActivity
 from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
@@ -475,6 +476,7 @@ class AcpTurn:
     _text_parts: list[str] = field(default_factory=list, init=False)
     _thought_parts: list[str] = field(default_factory=list, init=False)
     _thought_started: float | None = field(default=None, init=False)
+    _terminals: TerminalActivity = field(default_factory=TerminalActivity, init=False)
     _tool_names: dict[str, str] = field(default_factory=dict, init=False)
     _tool_started: dict[str, float] = field(default_factory=dict, init=False)
     _finished_tools: set[str] = field(default_factory=set, init=False)
@@ -604,7 +606,7 @@ class AcpTurn:
         return session_params(self.cwd, servers, self.session_meta)
 
     def _take_initialize(self, res: dict[str, Any]) -> None:
-        info = res.get("agentInfo") if isinstance(res.get("agentInfo"), dict) else {}
+        info = res["agentInfo"] if isinstance(res.get("agentInfo"), dict) else {}
         self.agent_name = str(info.get("name") or "")
         self.agent_version = str(info.get("version") or "")
         raw_caps = res.get("agentCapabilities")
@@ -902,7 +904,7 @@ class AcpTurn:
 
     async def _on_agent_request(self, obj: dict[str, Any], method: str, io: AcpIO) -> None:
         rid = obj.get("id")
-        params = obj.get("params") if isinstance(obj.get("params"), dict) else {}
+        params = obj["params"] if isinstance(obj.get("params"), dict) else {}
         if method == "session/request_permission":
             outcome = await self._permission(params, io)
             await io.write({"jsonrpc": "2.0", "id": rid, "result": {"outcome": outcome}})
@@ -923,14 +925,14 @@ class AcpTurn:
             kind = str(option.get("kind") or "")
             if kind and kind not in by_kind:
                 by_kind[kind] = str(option.get("optionId") or "")
-        call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+        call = params["toolCall"] if isinstance(params.get("toolCall"), dict) else {}
         call_id = str(call.get("toolCallId") or uuid.uuid4().hex)
         if call_id not in self.emitted_tool_ids and not (self.auto_allow or self.auto_deny):
             # The approval card sits on a tool row; give it one.
             await self._flush_text(io)
             await self._tool_start(call | {"toolCallId": call_id}, io)
         name = self._tool_names.get(call_id) or _tool_name(call)
-        args = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
+        args = call["rawInput"] if isinstance(call.get("rawInput"), dict) else {}
         summary = str(call.get("title") or name)[:200]
         if self.auto_deny:
             decision = "deny"
@@ -1215,6 +1217,15 @@ class AcpTurn:
             output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
         return output
 
+    async def _terminal_preview(
+        self, name: str, call_id: str, update: dict[str, Any], io: AcpIO
+    ) -> None:
+        if name.lower() in {"terminal", "exec", "execute", "bash", "shell", "run_command"}:
+            raw = update.get("rawOutput")
+            text = _content_text(update.get("content")) or (raw if isinstance(raw, str) else "")
+            for event in self._terminals.preview(self.turn_id, call_id, text, metadata=raw):
+                await io.emit(event)
+
     async def _tool_finish_if_done(self, update: dict[str, Any], io: AcpIO) -> None:
         call_id = str(update.get("toolCallId") or "")
         status = str(update.get("status") or "")
@@ -1222,11 +1233,14 @@ class AcpTurn:
 
         if call_id in self._finished_tools:
             return
-        images = acp_images(update, self._tool_names.get(call_id, ""))
+        name = self._tool_names.get(call_id, "")
+        images = acp_images(update, name)
         if status not in {"completed", "failed", "cancelled", "canceled"}:
+            await self._terminal_preview(name, call_id, update, io)
             if images and (frame := preview_event(self.turn_id, call_id, images[-1])):
                 await io.emit(frame)
             return
+        self._terminals.clear(call_id)
         self._finished_tools.add(call_id)
         output = self._tool_output_text(update)
         is_error = status != "completed"
@@ -1248,6 +1262,15 @@ class AcpTurn:
                 },
             )
         )
+        if not is_error:
+            for event in self._terminals.process_result(
+                self.turn_id,
+                call_id,
+                name.lower(),
+                update.get("rawOutput") or output,
+                str(update.get("title") or name),
+            ):
+                await io.emit(event)
         if call_id in self._spawn_tools:
             is_receipt, child_id = parse_launch_receipt(output)
             if is_receipt:
@@ -1535,7 +1558,7 @@ def _tool_name(update: dict[str, Any]) -> str:
     ``title`` for tools they do not render specially (Hermes does both for
     MCP tools). A descriptive title falls back to the tool ``kind``.
     """
-    meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
+    meta = update["_meta"] if isinstance(update.get("_meta"), dict) else {}
     for key in ("toolName", "tool_name", "name"):
         value = meta.get(key)
         if isinstance(value, str) and value:

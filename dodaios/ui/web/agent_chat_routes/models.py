@@ -356,6 +356,11 @@ class LeadTriggerEventBody(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class StopActivityBody(BaseModel, extra="forbid"):
+    turn_id: str = Field(min_length=1, max_length=256, pattern=r"^\S+$")
+    task_id: str = Field(min_length=1, max_length=256, pattern=r"^\S+$")
+
+
 class PreloadBody(BaseModel):
     provider: str = Field(min_length=1, max_length=64)
     model: str = Field(default="", max_length=256)

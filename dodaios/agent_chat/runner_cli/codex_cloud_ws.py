@@ -47,6 +47,7 @@ from dodaios.agent_chat.runner_cli.cloud_prompts import (
     format_question_answer_text,
 )
 from dodaios.agent_chat.runner_cli.codex_cloud_wham import _sleep_cancel
+from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.codex_cloud_ws")
 
@@ -348,6 +349,7 @@ class _CodexCloudWsClient:
         self._pending_rpc: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._pending_prompts: dict[str, tuple[asyncio.Task[None], asyncio.Event]] = {}
         self._resolved_prompt_ids: set[str] = set()
+        self._terminals = TerminalActivity()
         self._emitted_tool_ids: set[str] = set()
         self._tool_started_at: dict[str, float] = {}
         self.restoring = False
@@ -662,11 +664,25 @@ class _CodexCloudWsClient:
         if usage_ev is not None:
             await self.handle.emit(usage_ev)
 
+    async def _command_output_delta(self, params: dict[str, Any]) -> None:
+        item_id = _string_field(params, "itemId", "item_id")
+        if item_id in self._emitted_tool_ids and item_id not in self.completed_items:
+            for event in self._terminals.preview(
+                self.handle.turn_id,
+                item_id,
+                params.get("delta"),
+                delta=True,
+            ):
+                await self.handle.emit(event)
+
     async def _handle_notification(self, method: str, params: dict[str, Any]) -> None:
         if method == "serverRequest/resolved":
             req_id = params.get("requestId") if "requestId" in params else params.get("request_id")
             if req_id is not None:
                 self.resolve_prompt_externally(req_id)
+            return
+        if method == "item/commandExecution/outputDelta":
+            await self._command_output_delta(params)
             return
         if method == "item/agentMessage/delta":
             await self._emit_stream_delta(
@@ -792,6 +808,7 @@ class _CodexCloudWsClient:
             return
         if itype in _TOOL_ITEMS:
             await self._handle_item_started(raw_item)
+            self._terminals.clear(item_id)
             output, is_error = _tool_item_output(itype, raw_item)
             started = self._tool_started_at.pop(item_id, None)
             duration_ms = int((time.perf_counter() - started) * 1000) if started else None
@@ -804,6 +821,9 @@ class _CodexCloudWsClient:
                         "output": output,
                         "is_error": is_error,
                         "duration_ms": duration_ms,
+                        **exit_fields(
+                            raw_item.get("exitCode") if itype == "commandExecution" else None
+                        ),
                     },
                 )
             )

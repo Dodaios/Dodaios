@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -36,6 +37,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.terminal_activity import TerminalActivity
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
     normalize_usage,
@@ -121,6 +123,8 @@ def plan_kimi(
 @dataclass(slots=True)
 class _KimiState:
     turn_id: str
+    shell_calls: dict[str, str] = field(default_factory=dict, init=False)
+    terminals: TerminalActivity = field(default_factory=TerminalActivity, init=False)
     vendor_session: str | None = None
     status: str = "done"
     error: str | None = None
@@ -287,6 +291,8 @@ def _kimi_assistant_events(obj: dict[str, Any], st: _KimiState) -> list[dict[str
                 },
             )
         )
+        if name in {"Bash", "Shell", "TaskOutput", "TaskStop"}:
+            st.shell_calls[call_id] = name
         if is_spawn_tool(name):
             st.spawn_calls.add(call_id)
             out.append(make_subagent_started(st.turn_id, call_id, args))
@@ -321,6 +327,44 @@ def _kimi_tool_events(obj: dict[str, Any], st: _KimiState) -> list[dict[str, Any
             },
         )
     )
+    tool = st.shell_calls.pop(call_id, "")
+    if tool in {"Bash", "Shell"}:
+        # Match the entire launch header, not task-like text inside a command log.
+        launch = re.match(
+            r"task_id: ([\w.-]+)\r?\npid: (\d{1,15})\r?\ndescription: ([^\r\n]+)\r?\n"
+            r"status: running\r?\nautomatic_notification: true(?:\r?\n|$)",
+            output,
+        )
+        if launch:
+            task, pid, label = launch.groups()
+            out.extend(
+                st.terminals.receipt(
+                    st.turn_id,
+                    call_id,
+                    task,
+                    "running",
+                    label=label,
+                    pid=int(pid),
+                )
+            )
+    elif tool in {"TaskOutput", "TaskStop"}:
+        # Metadata precedes the output body. Ignore user-controlled lines inside the body.
+        fields: dict[str, str] = {}
+        for line in output[:4096].splitlines():
+            key, sep, value = line.partition(": ")
+            if not sep or key == "output":
+                break
+            fields.setdefault(key, value)
+        code = fields.get("exit_code", "")
+        out.extend(
+            st.terminals.receipt(
+                st.turn_id,
+                call_id,
+                fields.get("task_id"),
+                fields.get("status"),
+                code=int(code) if re.fullmatch(r"-?\d{1,10}", code) else None,
+            )
+        )
     if call_id in st.spawn_calls:
         is_receipt, child_id = parse_launch_receipt(output)
         if is_receipt:

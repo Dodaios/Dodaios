@@ -10,7 +10,7 @@
 
 import type { TimelineItem, TurnItem } from "./reduce";
 
-export type BackgroundTaskKind = "shell" | "agent" | "task";
+export type BackgroundTaskKind = "shell" | "monitor" | "agent" | "task";
 
 export interface BackgroundTask {
   id: string;
@@ -19,24 +19,33 @@ export interface BackgroundTask {
   kind: BackgroundTaskKind;
   /** The spawning call of a background agent: what opens its conversation. */
   agentId?: string;
+  callId?: string;
+  canStop?: boolean;
+  pid?: number;
   /** When it was first named (epoch ms); 0 when unknown. */
   sinceMs: number;
 }
 
-const KINDS: ReadonlySet<string> = new Set(["shell", "agent", "task"]);
+const KINDS: ReadonlySet<string> = new Set(["shell", "monitor", "agent", "task"]);
 
 /** The list a `background_tasks` event carries; a task named before keeps its start. */
 export function backgroundTasksFrom(raw: unknown, tsMs: number, before: readonly BackgroundTask[] = []): BackgroundTask[] {
   if (!Array.isArray(raw)) return [];
   const known = new Map(before.map((task) => [task.id, task.sinceMs]));
   const out: BackgroundTask[] = [];
+  const seen = new Set<string>();
   for (const row of raw) {
     if (!row || typeof row !== "object") continue;
-    const { id, text, kind, agent_id: agentId } = row as Record<string, unknown>;
+    const { id, text, kind, pid, can_stop: canStop, call_id: callId, agent_id: agentId } = row as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof text !== "string" || !text.trim()) continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
     out.push({
       id, text: text.trim(), kind: typeof kind === "string" && KINDS.has(kind) ? kind as BackgroundTaskKind : "task",
       ...(typeof agentId === "string" && agentId ? { agentId } : {}),
+      ...(typeof callId === "string" && callId ? { callId } : {}),
+      ...(typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? { pid } : {}),
+      ...(canStop === true ? { canStop: true } : {}),
       sinceMs: known.get(id) ?? tsMs,
     });
   }
@@ -131,4 +140,60 @@ export function runningBackgroundTasks(items: readonly TimelineItem[]): Backgrou
     if (!named.has(text)) tasks.push({ id: `wait:${index}:${text}`, text, kind: "task", sinceMs: 0 });
   });
   return tasks;
+}
+
+export interface ActivityState {
+  backgroundTasks?: BackgroundTask[];
+  previousTasks?: TerminalTask[];
+  taskSeq?: number;
+}
+
+export interface TerminalTask extends BackgroundTask {
+  endedMs: number;
+  status: "finished" | "cancelled" | "failed" | "unknown";
+  exitCode?: number;
+}
+
+/** A launch receipt is not a completion. Only a terminal event proves an outcome. */
+export function taskSnapshot<T extends ActivityState>(state: T, raw: unknown, ended: unknown, ms: number, seq: number): T {
+  if (!Array.isArray(raw) || (seq > 0 && seq <= (state.taskSeq ?? 0))) return state;
+  const backgroundTasks = backgroundTasksFrom(raw, ms, state.backgroundTasks);
+  const current = new Set(backgroundTasks.map(task => task.id));
+  const outcomes = new Map((Array.isArray(ended) ? ended : []).filter(row => typeof row?.id === "string").map(row => [row.id, row]));
+  const previousTasks = (state.previousTasks ?? []).filter(task => !current.has(task.id));
+  for (const task of state.backgroundTasks ?? []) {
+    if (current.has(task.id)) continue;
+    const end = outcomes.get(task.id);
+    previousTasks.push({ ...task, endedMs: ms,
+      status: ["finished", "failed", "cancelled"].includes(end?.status) ? end.status : "unknown",
+      ...(Number.isInteger(end?.exit_code) ? { exitCode: end.exit_code } : {}),
+    });
+  }
+  return { ...state, backgroundTasks, previousTasks, taskSeq: seq || state.taskSeq };
+}
+
+export interface ToolPreview {
+  liveOutput?: string;
+  outputMs?: number;
+  progress?: number;
+  pid?: number;
+  cwd?: string;
+  exitCode?: number;
+}
+
+/** An output snapshot can only update an open call and never creates one. */
+export function toolPreview(turn: TurnItem, p: Record<string, unknown>, ms: number): TurnItem {
+  if (turn.status !== "running") return turn;
+  const index = turn.blocks.findIndex(b => b.kind === "tool" && b.callId === p.call_id);
+  const block = turn.blocks[index];
+  if (block?.kind !== "tool" || block.output !== null || (block.outputMs ?? 0) > ms) return turn;
+  const blocks = turn.blocks.slice();
+  blocks[index] = {
+    ...block, outputMs: ms,
+    ...(typeof p.output === "string" ? { liveOutput: p.output.slice(-16384) } : {}),
+    ...(typeof p.progress === "number" && p.progress >= 0 && p.progress <= 100 ? { progress: p.progress } : {}),
+    ...(typeof p.pid === "number" && Number.isSafeInteger(p.pid) && p.pid > 0 ? { pid: p.pid } : {}),
+    ...(typeof p.cwd === "string" ? { cwd: p.cwd } : {}),
+  };
+  return { ...turn, blocks };
 }
