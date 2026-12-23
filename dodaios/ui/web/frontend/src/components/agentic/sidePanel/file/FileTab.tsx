@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, FileCode2, FolderOpen, Loader2, RefreshCw } from "lucide-react";
 
-import { MediaViewer, Notice, OpenExternallyButton } from "@/components/agentic/editor/FileViewers";
+import { ExtractedPreview, MediaViewer, Notice, OpenExternallyButton } from "@/components/agentic/editor/FileViewers";
 import { viewKindOf, type ViewKind } from "@/components/agentic/editor/fileKinds";
 import type { LineEnding, OpenedPath, TextFile } from "@/components/agentic/editor/editorApi";
 import {
@@ -61,6 +61,8 @@ type Loaded =
   | { state: "ready"; text: string; path: string; version: string; encoding: string; eol: LineEnding }
   /** A picture, PDF, sound or video, shown as itself from the granted path. */
   | { state: "media"; kind: Exclude<ViewKind, "document">; path: string }
+  /** An Office document or e-book whose readable text is extracted by the server. */
+  | { state: "document"; path: string }
   | { state: "directory"; listing: OpenedPath }
   | { state: "binary" | "too_large" | "unavailable" | "no_workspace" };
 
@@ -102,13 +104,39 @@ function peekCachedSideResult(
 ): { loaded: Loaded; absolute: string; gitDiff: FileDiff | null; textFresh: boolean; diffFresh: boolean } | null {
   if (!workspaceId || !file || !requested || reload > 0) return null;
   const now = Date.now();
-  const fastRelative = workspaceRelativePath(requested, workspacePath);
-  const cachedGrant = fastRelative ? null : peekCachedGrant(workspaceId, requested);
-  const candidatePath = fastRelative ?? (cachedGrant?.value.target.kind === "file" ? cachedGrant.value.target.path : null);
-  const candidateAbsolute = fastRelative ? requested : (cachedGrant?.value.absolute ?? requested);
+  const fastRelative = !file.path.trim().endsWith("/") && !file.path.trim().endsWith("\\")
+    ? workspaceRelativePath(requested, workspacePath)
+    : null;
+  const fastMedia = fastRelative ? viewKindOf(fastRelative.toLowerCase()) : null;
+  const cachedGrant = fastRelative && !fastMedia ? null : peekCachedGrant(workspaceId, requested, file);
+  const candidatePath = (fastRelative && !fastMedia)
+    ? fastRelative
+    : (cachedGrant?.value.target.kind === "file" ? cachedGrant.value.target.path : null);
+  const candidateAbsolute = (fastRelative && !fastMedia)
+    ? requested
+    : (cachedGrant?.value.absolute ?? requested);
   if (!candidatePath) return null;
   const media = viewKindOf(candidatePath.toLowerCase());
-  if (media && media !== "document") return null;
+  if (media === "document") {
+    const fresh = Boolean(cachedGrant && now - cachedGrant.fetchedAt < FRESH_PREFETCH_MS);
+    return {
+      loaded: { state: "document", path: candidatePath },
+      absolute: candidateAbsolute,
+      gitDiff: null,
+      textFresh: fresh,
+      diffFresh: true,
+    };
+  }
+  if (media) {
+    const fresh = Boolean(cachedGrant && now - cachedGrant.fetchedAt < FRESH_PREFETCH_MS);
+    return {
+      loaded: { state: "media", kind: media, path: candidatePath },
+      absolute: candidateAbsolute,
+      gitDiff: null,
+      textFresh: fresh,
+      diffFresh: true,
+    };
+  }
   const cachedText = peekCachedTextFile(workspaceId, candidatePath);
   if (!cachedText) return null;
   const shouldLookupGitDiff = Boolean(
@@ -227,7 +255,11 @@ export function FileTab() {
         return;
       }
       const media = viewKindOf(granted.path.toLowerCase());
-      if (media && media !== "document") {
+      if (media === "document") {
+        finishText({ state: "document", path: granted.path }, resolvedAbsolute, null);
+        return;
+      }
+      if (media) {
         finishText({ state: "media", kind: media, path: granted.path }, resolvedAbsolute, null);
         return;
       }
@@ -240,16 +272,14 @@ export function FileTab() {
     };
 
     void (async () => {
-      // Fast-path: workspace files skip the serial POST /outside-files roundtrip and read directly.
+      // Fast-path: workspace text files skip the serial POST /outside-files roundtrip and read directly.
+      // Media and Office documents always resolve through /outside-files first so existence is verified
+      // and bare or relative names in subfolders, external worktrees, or archives never hit a 404 viewer.
       const fastRelative = !file.path.trim().endsWith("/") && !file.path.trim().endsWith("\\")
         ? workspaceRelativePath(requested, workspacePath)
         : null;
-      if (fastRelative) {
-        const media = viewKindOf(fastRelative.toLowerCase());
-        if (media && media !== "document") {
-          finishText({ state: "media", kind: media, path: fastRelative }, requested, null);
-          return;
-        }
+      const fastMedia = fastRelative ? viewKindOf(fastRelative.toLowerCase()) : null;
+      if (fastRelative && !fastMedia) {
         const reading = loadTextFileCached(workspaceId, fastRelative, { force });
         // Start both reads immediately. Only publish the diff of the path
         // whose text actually opened, even if a failed candidate finishes late.
@@ -554,11 +584,13 @@ export function FileTab() {
                   </ul>}
               </div>
             : loaded.state === "media" && workspaceId
-              ? <MediaViewer kind={loaded.kind} workspaceId={workspaceId} path={loaded.path} onOpenExternally={() => void openLocalPath(absolute)} />
+              ? <MediaViewer kind={loaded.kind} workspaceId={workspaceId} path={loaded.path} reloadKey={reload} onOpenExternally={() => void openLocalPath(absolute)} />
+            : loaded.state === "document" && workspaceId
+              ? <ExtractedPreview workspaceId={workspaceId} path={loaded.path} note={t("code_editor.document_note")} onOpenExternally={() => void openLocalPath(absolute)} />
               : <Notice message={loaded.state === "unavailable" && named
                 // A bare name was looked for in the thread's folder and the home folder, and is in neither.
                 ? fill(t("ide_side_panel.file.not_found"), { file: name, folder: file.folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "" })
-                : t(`ide_side_panel.file.${loaded.state === "media" ? "unavailable" : loaded.state}`)}>
+                : t(`ide_side_panel.file.${loaded.state === "media" || loaded.state === "document" ? "unavailable" : loaded.state}`)}>
                 {/* A file this panel cannot read (a program, an archive) opens on the computer. */}
                 {loaded.state === "binary" && <OpenExternallyButton onClick={() => void openLocalPath(absolute)} />}
                 {hasChange && <button type="button" onClick={() => setView("change")}
