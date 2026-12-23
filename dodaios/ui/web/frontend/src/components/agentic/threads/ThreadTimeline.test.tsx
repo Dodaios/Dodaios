@@ -245,19 +245,72 @@ describe("changed files card", () => {
     const paths = ["src/a.ts", "src/b.ts", "docs/c.md", "lib/d.py", "e.json"];
     show(turn(paths.map((path, i) => edit(`e${i}`, path))));
     const card = screen.getByTestId("thread-changed-files");
-    expect(card.textContent).toContain("5 files edited");
+    expect(card.textContent).toContain("Edited 5 files+10−5View changes");
     expect(screen.getByText("a.ts")).toBeTruthy();
     // Names stand alone: no folder for a name no other changed file shares.
     expect(screen.queryByText("src")).toBeNull();
     expect([...card.querySelectorAll("[data-file-icon]")].map((icon) => icon.getAttribute("data-file-icon")).length).toBe(3);
     expect(screen.queryByText("d.py")).toBeNull();
     const all = screen.getByTestId("thread-changed-files-all");
-    expect(all.textContent).toBe("Show all+10 -5");
+    expect(all.textContent).toBe("Show all");
     fireEvent.click(all);
     expect(screen.getByText("d.py")).toBeTruthy();
     expect(all.textContent).toContain("Show less");
     fireEvent.click(all);
     expect(screen.queryByText("e.json")).toBeNull();
+  });
+
+  const finished = (payload: Record<string, unknown>, blocks: ToolBlock[] = [tool("c1", "", { name: "RunCommand", input: { command: "python fix.py" } })]) => {
+    const item = turn(blocks);
+    return reduceEvents({ ...EMPTY_TIMELINE, items: [item] }, [{ seq: 99, ts_ms: 99, kind: "turn_files", payload: { turn_id: item.id, undone: [], partial: false, ...payload } }]).items[0] as typeof item;
+  };
+  const kept = (path: string, added: number, removed: number, folder = "C:/Repo") => ({ path, folder, added, removed, status: "modified", base: "a", after: "b" });
+
+  it("lists what Git found when the agent wrote its files with commands", () => {
+    show(finished({ files: [kept("src/remote.py", 2, 2), kept("tests/test_sync.py", 33, 0)], partial: true }));
+    const card = screen.getByTestId("thread-changed-files");
+    expect(card.textContent).toContain("Edited 2 files+35−2");
+    expect(card.textContent).toContain("Some changes may not be listed.");
+    expect(screen.getAllByTestId("thread-change-bar").map((bar) => bar.getAttribute("aria-label"))).toEqual(["+2 −2", "+33 −0"]);
+    expect(screen.queryByTestId("thread-changed-files-all")).toBeNull();
+  });
+
+  it("counts a file its calls and Git both name once, and drops one whose change is gone", () => {
+    show(finished(
+      { files: [kept("src/a.ts", 1, 1)], undone: ["C:\\Repo\\src\\scratch.ts"] },
+      [edit("e1", "src/a.ts"), edit("e2", "c:\\repo\\src\\a.ts"), edit("e3", "src/scratch.ts"), edit("e4", "D:/other/note.md")],
+    ));
+    expect(screen.getByTestId("thread-changed-files").textContent).toContain("Edited 2 files");
+    expect(screen.getByText("a.ts")).toBeTruthy();
+    expect(screen.getByText("note.md")).toBeTruthy();
+    expect(screen.queryByText("scratch.ts")).toBeNull();
+  });
+
+  it("shows a file an older turn's call only named", () => {
+    show(turn([tool("e1", "", { name: "Edit", input: { changes: [{ path: "C:/Repo/src/host.py", kind: "update" }] } })]));
+    expect(screen.getByTestId("thread-changed-files").textContent).toContain("Edited 1 file");
+    expect(screen.getByText("host.py")).toBeTruthy();
+    expect(screen.queryByTestId("thread-change-bar")).toBeNull();
+  });
+
+  it("reads a row's lines from the turn's own record", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ path: "src/a.ts", status: "modified", added: 1, removed: 0, hunks: [{ header: "@@ -1 +1 @@", lines: [{ kind: "add", text: "from git", old_no: null, new_no: 1 }] }] }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const item = finished({ files: [kept("src/a.ts", 1, 0)] });
+    render(<ThreadTimeline items={[item]} sessionId="s1" bottomInset={0} folder="C:/Repo" />);
+    fireEvent.click(screen.getByText("a.ts"));
+    expect(await screen.findByText("from git")).toBeTruthy();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toContain(`/api/agent-chat/sessions/s1/turns/${item.id}/file-diff?folder=C%3A%2FRepo&path=src%2Fa.ts`);
+    vi.unstubAllGlobals();
+  });
+
+  it("offers Undo only for a turn that worked in the thread's own checkout", () => {
+    const checkpoint = { ref: "r", commit: "c", filesChanged: 1, paired: true };
+    const own = { ...finished({ files: [kept("a.ts", 1, 0)] }), checkpoint };
+    const view = render(<ThreadTimeline items={[own]} sessionId="s1" bottomInset={0} folder="C:/Repo" />);
+    expect(screen.getByTestId("thread-changed-files-undo").textContent).toBe("Undo");
+    view.rerender(<ThreadTimeline items={[{ ...finished({ files: [kept("a.ts", 1, 0, "C:/wt")] }), checkpoint }]} sessionId="s1" bottomInset={0} folder="C:/Repo" />);
+    expect(screen.queryByTestId("thread-changed-files-undo")).toBeNull();
   });
 
   it("names the folder only when two changed files share a name", () => {

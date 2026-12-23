@@ -435,6 +435,10 @@ class EventsMixin(_HostBase):
             if run is not None and run.turn_id == finished_id:
                 run.finished = True
         self._deliver_event(session_id, stored)
+        if event.get("kind") == "turn_finished":
+            from dodaios.agent_chat import turn_file_report
+
+            turn_file_report.schedule(self, session_id, finished_id)
 
     def _deliver_event(self, session_id: str, stored: dict[str, Any]) -> None:
         """Hand a stored event to the listeners and the open chat sockets (on the loop)."""

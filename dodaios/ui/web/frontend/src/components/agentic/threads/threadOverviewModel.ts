@@ -10,8 +10,9 @@
  */
 
 import type { PlanView } from "@/components/agentchat/agentPlan";
-import type { TimelineItem, TurnBlock } from "@/components/agentchat/reduce";
-import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
+import type { TimelineItem, TurnBlock, TurnFile, TurnItem } from "@/components/agentchat/reduce";
+import { isDiffTool, toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
+import { touchedInputPaths } from "./chatFileDiff";
 
 /** One file the thread's agent edited, with every change it made to it. */
 export interface EditedFile {
@@ -19,10 +20,17 @@ export interface EditedFile {
   path: string;
   added: number;
   removed: number;
-  /** Its changes in the order they were made. */
+  /** Its changes in the order they were made; empty when the calls carried no lines. */
   files: DiffFile[];
+  /** The turns whose change of it Git keeps; read with `fetchTurnFileDiff`. */
+  recorded?: RecordedChange[];
   /** When the agent last changed it. */
   atMs: number;
+}
+
+/** Names one stored `turn_files` entry. */
+export interface RecordedChange extends Pick<TurnFile, "folder" | "path"> {
+  turnId: string;
 }
 
 /**
@@ -50,23 +58,81 @@ function collect(blocks: readonly TurnBlock[], byPath: Map<string, EditedFile>):
     // A sub-agent's edits are the thread's work too.
     if (block.subagent?.blocks.length) collect(block.subagent.blocks, byPath);
     if (block.isError || block.output === null) continue;
-    for (const file of diffOf(block) ?? []) {
+    const diff = diffOf(block);
+    // Codex and Antigravity may name the file and nothing else: it still changed.
+    const named = diff ?? (isDiffTool(block.name) ? touchedInputPaths(block.input).map((path): DiffFile =>
+      ({ path, lines: [], added: 0, removed: 0, created: false, truncated: 0 })) : []);
+    for (const file of named) {
       if (!file.path) continue;
       const key = pathKey(file.path);
       const row = byPath.get(key) ?? { path: file.path, added: 0, removed: 0, files: [], atMs: 0 };
       row.added += file.added;
       row.removed += file.removed;
-      row.files.push(file);
+      if (diff) row.files.push(file);
       row.atMs = Math.max(row.atMs, block.startedMs);
       byPath.set(key, row);
     }
   }
 }
 
-/** Every file the thread's agent edited, the one it changed last on top. */
+/** A Windows path names the same file in any case. */
+function sameCase(path: string): string {
+  const key = pathKey(path);
+  return /^[a-z]:\//i.test(key) ? key.toLowerCase() : key;
+}
+
+/** Whether a call's path (perhaps relative to the thread's folder) is the file at `full`. */
+function names(path: string, full: string): boolean {
+  const key = sameCase(path);
+  return key === full || (!/^(?:[a-z]:\/|\/|~)/i.test(key) && full.endsWith(`/${/^[a-z]:/.test(full) ? key.toLowerCase() : key}`));
+}
+
+/**
+ * One turn's files. Git's reading wins over the calls: it also has what a
+ * command wrote, counts a file edited twice once, and knows what was undone.
+ * A file Git does not follow keeps the row its call made.
+ */
+function turnRows(turn: TurnItem): EditedFile[] {
+  const byPath = new Map<string, EditedFile>();
+  collect(turn.blocks, byPath);
+  const rows = [...byPath.values()];
+  if (!turn.changedFiles) return rows;
+  const recorded = turn.changedFiles.files.map((file): EditedFile & { full: string } => {
+    const path = `${pathKey(file.folder).replace(/\/$/, "")}/${file.path}`;
+    const full = sameCase(path);
+    const called = rows.filter((row) => names(row.path, full));
+    return {
+      path, full, added: file.added ?? 0, removed: file.removed ?? 0, files: [],
+      recorded: [{ turnId: turn.id, folder: file.folder, path: file.path }],
+      atMs: Math.max(turn.startedMs, ...called.map((row) => row.atMs)),
+    };
+  });
+  const settled = [...recorded.map((row) => row.full), ...turn.changedFiles.undone.map(sameCase)];
+  return [
+    ...recorded.map(({ full: _full, ...row }) => row),
+    ...rows.filter((row) => !settled.some((full) => names(row.path, full))),
+  ];
+}
+
+/** Every file the thread's agent changed, the one it changed last on top. */
 export function editedFiles(items: readonly TimelineItem[]): EditedFile[] {
   const byPath = new Map<string, EditedFile>();
-  for (const item of items) if (item.type === "turn") collect(item.blocks, byPath);
+  for (const item of items) {
+    if (item.type !== "turn") continue;
+    for (const row of turnRows(item)) {
+      const key = sameCase(row.path);
+      const known = byPath.get(key);
+      if (!known) { byPath.set(key, row); continue; }
+      byPath.set(key, {
+        path: known.path,
+        added: known.added + row.added,
+        removed: known.removed + row.removed,
+        files: [...known.files, ...row.files],
+        ...(known.recorded || row.recorded ? { recorded: [...known.recorded ?? [], ...row.recorded ?? []] } : {}),
+        atMs: Math.max(known.atMs, row.atMs),
+      });
+    }
+  }
   return [...byPath.values()].sort((a, b) => b.atMs - a.atMs);
 }
 

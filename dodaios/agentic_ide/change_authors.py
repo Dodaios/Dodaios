@@ -54,6 +54,7 @@ _PATH_KEYS = (
     "AbsolutePath",
     "notebook_path",
     "TargetFile",
+    "Path",
 )
 
 #: A file header inside an apply_patch body (Codex and the CLIs that copied it).
@@ -134,6 +135,11 @@ def write_spans(events: Iterable[dict[str, Any]]) -> dict[str, tuple[int, int]]:
                 if isinstance(value, str) and value.strip():
                     paths.append(value.strip())
                     break
+            # Codex reports one call's files as a list: [{"path": ..., "kind": ...}].
+            changes = args.get("changes")
+            for entry in changes if isinstance(changes, list) else ():
+                if isinstance(entry, dict) and str(entry.get("path") or "").strip():
+                    paths.append(str(entry["path"]).strip())
         paths.extend(_patch_paths(args))
         if paths:
             calls[str(payload.get("call_id"))] = (paths, int(event.get("ts_ms") or 0))
