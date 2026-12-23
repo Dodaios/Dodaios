@@ -33,6 +33,8 @@ Kinds (``payload`` keys in brackets):
                         the context window (``context_window.py``), ``window`` null
                         when the CLI named no size
 ``tool_call``          [turn_id, call_id, name, input]
+``tool_output``        [turn_id, call_id, output, pid?, cwd?, progress?]
+                        bounded, recoverable tail while a call is still running.
 ``tool_result``        [turn_id, call_id, output, is_error, duration_ms]
 ``tool_summary``       [turn_id, summary, call_ids]    — the CLI's short title for
                                                          the tool calls it just made
@@ -82,12 +84,11 @@ Kinds (``payload`` keys in brackets):
                         it when they finish; ``tasks`` names them, [] = no longer
                         waiting. A turn held open for its delegates says the same
                         (delegation_wait.py): ``tasks`` names the agents it waits for
-``background_tasks``   [turn_id, tasks] — what runs beside the agent right now, also
+``background_tasks``   [turn_id, tasks, ended?] — what runs beside the agent right now, also
                         while it still writes: ``tasks`` is [{id, text, kind,
-                        agent_id?}] with ``kind`` shell | agent | task (``agent_id``:
-                        a background agent's spawning call); [] = nothing left. Sent by the
-                        runners whose CLI names its background work (Claude Code,
-                        Grok Build); a runner that never sends it has none to show
+                        agent_id?, call_id?, pid?, can_stop?}] with kind shell,
+                        monitor, agent or task. The optional ended list carries
+                        terminal outcomes and known exit codes for removed IDs.
 ``setup_step``         [turn_id, step, where?, host?, cli?] — a thread placed on another
                         computer: which setup step began (connect | fetch | send | unpack |
                         start), shown until the agent's first output
@@ -137,6 +138,8 @@ TRANSIENT_KINDS: Final[frozenset[str]] = frozenset(
     {
         # A partial raster for one open tool call. No database or replay entry.
         "image_preview",
+        # Checkpointed separately while open, never appended to conversation history.
+        "tool_output",
         "text_delta",
         "reasoning_delta",
         "reasoning_started",

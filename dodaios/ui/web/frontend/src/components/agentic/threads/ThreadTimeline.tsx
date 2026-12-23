@@ -1,3 +1,4 @@
+import { TurnActivities } from "@/components/agentchat/TurnActivities";
 import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
@@ -36,7 +37,7 @@ import { PetMark } from "@/components/pets/PetMark";
 import { formatTokens, inputTokens, outputTokens } from "@/components/agentchat/toolView";
 import { answerText, buildThreadRows, foldFinished, isFailed, isSteerRow, joinStretches, thoughtGist, type Stretch, type StretchItem, type ThreadRow } from "./threadWork";
 import { flattenMarks } from "@/lib/plainMarks";
-import { CurrentSubagents, SubagentRun } from "./ThreadSubagents";
+import { CurrentSubagents, OpenSubagent, SubagentRun } from "./ThreadSubagents";
 import { listSubagents } from "./subagents";
 import { turnErrorText } from "@/components/agentchat/turnError";
 import { useSideFileStore } from "@/store/sideFile";
@@ -911,8 +912,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     () => work.filter((row) => row.kind !== "agent" && !isSteerRow(row) && !waiting.includes(row)),
     [work, waiting],
   );
-  // The agent ended its message and waits for its background tasks: the answer
-  // above reads finished, so the live line says what it still waits for.
+  const openAgent = useContext(OpenSubagent);
   const waitingOn = running ? turn.waitingOn ?? [] : [];
   const { offline, extraRows } = networkWorkLog(turn.networkNotices, extras);
   // A turn that only compacted the conversation (`/compact`): its line is the whole turn.
@@ -1041,6 +1041,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {draftCards}
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
     {images.strip}
+    <TurnActivities turn={turn} sessionId={sessionId} offline={offline} onOpenAgent={openAgent ?? undefined} />
     {running
       ? offline ? null : waitingOn.length > 0
         ? <BackgroundWait tasks={waitingOn} since={turn.startedMs} />

@@ -194,6 +194,8 @@ class TurnHandle:
     history_start: int | None = None
     #: Only direct lead turns with a matching public caption filter.
     progress_guide: str = ""
+    #: Only a runner with a live, task-scoped control channel registers this callback.
+    on_activity_stop: Callable[[Callable[[str], Awaitable[bool]] | None], None] | None = None
 
 
 async def _plain_images(handle: TurnHandle, brain: Any) -> tuple[Any, ...]:

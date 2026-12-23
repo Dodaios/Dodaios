@@ -367,6 +367,10 @@ class EventsMixin(_HostBase):
                     self._finish_publication(session_id, await task)
                     raise
                 self._finish_publication(session_id, result)
+            elif event.get("kind") == "tool_output":
+                preview = await asyncio.to_thread(self.store.save_tool_preview, session_id, event)
+                if preview is not None:
+                    self._deliver_event(session_id, preview)
             elif _s.is_transient(event):
                 self._publish_event(session_id, event)
             else:

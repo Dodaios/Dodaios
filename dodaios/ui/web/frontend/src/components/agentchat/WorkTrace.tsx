@@ -1,3 +1,4 @@
+import { TurnActivities } from "./TurnActivities";
 import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { createContext, Fragment, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Brain, Check, ChevronRight, CircleAlert, CircleDashed, FilePenLine, FileText, FolderSearch, MessageCircleQuestion, ShieldQuestion, Terminal } from "lucide-react";
@@ -923,5 +924,5 @@ export function TurnTrace({ turn, ...props }: { turn: TurnItem; onDecide?: Decid
     receipt={tokens !== null && tokens > 0 || cost !== null ? <>
       {tokens !== null && tokens > 0 ? <span aria-live="off" className="tabular-nums">{formatTokens(tokens)} {t("agent_chat.tokens")}</span> : null}
       {cost !== null ? <span className="tabular-nums">${cost.toFixed(4)}</span> : null}
-    </> : undefined} />{images.strip}</>;
+    </> : undefined} />{images.strip}<TurnActivities turn={turn} /></>;
 }

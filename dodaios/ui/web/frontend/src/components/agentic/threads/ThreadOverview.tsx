@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Activity, Bot, ChevronRight, FileDiff, FolderTree, SquareTerminal, X } from "lucide-react";
+import { Activity, Radar, Bot, ChevronRight, FileDiff, FolderTree, SquareTerminal, X } from "lucide-react";
 import { planProgress } from "@/components/agentchat/agentPlan";
 import { runningBackgroundTasks, type BackgroundTask } from "@/components/agentchat/backgroundWork";
 import type { TimelineItem } from "@/components/agentchat/reduce";
@@ -158,7 +158,7 @@ function FileRow({ file, folder, twin, onOpen }: { file: EditedFile; folder: str
  */
 function TaskRow({ task, onOpen }: { task: BackgroundTask; onOpen?: () => void }) {
   const t = useT();
-  const Icon = task.kind === "shell" ? SquareTerminal : task.kind === "agent" ? Bot : Activity;
+  const Icon = task.kind === "monitor" ? Radar : task.kind === "shell" ? SquareTerminal : task.kind === "agent" ? Bot : Activity;
   const body = <>
     <span className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground"><Icon aria-hidden className="h-4 w-4" /></span>
     <span className="min-w-0 flex-1 truncate">{task.text}</span>
