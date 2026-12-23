@@ -69,7 +69,7 @@ export interface FolderFileStats {
   files: FolderFileStat[];
 }
 
-async function read<T>(url: string): Promise<T> {
+export async function readJson<T>(url: string): Promise<T> {
   const res = await fetch(url);
   if (!res.ok) {
     let message = fill(translate("ide_panes.request_failed"), { status: res.status });
@@ -87,7 +87,7 @@ async function read<T>(url: string): Promise<T> {
 const base = (workspaceId: string) => `/api/agentic-ide/workspaces/${encodeURIComponent(workspaceId)}`;
 
 export function fetchWorkspaceChanges(workspaceId: string): Promise<WorkspaceChanges> {
-  return read<WorkspaceChanges>(`${base(workspaceId)}/changes`);
+  return readJson<WorkspaceChanges>(`${base(workspaceId)}/changes`);
 }
 
 export interface FileDiffOptions {
@@ -105,15 +105,15 @@ function diffParams(baseParams: Record<string, string>, options?: FileDiffOption
 }
 
 export function fetchFileDiff(workspaceId: string, path: string, options?: FileDiffOptions): Promise<FileDiff> {
-  return read<FileDiff>(`${base(workspaceId)}/diff?${diffParams({ path }, options).toString()}`);
+  return readJson<FileDiff>(`${base(workspaceId)}/diff?${diffParams({ path }, options).toString()}`);
 }
 
 export function fetchFolderFileDiff(folder: string, path: string, options?: FileDiffOptions): Promise<FileDiff> {
-  return read<FileDiff>(`/api/agentic-ide/git/diff?${diffParams({ folder, path }, options).toString()}`);
+  return readJson<FileDiff>(`/api/agentic-ide/git/diff?${diffParams({ folder, path }, options).toString()}`);
 }
 
 export function fetchFolderFileStats(folder: string, options?: FileDiffOptions): Promise<FolderFileStats> {
-  return read<FolderFileStats>(`/api/agentic-ide/git/file-stats?${diffParams({ folder }, options).toString()}`);
+  return readJson<FolderFileStats>(`/api/agentic-ide/git/file-stats?${diffParams({ folder }, options).toString()}`);
 }
 
 /** The absolute path a terminal drop needs, from the workspace root and a relative path. */

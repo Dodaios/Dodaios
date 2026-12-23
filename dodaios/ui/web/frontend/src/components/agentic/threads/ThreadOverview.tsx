@@ -12,7 +12,7 @@ import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useIdeSidePanelStore, type SidePanelTabId } from "@/store/ideSidePanel";
-import { useSideFileStore } from "@/store/sideFile";
+import { openEditedFile } from "./turnFileDiff";
 import { useThreadSubagentsStore } from "@/store/threadSubagents";
 import { drawerShown, shellsIn, useThreadTerminalsStore } from "@/store/threadTerminals";
 import { GitHubIcon } from "../GitHubIcon";
@@ -271,7 +271,7 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
   };
   const openAddress = (url: string) => { void openLink(url); onNavigate(); };
   const openAgent = (agentId: string) => { useThreadSubagentsStore.getState().openAgent(sessionId, agentId); onNavigate(); };
-  const openFile = (file: EditedFile) => { useSideFileStore.getState().show({ path: file.path, folder, diff: file.files }); onNavigate(); };
+  const openFile = (file: EditedFile) => { openEditedFile(file, folder, sessionId); onNavigate(); };
   const inPanel = (tab: string) => fill(t("ide_threads.overview.open_tab"), { tab: t(`ide_side_panel.tabs.${tab}`) });
 
   const known = changes?.available ? changes.files.filter((file) => !file.is_directory) : null;

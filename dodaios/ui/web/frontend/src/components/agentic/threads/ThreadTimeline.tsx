@@ -1050,7 +1050,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         : <WorkingLine since={turn.startedMs} starting={turn.blocks.length === 0} turn={turn} usage={turn.liveUsage} />
       : <>
         {turn.status === "error" && turn.error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{turnErrorText(turn.error, t)}</p>}
-        <ChangedFiles turn={turn} sessionId={sessionId} />
+        <ChangedFiles turn={turn} sessionId={sessionId} undoDisabled={revertDisabled ?? forkDisabled} />
         <div className="-mt-3 flex items-center gap-1.5 text-xs text-muted-foreground empty:hidden" data-testid="thread-turn-closing">
           {!folded && closing && <span>{closing}</span>}
           {folded && !hasAnswer && <span>{t("thread_turn.no_answer")}</span>}

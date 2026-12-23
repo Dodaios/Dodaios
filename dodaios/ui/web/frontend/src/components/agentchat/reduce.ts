@@ -20,6 +20,7 @@ import { userAttachments, withAttachedMemories, type UserAttachment } from "./us
 import { resultPreview, toolPreview, taskSnapshot, waitingAgentsFrom, type ActivityState, type ToolPreview, type WaitingAgent } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
 import { messageAuthor, parseReplyTo, type ReplyToMeta } from "./replyTo";
+import { parseTurnFiles, type TurnFiles } from "./turnFiles";
 import { foldSuggestion, type SuggestionState } from "./promptSuggestion";
 
 export { parseReplyTo, userAttachments, type ReplyToMeta, type UserAttachment };
@@ -322,7 +323,10 @@ export interface TurnItem extends ActivityState {
   codingThreads?: CodingThreadRef[];
   /** Per-turn git checkpoint saved when this turn finished (`checkpoint_created`). */
   checkpoint?: { ref: string; commit: string; filesChanged: number; paired?: boolean };
+  /** What Git says the finished turn changed (`turn_files`), whichever way the agent wrote it. */
+  changedFiles?: TurnFiles;
 }
+
 
 /** A coding agent a turn started: its thread, and what the notice called it. */
 export interface CodingThreadRef {
@@ -1849,6 +1853,12 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         ...turn,
         checkpoint: { ref, commit: str(p.commit), filesChanged: num(p.files_changed) ?? 0, paired: !!str(p.before) && !!str(p.workspace) },
       }));
+    }
+
+    case "turn_files": {
+      if (!turnId) return base;
+      const changedFiles = parseTurnFiles(p);
+      return updateTurn(base, turnId, (turn) => ({ ...turn, changedFiles }));
     }
 
     case "checkpoint_reverted": {

@@ -44,6 +44,23 @@ the system command length limit for argument-based runners still apply.
 A same-folder fork shares files on disk. A worktree fork can restore the
 selected checkpoint when one exists.
 
+## Changed files under a finished turn
+
+Every finished turn that changed files shows a card with them, for every
+runner. When a turn ends, `agent_chat/turn_file_report.py` asks Git on a worker
+thread and stores the answer as a `turn_files` event. `agentic_ide/turn_files.py`
+reads three sources: the files the editing calls named, the commits the turn's
+commands made, and changed files that were written while one of its commands
+ran. Worktrees the agent made and other repositories it edited are read too.
+Both sides of each diff are kept as Git objects under `refs/dodaios/turn-files/`,
+so a row opens the same change after a commit or after the worktree is gone.
+
+In a folder another running thread shares, a command-written file counts only
+when a command of the turn names it. The card then says that some changes may
+not be listed. Without the event (an older turn, a thread on another computer,
+a folder without Git) the card lists what the editing calls name. Undo opens the
+time machine and shows only when the turn worked in the thread's own checkout.
+
 ## Sidebar
 
 The sidebar has two columns on two grounds. The rail on the left shares the

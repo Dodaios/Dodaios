@@ -1,5 +1,5 @@
 import type { DiffFile } from "@/components/agentchat/toolDiff";
-import type { EditedFile } from "../../threads/threadOverviewModel";
+import type { EditedFile, RecordedChange } from "../../threads/threadOverviewModel";
 import { projectPath } from "../../threads/threadPaths";
 import { workspaceRelativePath } from "../../editor/filePrefetch";
 import { absoluteFilePath } from "@/store/sideFile";
@@ -14,6 +14,8 @@ export interface ReviewRow {
   added: number | null;
   removed: number | null;
   edits?: DiffFile[];
+  /** Changes Git kept for the turns that made them (`turn_files`). */
+  recorded?: RecordedChange[];
   status?: ChangedFile["status"];
 }
 
@@ -28,11 +30,14 @@ export function recordedRows(edits: EditedFile[], workspace: IdeWorkspace | null
     const project = roots.find((root) => workspaceRelativePath(absolute, root.path)) ?? null;
     const path = workspaceRelativePath(absolute, project?.path) ?? projectPath(absolute, "");
     const prev = rows.get(id);
+    const edits = [...(prev?.edits ?? []), ...edit.files];
+    const recorded = [...(prev?.recorded ?? []), ...(edit.recorded ?? [])];
     rows.set(id, {
       id, path, absolute, project,
       added: (prev?.added ?? 0) + edit.added,
       removed: (prev?.removed ?? 0) + edit.removed,
-      edits: [...(prev?.edits ?? []), ...edit.files],
+      ...(edits.length ? { edits } : {}),
+      ...(recorded.length ? { recorded } : {}),
     });
   }
   return [...rows.values()];

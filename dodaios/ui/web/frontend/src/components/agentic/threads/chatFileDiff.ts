@@ -96,7 +96,8 @@ function outputText(output: unknown): string {
   }
 }
 
-function touchedInputPaths(input: unknown): string[] {
+/** The files an editing call names, for the runners whose calls carry no lines. */
+export function touchedInputPaths(input: unknown): string[] {
   if (!input || typeof input !== "object" || Array.isArray(input)) return [];
   const obj = input as Record<string, unknown>;
   const found: string[] = [];

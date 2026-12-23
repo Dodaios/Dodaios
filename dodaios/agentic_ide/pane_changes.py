@@ -133,11 +133,15 @@ def _worktree_state(root: Path, prefix: str, chunk: list[str]) -> tuple[set[str]
 
 
 def _raw_counts(
-    root: Path, base: str, chunk: list[str]
+    root: Path, base: str, chunk: list[str], after: str = ""
 ) -> tuple[dict[str, str], dict[str, tuple[int | None, int | None]]]:
-    """Status word and line counts of each file in ``chunk`` that differs from ``base``."""
+    """Status word and line counts of each file in ``chunk`` that differs from ``base``.
+
+    Compared is the file on disk, or its state in the commit or tree ``after``.
+    """
+    sides = [base, after] if after else [base]
     result = _git(
-        ["diff", "--raw", "--numstat", "-z", "--no-renames", "--relative", base, "--", *chunk],
+        ["diff", "--raw", "--numstat", "-z", "--no-renames", "--relative", *sides, "--", *chunk],
         root,
     )
     status: dict[str, str] = {}
@@ -318,7 +322,7 @@ def _command_text(args: Any) -> str:
     if isinstance(args, str):
         return args
     if isinstance(args, dict):
-        for key in ("command", "cmd", "script", "commands"):
+        for key in ("command", "cmd", "script", "commands", "CommandLine"):
             value = args.get(key)
             if isinstance(value, str):
                 return value
