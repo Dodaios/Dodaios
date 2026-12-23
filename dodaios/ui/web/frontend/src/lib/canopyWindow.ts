@@ -4,7 +4,20 @@ export const CANOPY_WINDOW = "/?view=canopy&solo=1";
 let player: Window | null = null;
 let opening: Promise<boolean> | null = null;
 
+// The click that opens the window also starts the studio, so the scene loads
+// while the window is still on its way. The player reports every failure.
+function wakeStudio() {
+  void fetch("/api/downloads/canopy/start", {
+    method: "POST",
+    mode: "same-origin",
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+  }).catch(() => { /* The window asks again and shows the reason. */ });
+}
+
 async function detachNative(): Promise<boolean> {
+  wakeStudio();
   const request = new AbortController();
   const timer = window.setTimeout(() => request.abort(), 8000);
   try {

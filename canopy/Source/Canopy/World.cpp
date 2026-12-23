@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Draft.h"
 #include "River.h"
 #include "Freight.h"
 #include "Components/StaticMeshComponent.h"
@@ -82,12 +83,12 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
 {
     if (!Draw.SurfacesReady())
         return;
-    static const TCHAR* Environments[] = {TEXT("redwood"), TEXT("circuit"), TEXT("harbor"), TEXT("mesa")};
+    ExpectDistrict(Draw.Home, Id, [this](const FString& Name) { return Draw.Contains(Name); });
     Daylight = MakeUnique<Light>(Draw, Camera.Lens);
     Shell = Draw.Load(Id == 2 ? TEXT("loft") : TEXT("campus"));
     Desks = Draw.Load(TEXT("stations"));
     Apex = Draw.Load(TEXT("apex"));
-    Beyond = Draw.Load(Environments[Id]);
+    Beyond = Draw.Load(Districts[Id]);
     if (!Shell || !Desks || !Apex)
         return;
     Draw.Place(Shell);
@@ -409,42 +410,28 @@ World::World(UWorld* InSpace) : Space(InSpace), Camera(InSpace), Photos(InSpace)
 World::~World() = default;
 void World::PrepareTravel()
 {
-    // Geometry built from descriptions has a one-off CPU cost. Keep that
-    // cost inside the opening sequence on machines with ample headroom.
-    // The factory caches buffers, never an extra world or lighting rig.
+    // Read the other districts after the arrival, one library at a time and
+    // only on machines with ample headroom. The factory caches buffers, never
+    // an extra world or lighting rig.
     constexpr uint64 GiB = 1024ull * 1024ull * 1024ull;
-    const auto Mem = FPlatformMemory::GetStats();
-    if (!Station.Valid() || FParse::Param(FCommandLine::Get(), TEXT("CanopyOnDemand")) ||
-        Mem.TotalPhysical < 20 * GiB || Mem.AvailablePhysical < 4 * GiB ||
-        GRHIGlobals.GpuInfo.DedicatedVideoMemory < 7 * GiB)
+    const auto& Home = Floor->Draw.Home;
+    while (!Travel.IsEmpty() &&
+           (Floor->Draw.Contains(Travel.Last()) || !FPaths::FileExists(Home / (Travel.Last() + TEXT(".cny")))))
+        Travel.Pop();
+    if (Travel.IsEmpty())
         return;
-
-    static const TCHAR* Parts[] = {TEXT("campus"),    TEXT("garden"),  TEXT("forest"),  TEXT("loft"),
-                                   TEXT("harbor"),    TEXT("circuit"), TEXT("pitlane"), TEXT("mesa"),
-                                   TEXT("sandstone"), TEXT("redwood")};
-    TArray<FString> Requested;
-    for (const TCHAR* Name : Parts)
+    if (Collectable(Home, Travel.Last()))
+        Floor->Draw.Load(Travel.Pop());
+    else if (!Expected(Home, Travel.Last()))
     {
-        const bool Optional =
-            FCString::Strcmp(Name, TEXT("pitlane")) == 0 || FCString::Strcmp(Name, TEXT("sandstone")) == 0;
-        if (!Floor->Draw.Contains(Name) &&
-            (!Optional || FPaths::FileExists(Floor->Draw.Home / (FString(Name) + TEXT(".cny")))))
-            Requested.Add(Name);
+        const auto Mem = FPlatformMemory::GetStats();
+        if (!Station.Valid() || FParse::Param(FCommandLine::Get(), TEXT("CanopyOnDemand")) ||
+            Mem.TotalPhysical < 20 * GiB || Mem.AvailablePhysical < 4 * GiB ||
+            GRHIGlobals.GpuInfo.DedicatedVideoMemory < 7 * GiB)
+            Travel.Empty();
+        else
+            Expect(Home, Travel.Last(), false);
     }
-    TravelTotal = Requested.Num();
-    const double At = FPlatformTime::Seconds();
-    for (const FString& Name : Requested)
-    {
-        if (FPlatformMemory::GetStats().AvailablePhysical < 3 * GiB)
-            break;
-        Report();
-        if (!Floor->Draw.Load(Name))
-            break;
-        ++TravelLoaded;
-    }
-    UE_LOG(LogTemp, Display, TEXT("Canopy travel cache prepared %d/%d libraries in %.3fs"), TravelLoaded, TravelTotal,
-           FPlatformTime::Seconds() - At);
-    TravelLoaded = TravelTotal = 0;
 }
 void World::Change(int32 Id)
 {
@@ -468,8 +455,6 @@ void World::Change(int32 Id)
     else
     {
         Floor = MakeUnique<Setting>(Space, Camera, Id);
-        if (Floor->Ready)
-            PrepareTravel();
         if (Floor->Board && FApp::CanEverRender())
             FirstDisplayDeadline = FPlatformTime::Seconds() + 16.;
     }
@@ -640,11 +625,6 @@ void World::Report()
         }
     }
     M->SetBoolField(TEXT("ready"), Ready && FirstDisplayDeadline == 0.);
-    if (TravelTotal > 0)
-    {
-        M->SetNumberField(TEXT("travelLoaded"), TravelLoaded);
-        M->SetNumberField(TEXT("travelTotal"), TravelTotal);
-    }
     M->SetNumberField(TEXT("scene"), SceneTime);
     M->SetStringField(TEXT("view"), Camera.Scene);
     if (Camera.Scene == TEXT("ferry") && Floor && Floor->Water)
@@ -731,6 +711,8 @@ void World::Tick(float DeltaSeconds)
         FPlatformMisc::RequestExit(false);
     if (Map != Wanted)
         Change(Wanted);
+    if (Ready && FirstDisplayDeadline == 0. && !Travel.IsEmpty())
+        PrepareTravel();
     const double DT = FMath::Clamp(double(DeltaSeconds), 0., .11);
     if (!Paused)
     {

@@ -69,11 +69,15 @@ it.each(["Win32", "MacIntel", "Linux x86_64"])("uses a single native tool window
   vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
   vi.mocked(hasEmbeddedDesktopBridge).mockReturnValue(true);
   vi.stubGlobal("open", vi.fn());
-  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ok: true, view: "canopy" }));
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(
+    url === "/api/window/detach" ? { ok: true, view: "canopy" } : { started: true },
+  ));
   const first = openCanopyWindow();
   expect(openCanopyWindow()).toBe(first);
   expect(await first).toBe(true);
-  expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/window/detach", expect.objectContaining({
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url))
+    .toEqual(["/api/downloads/canopy/start", "/api/window/detach"]);
+  expect(fetch).toHaveBeenCalledWith("/api/window/detach", expect.objectContaining({
     method: "POST", credentials: "same-origin", mode: "same-origin", redirect: "error",
     body: JSON.stringify({ view: "canopy" }),
   }));
@@ -83,7 +87,17 @@ it.each(["Win32", "MacIntel", "Linux x86_64"])("uses a single native tool window
 it("declines an unrelated desktop window and ignores any returned URLs", async () => {
   vi.mocked(hasEmbeddedDesktopBridge).mockReturnValue(true);
   vi.stubGlobal("open", vi.fn());
-  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ok: true, view: "other", fallback_url: "https://example.invalid" }));
+  vi.mocked(fetch).mockImplementation(async () =>
+    Response.json({ ok: true, view: "other", fallback_url: "https://example.invalid" }));
   expect(await openCanopyWindow()).toBe(false);
   expect(window.open).not.toHaveBeenCalled();
+});
+
+it("still opens the window when the studio cannot start", async () => {
+  vi.mocked(hasEmbeddedDesktopBridge).mockReturnValue(true);
+  vi.mocked(fetch).mockImplementation(async (url) => {
+    if (url === "/api/downloads/canopy/start") throw new TypeError("offline");
+    return Response.json({ ok: true, view: "canopy" });
+  });
+  expect(await openCanopyWindow()).toBe(true);
 });

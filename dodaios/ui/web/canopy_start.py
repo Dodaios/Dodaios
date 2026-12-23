@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import socket
 import stat
 import subprocess
 import threading
@@ -60,6 +61,9 @@ _ALLOWED = {
     "Canopy-Setup.exe",
     "Canopy.zip",
 }
+# Tells the station to load the scene before the window connects to it.
+_ARRIVAL = "CANOPY_ARRIVAL"
+_PORT = 7820
 _LOCK = threading.Lock()
 _process: subprocess.Popen[bytes] | None = None
 
@@ -166,6 +170,7 @@ def _environment(platform: str) -> dict[str, str]:
             **{key: value for key, value in os.environ.items() if key in desktop},
             "PATH": os.defpath,
             "PYINSTALLER_RESET_ENVIRONMENT": "1",
+            _ARRIVAL: "1",
         }
     names = {
         "APPDATA",
@@ -196,14 +201,22 @@ def _environment(platform: str) -> dict[str, str]:
     if system:
         env["PATH"] = str(Path(system) / "System32") + os.pathsep + system
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    env[_ARRIVAL] = "1"
     return env
+
+
+def _answers() -> bool:
+    """A station that outlived the app must not be started a second time."""
+    with socket.socket() as probe:
+        probe.settimeout(0.05)
+        return probe.connect_ex(("127.0.0.1", _PORT)) == 0
 
 
 def start_installed_studio(platform: str) -> None:
     """Start only a verified station. Never execute an installer."""
     global _process
     with _LOCK, ExitStack() as locks:
-        if _process is not None and _process.poll() is None:
+        if (_process is not None and _process.poll() is None) or _answers():
             return
         if platform == "win32":
             local = user_dirs.real_local_app_data()

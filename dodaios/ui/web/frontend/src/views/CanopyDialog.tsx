@@ -217,7 +217,7 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
           return;
         } catch {
           if (request.signal.aborted) return;
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 450));
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
         }
       }
     } catch {

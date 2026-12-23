@@ -92,7 +92,9 @@ private:
     int32 Frames = 0;
     int32 CameraReceipt = 0;
     int32 Limit = 60;
-    int32 TravelLoaded = 0, TravelTotal = 0;
+    // The next library is the last entry.
+    TArray<FString> Travel = {TEXT("redwood"), TEXT("sandstone"), TEXT("mesa"),   TEXT("pitlane"), TEXT("circuit"),
+                              TEXT("harbor"),  TEXT("loft"),      TEXT("forest"), TEXT("garden"),  TEXT("campus")};
     bool Paused = false, Ready = false, CustomLight = false;
     J Latest;
 };

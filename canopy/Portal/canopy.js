@@ -391,11 +391,11 @@ function finishIntro() {
           $("entrance").hidden = true;
           if (!s.hidden && !flightData()) help(t(s.third ? "playerHelp" : "pan"));
         }
-      }, 1170);
+      }, 520);
       drawHud();
       if (s.tour) nextTour();
     },
-    Math.max(520, 1750 - (clock() - s.boot)),
+    Math.max(120, 500 - (clock() - s.boot)),
   );
 }
 function gate() {
@@ -517,9 +517,6 @@ async function enter() {
   armLoadingTimeout();
   updateGate();
   await net.play(s.selected);
-  setTimeout(() => {
-    if (s.scene === "loading") finishIntro();
-  }, 520);
 }
 function chooseProfile(key) {
   if (!profiles.includes(key) || !s.status.profiles) return;

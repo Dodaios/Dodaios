@@ -59,6 +59,7 @@ class Game:
         self.lock = asyncio.Lock()
         self.stopping = False
         self.tried = False
+        self.unverified = False
         self.resolution = args.quality
         self.graphics = "ultra" if self.resolution == "4k" else "balanced"
         self.software_profile = False
@@ -172,15 +173,33 @@ class Game:
             f"-abslog={self.last}",
         ]
 
+    async def verify(self):
+        self.unverified = False
+        if await asyncio.to_thread(self.installer.verify):
+            return True
+        changed = self.installer.status().get("error") == "runtime_changed"
+        self.state = "damaged" if changed else "missing"
+        return False
+
+    async def verify_running(self):
+        """Hash the files of a game that started on its recorded state."""
+        if not await self.verify():
+            log.error("The installed game changed. Stopping it")
+            await self.stop()
+            self.state = "damaged"
+
     async def launch(self):
         async with self.lock:
             if self.alive or self.stopping:
                 return
             self.state = "verifying"
             self.tried = True
-            if not self.staging and not await asyncio.to_thread(self.installer.verify):
-                changed = self.installer.status().get("error") == "runtime_changed"
-                self.state = "damaged" if changed else "missing"
+            # An unchanged installation starts at once. Its full check follows as
+            # soon as the scene is open, when nobody waits for the disk.
+            self.unverified = not self.staging and await asyncio.to_thread(
+                self.installer.recognized
+            )
+            if not (self.staging or self.unverified or await self.verify()):
                 return
             try:
                 await self.link.reopen()

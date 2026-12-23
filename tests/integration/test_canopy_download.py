@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import socket
 import stat
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -52,6 +53,7 @@ def installed(source: Path, monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     pin = hashlib.sha256("\n".join(rows).encode("ascii")).hexdigest()
     monkeypatch.setattr(canopy_start, "CANOPY_ACTIVE_SHA256", pin)
     monkeypatch.setattr(canopy_start, "_process", None)
+    monkeypatch.setattr(canopy_start, "_answers", lambda: False)
     calls = []
 
     def spawn(args: list[str], **kwargs: object) -> object:
@@ -99,9 +101,22 @@ def test_starts_only_the_current_installed_station(
     assert "CANOPY_TEST_PRIVATE" not in kwargs["env"]
     assert "PYTHONPATH" not in kwargs["env"]
     assert kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+    assert kwargs["env"]["CANOPY_ARRIVAL"] == "1"
     assert kwargs["cwd"] == source.parent
     assert "shell" not in kwargs
     assert not user_dirs.downloads_dir().exists()
+
+
+def test_joins_a_station_that_outlived_the_app(
+    installed: list[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.undo()
+    monkeypatch.setattr(canopy_start, "_process", None)
+    with socket.create_server(("127.0.0.1", 0)) as station:
+        monkeypatch.setattr(canopy_start, "_PORT", station.getsockname()[1])
+        canopy_start.start_installed_studio("win32")
+    assert not installed
+    assert not canopy_start._answers()
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin"])

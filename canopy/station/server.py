@@ -35,7 +35,7 @@ from station.outputs import Deliveries
 from station.photos import PhotoError, Photos
 from station.process import DIMENSIONS, PROFILES, Game
 from station.production import MEDIA, SOLIDS, Production
-from station.setup_copy import verified_setup
+from station.setup_copy import offered_setup, verified_setup
 from station.stream import Signalling, emit, packets
 
 ROOT = Path(__file__).absolute().parent.parent
@@ -126,6 +126,9 @@ class Station:
         self.action = None
         self.operation = ""
         self.load = None
+        self.proof = None
+        # The desktop starts this station because a person opened the campus.
+        self.expected = os.environ.get("CANOPY_ARRIVAL") == "1"
         self.background = []
         self.unused_since = None
         self.asset_lock = asyncio.Lock()
@@ -732,12 +735,19 @@ class Station:
             raise web.HTTPConflict()
         if self._holding:
             self.redact()
+        compat = request.query.get("profile") == "compat"
+        if self.expected:
+            self.expected = False
+            if compat and self.load:
+                # The early start could not know that this browser needs the software profile.
+                await self.load
+                await self.game.stop()
         if (
             not self.game.alive
             and not self.game.stopping
             and not (self.load and not self.load.done())
         ):
-            self.game.software_profile = request.query.get("profile") == "compat"
+            self.game.software_profile = compat
             zone = request.query.get("map")
             if zone in ("0", "1", "2", "3"):
                 self.game.zone = int(zone)
@@ -1434,6 +1444,9 @@ class Station:
             if now - last >= 1:
                 last = now
                 self.game.tick()
+                if self.game.unverified and self.game.state == "playing":
+                    self.game.unverified = False
+                    self.proof = asyncio.create_task(self.game.verify_running())
                 if self.game.alive and not self.game.stopping:
                     if self.gate.viewers or self.production.paper or any(self.production.bays):
                         self.production_frame()
@@ -1504,7 +1517,7 @@ class Station:
 
     async def open(self, app):
         if sys.platform == "win32" and getattr(sys, "frozen", False):
-            self.bundle = await asyncio.to_thread(verified_setup, self.args.base)
+            self.bundle = await asyncio.to_thread(offered_setup, self.args.base)
         if self.game.staging:
             (self.args.base / "Proofs").mkdir(exist_ok=True)
         if await asyncio.to_thread(self.photos.prepare):
@@ -1520,6 +1533,9 @@ class Station:
             except OSError:
                 LOG.warning("Previous exhibit unavailable")
         self.production = await asyncio.to_thread(self.journal.load, self.shelf)
+        if self.expected and self.game.status()["installed"]:
+            # Load the scene while the window is still on its way.
+            self.load = asyncio.create_task(self.launch_renderer())
         self.background = [
             asyncio.create_task(self.watch()),
             asyncio.create_task(self.remember_workshop()),
@@ -1539,6 +1555,8 @@ class Station:
             await self.action
         if self.load:
             await self.load
+        if self.proof:
+            await self.proof
         await self.game.stop()
         await self.gate.close()
         if self.bus.transport:
