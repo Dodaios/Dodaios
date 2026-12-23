@@ -1910,8 +1910,14 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.station.game.alive)
         await second.close()
         await eventually(lambda: not self.station.gate.viewers)
+        self.assertEqual(self.station.frame_budget(), 12)
         self.station.unused_since = time.monotonic() - self.station.args.idle - 2
-        await eventually(lambda: not self.station.game.alive)
+        with patch.object(server, "ample_memory", return_value=True):
+            self.assertEqual(self.station.frame_budget(), 0, "Nothing is drawn for nobody")
+            await asyncio.sleep(1.3)
+            self.assertTrue(self.station.game.alive)
+        with patch.object(server, "ample_memory", return_value=False):
+            await eventually(lambda: not self.station.game.alive)
         self.assertFalse(self.station.stats)
         self.assertEqual(self.renderers[0].returncode, 0)
 
@@ -1975,20 +1981,13 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             "ready": False,
             "map": 2,
             "selected": -1,
-            "travelLoaded": 2,
-            "travelTotal": 6,
+            "load": 2,
         }
-        for invalid in (
-            {"travelLoaded": 7},
-            {"travelTotal": True},
-            {"travelLoaded": "1"},
-            {"travelTotal": 11},
-            {"ready": True},
-        ):
+        for invalid in ({"load": -1}, {"load": True}, {"load": "1"}, {"map": 4}, {"ready": 1}):
             self.station.on_stats({**event, **invalid})
             self.assertEqual(self.station.stats, {})
         self.station.on_stats(event)
-        self.assertEqual((await receive(ctrl, "stats"))["travelLoaded"], 2)
+        self.assertEqual((await receive(ctrl, "stats"))["load"], 2)
         self.station.on_stats({"type": "stats", "ready": True, "map": 2, "selected": 0})
         await receive(ctrl, "frame", lambda data: "approved0()" in str(data))
         self.assertTrue(self.station.render_attached())

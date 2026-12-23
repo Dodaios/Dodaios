@@ -527,7 +527,16 @@ void World::Control(const J& Message)
         Rate = FMath::Clamp(Value, .12, 3.);
     else if (Op == TEXT("budget"))
     {
-        const int Next = Value < 20. ? 12 : Value < 45. ? 30 : 60;
+        // Nobody watches at zero. The machines keep their step, but the scene
+        // costs no graphics time until somebody returns.
+        auto* View = Space->GetGameViewport();
+        const bool Parked = Value <= 0.;
+        if (View && View->bDisableWorldRendering != Parked)
+        {
+            View->bDisableWorldRendering = Parked;
+            Unseen = 3;
+        }
+        const int Next = Parked ? 10 : Value < 20. ? 12 : Value < 45. ? 30 : 60;
         if (Next != Limit)
         {
             Limit = Next;

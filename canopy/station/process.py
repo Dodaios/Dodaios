@@ -23,6 +23,32 @@ PROFILES = {
 }
 
 
+def ample_memory() -> bool:
+    """Tell whether a parked game can stay without pressing other programs."""
+    gib = 1024**3
+    if sys.platform == "win32":
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [
+                ("size", ctypes.c_uint32),
+                ("load", ctypes.c_uint32),
+                *((name, ctypes.c_uint64) for name in ("total", "free", "commit", "commit_free")),
+                *((name, ctypes.c_uint64) for name in ("space", "space_free", "extended")),
+            ]
+
+        status = Status(size=ctypes.sizeof(Status))
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return False
+        return status.free > 5 * gib and status.commit_free > 8 * gib
+    try:
+        text = Path("/proc/meminfo").read_text(encoding="ascii")
+    except OSError:
+        return False  # macOS has no equivalent file. It keeps the short wait.
+    free = next((x for x in text.splitlines() if x.startswith("MemAvailable:")), "MemAvailable: 0")
+    return int(free.split()[1]) * 1024 > 5 * gib
+
+
 def renderer_environment() -> dict[str, str] | None:
     """Keep PyInstaller's private Linux libraries out of Unreal and EpicWebHelper."""
     if sys.platform != "linux" or not getattr(sys, "frozen", False):

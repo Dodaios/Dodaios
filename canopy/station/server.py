@@ -33,7 +33,7 @@ from station.linked import linked_workspaces
 from station.observation import StudioFeed
 from station.outputs import Deliveries
 from station.photos import PhotoError, Photos
-from station.process import DIMENSIONS, PROFILES, Game
+from station.process import DIMENSIONS, PROFILES, Game, ample_memory
 from station.production import MEDIA, SOLIDS, Production
 from station.setup_copy import offered_setup, verified_setup
 from station.stream import Signalling, emit, packets
@@ -48,6 +48,10 @@ APPS = frozenset(
 MAX_MODEL = 64 * 1024 * 1024
 DESK_VIEWS = frozenset(("seat", "trio", "tools", "files", "face", "code", "hands"))
 NEAR_DESKS = 6
+# Without a viewer the scene stops drawing, then waits for the next visit. It
+# leaves earlier when another program needs the memory.
+PARK_AFTER = 5.0
+PARK_LIMIT = 1800.0
 CAMERAS = DESK_VIEWS | {"view", "pick", "team", "map"}
 
 
@@ -752,6 +756,10 @@ class Station:
             if zone in ("0", "1", "2", "3"):
                 self.game.zone = int(zone)
             self.load = asyncio.create_task(self.launch_renderer())
+        self.unused_since = None
+        if self.game.alive:
+            # A parked scene draws again before its first viewer arrives.
+            self.bus.send({"type": "budget", "value": 30 if self.eco else 60})
         try:
             return await self.gate.connect_viewer(request)
         finally:
@@ -1103,16 +1111,6 @@ class Station:
                 or len(set(members)) != len(members)
             ):
                 return
-        if "travelLoaded" in event or "travelTotal" in event:
-            count, goal = event.get("travelLoaded"), event.get("travelTotal")
-            if (
-                type(goal) is not int
-                or type(count) is not int
-                or not 1 <= goal <= 10
-                or not 0 <= count <= goal
-                or event.get("ready") is not False
-            ):
-                return
         near = event.get("near", [])
         if (
             not isinstance(near, list)
@@ -1179,8 +1177,6 @@ class Station:
                 "progress",
                 "volumes",
                 "target",
-                "travelLoaded",
-                "travelTotal",
             }
         }
         if "object" in event and not isinstance(event["object"], str):
@@ -1429,7 +1425,8 @@ class Station:
     def frame_budget(self):
         viewers = len(self.gate.viewers)
         if viewers == 0:
-            return 12
+            left = self.unused_since is not None and time.monotonic() - self.unused_since
+            return 0 if left and left > PARK_AFTER else 12
         if sum(place == "hidden" for place in self.surfaces.values()) >= viewers and all(
             self.surfaces.get(c) in ("gate", "hidden") for c in self.controllers
         ):
@@ -1461,7 +1458,8 @@ class Station:
                 elif self.game.alive:
                     if self.unused_since is None:
                         self.unused_since = now
-                    if now - self.unused_since > self.args.idle:
+                    spent = now - self.unused_since
+                    if spent > PARK_LIMIT or (spent > self.args.idle and not ample_memory()):
                         self.unused_since = None
                         self.revoke_selection()
                         await self.game.stop()
