@@ -16,6 +16,7 @@ from redwood_land import (
     terrain_at,
     resample,
 )
+from pavement import joint
 from redwood_blocks import links
 from redwood_detail import rock, planted, bench, lantern, small_tree, carpet, thicket
 
@@ -95,8 +96,8 @@ def street(b, path):
                     (-0.36, -0.504),
                     (0.39, -0.446),
                     (1.71, -0.446),
-                    (1.829, -0.458),
-                    (4.159, -0.458),
+                    (1.829, -0.482),
+                    (4.159, -0.482),
                     (4.255, -0.42),
                     (4.721, -0.427),
                     (4.783, -0.491),
@@ -140,8 +141,8 @@ def street(b, path):
             )
         if p.y < -23.0 and abs((p.x + q.x) * 0.5) < 5.2:
             for j in range(3):
-                a = 0.155 + j * 0.578
-                c = a + 0.578
+                a = 0.155 + j * 0.561
+                c = a + 0.561
                 stone_plate(
                     b,
                     (p + n * a, p + n * c, q + m * c, q + m * a),
@@ -263,7 +264,7 @@ def bridge(b, width):
             z = deck_z(y)
             b.box((x, y, z + 0.422), (0.056, 0.067, 0.865), "bronze", 0.013, 0.003, n=2)
             b.box((x, y, z + 0.105), (0.093, 0.096, 0.212), "wood", 0.013, 0.004, n=2)
-            b.box((x, y, z + 0.205), (0.094, 0.096, 0.034), "glow", 0.009, 0.003, n=2)
+            b.box((x, y, z + 0.205), (0.101, 0.104, 0.034), "glow", 0.009, 0.003, n=2)
             if j < 5:
                 ny = DECK * (j + 1) / 5
                 q = deck_z(ny)
@@ -387,6 +388,11 @@ def crossing_work(site):
             xf(enter, orient),
             lambda b: bridge(b, width),
         )
+        name = {0: "South", 1: "East", 2: "West", 3: "North"}[
+            [c for c, _, _ in CROSSES].index(center)
+        ]
+        joint(f"Creek bridge at hall, {name}", *enter, normal, width, reach=(2.0, 2.4))
+    joint("Main entrance", 0, -25.16, WALK, (0, 1), 7, steps=True, reach=(2.4, 0.5))
     for p in SEATING:
         angle = pi / 2 if abs(p.x) > 35 else 0
         site.instance("Red cedar bench", xf(p - UP * 0.341, angle), bench)
@@ -480,8 +486,8 @@ def trail_mesh(b, pts, width, level):
                 p + n * d + UP * (level + z)
                 for d, z in (
                     (-r - 0.054, -0.121),
-                    (-r, 0.0),
-                    (r, 0.0),
+                    (-r, -0.014),
+                    (r, -0.014),
                     (r + 0.054, -0.121),
                 )
             ]

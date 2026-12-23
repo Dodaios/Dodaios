@@ -185,6 +185,13 @@ class Build:
             "--out",
             str(self.out / "Geometry"),
         ]
+        commands["joints"] = [
+            *python,
+            "Tools/jointcheck.py",
+            scene,
+            "--out",
+            str(self.out / "Joints.json"),
+        ]
         commands["crowns"] = [*python, "Art/cedars_check.py", scene]
         commands["planting"] = [
             *python,

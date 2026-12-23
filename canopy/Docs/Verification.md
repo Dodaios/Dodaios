@@ -15,6 +15,26 @@ Each release below records its own measurements. Historical media and local
 test reports under `Out/` are workstation artifacts, excluded from Git.
 They are available only on machines that retained those specific runs.
 
+# Canopy 0.6.3 on Windows
+
+Every place where two paths or roads meet, and both ends of every bridge, is
+marked in the exported scene: 115 joints in Redwood Grove, 20 at the circuit,
+14 at the port and 12 in the canyon. `Tools/jointcheck.py` reads the same
+files as the game and rejects a hole, a step above 15 mm, two surfaces within
+2.5 mm, an edge course inside another way and an object standing in the way.
+The same marks applied to 0.6.0 gave 119 faulty joints, to 0.6.2 it was 25,
+and 0.6.3 has none. The build stops when a joint fails.
+
+The audit covers 72 % of the width of each way, and a middle strip of the
+station squares. 36 of the marks lie at a door or at a flight of stairs. A
+step is right there, so only the level way in front of it is held to these
+limits. The audit does not judge light, colour or plants at the edge of a way.
+The release was therefore also photographed at each mark.
+
+An installed campus is replaced by the pinned release when it is opened from
+the Windows desktop app. On macOS and Linux an older campus still opens, and
+the person installs the new package.
+
 # Canopy 0.6.2 on Windows
 
 The operators type the recorded edits and commands of their sessions. The

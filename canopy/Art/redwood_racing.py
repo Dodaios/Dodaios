@@ -3,6 +3,7 @@
 from math import pi
 from random import Random
 from stations_kit import RX, bezier, xf
+from pavement import joint
 from redwood_land import SOIL, UP, frames, strip, v
 
 
@@ -189,20 +190,26 @@ def service_wheels(b):
 
 PIT = -0.415
 PIT_END = 44.97
+PIT_FALL = 3.6
 
 
 def pit_surface(b, path):
     """Pave up to the track edge and slope down onto the lanes at both ends."""
     from circuit import level
 
-    def edge(x, d=6.87):
+    def edge(x, d=7.0):
         """Follow the curve at this distance from the track center."""
         line = sorted((p + n * d).to_2d()[:] for p, _, n in path if p.y > 40)
         i = next(i for i, q in enumerate(line) if q[0] > x)
         (a, b0), (c, b1) = line[i - 1 : i + 1]
         return b0 + (b1 - b0) * (x - a) / (c - a)
 
-    low = level(6.87) + 0.002
+    def fall(d, f):
+        """The ramp ends three millimetres above the lane it runs onto."""
+        lane = level(d) if d < 9.9 else -0.483
+        return PIT + (lane + 0.003 - PIT) * min(1.0, max(0.0, f))
+
+    low = level(7.0)
     n = 40
     xs = [PIT_END * (2 * i / n - 1) for i in range(n + 1)]
     strip(
@@ -216,16 +223,16 @@ def pit_surface(b, path):
     )
     for s in (-1, 1):
         rows = []
-        for f in range(7):
-            x = PIT_END + f * 0.6
-            z = PIT - 0.079 * f / 6
-            y = edge(s * x)
+        for k in range(7):
+            f = k / 6
+            x = s * (PIT_END + PIT_FALL * f)
+            y = edge(x)
             rows.append(
                 [
-                    v(s * x, y, min(z, low)),
-                    v(s * x, y + 0.9, z),
-                    v(s * x, edge(s * x, 14.234), z),
-                    v(s * x, edge(s * x, 14.234) + 0.2, SOIL - 0.05),
+                    v(x, y, low),
+                    v(x, y + 0.9, fall(7.9, f)),
+                    *(v(x, edge(x, d), fall(d, f)) for d in (9.875, 10.731, 14.234)),
+                    v(x, edge(x, 14.234) + 0.2, SOIL - 0.05),
                 ]
             )
         # Shade the slight fall as level, or the wet asphalt mirrors a hard edge.
@@ -237,6 +244,18 @@ def pit_surface(b, path):
             [(0, 1, 2, 3) if s < 0 else (3, 2, 1, 0)],
             "pit macadam",
         )
+        side = "East" if s > 0 else "West"
+        for name, d, width in (("Service road", 12.48, 3.4), ("Runoff", 7.75, 1.2)):
+            y = edge(s * PIT_END, d)
+            joint(
+                f"{name} at pit lane, {side}",
+                s * PIT_END,
+                y,
+                PIT,
+                (-s, 0),
+                width,
+                reach=(1.4, 2.4),
+            )
         # Carry both edge lines of the service road over to those of the pit lane.
         for d, y, w, key in (
             (10.788, 65.42, 0.112, "yellow"),
@@ -244,7 +263,9 @@ def pit_surface(b, path):
         ):
             lane = min(
                 (row for row in path if row[0].x * s > 0 and row[0].y > 40),
-                key=lambda row: abs(abs((row[0] + row[2] * d).x) - PIT_END - 3.3),
+                key=lambda row: abs(
+                    abs((row[0] + row[2] * d).x) - PIT_END - PIT_FALL - 0.4
+                ),
             )
             a = lane[0] + lane[2] * d
             t = lane[1] * (1 if lane[1].x * s < 0 else -1)
@@ -252,8 +273,7 @@ def pit_surface(b, path):
             line = bezier(v(a.x, a.y), v(a.x, a.y) + t * 1.9, c + v(s * 1.9, 0), c, 14)
             rows = []
             for p, _, side in frames(line, False):
-                f = max(0.0, (abs(p.x) - PIT_END) / 3.6)
-                p = v(p.x, p.y, PIT - 0.079 * f + 0.006)
+                p = v(p.x, p.y, fall(d, (abs(p.x) - PIT_END) / PIT_FALL) + 0.006)
                 rows.append([p - side * w / 2, p + side * w / 2])
             strip(b, rows, key, open_loop=True)
 
@@ -615,6 +635,20 @@ def apron(b):
             0.017,
             n=4,
         )
+        side = "East" if sign > 0 else "West"
+        for name, x, y, width in (
+            ("Paddock walk at terrace", 31.285, 33.103, 2.8),
+            ("Service road at grandstand", 77.99, 25.342, 20),
+        ):
+            joint(
+                f"{name}, {side}",
+                x * sign,
+                y,
+                -0.468,
+                (sign, 0),
+                width,
+                reach=(2.4, 1.0),
+            )
         for k in range(13):
             y = (k - 6) * 2.43 + 25.343
             b.box((78.881 * sign, y, -0.466), (1.123, 0.131, 0.006), "white")
@@ -629,6 +663,15 @@ def apron(b):
             for y, z in ((30.93, -0.4185), (31.95, -0.4655))
         ]
         strip(b, rows, "dune", open_loop=True)
+        joint(
+            f"Garden ramp {x:g} at paddock walk",
+            x,
+            31.9,
+            -0.4655,
+            (0, -1),
+            2.4,
+            reach=(2.4, 1.3),
+        )
     for j in range(14):
         x = (j - 6.5) * 4.256
         b.box((x, 31.718, -0.467), (4.106, 0.084, 0.013), "white")

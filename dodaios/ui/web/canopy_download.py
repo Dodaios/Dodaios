@@ -15,6 +15,7 @@ from dodaios.platform import user_dirs
 
 # These are release pins, independent of the launcher, its manifest and any
 # files it serves. Bump both when shipping a new offline installer.
+CANOPY_VERSION = "0.6.3"
 CANOPY_SETUP_SIZE = 796703027
 CANOPY_SETUP_SHA256 = "d9a1947a3054073afd5e62d9c75677286c056b712eb9015dd00e073f2b883542"
 _VISTA_SETUP = (792552726, "1d9cf503acfea421c94ea77a8edcdc529845883fa1e9b51550339ad005e8361d")

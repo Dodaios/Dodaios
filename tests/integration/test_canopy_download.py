@@ -20,6 +20,7 @@ from dodaios.ui.web import (
     canopy_download,
     canopy_start,
     canopy_unix,
+    canopy_update,
     downloads_routes,
     missions_auth,
     peer_owner,
@@ -261,6 +262,28 @@ def test_previous_pinned_release_still_opens_but_mixed_files_do_not(
     (source.parent / "Portal" / "canopy.js").write_bytes(b"Files from another build")
     assert _client().post(_PATH + "/start").status_code == 409
     assert len(installed) == 1
+
+
+def test_update_is_a_local_desktop_action_and_reports_its_outcome(
+    source: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    update = _PATH + "/update"
+    outcome: list[object] = ["updated", ValueError("Unverified campus package")]
+
+    def run() -> str:
+        result = outcome.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return str(result)
+
+    monkeypatch.setattr(canopy_update, "update_installed_studio", run)
+    assert _client(native=False).post(update).status_code == 404
+    assert _client(peer="192.0.2.1").post(update).status_code == 403
+    assert _client().post(update, json={"path": "untrusted"}).status_code == 400
+    assert len(outcome) == 2
+    reply = _client().post(update)
+    assert reply.status_code == 200 and reply.json() == {"state": "updated"}
+    assert _client().post(update).status_code == 409
 
 
 def test_missing_application_never_runs_setup(installed: list[tuple], source: Path) -> None:

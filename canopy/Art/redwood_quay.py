@@ -3,6 +3,7 @@
 from math import cos, pi, sin, sqrt, tau
 from random import Random
 
+from pavement import joint
 from redwood_blocks import avenue
 from redwood_land import SOIL, UP, heading, v
 from redwood_survey import PIER, QUAY, TIDE, WALK, elevation, gangway_level
@@ -268,6 +269,8 @@ def bikes(b):
 def streets(site, plan):
     site.section("Water taxi landing")
     site.instance("Marsh landing", xf(), pier)
+    joint("Marsh landing, top of gangway", PIER, -90.1, WALK, (0, -1), 3.4)
+    joint("Marsh landing, foot of gangway", PIER, -109, DECK, (0, -1), 3.4)
     for j in range(39):
         plan.reserve(PIER, -74 - j, 2.06)
     for i in range(-10, 11, 2):

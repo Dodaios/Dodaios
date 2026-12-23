@@ -228,7 +228,7 @@ def verify():
                     raise AssertionError(f"Stacked pavement at {(x, y)}")
                 walks += 1
     for i, lot in enumerate(LOTS):
-        x, y = lot.door(0.05)
+        x, y = lot.door(0.0)
         support(pavement, x, y, WALK, 0.004)
         if abs(support(ground, lot.x, lot.y, -0.517, 0.2) + 0.517) > 0.01:
             raise AssertionError(f"Building {i} is not on the town terrace")

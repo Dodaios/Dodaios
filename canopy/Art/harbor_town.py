@@ -83,34 +83,34 @@ def street_tree(s):
     s.disc(p(0, 0, 0.285), 0.827, 0.041, "Pitch", 18)
 
 
-# Center x and y, length and width, then whether the road runs north.
+# Center x and y, length and width, whether the road runs north, its name.
 ROADS = (
-    (-222, 0, 438, 9.64, True),
-    (*DOCK, True),
-    (27.23, -241, 212, 7.31, True),
-    (26.511, 245, 215, 7.31, True),
-    (157, 30.384, 149.767, 9.37, True),
+    (-222, 0, 438, 9.64, True, "West road"),
+    (*DOCK, True, "Dock road"),
+    (27.23, -241, 212, 7.31, True, "South street"),
+    (26.511, 245, 215, 7.31, True, "North street"),
+    (157, 30.384, 149.767, 9.37, True, "East quay road"),
     # Both end at the last cross street, short of the viaduct piers.
-    (-95.917, 162, 252.166, 7.931, False),
-    (-95.557, -214, 252.885, 10.31, False),
-    (251, 101, 188, 8.535, False),
-    (-136, 0, 172, 7.165, False),
+    (-95.917, 162, 252.166, 7.931, False, "North avenue"),
+    (-95.557, -214, 252.885, 10.31, False, "South avenue"),
+    (251, 101, 188, 8.535, False, "East avenue"),
+    (-136, 0, 172, 7.165, False, "Harbor road"),
 )
 
 
 def roads(s):
     """Lay the port streets as one surface, so every junction stays open."""
     town = Network(fillet=4.5, cell=0.25)
-    for x, y, length, width, north in ROADS:
+    for x, y, length, width, north, name in ROADS:
         half = length / 2
         ends = (
             ((x, y - half), (x, y + half)) if north else ((x - half, y), (x + half, y))
         )
-        town.path(ends, width / 2, "Cinder")
+        town.path(ends, width / 2, "Cinder", name)
     town.build(
         s, LAND + 0.024, ((0.32, "Cinder"), (0.112, "Lime")), (0.012, 0.03, "Cinder")
     )
-    for k, (x, y, length, _, north) in enumerate(ROADS):
+    for k, (x, y, length, _, north, _) in enumerate(ROADS):
         rest = np.minimum.reduce([f for i, f in enumerate(town.fields) if i != k])
         for i in range(int(length / 7.8)):
             d = i * 7.8 - length * 0.5 + 3.9
