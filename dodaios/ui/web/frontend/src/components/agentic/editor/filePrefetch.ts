@@ -84,7 +84,18 @@ export function workspaceRelativePath(absolute: string, workspacePath: string | 
 }
 
 const textKey = (workspaceId: string, path: string) => `${workspaceId}\0${path.replace(/\\/g, "/")}`;
-const grantKey = (workspaceId: string, requested: string) => `${workspaceId}\0${normalizePath(requested)}`;
+type GrantContext = Pick<SideFile, "folders" | "candidates" | "extraFolders">;
+const grantPrefix = (workspaceId: string, requested: string) => `${workspaceId}\0${normalizePath(requested)}\0`;
+const grantKey = (workspaceId: string, requested: string, context?: GrantContext) => {
+  const scope = [
+    ...(context?.folders ?? []).map(normalizePath),
+    "\x01",
+    ...(context?.candidates ?? []).map(normalizePath),
+    "\x01",
+    ...(context?.extraFolders ?? []).map(normalizePath),
+  ].join("\x02");
+  return `${grantPrefix(workspaceId, requested)}${scope}`;
+};
 const headKey = (workspaceId: string, path: string, ref = "") => `${workspaceId}\0${path.replace(/\\/g, "/")}\0${ref}`;
 
 export function diffCacheKey(
@@ -149,17 +160,18 @@ export function loadTextFileCached(
 export function peekCachedGrant(
   workspaceId: string,
   requested: string,
+  context?: GrantContext,
 ): CacheEntry<{ target: OpenedPath; absolute: string }> | null {
-  return grantCache.get(grantKey(workspaceId, requested)) ?? null;
+  return grantCache.get(grantKey(workspaceId, requested, context)) ?? null;
 }
 
 export function resolveGrantedPathCached(
   workspaceId: string,
-  file: Pick<SideFile, "path" | "folder" | "folders" | "fromChat">,
+  file: Pick<SideFile, "path" | "folder" | "folders" | "candidates" | "extraFolders" | "fromChat">,
   requested: string,
   { force = false }: { force?: boolean } = {},
 ): Promise<{ target: OpenedPath; absolute: string }> {
-  const key = grantKey(workspaceId, requested);
+  const key = grantKey(workspaceId, requested, file);
   if (!force) {
     const cached = grantCache.get(key);
     if (cached) return Promise.resolve(cached.value);
@@ -167,10 +179,29 @@ export function resolveGrantedPathCached(
     if (existing) return existing;
   }
   const req = (async () => {
-    const resolved = file.fromChat
-      ? await resolveChatPath(workspaceId, file.path, file.folder, file.folders)
-      : { target: await openOutsideFile(workspaceId, requested), absolute: requested };
-    return resolved;
+    if (file.fromChat) {
+      return resolveChatPath(
+        workspaceId,
+        file.path,
+        file.folder,
+        file.folders,
+        file.candidates,
+        file.extraFolders,
+      );
+    }
+    try {
+      return { target: await openOutsideFile(workspaceId, requested), absolute: requested };
+    } catch (error) {
+      if (!file.candidates?.length && !file.extraFolders?.length) throw error;
+      return resolveChatPath(
+        workspaceId,
+        file.path,
+        file.folder,
+        file.folders,
+        file.candidates,
+        file.extraFolders,
+      );
+    }
   })().then((resolved) => {
     if (inFlightGrant.get(key) === req) lruSet(grantCache, key, { value: resolved, fetchedAt: Date.now() });
     return resolved;
@@ -266,8 +297,9 @@ export function invalidateFileCache(workspaceId: string, path: string, requested
   textCache.delete(textKey(workspaceId, path));
   inFlightText.delete(textKey(workspaceId, path));
   if (requested) {
-    grantCache.delete(grantKey(workspaceId, requested));
-    inFlightGrant.delete(grantKey(workspaceId, requested));
+    const prefix = grantPrefix(workspaceId, requested);
+    for (const key of [...grantCache.keys()]) if (key.startsWith(prefix)) grantCache.delete(key);
+    for (const key of [...inFlightGrant.keys()]) if (key.startsWith(prefix)) inFlightGrant.delete(key);
   }
   headTextCache.delete(headKey(workspaceId, path));
   inFlightHeadText.delete(headKey(workspaceId, path));
@@ -448,21 +480,20 @@ function startFileRead(read: () => Promise<unknown>): void {
 export function prefetchSideFile(
   workspaceId: string | null | undefined,
   workspacePath: string | null | undefined,
-  file: Pick<SideFile, "path" | "folder" | "folders" | "fromChat" | "diff" | "commits" | "sinceMs" | "lookupGitDiff" | "preferGitDiff">,
+  file: Pick<SideFile, "path" | "folder" | "folders" | "candidates" | "extraFolders" | "fromChat" | "diff" | "commits" | "sinceMs" | "lookupGitDiff" | "preferGitDiff">,
   { opening = false }: { opening?: boolean } = {},
 ): void {
   if (!workspaceId || !file.path || isTestEnv) return;
   warmSideFileEditor();
   const requested = absoluteFilePath(file.path, file.folder);
   if (!requested || /[\\/]$/.test(file.path.trim())) return;
-  const media = viewKindOf(requested.toLowerCase());
-  if (media && media !== "document") return;
+  const requestedMedia = viewKindOf(requested.toLowerCase());
   const shouldLookupGitDiff = Boolean(
-    (file.fromChat || file.lookupGitDiff) && (!file.diff?.length || file.preferGitDiff),
+    !requestedMedia && (file.fromChat || file.lookupGitDiff) && (!file.diff?.length || file.preferGitDiff),
   );
   const run = opening ? startFileRead : tryFilePrefetch;
   const fresh = (entry: { fetchedAt: number } | null) => Boolean(entry && Date.now() - entry.fetchedAt < FRESH_PREFETCH_MS);
-  const fastRelative = workspaceRelativePath(requested, workspacePath);
+  const fastRelative = !requestedMedia ? workspaceRelativePath(requested, workspacePath) : null;
   if (fastRelative) {
     if (!fresh(peekCachedTextFile(workspaceId, fastRelative))) run(() => loadTextFileCached(workspaceId, fastRelative));
     if (shouldLookupGitDiff && !fresh(peekCachedDiff(workspaceId, fastRelative, file))) {
@@ -473,8 +504,7 @@ export function prefetchSideFile(
   run(async () => {
     const { target, absolute } = await resolveGrantedPathCached(workspaceId, file, requested);
     if (target.kind !== "file") return;
-    const kind = viewKindOf(target.path.toLowerCase());
-    if (kind && kind !== "document") return;
+    if (viewKindOf(target.path.toLowerCase())) return;
     if (shouldLookupGitDiff && !fresh(peekCachedDiff(workspaceId, target.path, file))) {
       // The diff may take longer than the text; it must not hold the text back.
       (opening ? startFileRead : tryFilePrefetch)(() => loadGitDiffCached(workspaceId, target.path, absolute, file));

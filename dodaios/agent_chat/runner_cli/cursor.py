@@ -32,6 +32,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields, terminal_fields
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
     normalize_usage,
@@ -135,6 +136,7 @@ class _CursorState:
     """Cursor CLI ``--output-format stream-json`` print-mode stream."""
 
     turn_id: str
+    terminals: TerminalActivity = field(default_factory=TerminalActivity, init=False)
     vendor_session: str | None = None
     status: str = "done"
     error: str | None = None
@@ -276,8 +278,8 @@ def _cursor_tool_payload(tool_call: Any) -> tuple[str, dict[str, Any], Any]:
             continue
         if key.endswith("ToolCall"):
             name = key[: -len("ToolCall")] or "tool"
-            args = payload.get("args") if isinstance(payload.get("args"), dict) else {}
-            return name, args, payload
+            params = payload.get("args")
+            return name, params if isinstance(params, dict) else {}, payload
         if key == "function":
             raw_args = payload.get("arguments")
             args: dict[str, Any]
@@ -314,33 +316,42 @@ def _cursor_tool_output(payload: dict[str, Any]) -> tuple[str, bool]:
     return json.dumps(result, ensure_ascii=False), False
 
 
+def _cursor_shell_result(name: str, payload: Any) -> dict[str, Any]:
+    if name.lower() not in {"shell", "bash", "run_terminal_cmd"}:
+        return {}
+    result = payload.get("result") if isinstance(payload, dict) else None
+    data = result.get("success") if isinstance(result, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
 def _cursor_tool_events(obj: dict[str, Any], st: _CursorState) -> list[dict[str, Any]]:
     """Translate one Cursor ``tool_call`` line into ``tool_*`` and ``subagent_*`` events."""
     out: list[dict[str, Any]] = []
     call_id = str(obj.get("call_id") or uuid.uuid4().hex)
     name, args, payload = _cursor_tool_payload(obj.get("tool_call"))
     subtype = str(obj.get("subtype") or "")
-    if subtype == "started" or (subtype != "completed" and call_id not in st.tool_calls):
-        if call_id not in st.tool_calls:
-            st.tool_calls.add(call_id)
-            st.started_at[call_id] = time.perf_counter()
-            out.append(
-                make_event(
-                    "tool_call",
-                    {
-                        "turn_id": st.turn_id,
-                        "call_id": call_id,
-                        "name": name,
-                        "input": args,
-                        "summary": _cli_tool_summary(name, args)
-                        or str(args.get("path") or "")[:200],
-                    },
-                )
+    if subtype != "completed" and call_id not in st.tool_calls:
+        st.tool_calls.add(call_id)
+        st.started_at[call_id] = time.perf_counter()
+        out.append(
+            make_event(
+                "tool_call",
+                {
+                    "turn_id": st.turn_id,
+                    "call_id": call_id,
+                    "name": name,
+                    "input": args,
+                    "summary": _cli_tool_summary(name, args)
+                    or str(args.get("path") or "")[:200],
+                },
             )
-            if is_spawn_tool(name):
-                st.spawn_calls.add(call_id)
-                out.append(make_subagent_started(st.turn_id, call_id, args))
+        )
+        if is_spawn_tool(name):
+            st.spawn_calls.add(call_id)
+            out.append(make_subagent_started(st.turn_id, call_id, args))
+    data = _cursor_shell_result(name, payload)
     if subtype == "completed":
+        st.terminals.clear(call_id)
         output, is_error = _cursor_tool_output(payload if isinstance(payload, dict) else {})
         started = st.started_at.get(call_id)
         duration_ms = int((time.perf_counter() - started) * 1000) if started else None
@@ -353,6 +364,8 @@ def _cursor_tool_events(obj: dict[str, Any], st: _CursorState) -> list[dict[str,
                     "output": output or ("failed" if is_error else "done"),
                     "is_error": is_error,
                     "duration_ms": duration_ms,
+                    **exit_fields(data.get("exitCode")),
+                    **terminal_fields(data),
                 },
             )
         )
@@ -374,6 +387,8 @@ def _cursor_tool_events(obj: dict[str, Any], st: _CursorState) -> list[dict[str,
                         duration_ms=duration_ms,
                     )
                 )
+    elif data:
+        out.extend(st.terminals.preview(st.turn_id, call_id, data.get("stdout"), metadata=data))
     return out
 
 

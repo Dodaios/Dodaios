@@ -12,6 +12,7 @@ Prefix ``/api/agent-chat``:
     DELETE /sessions/{id}
     POST   /sessions/{id}/messages           {text, attachments} -> starts a turn
     POST   /sessions/{id}/cancel
+    POST   /sessions/{id}/activities/stop
     POST   /sessions/{id}/approvals/{aid}    {decision: allow | allow_always | deny,
                                              scope?: agent | chat, breadth?: action | app}
     POST   /sessions/{id}/approvals/{aid}/rule  {kind: always_allow | require_approval,
@@ -246,6 +247,7 @@ from dodaios.ui.web.agent_chat_routes.turns import (  # noqa: E402,F401
     _preload_provider_model,
     cancel_turn,
     preload_model,
+    stop_activity,
     warm_session,
 )
 

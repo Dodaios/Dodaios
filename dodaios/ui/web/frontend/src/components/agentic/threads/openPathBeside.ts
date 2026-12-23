@@ -45,21 +45,43 @@ async function findInProject(path: string, folder: string): Promise<string | nul
   }
 }
 
+function foldCandidate(candidate: string): string {
+  const clean = candidate.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  return /^[a-z]:\//i.test(clean) ? clean.toLowerCase() : clean;
+}
+
 /**
  * Resolve a clicked chat path from the thread's folder. A relative path
- * can also name a file in a folder the answer named, a unique match deeper
- * in the project, or a home-relative path such as Downloads/notes.md.
+ * can also name a file in a folder the answer named, a concrete file observed
+ * earlier in the turn or thread, a unique match deeper in the project, a file
+ * in an external folder/worktree the thread touched, or a home-relative path
+ * such as Downloads/notes.md.
  */
 export async function resolveChatPath(
   workspaceId: string,
   path: string,
   folder: string,
   answerFolders: string[] = [],
+  candidates: string[] = [],
+  extraFolders: string[] = [],
 ): Promise<{ target: OpenedPath; absolute: string }> {
   const absolute = absoluteFilePath(path, folder);
+  const tried = new Set<string>();
   const open = async (candidate: string) => {
+    const key = foldCandidate(candidate);
+    tried.add(key);
     const target = await openOutsideFile(workspaceId, candidate, true);
     return { target, absolute: isRelative(target.path) ? candidate : target.path };
+  };
+  const tryOpen = async (candidate: string) => {
+    const key = foldCandidate(candidate);
+    if (!key || tried.has(key)) return null;
+    try {
+      return await open(candidate);
+    } catch {
+      // Not at this candidate; continue with the next fallback.
+      return null;
+    }
   };
   try {
     return await open(absolute);
@@ -68,19 +90,24 @@ export async function resolveChatPath(
   }
   // Before the project search: the answer's own folder says which copy it means.
   for (const named of answerFolders) {
-    try {
-      return await open(absoluteFilePath(path, named));
-    } catch {
-      // Not in this one; the next place may hold it.
-    }
+    const found = await tryOpen(absoluteFilePath(path, named));
+    if (found) return found;
+  }
+  // Next: concrete matching files observed in this turn or earlier in the thread
+  // (for example an archive video read in an earlier step or a worktree script).
+  for (const candidate of candidates) {
+    const found = await tryOpen(candidate);
+    if (found) return found;
   }
   const inProject = await findInProject(path, folder);
   if (inProject && inProject !== absolute) {
-    try {
-      return await open(inProject);
-    } catch {
-      // The project index can be stale. Try the home-relative name as well.
-    }
+    const found = await tryOpen(inProject);
+    if (found) return found;
+  }
+  // External folders observed in the thread (e.g. a sibling worktree or media folder).
+  for (const dir of extraFolders) {
+    const found = await tryOpen(absoluteFilePath(path, dir));
+    if (found) return found;
   }
   return open(`~/${path.trim().replace(/^\.[\\/]/, "").replace(/\\/g, "/")}`);
 }

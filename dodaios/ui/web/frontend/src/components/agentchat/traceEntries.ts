@@ -160,7 +160,7 @@ function oneLine(text: string, max: number): string {
   return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
 }
 
-function inputRecord(block: ToolBlock): Record<string, unknown> {
+export function inputRecord(block: ToolBlock): Record<string, unknown> {
   const record = block.input && typeof block.input === "object" && !Array.isArray(block.input)
     ? block.input as Record<string, unknown> : {};
   // A runtime's permission request nests the tool's own arguments
@@ -171,7 +171,7 @@ function inputRecord(block: ToolBlock): Record<string, unknown> {
     : record;
 }
 
-function firstString(record: Record<string, unknown>, keys: string[]): string {
+export function firstString(record: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
     const value = record[key];
     if (typeof value === "string" && value.trim()) return value.trim();

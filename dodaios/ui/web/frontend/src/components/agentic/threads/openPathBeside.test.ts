@@ -147,4 +147,71 @@ describe("a path an answer names", () => {
     });
     expect(resolved).toBe("C:/Users/me/Downloads/logo/logo.png");
   });
+
+  it("resolves a bare filename from concrete thread candidates before scanning the project", async () => {
+    const external = "C:/Users/me/marketing-archive/video/Dodaios-Desktop-Demo.mp4";
+    fetchMock
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: external, kind: "file" }));
+    const resolved = await resolveChatPath(
+      "w1",
+      "Dodaios-Desktop-Demo.mp4",
+      "C:/Users/me/LaunchRepo",
+      [],
+      [external],
+      ["C:/Users/me/marketing-archive/video"],
+    );
+    expect(asked(fetchMock)).toEqual([
+      "C:/Users/me/LaunchRepo/Dodaios-Desktop-Demo.mp4",
+      external,
+    ]);
+    expect(resolved).toMatchObject({ absolute: external, target: { path: external, kind: "file" } });
+  });
+
+  it("resolves a repo-relative path from an observed external worktree folder", async () => {
+    const worktreeFile = "C:/Users/me/wt-readme/assets/demo/readme/hero.webp";
+    fetchMock
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(listing([]))
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: worktreeFile, kind: "file" }));
+    const resolved = await resolveChatPath(
+      "w1",
+      "assets/demo/readme/hero.webp",
+      "C:/Users/me/LaunchRepo",
+      [],
+      [],
+      ["C:/Users/me/wt-readme"],
+    );
+    expect(asked(fetchMock)).toEqual([
+      "C:/Users/me/LaunchRepo/assets/demo/readme/hero.webp",
+      "search C:/Users/me/LaunchRepo hero.webp",
+      worktreeFile,
+    ]);
+    expect(resolved.absolute).toBe(worktreeFile);
+  });
+
+  it("deduplicates candidate and folder probes and never queries typeahead on unregistered external folders", async () => {
+    const sibling = "C:/Users/me/marketing-archive/video/other.mp4";
+    fetchMock
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(listing([]))
+      .mockResolvedValueOnce(missing());
+    await expect(
+      resolveChatPath(
+        "w1",
+        "other.mp4",
+        "C:/Users/me/LaunchRepo",
+        [],
+        [sibling],
+        ["C:/Users/me/marketing-archive/video"],
+      ),
+    ).rejects.toThrow("That file is unavailable.");
+    expect(asked(fetchMock)).toEqual([
+      "C:/Users/me/LaunchRepo/other.mp4",
+      sibling,
+      "search C:/Users/me/LaunchRepo other.mp4",
+      "~/other.mp4",
+    ]);
+  });
 });

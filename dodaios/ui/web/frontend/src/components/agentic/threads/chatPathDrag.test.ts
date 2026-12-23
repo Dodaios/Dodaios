@@ -83,4 +83,29 @@ describe("thread chat paths", () => {
     expect(prefetchSideFile).toHaveBeenCalledTimes(1);
     expect(prefetchSideFile.mock.calls[0][3]).toEqual({ opening: true });
   });
+
+  it("attaches concrete thread candidates when opening a bare video name referenced in an earlier turn", () => {
+    const readBlock: ToolBlock = {
+      kind: "tool",
+      callId: "r1",
+      name: "read_file",
+      input: { Path: "C:\\Users\\me\\archive\\video\\Dodaios-Desktop-Demo.mp4" },
+      output: "ok",
+      isError: false,
+      startedMs: 1_700_000_000_100,
+      durationMs: 100,
+      approval: null,
+    };
+    const earlier = turn([readBlock]);
+    const current: TurnItem = { ...turn([{ kind: "text", id: "t2m1", text: "Using `Dodaios-Desktop-Demo.mp4`." }]), id: "t2" };
+
+    openThreadChatPath("Dodaios-Desktop-Demo.mp4", "C:/Users/me/LaunchRepo", undefined, undefined, current, [earlier, current]);
+    const opened = useSideFileStore.getState().file;
+    expect(opened).toMatchObject({
+      path: "Dodaios-Desktop-Demo.mp4",
+      folder: "C:/Users/me/LaunchRepo",
+      fromChat: true,
+      candidates: ["C:/Users/me/archive/video/Dodaios-Desktop-Demo.mp4"],
+    });
+  });
 });

@@ -1,3 +1,4 @@
+import { ActivitySession } from "@/components/agentchat/TurnActivities";
 import { visibleChatItems } from "@/store/chatHistory";
 import { useTranscriptView } from "../society/chat/useTranscriptView";
 import { RoutineChatHost } from "../society/chat/RoutineChatHost";
@@ -304,6 +305,7 @@ function ChatStageContent() {
             isJarvis ? "pt-20" : "pt-8",
           )}
         >
+          <ActivitySession.Provider value={activeSessionId}>
           <AgentTimeline
             items={items}
             assistantName={isJarvis ? assistantName : t("agent_chat.surface_agent")}
@@ -322,6 +324,7 @@ function ChatStageContent() {
             // all the same (2026-11-13).
             pictures={isJarvis ? "files" : "shown"}
           />
+          </ActivitySession.Provider>
           {isJarvis && <Suspense fallback={null}><FirstConversation /></Suspense>}
         </div>
       </ScrollArea>

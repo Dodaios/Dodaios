@@ -17,7 +17,7 @@ export function traceToolName(name: string): string {
 
 export function traceAction(name: string): string | null {
   const key = traceToolName(name).toLowerCase().replace(/[-_]/g, "");
-  if (/^(bash|powershell|shell|runshell|runshellcommand|execcommand|runcommand)$/.test(key)) return "command";
+  if (/^(bash|powershell|shell|terminal|exec|execute|runshell|runshellcommand|execcommand|runterminalcmd|runterminalcommand|runcommand)$/.test(key)) return "command";
   if (/^(edit|editfile|applypatch|multiedit|strreplace)$/.test(key)) return "edit";
   if (/^(write|writefile|createfile)$/.test(key)) return "write";
   if (/^(read|readfile|viewfile|cat|openfile|readmediafile)$/.test(key)) return "read";

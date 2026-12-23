@@ -41,6 +41,7 @@ from dodaios.agent_chat.questions import (
     recommended_answer,
 )
 from dodaios.agent_chat.runner_api import TurnHandle
+from dodaios.agent_chat.runner_cli.activity_stops import ActivityStops
 from dodaios.agent_chat.runner_cli.agy import (
     _agy_effective_effort,
     _agy_model_ladder,
@@ -878,7 +879,7 @@ async def _drive_cli(
             else:
                 log.debug("agent chat %s: non-ACP stdout line skipped", handle.turn_id)
             return None
-        return obj
+        return None if stops.consume(obj, replay) else obj
 
     async def _say_plain(line: str, *, replay: bool = False) -> None:
         plain.append(line + "\n")
@@ -1466,6 +1467,9 @@ async def _drive_cli(
         tracker = DescendantTracker(proc.pid, marker=(plan.env or {}).get(TURN_MARKER_ENV))
         tracker.start()
 
+    stops = ActivityStops(handle, state, proc, _write_stdin)
+    stops.bind(plan, placement, stdin_outlives_result)
+
     if plan.keep_stdin and plan.shape == "claude" and handle.on_steer is not None:
 
         async def _steer(text: str, images: tuple[str, ...] = ()) -> bool:
@@ -1545,6 +1549,7 @@ async def _drive_cli(
             _kill(proc)
         raise
     finally:
+        stops.close()
         if handle.on_steer is not None:
             handle.on_steer(None)
         if gate_decider is not None:

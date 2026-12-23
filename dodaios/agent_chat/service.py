@@ -653,7 +653,7 @@ def _current_task() -> asyncio.Task[Any] | None:
 class _Running:
     __slots__ = (
         "asks", "task", "cancel", "turn_id", "setup_task", "ready", "detached", "finished",
-        "has_output", "wake",
+        "has_output", "wake", "activity_stop",
     )
 
     def __init__(self, turn_id: str, cancel: asyncio.Event) -> None:
@@ -672,6 +672,10 @@ class _Running:
         #: The turn's ``turn_finished`` is published; only its cleanup runs.
         self.finished = False
         self.has_output = False
+        self.activity_stop: Callable[[str], Awaitable[bool]] | None = None
+
+    def bind_activity_stop(self, writer: Callable[[str], Awaitable[bool]] | None) -> None:
+        self.activity_stop = writer
 
     def is_output(self, event: dict[str, Any]) -> bool:
         """Runner activity on this turn, including output that only streams live."""

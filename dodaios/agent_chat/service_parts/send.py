@@ -992,6 +992,8 @@ class SendMixin(_HostBase):
                     # on every turn.
                     "effort": _s.normalize_effort(st.session.provider, st.session.effort),
                     "runner": st.runner,
+                    "permission_mode": st.session.permission_mode,
+                    "cwd": st.session.cwd,
                     "surface": st.session.surface,
                 },
             ),
@@ -1097,6 +1099,7 @@ class SendMixin(_HostBase):
             goal_turn=st.native_goal,
             opened_by=_s._opened_by(st.session, st.author, st.history),
             control_service=self,
+            on_activity_stop=st.run.bind_activity_stop,
             on_steer=lambda writer: self._set_steerer(session_id, turn_id, writer),
             on_conversation=lambda vendor: self._keep_conversation(session, vendor),
             on_remote_turn=lambda kind, state: self._note_remote_turn(
