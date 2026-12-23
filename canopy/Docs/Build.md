@@ -28,6 +28,37 @@ reference against the chat database. It can read a complete body up to
 digest, length and preview before applying the normal document filters.
 An incomplete or unverified excerpt cannot be transferred as a finished file.
 
+## Keep the opening short
+
+A person waits for every step between the click and the open campus. Keep
+these rules when you change one of them.
+
+- The click starts the station and the window at the same time. The station
+  starts the game before the window connects (`CANOPY_ARRIVAL`).
+- The station recognizes an unchanged installation by the identity, size and
+  times of its files. The full hash of every file follows when the scene is
+  open. A mismatch stops the game and asks for a repair. A changed, moved or
+  new installation is hashed before its first start.
+- `Draft.cpp` reads the scene libraries on worker threads while the engine
+  starts. It fills the render buffers directly. Do not build a mesh
+  description at run time and do not add a library load to the game thread.
+- The engine ticks before the first district exists, so the video connects in
+  the meantime. The browser of the desk displays starts after the first picture.
+- A district is read when somebody travels there. It takes well under a second.
+- The project lists its engine plugins. Every other plugin costs start time.
+- Without a viewer the scene draws nothing. It stays ready for 30 minutes when
+  the computer has ample memory, else it closes after 98 seconds.
+
+Measure before and after a change under the same load.
+
+```sh
+cd canopy
+python -B -m Tools.opening --game <Canopy executable> --runs 3 --again 5
+```
+
+`open` is the full wait. `station`, `engine` and `scene` show where it goes.
+`again` is a return to the parked campus.
+
 ## Editable Blender workspaces
 
 Run `python canopy/Tools/restore_masters.py` from the repository root.

@@ -14,6 +14,8 @@ from station.installer import Installer, release_is_bound
 
 log = logging.getLogger(__name__)
 NO_WINDOW_CREATIONFLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+# A person waits for this picture. Builds and renders in the background can wait.
+INTERACTIVE = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0)
 DIMENSIONS = {"4k": (3840, 2160), "1440": (2560, 1440), "1080": (1920, 1080)}
 PROFILES = {
     "eco": ("1080", 30),
@@ -21,6 +23,21 @@ PROFILES = {
     "ultra": ("4k", 60),
     "cinematic": ("4k", 30),
 }
+
+
+def prefer_graphics(pid: int) -> bool:
+    """Rank the game one step above other programs on a busy Windows graphics card."""
+    import ctypes
+
+    kernel = ctypes.windll.kernel32
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(kernel.OpenProcess(0x0200, False, pid))  # PROCESS_SET_INFORMATION
+    if not handle:
+        return False
+    # D3DKMT_SCHEDULINGPRIORITYCLASS_ABOVE_NORMAL needs no privilege.
+    status = ctypes.windll.gdi32.D3DKMTSetProcessSchedulingPriorityClass(handle, 3)
+    kernel.CloseHandle(handle)
+    return status == 0
 
 
 def ample_memory() -> bool:
@@ -86,6 +103,7 @@ class Game:
         self.stopping = False
         self.tried = False
         self.unverified = False
+        self.unranked = False
         self.resolution = args.quality
         self.graphics = "ultra" if self.resolution == "4k" else "balanced"
         self.software_profile = False
@@ -245,8 +263,9 @@ class Game:
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
-                    creationflags=NO_WINDOW_CREATIONFLAGS,
+                    creationflags=NO_WINDOW_CREATIONFLAGS | INTERACTIVE,
                 )
+                self.unranked = sys.platform == "win32"
                 log.info("Opened renderer PID %d (%s)", self.process.pid, self.resolution)
             except OSError as err:
                 self.state = "error"
@@ -280,5 +299,9 @@ class Game:
             self.state = "error"
             self.process = None
             self.link.reset()
+        if self.unranked and self.alive:
+            # Windows refuses this in the first moments of a process.
+            waited = time.monotonic() - self.launched
+            self.unranked = waited < 20 and not prefer_graphics(self.process.pid)
         if self.alive and not self.stopping and self.link.peer:
             self.link.send({"type": "heartbeat"})

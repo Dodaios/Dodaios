@@ -418,7 +418,7 @@ void World::Change(int32 Id)
     }
     Floor->Arrange(Space, Camera, Id, SceneTime);
     Ready = Floor->Ready;
-    Unseen = 3;
+    Unseen = 2;
     if (Latest && Floor->People)
         Control(Latest);
     FString ShotName;
@@ -534,7 +534,7 @@ void World::Control(const J& Message)
         if (View && View->bDisableWorldRendering != Parked)
         {
             View->bDisableWorldRendering = Parked;
-            Unseen = 3;
+            Unseen = 2;
         }
         const int Next = Parked ? 10 : Value < 20. ? 12 : Value < 45. ? 30 : 60;
         if (Next != Limit)

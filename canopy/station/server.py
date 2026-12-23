@@ -1513,6 +1513,11 @@ class Station:
                 await self.store_workshop()
                 deadline = time.monotonic() + 8.0
 
+    def arrive(self):
+        """Load the scene while the window that asked for it is still on its way."""
+        if self.expected and self.game.status()["installed"]:
+            self.load = asyncio.create_task(self.launch_renderer())
+
     async def open(self, app):
         if sys.platform == "win32" and getattr(sys, "frozen", False):
             self.bundle = await asyncio.to_thread(offered_setup, self.args.base)
@@ -1531,9 +1536,7 @@ class Station:
             except OSError:
                 LOG.warning("Previous exhibit unavailable")
         self.production = await asyncio.to_thread(self.journal.load, self.shelf)
-        if self.expected and self.game.status()["installed"]:
-            # Load the scene while the window is still on its way.
-            self.load = asyncio.create_task(self.launch_renderer())
+        self.arrive()
         self.background = [
             asyncio.create_task(self.watch()),
             asyncio.create_task(self.remember_workshop()),

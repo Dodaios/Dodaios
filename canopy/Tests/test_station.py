@@ -22,7 +22,7 @@ from unittest.mock import patch
 from aiohttp import WSMsgType, WSServerHandshakeError
 from aiohttp.test_utils import TestClient as LocalClient, TestServer as LocalServer
 
-from station import server
+from station import process, server
 from station.installer import EXECUTABLES, host_target, machine_type
 from Tests.test_native_runtime import make_cook
 from Tools.bundle import build_package
@@ -207,6 +207,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                 side_effect=AssertionError("unexpected desktop launch"),
             ),
             patch.object(asyncio, "create_subprocess_exec", new=fake_start),
+            patch.object(process, "prefer_graphics", return_value=True),
         ):
             hook.start()
             self.addCleanup(hook.stop)
@@ -1920,6 +1921,26 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             await eventually(lambda: not self.station.game.alive)
         self.assertFalse(self.station.stats)
         self.assertEqual(self.renderers[0].returncode, 0)
+
+    async def test_a_desktop_click_starts_the_game_before_its_window_connects(self):
+        await self.install()
+        self.station.expected = True
+        self.station.arrive()
+        await eventually(lambda: self.station.game.alive)
+        self.assertFalse(self.station.gate.viewers)
+        video = await self.viewer()
+        self.assertEqual(len(self.renderers), 1, "The window joins the running game")
+        await video.close()
+
+    async def test_an_early_start_is_repeated_for_a_browser_without_h264(self):
+        await self.install()
+        self.station.expected = True
+        self.station.arrive()
+        await eventually(lambda: self.station.game.alive)
+        video = await self.viewer(profile="compat")
+        await eventually(lambda: len(self.renderers) == 2 and self.station.game.alive)
+        self.assertIn("-PixelStreamingWebRTCFps=30", self.renderers[-1].command)
+        await video.close()
 
     async def test_shutdown_releases_background_work_and_sockets(self):
         await self.install()
