@@ -25,10 +25,10 @@
   <a href="https://dodaios.ai/">Website</a>
 </p>
 
-![Dodaios demo: voice dictation, a clarifying question, two parallel coding threads with live diffs, and the finished feature running in the app.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+![Dodaios desktop demo: the assistant briefs Codex to check speed settings across ten runners and Antigravity to add inline reply quotes, then brings both results back to the same chat.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
 
 <p align="center">
-  <sub>Scripted walkthrough in the Dodaios desktop app: one dictated request becomes a quick clarification, two parallel coding threads with diffs, and a finished feature back in the same chat.</sub>
+  <sub>Scripted walkthrough in the Dodaios desktop app: one assistant briefs two coding tools on separate tasks — speed-mode checks across ten runners and inline reply quotes — and brings both results back to the same chat.</sub>
 </p>
 
 ## Install
