@@ -101,6 +101,8 @@ def cli_title_of(store: Any, session: Any, *, sync: bool = False) -> str:
     session row so later list reads never hit a cold cache miss. A title the
     person typed always wins.
     """
+    if not getattr(session, "vendor_session", None) and not getattr(session, "cli_title", ""):
+        return ""  # No native title can compete with the stored opening message.
     if not store.title_is_automatic(session):
         return ""
     from . import cli_title

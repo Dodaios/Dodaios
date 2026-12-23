@@ -12,6 +12,7 @@ import asyncio
 import logging
 import time
 import uuid
+from types import ModuleType
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -133,11 +134,21 @@ def _with_provider_label(finding: dict[str, Any]) -> dict[str, Any]:
     return {**finding, "evidence": {**evidence, "provider_label": spec.label}}
 
 
-async def _prepared() -> list[dict[str, Any]]:
-    """Drafts and fixes made in advance that wait for the person (a count, never a push)."""
+def _trigger_wiring() -> ModuleType | None:
+    """Import the trigger stack off the loop, leaving service creation on the loop."""
+    from dodaios.society.runtime import current_runtime
+
+    if current_runtime() is None:
+        return None  # The trigger service only exists while a society runs.
     from dodaios.lead_triggers import wiring
 
-    service = wiring.get_service()
+    return wiring
+
+
+async def _prepared() -> list[dict[str, Any]]:
+    """Drafts and fixes made in advance that wait for the person (a count, never a push)."""
+    wiring = await asyncio.to_thread(_trigger_wiring)
+    service = wiring.get_service() if wiring is not None else None
     if service is None or service.preparer is None:
         return []
     try:

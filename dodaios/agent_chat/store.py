@@ -36,7 +36,7 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Final
 
@@ -293,10 +293,14 @@ class AgentChatSession:
     pending_handover: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        data = asdict(self)
-        data.pop("cli_title", None)
-        data.pop("pending_handover", None)
-        return data
+        # Session fields are scalar. Avoid recursive copies for every sidebar row.
+        return {name: getattr(self, name) for name in _PUBLIC_SESSION_FIELDS}
+
+
+_PUBLIC_SESSION_FIELDS = tuple(
+    field.name for field in fields(AgentChatSession)
+    if field.name not in {"cli_title", "pending_handover"}
+)
 
 
 def _title_from(text: str) -> str:

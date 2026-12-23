@@ -33,7 +33,7 @@ import sqlite3
 import threading
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -298,10 +298,14 @@ def session_title(agent: str, session_id: str, account_id: str = "") -> str:
             return ""
         if "/" in session_id or "\\" in session_id:
             return ""
-        home = _account_home(agent, account_id)
-        key = (agent, session_id)
         title = _cached_title(
-            _thread_records, MAX_THREAD_ENTRIES, key, agent, session_id, home, background=True
+            _thread_records,
+            MAX_THREAD_ENTRIES,
+            (agent, session_id),
+            agent,
+            session_id,
+            lambda: _account_home(agent, account_id),
+            background=True,
         )
         return clean_native_title(title)
     except Exception as exc:  # noqa: BLE001 - a title must never break a session list
@@ -541,6 +545,9 @@ def _cached_title(
     now = time.monotonic()
     if entry.inflight or (entry.checked_at and now - entry.checked_at < RECHECK_S):
         return entry.title
+    # Bind the thread's active account before queueing, only when a read is due.
+    if background and callable(home):
+        home = home()
     entry.inflight = True
 
     def _read() -> None:
@@ -597,6 +604,19 @@ def _resolve_claude(session_id: str, home: Path | None) -> tuple[Path, ...]:
     return (found,) if found is not None else ()
 
 
+def _title_lines(chunk: bytes, end: int) -> Iterator[bytes]:
+    """Only split matching records. Almost all transcript bytes are conversation."""
+    cursor = 0
+    while (hit := chunk.find(b"-title", cursor, end)) >= 0:
+        start = chunk.rfind(b"\n", 0, hit) + 1
+        # The caller bounds the search at a complete newline.
+        stop = chunk.index(b"\n", hit, end)
+        cursor = stop + 1
+        for line in chunk[start:stop].splitlines():  # also preserve CR-separated records
+            if b"-title" in line:
+                yield line
+
+
 def _read_claude(source: _Source, session_id: str, home: Path | None) -> None:
     """Fold the records appended since the last read into ``source``."""
     path = source.paths[0] if source.paths else None
@@ -618,9 +638,7 @@ def _read_claude(source: _Source, session_id: str, home: Path | None) -> None:
     # Only whole lines: a record being appended right now is read next time.
     end = chunk.rfind(b"\n") + 1
     source.offset += end
-    for line in chunk[:end].splitlines():
-        if b"-title" not in line:
-            continue  # cheap pre-filter; almost every line is conversation
+    for line in _title_lines(chunk, end):
         row = _json(line)
         kind = row.get("type")
         if kind == "custom-title":

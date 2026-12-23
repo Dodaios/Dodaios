@@ -13,6 +13,7 @@ import json
 import sqlite3
 import subprocess
 import time
+from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -245,6 +246,43 @@ def _chat_app(tmp_path: Path) -> tuple[FastAPI, AgentChatService]:
     app.include_router(chat_router)
     app.state.agent_chat = service
     return app, service
+
+
+def test_list_skips_opening_message_lookup_without_a_native_title(tmp_path, monkeypatch):
+    app, service = _chat_app(tmp_path)
+    store = service.store
+    session = store.create_session(
+        provider="claude-api", model="", effort="", cwd=str(tmp_path),
+        permission_mode="default", surface="agent",
+    )
+    store.append_event(session.session_id, make_event("user_message", {"text": "Open the report"}))
+    checks = []
+    original = store.title_is_automatic
+
+    def track(row):
+        checks.append(row.session_id)
+        return original(row)
+
+    monkeypatch.setattr(store, "title_is_automatic", track)
+    with TestClient(app) as client:
+        row = client.get("/api/agent-chat/sessions?surface=agent").json()["sessions"][0]
+        assert row["title"] == "Open the report" and row["cli_title"] == ""
+        assert checks == []
+        assert store.set_cli_title(session.session_id, "Report")
+        assert checks == [session.session_id]
+        checks.clear()
+        row = client.get("/api/agent-chat/sessions?surface=agent").json()["sessions"][0]
+        assert row["cli_title"] == "Report"
+        assert checks == [session.session_id]
+
+    saved = store.get_session(session.session_id)
+    assert saved is not None
+    saved.pending_handover = "private context"
+    public = asdict(saved)
+    assert public.pop("cli_title") == "Report"
+    assert public.pop("pending_handover") == "private context"
+    assert all(value is None or isinstance(value, (str, int)) for value in public.values())
+    assert saved.to_dict() == public
 
 
 def test_the_thread_list_offers_the_cli_title_until_the_person_renames(
