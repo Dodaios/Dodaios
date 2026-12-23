@@ -39,7 +39,8 @@ def _record(path: Path) -> dict[str, Any]:
     """A small JSON file of the installation, or nothing usable."""
     try:
         data = json.loads(path.read_bytes()[: 1024 * 1024])
-    except (FileNotFoundError, ValueError):
+    except (FileNotFoundError, ValueError) as exc:
+        log.debug("No usable campus record %s (%s)", path.name, type(exc).__name__)
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -80,6 +81,7 @@ def _session() -> dict[str, Any] | None:
     try:
         status, data = _call("GET", "/session")
     except ConnectionRefusedError:
+        log.debug("No campus station is running")
         return None
     if status != 200 or data.get("app") != _APP or not isinstance(data.get("token"), str):
         raise ValueError("Another program answers on the campus port")
@@ -94,6 +96,7 @@ def _released(marker: Path) -> bool:
     try:
         canopy_start._open_shared_read(marker, share=0).close()
     except PermissionError:
+        log.debug("The campus station still holds its marker")
         return False
     return True
 
