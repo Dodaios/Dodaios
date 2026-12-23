@@ -253,6 +253,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
+| `goal_marks` | the person's pin and lock on a goal, kept apart from the goal's bet, which is never written again |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
 with the folder its change lived in. When a change it passed is merged, the
@@ -336,10 +337,12 @@ on. Each cell also names its last 5 settled runs, the newest first, as `last`
 (`id`, `outcome`, `at_ms`: when the run ended). The page gets the 120 newest
 runs and 300 newest proposals over all projects (`PAGE_RUNS`,
 `PAGE_PROPOSALS` in `loop.py`); its *History* is that window, whole. Apart
-from it, as `named_runs`, come the runs a cell names that the window lacks,
-however old, each with the title of its work, so each of a cell's last runs
-can be named and opened; the list does not show them. That is at most 5 per
-cell, read from the project's 400 newest runs (`record.RUNS_READ`). A settled
+from it, as `named_runs`, come the runs a cell or a shown goal names that the
+window lacks, however old, each with the title of its work, so each of a
+cell's last runs and each run of a goal's window or trigger can be named and
+opened; the list does not show them. That is at most 5 per cell and a goal's
+span plus its trigger's runs per goal, read from the project's 400 newest runs
+(`record.RUNS_READ`). A settled
 run, in either list, is an entry of the history: it comes without its journal
 and the review facts (`tests`, `changed`, `critic`; `REVIEW_FACTS` in
 `loop.py`), which only the detail of work in hand or in review shows, and its
@@ -362,9 +365,11 @@ one line, and a quiet line of at most three facts that ends with the row's
 time. The time always stands whole: on a narrow window the facts before it
 are cut, with an ellipsis. Facts are short; a sentence belongs to the detail.
 A goal's line says how it ended, once it has, and how much of its window is
-counted ("Met · 5 of 5 runs"). Nothing stands at its right. Inside a section
-the newest row stands first, by that time. A check carries no time in the
-contract and stands last.
+counted ("Met · 5 of 5 runs"). At most one small quiet mark stands at its
+right: the pin of a goal the person pinned, or the target on a kind of work an
+open goal counts. Inside a section the newest row stands first, by that time;
+a pinned goal stands before every other row of *Learned*. A check carries no
+time in the contract and stands last.
 
 A click on a row opens that row's own detail over the list (one goal, one
 check, one lesson, one source, one kind of work, one run), with a link back to
@@ -462,7 +467,7 @@ written again.
 | `met` | the window is full, the target was reached and no guardrail fell | `target_met` | no |
 | `met_at_a_cost` | the window is full and the target was reached, but a guardrail fell | `guardrail_fell`, with `guardrails`: the metrics that fell | no |
 | `missed` | the window is full and the target was not reached | `target_missed` | yes |
-| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), or the source is no longer one Folio answers for (`source_off`) | as named | no |
+| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), or the source is no longer one Folio answers for (`source_off`); or the person said "not this one" (`not_this_one`) | as named; `not_this_one` with `text` (the person's reason) and `until_ms` | no |
 | `superseded` | another goal replaced it: the project fell below the level the goal counts, so the goal for the level it is at now took its place | `level_fell`, with `by`: the id of the new goal | no |
 
 `given_up` and `superseded` leave no lesson: nothing was measured to the end.
@@ -481,6 +486,50 @@ it is opened and loses nothing.
 
 A goal changes nothing by itself. It is a measurement Folio commits to before
 the runs happen.
+
+**The person's marks** (`goal_marks`, kept apart from the goal so the bet is
+never written again). Three controls stand on a goal's detail, without a
+dialog; each needs the person at the app's window, like a seal:
+
+- **Pin** (any goal): it stands first, in `GET /api/folio` and in *Learned*,
+  and the page never cuts it, however many goals there are.
+- **Lock** (an open goal only): Folio never replaces it. A level goal whose
+  project fell below its level stays open while it is locked.
+- **Not this one** (an open goal only), with the person's reason (at most 300
+  characters): the goal ends `given_up` with
+  `reason: {"code": "not_this_one", "text", "until_ms"}` and leaves no lesson.
+  For 14 days (`NOT_THIS_ONE_MS`, the length of a source's rest) Folio opens no
+  goal of the same kind and subject in that project.
+
+| Route | Body | Answers |
+| --- | --- | --- |
+| `PUT /api/folio/goals/{id}` | `{"pinned"?, "locked"?}` | the goal's marks; 409 for an unknown goal, or a lock on a goal that ended |
+| `POST /api/folio/goals/{id}/give-up` | `{"reason"}` | 409 for an unknown goal, one that ended, or a reason of spaces only |
+
+`GET /api/folio` carries, on every goal, `pinned` and `locked`; `window`: the
+runs or proposals it counted, the oldest first, one entry per filled place
+(`{"id", "kind", "title", "outcome", "run", "at_ms"}`; for a goal that ended,
+the ones it was judged by); `behind`: the runs or proposals its trigger names,
+the newest first; and `followed.lesson`: the lesson a missed goal left
+(`{"id", "text", "ts_ms"}` or null). A run a shown goal names that the
+120 newest lack comes in `named_runs`.
+
+**A goal's detail** (`views/folio/Goals.tsx`) is the page's list pattern, with
+no chart: a quiet label over one bordered container of rows per part.
+*Goal*: the sentence it counts, who set it and when. *Why*: the trigger in one
+sentence, the baseline, and the runs or proposals behind it, each opening its
+entry. *Bet*: "Expected: 2 of 5", with "So far here: 4 of 9" (or too few to
+say). *Evidence*: one row per place of the window, the filled ones newest
+first with their outcome, each opening its run, the ones that wait after
+them; then *Guardrails*, each with its state, before and now. While it is
+open, *What it changes*: which work counts toward it, and the waiting
+proposals that do. Once it ended, *Result*: the result beside what was
+expected, why it ended (the person's reason, a source switched off, the level
+that fell, the guardrail that got worse), and the cause of a miss with its
+quotes when the backend examined one; then *What followed*: the lesson it
+left, the goal that took its place, and a rest of this kind of goal while it
+lasts. A goal from before the bet shows what it has: its sentence, its
+baseline and how many places it counted.
 
 ### Which run starts next (`choice.py`)
 
@@ -689,6 +738,9 @@ A charter is the person's word about a project. Writing its lines, confirming
 it and discarding what waits need the person at the app's window, like a seal.
 An agent with the control key can read it and ask for a draft, which is in
 force for nothing.
+
+Pinning, locking and giving up a goal ("not this one") need the person at the
+app's window too. An agent with the control key reads a goal and nothing more.
 
 ## Not built yet
 

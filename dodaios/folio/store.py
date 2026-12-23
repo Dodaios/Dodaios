@@ -10,6 +10,7 @@
 | ``lessons`` | what a run that did not merge as built taught and what it still established |
 | ``rests`` | a source of proposals Folio starts nothing from for a while, with the counts |
 | ``goals`` | the measurable goals Folio set itself, open and settled, with their numbers |
+| ``goal_marks`` | the person's pin and lock on a goal, kept apart from the goal's bet |
 | ``capabilities`` | what a project can do today, as jobs with evidence (``capabilities.py``) |
 | ``meta`` | single values: paused, the first visit, holds |
 
@@ -154,6 +155,13 @@ CREATE TABLE IF NOT EXISTS goals (
     reason     TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS goals_project ON goals(project, state);
+CREATE TABLE IF NOT EXISTS goal_marks (
+    goal    TEXT PRIMARY KEY,
+    project TEXT NOT NULL,
+    pinned  INTEGER NOT NULL DEFAULT 0,
+    locked  INTEGER NOT NULL DEFAULT 0,
+    at_ms   INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS investigations (
     id TEXT PRIMARY KEY, project TEXT NOT NULL, question TEXT NOT NULL,
     revision TEXT NOT NULL, basis TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL,
@@ -1221,6 +1229,49 @@ class FolioStore:
             goal.state, goal.result, goal.settled_ms = state, dict(result), stamp
             goal.reason = dict(reason or {})
         return goal
+
+    def goal(self, goal_id: str) -> Goal | None:
+        """One goal by its id, open or ended; ``None`` when there is none."""
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT {_GOAL_COLS} FROM goals WHERE id = ?",  # noqa: S608 - fixed columns
+                (goal_id,),
+            ).fetchone()
+        return self._goal(row) if row else None
+
+    def goal_marks(self, project: str) -> dict[str, dict[str, bool]]:
+        """The person's marks on the goals of a project: ``{goal id: {"pinned", "locked"}}``.
+
+        A goal with no mark is not in it. The marks are not part of the goal's bet: they
+        live in a table of their own, so a goal that ended keeps its end untouched.
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT goal, pinned, locked FROM goal_marks WHERE project = ?", (project,)
+            ).fetchall()
+        return {str(r[0]): {"pinned": bool(r[1]), "locked": bool(r[2])} for r in rows}
+
+    def mark_goal(
+        self, goal: Goal, stamp: int, *, pinned: bool | None = None, locked: bool | None = None
+    ) -> dict[str, bool]:
+        """Set the person's pin or lock on a goal; ``None`` leaves that mark as it was."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT pinned, locked FROM goal_marks WHERE goal = ?", (goal.id,)
+            ).fetchone()
+            now = {"pinned": bool(row[0]), "locked": bool(row[1])} if row else {}
+            marks = {
+                "pinned": now.get("pinned", False) if pinned is None else bool(pinned),
+                "locked": now.get("locked", False) if locked is None else bool(locked),
+            }
+            self._conn.execute(
+                "INSERT INTO goal_marks (goal, project, pinned, locked, at_ms)"
+                " VALUES (?, ?, ?, ?, ?) ON CONFLICT(goal) DO UPDATE SET"
+                " pinned = excluded.pinned, locked = excluded.locked, at_ms = excluded.at_ms",
+                (goal.id, goal.project, int(marks["pinned"]), int(marks["locked"]), stamp),
+            )
+            self._conn.commit()
+        return marks
 
     # ------------------------------------------------------------ lessons
 

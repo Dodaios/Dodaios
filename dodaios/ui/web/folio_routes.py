@@ -14,6 +14,8 @@
     POST   /runs/{id}/reject           Close the pull request, delete the branch
     POST   /runs/{id}/stop             Stop a run that is working
     GET    /runs/{id}/diff             The run's change as files and a unified diff
+    PUT    /goals/{id}                 The person pins or locks a goal (``{"pinned", "locked"}``)
+    POST   /goals/{id}/give-up         "Not this one": given up, with the person's reason
     POST   /scout                      Look for new work in a project now
     GET    /projects/{key}/charter           The project's charter: what waits, what is in force
     POST   /projects/{key}/charter/draft     Draft it now from the project's own files
@@ -27,7 +29,8 @@ window (``control_auth.person_at_window``). An agent with the control key can
 read the page, add an idea and ask for changes; it cannot approve its own work.
 A charter is the person's word about a project: its lines are written,
 confirmed and discarded at the window only. An agent can read it and ask for a
-draft, which is in force for nothing.
+draft, which is in force for nothing. A goal's pin, lock and "not this one" are
+the person's too, like a seal.
 """
 
 from __future__ import annotations
@@ -39,7 +42,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from dodaios.core.trigger_context import CapacityDeferred
-from dodaios.folio import Folio, charter
+from dodaios.folio import Folio, charter, goals
 from dodaios.folio import current as current_folio
 from dodaios.folio.context import BuildError
 
@@ -90,6 +93,16 @@ class CharterBody(BaseModel):
 
 class SeenBody(BaseModel):
     seen: int = 0
+
+
+class GoalMarksBody(BaseModel):
+    pinned: bool | None = None
+    locked: bool | None = None
+
+
+class GiveUpBody(BaseModel):
+    #: Why this goal is not the one; it is kept with the goal.
+    reason: str = Field(min_length=1, max_length=goals.REASON_CHARS)
 
 
 def _folio(request: Request) -> Folio:
@@ -211,6 +224,25 @@ async def diff(request: Request, run_id: str) -> dict[str, Any]:
         return await _folio(request).diff(run_id)
     except BuildError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/goals/{goal_id}")
+async def mark_goal(request: Request, goal_id: str, body: GoalMarksBody) -> dict[str, Any]:
+    _person(request)
+    try:
+        return await _folio(request).mark_goal(goal_id, pinned=body.pinned, locked=body.locked)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/goals/{goal_id}/give-up")
+async def give_up_goal(request: Request, goal_id: str, body: GiveUpBody) -> dict[str, Any]:
+    _person(request)
+    try:
+        await _folio(request).give_up_goal(goal_id, body.reason)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+    return {"ok": True}
 
 
 @router.post("/scout")

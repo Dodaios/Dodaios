@@ -69,6 +69,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_folio_goal_page.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -85,6 +86,8 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: A goal on the page and the person's pin, lock and "not this one" (#2352), on a real store.
+_GOAL_PAGE = "tests/unit/folio/test_folio_goal_page.py"
 
 
 @dataclass(frozen=True)
@@ -281,6 +284,56 @@ MUTANTS: tuple[Mutant, ...] = (
         "MAX_OPEN: Final[int] = 3",
         (f"{_SCENARIOS}::test_goals_end_as_the_doc_says",),
         "at most 2 goals are open per project",
+    ),
+    Mutant(
+        "locked-goal-replaced",
+        "goals",
+        "goals.py",
+        "            and goal.id not in locked"
+        "  # the person locked it: Folio does not replace it\n",
+        "            and goal.id not in ()\n",
+        (f"{_GOAL_PAGE}::test_a_locked_level_goal_is_not_replaced_when_the_project_falls",),
+        "a goal the person locked is never superseded",
+    ),
+    Mutant(
+        "not-this-one-asked-again",
+        "goals",
+        "goals.py",
+        "wanted = [goal for goal in asked if (goal.kind, goal.subject) not in refused]",
+        "wanted = list(asked)",
+        (
+            f"{_GOAL_PAGE}::test_not_this_one_gives_a_goal_up_with_the_reason_and_teaches_nothing",
+            f"{_GOAL_PAGE}::test_only_the_person_at_the_window_gives_up_pins_and_locks_a_goal",
+        ),
+        'after "not this one" Folio opens no goal of that kind and subject for 14 days',
+    ),
+    Mutant(
+        "not-this-one-missed",
+        "goals",
+        "goals.py",
+        'return store.settle_goal(goal, "given_up", _end(goal, runs, proposals), now, '
+        "reason=reason)",
+        'return store.settle_goal(goal, "missed", _end(goal, runs, proposals), now, reason=reason)',
+        (f"{_GOAL_PAGE}::test_not_this_one_gives_a_goal_up_with_the_reason_and_teaches_nothing",),
+        '"not this one" ends a goal as given up',
+    ),
+    Mutant(
+        "pinned-goal-cut",
+        "goals",
+        "goals.py",
+        'return (not pin, goal.state != "open", -(goal.settled_ms or goal.opened_ms))',
+        'return (False, goal.state != "open", -(goal.settled_ms or goal.opened_ms))',
+        (f"{_GOAL_PAGE}::test_a_pinned_goal_stands_first_and_is_never_cut_from_the_page",),
+        "a pinned goal stands first on the page and is never cut from it",
+    ),
+    Mutant(
+        "ended-window-grows",
+        "goals",
+        "goals.py",
+        "        return window[:counted]\n",
+        "        return window\n",
+        (f"{_GOAL_PAGE}::test_a_goal_that_ended_keeps_the_window_it_had",),
+        "a goal that ended shows what it counted when it ended",
     ),
     # ------------------------------------------------------------ lessons
     Mutant(
