@@ -6,6 +6,13 @@
   background-color: hsl(var(--background));
 }
 
+/* Monaco sets both width (lineNumbersWidth) and padding-left (lineNumbersLeft)
+   on sticky-scroll line numbers assuming content-box; Tailwind's global
+   border-box would pull sticky line numbers left whenever a glyph margin is shown. */
+.monaco-editor .sticky-widget .sticky-line-number-inner {
+  box-sizing: content-box;
+}
+
 /* Gutter markers against the last commit (see lineDiff.ts), in theme colours. */
 .monaco-editor .jarvis-gutter-added,
 .monaco-editor .jarvis-gutter-modified {
