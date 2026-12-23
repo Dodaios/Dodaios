@@ -20,6 +20,7 @@ import { userAttachments, withAttachedMemories, type UserAttachment } from "./us
 import { backgroundTasksFrom, waitingAgentsFrom, type BackgroundTask, type WaitingAgent } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
 import { messageAuthor, parseReplyTo, type ReplyToMeta } from "./replyTo";
+import { parseTurnFiles, type TurnFiles } from "./turnFiles";
 import { foldSuggestion, type SuggestionState } from "./promptSuggestion";
 
 export { parseReplyTo, userAttachments, type ReplyToMeta, type UserAttachment };
@@ -324,21 +325,6 @@ export interface TurnItem {
   changedFiles?: TurnFiles;
 }
 
-/** One file a turn changed: `path` within `folder`, the root of its checkout. */
-export interface TurnFile {
-  path: string;
-  folder: string;
-  added: number | null;
-  removed: number | null;
-}
-
-export interface TurnFiles {
-  files: TurnFile[];
-  /** Files an editing tool wrote whose change is gone again (full paths). */
-  undone: string[];
-  /** The agent may have changed more than Git could tie to this turn. */
-  partial: boolean;
-}
 
 /** A coding agent a turn started: its thread, and what the notice called it. */
 export interface CodingThreadRef {
@@ -1859,13 +1845,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
 
     case "turn_files": {
       if (!turnId) return base;
-      const changedFiles: TurnFiles = {
-        files: (Array.isArray(p.files) ? p.files as Record<string, unknown>[] : []).map((file) => ({
-          path: str(file.path), folder: str(file.folder), added: num(file.added) ?? null, removed: num(file.removed) ?? null,
-        })),
-        undone: Array.isArray(p.undone) ? p.undone.map((path) => str(path)) : [],
-        partial: p.partial === true,
-      };
+      const changedFiles = parseTurnFiles(p);
       return updateTurn(base, turnId, (turn) => ({ ...turn, changedFiles }));
     }
 

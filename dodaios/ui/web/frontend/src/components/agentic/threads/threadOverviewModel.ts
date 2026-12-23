@@ -10,7 +10,8 @@
  */
 
 import type { PlanView } from "@/components/agentchat/agentPlan";
-import type { TimelineItem, TurnBlock, TurnFile, TurnItem } from "@/components/agentchat/reduce";
+import type { TimelineItem, TurnBlock, TurnItem } from "@/components/agentchat/reduce";
+import type { TurnFile } from "@/components/agentchat/turnFiles";
 import { isDiffTool, toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { touchedInputPaths } from "./chatFileDiff";
 

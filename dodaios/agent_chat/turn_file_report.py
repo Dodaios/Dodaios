@@ -68,7 +68,7 @@ async def _report(service: Any, session_id: str, turn_id: str) -> None:
         found = await asyncio.to_thread(_read, service, session_id, turn_id)
         if found is not None:
             await service._emit(session_id, make_event(KIND, {"turn_id": turn_id, **found}))
-    except Exception:  # noqa: BLE001 - the answer stands; the card then shows the editing calls
+    except Exception:  # noqa: BLE001 # broad-except: the answer stands without its card
         log.warning("agent chat: files of turn %s not read", turn_id, exc_info=True)
 
 

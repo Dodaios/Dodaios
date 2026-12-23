@@ -273,6 +273,55 @@ def _keep(root: Path, files: list[TurnFile]) -> None:
         logger.warning("turn files: diffs in {} are not kept: {}", root, kept.stderr.strip())
 
 
+def _read_checkout(
+    root: Path,
+    written: set[str],
+    turn: _Turn,
+    commits: dict[str, int],
+    *,
+    earlier: Sequence[Mapping[str, Any]],
+    own: bool,
+    shared: bool,
+) -> TurnFiles:
+    """What the turn changed in one checkout; ``commits`` are its own that live there."""
+    # A note written to a repository no command names (a settings folder under
+    # version control) is no reason to walk all of it.
+    walk = own or any(form in turn.commands for form in pane_changes._path_forms(root))
+    dirty = _dirty(root, None if walk else written)
+    by_shell, partial = _shell_written(root, turn, dirty, shared)
+    committed = set(pane_changes.commit_files(root, commits))
+    paths = {path for path in written | by_shell | committed if not (root / path).is_dir()}
+    paths -= _ignored(root, paths)
+    generated = pane_changes.generated_paths(root, paths)
+    paths -= generated
+    out = TurnFiles(partial=partial or bool(generated))
+    base = _ends(root, commits)[0] if commits else None
+    base = base or pane_changes.session_base(root, turn.started_ms)
+    if not paths or not base:
+        return out
+    # A file an earlier turn left uncommitted: this turn's change starts there.
+    held = {
+        str(item["path"]): str(item["after"]) if item.get("pending") else ""
+        for item in earlier
+        if item.get("folder") == str(root)
+    }
+    bases = {path: tree for path, tree in held.items() if tree and path not in committed}
+    out.files = _compare(root, paths, bases, base, _tree_with(root, paths))
+    for item in out.files:
+        item.pending = item.path in dirty
+    gone = (written & paths) - {item.path for item in out.files}
+    out.undone = [str(root / path) for path in sorted(gone)]
+    return out
+
+
+def _homeless(root: Path, commits: dict[str, int], seen: set[str]) -> list[TurnFile]:
+    """Files of commits no checkout holds any more: the worktree was removed after landing."""
+    base, last = _ends(root, commits) if commits else (None, "")
+    paths = set(pane_changes.commit_files(root, commits)) - seen if base else set()
+    paths -= pane_changes.generated_paths(root, paths)
+    return _compare(root, paths, {}, base, last) if base and paths else []
+
+
 def turn_files(
     cwd: str | Path,
     events: list[dict[str, Any]],
@@ -289,58 +338,25 @@ def turn_files(
     home = Path(cwd).expanduser().resolve(strict=False)
     out = TurnFiles()
     turn = _read_turn(home, events)
-    if not turn.written and not turn.spans:
-        return out
-    roots = _roots(home, turn, events)
+    roots = _roots(home, turn, events) if turn.written or turn.spans else {}
     if not roots:
         return out
     own = list(roots)[-1]
     commits = pane_changes.resolve_commits(own, turn.commits, turn.started_ms)
-    shared_roots = {_root_of(Path(folder)) for folder in busy}
-    seen: set[str] = set()
+    shared = {_root_of(Path(folder)) for folder in busy}
     for root, written in roots.items():
         mine = {sha: when for sha, when in commits.items() if _contains(root, sha)}
         commits = {sha: when for sha, when in commits.items() if sha not in mine}
-        committed = set(pane_changes.commit_files(root, mine))
-        # A note written to a repository no command names (a settings folder under
-        # version control) is no reason to walk all of it.
-        named = root == own or any(form in turn.commands for form in pane_changes._path_forms(root))
-        dirty = _dirty(root, None if named else written)
-        by_shell, partial = _shell_written(root, turn, dirty, root in shared_roots)
-        out.partial |= partial
-        paths = {path for path in written | by_shell | committed if not (root / path).is_dir()}
-        paths -= _ignored(root, paths)
-        generated = pane_changes.generated_paths(root, paths)
-        paths -= generated
-        out.partial |= bool(generated)
-        base = _ends(root, mine)[0] if mine else None
-        base = base or pane_changes.session_base(root, turn.started_ms)
-        if not paths or not base:
-            continue
-        # A file an earlier turn left uncommitted: this turn's change starts there.
-        held = {
-            str(item["path"]): str(item["after"]) if item.get("pending") else ""
-            for item in earlier
-            if item.get("folder") == str(root)
-        }
-        bases = {path: tree for path, tree in held.items() if tree and path not in committed}
-        changed = _compare(root, paths, bases, base, _tree_with(root, paths))
-        _keep(root, changed)
-        for item in changed:
-            item.pending = item.path in dirty
-        seen |= {item.path for item in changed}
-        out.files += changed
-        gone = (written & paths) - {item.path for item in changed}
-        out.undone += [str(root / path) for path in sorted(gone)]
-    if commits:
-        # Commits no checkout holds any more: the worktree was removed after landing.
-        base, last = _ends(own, commits)
-        left = set(pane_changes.commit_files(own, commits)) - seen
-        left -= pane_changes.generated_paths(own, left)
-        if base and left:
-            changed = _compare(own, left, {}, base, last)
-            _keep(own, changed)
-            out.files += changed
+        found = _read_checkout(
+            root, written, turn, mine, earlier=earlier, own=root == own, shared=root in shared
+        )
+        _keep(root, found.files)
+        out.files += found.files
+        out.undone += found.undone
+        out.partial |= found.partial
+    landed = _homeless(own, commits, {item.path for item in out.files})
+    _keep(own, landed)
+    out.files += landed
     if len(out.files) > MAX_FILES:
         out.files, out.partial = out.files[:MAX_FILES], True
     return out
