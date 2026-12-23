@@ -61,10 +61,12 @@ rail stands alone with the assistant under the house. On a page that fills the
 window (Agents, Docs, Memory, Factory) or lies over it (Plugins, MCPs, Skills
 and the Settings pages) there is no sidebar, so the first caption button is
 Home there and does what the house does (`SectionNavButtons.tsx`,
-`lib/fullscreenSections.ts`). Beside it stand Back and Forward over the pages
-visited (`useSectionHistory.ts`). The Settings pages share one history entry:
-one Back leaves Settings, and Forward reopens the Settings page that was open
-last.
+`lib/fullscreenSections.ts`). Beside it stand Back and Forward over the places
+visited (`store/viewHistory.ts`). A place is the page plus what is open in it:
+the thread, the file, the side panel's tab, a page's own detail. One press is
+one step; typing, and what the app changes on its own, is none. Back passes
+over what was deleted and stays disabled with nowhere to go. A store adds its
+part with `registerPlacePart`, a page keeps its open detail in `useNavState`.
 
 Every row of the list is 30 px high. Groups are set apart by space and a
 quiet heading, with no lines between them. Top to bottom:

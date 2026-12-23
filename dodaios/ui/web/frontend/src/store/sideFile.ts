@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import type { DiffFile } from "@/components/agentchat/toolDiff";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
+import { notePlace, registerPlacePart } from "@/store/viewHistory";
 
 /**
  * The file a thread's work log points at, shown in the side panel's File tab.
@@ -92,3 +93,18 @@ export function absoluteFilePath(path: string, folder: string): string {
   const relative = clean.replace(/^\.[\\/]/, "").split(/[\\/]/).join(separator);
   return `${folder.replace(/[\\/]+$/, "")}${separator}${relative}`;
 }
+
+/** The file in the File tab, for Back; null while another tab is in front. */
+registerPlacePart<SideFile | null>({
+  name: "ide-side-file",
+  window: "agentic-ide",
+  read: () => {
+    const { open, active } = useIdeSidePanelStore.getState();
+    return open && active === "file" ? useSideFileStore.getState().file : null;
+  },
+  key: (file) => (file ? JSON.stringify([absoluteFilePath(file.path, file.folder), file.line]) : ""),
+  show: (file) => {
+    if (file) useSideFileStore.setState((state) => ({ file, nonce: state.nonce + 1 }));
+  },
+});
+useSideFileStore.subscribe(notePlace);

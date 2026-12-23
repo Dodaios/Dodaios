@@ -88,6 +88,7 @@ import {
   type LinkHealthEntry,
 } from "@/hooks/useSkills";
 import { useEventStore } from "@/store/events";
+import { useNavState } from "@/store/viewHistory";
 
 function stateLabel(state: SkillState): string {
   switch (state) {
@@ -150,7 +151,7 @@ export function SkillsView() {
   const setEnabled = useSetSkillEnabled();
   const del = useDeleteSkill();
   const bulkDel = useBulkDeleteSkills();
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useNavState<string | null>("plugins", "skills-open", null);
   const [finderOpen, setFinderOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);

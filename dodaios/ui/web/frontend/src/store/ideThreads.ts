@@ -1,5 +1,8 @@
 import { create } from "zustand";
 
+import { forgetPlaces, notePlace, registerPlacePart } from "@/store/viewHistory";
+import { useWorkspacePanesStore } from "@/store/workspacePanes";
+
 /**
  * How the Agentic IDE is laid out, and which thread the thread layout shows.
  *
@@ -245,6 +248,12 @@ function withoutSplit(state: Pick<IdeThreadsState, "split" | "mainAt">, sessionI
   return next;
 }
 
+/** What Back returns to here: the grid, or the thread and the agent in front of it. */
+type ThreadPlace = { layout: IdeLayout } & Partial<Pick<IdeThreadsState, "selection" | "pane">>;
+const THREAD_PLACE = "ide-thread";
+/** Set while a draft becomes a thread: still the same step for Back. */
+let adopting = false;
+
 export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
   layout: "threads",
   selection: read(SELECTION_KEY, parseSelection, { projectId: "", sessionId: null }),
@@ -304,7 +313,9 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     const projectOf = projectId ? bounded({ ...get().projectOf, [sessionId]: projectId }) : get().projectOf;
     write(SELECTION_KEY, selection);
     write(PROJECT_OF_KEY, projectOf);
+    adopting = true;
     set({ selection, projectOf, ...withoutSplit(get(), sessionId) });
+    adopting = false;
   },
   rememberProject: (sessionId, projectId) => {
     const projectOf = bounded({ ...get().projectOf, [sessionId]: projectId });
@@ -338,6 +349,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
       : get().selection;
     write(SELECTION_KEY, selection);
     set({ projectOf, seen, archived, pinned, selection, ...withoutSplit(get(), sessionId) });
+    forgetPlaces<ThreadPlace>(THREAD_PLACE, (place) => place.selection?.sessionId === sessionId);
   },
   setThreadOrder: (projectId, ids, orderedAt) => set((state) => {
     const { [projectId]: _previous, ...rest } = state.threadOrder;
@@ -412,3 +424,31 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     get().openThread(heir.sessionId, heir.projectId);
   },
 }));
+
+registerPlacePart<ThreadPlace>({
+  name: THREAD_PLACE,
+  window: "agentic-ide",
+  withoutPress: true,
+  read: () => {
+    const { layout, selection, pane } = useIdeThreadsStore.getState();
+    return layout === "grid" ? { layout } : { layout, selection, pane };
+  },
+  key: ({ layout, selection, pane }) =>
+    JSON.stringify([layout, pane?.historyId, selection?.sessionId ?? selection?.team ?? `draft:${selection?.projectId}`]),
+  sameStep: () => adopting,
+  gone: ({ pane }) => {
+    const { loaded, panes } = useWorkspacePanesStore.getState();
+    return Boolean(pane) && loaded && !panes.some((row) => row.history_id === pane?.historyId);
+  },
+  show: ({ layout, selection, pane }) => {
+    if (!selection) {
+      useIdeThreadsStore.setState({ layout });
+      return;
+    }
+    write(SELECTION_KEY, selection);
+    useIdeThreadsStore.setState((state) => ({ layout, selection, pane: pane ?? null, ...withoutSplit(state, selection.sessionId) }));
+  },
+});
+useIdeThreadsStore.subscribe((state, previous) => {
+  if (state.layout !== previous.layout || state.selection !== previous.selection || state.pane !== previous.pane) notePlace();
+});

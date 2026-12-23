@@ -69,6 +69,7 @@ import {
 import { fill, translate, useT } from "@/i18n";
 import { useEventStore } from "@/store/events";
 import { uiLocale } from "@/lib/boardInsights";
+import { useNavState } from "@/store/viewHistory";
 
 // ---------------------------------------------------------------------------
 // Status vocabulary
@@ -132,7 +133,7 @@ export function ClisView() {
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [selectedName, setSelectedName] = useNavState<string | null>("clis", "clis-open", null);
   const [showWizard, setShowWizard] = useState(false);
   const [usageFor, setUsageFor] = useState<string | null>(null);
 

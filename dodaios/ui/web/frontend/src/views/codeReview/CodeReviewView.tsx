@@ -12,6 +12,7 @@ import { ReviewMark } from "./ReviewMark";
 import { AgentItem, AgentReview } from "./AgentReview";
 import { useCards, useLabels } from "./agentWork";
 import "./review.css";
+import { useNavState } from "@/store/viewHistory";
 
 function FeatureReviews({ open, onOpen }: { open: boolean; onOpen: () => void }) {
   const t = useT();
@@ -88,8 +89,8 @@ function Item({ row, selected, pick }: { row: Row; selected: boolean; pick: (pr:
 function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
   const login = mine.data?.pages[0]?.login ?? "offline";
   const l = useLabels();
-  const [mode, setMode] = useState<"agents" | "github">();
-  const [agent, selectAgent] = useState("");
+  const [mode, setMode] = useNavState<"agents" | "github" | undefined>("code-review", "review-mode", undefined);
+  const [agent, selectAgent] = useNavState("code-review", "review-agent", "");
   const [filter, filterAgents] = useState("");
   const { cards, list: index, waiting } = useCards(filter);
   const currentCard = cards.find((c) => c.id === agent) ?? cards[0];
@@ -100,9 +101,9 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
   const client = useQueryClient();
   const [input, setInput] = useState("");
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<Ref | null>(null);
+  const [selected, setSelected] = useNavState<Ref | null>("code-review", "review-pull", null);
   const [list, setList] = useState(true);
-  const [reviews, setReviews] = useState(false);
+  const [reviews, setReviews] = useNavState("code-review", "review-features", false);
   const [folded, fold] = useState<string[]>(["recent"]);
   const [pins, setPins] = useSavedList("review:pins:" + login);
   const [recent, setRecent] = useSavedList("review:recent:" + login);

@@ -75,6 +75,7 @@ import {
   visualUrl,
   type VisualArtifact,
 } from "@/hooks/useVisualArtifacts";
+import { useNavState } from "@/store/viewHistory";
 
 // Only a living page needs its refresh strip; load it when one is open.
 const LivingPageBar = lazy(() => import("@/components/visualization/LivingPageBar"));
@@ -222,7 +223,7 @@ export function VisualizationView() {
   /* A `?run=<slug>` in the URL opens that run's newest artifact (or the one
    * `&artifact=` names) — what makes a detached window or a pasted link open
    * on the page it talks about. Read once at mount; clicks own it after. */
-  const [selection, setSelection] = useState<Selection>(() => {
+  const [selection, setSelection] = useNavState<Selection>("visualization", "visualization-open", () => {
     const params = new URLSearchParams(window.location.search);
     const slug = params.get("run");
     // `&artifact=<path>` names one file of the run — what the stage's

@@ -4,7 +4,7 @@ import { TopBar } from "./TopBar";
 import { useEventStore } from "@/store/events";
 import { useAssistantPanelStore } from "@/store/assistantPanel";
 import { useHomeStore } from "@/store/home";
-import { resetSectionHistory } from "@/hooks/useSectionHistory";
+import { resetViewHistory } from "@/store/viewHistory";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadTerminalsStore } from "@/store/threadTerminals";
@@ -98,7 +98,7 @@ describe("TopBar terminal drawer toggle", () => {
 
 describe("TopBar section navigation", () => {
   beforeEach(() => {
-    resetSectionHistory();
+    resetViewHistory();
     useEventStore.setState({ activeSection: "chats", solo: false });
   });
 
