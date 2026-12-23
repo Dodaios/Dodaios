@@ -75,8 +75,8 @@ it.each(["Win32", "MacIntel", "Linux x86_64"])("uses a single native tool window
   const first = openCanopyWindow();
   expect(openCanopyWindow()).toBe(first);
   expect(await first).toBe(true);
-  expect(vi.mocked(fetch).mock.calls.map(([url]) => url))
-    .toEqual(["/api/downloads/canopy/start", "/api/window/detach"]);
+  await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.map(([url]) => url))
+    .toEqual(["/api/downloads/canopy/update", "/api/window/detach", "/api/downloads/canopy/start"]));
   expect(fetch).toHaveBeenCalledWith("/api/window/detach", expect.objectContaining({
     method: "POST", credentials: "same-origin", mode: "same-origin", redirect: "error",
     body: JSON.stringify({ view: "canopy" }),
@@ -96,7 +96,7 @@ it("declines an unrelated desktop window and ignores any returned URLs", async (
 it("still opens the window when the studio cannot start", async () => {
   vi.mocked(hasEmbeddedDesktopBridge).mockReturnValue(true);
   vi.mocked(fetch).mockImplementation(async (url) => {
-    if (url === "/api/downloads/canopy/start") throw new TypeError("offline");
+    if (url === "/api/downloads/canopy/update") throw new TypeError("offline");
     return Response.json({ ok: true, view: "canopy" });
   });
   expect(await openCanopyWindow()).toBe(true);

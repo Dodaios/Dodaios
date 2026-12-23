@@ -5,19 +5,26 @@ let player: Window | null = null;
 let opening: Promise<boolean> | null = null;
 
 // The click that opens the window also starts the studio, so the scene loads
-// while the window is still on its way. The player reports every failure.
-function wakeStudio() {
-  void fetch("/api/downloads/canopy/start", {
-    method: "POST",
-    mode: "same-origin",
-    credentials: "same-origin",
-    cache: "no-store",
-    redirect: "error",
-  }).catch(() => { /* The window asks again and shows the reason. */ });
+// while the window is still on its way. An outdated studio is replaced before
+// its start. The window asks for both again and shows every failure.
+async function wakeStudio() {
+  try {
+    for (const step of ["update", "start"]) {
+      await fetch(`/api/downloads/canopy/${step}`, {
+        method: "POST",
+        mode: "same-origin",
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+      });
+    }
+  } catch {
+    // Offline here means that the window cannot reach the app either.
+  }
 }
 
 async function detachNative(): Promise<boolean> {
-  wakeStudio();
+  void wakeStudio();
   const request = new AbortController();
   const timer = window.setTimeout(() => request.abort(), 8000);
   try {
