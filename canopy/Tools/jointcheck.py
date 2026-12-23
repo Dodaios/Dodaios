@@ -25,11 +25,13 @@ if __name__ == "__main__":
 from Tools import meshcheck
 
 DISTRICTS = {
-    "redwood": ("redwood", "campus"),
-    "circuit": ("circuit", "campus"),
-    "harbor": ("harbor", "loft"),
-    "mesa": ("mesa", "campus"),
+    "redwood": ("redwood", "campus", "kestrel"),
+    "circuit": ("circuit", "campus", "kestrel"),
+    "harbor": ("harbor", "loft", "kestrel"),
+    "mesa": ("mesa", "campus", "kestrel"),
 }
+# The game places the landing deck at this point, see Team.cpp.
+PLACES = {"kestrel": (-20.2, 24.7, 18.5)}
 PREFIX = "Joint "
 CELL = 0.02
 REACH = 2.4  # metres checked before and behind each mark
@@ -96,7 +98,7 @@ def triangles(
     """Collect the nearby geometry of every joint in one pass over the files."""
     near: dict[int, list] = {k: [] for k in range(len(marks))}
     at = np.array([(j.x, j.y, j.z) for j in marks])
-    reach = np.array([REACH + 0.6 + j.width / 2 for j in marks])
+    reach = np.array([max(REACH, *j.reach) + 0.6 + j.width / 2 for j in marks])
     for name in names:
         path = folder / f"{name}.cny"
         doc, offset, _ = meshcheck.decode_header(path)
@@ -113,6 +115,7 @@ def triangles(
                     m = meshcheck.matrix(place["t"])
                     p = (rows["xyz"] @ m[:3, :3].T + m[:3, 3]) / 100
                     p[:, 1] *= -1
+                    p += PLACES.get(name, (0, 0, 0))
                     low, high = p.min(axis=0), p.max(axis=0)
                     hit = (at[:, 0] + reach > low[0]) & (at[:, 0] - reach < high[0])
                     hit &= (at[:, 1] + reach > low[1]) & (at[:, 1] - reach < high[1])

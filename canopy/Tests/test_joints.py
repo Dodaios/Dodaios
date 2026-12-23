@@ -26,13 +26,14 @@ class JointTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    def faults(self, *pieces, height=2, turn=0.0, width=2.4):
+    def faults(self, *pieces, height=2, turn=0.0, width=2.4, deck=None):
         """A main walk along Y ends at x = 0, where a side walk leaves along X."""
         # The exporter mirrors Y, which turns the rotation the other way.
         spin = [0, 0, -math.sin(turn / 2), math.cos(turn / 2)]
         mark = {"t": [0, 0, 0, *spin, 1.5, 1.5, 1], "w": width, "h": height}
         write(self.root, "circuit", *pieces, anchors={"Joint Side at main": mark})
         write(self.root, "campus", slab("Hall", 9000, 9000, 9100, 9100))
+        write(self.root, "kestrel", deck or slab("Pad", 9000, 9000, 9100, 9100))
         (joint,) = jointcheck.check(self.root, ("circuit",))
         self.assertEqual(joint.name, "Side at main")
         return joint.faults
@@ -150,6 +151,16 @@ class JointTests(unittest.TestCase):
         lamp = slab("Lamp", 40, -20, 80, 20, z=90, color=(30, 30, 30))
         found = self.faults(self.main, self.side, lamp)
         self.assertIn("object: Lamp stands in the way", found)
+
+    def test_a_leg_of_the_landing_deck_is_found_where_the_game_puts_it(self):
+        x, y, z = (100 * value for value in jointcheck.PLACES["kestrel"])
+        foot = [
+            ((90 - x, -y, -z), (90 - x, 40 - y, -z), (90 - x, 40 - y, 150 - z)),
+            ((90 - x, -y, -z), (90 - x, 40 - y, 150 - z), (90 - x, -y, 150 - z)),
+        ]
+        mirrored = [tuple((a, -b, c) for a, b, c in triangle) for triangle in foot]
+        found = self.faults(self.main, self.side, deck=geometry("Leg", mirrored))
+        self.assertIn("object: Leg stands in the way", found)
 
     def test_a_district_without_marks_is_no_pass(self):
         write(self.root, "circuit", self.main)

@@ -484,11 +484,12 @@ def trail_mesh(b, pts, width, level):
         [
             [
                 p + n * d + UP * (level + z)
+                # The bed runs on below the kerb, so no soil shows at the edge.
                 for d, z in (
-                    (-r - 0.054, -0.121),
-                    (-r, -0.014),
-                    (r, -0.014),
-                    (r + 0.054, -0.121),
+                    (-r - 0.12, -0.121),
+                    (-r - 0.12, -0.014),
+                    (r + 0.12, -0.014),
+                    (r + 0.12, -0.121),
                 )
             ]
             for p, _, n in path
