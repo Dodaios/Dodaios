@@ -310,11 +310,15 @@ internal static class Setup
 #endif
         try {
             if (!quiet) ShowProgress();
-            InstallStation(root);
 #if !CANOPY_TEST
             string target = Under(root, "Station\\" + StationName);
+            // An update must not bring back a shortcut that the person removed.
+            bool update = prepareOnly && File.Exists(target);
+#endif
+            InstallStation(root);
+#if !CANOPY_TEST
             try {
-                AddShortcut(target);
+                if (!update) AddShortcut(target);
             } catch (Exception ex) {
                 Trace.TraceWarning("Shortcut unavailable: {0}", ex.GetType().Name);
                 if (!quiet) MessageBox.Show(Words["shortcut"] + "\n" + target, "Canopy");

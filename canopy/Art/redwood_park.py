@@ -466,7 +466,7 @@ def tide_gardens(site):
         (-31.17, -54.52),
         (36.21, -55.72),
         (44.42, -56.41),
-        (47.163, -52.44),
+        (47.163, -49.24),
         (77.13, -38.81),
         (79.47, -34.42),
         (86.13, -33.16),
@@ -733,20 +733,19 @@ def bay(site):
         )
     # A thin boardwalk follows the cliff lip, supported in short sections on the land side.
     path = []
-    for i in range(83):
+    # It ends short of the cottage, with room for the steps.
+    for i in range(79):
         x = i * 1.291 - 54.5
         y = walk_y(x)
         # Both ends run down to the grass, so the deck can be walked onto.
-        lift = 0.554 * ramp(0.0, 6.0, min(i, 82 - i) * 1.291) + 0.03
+        lift = 0.554 * ramp(0.0, 6.0, min(i, 78 - i) * 1.291) + 0.03
         slope = 0.5 * abs(terrain_at(x, y + 1.1, True) - terrain_at(x, y - 1.1, True))
         path.append(v(x, y, terrain_at(x, y, True) + max(lift, slope + 0.03)))
     site.instance("Cliff walk", xf(), lambda b: boardwalk(b, path))
     for name, p, q in (("west", path[0], path[1]), ("east", path[-1], path[-2])):
         way = v(q.x - p.x, q.y - p.y).normalized()
-        site.instance(
-            f"Cliff steps, {name}", xf(), lambda b: deck_steps(b, p, way)
-        )
-        joint(f"Cliff walk, {name} end", *p, way, 1.9, steps=True)
+        site.instance(f"Cliff steps, {name}", xf(), lambda b: deck_steps(b, p, way))
+        joint(f"Cliff walk, {name} end", *p, -way, 1.9, steps=True)
 
 
 def deck_steps(b, end, way):

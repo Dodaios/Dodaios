@@ -16,6 +16,7 @@ _SETUP = b"Pinned offline installer for isolated tests"
 _PIN = hashlib.sha256(_SETUP).hexdigest()
 _OLD = ("0.6.0", "a" * 64)
 _NEW = ("0.6.3", "b" * 64)
+_GAME = {"Canopy.exe": b"game", "Scene/campus.cny": b"scene", "Scene/mesa.cny": b"mesa"}
 
 
 class Campus:
@@ -39,12 +40,18 @@ class Campus:
 
     def release(self, release: tuple[str, str]) -> None:
         version, digest = release
-        text = json.dumps({"version": version, "sha256": digest})
+        files = {
+            name: {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+            for name, data in _GAME.items()
+        }
+        text = json.dumps({"version": version, "sha256": digest, "files": files})
         (self.station / "package.json").write_text(text, encoding="utf-8")
 
     def played(self, release: tuple[str, str] = _OLD) -> None:
         runtime = self.home / "Runtime"
-        runtime.mkdir(exist_ok=True)
+        for name, data in _GAME.items():
+            (runtime / name).parent.mkdir(parents=True, exist_ok=True)
+            (runtime / name).write_bytes(data)
         text = json.dumps({"sha256": release[1]})
         (runtime / ".canopy-release.json").write_text(text, encoding="utf-8")
 
@@ -59,6 +66,7 @@ class Campus:
             self.running = False
         if path == "/manage/install":
             if self.unpacks:
+                (self.home / "Runtime").rename(self.home / "Preserved-1")
                 self.played(_NEW)
                 self.session["installed"] = True
             else:
@@ -122,7 +130,7 @@ def test_a_station_without_a_readable_version_counts_as_older(campus: Campus, co
     assert canopy_update.update_installed_studio() == "updated"
 
 
-@pytest.mark.parametrize("version", ["0.6.3", "0.6.10", "1.0"])
+@pytest.mark.parametrize("version", ["0.6.3", "0.6.10", "1.0", "0.7.0-rc1", "0.6.3+local"])
 def test_the_same_or_a_newer_campus_opens_without_reading_the_large_package(
     campus: Campus, monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:
@@ -133,6 +141,52 @@ def test_the_same_or_a_newer_campus_opens_without_reading_the_large_package(
     )
     assert canopy_update.update_installed_studio() == "current"
     assert not campus.events
+
+
+def test_the_replaced_game_leaves_the_disk_but_no_file_of_the_person(campus: Campus) -> None:
+    earlier = campus.home / "Preserved-0"
+    earlier.mkdir()
+    (earlier / "Canopy.exe").write_bytes(_GAME["Canopy.exe"])
+    campus.played()
+    runtime = campus.home / "Runtime"
+    (runtime / "Scene/mesa.cny").write_bytes(b"MESA")
+    (runtime / "Saved").mkdir()
+    (runtime / "Saved/photo.png").write_bytes(b"mine")
+    assert canopy_update.update_installed_studio() == "updated"
+    rest = campus.home / "Preserved-1"
+    left = {p.relative_to(rest).as_posix() for p in rest.rglob("*") if p.is_file()}
+    assert left == {"Scene/mesa.cny", "Saved/photo.png"}
+    assert (earlier / "Canopy.exe").is_file()
+
+
+def test_an_untouched_replaced_game_is_removed_completely(campus: Campus) -> None:
+    campus.played()
+    assert canopy_update.update_installed_studio() == "updated"
+    assert not (campus.home / "Preserved-1").exists()
+    assert (campus.home / "Runtime/Canopy.exe").is_file()
+
+
+def test_the_inventory_never_reaches_outside_the_replaced_game(tmp_path: Path) -> None:
+    other = tmp_path / "other.txt"
+    other.write_bytes(b"game")
+    folder = tmp_path / "Preserved-1"
+    folder.mkdir()
+    entry = {"size": 4, "sha256": hashlib.sha256(b"game").hexdigest()}
+    canopy_update._discard_game(folder, {"../other.txt": entry, str(other): entry})
+    assert other.is_file()
+
+
+def test_a_file_that_appears_while_the_station_closes_stops_the_update(
+    campus: Campus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def planted(marker: Path) -> bool:
+        campus.package.with_name("version.dll").write_bytes(b"planted")
+        return True
+
+    monkeypatch.setattr(canopy_update, "_released", planted)
+    with pytest.raises(ValueError, match="beside"):
+        canopy_update.update_installed_studio()
+    assert "setup" not in campus.events
 
 
 def test_the_game_stays_uninstalled_when_the_person_never_installed_it(campus: Campus) -> None:

@@ -22,13 +22,14 @@ marked in the exported scene: 115 joints in Redwood Grove, 20 at the circuit,
 14 at the port and 12 in the canyon. `Tools/jointcheck.py` reads the same
 files as the game and rejects a hole, a step above 15 mm, two surfaces within
 2.5 mm, an edge course inside another way and an object standing in the way.
-The same marks applied to 0.6.0 gave 115 faulty joints, to 0.6.2 it was 26,
+The same marks applied to 0.6.0 gave 119 faulty joints, to 0.6.2 it was 25,
 and 0.6.3 has none. The build stops when a joint fails.
 
-36 of the marks lie at a door or at the head of a flight of stairs. A step is
-right there, so the audit only looks for two surfaces in one plane. It does
-not judge light, colour or plants at the edge of a way either. The release
-was therefore also photographed at each mark.
+The audit covers 72 % of the width of each way, and a middle strip of the
+station squares. 36 of the marks lie at a door or at a flight of stairs. A
+step is right there, so only the level way in front of it is held to these
+limits. The audit does not judge light, colour or plants at the edge of a way.
+The release was therefore also photographed at each mark.
 
 An installed campus is replaced by the pinned release when it is opened from
 the Windows desktop app. On macOS and Linux an older campus still opens, and

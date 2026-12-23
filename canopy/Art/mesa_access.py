@@ -332,7 +332,7 @@ def upper_walk(b):
         (12.44, 0, 0.091),
         (18.733, 0.051, 0.172),
         (17.449, 8.734, 0.76),
-        (8.886, 11.741, 0.835),
+        (8.886, 11.741, 0.825),
         21,
     )
     path = frames(pts, False)
@@ -396,7 +396,7 @@ def apron(site):
         "Compass deck", xf(world(SPAN + 3.46, 12.148, RIDGE + 0.815), YAW), overlook
     )
     site.instance("Rim approach", xf(world(SPAN, 0, RIDGE), YAW), upper_walk)
-    joint("Main entrance", 0, -24.4, WALK, (0, -1), 7, steps=True)
+    joint("Main entrance", 0, -25.16, WALK, (0, 1), 7, steps=True, reach=(2.4, 0.5))
     for name, u, w, z, s in (
         ("Rim approach at tram stair", 12.3, 0, 0.089, 1),
         ("Rim approach at compass deck", 9.4, 11.6, 0.82, -1),

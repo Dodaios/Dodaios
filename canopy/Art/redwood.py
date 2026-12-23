@@ -392,7 +392,7 @@ def crossing_work(site):
             [c for c, _, _ in CROSSES].index(center)
         ]
         joint(f"Creek bridge at hall, {name}", *enter, normal, width, reach=(2.0, 2.4))
-    joint("Main entrance", 0, -23.6, WALK, (0, -1), 7, steps=True)
+    joint("Main entrance", 0, -25.16, WALK, (0, 1), 7, steps=True, reach=(2.4, 0.5))
     for p in SEATING:
         angle = pi / 2 if abs(p.x) > 35 else 0
         site.instance("Red cedar bench", xf(p - UP * 0.341, angle), bench)

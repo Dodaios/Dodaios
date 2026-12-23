@@ -280,7 +280,7 @@ def build(s):
     promenade(s)
     landing(s, 19.1)
     pier = s.asset("Mooring jetty")
-    joint("Main entrance", 0, -24.6, LAND, (0, -1), 7, steps=True)
+    joint("Main entrance", 0, -25.16, LAND, (0, 1), 7, steps=True, reach=(2.4, 0.5))
     joint(
         "Promenade at dock road",
         -44.175,

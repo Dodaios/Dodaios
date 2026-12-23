@@ -696,7 +696,7 @@ def periphery(site, path):
     site.section("Service road")
     site.instance("Perimeter road", xf(), lambda b: perimeter_lane(b, path))
     footways(path)
-    joint("Main entrance", 0, -23.66, -0.43, (0, -1), 7, steps=True)
+    joint("Main entrance", 0, -25.16, -0.43, (0, 1), 7, steps=True, reach=(0.4, 0.5))
     for side in (-1, 1):
         for y in (-29.17, -25.241, -21.722):
             pt = min(

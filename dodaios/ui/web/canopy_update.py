@@ -12,8 +12,10 @@ explicit choice of the person.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -30,6 +32,7 @@ from dodaios.ui.web import canopy_download, canopy_start
 log = logging.getLogger(__name__)
 _STATION = ("127.0.0.1", 7820)
 _APP = "dodaios-canopy"
+_GAME_MARKER = ".canopy-release.json"
 _SETUP_SECONDS = 600
 _GAME_SECONDS = 900
 _STOP_SECONDS = 60
@@ -46,9 +49,9 @@ def _record(path: Path) -> dict[str, Any]:
 
 
 def _version(value: object) -> tuple[int, ...]:
-    """Releases carry plain dotted numbers. Anything else counts as older."""
-    text = value if isinstance(value, str) else ""
-    return tuple(map(int, text.split("."))) if re.fullmatch(r"\d+(\.\d+){0,3}", text) else ()
+    """The leading numbers of a release. A campus without any counts as older."""
+    found = re.match(r"\d+(\.\d+){0,3}", value) if isinstance(value, str) else None
+    return tuple(map(int, found[0].split("."))) if found else ()
 
 
 def _is_older(station: Path) -> bool:
@@ -59,7 +62,7 @@ def _is_older(station: Path) -> bool:
 
 def _game_is_behind(root: Path) -> bool:
     """A person who played before has a game. It must match the station."""
-    game = _record(root / "Runtime" / ".canopy-release.json").get("sha256")
+    game = _record(root / "Runtime" / _GAME_MARKER).get("sha256")
     return game is not None and game != _record(root / "Station" / "package.json").get("sha256")
 
 
@@ -143,19 +146,46 @@ def _install_game() -> None:
     raise ValueError("The campus game was not ready in time")
 
 
+def _require_alone(setup: Path) -> None:
+    if [item.name for item in setup.parent.iterdir()] != [setup.name]:
+        raise ValueError("Unexpected file beside the campus package")
+
+
+def _discard_game(folder: Path, files: dict[str, Any]) -> None:
+    """Remove the replaced game, 1.4 GB, but nothing a person added or changed."""
+    root = folder.resolve()
+    parents = {folder}
+    for name, expected in files.items():
+        path = folder / name
+        # A link, or a name that leaves the folder, resolves to another place.
+        place = path.resolve()
+        if place != root / name or root not in place.parents or not path.is_file():
+            continue
+        if path.stat().st_size == expected.get("size"):
+            with path.open("rb") as stream:
+                same = hashlib.file_digest(stream, "sha256").hexdigest() == expected.get("sha256")
+            if same:
+                path.unlink()
+                parents.update(p for p in path.parents if folder in p.parents)
+    (folder / _GAME_MARKER).unlink(missing_ok=True)
+    for parent in sorted(parents, key=lambda p: len(p.parts), reverse=True):
+        if not os.listdir(parent):
+            parent.rmdir()
+
+
 def _replace_station(setup: Path, station: Path) -> None:
     """Run the pinned setup while nobody can exchange it or put files beside it."""
     with ExitStack() as locks:
         canopy_download._require_directory(setup.parent)
         locks.enter_context(canopy_start._open_shared_read(setup))
         canopy_download._require_directory(setup.parent)
-        if [item.name for item in setup.parent.iterdir()] != [setup.name]:
-            raise ValueError("Unexpected file beside the campus package")
+        _require_alone(setup)
         if not canopy_download._verified(setup, setup.lstat(), current=True):
             raise ValueError("Unverified campus package")
         kept = set(station.parent.glob("PreviousStation-*"))
         _stop_station(station)
         log.info("Updating the installed campus to %s", canopy_download.CANOPY_VERSION)
+        _require_alone(setup)  # Hashing and closing the station took a while.
         result = subprocess.run(
             [str(setup), "--prepare-only"],
             cwd=setup.parent,
@@ -194,6 +224,8 @@ def update_installed_studio() -> str:
         return "current"
     pin = canopy_download.CANOPY_SETUP_SHA256
     setup = root / "Packages" / "Canopy" / pin / "Canopy-Setup.exe"
+    replaced = _record(station / "package.json").get("files")
+    kept = set(campus.glob("Preserved-*"))
     with canopy_start._LOCK:
         if _is_older(station):
             if not setup.is_file():
@@ -203,4 +235,9 @@ def update_installed_studio() -> str:
     canopy_start.start_installed_studio("win32")
     if _game_is_behind(campus):
         _install_game()
+        for folder in set(campus.glob("Preserved-*")) - kept:
+            try:
+                _discard_game(folder, replaced if isinstance(replaced, dict) else {})
+            except OSError as exc:
+                log.warning("The replaced campus game stays on disk (%s)", exc)
     return "updated"

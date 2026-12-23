@@ -266,6 +266,8 @@ class Network:
                     )
                     way = self._heading(j, x, y, out / max(hypot(*out), 1e-6))
                     side = float(np.ptp(at @ (-way[1], way[0])))
+                    if self.lines[j] is None:
+                        side = min(side, 4.0)  # a square is open at its whole side
                     name = f"{self.names[j]} at {self.names[i]}"
                     yield (
                         name if count == 1 else f"{name} {count}",
@@ -300,7 +302,7 @@ class Network:
 
     def _run(self, field, x, y, way, width=1.0):
         """How far a corridor of this width stays inside a field."""
-        need = min(1.2, 0.36 * width) + 0.14
+        need = max(0.4, 0.36 * width) + 0.14
         t = np.arange(0.1, 2.45, 0.1)
         px, py = x + way[0] * t, y + way[1] * t
         stop = np.flatnonzero(

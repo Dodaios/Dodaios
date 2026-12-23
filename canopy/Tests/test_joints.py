@@ -26,11 +26,11 @@ class JointTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    def faults(self, *pieces, height=2, turn=0.0):
+    def faults(self, *pieces, height=2, turn=0.0, width=2.4):
         """A main walk along Y ends at x = 0, where a side walk leaves along X."""
         # The exporter mirrors Y, which turns the rotation the other way.
         spin = [0, 0, -math.sin(turn / 2), math.cos(turn / 2)]
-        mark = {"t": [0, 0, 0, *spin, 1.5, 1.5, 1], "w": 2.4, "h": height}
+        mark = {"t": [0, 0, 0, *spin, 1.5, 1.5, 1], "w": width, "h": height}
         write(self.root, "circuit", *pieces, anchors={"Joint Side at main": mark})
         write(self.root, "campus", slab("Hall", 9000, 9000, 9100, 9100))
         (joint,) = jointcheck.check(self.root, ("circuit",))
@@ -50,6 +50,42 @@ class JointTests(unittest.TestCase):
         step = self.faults(self.main, high)
         self.assertTrue(any(f.startswith("step: 4.0 cm") for f in step), step)
         self.assertEqual(self.faults(self.main, high, height=3), [])
+
+    def test_the_way_to_a_flight_of_stairs_is_still_checked(self):
+        high = slab("Side", 0, -120, 400, 120, z=15)
+        for name, main in (
+            ("hole", slab("Main", -60, -400, 0, 400)),
+            ("step", slab("Main", -400, -400, -80, 400)),
+        ):
+            more = [slab("Rest", -80, -400, 0, 400, z=5)] if name == "step" else []
+            found = self.faults(main, high, *more, height=3)
+            self.assertTrue(any(f.startswith(name) for f in found), found)
+        post = slab("Post", -80, -20, -60, 20, z=90)
+        self.assertIn(
+            "object: Post stands in the way",
+            self.faults(self.main, high, post, height=3),
+        )
+
+    def test_a_step_that_crosses_the_way_at_an_angle_is_found(self):
+        for degrees in range(-40, 41, 5):
+            lean = 400 * math.tan(math.radians(degrees))
+            low = [(-400, 400), (-400, -400), (60 - lean, -400), (60 + lean, 400)]
+            high = [(60 + lean, 400), (60 - lean, -400), (900, -400), (900, 400)]
+            parts = []
+            for name, ring, z in (("Low", low, 0), ("High", high, 4)):
+                a, b, c, d = ((x, -y, z) for x, y in ring)
+                parts.append(geometry(name, [(a, b, c), (a, c, d)], color=STONE))
+            found = self.faults(*parts)
+            self.assertTrue(
+                any(f.startswith("step: 4.0 cm") for f in found), (degrees, found)
+            )
+
+    def test_the_whole_width_of_a_road_is_checked(self):
+        wide = slab("Side", 0, -400, 400, 400)
+        self.assertEqual(self.faults(self.main, wide, width=8), [])
+        low = slab("Side", 0, -400, 400, 180), slab("Low", 0, 180, 400, 400, z=-10)
+        found = self.faults(self.main, *low, width=8)
+        self.assertTrue(any("ledge" in f for f in found), found)
 
     def test_the_mark_turns_with_its_way(self):
         north = slab("Side", -120, 0, 120, 400)

@@ -138,11 +138,12 @@ def triangles(
 def corridor(joint: Joint) -> tuple[np.ndarray, np.ndarray]:
     """The strip people walk along. Half a cell off the mark, so that no
     sample falls exactly on a shared edge."""
-    half = max(0.4, min(1.2, 0.36 * joint.width))
+    half = max(0.4, 0.36 * joint.width)
+    cols = max(13, round(half / 0.1) + 1)
     return (
         np.arange(CELL / 2 - joint.reach[0], joint.reach[1], CELL),
         # Uneven columns, or a deck with boards along the way looks all gaps.
-        np.linspace(-half, half, 13) + 0.03 * np.sin(2.4 * np.arange(13)),
+        np.linspace(-half, half, cols) + 0.03 * np.sin(2.4 * np.arange(cols)),
     )
 
 
@@ -227,6 +228,22 @@ def longest(mask: np.ndarray) -> int:
     return int(best.max(initial=0))
 
 
+def lips(rise: np.ndarray, reach: int) -> tuple[int, int]:
+    """Follow an edge from column to column, as it may cross the way at an angle.
+    Return how many columns the longest one spans, and the row where it ends."""
+    best = (0, 0)
+    for edge in (rise > STEP, rise < -STEP):
+        run = np.zeros(len(rise), int)
+        for column in edge.T:
+            wide = np.pad(run, reach)
+            near = np.max(
+                [wide[k : k + len(run)] for k in range(2 * reach + 1)], axis=0
+            )
+            run = np.where(column, near + 1, 0)
+            best = max(best, (int(run.max()), int(run.argmax())))
+    return best
+
+
 def inspect(joint: Joint, near: list) -> None:
     u, v = corridor(joint)
     rows, cols = len(u), len(v)
@@ -237,19 +254,24 @@ def inspect(joint: Joint, near: list) -> None:
         pair = tuple(sorted((names[one], names[two])))
         stacked[pair] = stacked.get(pair, 0) + 1
     smooth = over_gaps(over_gaps(top, 2).T, 1).T
-    total = rows * cols
+    if joint.steps:
+        # Stairs or a sill follow. The way that leads there is still level.
+        smooth = smooth[u < -2 * CELL]
+    total = max(smooth.size, 1)
     holes = int(np.isnan(smooth).sum())
-    if holes > 0.004 * total and not joint.steps:
+    if holes > 0.004 * total:
         joint.faults.append(
             f"hole: {100 * holes / total:.1f} % of the way has no surface"
         )
-    if not joint.steps:
-        rise = np.abs(np.diff(smooth, axis=0))
-        bad = np.nanmax(rise, initial=0) if np.isfinite(rise).any() else 0
+    if len(smooth) > 1:
+        rise = np.diff(smooth, axis=0)
+        reach = int(np.ceil((v[-1] - v[0]) / (cols - 1) / CELL)) + 1
+        across = (np.abs(rise) > STEP).sum(axis=1)
+        span, i = lips(rise, reach)
         # A single line over a fixing or a pebble is no edge across the way.
-        across = (rise > STEP).sum(axis=1)
-        if across.max(initial=0) >= 3:
-            i = int(across.argmax())
+        if across.max() >= 3 or span >= 4:
+            i = int(across.argmax()) if across.max() >= 3 else i
+            bad = np.nanmax(np.abs(rise[max(0, i - reach) : i + reach + 1]))
             at = (i + 1) * CELL - joint.reach[0]
             joint.faults.append(f"step: {100 * bad:.1f} cm, {at:+.2f} m from the mark")
         # A ledge that runs along the way divides it into two levels. Ground that
@@ -290,8 +312,8 @@ def inspect(joint: Joint, near: list) -> None:
             line = (np.abs(paint - kerb).max(axis=2) <= 2) & level
             if longest(line) * CELL > 0.45:
                 joint.faults.append("kerb: the edge of one way lies inside the other")
-    if not joint.steps:
-        for name in sorted(obstacles(joint, near, u, v, smooth)):
+    if len(smooth) > 1:
+        for name in sorted(obstacles(joint, near, u[: len(smooth)], v, smooth)):
             joint.faults.append(f"object: {name} stands in the way")
 
 
