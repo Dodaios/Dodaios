@@ -37,8 +37,8 @@ these rules when you change one of them.
 - The click starts the station and the window at the same time. The station
   starts the game before the window connects (`CANOPY_ARRIVAL`).
 - The station recognizes an unchanged installation by the identity, size and
-  times of its files. The full hash of every file follows when the scene is
-  open. A mismatch stops the game and asks for a repair. A changed, moved or
+  times of its files. The full hash of every file follows 25 seconds later.
+  A mismatch stops the game and asks for a repair. A changed, moved or
   new installation is hashed before its first start.
 - `Draft.cpp` reads the scene libraries on worker threads while the engine
   starts. It fills the render buffers directly. Do not build a mesh
