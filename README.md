@@ -12,8 +12,8 @@
 <h3 align="center">Stop managing your coding agents by hand.</h3>
 
 <p align="center">
-  <strong>Dodaios</strong> is an open-source desktop app that puts one personal assistant above your coding tools.<br>
-  Describe what you need by text or voice — it pulls earlier project decisions, writes repo-grounded briefs for Claude Code, Codex, Cursor CLI, and OpenCode on your own plans, keys, or local models, runs them in parallel, and brings the results back to one chat.
+  <strong>Dodaios</strong> is your open-source personal AI agent for software development.<br>
+  Describe what you need by text or voice. It pulls earlier project decisions, writes repo-grounded briefs for Claude Code, Codex, Cursor CLI, and OpenCode on your own plans, keys, or local models, runs them in parallel, and brings the results back to one chat.
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@
 ![Dodaios desktop demo: the assistant briefs Codex to check speed settings across ten runners and Antigravity to add inline reply quotes, then brings both results back to the same chat.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
 
 <p align="center">
-  <sub>Scripted walkthrough in the Dodaios desktop app: one assistant briefs two coding tools on separate tasks — speed-mode checks across ten runners and inline reply quotes — and brings both results back to the same chat.</sub>
+  <sub>Scripted walkthrough in the Dodaios desktop app: one assistant briefs two coding tools on separate tasks (speed-mode checks across ten runners and inline reply quotes) and brings both results back to the same chat.</sub>
 </p>
 
 ## Install
@@ -59,13 +59,13 @@ Requires 64-bit [Windows, macOS (with Xcode Command Line Tools), or glibc-based 
 
 ## Why Dodaios
 
-Running five coding-agent tabs side by side still leaves you as the full-time project manager — repeating yesterday's decisions, writing prompts by hand, switching windows, and checking whether each tool actually tested what it changed.
+Running five coding-agent tabs side by side still leaves you as the full-time project manager: repeating yesterday's decisions, writing prompts by hand, switching windows, and checking whether each tool actually tested what it changed.
 
 Dodaios sits one layer above your coding tools and keeps the full Agentic IDE right beside the chat.
 
 - **One assistant that remembers, clarifies, and delegates.** Describe a change by text or voice. The assistant looks up earlier project decisions in its [conversation log](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md), asks a focused question when requirements are ambiguous, writes [repo-grounded briefs](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) with real file paths and test commands, dispatches your coding tools, and reports back in the same thread.
 - **Full Agentic IDE in the same window.** Click any delegated task to inspect its live [coding thread](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md), compare up to four threads side by side, read diffs, run tests in the terminal grid, isolate edits in Git worktrees, or review pull requests in [Code Review](https://github.com/Dodaios/Dodaios/blob/main/docs/code-review.md). Switching views never stops a running tool.
-- **Multi-model Team Threads.** Give one prompt to 2–8 coding agents across different model families in a [Team Thread](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-team-threads.md). An app-level coordinator runs independent plans, mutual critiques, a shared master plan, implementation, and cross-model review until every reviewer explicitly approves — with no manual copy-pasting between models.
+- **Multi-model Team Threads.** Give one prompt to 2–8 coding agents across different model families in a [Team Thread](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-team-threads.md). An app-level coordinator runs independent plans, mutual critiques, a shared master plan, implementation, and cross-model review until every reviewer explicitly approves, with no manual copy-pasting between models.
 - **Your subscriptions, API keys, or local models.** Dodaios drives each coding CLI through its own official binary, keeping its native tools, skills, MCP servers, and logins. Switch providers mid-thread with automatic context handover (including optional failover on rate limits), or run locally with [Ollama](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) models clearly labeled local vs. cloud.
 - **Diff checks, not just "all tests passed".** For runs the assistant delegates, [coding-run verification](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) records the commit, CLI version, and diff, scans for weakened or deleted checks, and fetches GitHub check status for that commit before you merge.
 - **Voice, phone, and remote machines.** [Dictate](https://github.com/Dodaios/Dodaios/blob/main/docs/product/everyday-use/dictation.md) with optional offline local speech recognition (NVIDIA Parakeet), pair your phone via QR code with the [mobile web app](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md) to approve commands and follow progress on the go, or hand off uncommitted work over SSH with [session handoff](https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md).
@@ -82,7 +82,7 @@ The same workspace also includes docs, decks, sheets, and whiteboards ([nodes](h
 ## Quick start
 
 1. **Launch Dodaios** from your applications menu or run `dodaios` in a terminal.
-2. **Connect a model and a coding CLI** in [first-run setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md) — add an API key, sign in to an existing CLI (`claude`, `codex`, etc.), or pick a local Ollama model.
+2. **Connect a model and a coding CLI** in [first-run setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md). Add an API key, sign in to an existing CLI (`claude`, `codex`, etc.), or pick a local Ollama model.
 3. **Open a trusted repository and give it a real task.** For a read-only first run, choose **Plan** mode and ask the assistant to trace a bug or review an open branch without editing files.
 
 ## Good to know

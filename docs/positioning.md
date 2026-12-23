@@ -10,7 +10,7 @@ Developers who already use one or more coding CLIs (Claude Code, Codex, Cursor C
 
 > **Stop managing your coding agents by hand.**
 >
-> Dodaios is an open-source desktop app that puts one personal assistant above your coding tools. Describe what you need by text or voice — it pulls earlier project decisions, writes repo-grounded briefs for Claude Code, Codex, Cursor CLI, and OpenCode on your own plans, keys, or local models, runs them in parallel, and brings the results back to one chat.
+> Dodaios is your open-source personal AI agent for software development. Describe what you need by text or voice. It pulls earlier project decisions, writes repo-grounded briefs for Claude Code, Codex, Cursor CLI, and OpenCode on your own plans, keys, or local models, runs them in parallel, and brings the results back to one chat.
 
 The personal assistant can look up earlier decisions and pass them to coding tools. Long histories are summarized and can miss older wording. [Conversation history](adr/0045-lead-keeps-one-endless-conversation.md) and [recall](lead-recall.md) explain the scope.
 
