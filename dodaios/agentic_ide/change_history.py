@@ -37,6 +37,8 @@ def _raw(root: Path, args: list[str], data: bytes = b"") -> bytes:
         timeout=30,
         check=False,
     )
+    if args[0] == "check-ignore" and result.returncode == 1:
+        return b""  # No paths matched.
     if result.returncode:
         raise ChangeError("history")
     return result.stdout
@@ -90,6 +92,8 @@ def safe_path(root: Path, folder: Path, name: str) -> Path:
             break
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
             raise ChangeError("unsupported")
+        if parent != path and (parent / ".git").exists():
+            raise ChangeError("unsupported")
         if parent == path and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
             raise ChangeError("unsupported")
     if path.resolve() != path or not path.parent.is_dir():
@@ -130,6 +134,38 @@ def _crlf_paths(root: Path, deleted: list[str]) -> set[str]:
     return result
 
 
+def ignored_paths(root: Path, paths: list[str]) -> set[str]:
+    """An untracked file may have become private since the turn was captured."""
+    if not paths:
+        return set()
+    names = b"".join(name.encode() + b"\0" for name in paths)
+    raw = _raw(root, ["check-ignore", "-z", "--stdin"], names)
+    return {name.decode() for name in raw.split(b"\0") if name}
+
+
+def _eligible_files(
+    root: Path, folder: Path, records: list[bytes]
+) -> list[tuple[str, str, str, int, bool]]:
+    changes = []
+    for meta, name in zip(records[::2], records[1::2], strict=True):
+        left, right, old, new, _ = meta[1:].decode("ascii").split()
+        path = name.decode("utf-8", "replace")
+        modes = {left, right} - {"000000"}
+        mode = 0o755 if "100755" in modes else 0o644
+        blocked = len(modes) != 1 or not modes <= {"100644", "100755"}
+        if not blocked:
+            try:
+                safe_path(root, folder, path)
+            except (ChangeError, OSError):  # Keep the path visible but never load its contents.
+                blocked = True
+        changes.append((path, old, new, mode, blocked))
+    ignored = ignored_paths(root, [path for path, *_, blocked in changes if not blocked])
+    return [
+        (path, old, new, mode, blocked or path in ignored)
+        for path, old, new, mode, blocked in changes
+    ]
+
+
 def _read_turn(root: Path, folder: Path, before: str, commit: str) -> list[Change]:
     raw = _raw(
         root,
@@ -152,19 +188,14 @@ def _read_turn(root: Path, folder: Path, before: str, commit: str) -> list[Chang
     records = raw.rstrip(b"\0").split(b"\0") if raw else []
     if len(records) > 400:
         raise ChangeError("unsupported")
-    changes = []
-    objects: dict[str, None] = {}
-    for meta, name in zip(records[::2], records[1::2], strict=True):
-        left, right, old, new, _ = meta[1:].decode("ascii").split()
-        path = name.decode("utf-8", "replace")
-        modes = {left, right} - {"000000"}
-        mode = 0o755 if "100755" in modes else 0o644
-        blocked = len(modes) != 1 or not modes <= {"100644", "100755"}
-        if not blocked:
-            for oid in (old, new):
-                if oid.strip("0"):
-                    objects[oid] = None
-        changes.append((path, old, new, mode, blocked))
+    changes = _eligible_files(root, folder, records)
+    objects = dict.fromkeys(
+        oid
+        for _, old, new, _, blocked in changes
+        if not blocked
+        for oid in (old, new)
+        if oid.strip("0")
+    )
     blobs = _blobs(root, list(objects), MAX_BYTES)
     crlf = _crlf_paths(root, [path for path, _, new, _, _ in changes if not new.strip("0")])
     files = []
@@ -172,7 +203,6 @@ def _read_turn(root: Path, folder: Path, before: str, commit: str) -> list[Chang
         try:
             if blocked:
                 raise ChangeError("unsupported")
-            safe_path(root, folder, path)
             previous = _text(old, blobs)
             if path in crlf and previous and "\r" not in previous:
                 previous = previous.replace("\n", "\r\n")

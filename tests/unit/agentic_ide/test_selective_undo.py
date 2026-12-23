@@ -104,6 +104,21 @@ def test_turn_undo_redo_and_reopen(example, tmp_path):
     assert done.status_code == 200, done.text
     assert path.read_bytes() == original.replace(b"ocean", b"sand")
     assert client.post(url + "/apply", json=apply).status_code == 409
+    entries = [
+        event["payload"]
+        for event in rig.stored(rig.sids[0])
+        if event["kind"] == "notice" and event["payload"].get("kind") == "turn_edit"
+    ]
+    assert entries == [
+        {
+            "kind": "turn_edit",
+            "turn_id": url.split("/")[-2],
+            "action": done.json()["action"],
+            "redo": True,
+            "count": 1,
+            "file": "app.py",
+        }
+    ]
 
     # Load a fresh service and a fresh connection from the durable event log.
     db = tmp_path / "chat.db"
@@ -118,12 +133,15 @@ def test_turn_undo_redo_and_reopen(example, tmp_path):
         assert len(store.list_events_of(sid, ["turn_finished"])) == 3
         action = client.get(url).json()["actions"][0]
         assert action["id"] == done.json()["action"]
+        assert store.list_events_of(sid, ["notice"])[-1]["payload"] == entries[0]
         path.write_bytes(b"# later\r\n" + path.read_bytes())
         redo = {**selected, "source": action["id"]}
         assert client.get(url, params={"source": action["id"]}).json()["redo"]
         again = client.post(url + "/preview", json=redo).json()
         applied = client.post(url + "/apply", json={**redo, "token": again["token"]})
         assert applied.status_code == 200, applied.text
+        latest = store.list_events_of(sid, ["notice"])[-1]["payload"]
+        assert latest["action"] == applied.json()["action"] and not latest["redo"]
         assert path.read_bytes() == b"# later\r\n" + original
         assert _git(repo, "diff", "--cached") == staged
         assert (repo / "private.txt").read_text() == "unrelated"
@@ -325,3 +343,42 @@ def test_same_size_edit_in_one_timestamp_tick_is_checkpointed(tmp_path: Path) ->
     assert _git(repo, "show", f"{cp.commit}:app.py") == "v2\n"
     assert index.read_bytes() == staged
     assert index.stat().st_mtime == stamp[1]
+
+
+def test_new_ignore_rule_and_nested_repository_protect_later_work(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    start = TurnStart()
+    local = repo / "local notes.txt"
+    nested = repo / "sub" / "app.py"
+    try:
+        start.capture(str(repo))
+        nested.parent.mkdir()
+        nested.write_bytes(b"nested file\n")
+        local.write_bytes(b"turn edit\n")
+        cp = capture_turn_checkpoint(repo, "s", "t", start)
+    finally:
+        start.close()
+    assert cp and cp.before
+    book = history(str(repo), "s", "t", cp.to_dict(), "turn")
+    preview = selective_undo.plan(book, ["0.0"], {}, "")
+    (repo / ".gitignore").write_bytes(b"local notes.txt\n")
+    with pytest.raises(ChangeError, match="unsupported"):
+        preview.apply(book, preview.token())
+    (nested.parent / ".git").mkdir()
+    blocked = history(str(repo), "s", "t", cp.to_dict(), "turn")
+    assert len(blocked.changes) == 2
+    assert all(c.blocked and c.after is None for c in blocked.changes)
+    assert local.read_bytes() == b"turn edit\n" and nested.read_bytes() == b"nested file\n"
+
+
+def test_new_commit_invalidates_preview_even_with_unchanged_files(example):
+    rig, client, url = example
+    selected = {"selected": ["0.0"]}
+    preview = client.post(url + "/preview", json=selected).json()
+    path = Path(rig.cwd) / "app.py"
+    original = path.read_bytes()
+    _git(Path(rig.cwd), "commit", "--allow-empty", "-m", "New checkout state")
+    response = client.post(url + "/apply", json={**selected, "token": preview["token"]})
+    assert response.status_code == 409 and response.json()["detail"] == "stale"
+    assert path.read_bytes() == original
+    assert not client.get(url).json()["actions"]

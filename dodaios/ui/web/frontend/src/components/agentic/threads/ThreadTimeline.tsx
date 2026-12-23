@@ -57,7 +57,7 @@ import { sentCommandSpan } from "@/components/agentchat/typeahead";
 import { PlanCard, PlanList, planParts, planText } from "./ThreadPlan";
 import { compactionInfo, isCompaction } from "@/components/agentchat/compaction";
 import "./threadCompaction.css";
-import { TimeMachine } from "./TimeMachine";
+import { TimeMachine, TimeMachineNotice } from "./TimeMachine";
 import { CopyButton, ForkButton, ReadAloudButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
 import { SentQuoteBlocks } from "./ComposerQuoteStrip";
 import { SelectionActionBar } from "./SelectionActionBar";
@@ -1135,6 +1135,8 @@ const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisable
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
     if (item.inWorkLog) return null;
+    if (item.kind === "turn_edit") return <ThreadSessionId.Consumer>{id =>
+      <TimeMachineNotice item={item} sessionId={id} disabled={revertDisabled} />}</ThreadSessionId.Consumer>;
     const quiet = quietNoticeLine(item);
     if (quiet) return quiet;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;
