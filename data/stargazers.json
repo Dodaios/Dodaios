@@ -1,10 +1,10 @@
 {
   "repo": "Dodaios/Dodaios",
-  "count": 502,
+  "count": 503,
   "forks": 216,
-  "placed": 109,
-  "stated": 130,
-  "generatedAt": "2026-12-25T11:52:03.509Z",
+  "placed": 110,
+  "stated": 131,
+  "generatedAt": "2026-12-25T16:36:19.127Z",
   "clusters": [
     {
       "lat": 22.687,
@@ -550,6 +550,13 @@
       "lon": 151.183,
       "label": "Sydney",
       "country": "Australia",
+      "count": 1
+    },
+    {
+      "lat": 35.674,
+      "lon": 51.422,
+      "label": "Tehran",
+      "country": "Iran",
       "count": 1
     },
     {
