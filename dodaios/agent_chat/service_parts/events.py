@@ -262,6 +262,13 @@ class EventsMixin(_HostBase):
             self._media_calls[call_key] = name, is_node_inspection(name, payload.get("input"))
 
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:
+        # Every runner's reply passes here, so no reader sees the raw block.
+        event, suggestion = _s.turn_prompts.take_next_message(event)
+        await self._deliver(session_id, event)
+        if suggestion is not None:
+            await self._deliver(session_id, suggestion)
+
+    async def _deliver(self, session_id: str, event: dict[str, Any]) -> None:
         # One delivery path for every runner. Normalize only finished receipts;
         # token deltas and voice-critical streaming never perform file I/O.
         owner = await self._event_vault_owner(session_id)

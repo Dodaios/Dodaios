@@ -13,6 +13,7 @@ import { releaseHeldFiles, useChatAttachments, type HeldFiles } from "@/componen
 import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
 import { useComposerTypeahead } from "@/components/agentchat/useComposerTypeahead";
+import { usePromptSuggestion } from "@/components/agentchat/usePromptSuggestion";
 import { fill, useT } from "@/i18n";
 import { fetchAgentChatQueue, type AgentChatSession, type ApprovalDecision, type ChatAttachment, type PlanDecision, type SendDelivery } from "@/lib/agentChatApi";
 import { joinProviderOptions, planReturnMode, type ComposerDraft, type ProviderOption } from "@/store/agentChat";
@@ -793,8 +794,16 @@ export function ThreadComposer({
     return () => window.removeEventListener("keydown", onEscape, true);
   }, [onScreen]);
 
+  const hasOpenQuestion = useOpenQuestion(timeline) !== null;
+  // The agent's guess at the next message, while the empty box waits for one.
+  const awaitsMessage = !running && !busy && !starting && !carrying && !hasOpenQuestion
+    && !dictation.dictating && !dictation.finishing && timeline.pendingApprovals.length === 0;
+  const { suggestion, onSuggestionKey } = usePromptSuggestion(awaitsMessage ? timeline.promptSuggestion : undefined);
+  const offered = value === "" ? suggestion : undefined;
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (typeahead.onKeyDown(event)) return;
+    if (offered && onSuggestionKey(event, setValue)) return;
     if (event.key === "Escape" && dictation.dictating) {
       event.preventDefault();
       dictation.cancel();
@@ -826,7 +835,6 @@ export function ThreadComposer({
 
   const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || fileComments.length > 0 || debugContext.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
   const error = problem || lastError || "";
-  const hasOpenQuestion = useOpenQuestion(timeline) !== null;
 
   return <div className="selection-text-only mx-auto w-full max-w-[760px]">
     {error && <p role="alert" className="mb-2 px-4 text-xs text-destructive">{error}</p>}
@@ -883,9 +891,18 @@ export function ThreadComposer({
       {dropCaret && <span aria-hidden data-testid="thread-mention-caret"
         className="pointer-events-none absolute z-10 w-0.5 rounded-full bg-accent"
         style={{ left: dropCaret.left - 1, top: dropCaret.top, height: dropCaret.height }} />}
+      {/* Over the box: a placeholder cannot carry the key hint. The hint is also a button, for a screen without keys. */}
+      {offered && <div data-testid="thread-suggestion" className="pointer-events-none absolute inset-x-0 top-0 z-10 whitespace-pre-wrap break-words px-5 pt-4 text-[15px] leading-6 text-faint-foreground">
+        <span aria-hidden>{offered}</span>
+        <button type="button" tabIndex={-1} aria-label={t("ide_threads.use_suggestion")} onMouseDown={(event) => event.preventDefault()}
+          onClick={() => { setValue(offered); textareaRef.current?.focus(); }}
+          className="pointer-events-auto ms-2 inline-flex h-5 items-center rounded border border-border-strong px-1.5 align-[1px] text-[11px] font-medium leading-none text-muted-foreground hover:text-foreground">
+          {t("agent_chat.suggestion_hint")}
+        </button>
+      </div>}
       <textarea ref={textareaRef} value={value} rows={2} data-testid="thread-composer-input"
         aria-label={t("ide_threads.message_agent")}
-        placeholder={carrying ? "" : working ? t("ide_threads.queue_placeholder") : placeholder ?? composerPlaceholder(triggers, t)}
+        placeholder={carrying ? "" : offered ? `${offered} (${t("agent_chat.suggestion_hint")})` : working ? t("ide_threads.queue_placeholder") : placeholder ?? composerPlaceholder(triggers, t)}
         onChange={(event) => { setValue(event.target.value); typeahead.refresh(); }}
         onKeyDown={onKeyDown}
         onFocus={() => { dictationOwner = threadKey; rememberFocusedThreadComposer(threadKey); }}
@@ -895,6 +912,7 @@ export function ThreadComposer({
         onPaste={files.onPaste}
         onScroll={(event) => { if (magicRef.current) magicRef.current.scrollTop = event.currentTarget.scrollTop; }}
         className={cn("block [field-sizing:content] max-h-[min(42vh,max(160px,33.333vh))] min-h-[104px] w-full resize-none bg-transparent px-5 pb-2.5 pt-4 text-[15px] leading-6 text-foreground outline-none placeholder:text-faint-foreground",
+          offered && "placeholder:text-transparent",
           ink && "relative text-transparent caret-foreground")} />
       </div>
       <div className="flex min-w-0 items-center justify-between gap-2 px-4 pb-3.5 pt-1 [container-type:inline-size]">

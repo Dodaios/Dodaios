@@ -481,10 +481,12 @@ async def _run_cli_once(
                 if runner in _CLAUDE_CODE_RUNNERS:
                     from dodaios.agent_chat.draft_cards import tell_claude_code as tell_drafts
                     from dodaios.agent_chat.thread_visuals import tell_claude_code
+                    from dodaios.agent_chat.turn_prompts import tell_claude_code as tell_next
 
                     # A coding thread draws pictures and outbound draft cards; its agent is told so.
                     tell_claude_code(plan.argv, session)
                     tell_drafts(plan.argv)
+                    tell_next(plan, session)
                     from dodaios.briefs import standing
 
                     # A thread an agent opened takes work orders: the rules for them.

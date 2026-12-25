@@ -6,9 +6,6 @@ export type { NoticeItem } from "./chatNotice";
 import { isNodeInspectionReceipt } from "./nodeInspection";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
 import type { ChatControlState } from "@/lib/chatControlApi";
-import { hideAskBlocks } from "./askFence";
-import { hideDraftBlocks } from "./draftFence";
-import { hideMeetingPass } from "./meetingPass";
 import { receiptOf, type ToolReceipt } from "./toolReceipt";
 export type { ToolReceipt } from "./toolReceipt";
 import { callImage, clearFrame, previewFrame, type CallImage } from "./imageActivity";
@@ -22,6 +19,7 @@ import { COMPACTION_TOOL } from "./compaction";
 import { messageAuthor, parseReplyTo, type ReplyToMeta } from "./replyTo";
 import { parseTurnFiles, type TurnFiles } from "./turnFiles";
 import { foldSuggestion, type SuggestionState } from "./promptSuggestion";
+import { textBlock } from "./textBlock";
 
 export { parseReplyTo, userAttachments, type ReplyToMeta, type UserAttachment };
 
@@ -578,14 +576,6 @@ function updateQuestion(
 }
 
 /** Attach a question to its tool row: the open ask call, else a row of its own. */
-/** A text block whose question block, if any, is hidden behind its card. */
-function textBlock(id: string, raw: string, tsMs?: number, phase?: "commentary"): TextBlock {
-  const text = hideMeetingPass(hideDraftBlocks(hideAskBlocks(raw)));
-  const at = tsMs ? { tsMs } : {};
-  const tag = phase ? { phase } : {};
-  return text === raw ? { kind: "text", id, text, ...at, ...tag } : { kind: "text", id, text, raw, ...at, ...tag };
-}
-
 /**
  * A new turn settles the cards the last one left waiting: an end-of-turn
  * question nobody answered and a plan nobody approved. The person moved on —
