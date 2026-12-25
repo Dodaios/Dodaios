@@ -56,6 +56,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+#: Tasks of one coding thread, by ``created_by``, which is also their first tag.
+_THREAD_TASKS = ("thread-loop", "thread-limit-resume")
+
 
 # ----------------------------------------------------------------------
 # Protocol stubs for dependency injection
@@ -408,14 +411,11 @@ class TaskRunner:
     ) -> None:
         action = spec.action
         tags = tuple(str(t) for t in (getattr(spec, "tags", None) or ()))
-        if getattr(spec, "created_by", "") == "thread-loop" or tags[:1] == ("thread-loop",):
+        owner = getattr(spec, "created_by", "")
+        if owner in _THREAD_TASKS or (tags and tags[0] in _THREAD_TASKS):
             # Dispatch the literal prompt only to its thread. Never fall back to
             # a generic brain or expand event templates in a saved instruction.
-            if (
-                self._owned_agent_runner is None
-                or tags[:1] != ("thread-loop",)
-                or getattr(spec, "created_by", "") != "thread-loop"
-            ):
+            if self._owned_agent_runner is None or tags[:1] != (owner,):
                 raise RuntimeError("Thread runner unavailable")
             self._check_cancel(cancel_token)
             outcome = await self._owned_agent_runner(task_id, tags, action.prompt, cancel_token)

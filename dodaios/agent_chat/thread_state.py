@@ -131,12 +131,19 @@ class ThreadState:
     needs: str = ""
     #: ``done``, ``error``, ``cancelled`` or "" (no finished turn).
     outcome: str = ""
+    #: When a thread a usage limit stopped goes on by itself (epoch ms), 0 when it does not.
+    resumes_ms: int = 0
 
     # Optional display data, never part of the status or the replay cursor.
     preview: tuple[dict[str, Any], ...] = field(default=(), compare=False, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"waiting_on": self.waiting_on, "needs": self.needs, "outcome": self.outcome}
+        return {
+            "waiting_on": self.waiting_on,
+            "needs": self.needs,
+            "outcome": self.outcome,
+            "resumes_ms": self.resumes_ms,
+        }
 
 
 class _Fold:
@@ -159,6 +166,7 @@ class _Fold:
         self._credentials: dict[str, int] = {}
         self._said = ""
         self._outcome = ""
+        self._resumes_ms = 0
 
     def feed(self, event: dict[str, Any]) -> None:
         self.seq = int(event["seq"])
@@ -242,6 +250,10 @@ class _Fold:
         self._background = []
         self._commands = OpenCommands()
 
+    def _resumes(self, payload: dict[str, Any], _at_ms: int) -> None:
+        scheduled = payload.get("state") == "scheduled"
+        self._resumes_ms = int(payload.get("at_ms") or 0) if scheduled else 0
+
     def preview(self) -> tuple[dict[str, Any], ...]:
         if not self._card:
             return ()
@@ -259,7 +271,12 @@ class _Fold:
                 return ThreadState(needs="credential", preview=self.preview())
             waiting = self._background or self._commands.waiting_on(now)
             return ThreadState(waiting_on=waiting, preview=self.preview())
-        return ThreadState(needs=self._needs(), outcome=self._outcome, preview=self.preview())
+        return ThreadState(
+            needs=self._needs(),
+            outcome=self._outcome,
+            resumes_ms=self._resumes_ms,
+            preview=self.preview(),
+        )
 
     def _needs(self) -> str:
         if self._question:
@@ -267,7 +284,7 @@ class _Fold:
         if self._plan:
             return "plan"
         if self._outcome == "error":
-            return "failed"
+            return "" if self._resumes_ms else "failed"
         if self._outcome == "done" and asks_in_words(self._said):
             return "reply"
         return ""
@@ -288,6 +305,7 @@ _STEPS: Final[dict[str, Callable[[_Fold, dict[str, Any], int], None]]] = {
     "plan_resolved": _Fold._decided,
     "credential_required": _Fold._needs_secret,
     "credential_resolved": _Fold._got_secret,
+    "limit_resume": _Fold._resumes,
 }
 
 #: The events the state is read from.
@@ -298,6 +316,7 @@ STATE_KINDS: Final[tuple[str, ...]] = (*_STEPS, "question_progress")
 _REST_KINDS: Final = (
     "turn_started", CLEARED_KIND, "turn_finished", "assistant_text",
     "question_required", "question_progress", "question_resolved", "plan_ready", "plan_resolved",
+    "limit_resume",
 )
 
 
