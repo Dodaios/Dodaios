@@ -521,24 +521,36 @@ kept its conversation, continues the cloud one, or starts fresh.
 
 After a turn, a coding agent may predict what you will write next. The thread
 shows that guess greyed in the empty composer, with the key that takes it
-behind it. **Right Arrow** writes it into the box as if you had typed it; it is
-never sent by itself, so you can edit it first. Typing anything hides it,
-deleting what you typed brings it back, and it is gone once you send a message
-or the agent goes on.
+behind it. **Tab** (or Right Arrow) writes it into the box as if you had typed
+it; it is never sent by itself, so you can edit it first and send it with
+Enter. **Escape** waves it off, and Tab moves the focus again. Typing anything
+hides it, deleting what you typed brings it back. It is gone once you send a
+message, the agent goes on, or a question or plan card asks for the answer.
 
-The agent's own CLI writes the suggestion, Dodaios only draws it: every runner
-reports it as the same `prompt_suggestion` event (`dodaios/agent_chat/events.py`),
-and the composer shows whatever arrives. A suggestion does not come after every
-turn. The CLI decides, and it usually has none for the first message of a
-conversation.
+Every runner reports it as the same `prompt_suggestion` event
+(`dodaios/agent_chat/events.py`), and both composers show whatever arrives: the
+IDE's (`ThreadComposer.tsx`) and the chat's (`ComposerChipField.tsx`), with the
+same keys (`usePromptSuggestion.ts`). In the IDE the key hint is also a button,
+for a phone without a Tab key. The
+guess comes from one of two sources, and neither runs on every turn: an agent
+gives none when no next step is obvious.
 
-| Runner | Suggestion |
+| Runner | Source |
 |---|---|
-| `claude-cli` | Yes. Asked for in the control handshake of a coding thread; the CLI prints it about a second after its answer, so it usually arrives just after the turn ended (`runner_cli/reap.py`). |
-| `grok-cli`, `glm-cli` | Shown when the CLI prints one in the same stream shape. Not asked for: it costs one more model call on an endpoint that never documented it. |
-| ACP runtimes | Shown when a runtime sends a `prompt_suggestion` session update. The protocol defines none, and no runtime sends one today. |
-| `codex-cli` | None: its app-server protocol has no predicted message (checked against 0.177.4). |
-| `cursor-cli`, `opencode-cli`, `kimi-cli`, `agy-cli`, `devin-cli`, `dsh-cli`, `custom-cli` | None today: no predicted message is known in their stream. A CLI that adds one reports it through `prompt_suggestion_event` in its translator. |
+| `claude-cli` | The CLI's own prediction, asked for in the control handshake of a coding thread. It prints it about a second after its answer (`runner_cli/reap.py`), and none for the first message of a conversation. |
+| `codex-cli`, `grok-cli`, `opencode-cli`, `kimi-cli`, `cursor-cli`, `agy-cli`, `devin-cli`, `dsh-cli`, `custom-cli`, the ACP runtimes and the API models | The agent writes it: the first message of a conversation carries `NEXT_PROTOCOL` (`dodaios/agent_chat/turn_prompts.py`), and the reply ends with a fenced `jarvis-next` block. |
+| `glm-cli` | The same block, asked for in the system prompt. The CLI's own prediction would cost one more model call on an endpoint that never documented it. |
+
+The block costs a few output tokens and no model call of its own.
+`AgentChatService._emit` takes it out of the reply before the reply is stored,
+so no reader of the thread sees it; the frontend hides it while it streams in
+(`nextFence.ts`). A conversation that began before its runner knew the protocol
+gets suggestions once a new conversation starts.
+
+An ACP runtime that sends `prompt_suggestions_update` itself is shown too:
+Dodaios announces `session.promptSuggestions`. Claude Code running in its
+vendor's cloud gives no suggestion: that path has neither the handshake nor a
+system prompt of ours.
 
 ## Questions, approvals and plans
 

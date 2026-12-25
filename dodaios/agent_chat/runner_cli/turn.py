@@ -850,7 +850,7 @@ def _frame_coding_prompt(
 ) -> str:
     """Apply coding-thread prompt guides and standing rules once per vendor conversation."""
     from dodaios.agent_chat.surface_kits import kit_for
-    from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
+    from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, NEXT_PROTOCOL, PROGRESS_GUIDE
 
     framed = user_text
     if (
@@ -867,6 +867,8 @@ def _frame_coding_prompt(
         framed = (
             PROGRESS_GUIDE
             + ASK_PROTOCOL
+            + NEXT_PROTOCOL
+            + "\n\n"
             + VISUALS_GUIDE
             + "\n\n"
             + DRAFT_PROTOCOL

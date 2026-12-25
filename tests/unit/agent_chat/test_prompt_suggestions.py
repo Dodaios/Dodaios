@@ -4,15 +4,34 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from dodaios.agent_chat import runner_cli
-from dodaios.agent_chat.events import PROMPT_SUGGESTION_MAX, prompt_suggestion_event
+from dodaios.agent_chat.events import (
+    PROMPT_SUGGESTION_MAX,
+    make_event,
+    prompt_suggestion_event,
+)
 from dodaios.agent_chat.runner_cli.claude import claude_control_init
 from dodaios.agent_chat.runner_cli.claude_stream import _ClaudeState, translate_claude_line
+from dodaios.agent_chat.runner_cli.plans import _PLANNERS
 from dodaios.agent_chat.runner_cli.reap import _late_suggestion
-from dodaios.agent_runtimes.acp import AcpTurn
+from dodaios.agent_chat.runner_cli.turn import _frame_coding_prompt
+from dodaios.agent_chat.service import AgentChatService
+from dodaios.agent_chat.store import AgentChatStore
+from dodaios.agent_chat.turn_prompts import (
+    ASK_FENCE,
+    NEXT_FENCE,
+    NEXT_PROTOCOL,
+    split_next_message,
+    take_next_message,
+)
+from dodaios.agent_runtimes import RUNNER_RUNTIMES
+from dodaios.agent_runtimes.acp import AcpTurn, initialize_request
 
 _LINE = {"type": "prompt_suggestion", "suggestion": "run the  tests\n", "session_id": "s"}
 
@@ -131,9 +150,15 @@ async def test_an_acp_runtime_that_sends_a_suggestion_is_shown_too():
             return "deny"
 
     turn = AcpTurn(turn_id="t-acp", cwd=".", prompt_text="hi")
-    update = {"sessionUpdate": "prompt_suggestion", "suggestion": "commit this"}
-    await turn._on_update({"update": update}, _IO())
-    await turn._on_update({"update": {"sessionUpdate": "prompt_suggestion"}}, _IO())
+    # It may only send one to a client that said it shows them.
+    capabilities = initialize_request(1)["params"]["clientCapabilities"]
+    assert capabilities["session"] == {"promptSuggestions": {}}
+
+    link = {"prompt": [{"type": "resource_link", "uri": "file:///a", "name": "a"}]}
+    text = {"prompt": [{"type": "text", "text": "commit "}, {"type": "text", "text": "this"}]}
+    for suggestions in ([link, text, {"prompt": [{"type": "text", "text": "no"}]}], [], None):
+        update = {"sessionUpdate": "prompt_suggestions_update", "suggestions": suggestions}
+        await turn._on_update({"update": update}, _IO())
     assert _pairs(emitted) == [("prompt_suggestion", {"text": "commit this", "turn_id": "t-acp"})]
 
 
@@ -160,3 +185,62 @@ def test_a_coding_thread_asks_claude_code_and_an_assistant_chat_does_not(monkeyp
     assert _asks(None)
     assistant = dodaios_harness.Identity(session_id="sess-1", text="ID", compact="ID", path=None)
     assert not _asks(assistant)
+
+
+# ---------------------------------------- the agent writes it at the end of its reply
+
+
+def _block(text: str) -> str:
+    return f"```{NEXT_FENCE}\n{text}\n```"
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        (f"Fixed it.\n\n{_block('run the tests')}\n", ("Fixed it.\n", "run the tests")),
+        # A block the model forgot to close, or wrote on one line.
+        (f"Fixed it.\n\n```{NEXT_FENCE}\nrun the tests", ("Fixed it.", "run the tests")),
+        (f"Fixed it. ```{NEXT_FENCE} run the tests```", ("Fixed it.", "run the tests")),
+        (f"Fixed it.\n{_block('')}", ("Fixed it.", "")),
+        ("Fixed it.\n\n```sh\npytest\n```", ("Fixed it.\n\n```sh\npytest\n```", "")),
+    ],
+)
+def test_the_block_leaves_the_reply(reply: str, expected: tuple[str, str]) -> None:
+    assert split_next_message(reply) == expected
+
+
+def test_no_guess_beside_a_question_card_or_from_a_sub_agent() -> None:
+    ask = {"questions": [{"question": "A?", "options": [{"label": "x"}, {"label": "y"}]}]}
+    asking = f"Pick.\n\n```{ASK_FENCE}\n{json.dumps(ask)}\n```\n\n{_block('x')}"
+    for payload in ({"text": asking}, {"text": f"Done.\n{_block('x')}", "agent_id": "sub"}):
+        event, suggestion = take_next_message(make_event("assistant_text", payload))
+        assert NEXT_FENCE not in event["payload"]["text"] and suggestion is None
+
+
+async def test_every_reader_gets_the_clean_reply_and_the_composer_the_guess(tmp_path: Path) -> None:
+    svc = AgentChatService(AgentChatStore(":memory:"))
+    sid = svc.store.create_session(
+        provider="openai-codex", model="", effort="", cwd=str(tmp_path), surface="agent"
+    ).session_id
+    text = f"Did you move it around 4:20?\n\n{_block('yeah, I moved it around 4:20')}"
+    await svc._emit(sid, make_event("assistant_text", {"turn_id": "t1", "text": text}))
+    await svc._emit(sid, make_event("turn_finished", {"turn_id": "t1", "status": "done"}))
+    stored = {e["kind"]: e["payload"] for e in svc.store.list_events(sid)}
+    assert stored["assistant_text"]["text"] == "Did you move it around 4:20?"
+    assert stored["prompt_suggestion"] == {"text": "yeah, I moved it around 4:20", "turn_id": "t1"}
+
+
+@pytest.mark.parametrize("runner", sorted({*_PLANNERS, *RUNNER_RUNTIMES}))
+def test_every_runner_has_one_source_of_suggestions(runner: str) -> None:
+    """Claude Code predicts itself (``claude-cli``) or reads the protocol in its
+    system prompt (``glm-cli``, ``test_thread_visuals``); all others get it with
+    the first message, and only once per conversation."""
+    handle: Any = SimpleNamespace(session=SimpleNamespace(surface="agent"), opened_by="")
+    first = _frame_coding_prompt("go", runner, handle, new_conversation=True)
+    assert first.count(NEXT_PROTOCOL) == int(runner not in runner_cli._CLAUDE_CODE_RUNNERS)
+    assert _frame_coding_prompt("go", runner, handle, new_conversation=False) == "go"
+
+
+def test_the_protocol_survives_a_command_line_and_names_the_fence_the_frontend_hides() -> None:
+    assert not set(NEXT_PROTOCOL) & set("\r\n\"%")
+    assert NEXT_FENCE == "jarvis-next"  # ``nextFence.ts``, pinned in ``reduce.test.ts``

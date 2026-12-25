@@ -23,6 +23,7 @@ from .progress_caption import GUIDE, ProgressCaption
 from .questions import CANCELLED, MAX_ASKS_PER_TURN, for_agent
 from .secret_requests import asks_for_secret, claims_stored_secret
 from .task_recovery import ToolRecovery, blocks_automatic_recovery
+from .turn_prompts import split_next_message
 
 log = logging.getLogger(__name__)
 
@@ -230,7 +231,8 @@ class TurnCompletion:
             return  # The service publishes one final event when work actually stops.
         self.receipts.observe(event)
         if kind == "assistant_text":
-            self.last_text = str(payload.get("text") or "")
+            # The guess at the person's next message is not part of the answer judged here.
+            self.last_text = split_next_message(str(payload.get("text") or ""))[0]
             self.texts.append(self.last_text)
             if self.lead or self.approved_plan:
                 await self.handle.emit(event)

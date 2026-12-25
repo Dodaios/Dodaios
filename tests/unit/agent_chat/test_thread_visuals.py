@@ -102,7 +102,12 @@ def test_an_identity_file_is_left_alone(tmp_path: Path) -> None:
 
 
 def _argv_of_a_claude_turn(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, surface: str, plain: bool = False
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    surface: str,
+    plain: bool = False,
+    prompt_suggestions: bool = False,
 ) -> list[str]:
     """Run one turn against a Claude Code stand-in that writes down its command line."""
     out = tmp_path / "argv.json"
@@ -123,7 +128,7 @@ send({{"type": "result", "subtype": "success", "result": "ok", "session_id": "v1
             "claude",
             "v1",
             keep_stdin=True,
-            control_init=rc.claude_control_init(),
+            control_init=rc.claude_control_init(prompt_suggestions=prompt_suggestions),
         )
 
     monkeypatch.setitem(rc._PLANNERS, "claude-cli", planner)
@@ -150,10 +155,18 @@ def test_a_real_thread_turn_starts_claude_code_with_the_guide(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
+    from dodaios.agent_chat.turn_prompts import NEXT_PROTOCOL
 
+    # Asked for the CLI's own prediction, the agent is not told to write one.
+    asking = _argv_of_a_claude_turn(
+        monkeypatch, tmp_path, surface="agent", prompt_suggestions=True
+    )
+    assert asking[asking.index("--append-system-prompt") + 1] == (
+        f"TOOLS {VISUALS_GUIDE} {DRAFT_PROTOCOL}"
+    )
     argv = _argv_of_a_claude_turn(monkeypatch, tmp_path, surface="agent")
     assert argv[argv.index("--append-system-prompt") + 1] == (
-        f"TOOLS {VISUALS_GUIDE} {DRAFT_PROTOCOL}"
+        f"TOOLS {VISUALS_GUIDE} {DRAFT_PROTOCOL} {NEXT_PROTOCOL}"
     )
 
 

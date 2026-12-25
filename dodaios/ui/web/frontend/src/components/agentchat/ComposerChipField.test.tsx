@@ -26,7 +26,7 @@ describe("ComposerChipField", () => {
           ref={handle}
           placeholder="Message"
           suggestion={suggestion}
-          suggestionHint="Press →"
+          suggestionHint="⇥ Tab"
           onSubmit={onSubmit}
           onDraftChange={onDraftChange}
         />,
@@ -34,13 +34,13 @@ describe("ComposerChipField", () => {
       return { handle, view, onDraftChange, onSubmit, field: screen.getByTestId("composer-chip-field") };
     }
 
-    it("offers it with the key hint and writes it into the box on Right Arrow, unsent", () => {
+    it.each(["Tab", "ArrowRight"])("offers it with the key hint and writes it into the box on %s, unsent", (key) => {
       const { handle, field, onDraftChange, onSubmit } = mount("run the tests");
       expect(field.dataset.suggestion).toBe("run the tests");
-      expect(field.dataset.suggestionHint).toBe("Press →");
-      expect(field.getAttribute("aria-placeholder")).toBe("run the tests (Press →)");
+      expect(field.dataset.suggestionHint).toBe("⇥ Tab");
+      expect(field.getAttribute("aria-placeholder")).toBe("run the tests (⇥ Tab)");
 
-      const notPrevented = fireEvent.keyDown(field, { key: "ArrowRight" });
+      const notPrevented = fireEvent.keyDown(field, { key });
       expect(notPrevented).toBe(false);
       expect(field.textContent).toBe("run the tests");
       expect(handle.current?.getDraft().text).toBe("run the tests");
@@ -48,13 +48,22 @@ describe("ComposerChipField", () => {
       expect(onSubmit).not.toHaveBeenCalled();
     });
 
-    it("leaves Right Arrow to the caret once something is typed, and with a modifier", () => {
+    it.each(["Tab", "ArrowRight"])("leaves %s alone once something is typed, and with a modifier", (key) => {
       const { handle, field } = mount("run the tests");
-      expect(fireEvent.keyDown(field, { key: "ArrowRight", shiftKey: true })).toBe(true);
+      expect(fireEvent.keyDown(field, { key, shiftKey: true })).toBe(true);
       expect(field.textContent).toBe("");
       handle.current?.setText("a");
-      expect(fireEvent.keyDown(field, { key: "ArrowRight" })).toBe(true);
+      expect(fireEvent.keyDown(field, { key })).toBe(true);
       expect(field.textContent).toBe("a");
+    });
+
+    it("is waved off with Escape, and Tab moves the focus again", () => {
+      const { field } = mount("run the tests");
+      expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
+      expect(field.dataset.suggestion).toBeUndefined();
+      expect(field.getAttribute("aria-placeholder")).toBe("Message");
+      expect(fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
+      expect(field.textContent).toBe("");
     });
 
     it("comes back when the typed text is deleted again", () => {
