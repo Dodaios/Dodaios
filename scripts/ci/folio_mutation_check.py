@@ -685,6 +685,16 @@ MUTANTS: tuple[Mutant, ...] = (
         ),
         "a folder whose name starts with a dot is a folder like any other",
     ),
+    Mutant(
+        "adopted-pull-request-keeps-what-it-named",
+        "judge",
+        "builder.py",
+        '            store.save_run(run, adopt=int(found.group("number")), proved=[])\n',
+        '            store.save_run(run, adopt=int(found.group("number")))\n',
+        (f"{_RUNS}::test_a_pull_request_the_agent_opened_elsewhere_keeps_no_check_at_its_merge",),
+        "only the version that was merged counts: a pull request the judge never passed keeps"
+        " no check",
+    ),
 )
 
 #: The worlds whose fingerprints must match across processes.

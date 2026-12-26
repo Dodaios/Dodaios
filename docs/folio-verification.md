@@ -292,8 +292,9 @@ reason in the pull request).
   two refusals, then a version that names no check. A critic that objects is
   not exercised (the world's critic passes every change). The end-to-end unit
   tests (`test_folio_runs.py`) cover the same case on a real git repository,
-  and the folder a merge hands to its checks for a change in two top-level
-  folders, two folders under one and a dot folder.
+  the folder a merge hands to its checks for a change in two top-level
+  folders, two folders under one and a dot folder, and the merge of a pull
+  request the agent opened from a branch of its own, which keeps no check.
 - GitHub, the scouts, research, the capability map and the charter are not
   part of a world. The capability map's rules have mutants all the same
   (area `map`), judged by its own tests on real git repositories.
@@ -339,6 +340,11 @@ reason in the pull request).
   harness: a run judged since
   Folio writes down what passed keeps only that (`review.settle`,
   `FolioStore.promote_checks`); a run judged before keeps what it named first.
+  A run whose agent opened its own pull request from a branch of its own has
+  nothing written down either, and was read as judged before: its merge kept
+  what an earlier, refused version had named. The judge passed none of that
+  pull request, so the adoption now writes down that nothing passed
+  (`builder._check`); the unit tests guard it, as no world adopts one.
 - A change's folder lost a leading dot (`checks.area` stripped `./`): a check
   kept for `.storybook/` guarded `storybook/` and never judged a change in
   `.storybook/` again. Fixed with the harness.

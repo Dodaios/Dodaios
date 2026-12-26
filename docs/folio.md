@@ -262,8 +262,9 @@ change it passed is merged, the check becomes active, whichever run named it
 first, for the folder that merged change lived in: every later change in that
 folder is judged with it first. Only the version that was merged counts: a
 check the run named for an earlier version of its change, which that version
-passed and a later one failed or no longer named, stays a candidate. A check
-that is active keeps that folder. The
+passed and a later one failed or no longer named, stays a candidate; a pull
+request the agent opened from a branch of its own was never judged, so its
+merge keeps no check. A check that is active keeps that folder. The
 coding agent's prompt names up to 5 of the project's active checks: those that
 judged a change most recently first, then those that have not judged one yet,
 newest first. A stored command runs without a shell, only when it starts with

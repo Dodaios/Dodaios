@@ -563,6 +563,44 @@ async def test_a_check_named_for_an_earlier_version_is_not_kept_by_the_merge(
     assert [(c.passes, c.fails) for c in world.store.checks(key)] == [(0, 0)]
 
 
+async def test_a_pull_request_the_agent_opened_elsewhere_keeps_no_check_at_its_merge(
+    world: World, tmp_path: Path
+) -> None:
+    """The first version named a check that passed while the suite failed (refused). The
+    agent then put its work on a branch of its own, left Folio's branch as it found it and
+    named that pull request, which Folio adopted without judging it. Its merge keeps no
+    check: not the one the refused version passed."""
+    key = await ready(world, tmp_path, mode=2)
+    command = "python -m pytest -q extra/test_extra.py"
+
+    def first(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "calc.py", MUL)
+        thread.write(sid, "extra/test_extra.py", EXTRA_OK)
+        thread.write(sid, "tests/test_broken.py", BROKEN)
+        thread.say(sid, turn, f"Added mul.\n\nCHECK: {command}")
+
+    def elsewhere(thread: FakeThread, sid: str, turn: str) -> None:
+        base = str(world.store.runs()[0].data["base_sha"])
+        git(Path(thread.folders[sid]), "reset", "--hard", base)
+        made = world.host.create(
+            "me/proj", head="agent/mul", base="main", title="mul", body="", draft=False
+        )
+        thread.say(sid, turn, f"Opened https://github.com/me/proj/pull/{made.number}")
+
+    world.thread.script = [first, elsewhere]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "review" and run.data["adopt"] == 1, run.note
+    assert [(c.command, c.state) for c in world.store.checks(key)] == [(command, "candidate")]
+
+    world.host.set(1, state="MERGED", head_oid="f" * 40)
+    await world.folio.tick()
+    assert [r.state for r in world.store.runs()] == ["merged"]
+    after = [(c.command, c.state) for c in world.store.checks(key)]
+    assert after == [(command, "candidate")], "the judge passed none of the merged change"
+
+
 def build_in(files: dict[str, str], command: str) -> Any:
     """The agent's whole change is ``files``, and it names ``command`` as its check."""
 

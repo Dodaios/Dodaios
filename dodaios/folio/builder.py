@@ -435,8 +435,11 @@ async def _check(
     if not changed:
         found = _PULL_URL.search(text)
         if found and found.group("repo").lower() == project.repo.lower():
-            store.save_run(run, adopt=int(found.group("number")))
-            return ""  # the agent landed its work from a branch of its own
+            # The agent landed its work from a branch of its own. The judge passed none of
+            # that pull request, so its merge keeps no check: not one an earlier, refused
+            # version of the change passed (review.settle).
+            store.save_run(run, adopt=int(found.group("number")), proved=[])
+            return ""
         # The supervisor took the work as finished and nothing changed: the agent declined.
         raise Declined(" ".join(text.split())[:_DECLINE_CHARS])
     passed, detail = await asyncio.to_thread(
