@@ -10,7 +10,10 @@ covers one rule of the choice, the record, the goals, the lessons or the judge
 
 The capability map (``capabilities.py``, ``reachable.py``) is not part of the
 simulated world; its mutants (area ``map``) are judged by its own tests on real
-git repositories, ``test_capabilities.py`` and ``test_reachable.py``.
+git repositories, ``test_capabilities.py`` and ``test_reachable.py``. Nor is the
+reviewer of a missed goal (a world has no free seat for one): the mutants of the
+autopsy's evidence rule, seat and reactions (area ``autopsy``) are judged by
+``test_folio_autopsy.py`` with a scripted reviewer, its counts by the worlds too.
 
 Before the mutants it proves two things about the harness itself:
 
@@ -69,6 +72,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_folio_autopsy.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -85,6 +89,8 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: Why a goal was missed, with a scripted reviewer (#2348).
+_AUTOPSY = "tests/unit/folio/test_folio_autopsy.py"
 
 
 @dataclass(frozen=True)
@@ -92,7 +98,8 @@ class Mutant:
     """One planted fault: ``find`` (exactly once in ``file``) becomes ``replace``."""
 
     name: str
-    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge`` or ``map`` (the capability map).
+    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge``, ``autopsy`` (why a goal was
+    #: missed) or ``map`` (the capability map).
     area: str
     #: Relative to ``dodaios/folio/``.
     file: str
@@ -282,15 +289,360 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_SCENARIOS}::test_goals_end_as_the_doc_says",),
         "at most 2 goals are open per project",
     ),
+    # ------------------------------------------------------------ autopsy (#2348)
+    Mutant(
+        "surroundings-blind",
+        "autopsy",
+        "autopsy.py",
+        "    if not hit or 2 * len(hit) < len(window):\n",
+        "    if True:\n",
+        (f"{_SCENARIOS}::test_a_missed_goal_gets_its_planted_cause",),
+        "a miss while the coding CLI kept failing is put down to the surroundings",
+    ),
+    Mutant(
+        "surroundings-from-one-run",
+        "autopsy",
+        "autopsy.py",
+        "    if not hit or 2 * len(hit) < len(window):\n",
+        "    if not hit:\n",
+        (
+            f"{_AUTOPSY}::test_less_than_half_the_window_in_a_broken_stretch_is_not_the_surroundings",
+        ),
+        "the surroundings take at least half the window",
+    ),
+    Mutant(
+        "exactly-half-not-surroundings",
+        "autopsy",
+        "autopsy.py",
+        "    if not hit or 2 * len(hit) < len(window):\n",
+        "    if not hit or 2 * len(hit) <= len(window):\n",
+        (f"{_AUTOPSY}::test_exactly_half_a_window_in_a_broken_stretch_is_the_surroundings",),
+        "the surroundings take at least half the window: half is enough",
+    ),
+    Mutant(
+        "merge-does-not-end-the-stretch",
+        "autopsy",
+        "autopsy.py",
+        "        if _got_through(run):\n            stretch += 1\n            continue\n",
+        "        if _got_through(run):\n            continue\n",
+        (
+            f"{_AUTOPSY}::test_less_than_half_the_window_in_a_broken_stretch_is_not_the_surroundings",
+        ),
+        "a run that got through the judge ends a broken stretch",
+    ),
+    Mutant(
+        "held-run-not-broken",
+        "autopsy",
+        "autopsy.py",
+        "        return run.note.startswith(CLI_KEPT_FAILING)\n",
+        "        return False\n",
+        (f"{_AUTOPSY}::test_a_window_behind_a_coding_cli_that_kept_failing_is_the_surroundings",),
+        "a run held because its coding CLI kept failing breaks its stretch",
+    ),
+    Mutant(
+        "stretch-broken-before-the-goal",
+        "autopsy",
+        "autopsy.py",
+        "        if broke(run) and run.updated_ms > since:\n",
+        "        if broke(run):\n",
+        (
+            f"{_AUTOPSY}::test_a_run_that_broke_before_the_goal_opened_says_nothing_about_its_window",
+        ),
+        "a run that broke before the goal opened did nothing to its window",
+    ),
+    Mutant(
+        "stretch-broken-when-the-goal-opened",
+        "autopsy",
+        "autopsy.py",
+        "        if broke(run) and run.updated_ms > since:\n",
+        "        if broke(run) and run.updated_ms >= since:\n",
+        (
+            f"{_AUTOPSY}::test_a_run_that_broke_before_the_goal_opened_says_nothing_about_its_window",
+        ),
+        "the last run the goal's baseline counted ended before its window: it breaks no stretch",
+    ),
+    Mutant(
+        "turn-errors-not-broken",
+        "autopsy",
+        "autopsy.py",
+        '    return run.state == "failed" and TURN_ERROR in run.note\n',
+        "    return False\n",
+        (f"{_AUTOPSY}::test_turns_that_ended_in_errors_of_the_coding_cli_are_the_surroundings",),
+        "a run that failed after errors of the coding CLI breaks its stretch",
+    ),
+    Mutant(
+        "chance-before-surroundings",
+        "autopsy",
+        "autopsy.py",
+        "    return surroundings(window, runs, goal.after_ms) or chance(goal, window, before)\n",
+        "    return chance(goal, window, before) or surroundings(window, runs, goal.after_ms)\n",
+        (f"{_SCENARIOS}::test_a_missed_goal_gets_its_planted_cause",),
+        "the surroundings are checked before chance",
+    ),
+    Mutant(
+        "chance-threshold-flipped",
+        "autopsy",
+        "autopsy.py",
+        "    if too_few or below(hits, len(window), rate) > CHANCE_LEVEL:\n",
+        "    if too_few or below(hits, len(window), rate) < CHANCE_LEVEL:\n",
+        (
+            f"{_AUTOPSY}::test_a_miss_within_what_the_runs_before_explain_is_chance_and_teaches_nothing",
+        ),
+        "chance when, at the baseline's rate, a window this low turns up more often than once "
+        "in twenty",
+    ),
+    Mutant(
+        "chance-rate-pooled",
+        "autopsy",
+        "autopsy.py",
+        "    rate = Fraction(hits_before, len(before) or 1)\n",
+        "    rate = Fraction(hits + hits_before, len(window) + len(before))\n",
+        (
+            f"{_AUTOPSY}::test_a_level_goal_folio_opened_reaches_its_reviewer_when_its_window_falls_far_below",
+        ),
+        "chance is what the baseline's spread explains: the window is read at the baseline's rate",
+    ),
+    Mutant(
+        "before-boundary",
+        "autopsy",
+        "goals.py",
+        "    earlier = [item for item in found if item.updated_ms <= goal.after_ms]\n",
+        "    earlier = [item for item in found if item.updated_ms < goal.after_ms]\n",
+        (
+            f"{_AUTOPSY}::test_a_level_goal_folio_opened_reaches_its_reviewer_when_its_window_falls_far_below",
+        ),
+        "the baseline is the runs that had ended when the goal opened, the last one included",
+    ),
+    Mutant(
+        "bad-proposals-inverted",
+        "autopsy",
+        "autopsy.py",
+        "        return item.state not in record.UNWANTED\n",
+        "        return item.state in record.UNWANTED\n",
+        (f"{_AUTOPSY}::test_a_source_goal_counts_the_proposals_that_were_not_declined",),
+        "for a source goal, what went its way is a proposal that was not declined or discarded",
+    ),
+    Mutant(
+        "nudges-flipped",
+        "autopsy",
+        "autopsy.py",
+        "        return isinstance(item, Run) and record.nudges_of(item) <= goal.target\n",
+        "        return isinstance(item, Run) and record.nudges_of(item) >= goal.target\n",
+        (f"{_AUTOPSY}::test_a_nudges_goal_counts_the_runs_with_at_most_its_target_of_follow_ups",),
+        "for a nudges goal, what went its way is a run with at most its target of follow-ups",
+    ),
+    Mutant(
+        "too-few-not-chance",
+        "autopsy",
+        "autopsy.py",
+        "    too_few = len(before) < BEFORE_NEEDED\n",
+        "    too_few = False\n",
+        (f"{_AUTOPSY}::test_too_few_runs_before_the_goal_is_chance",),
+        "with fewer than 3 runs before the goal, a miss is chance",
+    ),
+    Mutant(
+        "quote-unchecked",
+        "autopsy",
+        "autopsy.py",
+        "        if len(said) < MIN_QUOTE_CHARS or said not in _norm(found.stored[run]):\n",
+        "        if len(said) < MIN_QUOTE_CHARS:\n",
+        (f"{_AUTOPSY}::test_a_cause_without_a_quote_in_the_stored_text_is_refused",),
+        "a cause is accepted only when its quotes are in the stored text",
+    ),
+    Mutant(
+        "quote-from-any-run",
+        "autopsy",
+        "autopsy.py",
+        "        if len(said) < MIN_QUOTE_CHARS or said not in _norm(found.stored[run]):\n",
+        "        if len(said) < MIN_QUOTE_CHARS or said not in _norm("
+        '" ".join(found.stored.values())):\n',
+        (f"{_AUTOPSY}::test_a_cause_without_a_quote_in_the_stored_text_is_refused",),
+        "a quote is in the text of the run it names",
+    ),
+    Mutant(
+        "short-quote-accepted",
+        "autopsy",
+        "autopsy.py",
+        "        if len(said) < MIN_QUOTE_CHARS or said not in _norm(found.stored[run]):\n",
+        "        if said not in _norm(found.stored[run]):\n",
+        (f"{_AUTOPSY}::test_a_cause_without_a_quote_in_the_stored_text_is_refused",),
+        "a quote is at least 12 characters",
+    ),
+    Mutant(
+        "only-three-quotes-checked",
+        "autopsy",
+        "autopsy.py",
+        "    for item in items:\n",
+        "    for item in items[:MAX_QUOTES]:\n",
+        (f"{_AUTOPSY}::test_every_quote_is_checked_and_the_goal_keeps_the_first_three",),
+        "Python keeps the cause only when every quote is in the text Folio stored for that run",
+    ),
+    Mutant(
+        "every-quote-kept",
+        "autopsy",
+        "autopsy.py",
+        "    evidence = evidence[:MAX_QUOTES]\n",
+        "    evidence = list(evidence)\n",
+        (f"{_AUTOPSY}::test_every_quote_is_checked_and_the_goal_keeps_the_first_three",),
+        "the goal keeps the first 3 quotes",
+    ),
+    Mutant(
+        "reviewer-names-chance",
+        "autopsy",
+        "autopsy.py",
+        "    if cause not in REVIEWED:\n",
+        "    if cause not in CAUSES:\n",
+        (f"{_AUTOPSY}::test_a_cause_without_a_quote_in_the_stored_text_is_refused",),
+        "chance is never the reviewer's to name",
+    ),
+    Mutant(
+        "non-json-is-no-cause",
+        "autopsy",
+        "autopsy.py",
+        "    if start < 0 or end <= start:\n        return None\n",
+        "    if start < 0 or end <= start:\n        return {}\n",
+        (f"{_AUTOPSY}::test_a_reply_that_holds_no_json_object_is_not_answered",),
+        "a reply that is not a JSON object is no answer (no_answer), not an answer without a cause",
+    ),
+    Mutant(
+        "builder-reviews",
+        "autopsy",
+        "autopsy.py",
+        "        if provider in avoid:\n            continue\n",
+        "        if False:\n            continue\n",
+        (f"{_AUTOPSY}::test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs",),
+        "the reviewer sits on a seat that built none of the window's runs",
+    ),
+    Mutant(
+        "failed-seat-is-no-seat",
+        "autopsy",
+        "autopsy.py",
+        "    return (None, failed) if failed else None\n",
+        "    return None\n",
+        (f"{_AUTOPSY}::test_a_free_seat_that_fails_is_no_answer_and_no_free_seat_is_no_seat",),
+        "a free seat that failed is no_answer; no_seat is for no free seat at all",
+    ),
+    Mutant(
+        "busy-seat-reviews",
+        "autopsy",
+        "autopsy.py",
+        '        if "*" in busy or provider in busy:\n',
+        '        if "*" in busy:\n',
+        (f"{_AUTOPSY}::test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs",),
+        "a seat busy in the foreground is not asked",
+    ),
+    Mutant(
+        "miss-not-deferred",
+        "autopsy",
+        "goals.py",
+        "        if defer:\n            return False, None\n",
+        "        if False:\n            return False, None\n",
+        (f"{_AUTOPSY}::test_a_miss_far_behind_the_runs_before_waits_for_its_reviewer",),
+        "a miss the counts cannot explain waits for its reviewer",
+    ),
+    Mutant(
+        "wrong-goal-not-rested",
+        "autopsy",
+        "goals.py",
+        '    if finding.cause == "wrong_goal":\n        reason["until_ms"]',
+        '    if False:\n        reason["until_ms"]',
+        (f"{_AUTOPSY}::test_a_wrong_goal_rests_that_kind_of_goal",),
+        "a wrong goal rests that kind of goal for 14 days",
+    ),
+    Mutant(
+        "rest-ignored",
+        "autopsy",
+        "goals.py",
+        "    wanted = [goal for goal in asked if (goal.kind, goal.subject) not in rested]\n",
+        "    wanted = asked\n",
+        (f"{_AUTOPSY}::test_a_wrong_goal_rests_that_kind_of_goal",),
+        "no goal of a resting kind opens",
+    ),
+    Mutant(
+        "execution-opens-nothing",
+        "autopsy",
+        "goals.py",
+        '    if finding.cause == "execution" and goal.kind in GUARDS:\n',
+        "    if False:\n",
+        (f"{_AUTOPSY}::test_a_failed_execution_opens_a_follow_up_that_names_its_parent",),
+        "a goal missed in execution opens a follow-up goal",
+    ),
+    Mutant(
+        "follow-up-orphan",
+        "autopsy",
+        "goals.py",
+        '        follow.parents = [{"kind": "goal", "id": goal.id}]\n',
+        "        follow.parents = []\n",
+        (f"{_AUTOPSY}::test_a_failed_execution_opens_a_follow_up_that_names_its_parent",),
+        "the follow-up goal names the missed goal as its parent",
+    ),
+    Mutant(
+        "settled-twice",
+        "autopsy",
+        "goals.py",
+        '    if goal.state != "open":\n        return None  # this goal ended already',
+        "    if False:\n        return None  # this goal ended already",
+        (f"{_AUTOPSY}::test_a_goal_settled_twice_opens_one_follow_up",),
+        "a missed goal ends once: nothing its cause decides follows twice",
+    ),
+    Mutant(
+        "examine-not-wired",
+        "autopsy",
+        "loop.py",
+        "        examine=examine,\n    )\n",
+        "    )\n",
+        (f"{_AUTOPSY}::test_the_app_asks_a_reviewer_on_the_configured_seats",),
+        "the app asks a reviewer why a goal was missed",
+    ),
+    Mutant(
+        "tick-skips-autopsies",
+        "autopsy",
+        "loop.py",
+        "        await self.autopsies()\n",
+        "        pass\n",
+        (f"{_AUTOPSY}::test_a_pass_that_is_not_paused_asks_the_reviewer",),
+        "each pass that is not paused asks a reviewer why a goal was missed when the counts "
+        "cannot tell",
+    ),
+    Mutant(
+        "blocked-project-reviewed",
+        "autopsy",
+        "loop.py",
+        "            if not project.enabled or project.blocked:\n                continue\n"
+        "            for goal, result, found",
+        "            if False:\n                continue\n            for goal, result, found",
+        (
+            f"{_AUTOPSY}::test_folio_asks_the_reviewer_after_learning_and_the_page_carries_the_cause",
+        ),
+        "a project switched off or blocked is not reviewed",
+    ),
+    Mutant(
+        "replaced-level-goal-left-open",
+        "goals",
+        "goals.py",
+        "    for gone in left:\n        store.settle_goal(",
+        "    for gone in []:\n        store.settle_goal(",
+        (f"{_AUTOPSY}::test_the_goal_above_a_level_that_rests_is_given_up_and_the_cap_holds",),
+        "a level goal above the project's level is superseded or given up: at most 2 are open",
+    ),
     # ------------------------------------------------------------ lessons
     Mutant(
         "miss-teaches-nothing",
         "lessons",
         "goals.py",
-        'if store.settle_goal(goal, state, result, now, reason=reason).state == "missed":',
-        'if store.settle_goal(goal, state, result, now, reason=reason).state == "met":',
+        "    if finding.cause not in autopsy.UNTAUGHT:\n        store.add_lesson(",
+        "    if False:\n        store.add_lesson(",
+        (f"{_AUTOPSY}::test_each_cause_the_reviewer_proves_ends_the_goal",),
+        "a goal missed for a cause other than chance or the surroundings leaves a lesson",
+    ),
+    Mutant(
+        "chance-teaches",
+        "lessons",
+        "goals.py",
+        "    if finding.cause not in autopsy.UNTAUGHT:\n        store.add_lesson(",
+        "    if True:\n        store.add_lesson(",
         (f"{_SCENARIOS}::test_goals_end_as_the_doc_says",),
-        "a missed goal leaves a lesson, and no other end does",
+        "chance and the surroundings never write a lesson",
     ),
     Mutant(
         "recall-finds-nothing",

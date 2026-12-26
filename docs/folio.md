@@ -250,7 +250,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `runs` | branch, thread, checks, critic verdict, pull request |
 | `journal` | one dated line per step of a run |
 | `checks` | reusable checks |
-| `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
+| `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a goal missed for a cause other than chance or the surroundings says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
 
@@ -435,10 +435,10 @@ ended (two triggers on the `goals` table).
 
 | Field | Holds |
 | --- | --- |
-| `trigger` | Why the goal was opened: `{"kind", "runs", "proposals"}`. `kind` is the observation (`below_top_level`, `unwanted_proposals`, `many_follow_ups`); `runs` and `proposals` are the ids behind it: the runs the rule looked at, or the proposals that were declined or discarded. |
+| `trigger` | Why the goal was opened: `{"kind", "runs", "proposals"}`. `kind` is the observation (`below_top_level`, `unwanted_proposals`, `many_follow_ups`, or `missed_in_execution` for a goal opened again after one was missed in execution); `runs` and `proposals` are the ids behind it: the runs the rule looked at, the proposals that were declined or discarded, or the missed goal's window. |
 | `prediction` | What Folio expects the goal's metric to be over its window: `{"value", "span", "so_far", "too_few", "needed"}`, read as "expects `value` of `span`; so far here `so_far.value` of `so_far.counted`" ("expects 3 of 5; so far here 4 of 9"). It comes from counts only, no model: the share in the record so far applied to the window and rounded to a whole run or proposal; for the median of follow-up orders, the median so far. The record is every counted run at that level, every decided proposal of that source, or every settled run of the project. With fewer than 3 (`needed`) in the record, `value` is `null` and `too_few` is true: too few to say. |
 | `guardrails` | Metrics that must not get worse while the goal is open: `[{"metric", "baseline"}]`, the baseline counted over the last `span` runs or proposals before the goal. |
-| `parents` | The goals or lessons the goal came from: `[{"kind": "goal" or "lesson", "id"}]`. Today only a goal that replaced another one names a parent. |
+| `parents` | The goals or lessons the goal came from: `[{"kind": "goal" or "lesson", "id"}]`. A goal that replaced another one names it, and a follow-up goal names the goal that was missed in execution. |
 
 Each kind of goal has one guardrail:
 
@@ -461,12 +461,85 @@ written again.
 | --- | --- | --- | --- |
 | `met` | the window is full, the target was reached and no guardrail fell | `target_met` | no |
 | `met_at_a_cost` | the window is full and the target was reached, but a guardrail fell | `guardrail_fell`, with `guardrails`: the metrics that fell | no |
-| `missed` | the window is full and the target was not reached | `target_missed` | yes |
-| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), or the source is no longer one Folio answers for (`source_off`) | as named | no |
+| `missed` | the window is full and the target was not reached | `target_missed`, with `cause` and what shows it (below) | unless the cause is `chance` or `surroundings` |
+| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), the source is no longer one Folio answers for (`source_off`), or the project fell below the level the goal counts while the goal for the level it is at now rests after a wrong goal (`level_fell`, without `by`: nothing took its place) | as named | no |
 | `superseded` | another goal replaced it: the project fell below the level the goal counts, so the goal for the level it is at now took its place | `level_fell`, with `by`: the id of the new goal | no |
 
 `given_up` and `superseded` leave no lesson: nothing was measured to the end.
 A project that is only inactive for a while keeps its goals open.
+
+### Why a goal was missed (`autopsy.py`)
+
+A missed goal gets one cause in its `reason`, because each asks for a
+different reaction:
+
+| `cause` | Means | What follows |
+| --- | --- | --- |
+| `wrong_goal` | the target was not worth reaching, or this work could not reach it | that kind of goal (`kind`, `subject`) rests in the project for 14 days (`reason.until_ms`): the record may ask for it, it is not opened (a level goal above a resting level then ends as given up, so at most 2 stay open); and a lesson |
+| `wrong_plan` | the proposals were badly cut | a lesson that names the cause and quotes the run, which the idea step reads with the project's lessons |
+| `execution` | the coding agent failed work that was sound | a follow-up goal with the same target, `parents` naming the missed goal, `trigger.kind` `missed_in_execution`, counted from the next runs; it takes the missed goal's place among the 2 open; and a lesson |
+| `surroundings` | the project, its CI or the coding CLI changed or broke | nothing: no lesson |
+| `chance` | the window is within what the runs before the goal explain | nothing: no lesson |
+| `not_examined` | nobody could tell: `reason.missing` says why | the lesson a missed goal always left, without a cause |
+
+**First by counts, without a model** (`by: "counts"`):
+
+1. `surroundings` when at least half of the window's runs ended in a broken
+   stretch: between two runs that got through the judge (merged or closed), a
+   run that ended after the goal opened was held because its coding CLI kept
+   failing, or failed after turns that ended in errors of the coding CLI. A run
+   that broke before the goal opened, among the runs its baseline counted, did
+   nothing to its window and breaks no stretch. A usage limit is not a broken
+   stretch. `counts.hit` is "x of n" window runs; `runs` names the broken ones.
+   Checked first: what broken surroundings did to a window says nothing about
+   the goal.
+2. `chance` when the window is within what the baseline's spread explains: at
+   the baseline's rate (the share of the runs or proposals the goal started
+   from, ended before it opened, that went its way), a window of its size this
+   low or lower turns up more often than once in twenty (the lower tail of the
+   binomial distribution); or when fewer than 3 runs or proposals came before
+   it. What went the goal's way: a clean run for a level goal, a proposal not
+   declined or discarded for a source goal, a run with at most the target of
+   follow-up orders for a nudges goal. `counts.window` and `counts.before` are
+   "x of n" that went the goal's way; `counts.too_few` says when there were too
+   few to compare.
+
+**Otherwise a reviewer** (`by: "review"`). The goal stays open, in its place
+among the 2, until the next pass asks one small model call (600 tokens) on a
+signed-in subscription or a local model, as research asks
+(`dodaios/brain/background_policy.py`), on a seat that built none of the
+window's runs (nor the seat its coding CLI answers for) and that the person is
+not using. It is shown each run's outcome, its newest journal lines, its note
+and its closing summary, and names one of the four causes other than chance
+with quotes: `{"run", "quote"}`. Python keeps the cause only when every quote,
+at least 12 characters, is in the text Folio stored for that run (journal,
+note, summary; case, spacing and surrounding quote marks aside), the evidence
+rule of the learning notebook: every quote the reviewer gives is checked, and
+one that is not there refuses the cause. The goal keeps `cause`, `evidence` (the
+first 3 quotes), `runs`, `why` and the `seat` that answered.
+
+Without a free seat (`no_seat`), without an answer that is a JSON object or
+when every free seat asked failed, could not be built or ran out of time
+(`no_answer`, with the last seat asked), with a cause
+the reviewer may not name (`no_cause`), without a quote (`no_quote`), with a
+quote of a run outside the window (`run_not_in_window`) or not in the stored
+text (`quote_not_found`), or with a window that holds nothing to quote
+(`nothing_to_quote`), the cause is `not_examined`. A Folio that asks no model
+(a test, the command line) ends such a goal at once with `no_reviewer`, and so
+does a project switched off or gone while its goal waited.
+
+`GET /api/folio` carries the cause and everything above in the goal's
+`reason`; the page does not show it yet.
+
+What reaches the reviewer with today's three kinds of goal, each opened only
+after a poor record. A level goal does when its window falls far below its
+baseline: a project below a level has at best 3 clean of its last 5 runs
+there, and at that rate a window of 0 clean of 5 turns up once in 98 windows
+(reviewed), 1 of 5 once in 11 (chance). A source goal (4 proposals, at most 2
+of 4 not declined before it) and a nudges goal (5 runs, at most 2 of 5 with at
+most 1 follow-up order before it) never do: even their worst window turns up
+once in 16 and once in 13 at their baseline's rate. With so few runs that is
+what chance looks like, and such a miss leaves no lesson.
 
 What a goal is measured with is fixed in `goals.py` (`METRICS`, `measure`,
 `guard`). A goal names a metric and nothing more; no field of a goal changes
@@ -699,8 +772,10 @@ force for nothing.
   lines are not checked for instruction-like wording either; the person reads
   every line before it counts.
 - Folio does not change its own rules. The thresholds above (3 in a row, 14
-  days, 4 of 5, the goal targets) are fixed in code; a missed goal leaves a
-  lesson and nothing else.
+  days, 4 of 5, the goal targets, once in twenty for chance) are fixed in
+  code; the cause of a missed goal rests a kind of goal, opens a follow-up or
+  leaves a lesson, and changes no rule.
+- The cause of a missed goal is in the API, not on the page.
 - A goal's prediction is stored and shown, but not yet scored: nothing compares
   predictions with results over many goals.
 - No setting switches a single source off. A `source` goal is given up when
@@ -730,7 +805,10 @@ at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
 verification harness. Folio's own choice, goal, record, lesson, build and judge
 code runs for thousands of steps against a simulated project whose kinds of
 work have a planted nature (learnable, noise, mastered, decaying, impossible),
-on a simulated clock and a seed. One scenario per roadmap property, baselines a
+on a simulated clock and a seed. A world has no free seat for the reviewer of
+a missed goal; each cause, the evidence rule and the seat are tested with a
+scripted reviewer in `test_folio_autopsy.py`, whose mutants (area `autopsy`)
+it judges. One scenario per roadmap property, baselines a
 new choice rule must beat, property tests for the rules of this page, and a
 mutation check (`scripts/ci/folio_mutation_check.py`, the `folio-mutants` gate)
 that plants faults in a copy of `dodaios/folio/` and fails unless the harness
