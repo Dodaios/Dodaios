@@ -11,7 +11,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import threading
+import time
 import types
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -269,6 +272,11 @@ def test_a_composed_goal_with_an_unregistered_metric_is_refused(tmp_path: Path) 
     }
     # A guardrail must count what the metric counts.
     assert _code(_offer(store, _said(guardrails=("bad_proposals",)))) == "guardrail_unregistered"
+    # And a goal does not guard itself: its own metric is no guardrail of it.
+    assert _offer(store, _said(guardrails=("clean_runs",)))["reason"] == {
+        "code": "guardrail_unregistered",
+        "guardrail": "clean_runs",
+    }
     assert _open(store) == []
 
 
@@ -690,3 +698,342 @@ async def test_the_person_seals_or_discards_a_waiting_goal(world: World, tmp_pat
     assert agent.post(gone).status_code == 200
     assert agent.post(gone).status_code == 409
     assert goals.waiting(world.store, key, now_ms()) == []
+
+
+# ------------------------------------------------------------------ the registry is the docs' table
+
+#: The repository's ``docs/folio.md``, found from this file so a copy of ``dodaios/folio``
+#: elsewhere (the mutation check) still reads the real one.
+_DOCS = Path(__file__).resolve().parents[3] / "docs" / "folio.md"
+
+
+def test_the_registry_is_the_table_the_docs_promise() -> None:
+    """Every metric's unit, direction and guardrails are the ones the table in docs/folio.md
+    names: a change to the kernel file that flips a direction or swaps a guardrail fails
+    here, whoever makes it."""
+    rows: dict[str, tuple[str, str, tuple[str, ...]]] = {}
+    for line in _DOCS.read_text(encoding="utf-8").splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) == 5 and cells[0].startswith("`") and cells[2] in metrics.UNITS:
+            guards = tuple(guard.strip().strip("`") for guard in cells[4].split(","))
+            rows[cells[0].strip("`")] = (cells[2], cells[3].replace(" ", "_"), guards)
+    assert rows == {name: (m.unit, m.way, m.guards) for name, m in metrics.REGISTRY.items()}
+
+
+def test_every_goal_carries_the_registry_direction_on_the_page(tmp_path: Path) -> None:
+    store = FolioStore(tmp_path / "f.db")
+    runs = history("p", "cxxxx", start=1)
+    decided = [
+        proposal("p", state="merged", at=1, run="p-1"),
+        proposal("s1", source="issue", state="declined", at=2),
+        proposal("s2", source="issue", state="discarded", at=3),
+    ]
+    goals.review(store, "k", runs, decided, NOW)
+    shown = {goal["kind"]: goal for goal in goals.page(store, "k", runs, decided)}
+    assert shown["level"]["direction"] == "at_least"
+    assert shown["source"]["direction"] == "at_most"
+    for goal in shown.values():
+        assert goal["direction"] == metrics.REGISTRY[goal["metric"]].way
+
+
+# ------------------------------------------------------------------ targets no metric can take
+
+
+@pytest.mark.parametrize(
+    ("metric", "target", "value", "band"),
+    [
+        # Cell B never needed a follow-up order and its runs settle within the hour: a median
+        # of 0, and no median of counts or of whole hours is ever below it.
+        ("median_nudges", -1, 0, 1),
+        ("median_settle_hours", -1, 0, 1),
+        # Cell B had no corrected merge: no count is below 0 either ...
+        ("corrected_runs", -1, 0, 2),
+        # ... and none above its window: 6 of 5 lies within the band of 5 of 5.
+        ("clean_runs", 6, 5, 2),
+    ],
+)
+def test_a_target_no_count_or_median_can_take_is_out_of_reach(
+    tmp_path: Path, metric: str, target: int, value: int, band: int
+) -> None:
+    """Such a goal could never be met: it would hold one of the 2 places until its window
+    filled, then teach a "missed" that nothing could have avoided."""
+    store = FolioStore(tmp_path / "f.db")
+    assert _offer(store, _said(of=CELL_B, metric=metric, target=target)) == {
+        "state": "refused",
+        "reason": {
+            "code": "out_of_reach",
+            "baseline": {"counted": 5, "value": value},
+            "target": target,
+            "band": band,
+        },
+    }
+    assert _open(store) == []
+
+
+#: Cell M, ``scout/docs/1``: seven runs, each with 4 follow-up orders and 3 hours to settle.
+CELL_M = "scout/docs/1"
+
+
+def _medians() -> tuple[list[Run], list[Proposal]]:
+    hour = 3_600_000
+    runs = [Run(f"m{n}", "pm", "k", state="merged", data={"nudges": 4}) for n in range(7)]
+    for n, run in enumerate(runs):
+        run.started_ms, run.updated_ms = n * 10 * hour, n * 10 * hour + 3 * hour
+    made = proposal("pm", source="scout", kind="docs", state="merged", at=1, run="m6")
+    return runs, [made]
+
+
+def test_a_median_target_may_lie_half_its_baseline_away(tmp_path: Path) -> None:
+    store = FolioStore(tmp_path / "f.db")
+    runs, proposals = _medians()
+
+    def offer(metric: str, target: int) -> dict[str, Any]:
+        said = _said(of=CELL_M, metric=metric, target=target)
+        return goals.offer(store, "k", said, runs, proposals, NOW, mode=2)
+
+    # A median of 4 follow-up orders may come down by 2, half of it; by 3 it is out of reach.
+    assert offer("median_nudges", 1)["reason"] == {
+        "code": "out_of_reach",
+        "baseline": {"counted": 5, "value": 4},
+        "target": 1,
+        "band": 2,
+    }
+    assert offer("median_nudges", 2)["state"] == "open"
+    # A median of 3 hours may come down by 2 as well: half of it, rounded up.
+    assert offer("median_settle_hours", 1)["state"] == "open"
+    by_metric = {goal.metric: goal for goal in _open(store)}
+    # A median is expected to stay what it was, whatever the window: never a share of it.
+    assert by_metric["median_nudges"].prediction["value"] == 4
+    assert by_metric["median_settle_hours"].prediction["value"] == 3
+
+
+def test_a_source_subject_is_only_one_folio_answers_for(tmp_path: Path) -> None:
+    """The person's own ideas are no source a goal may aim at, however many were decided."""
+    runs, proposals = _record()
+    theirs = [
+        proposal(f"m{n}", source="person", state=state, at=40 + n)
+        for n, state in enumerate(["declined", "discarded", "merged", "declined", "merged"])
+    ]
+    assert goals.known("source", runs, proposals + theirs) == {"scout", "issue"}
+    store = FolioStore(tmp_path / "f.db")
+    said = _said("source", "person", "bad_proposals", target=2, span=5)
+    result = goals.offer(store, "k", said, runs, proposals + theirs, NOW, mode=2)
+    assert result["reason"] == {"code": "subject_unknown", "subject": "source", "of": "person"}
+
+
+# ------------------------------------------------------------------ the 2 places
+
+
+def test_a_goal_that_waits_for_the_seal_holds_its_place(tmp_path: Path) -> None:
+    """While it waits, a composed goal takes one of the 2 places against the fixed rules too:
+    the person's "Set this goal" never meets a place the rules took in the meantime."""
+    store = FolioStore(tmp_path / "f.db")
+    runs, proposals = _record()
+    # The record asks for a level goal and, two of idea's proposals unwanted, a source goal.
+    proposals += [
+        proposal("s1", source="idea", state="declined", at=30),
+        proposal("s2", source="idea", state="discarded", at=31),
+    ]
+    first = goals.offer(store, "k", _said(target=3), runs, proposals, NOW, mode=1)
+    whole = _said("project", "", target=8, span=10)
+    second = goals.offer(store, "k", whole, runs, proposals, NOW, mode=1)
+    assert first["state"] == second["state"] == "waiting"
+    assert goals.review(store, "k", runs, proposals, NOW) is False
+    assert _open(store) == []
+    for item in (first, second):
+        assert goals.seal(store, "k", item["id"], runs, proposals, NOW + 1)["state"] == "open"
+    assert [g.kind for g in _open(store)] == ["composed", "composed"]
+    # With one waiting, the fixed rules have one place: the level goal comes first. Discarded,
+    # the waiting goal gives its place back.
+    other = FolioStore(tmp_path / "g.db")
+    waits = goals.offer(other, "k", _said(target=3), runs, proposals, NOW, mode=1)
+    goals.review(other, "k", runs, proposals, NOW)
+    assert [g.kind for g in _open(other)] == ["level"]
+    assert goals.discard(other, "k", waits["id"], NOW + 1) is True
+    goals.review(other, "k", runs, proposals, NOW + 2)
+    assert sorted(g.kind for g in _open(other)) == ["level", "source"]
+
+
+def test_a_composed_goal_the_work_no_longer_reaches_gives_up(tmp_path: Path) -> None:
+    """Two composed goals on folders no later run touches: once the project's work would have
+    filled their windows 4 times over, they give up, and the fixed rules have their places."""
+    store = FolioStore(tmp_path / "f.db")
+    runs, proposals = _record()
+    for run in runs[:6]:
+        run.data["changed"] = ["src/app/main.py"]
+    app = goals.Sentence("folder", "src/app/", "clean_runs", "at_least", 3, 5)
+    src = goals.Sentence("folder", "src/", "corrected_runs", "at_most", 0, 5)
+    for said in (app, src):
+        assert goals.offer(store, "k", said, runs, proposals, NOW, mode=2)["state"] == "open"
+    after = max(goal.after_ms for goal in _open(store))
+    later = [ended(f"z{n}", "pb", "merged", after + 1 + n) for n in range(5 * goals.IDLE_WINDOWS)]
+    # One window short of the limit, both still hold their places.
+    goals.review(store, "k", runs + later[:-1], proposals, NOW + 1)
+    assert [g.kind for g in _open(store)] == ["composed", "composed"]
+    assert goals.review(store, "k", runs + later, proposals, NOW + 2) is True
+    ended_now = [g for g in store.goals("k") if g.kind == "composed"]
+    assert {g.state for g in ended_now} == {"given_up"}
+    for goal in ended_now:
+        assert goal.reason == {"code": "subject_idle", "project": 20, "counted": 0}
+    assert not [text for text in store.lessons("k", limit=10)], "nothing was measured"
+    assert [g.kind for g in _open(store)] == ["level"]
+
+
+# ------------------------------------------------------------------ one step at a time
+
+
+class _Watched:
+    """The lock of a store's goal steps, telling the test when a second step waits for it."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self.waits = threading.Event()
+
+    def __enter__(self) -> None:
+        if not self._lock.acquire(blocking=False):
+            self.waits.set()
+            self._lock.acquire()
+
+    def __exit__(self, *exc: object) -> None:
+        self._lock.release()
+
+
+def _race(
+    monkeypatch: pytest.MonkeyPatch,
+    store: FolioStore,
+    pause_in: str,
+    first: Callable[[], Any],
+    second: Callable[[], Any],
+) -> list[Any]:
+    """Run ``first`` in a thread up to its call of ``goals.<pause_in>``, then ``second`` in
+    another; ``first`` goes on once ``second`` has finished or waits for the steps' lock.
+    No sleep decides the order, so the result is the same on every run. Their results, in
+    the order the steps were started."""
+    watched = _Watched()
+    monkeypatch.setitem(goals._STEPS, store, watched)
+    real = getattr(goals, pause_in)
+    reached, go = threading.Event(), threading.Event()
+    paused: list[bool] = []
+
+    def pause(*args: Any, **kwargs: Any) -> Any:
+        if not paused:  # only the first step stops here
+            paused.append(True)
+            reached.set()
+            assert go.wait(30), "the second step neither finished nor waited for the lock"
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(goals, pause_in, pause)
+    results: list[Any] = [None, None]
+    errors: list[BaseException] = []
+
+    def run(at: int, step: Callable[[], Any]) -> Callable[[], None]:
+        def body() -> None:
+            try:
+                results[at] = step()
+            except BaseException as exc:  # handed to the test thread, raised there
+                errors.append(exc)
+
+        return body
+
+    one = threading.Thread(target=run(0, first))
+    one.start()
+    assert reached.wait(30), "the first step never reached its pause"
+    two = threading.Thread(target=run(1, second))
+    two.start()
+    deadline = time.monotonic() + 30
+    while two.is_alive() and not watched.waits.is_set() and time.monotonic() < deadline:
+        time.sleep(0.001)
+    go.set()
+    one.join(30)
+    two.join(30)
+    assert not one.is_alive() and not two.is_alive()
+    if errors:
+        raise errors[0]
+    return results
+
+
+def test_one_lock_per_folio_db(tmp_path: Path) -> None:
+    a, b = FolioStore(tmp_path / "a.db"), FolioStore(tmp_path / "b.db")
+    assert goals._step(a) is goals._step(a)
+    assert goals._step(a) is not goals._step(b)
+
+
+def test_two_seals_of_one_waiting_goal_open_one_goal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person's seal arrives twice (a double click, two windows): the second waits for
+    the first, then finds nothing waiting."""
+    store = FolioStore(tmp_path / "f.db")
+    runs, proposals = _record()
+    waits = _offer(store, _said(target=3), mode=1)
+
+    def seal() -> dict[str, Any]:
+        return goals.seal(store, "k", waits["id"], runs, proposals, NOW + 1)
+
+    first, second = _race(monkeypatch, store, "_open_composed", seal, seal)
+    assert first["state"] == "open"
+    assert second == {"state": "refused", "reason": {"code": "not_waiting"}}
+    assert len(_open(store)) == 1 and goals.waiting(store, "k", NOW + 1) == []
+
+
+def test_a_discarded_goal_stays_gone_while_another_is_offered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FolioStore(tmp_path / "f.db")
+    runs, proposals = _record()
+    first = _offer(store, _said(target=3), mode=1)
+    whole = _said("project", "", target=8, span=10)
+    offered, dropped = _race(
+        monkeypatch,
+        store,
+        "_keep_waiting",
+        lambda: goals.offer(store, "k", whole, runs, proposals, NOW, mode=1),
+        lambda: goals.discard(store, "k", first["id"], NOW),
+    )
+    assert offered["state"] == "waiting" and dropped is True
+    assert [item["id"] for item in goals.waiting(store, "k", NOW)] == [offered["id"]]
+
+
+def test_a_review_and_a_seal_at_once_keep_two_places(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The learning pass (a worker thread) reviews while the person seals: neither opens a
+    goal into a place the other took."""
+    store = FolioStore(tmp_path / "f.db")
+    runs, proposals = _record()
+    proposals += [
+        proposal("s1", source="idea", state="declined", at=30),
+        proposal("s2", source="idea", state="discarded", at=31),
+    ]
+    waits = goals.offer(store, "k", _said(target=3), runs, proposals, NOW, mode=1)
+    nudges = Goal("", "k", "nudges", "", "median_nudges", 1, 5, "runs", after_ms=NOW)
+    store.open_goal(nudges)
+    reviewed, sealed = _race(
+        monkeypatch,
+        store,
+        "_wanted",
+        lambda: goals.review(store, "k", runs, proposals, NOW + 1),
+        lambda: goals.seal(store, "k", waits["id"], runs, proposals, NOW + 1),
+    )
+    assert reviewed is False and sealed["state"] == "open"
+    assert sorted(g.kind for g in _open(store)) == ["composed", "nudges"]
+
+
+async def test_a_composing_call_counts_the_goals_that_wait_for_the_seal(
+    tmp_path: Path,
+) -> None:
+    store = FolioStore(tmp_path / "f.db")
+    project = Project(key="k", folder="/x", mode=1)
+    assert _offer(store, _said(target=3), mode=1)["state"] == "waiting"
+    whole = {"subject": "project", "of": "", "metric": "clean_runs", "direction": "at_least"}
+    ask = FakeAsk({"goals": [whole | {"target": 8, "window": 10}]})
+    assert await goals.compose_step(store, project, ask, NOW, _facts) == 1
+    ((instruction, shown),) = ask.calls
+    assert "at most 1 goals" in instruction and shown["limits"]["goals"] == 1
+    # One goal open and one waiting: no place is left, so the model is not asked at all.
+    other = FolioStore(tmp_path / "g.db")
+    assert _offer(other, _said(target=3), mode=1)["state"] == "waiting"
+    other.open_goal(Goal("", "k", "nudges", "", "median_nudges", 1, 5, "runs", after_ms=NOW))
+    idle = FakeAsk()
+    assert await goals.compose_step(other, project, idle, NOW, _facts) == 0
+    assert idle.calls == []

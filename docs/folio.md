@@ -504,11 +504,13 @@ written again.
 | `met` | the window is full, the target was reached and no guardrail fell | `target_met` | no |
 | `met_at_a_cost` | the window is full and the target was reached, but a guardrail fell | `guardrail_fell`, with `guardrails`: the metrics that fell | no |
 | `missed` | the window is full and the target was not reached | `target_missed` | yes |
-| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), or the source is no longer one Folio answers for (`source_off`) | as named | no |
+| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), the source is no longer one Folio answers for (`source_off`), or a composed goal's subject gets too little of the work (`subject_idle`: since it opened the project's own runs, or decided proposals, would have filled its window 4 times over, `IDLE_WINDOWS`, and its own window is still not full; with `project`, how many of those ended, and `counted`, how many the goal counted) | as named | no |
 | `superseded` | another goal replaced it: the project fell below the level the goal counts, so the goal for the level it is at now took its place | `level_fell`, with `by`: the id of the new goal | no |
 
 `given_up` and `superseded` leave no lesson: nothing was measured to the end.
-A project that is only inactive for a while keeps its goals open.
+A project that is only inactive for a while keeps its goals open; a composed
+goal on a folder or cell the work has moved away from does not hold one of the
+2 places for good.
 
 What a goal is measured with is the registry (`metrics.py`); `goals.py` only
 picks what it counts (`measure`, `guard`). A goal names a metric and nothing
@@ -537,11 +539,11 @@ code and the numbers behind it:
 | `metric_unregistered` | the metric is not in the registry |
 | `unit` | a folder subject with a metric that counts proposals |
 | `direction` | the direction is not the registry's |
-| `guardrail_unregistered` | a named guardrail is not a registered metric of the same unit |
+| `guardrail_unregistered` | a named guardrail is not a registered metric of the same unit, or is the goal's own metric |
 | `window` | the window is below 3 or above 10 (`SPAN_MIN`, `SPAN_MAX`) |
 | `too_few` | fewer than a window of runs or proposals has ended to count the baseline from |
 | `already_met` | the baseline, the last window before now, already reaches the target |
-| `out_of_reach` | the target lies further from the baseline than the band allows: for a count 2 of every 5 of the window (`BAND`), at least 1; for a median half the baseline (`MEDIAN_BAND`), at least 1; a count target is never above the window |
+| `out_of_reach` | the target lies further from the baseline than the band allows: for a count 2 of every 5 of the window (`BAND`), at least 1; for a median half the baseline rounded up (`MEDIAN_BAND`), at least 1. Whatever the band, no target is below 0 (no count and no median is) and a count target is never above the window: such a goal could never be met |
 | `duplicate` | a goal with the same subject and metric is open or waits, or ended less than 14 days ago (`DUPLICATE_MS`) |
 
 `already_met` and `out_of_reach` are the minimal criterion: a goal is worth
@@ -556,8 +558,15 @@ at least 4."
 
 In mode 1 a composed goal waits for the person's seal instead, marked as
 composed. It waits 14 days at most (`WAIT_MS`) and, while it waits, takes one
-of the 2 places. Setting it checks it again against the record as it is then;
-a refusal leaves it waiting and says why. In modes 2 and 3 it opens at once.
+of the 2 places, against the fixed rules too: they open nothing into a place a
+waiting goal holds, so at most 2 goals are open or wait at any time and the
+person's "Set this goal" never finds its place taken. Setting it checks it
+again against the record as it is then; a refusal leaves it waiting and says
+why. In modes 2 and 3 it opens at once. The learning pass, the composing step
+and the person's seal or discard run in different threads; each step on a
+project's goals holds one lock per `folio.db` from its first read to its last
+write, so two of them never take the same place or write back a list of waiting
+goals the other has just changed.
 `GET /api/folio` lists what waits as `waiting_goals`
 (`[{"id", "project", "sentence", "at_ms"}]`); every goal carries `metric` and
 the registry's `direction`. The person sets one with

@@ -350,7 +350,7 @@ export interface FolioGoalParent {
 export interface FolioGoalReason {
   /**
    * `target_met`, `target_missed`, `guardrail_fell`, `project_off`, `project_gone`,
-   * `source_off`, `level_fell`.
+   * `source_off`, `subject_idle`, `level_fell`.
    */
   code: string;
   /** With `guardrail_fell`: the metrics that fell. */
