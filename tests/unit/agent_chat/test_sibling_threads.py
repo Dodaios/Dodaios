@@ -11,6 +11,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from dodaios.agent_chat import service
+from dodaios.agent_chat.catalog import API_KEY_ACCOUNT
 from dodaios.agent_chat.permissions import ladder_key, permission_modes
 from dodaios.agent_chat.service import AgentChatService, resolve_runner
 from dodaios.agent_chat.store import AgentChatStore
@@ -60,6 +62,8 @@ class Chat:
             return f"turn-{len(self.sent)}"
 
         monkeypatch.setattr(self.service, "send", send)
+        # Claude runs through its CLI here, whatever this machine has installed.
+        monkeypatch.setattr(service, "_claude_cli_installed", lambda: True)
         app = FastAPI()
         app.include_router(router)
         app.state.agent_chat = self.service
@@ -116,6 +120,19 @@ def test_each_model_gets_the_message_in_a_worktree_of_its_own(chat: Chat, repo: 
             ("plan", "approve-for-me"),
             False,
         ),
+        # On its API key "auto" is full access, not the CLI's cautious step.
+        (
+            {"permission_mode": "auto", "account_id": API_KEY_ACCOUNT},
+            "openai-codex",
+            ("full-access", ""),
+            False,
+        ),
+        (
+            {"permission_mode": "ask", "account_id": API_KEY_ACCOUNT},
+            "claude-api",
+            ("ask", ""),
+            False,
+        ),
     ],
 )
 def test_a_sibling_gets_the_closest_access_and_the_person_hears_when_it_is_more(
@@ -128,9 +145,12 @@ def test_a_sibling_gets_the_closest_access_and_the_person_hears_when_it_is_more(
 ) -> None:
     row = chat.ask(chat.first(**first), repo, provider).json()
     assert (row["permission_mode"], row["build_mode"]) == expected
+    account = first.get("account_id", "")
     asked = {"source": "claude-api", "mode": first["permission_mode"], "provider": [provider]}
+    asked["account"] = account
     told = chat.http.get("/api/agent-chat/sibling-access", params=asked).json()[provider]
-    ladder = ladder_key("agent", resolve_runner(provider, surface="agent"))
+    seat = account if provider == "claude-api" else ""
+    ladder = ladder_key("agent", resolve_runner(provider, surface="agent", account_id=seat))
     label = next(mode.label for mode in permission_modes(ladder) if mode.id == expected[0])
     assert told == {"label": label, "more": said}
 

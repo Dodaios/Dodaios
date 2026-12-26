@@ -33,6 +33,15 @@ router = APIRouter()
 _one_worktree = threading.Lock()
 
 
+def _runner(provider: str, source: str, account: str) -> str:
+    """What answers for ``provider``: the first thread's account goes along within one provider.
+
+    An account can put a provider on its API key, whose access modes mean something else.
+    """
+    seat = account if provider == source else ""
+    return str(_r.resolve_runner(provider, surface="agent", account_id=seat))
+
+
 def _own_worktree(folder: str, base: str) -> str:
     from dodaios.ui.web.agentic_ide_git_routes import PrepareRequest, prepare_checkout
 
@@ -59,13 +68,16 @@ def _drop_worktree(folder: str, path: str) -> None:
     openapi_extra={"x-jarvis-readonly": True},
 )
 def sibling_access(
-    source: str, mode: str, provider: Annotated[list[str], Query(max_length=16)]
+    source: str,
+    mode: str,
+    provider: Annotated[list[str], Query(max_length=16)],
+    account: str = "",
 ) -> dict[str, dict[str, Any]]:
     """Per provider the mode's ``label``, and whether it does ``more`` unasked than ``mode``."""
-    first = ladder_key("agent", _r.resolve_runner(source, surface="agent"))
+    first = ladder_key("agent", _runner(source, source, account))
     found: dict[str, dict[str, Any]] = {}
     for name in provider:
-        ladder = ladder_key("agent", _r.resolve_runner(name, surface="agent"))
+        ladder = ladder_key("agent", _runner(name, source, account))
         picked = normalize_permission(ladder, mode, source=first)
         label = next((row.label for row in permission_modes(ladder) if row.id == picked), picked)
         found[name] = {"label": label, "more": allows_more(ladder, picked, first, mode)}
@@ -91,8 +103,8 @@ async def start_sibling(session_id: str, body: SiblingBody, request: Request) ->
         raise HTTPException(400, f"provider {provider!r} is not offered on the 'agent' chat")
     permission, build = carried_permissions(
         source,
-        _r.resolve_runner(source.provider, surface="agent", account_id=source.account_id),
-        _r.resolve_runner(provider, surface="agent"),
+        _runner(source.provider, source.provider, source.account_id),
+        _runner(provider, source.provider, source.account_id),
     )
     cwd = await asyncio.to_thread(_own_worktree, body.folder, body.base)
     sibling = await asyncio.to_thread(

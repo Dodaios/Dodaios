@@ -129,7 +129,8 @@ describe("one first message for several models", () => {
     render(<ThreadView onScreen />);
     await pick("openai-codex", "GPT-6.2 Astra");
     const access = await screen.findByText("Full access");
-    expect(siblings.fetchSiblingAccess.mock.calls[0].slice(0, 3)).toEqual(["claude-api", "default", ["openai-codex"]]);
+    const [first, providers] = siblings.fetchSiblingAccess.mock.calls[0];
+    expect([first, providers]).toMatchObject([{ provider: "claude-api", permissionMode: "default" }, ["openai-codex"]]);
     expect(access.title).toContain("asks less");
     expect(access.className).toContain("text-warning");
   });

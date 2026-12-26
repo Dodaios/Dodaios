@@ -62,11 +62,12 @@ export function useAlsoModels({ enabled, project, base }: {
     setAccess({});
     if (!asked || !draft.provider) return;
     const controller = new AbortController();
-    fetchSiblingAccess(draft.provider, draft.permissionMode, asked.split("\n"), controller.signal)
+    const first = { provider: draft.provider, permissionMode: draft.permissionMode, accountId: draft.accountId };
+    fetchSiblingAccess(first, asked.split("\n"), controller.signal)
       .then(setAccess)
       .catch((error: unknown) => { if (!controller.signal.aborted) console.debug("sibling access: unavailable", error); });
     return () => controller.abort();
-  }, [asked, draft.provider, draft.permissionMode]);
+  }, [asked, draft.provider, draft.permissionMode, draft.accountId]);
 
   const nameOf = (pick: Pick): string => {
     const agent = agents.find((row) => row.id === pick.provider);

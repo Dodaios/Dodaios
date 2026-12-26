@@ -36,8 +36,8 @@ export async function startSibling(sessionId: string, input: SiblingInput): Prom
 }
 
 export async function fetchSiblingAccess(
-  source: string, mode: string, providers: readonly string[], signal?: AbortSignal,
+  first: { provider: string; permissionMode: string; accountId?: string }, providers: readonly string[], signal?: AbortSignal,
 ): Promise<Record<string, SiblingAccess>> {
-  const query = new URLSearchParams([["source", source], ["mode", mode], ...providers.map((id) => ["provider", id])]);
+  const query = new URLSearchParams([["source", first.provider], ["mode", first.permissionMode], ["account", first.accountId ?? ""], ...providers.map((id) => ["provider", id])]);
   return read(await fetch(`/api/agent-chat/sibling-access?${query}`, { cache: "no-store", signal }));
 }
