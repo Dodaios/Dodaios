@@ -33,6 +33,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .dodaios_doc import (
+    DODAIOS_MD_FILENAME,
+)
+from .dodaios_doc import (
+    LEARNED_END_MARKER as _DODAIOS_LEARNED_END,
+)
+from .dodaios_doc import (
+    LEARNED_START_MARKER as _DODAIOS_LEARNED_START,
+)
 from .frontmatter import parse_frontmatter, write_frontmatter
 
 log = logging.getLogger(__name__)
@@ -50,12 +59,18 @@ _WHO_HEADING = re.compile(
 _LOCK_SUFFIX = ".lock"
 _LOCK_TIMEOUT_S = 2.0
 
-# Section headings in either language the file has used, mapped to a key.
+# Section headings in either language or Dodaios.md format, mapped to a key.
 _SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("who", ("## Who I am", "## Wer ich bin")),  # i18n-allow: legacy heading
-    ("tone", ("## Tone",)),
-    ("limits", ("## Limits", "## Grenzen")),  # i18n-allow: legacy heading
-    ("learned", ("## Calibration", "## Kalibrierung")),  # i18n-allow: legacy heading
+    ("who", ("## Identity & Role", "## Who I am", "## Wer ich bin")),  # i18n-allow: legacy heading
+    ("tone", ("## Tone", "## Owner & Workflow")),
+    (
+        "limits",
+        ("## Limits", "## Grenzen", "## Active Codebases & Context"),  # i18n-allow: legacy
+    ),
+    (
+        "learned",
+        ("## Learned Workflow & Rules", "## Calibration", "## Kalibrierung"),  # i18n-allow: legacy
+    ),
 )
 
 
@@ -76,7 +91,11 @@ class Soul:
     def load(cls, path: str | Path) -> Soul:
         p = Path(path)
         if not p.exists():
-            raise FileNotFoundError(f"SOUL.md missing: {p}")
+            dodaios_fallback = p.with_name(DODAIOS_MD_FILENAME)
+            if p.name != DODAIOS_MD_FILENAME and dodaios_fallback.is_file():
+                p = dodaios_fallback
+            else:
+                raise FileNotFoundError(f"SOUL.md / Dodaios.md missing: {p}")
         return cls.parse(p, p.read_text(encoding="utf-8"))
 
     @classmethod
@@ -85,10 +104,13 @@ class Soul:
         return cls(path=Path(path), _meta=meta, _body=body.replace("\r\n", "\n"))
 
     def save(self) -> None:
-        self._meta["last_updated"] = datetime.now(UTC).isoformat(timespec="seconds")
-        text = write_frontmatter(self._meta, self._body)
+        if self._meta or self.path.name != DODAIOS_MD_FILENAME:
+            self._meta["last_updated"] = datetime.now(UTC).isoformat(timespec="seconds")
+            text = write_frontmatter(self._meta, self._body)
+        else:
+            text = self._body
         dir_ = self.path.parent
-        fd, tmp_path = tempfile.mkstemp(prefix=".SOUL.md.", suffix=".tmp", dir=str(dir_))
+        fd, tmp_path = tempfile.mkstemp(prefix=f".{self.path.name}.", suffix=".tmp", dir=str(dir_))
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
@@ -153,12 +175,20 @@ class Soul:
 
     # ── learned character notes ─────────────────────────────────────────
 
+    def _learned_markers(self) -> tuple[str, str]:
+        if _DODAIOS_LEARNED_START in self._body and _DODAIOS_LEARNED_END in self._body:
+            return _DODAIOS_LEARNED_START, _DODAIOS_LEARNED_END
+        if self.path.name == DODAIOS_MD_FILENAME:
+            return _DODAIOS_LEARNED_START, _DODAIOS_LEARNED_END
+        return _LEARNED_START, _LEARNED_END
+
     def _learned_span(self) -> tuple[int, int] | None:
-        start = self._body.find(_LEARNED_START)
-        end = self._body.find(_LEARNED_END)
+        start_m, end_m = self._learned_markers()
+        start = self._body.find(start_m)
+        end = self._body.find(end_m)
         if start == -1 or end == -1 or end < start:
             return None
-        return start + len(_LEARNED_START), end
+        return start + len(start_m), end
 
     def learned(self) -> list[Any]:
         """The learned entries (``dodaios.society.notebook.Entry``), oldest first."""
@@ -183,18 +213,22 @@ class Soul:
     def set_learned(self, entries: list[Any]) -> None:
         from dodaios.society.notebook import render
 
+        start_m, end_m = self._learned_markers()
         content = render(entries).strip() if entries else ""
-        block = f"{_LEARNED_START}\n{content}\n{_LEARNED_END}" if content else (
-            f"{_LEARNED_START}\n{_LEARNED_END}"
+        block = f"{start_m}\n{content}\n{end_m}" if content else (
+            f"{start_m}\n{end_m}"
         )
         span = self._learned_span()
         if span is None:
-            self._body = (
-                self._body.rstrip("\n") + "\n\n## Calibration (learns over time)\n\n" + block + "\n"
+            heading = (
+                "## Learned Workflow & Rules"
+                if self.path.name == DODAIOS_MD_FILENAME
+                else "## Calibration (learns over time)"
             )
+            self._body = self._body.rstrip("\n") + f"\n\n{heading}\n\n" + block + "\n"
             return
-        start = span[0] - len(_LEARNED_START)
-        end = span[1] + len(_LEARNED_END)
+        start = span[0] - len(start_m)
+        end = span[1] + len(end_m)
         self._body = self._body[:start] + block + self._body[end:]
 
     def append_calibration(self, note: str) -> None:
@@ -274,6 +308,10 @@ def edit_soul(path: str | Path, mutate: Callable[[Soul], bool]) -> bool:
     from filelock import FileLock
 
     p = Path(path)
+    if not p.exists():
+        dodaios_fallback = p.with_name(DODAIOS_MD_FILENAME)
+        if p.name != DODAIOS_MD_FILENAME and dodaios_fallback.is_file():
+            p = dodaios_fallback
     with FileLock(str(p.with_name(p.name + _LOCK_SUFFIX)), timeout=_LOCK_TIMEOUT_S):
         soul = Soul.load(p)
         if not mutate(soul):

@@ -207,3 +207,87 @@ async def test_expired_sideband_allows_guarded_replacement(monkeypatch):
     provider = OpenAILiveProvider(api_key="fake-test-credential")
     old = OpenAILiveConnection(object(), session_id="expired", answer_sdp="old-sdp")
     assert await provider.reattach_session(old) is None
+
+@pytest.mark.parametrize("failure", ["offline", "stall", "flapping", "blocked"])
+async def test_unavailable_control_path_releases_the_call(
+    tmp_path, quick_reconnect, monkeypatch, failure,
+):
+    import dodaios.live.session as module
+
+    monkeypatch.setattr(module, "_RECOVERY_TIMEOUT_S", 0.05 if failure == "stall" else 10)
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    class Provider:
+        name = "fake-live"
+        attempts = 0
+
+        async def reattach_session(self, previous):
+            self.attempts += 1
+            if failure == "stall":
+                await asyncio.Event().wait()
+            if failure == "flapping":
+                replacement = Wire()
+                await replacement.events.put(OSError("lost again"))
+                return replacement
+            if failure == "blocked":
+                return None
+            raise OSError("offline")
+
+        async def open_session(self, _cfg):
+            pytest.fail("No new allocation is safe during an unresolved outage")
+
+    provider = Provider()
+    session = LiveVoiceSession(
+        session_id="outage", send_json=send, send_binary=send,
+        config=SimpleNamespace(brain=SimpleNamespace(reply_language="en")),
+        providers=[provider],
+    )
+    session._connection = Wire()
+    session._ledger = LiveLedger(tmp_path / "outage.db")
+    session._tools = LiveTools(Gateway(), session._ledger, session.session_id,
+                               language="en", backend_model="fake")
+    if failure == "blocked":
+        session._ledger.claim(session.session_id, "uncertain", "write-file", {}, 0)
+    await session._connection.events.put(OSError("offline"))
+    runtime.register(session)
+    session._pump_task = asyncio.create_task(session._pump())
+    try:
+        await asyncio.wait_for(asyncio.shield(session._pump_task), 2)
+        assert session._ended and session.failed and session not in runtime.active()
+        assert 1 <= provider.attempts <= 5
+        assert [m.get("message_code") for m in messages if m["type"] == "provider_error"] == [
+            "voice_connection_lost"
+        ]
+        assert not session._tools.gateway.calls
+        assert not await session._wait_for_connection()
+        assert provider.attempts == len(quick_reconnect)
+    finally:
+        await session.end(reason="client_stop")
+
+@pytest.mark.parametrize("reason", ["remote_hangup", "close_requested", "content", "unknown"])
+async def test_terminal_close_never_creates_a_replacement(tmp_path, quick_reconnect, reason):
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    session = LiveVoiceSession(
+        session_id="terminal", send_json=send, send_binary=send,
+        config=SimpleNamespace(brain=SimpleNamespace(reply_language="en")),
+        providers=[SimpleNamespace(name="fake-live")],
+    )
+    session._connection = Wire()
+    session._ledger = LiveLedger(tmp_path / "terminal.db")
+    session._tools = LiveTools(Gateway(), session._ledger, session.session_id,
+                               language="en", backend_model="fake")
+    try:
+        await session._event({"type": "session.closed", "reason": reason, "usage": {"seconds": 2}})
+        assert session._closed.is_set()
+        assert session.hangup_reason == reason
+        assert not quick_reconnect
+        assert [m["type"] for m in messages] == ["live_usage", "audio_closed"]
+    finally:
+        await session.end(reason=reason)

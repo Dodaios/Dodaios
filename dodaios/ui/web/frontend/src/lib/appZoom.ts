@@ -47,21 +47,29 @@ export const APP_ZOOM_LEVELS: readonly number[] = [
   0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3,
 ];
 
-/** A screen at least this many CSS pixels wide starts at 125 %. */
-export const APP_ZOOM_WIDE_SCREEN_PX = 1920;
+/** Start levels by the screen's shorter side in CSS pixels, largest first; below them it is 100 %. */
+const START_LEVELS: readonly (readonly [number, number])[] = [
+  [2160, 1.25],
+  [1440, 1.1],
+];
 
 /**
- * The level a window starts at until the person picks one.
+ * The level a window stands at until the person picks one.
  *
- * At 100 % the app's type is small on a large monitor (maintainer, 2560 px
- * wide, 2026-12-01: "looks right at 125 %"), and 125 % on a laptop screen
- * leaves the sidebar and a conversation too little room. So the start level
- * follows the screen: 125 % from a full-HD-wide screen up, 100 % below. The
- * width is read in CSS pixels, which already has the system's own scaling in
- * it, so a small screen with many physical pixels stays at 100 %.
+ * The denser the pixels, the smaller the type. A 27-inch 2560 x 1440 screen
+ * looks right at 110 % (maintainer, 2026-12-23; 125 % from 1920 px up was the
+ * rule before). A 24-inch full-HD screen draws type at least that large at
+ * 100 %, and a laptop needs the room. An unscaled 4K screen gets one step more.
+ *
+ * CSS pixels already have the system's own scaling in them: 4K at 150 % counts
+ * as 2560 x 1440. The shorter side is read because an ultrawide screen is wide
+ * without being dense.
  */
-export function defaultAppZoomLevel(screenWidth: number = typeof window === "undefined" ? 0 : window.screen?.width ?? 0): number {
-  return screenWidth >= APP_ZOOM_WIDE_SCREEN_PX ? 1.25 : 1;
+export function defaultAppZoomLevel(
+  screen: { width: number; height: number } | undefined = typeof window === "undefined" ? undefined : window.screen,
+): number {
+  const side = screen ? Math.min(screen.width, screen.height) : 0;
+  return START_LEVELS.find(([from]) => side >= from)?.[1] ?? 1;
 }
 
 export function defaultAppZoomBindings(platform: ChordPlatform = hostChordPlatform()): AppZoomBindings {

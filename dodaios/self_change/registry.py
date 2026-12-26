@@ -454,6 +454,8 @@ class SelfChangeRegistry:
             why = self.lock_reason(change.surface, change.target) if actor != OWNER else ""
             if why:
                 raise TargetLocked(why)
+            if actor != OWNER:
+                raise SelfChangeError("only the owner may promote a trial change")
             if change.state is not State.TRIAL:
                 raise SelfChangeError(f"a {change.state.value} change is not on trial")
             moved = self.store.move(change.id, State.LIVE, actor=OWNER, note="kept by the owner")
@@ -564,7 +566,7 @@ class SelfChangeRegistry:
         active = [
             c for c in self.store.list(states=tuple(ACTIVE_STATES), limit=5000) if c.author != OWNER
         ]
-        return sorted(active, key=lambda c: (self.store.applied_ms(c.id), c.seq))
+        return sorted(active, key=lambda c: self.store.first_application(c.id)[1])
 
     def learned_ids(self) -> tuple[str, ...]:
         """Ids of the learned changes in effect (what a fingerprint lists)."""

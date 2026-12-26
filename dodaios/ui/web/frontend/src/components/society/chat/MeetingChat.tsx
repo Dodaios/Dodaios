@@ -89,7 +89,7 @@ export function MeetingChat({ group, roster }: { group: SocietyChatGroup; roster
     const text = typeof next === "function" ? next(fieldRef.current?.getDraft().text ?? value) : next;
     setValue(text);
     fieldRef.current?.setText(text);
-  }, () => void submit());
+  }, () => void submit(), { ref: fieldRef, value });
 
   const messages = meeting?.messages ?? [];
   const failed = meeting?.room?.state === "failed";

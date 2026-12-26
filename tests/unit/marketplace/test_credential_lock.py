@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import site
 import subprocess
 import sys
 import threading
@@ -80,6 +81,9 @@ def _child_env(home: Path) -> dict[str, str]:
         PYTHONPATH=str(_REPO),
         PYTHONDONTWRITEBYTECODE="1",
         PYTHONUTF8="1",
+        # The child's home moved, so name the parent's user packages: a machine
+        # that installed the app's dependencies with --user still finds them.
+        PYTHONUSERBASE=site.getuserbase(),
     )
     return env
 

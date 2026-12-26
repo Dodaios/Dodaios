@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AmbientLight, Box3, Color, DirectionalLight, Group, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from "three";
 
 import { releaseWebglContext, useWebglSurface } from "@/hooks/useWebglSurface";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 
 import { loadModel } from "../world/models";
 
@@ -48,27 +49,80 @@ export default function ModelViewer({ url, name, unavailable, hint }: ModelViewe
     scene.add(turn);
 
     let live = true;
+    let loaded = false;
+    let onScreen = true;
+    const reduced =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let frame = 0;
     let dragging = false;
     let yaw = 0.6;
     let pitch = 0.25;
     let distance = 3;
-    const draw = () => {
+    let lastWidth = 0;
+    let lastHeight = 0;
+
+    const syncSize = () => {
       const width = Math.max(1, element.clientWidth);
       const height = Math.max(1, element.clientHeight);
+      if (width === lastWidth && height === lastHeight) return;
+      lastWidth = width;
+      lastHeight = height;
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
-      camera.position.set(Math.sin(yaw) * Math.cos(pitch) * distance, Math.sin(pitch) * distance, Math.cos(yaw) * Math.cos(pitch) * distance);
+    };
+    const draw = () => {
+      syncSize();
+      camera.position.set(
+        Math.sin(yaw) * Math.cos(pitch) * distance,
+        Math.sin(pitch) * distance,
+        Math.cos(yaw) * Math.cos(pitch) * distance,
+      );
       camera.lookAt(0, 0, 0);
       renderer.render(scene, camera);
     };
+    const shouldAnimate = () =>
+      live && loaded && onScreen && !reduced && !isWindowPaused() && !document.hidden;
+    const stopLoop = () => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
     const tick = () => {
-      if (!live) return;
-      frame = requestAnimationFrame(tick);
+      frame = 0;
+      if (!shouldAnimate()) return;
       if (!dragging) yaw += 0.004;
       draw();
+      frame = requestAnimationFrame(tick);
     };
+    const wake = () => {
+      if (!frame && shouldAnimate()) frame = requestAnimationFrame(tick);
+    };
+
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            if (!live || !loaded) return;
+            draw();
+          })
+        : null;
+    ro?.observe(element);
+    const io =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver((entries) => {
+            onScreen = entries.some((entry) => entry.isIntersecting);
+            if (onScreen) wake();
+            else stopLoop();
+          })
+        : null;
+    io?.observe(element);
+    const unsubActivity = subscribeWindowActivity(() => {
+      if (shouldAnimate()) wake();
+      else stopLoop();
+    });
+
     loadModel(url, name).then((model) => {
       if (!live) return;
       // Centre it and bring it to one size, so every model fills the view.
@@ -79,7 +133,9 @@ export default function ModelViewer({ url, name, unavailable, hint }: ModelViewe
       model.position.sub(centre);
       turn.scale.setScalar(scale);
       turn.add(model);
-      frame = requestAnimationFrame(tick);
+      loaded = true;
+      draw();
+      wake();
     }, () => { if (live) setFailed(true); });
 
     const down = () => { dragging = true; };
@@ -88,10 +144,12 @@ export default function ModelViewer({ url, name, unavailable, hint }: ModelViewe
       if (!dragging) return;
       yaw -= event.movementX * 0.008;
       pitch = Math.max(-1.3, Math.min(1.3, pitch + event.movementY * 0.008));
+      if (loaded && !frame) draw();
     };
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
       distance = Math.max(1.2, Math.min(8, distance * (event.deltaY > 0 ? 1.1 : 0.9)));
+      if (loaded && !frame) draw();
     };
     element.addEventListener("pointerdown", down);
     window.addEventListener("pointerup", up);
@@ -99,7 +157,10 @@ export default function ModelViewer({ url, name, unavailable, hint }: ModelViewe
     element.addEventListener("wheel", wheel, { passive: false });
     return () => {
       live = false;
-      cancelAnimationFrame(frame);
+      stopLoop();
+      unsubActivity();
+      ro?.disconnect();
+      io?.disconnect();
       element.removeEventListener("pointerdown", down);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointermove", move);

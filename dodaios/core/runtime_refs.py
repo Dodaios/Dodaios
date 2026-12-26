@@ -27,6 +27,8 @@ these are write-once-at-bootstrap / read-many. No lock needed.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+from collections.abc import Callable
 from typing import Any
 
 from loguru import logger
@@ -34,6 +36,7 @@ from loguru import logger
 # Each ref is a 1-element list so the setter can rebind without ``global``.
 _BRAIN_MANAGER: list[Any] = []
 _SUPERVISOR_TOOL_GATEWAY: list[Any] = []
+_SUPERVISOR_GATEWAY_LISTENERS: list[Callable[[Any], None]] = []
 _MISSION_TOOL_AUTO_APPROVER: list[Any] = []
 _SPEECH_PIPELINE: list[Any] = []
 _MCP_REGISTRY: list[Any] = []
@@ -66,6 +69,24 @@ def get_brain_manager() -> Any | None:
 def set_supervisor_tool_gateway(gateway: Any) -> None:
     """Register the protocol-only gateway to supervisor-owned tools."""
     _set(_SUPERVISOR_TOOL_GATEWAY, gateway)
+    if gateway is not None:
+        for listener in tuple(_SUPERVISOR_GATEWAY_LISTENERS):
+            try:
+                listener(gateway)
+            except Exception as exc:  # broad-except: listeners must never block gateway wiring
+                logger.debug("supervisor gateway listener failed: %s", exc)
+
+
+def add_supervisor_gateway_listener(listener: Callable[[Any], None]) -> None:
+    """Register a callback invoked when the supervisor tool gateway is wired."""
+    if listener not in _SUPERVISOR_GATEWAY_LISTENERS:
+        _SUPERVISOR_GATEWAY_LISTENERS.append(listener)
+
+
+def remove_supervisor_gateway_listener(listener: Callable[[Any], None]) -> None:
+    """Unregister a previously added supervisor gateway listener."""
+    with contextlib.suppress(ValueError):
+        _SUPERVISOR_GATEWAY_LISTENERS.remove(listener)
 
 
 def get_supervisor_tool_gateway() -> Any | None:
@@ -247,6 +268,7 @@ def _reset_for_tests() -> None:
     """Clear all refs. Test-only helper (fixtures call this in teardown)."""
     _BRAIN_MANAGER.clear()
     _SUPERVISOR_TOOL_GATEWAY.clear()
+    _SUPERVISOR_GATEWAY_LISTENERS.clear()
     _MISSION_TOOL_AUTO_APPROVER.clear()
     _SPEECH_PIPELINE.clear()
     _MCP_REGISTRY.clear()

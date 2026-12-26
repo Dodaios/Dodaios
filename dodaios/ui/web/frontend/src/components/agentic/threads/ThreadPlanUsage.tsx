@@ -44,10 +44,12 @@ export interface PlanReading {
  * an older backend without the usage route simply shows nothing.
  */
 export function usePlanUsage(platform: string): PlanReading | null {
-  const [reading, setReading] = useState<PlanReading | null>(null);
+  // Instance-scoped SWR cache keeps the chip from flashing away and popping
+  // back in when switching between threads on different CLIs.
+  const cacheRef = useRef<Map<string, PlanReading | null>>(new Map());
+  const [state, setState] = useState<{ platform: string; reading: PlanReading | null }>({ platform: "", reading: null });
   useEffect(() => {
-    setReading(null);
-    if (!platform) return;
+    if (!platform) { setState({ platform: "", reading: null }); return; }
     let alive = true;
     let timer: number | undefined;
     let pollMs = MIN_POLL_MS;
@@ -59,7 +61,9 @@ export function usePlanUsage(platform: string): PlanReading | null {
           const group = accounts.platforms.find((entry) => entry.platform === platform);
           const account = group?.accounts.find((entry) => entry.id === group.active_account);
           const found = account ? usage?.accounts.find((entry) => entry.account_id === account.id) : undefined;
-          if (alive) setReading(account && found ? { account, usage: found } : null);
+          const next = account && found ? { account, usage: found } : null;
+          cacheRef.current.set(platform, next);
+          if (alive) setState({ platform, reading: next });
         } catch (error) {
           console.debug("plan usage unavailable", error);
         }
@@ -72,7 +76,8 @@ export function usePlanUsage(platform: string): PlanReading | null {
       window.clearTimeout(timer);
     };
   }, [platform]);
-  return reading;
+  if (!platform) return null;
+  return state.platform === platform ? state.reading : (cacheRef.current.get(platform) ?? null);
 }
 
 /** The chip's few words for a limit: "5 h", "Week", "Month", or the provider's own name. */

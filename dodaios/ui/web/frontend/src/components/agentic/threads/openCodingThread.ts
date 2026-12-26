@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { TimelineItem } from "@/components/agentchat/reduce";
 import { IDE_SECTIONS } from "@/lib/ideSections";
+import { reportIdeView } from "@/lib/ideViewApi";
 import { useEventStore } from "@/store/events";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 
@@ -13,10 +14,15 @@ export const GRID_SECTION = "agentic-ide-classic";
  * on a thread reads the same on every page. Already there, nothing moves.
  */
 export function showCodingThreads(): void {
-  useIdeThreadsStore.getState().setLayout("threads");
+  const wasThreads = useIdeThreadsStore.getState().layout === "threads";
   const events = useEventStore.getState();
+  const wasOnIde = IDE_SECTIONS.includes(events.activeSection) && events.activeSection !== GRID_SECTION;
+  if (!wasThreads) useIdeThreadsStore.getState().setLayout("threads");
   // Also off the grid's own id, so a reload comes back to the thread.
-  if (!IDE_SECTIONS.includes(events.activeSection) || events.activeSection === GRID_SECTION) events.setActiveSection("agentic-ide");
+  if (!wasOnIde) events.setActiveSection("agentic-ide");
+  if (!wasThreads || !wasOnIde) {
+    void reportIdeView("chat", true).catch((error) => console.warn("Agentic IDE view report failed:", error));
+  }
 }
 
 /**
@@ -26,9 +32,14 @@ export function showCodingThreads(): void {
  * the terminal grid" use it), which the window's address remembers.
  */
 export function showCodingGrid(): void {
-  useIdeThreadsStore.getState().setLayout("grid");
+  const wasGrid = useIdeThreadsStore.getState().layout === "grid";
   const events = useEventStore.getState();
-  if (events.activeSection !== GRID_SECTION) events.setActiveSection(GRID_SECTION);
+  const wasOnGrid = events.activeSection === GRID_SECTION;
+  if (!wasGrid) useIdeThreadsStore.getState().setLayout("grid");
+  if (!wasOnGrid) events.setActiveSection(GRID_SECTION);
+  if (!wasGrid || !wasOnGrid) {
+    void reportIdeView("grid", true).catch((error) => console.warn("Agentic IDE view report failed:", error));
+  }
 }
 
 /**

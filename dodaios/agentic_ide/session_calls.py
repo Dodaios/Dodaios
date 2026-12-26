@@ -14,7 +14,9 @@ import ast
 import os
 import re
 import shlex
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -76,6 +78,53 @@ def tool_runs(events: Iterable[dict[str, Any]], *, not_before: float = 0) -> Ite
             )
 
 
+# ------------------------------------------------- one record, one parse
+
+_Answers = dict[tuple[str, str], Any]
+#: While a record is read: the answers of its previous read, and of this one.
+_known: ContextVar[tuple[Mapping[tuple[str, str], Any], _Answers] | None] = ContextVar(
+    "session_calls_known", default=None
+)
+
+
+@contextmanager
+def remembering(previous: Mapping[tuple[str, str], Any] | None = None) -> Iterator[_Answers]:
+    """Take each command line apart only once across the reads of one record.
+
+    A record is read again from its start whenever it grows. Taking a command
+    line apart is pure Python, and finding the folder it entered asks the file
+    system. A busy session's record holds thousands of them: doing all of that
+    again on every read kept the interpreter from the app's own requests. A
+    past command entered the same folder on every read, so its answer is kept
+    as long as the record's evidence is. ``previous`` is what the record's last read
+    yielded. The answers of this read are yielded, and they keep only the
+    command lines this read met, so nothing outlives the record it came from.
+    """
+    answers: _Answers = {}
+    token = _known.set((previous or {}, answers))
+    try:
+        yield answers
+    finally:
+        _known.reset(token)
+
+
+def _once(kind: str, text: str, work: Callable[[str], Any]) -> Any:
+    """``work(text)``, or what it answered for the same line before.
+
+    ``work`` depends on the text alone, and no caller changes its answer.
+    """
+    known = _known.get()
+    if known is None:
+        return work(text)
+    previous, answers = known
+    key = (kind, text)
+    if key in answers:
+        return answers[key]
+    value = previous[key] if key in previous else work(text)
+    answers[key] = value
+    return value
+
+
 # ------------------------------------------------------------- command lines
 
 
@@ -111,6 +160,11 @@ def _unwrapped(command: str) -> str | None:
     """The script a recorded ``powershell.exe -Command '<script>'`` line starts."""
     if not _SHELL_START.match(command):
         return None
+    script: str | None = _once("script", command, _unwrap)
+    return script
+
+
+def _unwrap(command: str) -> str | None:
     try:
         return _script_of(shlex.split(command))
     except ValueError:
@@ -166,22 +220,41 @@ def _scripted(source: str, folder: str) -> Iterator[Command]:
             # A dynamic workdir can name a different repository. Its absence
             # from the literal fields is not permission to assume this folder.
             yield Command(command, None if _WORKDIR.search(match[0]) else folder)
-    if "git" not in source or len(source) > _MAX_SCRIPT:
+    if len(source) > _MAX_SCRIPT:
+        return
+    needles = ("git", "gh ", "agent_land.py")
+    if not any(needle in source for needle in needles):
         return
     for token in _LITERAL.findall(source):
-        text = _literal(token) if "git" in token else None
+        text = _literal(token) if any(needle in token for needle in needles) else None
         if text and text not in seen:
             seen.add(text)
             yield Command(text, None)
 
 
-def commands(run: ToolRun, folder: str) -> Iterator[Command]:
+_SHELL_QUOTING = str.maketrans("", "", "'\"\\")
+
+
+def _relevant(command: Any, looking_for: str) -> bool:
+    # A history read can include thousands of long shell invocations. Avoid
+    # filesystem resolution and shell tokenization for unrelated commands.
+    # An outer shell can join quoted/escaped fragments. Scripts and argv
+    # arrays keep their full parser, including escaped script literals.
+    if looking_for and isinstance(command, str) and command.isascii():
+        simple = command.lower().translate(_SHELL_QUOTING)
+        return looking_for in simple or "agent_land.py" in simple
+    return True
+
+
+def commands(run: ToolRun, folder: str, *, looking_for: str = "") -> Iterator[Command]:
     """The command lines one tool call ran; none for a call that ran none."""
     arguments = run.arguments
     command = next((arguments[key] for key in _COMMAND_KEYS if arguments.get(key)), None)
+    if not _relevant(command, looking_for):
+        return
     named = next((found for key in _FOLDER_KEYS if (found := arguments.get(key))), None)
     named = named if isinstance(named, str) else ""
-    ran_in = str((Path(folder) / named).resolve()) if named else folder
+    ran_in = _once("folder", f"{folder}\0{named}", _resolved) if named else folder
     if isinstance(command, str):
         script = _unwrapped(command)
         if script is None:
@@ -194,6 +267,11 @@ def commands(run: ToolRun, folder: str) -> Iterator[Command]:
         yield Command(_script_of(command) or shlex.join(command), ran_in)
     elif run.tool in _SCRIPT_TOOLS and isinstance(arguments.get("input"), str):
         yield from _scripted(arguments["input"], folder)
+
+
+def _resolved(joined: str) -> str:
+    folder, _, named = joined.partition("\0")
+    return str((Path(folder) / named).resolve())
 
 
 # ----------------------------------------------------------------- git calls
@@ -222,6 +300,14 @@ def enter(cwd: Path | None, target: str) -> Path | None:
     return (cwd / target).resolve()
 
 
+def _entered(cwd: Path | None, target: str) -> Path | None:
+    """:func:`enter`, asked of the file system once per record read."""
+    found: Path | None = _once(
+        "enter", f"{'' if cwd is None else cwd}\0{target}", lambda _: enter(cwd, target)
+    )
+    return found
+
+
 def _lex(text: str) -> list[str] | None:
     lexer = shlex.shlex(text, posix=False, punctuation_chars=";&|\n")
     lexer.whitespace = " \t\r"
@@ -233,9 +319,16 @@ def _lex(text: str) -> list[str] | None:
         return None
 
 
+_NON_PUBLISHING = frozenset(
+    {"--resume", "--approve", "--discard", "--sync-main", "--no-push", "--local"}
+)
+
+
 def _is_landing(args: list[str]) -> bool:
-    """Is this ``python -u scripts/agent_land.py``, however the interpreter is spelled?"""
+    """Is this a publishing invocation, however the interpreter is spelled?"""
     if re.fullmatch(r"(?:.*[\\/])?(?:python[\d.]*|py)(?:\.exe)?", args[0], re.I) is None:
+        return False
+    if not _NON_PUBLISHING.isdisjoint(args):
         return False
     script = next((word for word in args[1:] if not word.startswith("-")), "")
     return re.search(r"(?:^|[\\/])agent_land\.py$", script) is not None
@@ -243,6 +336,11 @@ def _is_landing(args: list[str]) -> bool:
 
 def _simple_commands(command: str) -> list[list[str]]:
     """The simple commands of a command line, each as its words."""
+    chain: tuple[tuple[str, ...], ...] = _once("chain", command, _split_chain)
+    return [list(words) for words in chain]
+
+
+def _split_chain(command: str) -> tuple[tuple[str, ...], ...]:
     words = _lex(command)
     if words is None:
         # A heredoc body or a quote that spans lines breaks the whole command.
@@ -258,7 +356,14 @@ def _simple_commands(command: str) -> list[list[str]]:
             found.append([])
         else:
             found[-1].append(word)
-    return found
+    return tuple(tuple(words) for words in found)
+
+
+def runs_landing(command: str) -> bool:
+    """Only a publishing invocation can vouch for a landing receipt."""
+    if "agent_land.py" not in command:
+        return False
+    return any(_is_landing(args) for args in _simple_commands(command) if args)
 
 
 def git_calls(command: str, folder: str | None) -> list[tuple[Path | None, list[str], int]]:
@@ -266,6 +371,9 @@ def git_calls(command: str, folder: str | None) -> list[tuple[Path | None, list[
 
     The folder is None where neither the record nor the command line names it.
     """
+    # The non-POSIX lexer below only strips surrounding quotes.
+    if "git" not in command and "agent_land.py" not in command:
+        return []
     chain = _simple_commands(command)
     cwd = Path(folder) if folder else None
     calls = []
@@ -273,7 +381,7 @@ def git_calls(command: str, folder: str | None) -> list[tuple[Path | None, list[
         if not args:
             continue
         if args[0].lower() in {"cd", "set-location", "pushd"} and len(args) == 2:
-            cwd = enter(cwd, args[1])
+            cwd = _entered(cwd, args[1])
             continue
         if _is_landing(args):
             # The landing script rebases and pushes the checkout it runs in.
@@ -285,7 +393,7 @@ def git_calls(command: str, folder: str | None) -> list[tuple[Path | None, list[
         root = cwd
         while len(args) >= 2 and args[0] in {"-C", "-c"}:
             if args[0] == "-C":
-                root = enter(root, args[1])
+                root = _entered(root, args[1])
             args = args[2:]
         calls.append((root, args, len(chain)))
     return calls

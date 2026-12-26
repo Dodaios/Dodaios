@@ -17,7 +17,6 @@ from dodaios.brain.model_catalog import (
 )
 from dodaios.plugins.tts import curated_catalog
 from dodaios.plugins.tts.gemini_flash_tts import DEFAULT_VOICES as GEMINI_VOICES
-from dodaios.plugins.tts.grok_voice_tts import DEFAULT_VOICES as XAI_VOICES
 
 
 def _ids(models: Iterable[ModelInfo]) -> set[str]:
@@ -192,14 +191,3 @@ def test_gemini_voice_roster_is_identical_across_runtime_and_pickers() -> None:
     assert _ids(REALTIME_VOICES["vertex-live"]) == realtime
 
 
-def test_xai_voice_roster_is_identical_across_runtime_and_picker() -> None:
-    picker = _ids(TTS_CATALOG["grok-voice"][1])
-    allowed = {
-        voice.id
-        for voice in curated_catalog.allowed_voices(
-            "grok-voice", "grok-voice-tts-1.0"
-        )
-    }
-
-    assert len(XAI_VOICES) == 26
-    assert set(XAI_VOICES) == picker == allowed

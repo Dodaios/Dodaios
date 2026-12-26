@@ -31,7 +31,7 @@ import httpx
 
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import normalize_permission
-from dodaios.agent_chat.questions import CANCELLED, parse_questions
+from dodaios.agent_chat.questions import CANCELLED, MAX_QUESTIONS, parse_questions
 from dodaios.agent_chat.runner_cli.claude import (
     claude_bypass_chosen,
     claude_question_rows,
@@ -51,6 +51,8 @@ from dodaios.agent_chat.runner_cli.cloud_prompts import (
     format_question_answer_text,
     leave_cloud_plan_mode,
 )
+from dodaios.agent_chat.runner_cli.title_writes import persist_title
+from dodaios.core.native_title import clean_native_title
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.claude_cloud_stream")
 
@@ -287,6 +289,15 @@ def fetch_claude_cloud_status(
     return _extract_session_status(parsed)
 
 
+def extract_claude_cloud_title(parsed: Any) -> str:
+    """Extract the native session title from ``GET /v1/code/sessions/{cse_id}``."""
+    if not isinstance(parsed, dict):
+        return ""
+    raw_shape = parsed.get("response_shape")
+    body = raw_shape if isinstance(raw_shape, dict) else parsed
+    return clean_native_title(body.get("title") or "")
+
+
 def _extract_session_status(parsed: Any) -> tuple[str, str]:
     if not isinstance(parsed, dict):
         return "active", ""
@@ -445,12 +456,37 @@ class _CloudStreamSession:
         self.prev_envelope_ms: int | None = None
         self.dedup = _EventDedup(handle.turn_id, existing_history)
         self.st = _ClaudeState(turn_id=handle.turn_id, vendor_session=sid)
+        self.kept_title: list[str] = [
+            clean_native_title(getattr(getattr(handle, "session", None), "cli_title", ""))
+        ]
         self.pending_prompts: dict[str, tuple[asyncio.Task[None], asyncio.Event]] = {}
         self.settled_request_ids: set[str] = set()
         self._client: httpx.AsyncClient | None = None
 
     def bind_client(self, client: httpx.AsyncClient) -> None:
         self._client = client
+
+    async def sync_cli_title(self, candidate: Any) -> None:
+        """Persist and broadcast Claude Cloud's native session title on coding threads."""
+        session = getattr(self.handle, "session", None)
+        if session is None or getattr(session, "surface", "") != "agent":
+            return
+        named = clean_native_title(candidate)
+        if not named or named == self.kept_title[0]:
+            return
+        svc = getattr(self.handle, "control_service", None)
+        store = getattr(svc, "store", None)
+        set_cli = getattr(store, "set_cli_title", None)
+        if callable(set_cli) and not await persist_title(set_cli, session.session_id, named):
+            return
+        self.kept_title[0] = named
+        await self.handle.emit(
+            make_event("session_updated", {"cli_title": named, "title_pending": False})
+        )
+
+    async def _sync_live_title(self, *, replaying: bool) -> None:
+        if not replaying and self.st.cli_title:
+            await self.sync_cli_title(self.st.cli_title)
 
     def has_pending_prompts(self) -> bool:
         return bool(self.pending_prompts)
@@ -597,6 +633,7 @@ class _CloudStreamSession:
         if ptype == "result":
             self.settle_all_prompts()
         events = translate_claude_line(payload, self.st)
+        await self._sync_live_title(replaying=replaying)
         if replaying:
             return
         for ev in events:
@@ -742,7 +779,11 @@ class _CloudStreamSession:
             return False
         session = getattr(self.handle, "session", None)
         return claude_bypass_chosen("claude-cli", session) or claude_rules_cover(
-            always_rules, tool_name, tool_input
+            always_rules,
+            tool_name,
+            tool_input,
+            permission_mode=getattr(session, "permission_mode", None),
+            cwd=getattr(session, "cwd", None),
         )
 
     async def _tool_approval_summary(
@@ -831,7 +872,7 @@ class _CloudStreamSession:
                 {
                     "behavior": "deny",
                     "message": (
-                        f"Invalid questions ({exc}). Ask 1-4 questions with 2-4 options each."
+                        f"Ask 1-{MAX_QUESTIONS} questions with 2-4 options each. {exc}"
                     ),
                 },
                 False,
@@ -884,6 +925,7 @@ class _CloudStreamSession:
         return {"behavior": "deny", "message": feedback or "Declined by the person."}, False
 
     async def handle_session_update(self, data: dict[str, Any]) -> None:
+        await self.sync_cli_title(extract_claude_cloud_title(data))
         conn = str(data.get("connection_status") or "").lower()
         worker = str(data.get("worker_status") or "").lower()
         if conn == "connecting":
@@ -1086,6 +1128,8 @@ def locate_claude_turn_window(
 async def _fetch_session_status(
     client: httpx.AsyncClient, ctx: _CloudStreamSession
 ) -> tuple[str, str] | None:
+    if not callable(getattr(client, "get", None)):
+        return None
     url = f"{_API_BASE}/{urllib.parse.quote(ctx.cse_id, safe='')}"
     try:
         resp = await client.get(url, headers=ctx.auth.headers())
@@ -1093,7 +1137,11 @@ async def _fetch_session_status(
             resp = await client.get(url, headers=ctx.auth.headers())
         if resp.status_code != 200:
             return None
-        return _extract_session_status(resp.json())
+        parsed = resp.json()
+        cloud_title = extract_claude_cloud_title(parsed)
+        if cloud_title:
+            await ctx.sync_cli_title(cloud_title)
+        return _extract_session_status(parsed)
     except (httpx.HTTPError, ValueError, OSError) as exc:
         log.debug("claude cloud session status skipped for %s: %s", ctx.cse_id, exc)
         return None
@@ -1120,7 +1168,7 @@ async def _still_working(client: httpx.AsyncClient, ctx: _CloudStreamSession) ->
     """
     if ctx.has_pending_prompts() or ctx.idle_for() < _IDLE_LIMIT_S:
         return True
-    if await _session_status(client, ctx) in ("running", "requires_action"):
+    if await _session_status(client, ctx) not in ("idle", "archived"):
         ctx.last_activity = asyncio.get_running_loop().time()
         return True
     log.info("claude cloud: %s silent for %.0fs and not running", ctx.cse_id, ctx.idle_for())
@@ -1322,7 +1370,7 @@ async def _poll_until_done(
             code = 500
         if code == 401 and ctx.try_refresh_auth():
             continue
-        if code in (401, 403, 404) and not ctx.saw_any_event:
+        if code in (401, 403, 404):
             return False, False
         if ctx.is_turn_done():
             return True, False
@@ -1411,7 +1459,7 @@ async def _catch_up_on_reattach(
     Returns ``(done, early_outcome)`` where ``done=True`` means no SSE loop is needed.
     """
     delay = _POLL_INITIAL_S
-    while ctx.idle_for() < _IDLE_LIMIT_S:
+    while True:
         if cancel is not None and cancel.is_set():
             return True, await _cancel_and_interrupt(sid, ctx.auth)
         try:
@@ -1423,7 +1471,7 @@ async def _catch_up_on_reattach(
             continue
         if code in (401, 403, 404):
             return True, ClaudeStreamOutcome(streamed=False)
-        if code >= 500:
+        if code in (408, 429) or code >= 500:
             if await _wait_backoff(delay, cancel, wake):
                 return True, await _cancel_and_interrupt(sid, ctx.auth)
             delay = min(delay * 1.6, _RECONNECT_MAX_S)
@@ -1431,7 +1479,6 @@ async def _catch_up_on_reattach(
         if ctx.is_turn_done() or await _reattach_status_is_done(client, ctx, cancel):
             return True, None
         return False, None
-    return True, None
 
 
 async def _stream_sse_loop(
@@ -1521,6 +1568,8 @@ async def stream_claude_cloud_turn(
             early = await _stream_sse_loop(client, ctx, sid, cancel, wake)
             if early is not None:
                 return early
+            if not ctx.kept_title[0]:
+                await _fetch_session_status(client, ctx)
     finally:
         await ctx.close_prompts()
 

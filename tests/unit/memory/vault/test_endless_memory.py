@@ -180,11 +180,11 @@ def test_agents_read_only_preferences_and_rules(vault):
 def test_voice_recall_is_bounded_and_quiet_without_matches(vault, monkeypatch):
     import asyncio
 
-    from dodaios.realtime import session as realtime_session
+    from dodaios.live.identity import recall_memory
 
     vault.remember("We hiked the Zugspitze last summer.", "episode")
-    assert "Zugspitze" in asyncio.run(realtime_session._voice_memory_recall("Zugspitze hike"))
-    assert asyncio.run(realtime_session._voice_memory_recall("")) == ""
+    assert "Zugspitze" in asyncio.run(recall_memory("Zugspitze hike"))
+    assert asyncio.run(recall_memory("")) == ""
 
     def slow(_text: str, **_kw: Any) -> str:
         import time
@@ -193,16 +193,29 @@ def test_voice_recall_is_bounded_and_quiet_without_matches(vault, monkeypatch):
         return "late"
 
     monkeypatch.setattr(vault_runtime, "turn_block", slow)
-    assert asyncio.run(realtime_session._voice_memory_recall("anything")) == ""
+    assert asyncio.run(recall_memory("anything")) == ""
 
 
-def test_realtime_instructions_carry_the_recall_block():
-    from dodaios.realtime import session as realtime_session
+@pytest.mark.asyncio
+async def test_realtime_instructions_carry_the_recall_block(tmp_path, monkeypatch):
+    from types import SimpleNamespace
 
-    text = realtime_session._session_instructions(
-        "en", memory_recall="## Possibly relevant memories\n- Owns a beagle."
-    )
-    assert "Owns a beagle." in text
+    from dodaios.live import native
+    from tests.fakes.fake_native_voice import local_voice_like_provider
+    from tests.unit.live.test_native_live_fixes import _in_call
+
+    session, wire, _frames = _in_call(local_voice_like_provider(), tmp_path)
+    session._native_config = SimpleNamespace(instructions="Base instructions.")
+    monkeypatch.setattr(native, "_memory", lambda: "")
+    monkeypatch.setattr(vault_runtime, "turn_block", lambda *a, **k: "Owns a beagle.")
+    try:
+        await session._request_native_response("en", "dog", session._tools.revision)
+        updates = [args for method, args in wire.calls if method == "update_session"]
+        assert "Owns a beagle." in updates[-1]["instructions"]
+        assert updates[-1]["language"] == "en"
+        assert wire.calls[-1][0] == "request_response"
+    finally:
+        session._ledger.close()
 
 
 def test_prompt_block_does_not_cache_stale_snapshot_on_concurrent_change(vault):

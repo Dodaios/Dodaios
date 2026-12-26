@@ -71,7 +71,7 @@ export function isDiffTool(name: string): boolean {
   const raw = (name ?? "").trim();
   if (/^(society_wiki_note|society_memory|society_memory_recall|remember)$/i.test(raw)) return true;
   // Each runner's own names, measured on real thread logs (2026-12-07); the twin is `_DIFF_TOOL` in factory_orders.py.
-  return /^(edit|multi_?edit|write|create_?file|write_?file|apply_?patch|str_replace(_based_edit_tool)?|notebook_?edit|update_?file|patch_?file|edit_?file|write_?to_?file|(multi_?)?replace_?file_?content|search_?replace)$/i.test(
+  return /^(edit|multi_?edit|write|create_?file|write_?file|apply_?patch|str_?replace(_?file|_based_edit_tool)?|notebook_?edit|update_?file|patch_?file|edit_?file|write_?to_?file|(multi_?)?replace_?file_?content|search_?replace|file_?edit|fs_?(edit|write))$/i.test(
     raw,
   );
 }
@@ -316,17 +316,57 @@ export function parsePatchText(patch: string): DiffFile[] {
  * there as `{path, before, after, diff}` — the file the chat's Updating
  * Memory row opens in the editor.
  */
-export function toolDiff(name: string, input: unknown, output?: unknown): DiffFile[] | null {
-  const raw = (name ?? "").trim();
-  if (!isDiffTool(raw)) return null;
-  const memory = memoryDiff(raw, input, output);
-  if (memory) return memory;
+/** Legacy ACP output cap that sliced whole-file snapshots at 6,000 characters. */
+const LEGACY_ACP_DIFF_CAP = 6_000;
+
+function normalizeAcpPath(path: string): string {
+  return /^\/[a-z]:[\\/]/i.test(path) ? path.slice(1) : path;
+}
+
+/** Structured ACP `diff` blocks carried on `tool_result.output` (`{"diffs": [{path, oldText, newText | patch}]}`). */
+function outputDiffs(output: unknown, fallbackPath: string): DiffFile[] | null {
+  const out = parseOutput(output);
+  if (!out || !Array.isArray(out.diffs) || !out.diffs.length) return null;
+  const files: DiffFile[] = [];
+  for (const entry of out.diffs) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const path = normalizeAcpPath(str(record, "path", "file_path") || fallbackPath);
+    const patch = str(record, "patch");
+    if (patch) {
+      for (const file of parsePatchText(patch)) {
+        const added = typeof record.added === "number" && Number.isFinite(record.added) ? record.added : file.added;
+        const removed = typeof record.removed === "number" && Number.isFinite(record.removed) ? record.removed : file.removed;
+        const extraTruncated = typeof record.truncated === "number" && Number.isFinite(record.truncated) ? record.truncated : 0;
+        files.push({
+          ...file,
+          path: path || normalizeAcpPath(file.path),
+          added,
+          removed,
+          created: Boolean(record.created) || file.created,
+          truncated: file.truncated + extraTruncated,
+        });
+      }
+      continue;
+    }
+    const before = str(record, "oldText", "old_text", "before");
+    const after = str(record, "newText", "new_text", "after");
+    if (before === null && after === null) continue;
+    // Older ACP logs sliced whole-file snapshots at 6,000 chars, corrupting
+    // edits near or past that offset. Drop them so input edits or git diff take over.
+    if ((before?.length ?? 0) === LEGACY_ACP_DIFF_CAP || (after?.length ?? 0) === LEGACY_ACP_DIFF_CAP) continue;
+    files.push(build(path, before ?? "", after ?? "", !before?.trim()));
+  }
+  return files.length ? files : null;
+}
+
+function inputDiff(input: unknown, path: string): DiffFile[] | null {
   if (typeof input === "string") {
     const files = parsePatchText(input);
     return files.length ? files : null;
   }
-  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-  const obj = input as Record<string, unknown>;
+  const obj = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
+  if (!obj) return null;
 
   // Codex hands the whole patch as one string under one of several names.
   const patch = str(obj, "patch", "input", "diff", "content_patch");
@@ -335,25 +375,28 @@ export function toolDiff(name: string, input: unknown, output?: unknown): DiffFi
     if (files.length) return files;
   }
 
-  const path = str(obj, "file_path", "path", "notebook_path", "filename", "file", "filePath", "TargetFile", "Path", "target_file") ?? "";
-
-  // MultiEdit: several before/after pairs against one file, read in order.
-  const edits = obj.edits;
-  if (Array.isArray(edits) && edits.length) {
+  // MultiEdit / Antigravity Edits & ReplacementChunks / Kimi StrReplaceFile edit(s): several before/after pairs against one file.
+  const rawEdits = obj.edits ?? obj.Edits ?? obj.replacement_chunks ?? obj.ReplacementChunks;
+  const editList = Array.isArray(rawEdits)
+    ? rawEdits
+    : obj.edit && typeof obj.edit === "object" && !Array.isArray(obj.edit)
+      ? [obj.edit]
+      : null;
+  if (editList && editList.length) {
     const out: DiffFile[] = [];
-    for (const entry of edits) {
+    for (const entry of editList) {
       if (!entry || typeof entry !== "object") continue;
       const e = entry as Record<string, unknown>;
-      const before = str(e, "old_string", "old_str", "old", "old_source");
-      const after = str(e, "new_string", "new_str", "new", "new_source");
+      const before = str(e, "old_string", "old_str", "old", "old_source", "old_text", "oldString", "oldText", "Target", "target", "TargetContent", "target_content");
+      const after = str(e, "new_string", "new_str", "new", "new_source", "new_text", "newString", "newText", "Replacement", "replacement", "ReplacementContent", "replacement_content");
       if (before === null && after === null) continue;
       out.push(build(path, before ?? "", after ?? ""));
     }
     if (out.length) return out;
   }
 
-  const before = str(obj, "old_string", "old_str", "old_source", "old_text", "oldString");
-  const after = str(obj, "new_string", "new_str", "new_source", "new_text", "newString");
+  const before = str(obj, "old_string", "old_str", "old_source", "old_text", "oldString", "oldText", "Target", "TargetContent", "target_content");
+  const after = str(obj, "new_string", "new_str", "new_source", "new_text", "newString", "newText", "Replacement", "ReplacementContent", "replacement_content");
   if (before !== null || after !== null) {
     // An Edit with an empty "before" is a file being started, not a change
     // with nothing on its left.
@@ -362,10 +405,36 @@ export function toolDiff(name: string, input: unknown, output?: unknown): DiffFi
   }
 
   // Write / create: the whole file arrives, and all of it is new.
-  const content = str(obj, "content", "file_text", "text", "source");
+  const content = str(obj, "content", "Content", "CodeContent", "code_content", "file_text", "text", "source");
   if (content !== null) return [build(path, "", content, true)];
 
   return null;
+}
+
+export function toolDiff(name: string, input: unknown, output?: unknown): DiffFile[] | null {
+  const raw = (name ?? "").trim();
+  const memory = memoryDiff(raw, input, output);
+  if (memory) return memory;
+  const obj = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
+  const path = obj
+    ? (str(obj, "file_path", "path", "notebook_path", "filename", "file", "filePath", "TargetFile", "Path", "target_file") ?? "")
+    : "";
+  // Prefer explicit before/after or patch fields carried on the tool call
+  // itself over whole-file ACP output snapshots, which older logs could
+  // truncate mid-file.
+  if (isDiffTool(raw)) {
+    const fromInput = inputDiff(input, path);
+    if (fromInput) {
+      // A full-file Write does not carry the previous contents; when ACP
+      // returned a clean diff against an existing file, prefer that overwrite diff.
+      if (fromInput.every((file) => file.created)) {
+        const acpOverwrite = outputDiffs(output, path);
+        if (acpOverwrite && acpOverwrite.some((file) => !file.created)) return acpOverwrite;
+      }
+      return fromInput;
+    }
+  }
+  return outputDiffs(output, path);
 }
 
 /** `+12 −3` for the row, or "" when the call added and removed nothing. */

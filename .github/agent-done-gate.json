@@ -1,6 +1,6 @@
 {
   "base": "main",
-  "required_checks": ["CI gate"],
+  "required_checks": ["CI gate", "CodeQL"],
   "main_workflows": [".github/workflows/ci.yml"],
   "ignore_dirty": ["dodaios/ui/web/dist/*", "wiki/obsidian-vault/*"],
   "wait_budget_hours": 3.0,

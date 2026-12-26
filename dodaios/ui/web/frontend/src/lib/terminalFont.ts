@@ -187,6 +187,16 @@ export function alignTerminalCells(
  * no 2D context, and an environment that cannot measure must not be told the
  * font changed.
  */
+/**
+ * The one canvas every measurement draws on. Every pane measures at least
+ * three times while it opens (alignment, the font watch's baseline, the first
+ * fit), and a fresh canvas each time is a fresh 2D context each time — sixteen
+ * panes opening together paid for some fifty of them. The context is still
+ * asked for on every call: it is the same object, and the answer reflects the
+ * fonts as they are now.
+ */
+let measureCanvas: HTMLCanvasElement | null = null;
+
 export function measureAdvance(
   fontSize: number,
   stack: string = TERMINAL_FONT_STACK,
@@ -194,7 +204,8 @@ export function measureAdvance(
   if (typeof document === "undefined") return null;
   let ctx: CanvasRenderingContext2D | null = null;
   try {
-    ctx = document.createElement("canvas").getContext?.("2d") ?? null;
+    measureCanvas ??= document.createElement("canvas");
+    ctx = measureCanvas.getContext?.("2d") ?? null;
   } catch {
     return null;
   }

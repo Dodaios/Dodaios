@@ -34,8 +34,9 @@ class BackgroundSession:
         return keeper is not None and not keeper.events.closed.is_set()
 
 
-def _query_notification_icon_rect(hwnd: int, icon_id: int, shell32: Any) -> bool:
-    """Marshal the documented shell API; the injected DLL keeps CI native-free."""
+@lru_cache(maxsize=1)
+def _notify_icon_structs() -> tuple[Any, Any]:
+    """Build Win32 NOTIFYICONIDENTIFIER and RECT ctypes structures once per process."""
     import ctypes  # noqa: PLC0415
 
     class Identifier(ctypes.Structure):
@@ -52,13 +53,22 @@ def _query_notification_icon_rect(hwnd: int, icon_id: int, shell32: Any) -> bool
             ("right", ctypes.c_int32), ("bottom", ctypes.c_int32),
         ]
 
+    return Identifier, Rect
+
+
+def _query_notification_icon_rect(hwnd: int, icon_id: int, shell32: Any) -> bool:
+    """Marshal the documented shell API; the injected DLL keeps CI native-free."""
+    import ctypes  # noqa: PLC0415
+
+    identifier_cls, rect_cls = _notify_icon_structs()
     query = shell32.Shell_NotifyIconGetRect
     # Stable pointer argtypes also allow two independently owned tray probes
     # to share the cached DLL without replacing each other's local struct types.
-    query.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-    query.restype = ctypes.c_int32
-    identifier = Identifier(cbSize=ctypes.sizeof(Identifier), hWnd=hwnd, uID=icon_id)
-    rect = Rect()
+    if getattr(query, "argtypes", None) != [ctypes.c_void_p, ctypes.c_void_p]:
+        query.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        query.restype = ctypes.c_int32
+    identifier = identifier_cls(cbSize=ctypes.sizeof(identifier_cls), hWnd=hwnd, uID=icon_id)
+    rect = rect_cls()
     return (
         query(ctypes.byref(identifier), ctypes.byref(rect)) == 0
         and rect.right > rect.left and rect.bottom > rect.top
@@ -100,47 +110,80 @@ def native_tray_present(icon: Any) -> bool:
 
 
 class TrayPresenceProbe:
-    """At most one native query in flight, with a bounded caller wait and stop."""
+    """At most one native query in flight, reusing one daemon worker thread."""
 
     def __init__(self, query: Callable[[Any], bool] = native_tray_present) -> None:
         self._query = query
         self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._done = threading.Event()
+        self._done.set()
         self._thread: threading.Thread | None = None
-        self._result: list[bool] = []
+        self._in_flight = False
+        self._result = False
         self._icon: Any = None
         self._stopped = False
+
+    def _worker_loop(self) -> None:
+        while True:
+            self._wake.wait()
+            with self._lock:
+                self._wake.clear()
+                if self._stopped:
+                    self._in_flight = False
+                    self._done.set()
+                    return
+                if not self._in_flight:
+                    continue
+                icon = self._icon
+            try:
+                ok = bool(self._query(icon))
+            except Exception:  # noqa: BLE001
+                logging.getLogger(__name__).warning(
+                    "Tray presence query failed", exc_info=True,
+                )
+                ok = False
+            with self._lock:
+                self._result = ok
+                self._in_flight = False
+                self._done.set()
+                if self._stopped:
+                    return
+
+    def _ensure_worker_locked(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        thread = threading.Thread(
+            target=self._worker_loop, name="jarvis-tray-presence", daemon=True,
+        )
+        self._thread = thread
+        thread.start()
 
     def check(self, icon: Any, *, timeout: float = 0.25) -> bool:
         with self._lock:
             if self._stopped:
                 return False
-            thread = self._thread
-            if thread is not None and thread.is_alive() and self._icon is not icon:
-                return False
-            if thread is None or not thread.is_alive():
-                result: list[bool] = []
-
-                def _query() -> None:
-                    try:
-                        result.append(bool(self._query(icon)))
-                    except Exception:  # noqa: BLE001
-                        logging.getLogger(__name__).warning(
-                            "Tray presence query failed", exc_info=True,
-                        )
-                        result.append(False)
-
-                thread = threading.Thread(target=_query, name="jarvis-tray-presence", daemon=True)
-                self._thread = thread
-                self._result = result
+            if self._in_flight:
+                if self._icon is not icon:
+                    return False
+                done = self._done
+            else:
                 self._icon = icon
-                thread.start()
-            result = self._result
-        thread.join(timeout=timeout)
-        return not self._stopped and not thread.is_alive() and result == [True]
+                self._result = False
+                self._in_flight = True
+                self._done.clear()
+                self._ensure_worker_locked()
+                self._wake.set()
+                done = self._done
+        if not done.wait(timeout=timeout):
+            return False
+        with self._lock:
+            return not self._stopped and not self._in_flight and self._result
 
     def stop(self) -> None:
         with self._lock:
             self._stopped = True
+            self._wake.set()
             thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=2.0)
@@ -148,11 +191,15 @@ class TrayPresenceProbe:
                 logging.getLogger(__name__).warning(
                     "Native tray query did not stop within two seconds",
                 )
+            else:
+                with self._lock:
+                    if self._thread is thread:
+                        self._thread = None
 
     def resume(self) -> None:
         """Never abandon a hung native query in order to start another one."""
         with self._lock:
-            if self._thread is None or not self._thread.is_alive():
+            if not self._in_flight and (self._thread is None or not self._thread.is_alive()):
                 self._stopped = False
 
 

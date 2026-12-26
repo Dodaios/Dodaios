@@ -333,6 +333,57 @@ async def test_resume_past_the_grace_rebuilds_the_reserve() -> None:
 
 
 @pytest.mark.asyncio
+async def test_played_seconds_tracks_onset_and_buffer_drain_without_400ms_stall(monkeypatch):
+    """PortAudio's latency is the ring-buffer capacity (0.4 s), not its fill.
+    played_seconds must advance during the first 0.4 s and drain to written_s
+    at the tail instead of stalling 0.4 s behind the voice."""
+    from dodaios.realtime import desktop as desktop_mod
+
+    clock_ns = [1_000_000_000]
+    monkeypatch.setattr(desktop_mod.time, "monotonic_ns", lambda: clock_ns[0])
+
+    class _TimedPlayer(FakePlayer):
+        def __init__(self) -> None:
+            super().__init__()
+            self._active_device_rate = 24_000
+            self.output_latency_s = 0.40
+            self.frames_written = 0
+            self.first_write_ns = 0
+            self.last_write_owner_task_id: int | None = None
+            self.hold = asyncio.Event()
+
+        def _output_buffer_seconds(self) -> float:
+            return 0.40
+
+        async def play_chunks(self, chunks) -> bool:
+            self.last_write_owner_task_id = id(asyncio.current_task())
+            async for _chunk in chunks:
+                pass
+            await self.hold.wait()
+            return True
+
+    player = _TimedPlayer()
+    playback = DesktopRealtimePlayback(player, prebuffer_ms=0, prebuffer_timeout_ms=0)
+    await playback.send_binary(b"\x01\x00" * 240)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    # First 180 ms block arrives; old formula (written - 0.40) stuck at 0.0 s!
+    player.first_write_ns = clock_ns[0]
+    player.frames_written = int(0.18 * 24_000)
+    clock_ns[0] += 150_000_000  # 150 ms elapsed since first write
+    assert playback.played_seconds == pytest.approx(0.12, abs=0.01)
+
+    # Whole 1.0 s utterance is written; no more writes arrive while buffer drains.
+    player.frames_written = 24_000
+    clock_ns[0] += 900_000_000  # 1.05 s total elapsed -> clamped cleanly at 1.0 s
+    assert playback.played_seconds == pytest.approx(1.0, abs=0.01)
+
+    player.hold.set()
+    await playback.finish_turn()
+
+
+@pytest.mark.asyncio
 async def test_barge_in_cancel_does_not_arm_the_resume_grace() -> None:
     """After a barge-in the next reply is a genuinely NEW answer: it deserves
     its jitter reserve, so cancel() must not stamp the resume clock."""

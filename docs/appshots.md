@@ -3,7 +3,9 @@
 An appshot shows the assistant the window you are working in — or exactly
 the part of the screen you select. It captures once — picture and on-screen
 text — and hands it to the conversation as context. Settings live under
-**Settings > Appshots**.
+**Settings > Appshots**. Open **Settings > Screen recording** for the video
+shortcut, capture area, quality, system audio and saved recordings. Both
+pages share the Appshots switch. Each loads its gallery once per visit.
 
 ## Ways to take one
 
@@ -45,8 +47,8 @@ Dodaios X screenshots (`[jarvisx].copy_to_clipboard`) use the same code.
 
 The area picker uses a prepared PySide6 process (`python -m
 dodaios.appshot.picker --resident`). The main instance prepares it after the
-wake-ready gate when Appshots are enabled. Standby creates no selection
-windows and captures no pixels. Each shortcut samples the current screens
+wake-ready gate when Appshots and the area shortcut are enabled. Standby
+paints off screen without reading pixels. Each shortcut samples the current screens
 and window layout; completing or cancelling releases the frozen images,
 blur previews, markings and windows while keeping Qt loaded. The picker provides:
 
@@ -471,21 +473,20 @@ and served with `Cache-Control: no-store`.
 |---|---|---|
 | `hotkey` | `"alt+alt"` | Window appshot. `alt+alt` / `shift+shift` / `ctrl+ctrl` = both keys of that pair; any other combo in the shared hotkey syntax; `""` = off |
 | `region_hotkey` | `"shift+shift"` | Area appshot, same syntax. Must differ from `hotkey` (the app refuses one key for both) |
-| `region_keep_area` | `false` | `false`: letting go of the area drag takes the appshot at once. `true`: the area stays to be adjusted and marked; Enter or a double-click takes it. The picker's "Adjust before taking" button flips it |
-
-Both shortcuts are changed on the Appshots page: **Change** records the next
-key gesture (hold the keys, then let go; Esc cancels), the X turns the
-shortcut off. Pressing the same modifier on both sides records the matching
-two-sided gesture. For Shift and Ctrl, which are held all the time while
-typing, the second key has to follow the first within half a second, so a
-capital letter typed with one Shift never fires it; both-Alt keeps its
-original any-order behaviour.
+| `recording_hotkey` | `"ctrl+shift+9"` | Choose an area or a whole display. Press again to cancel selection or stop and save the video. |
+| `region_keep_area` | `false` | With this switch off, releasing the mouse takes the appshot. Turn it on to adjust or mark the area before confirming with Enter or a double-click. |
 | `target` | `"auto"` | `auto` · `message` · `voice` (table above) |
 | `sound` | `true` | Shutter sound; also needs `[ui].sound_effects` |
 | `effect` | `true` | Flash and corner thumbnail |
 | `card_seconds` | `6` | How long the corner card rests, 0–600 seconds; `0` = until closed |
 | `library` | `true` | Keep every appshot and saved edit in the gallery (`<data dir>/appshots/`, newest 500) |
 | `copy_to_clipboard` | `true` | Put shortcut and button appshots on the clipboard (see [Paste it anywhere](#paste-it-anywhere)) |
+
+To change a shortcut, select its field, hold the new keys and release them.
+Esc cancels and the X turns the shortcut off. Pressing the same modifier on
+both sides records the matching two-sided gesture. For Shift and Ctrl the
+second key has to follow the first within half a second. Both Alt keys work
+in either order with no timing requirement.
 
 ## Operating systems
 
@@ -503,27 +504,29 @@ instance) arms the shortcuts.
 
 ## Capture startup latency
 
-Previously every area shortcut started Python, imported Qt and initialized
-the GUI before freezing the screens. The shutter effect also started its
-own process when the previous card had closed. Both startup costs sat on
-the interaction path and could show the operating system's busy cursor.
+After the wake model is ready, the desktop instance that owns shortcuts
+prepares only the configured area and recording helpers in the background.
+They stay in memory across idle periods. Standby opens no capture device,
+records no sound and shows no overlay. Setting `JARVIS_APPSHOT_BOOT_PREWARM=0`
+opts out on low-memory systems. The existing `1` override also prepares
+unbound tools and the shutter effect when enabled.
 
-The area picker now reuses its prepared runtime. The shutter runtime stays
-ready while Appshots and their effect are enabled. Neither preparation
-takes a screenshot or opens an overlay. Disabling Appshots releases the
-picker and the idle shutter runtime; active Computer-Use borders and open
-cards keep their existing ownership. Application shutdown reaps both helpers.
-Timeouts and interrupted requests discard the picker before a later request
-can use it, and a dead idle process is recreated on the next request.
+On Windows the listener can show the area picker immediately. It samples
+fresh previews, excludes the overlay from the capture and loads snap targets
+while the parent freezes the full-depth frame. The video picker uses a live
+translucent overlay. A recording starts only after an explicit selection.
+On Wayland the desktop portal still chooses the source before cropping.
+Each recording gets a new encoder and media session. Only after teardown can
+the helper accept another request. Disabling Appshots releases idle helpers
+and lets an active recording finish. Shutdown closes both helpers.
 
-Windows verification on Python 3.11 measured about 399 ms from cold picker
-spawn to its visible-ready acknowledgement, versus 94–133 ms per selection
-in a prepared process. A separate native drag/toolbar/Enter check measured
-141–168 ms and verified no remaining selection windows after either pick.
-These are local renderer measurements, not a universal shortcut latency
-guarantee; configuration, privacy checks, display capture and image processing
-still take time. macOS and X11 share the lifecycle but were not tested live;
-Wayland, headless hosts and installations without PySide6 remain unavailable.
+For a latency check, record the first press after launch, repeated starts
+and cancellations, a real save followed immediately by another start, and
+the next press after at least five minutes idle. Compare the median and
+slowest runs. Check the picker's visible-ready event separately from the
+first encoded frame and from how long the parent takes to receive the event.
+An event means Qt processed the selection UI. Display refresh and the time
+before the keyboard listener runs are additional sources of delay.
 
 ## Code
 

@@ -10,9 +10,14 @@ complete notices of the packages that actually contribute code or assets.
 T3 Code adapted portions
 
 Source: https://github.com/pingdotgg/t3code
-Pinned revisions: 31f9d83, e22c880 and 2c4310eb.
+Pinned revisions: 31f9d83, e22c880, 2c4310eb, 12069ee and
+55644d739447a21fed03846d40cc4d30ec3efc26.
 Applies to the file-icon tables and sprite, work-log presentation, shine CSS,
-and the file references in thread answers with their project lookup.
+the file references in thread answers with their project lookup, and the
+Computers settings layout, machine rows and connection controls.
+Also covers route presentation, SSH configuration,
+private network discovery, computer placement and the resource score adapted
+from packages/client-runtime/src/load-balancing.ts for SSH health readings.
 Modified files retain their upstream attribution and describe the changes.
 
 MIT License

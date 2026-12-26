@@ -483,36 +483,41 @@ def _current_boot_time() -> float:
 
 
 def host_is_alive(
-    state: dict[str, Any] | None, *, module: str = "dodaios.terminal.pty_host"
+    state: dict[str, Any] | None,
+    *,
+    module: str = "dodaios.terminal.pty_host",
+    frozen_flag: str | None = None,
 ) -> bool:
-    """Is the host this state file describes still running, in THIS boot?
-
-    Three facts, all checked: the process exists, it is a PTY host (a pid is
-    reused after it dies), and it started after the machine last booted. A
-    state file from before a reboot therefore reads as dead however its pid
-    happens to be reused now — which is what makes "the machine restarted"
-    a measurement instead of a guess.
-
-    ``module`` names the host's ``python -m`` module: the turn host
-    (``dodaios.agent_chat.turn_host``) is told apart from this one the same way.
-    """
+    """Match the host entry point and process birth before trying its authenticated socket."""
     if not state or not state.get("pid"):
         return False
     try:
         import psutil
 
         proc = psutil.Process(int(state["pid"]))
-        cmdline = " ".join(proc.cmdline())
+        cmdline = proc.cmdline()
         created = float(proc.create_time())
+        expected = float(state.get("create_time") or 0.0)
+        started = float(state.get("started_at") or 0.0)
+        recorded = float(state.get("boot_time") or 0.0)
     except Exception as exc:  # noqa: BLE001 - gone, not ours, or unreadable: not alive
         logger.debug("PTY host pid {} is not a live host: {}", state.get("pid"), exc)
         return False
-    if module not in cmdline:
+    if cmdline[1:3] != ["-m", module] and not (
+        frozen_flag and cmdline[1:3] == [frozen_flag, "--state"]
+    ):
+        return False
+    if expected:
+        return created == expected
+
+    # Older hosts published their state shortly after launch. Windows estimates
+    # boot time from wall time minus uptime, so a clock sync can move it even
+    # while the original host and every one of its children are still running.
+    if started and created > started:
         return False
     boot = _current_boot_time()
-    recorded = float(state.get("boot_time") or 0.0)
     if boot and recorded and abs(recorded - boot) > 5.0:
-        return False
+        return 0 < created <= started <= created + START_TIMEOUT_S
     return not boot or created >= boot - 5.0
 
 
@@ -654,9 +659,16 @@ def _start_host_windows(
     """
     import subprocess
 
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    # ConPTY needs a console for its first spawn. DETACHED_PROCESS prevents
+    # even the invisible console that CREATE_NO_WINDOW gives python.exe.
+    exe = Path(argv[0])
+    console = exe.with_name("python.exe")
+    if exe.name.lower() == "pythonw.exe" and console.is_file():
+        argv = [str(console), *argv[1:]]
     flags = (
-        getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-        | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        NO_WINDOW_CREATIONFLAGS
         | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
         | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
     )
@@ -692,14 +704,7 @@ def _start_host_via_wmi(argv: list[str], cwd: str, token: str, state_path: Path)
     except OSError as exc:
         logger.warning("PTY host token file could not be written: {}", exc)
         return False
-    # python.exe, not pythonw: ConPTY needs a console of its own to attach the
-    # pseudo-console to (a pythonw host died on its first spawn, measured
-    # 2026-09-28), even though the app itself may run under pythonw. Its window
-    # is hidden through ``ShowWindow=0`` below.
-    exe = Path(argv[0])
-    console = exe.with_name("python.exe")
-    command = [str(console if console.exists() else exe), *argv[1:]]
-    command += ["--token-file", str(token_file)]
+    command = [*argv, "--token-file", str(token_file)]
     line = subprocess.list2cmdline(command).replace("'", "''")
     folder = cwd.replace("'", "''")
     script = (

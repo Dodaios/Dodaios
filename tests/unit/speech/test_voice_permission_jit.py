@@ -428,8 +428,7 @@ class _Boot:
         pipe._output_device = "auto-headset"
         pipe._player = SimpleNamespace(set_device=lambda device: None, play_pcm=_no_audio)
         pipe._stt = None
-        pipe._whisper_wake_enabled = False
-        pipe._openwakeword_enabled = wake_word
+        pipe._wake_enabled = wake_word
         pipe._vad = SimpleNamespace(_ensure_model=lambda: None)
         pipe._tts = SimpleNamespace(_ensure_client=lambda: None)
         pipe._wake = SimpleNamespace(start=_no_audio)

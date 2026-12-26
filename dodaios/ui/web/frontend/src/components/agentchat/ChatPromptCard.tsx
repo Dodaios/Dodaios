@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
  */
 export function ChatPromptCard({
   testId,
+  cardRef,
   tile,
   title,
   subtitle,
@@ -19,6 +20,7 @@ export function ChatPromptCard({
   className,
 }: {
   testId: string;
+  cardRef?: string;
   tile: ReactNode;
   title: string;
   subtitle?: ReactNode;
@@ -29,6 +31,7 @@ export function ChatPromptCard({
   return (
     <div
       data-testid={testId}
+      data-card-ref={cardRef}
       data-state={settled ? settled.tone : "open"}
       className={cn(
         "my-2 flex w-full max-w-md items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-3",

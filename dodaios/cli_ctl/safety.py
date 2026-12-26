@@ -32,41 +32,19 @@ import os
 import typer
 
 from dodaios.cli_ctl import render
-
-_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-
-# Substrings that mark a route as destructive/consequential regardless of method.
-# Kept deliberately small and explicit; extend as curated commands are added.
-_DANGEROUS_MARKERS: tuple[str, ...] = (
-    "/restart",
-    "/outbound",
-    "/dispatch",
-    "/rerun",
-    "/kill",
-    "/cancel",
-    "/config/set",
-    "/secret",
+from dodaios.core.route_safety import (
+    DANGEROUS_MARKERS,
+    MUTATING_METHODS,
+    is_dangerous,
+    is_mutating,
+    is_non_downgradable,
 )
 
+# Back-compat aliases checked by CI parity tests.
+_DANGEROUS_MARKERS = DANGEROUS_MARKERS
+_MUTATING_METHODS = MUTATING_METHODS
+
 _TRUE = {"1", "true", "yes", "on"}
-
-
-def is_mutating(method: str) -> bool:
-    return method.upper() in _MUTATING_METHODS
-
-
-def is_dangerous(method: str, path: str) -> bool:
-    if method.upper() == "DELETE":
-        return True
-    low = path.lower()
-    route = low.split("?", 1)[0]
-    segments = tuple(segment for segment in route.split("/") if segment)
-    legacy_contact_call = (
-        len(segments) == 4
-        and segments[:2] == ("api", "contacts")
-        and segments[-1] == "call"
-    )
-    return any(marker in low for marker in _DANGEROUS_MARKERS) or legacy_contact_call
 
 
 def _assume_yes_env() -> bool:
@@ -124,7 +102,9 @@ def gate_request(
     friction — the CLI is agent-first. Only *destructive* requests are gated:
     every ``DELETE`` plus the path denylist (or an explicit ``dangerous=True``
     from a curated command) requires ``--yes`` / ``JARVIS_CLI_ASSUME_YES``; a
-    prompt is intentionally not an accepted substitute.
+    prompt is intentionally not an accepted substitute. Hard security paths
+    (``/secret``, ``/config/set``, ``/kill``) can never be downgraded by
+    ``dangerous=False``.
     """
     method_u = method.upper()
     if dry_run:
@@ -133,7 +113,9 @@ def gate_request(
     if not is_mutating(method_u):
         return True
 
-    effective_dangerous = is_dangerous(method_u, path) if dangerous is None else dangerous
+    effective_dangerous = is_non_downgradable(path) or (
+        is_dangerous(method_u, path) if dangerous is None else bool(dangerous)
+    )
     if not effective_dangerous:
         return True  # reversible mutation: proceed (audited server-side)
 

@@ -40,6 +40,8 @@ def test_parse_moves_the_recommendation_first_and_rejects_bad_shapes() -> None:
     (spec,) = parse_questions({**_DB, "recommended": 1})
     assert [o.label for o in spec.options] == ["Postgres", "SQLite"]
     assert len(parse_questions(_ARGS)) == 2
+    six = [{**_DB, "question": f"Target {i}?"} for i in range(6)]
+    assert len(parse_questions({"questions": six})) == 6
     bad = [
         {"questions": []},
         {"questions": [_DB] * 2},

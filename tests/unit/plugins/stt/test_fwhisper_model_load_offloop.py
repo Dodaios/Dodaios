@@ -28,7 +28,7 @@ from types import SimpleNamespace
 from dodaios.plugins.stt import fwhisper
 from dodaios.plugins.stt.fwhisper import FasterWhisperProvider
 
-PCM_1S = b"\x00\x00" * 16_000
+PCM_1S = b"\x00\x08\x00\xf8" * 8_000
 
 # Long enough that an on-loop build is unmistakable, short enough to stay a unit
 # test: the loop ticks every 10 ms below, so a free loop racks up dozens of them.

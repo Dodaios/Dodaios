@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentChatEvent } from "@/lib/agentChatApi";
+import { hideNextBlocks } from "./nextFence";
 import {
   CONVERSATION_CLEARED,
   EMPTY_TIMELINE,
@@ -743,3 +744,56 @@ describe("turn_resumed", () => {
   });
 });
 
+describe("the agent's suggested next message", () => {
+  it("is kept for the composer, also when it arrives after its turn finished", () => {
+    const tl = reduceEvents(EMPTY_TIMELINE, [
+      ev("user_message", { text: "rename foo" }),
+      ev("turn_started", { turn_id: "ps" }),
+      ev("assistant_text", { turn_id: "ps", text: "Renamed." }),
+      ev("turn_finished", { turn_id: "ps", status: "done" }),
+      ev("prompt_suggestion", { turn_id: "ps", text: " run the tests " }),
+    ]);
+    expect(tl.promptSuggestion).toBe("run the tests");
+    expect(tl.items.filter((item) => item.type === "turn")).toHaveLength(1);
+    expect(runningTurn(tl)).toBeNull();
+  });
+
+  it("never shows the block it is written in, also while it streams in", () => {
+    const reply = "Fixed it.\n\n```jarvis-next\nrun the te";
+    expect(hideNextBlocks(reply)).toBe("Fixed it.");
+    expect(hideNextBlocks(`${reply}sts\n\`\`\``)).toBe("Fixed it.");
+    expect(hideNextBlocks("```sh\npytest\n```")).toBe("```sh\npytest\n```");
+    const tl = reduceEvents(EMPTY_TIMELINE, [
+      ev("turn_started", { turn_id: "ps" }),
+      ev("text_delta", { turn_id: "ps", message_id: "m", text: reply }),
+    ]);
+    const blocks = (tl.items[0] as TurnItem).blocks;
+    expect(blocks.map((b) => (b.kind === "text" ? b.text : b.kind))).toEqual(["Fixed it."]);
+  });
+
+  it("opens no turn of its own and ignores an empty one", () => {
+    const tl = reduceEvents(EMPTY_TIMELINE, [
+      ev("prompt_suggestion", { turn_id: "gone", text: "commit this" }),
+      ev("prompt_suggestion", { turn_id: "gone", text: "  " }),
+    ]);
+    expect(tl.items).toEqual([]);
+    expect(tl.promptSuggestion).toBe("commit this");
+  });
+
+  it.each([
+    ["user_message", { text: "something else" }],
+    ["turn_started", { turn_id: "next" }],
+    ["assistant_text", { turn_id: "ps", text: "One more thing." }],
+    ["plan_ready", { turn_id: "ps", build_mode: "auto" }],
+    ["question_required", { turn_id: "ps", question_id: "q", questions: [], deferred: true }],
+    [CONVERSATION_CLEARED, {}],
+  ])("is gone once the conversation moves on (%s)", (kind, payload) => {
+    const offered = reduceEvents(EMPTY_TIMELINE, [
+      ev("turn_started", { turn_id: "ps" }),
+      ev("turn_finished", { turn_id: "ps", status: "done" }),
+      ev("prompt_suggestion", { turn_id: "ps", text: "run the tests" }),
+    ]);
+    expect(offered.promptSuggestion).toBe("run the tests");
+    expect(reduceEvent(offered, ev(kind, payload)).promptSuggestion).toBeUndefined();
+  });
+});

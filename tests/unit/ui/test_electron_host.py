@@ -116,6 +116,31 @@ async def test_make_electron_surface_cdp_resolver_returns_target_pair() -> None:
     assert await eh.make_electron_surface_cdp_resolver(inactive)("agent:jarvis") is None
 
 
+def test_active_electron_host_resolves_prestarted_host_during_parallel_boot() -> None:
+    class FakePrestarted:
+        is_running = True
+
+        def window_chrome_snapshot(self) -> dict:
+            return {
+                "ok": True,
+                "frameless": True,
+                "platform": "windows",
+                "shell": "electron",
+                "controls": "trailing",
+                "maximized": False,
+            }
+
+    app = SimpleNamespace(
+        _electron_host=None,
+        _prestarted_electron_host=FakePrestarted(),
+        _window=None,
+    )
+    assert eh.active_electron_host(app) is app._prestarted_electron_host
+    chrome = eh.dispatch_window_chrome(app)
+    assert chrome["frameless"] is True
+    assert chrome["controls"] == "trailing"
+
+
 def test_try_run_electron_shell_returns_none_when_pywebview_selected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -162,5 +187,106 @@ def test_schedule_restart_recognizes_electron_host(monkeypatch: pytest.MonkeyPat
     assert detail == "restart scheduled"
     assert len(spawned) == 1
     assert quit_called.wait(timeout=2.0)
+
+
+def test_launch_env_forwards_os_desktop_identity(tmp_path: Path) -> None:
+    cfg = eh.ElectronLaunchConfig(
+        app_url="http://127.0.0.1:47821",
+        window_title="Dodaios",
+        theme_background="#111111",
+        session_token=secrets.token_hex(4),
+        broker_token=secrets.token_hex(4),
+        data_dir=tmp_path,
+        app_name="Dodaios",
+        app_user_model_id="PersonalJarvis.PersonalJarvis",
+        relaunch_command='"C:\\Python311\\pythonw.exe" -m dodaios.ui.web.launcher',
+        relaunch_display_name="Dodaios",
+        linux_wm_class="dodaios",
+        linux_desktop_name="dodaios.desktop",
+    )
+    env = eh.ElectronDesktopHost(cfg)._build_env(cdp_port=0)
+    assert env["DODAIOS_APP_NAME"] == "Dodaios"
+    assert env["DODAIOS_APP_USER_MODEL_ID"] == "PersonalJarvis.PersonalJarvis"
+    assert env["DODAIOS_RELAUNCH_COMMAND"] == (
+        '"C:\\Python311\\pythonw.exe" -m dodaios.ui.web.launcher'
+    )
+    assert env["DODAIOS_RELAUNCH_DISPLAY_NAME"] == "Dodaios"
+    assert env["DODAIOS_LINUX_WM_CLASS"] == "dodaios"
+    assert env["DODAIOS_LINUX_DESKTOP_NAME"] == "dodaios.desktop"
+
+
+def test_resolve_desktop_identity_fields_tracks_instance_and_os(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.core import branding, frozen
+
+    fake_pythonw = tmp_path / "pythonw.exe"
+    fake_pythonw.write_bytes(b"")
+    monkeypatch.setattr(frozen, "is_frozen", lambda: False)
+    monkeypatch.setattr(eh, "_resolve_windows_relaunch_target", lambda: fake_pythonw)
+
+    monkeypatch.delenv("JARVIS_INSTANCE", raising=False)
+    win_default = eh._resolve_desktop_identity_fields(platform_name="win32")
+    assert win_default["app_name"] == branding.PRODUCT_NAME
+    assert win_default["app_user_model_id"] == branding.WINDOWS_APP_USER_MODEL_ID
+    assert win_default["relaunch_display_name"] == branding.LAUNCHER_ENTRY_NAME
+    assert win_default["relaunch_command"] == (
+        f'"{fake_pythonw}" -m dodaios.ui.web.launcher'
+    )
+    assert win_default["linux_wm_class"] == ""
+
+    monkeypatch.setenv("JARVIS_INSTANCE", "dev")
+    win_dev = eh._resolve_desktop_identity_fields(platform_name="win32")
+    assert win_dev["app_name"] == f"{branding.PRODUCT_NAME} Dev"
+    assert win_dev["app_user_model_id"] == f"{branding.WINDOWS_APP_USER_MODEL_ID}.Dev"
+    assert win_dev["relaunch_display_name"] == f"{branding.LAUNCHER_ENTRY_NAME} Dev"
+    assert win_dev["relaunch_command"] == (
+        f'"{fake_pythonw}" -m dodaios.ui.web.launcher --instance dev'
+    )
+
+    linux_dev = eh._resolve_desktop_identity_fields(platform_name="linux")
+    assert linux_dev["linux_wm_class"] == f"{branding.LINUX_WM_CLASS}-dev"
+    assert linux_dev["linux_desktop_name"] == "dodaios-dev.desktop"
+    assert linux_dev["app_user_model_id"] == ""
+
+    mac_dev = eh._resolve_desktop_identity_fields(platform_name="darwin")
+    assert mac_dev["app_name"] == f"{branding.PRODUCT_NAME} Dev"
+    assert mac_dev["app_user_model_id"] == ""
+    assert mac_dev["linux_wm_class"] == ""
+
+
+def test_resolve_windows_relaunch_command_uses_frozen_executable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.core import frozen, instance
+
+    fake_exe = tmp_path / "DodaiosApp.exe"
+    fake_exe.write_bytes(b"")
+    monkeypatch.setattr(frozen, "is_frozen", lambda: True)
+    monkeypatch.setattr(eh.sys, "executable", str(fake_exe))
+
+    cmd = eh._resolve_windows_relaunch_command(
+        instance.InstanceIdentity("default"), platform_name="win32"
+    )
+    assert cmd == f'"{fake_exe}"'
+
+
+def test_resolve_shell_icon_path_uses_ico_on_windows_and_png_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios import assets
+    from dodaios.ui import icon_utils
+
+    ico = tmp_path / "dodaios.ico"
+    png = tmp_path / "dodaios.png"
+    ico.write_bytes(b"ico")
+    png.write_bytes(b"png")
+    monkeypatch.setattr(icon_utils, "project_icon_path", lambda: ico)
+    monkeypatch.setattr(assets, "bundled_app_icon_png", lambda: png)
+
+    assert eh._resolve_shell_icon_path(platform_name="win32") == ico
+    assert eh._resolve_shell_icon_path(platform_name="darwin") == png
+    assert eh._resolve_shell_icon_path(platform_name="linux") == png
+
 
 

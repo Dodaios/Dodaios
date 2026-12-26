@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
+import { LOCAL_MODELS_KEY } from "@/views/apikeys/LocalAgentProvider";
 import { AgentsTab } from "@/views/apikeys/AgentsTab";
 import { VoiceProviderSetup } from "./apikeys/VoiceProviderSetup";
 import { VoiceCallStatus } from "@/views/apikeys/VoiceCallStatus";
@@ -12,6 +14,7 @@ import { useLocaleChunk, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { DodaiosApiGroup } from "@/views/settings/DodaiosApiGroup";
+import { useNavState } from "@/store/viewHistory";
 
 // Agents first: the providers are set up there; live calls reuse the OpenAI login.
 const TABS = ["agents", "voice"] as const;
@@ -57,13 +60,14 @@ function initialTab(): Tab {
  *   them on at once, each reached by its subscription or its API key.
  */
 export function ApiKeysView() {
+  const client = useQueryClient();
   const t = useT();
   // The page's own strings load with it; nothing paints raw keys meanwhile.
   const stringsReady = useLocaleChunk("providers");
   const { providers, refetch } = useProviders();
   const families = useProviderFamilies();
   const { health } = useSectionHealth();
-  const [tab, setTab] = useState<Tab>(initialTab);
+  const [tab, setTab] = useNavState<Tab>("settings", "apikeys-tab", initialTab);
   const choose = (next: Tab) => {
     setTab(next);
     rememberTab(next);
@@ -105,6 +109,7 @@ export function ApiKeysView() {
               onClick={() => {
                 refetch();
                 void families.reload();
+                void client.invalidateQueries({ queryKey: LOCAL_MODELS_KEY });
               }}
             >
               {families.loading ? <Loader2 className="animate-spin" /> : <RefreshCw />}
@@ -119,7 +124,7 @@ export function ApiKeysView() {
 
       <div
         data-testid="api-keys-provider-scroll"
-        className="min-h-0 flex-1 overflow-y-auto scrollbar-jarvis px-8 pb-10 pt-6"
+        className="min-h-0 flex-1 overflow-y-auto scrollbar-jarvis px-4 pb-10 pt-6 sm:px-8 [container-type:size]"
       >
         <div key={tab} role="tabpanel" id="apikeys-panel" aria-labelledby={`apikeys-tab-${tab}`} className="profile-rise w-full">
           {tab === "voice" && <><VoiceCallStatus /><VoiceProviderSetup data={families} /></>}

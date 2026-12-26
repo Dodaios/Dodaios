@@ -1,0 +1,284 @@
+# Requests about client-side software work (web pages, accessibility, mobile apps,
+# performance, tests), as people say them; see tests/eval/test_field_terms.py.
+
+# --- web frontend ---
+- id: web-layout-shift-en
+  said: when the page loads everything jumps down a bit, super annoying, can you fix that
+  field: web_frontend
+  terms: [cumulative layout shift]
+- id: web-layout-shift-de
+  said: die seite springt beim laden immer so nach unten, kannst du das fixen
+  field: web_frontend
+  terms: [cumulative layout shift]
+- id: web-stacking-en
+  said: the dropdown menu is behind the other box in the header, css issue I guess
+  field: web_frontend
+  terms: [stacking context]
+  not_terms: [focus trap]
+- id: web-stacking-es
+  said: el menú desplegable queda detrás del header en la página, no sé por qué
+  field: web_frontend
+  terms: [stacking context]
+- id: web-ellipsis-pt
+  said: o texto do título é muito longo e sai da caixa no site, tem que cortar com três pontinhos
+  field: web_frontend
+  terms: [text-overflow ellipsis]
+- id: web-debounce-en
+  said: the search box sends a request on every keystroke in the react app, can we calm that down
+  field: web_frontend
+  terms: [debounce]
+- id: web-rerender-de
+  said: die liste rendert ständig neu wenn ich was ändere, ist react, irgendwie viel zu oft
+  field: web_frontend
+  terms: [unnecessary re-renders]
+- id: web-responsive-pt
+  said: no celular o site fica todo desconfigurado, as colunas ficam espremidas
+  field: web_frontend
+  terms: [responsive breakpoints]
+- id: web-sticky-en
+  said: the header scrolls away, I want it to stick to the top while scrolling, plain css
+  field: web_frontend
+  terms: [sticky positioning]
+- id: web-focus-lost-es
+  said: en el formulario de la página el input pierde el foco después de cada letra, uso react
+  field: web_frontend
+  terms: [focus lost on re-render]
+- id: web-specificity-de
+  said: mein css wird einfach ignoriert, die klasse greift nicht, nur mit important geht es
+  field: web_frontend
+  terms: [CSS specificity]
+- id: web-css-keyframes
+  said: add a css keyframes animation to the loading spinner
+  field: web_frontend
+- id: web-layout-shift-images-en
+  said: images load slowly and the whole layout jumps when they appear
+  field: web_frontend
+  terms: [cumulative layout shift]
+- id: web-stale-closure-en
+  said: in react my interval always logs the old value of the state
+  field: web_frontend
+  terms: [stale closure]
+- id: web-scroll-jank-de
+  said: beim scrollen ruckelt die seite total
+  field: web_frontend
+  terms: [scroll jank]
+- id: web-fouc-es
+  said: la página parpadea al cargar y se ve sin estilos un segundo
+  field: web_frontend
+  terms: [flash of unstyled content]
+- id: web-hydration-en
+  said: next js says text content does not match server rendered html
+  field: web_frontend
+  terms: [hydration mismatch]
+- id: web-cut-off-small-screens-en
+  said: the text in the button is cut off on small screens
+  field: web_frontend
+  terms: [text-overflow ellipsis, responsive breakpoints]
+
+# --- accessibility and UX ---
+- id: a11y-name-en
+  said: the screen reader just says button for all the icon buttons in the toolbar
+  field: ux_accessibility
+  terms: [accessible name]
+- id: a11y-focus-trap-de
+  said: wenn das modal offen ist komme ich mit tab hinter das modal, barrierefreiheit ist uns wichtig
+  field: ux_accessibility
+  terms: [focus trap]
+  not_terms: [stacking context]
+- id: a11y-contrast-es
+  said: el texto gris claro sobre blanco casi no se lee, poco contraste, revisa la accesibilidad
+  field: ux_accessibility
+  terms: [color contrast ratio]
+- id: a11y-touch-pt
+  said: os botões são muito pequenos para tocar, preciso melhorar a acessibilidade
+  field: ux_accessibility
+  terms: [touch target size]
+- id: a11y-keyboard-en
+  said: as a keyboard only user I cannot reach the dropdown, it works only with the mouse
+  field: ux_accessibility
+  terms: [keyboard navigation]
+- id: a11y-motion-de
+  said: bei den animationen wird mir schwindelig, kann man das barrierefrei machen
+  field: ux_accessibility
+  terms: [reduced motion]
+- id: a11y-live-es
+  said: el lector de pantalla no anuncia el mensaje de error del formulario
+  field: ux_accessibility
+  terms: [live region]
+- id: a11y-alt-pt
+  said: o leitor de tela lê o nome do arquivo da imagem em vez de uma descrição
+  field: ux_accessibility
+  terms: [alt text]
+- id: a11y-live-en
+  said: with the screen reader the error message is never announced
+  field: ux_accessibility
+  terms: [live region]
+- id: a11y-focus-trap-es
+  said: el foco se sale del modal cuando presiono tab, accesibilidad
+  field: ux_accessibility
+  terms: [focus trap]
+
+# --- mobile apps ---
+- id: mobile-process-death-en
+  said: on android when I switch to another app and come back everything is gone and the form is empty
+  field: mobile_apps
+  terms: [process death]
+- id: mobile-process-death-de
+  said: wenn die app eine weile im hintergrund ist, startet sie auf dem iphone komplett neu
+  field: mobile_apps
+  terms: [process death]
+- id: mobile-keyboard-es
+  said: en el iphone el teclado tapa el campo de texto cuando escribo
+  field: mobile_apps
+  terms: [keyboard avoidance]
+- id: mobile-safe-area-pt
+  said: no iphone o cabeçalho fica embaixo do notch e aparece cortado
+  field: mobile_apps
+  terms: [safe area]
+- id: mobile-deep-link-en
+  said: the link in the email opens the browser instead of the app on ios
+  field: mobile_apps
+  terms: [deep link]
+- id: mobile-push-de
+  said: seit dem update kommen auf android keine push benachrichtigungen mehr an
+  field: mobile_apps
+  terms: [push notification token]
+- id: mobile-rotation-es
+  said: cuando giro el celular se borra todo lo que escribí en el formulario
+  field: mobile_apps
+  terms: [orientation change state loss]
+- id: mobile-offline-pt
+  said: no modo avião o aplicativo perde tudo que eu anotei
+  field: mobile_apps
+  terms: [offline sync]
+- id: mobile-permission-en
+  said: on iOS the camera screen is just black, I think it never asks for permission
+  field: mobile_apps
+  terms: [runtime permissions]
+- id: mobile-keyboard-de
+  said: auf dem iphone verdeckt die tastatur das eingabefeld
+  field: mobile_apps
+  terms: [keyboard avoidance]
+- id: mobile-process-death-es
+  said: la app en android pierde todo en segundo plano
+  field: mobile_apps
+  terms: [process death]
+- id: mobile-push-en
+  said: push notifications stopped arriving on ios after the last update
+  field: mobile_apps
+  terms: [push notification token]
+
+# --- performance ---
+- id: perf-leak-en
+  said: memory keeps growing after a few hours and then it crashes, we need better performance
+  field: performance
+  terms: [memory leak]
+- id: perf-leak-de
+  said: der arbeitsspeicher wächst und wächst bis irgendwann alles abstürzt
+  field: performance
+  terms: [memory leak]
+- id: perf-freeze-es
+  said: la interfaz se congela unos segundos cuando abro el informe, es un problema de rendimiento
+  field: performance
+  terms: [main thread blocking]
+- id: perf-bundle-pt
+  said: o bundle ficou enorme e a primeira carga demora muito, quero melhorar o desempenho
+  field: performance
+  terms: [code splitting]
+- id: perf-cold-start-en
+  said: the app takes like 10 seconds to start, can we make it faster
+  field: performance
+  terms: [cold start]
+- id: perf-lazy-de
+  said: die bilder sollen erst laden wenn man hinscrollt, die performance ist mies
+  field: performance
+  terms: [lazy loading]
+- id: perf-gc-en
+  said: there is a short stutter every few seconds, I suspect garbage collection
+  field: performance
+  terms: [garbage collection pauses]
+- id: perf-hot-path-es
+  said: no sé dónde se va el tiempo, necesito medir qué parte es lenta, el rendimiento es malo
+  field: performance
+  terms: [hot path]
+- id: perf-waterfall-pt
+  said: a lista faz centenas de requisições, uma requisição por cada item, o desempenho está péssimo
+  field: performance
+  terms: [request waterfall]
+- id: perf-bundle-en
+  said: the javascript bundle is 5 mb, the first load is slow
+  field: performance
+  terms: [code splitting]
+- id: perf-leak-es
+  said: la memoria crece sin parar hasta que la app se cae
+  field: performance
+  terms: [memory leak]
+
+# --- testing ---
+- id: test-flaky-en
+  said: this test sometimes passes and sometimes fails on CI, no idea why
+  field: testing
+  terms: [test flakiness]
+- id: test-isolation-de
+  said: die tests laufen einzeln durch aber zusammen schlagen sie fehl
+  field: testing
+  terms: [test isolation]
+- id: test-mocks-es
+  said: las pruebas mockean todo y al final no prueban nada de verdad
+  field: testing
+  terms: [test doubles]
+- id: test-snapshot-pt
+  said: os snapshots quebram a cada mudança e o pessoal só atualiza sem olhar, odeio esse teste
+  field: testing
+  terms: [snapshot tests]
+- id: test-regression-en
+  said: please write a test so this bug never comes back
+  field: testing
+  terms: [regression test]
+- id: test-fixture-de
+  said: das gleiche setup steht in jedem test, geht das nicht schöner mit pytest
+  field: testing
+  terms: [test fixture]
+- id: test-e2e-es
+  said: en los tests e2e hay un sleep en cada prueba y el test hace clic antes de que cargue
+  field: testing
+  terms: [end-to-end test waits]
+- id: test-coverage-pt
+  said: não tem teste nenhum pra essa parte do código, quero ver a cobertura
+  field: testing
+  terms: [coverage gap]
+- id: test-isolation-en
+  said: the tests pass alone but fail when I run the whole suite with pytest
+  field: testing
+  terms: [test isolation]
+- id: test-isolation-es
+  said: los tests pasan por separado pero juntos fallan
+  field: testing
+  terms: [test isolation]
+- id: test-flaky-pt
+  said: o teste às vezes falha e às vezes passa no ci
+  field: testing
+  terms: [test flakiness]
+
+# --- requests that belong to no field ---
+- id: client-none-rename-en
+  said: rename this variable to userCount everywhere
+  field: null
+- id: client-none-readme-en
+  said: write a README section about installation
+  field: null
+- id: client-none-changelog-en
+  said: update the changelog for version 2.4
+  field: null
+- id: client-none-docstring-de
+  said: bitte schreib einen docstring für die funktion parse_config und benenn sie um
+  field: null
+- id: client-none-comments-es
+  said: traduce los comentarios del código al inglés y borra los que sobran
+  field: null
+- id: client-none-rename-pt
+  said: renomeia essa função para um nome mais claro e organiza os imports
+  field: null
+- id: client-none-typehints-en
+  said: add type hints to the helper module and sort the imports alphabetically
+  field: null

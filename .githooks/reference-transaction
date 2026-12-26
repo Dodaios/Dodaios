@@ -14,8 +14,8 @@
 # once, and so does a transaction that does not touch refs/heads/main.
 #
 # Allowed: a new value that some remote-tracking main already contains
-# (`git pull --ff-only`, `git reset --hard origin/main`), deleting the branch,
-# a repository with no remote main to mirror, and CI runners.
+# (`git pull --ff-only`, `git reset --hard origin/main`),
+# deleting the branch, a repository with no remote main to mirror, and CI runners.
 # Fails OPEN when git cannot answer.
 #
 # This hook is VERSIONED in .githooks/; git runs it via core.hooksPath, the
@@ -24,6 +24,7 @@
 
 [ "$1" = "prepared" ] || exit 0
 [ "$GITHUB_ACTIONS" = "true" ] && exit 0
+[ "$(git config --bool dodaios.localOnly 2>/dev/null)" = "true" ] && exit 0
 
 while read -r old new ref; do
     [ "$ref" = "refs/heads/main" ] || continue

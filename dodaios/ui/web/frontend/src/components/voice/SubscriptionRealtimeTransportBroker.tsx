@@ -6,7 +6,7 @@ import {
   REALTIME_TRANSPORT_PREPARE_EVENT,
   REALTIME_TRANSPORT_PREPARE_TTL_MS,
 } from "@/lib/realtimeTransportIssue";
-import { hasEmbeddedDesktopBridge } from "./BrowserRealtimeControl";
+import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
 
 /** Authenticated, invisible WebRTC offer broker for native voice sessions. */
 export function SubscriptionRealtimeTransportBroker() {

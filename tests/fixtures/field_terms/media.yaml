@@ -1,0 +1,183 @@
+# Requests about media work, as people say them; see tests/eval/test_field_terms.py.
+- id: video-keyframe-de
+  said: die animation in meinem video springt so komisch zwischen den zwei punkten
+  field: video_editing
+  terms: [keyframe interpolation]
+- id: video-sync-en
+  said: in the exported video the audio is out of sync with the lips
+  field: video_editing
+  terms: [audio/video sync offset]
+- id: video-ripple-es
+  said: cuando borro un clip de la linea de tiempo me queda un hueco, quiero cerrar los huecos solo
+  field: video_editing
+  terms: [ripple delete]
+- id: video-bars-pt
+  said: o video exportado fica com umas barras pretas dos lados quando ele é vertical
+  field: video_editing
+  terms: [aspect ratio and letterboxing]
+- id: video-seek-en
+  said: when I click somewhere on the timeline the preview jumps to the wrong frame, like a second off
+  field: video_editing
+  terms: [GOP seeking (frame-accurate seek)]
+- id: video-interlace-de
+  said: bei schnellen bewegungen sieht man im video so waagerechte streifen an den kanten
+  field: video_editing
+  terms: [interlacing (combing artifacts)]
+
+# audio production
+- id: audio-ducking-en
+  said: can you make the background music go quieter automatically whenever someone talks in the podcast
+  field: audio_production
+  terms: [sidechain ducking]
+- id: audio-crackle-de
+  said: in meiner musik app knackst es beim abspielen ständig, vor allem wenn viele plugins laufen
+  field: audio_production
+  terms: [buffer underrun]
+- id: audio-loudness-es
+  said: algunas canciones suenan mucho mas fuertes que otras en la lista, quiero que todas tengan el mismo volumen
+  field: audio_production
+  terms: [loudness normalization (LUFS)]
+- id: audio-samplerate-pt
+  said: depois que eu exporto o audio a voz fica meio acelerada, tipo voz de esquilo
+  field: audio_production
+  terms: [sample rate mismatch]
+- id: audio-clipping-en
+  said: um the vocals distort really badly when they get loud in the mixer
+  field: audio_production
+  terms: [digital clipping]
+- id: audio-panning-de
+  said: die musik kommt bei mir nur auf einem ohr raus, also nur im linken kopfhörer
+  field: audio_production
+  terms: [stereo panning]
+
+# 3d graphics
+- id: 3d-zfight-en
+  said: in my 3d scene the floor and the rug flicker where they overlap, like they fight over who is on top
+  field: graphics_3d
+  terms: [z-fighting]
+- id: 3d-normals-de
+  said: bei dem 3d modell sind manche flächen von innen unsichtbar, man kann durch die wand gucken
+  field: graphics_3d
+  terms: [inverted normals / backface culling]
+- id: 3d-aliasing-es
+  said: en mi escena 3d los bordes se ven dentados, como en escalera, hay que suavizarlos
+  field: graphics_3d
+  terms: [aliasing (anti-aliasing)]
+- id: 3d-mipmap-pt
+  said: no meu jogo 3d as texturas do chão piscam muito de longe
+  field: graphics_3d
+  terms: [mipmapping (texture shimmer)]
+- id: 3d-gimbal-en
+  said: the camera flips upside down when I look straight up in the 3d viewer
+  field: graphics_3d
+  terms: [gimbal lock]
+
+# image editing and graphic design
+- id: image-halo-en
+  said: there's an ugly white edge around the cut out logo when I put the png on a dark background
+  field: image_design
+  terms: [alpha edge halo (premultiplied alpha)]
+- id: image-banding-de
+  said: in der bildbearbeitung hat der farbverlauf so streifen statt schön weich zu sein
+  field: image_design
+  terms: [color banding (dithering)]
+- id: image-kerning-es
+  said: en el cartel el espacio entre las letras del titulo se ve raro, unas muy juntas y otras separadas
+  field: image_design
+  terms: [kerning and tracking (letter spacing)]
+- id: image-exif-pt
+  said: as fotos que eu subo pelo celular aparecem de lado no site
+  field: image_design
+  terms: [EXIF orientation]
+- id: image-profile-en
+  said: my photos look fine in the photo editor but in the browser the colors are dull and washed out
+  field: image_design
+  terms: [color profile mismatch (sRGB / CMYK)]
+- id: image-resample-de
+  said: das logo wird beim vergrößern total verpixelt
+  field: image_design
+  terms: [image resampling (interpolation)]
+- id: image-print-pt
+  said: a gráfica reclamou que o arquivo do cartaz está com resolução baixa
+  field: image_design
+  terms: [print bleed and resolution (DPI)]
+
+# animation and motion design
+- id: motion-easing-en
+  said: the menu animation feels super robotic, it just starts and stops abruptly
+  field: motion_animation
+  terms: [easing curve (ease-in / ease-out)]
+- id: motion-footslide-de
+  said: bei meiner charakteranimation rutschen die füße beim laufen über den boden
+  field: motion_animation
+  terms: [inverse kinematics (foot sliding)]
+- id: motion-squash-es
+  said: la pelota de mi animacion rebota como una piedra, deberia aplastarse un poco al caer
+  field: motion_animation
+  terms: [squash and stretch]
+- id: motion-onion-pt
+  said: queria ver o desenho anterior meio transparente atrás do atual pra animar melhor
+  field: motion_animation
+  terms: [onion skinning]
+- id: motion-skin-en
+  said: when the arm of my rigged character bends the elbow collapses like a candy wrapper
+  field: motion_animation
+  terms: [skinning weights (candy-wrapper effect)]
+
+# game development
+- id: game-deltatime-en
+  said: in my game everything runs faster on a 144hz monitor than on my laptop
+  field: game_development
+  terms: [frame-rate dependent movement (delta time)]
+- id: game-tunneling-de
+  said: in meinem spiel fliegen schnelle kugeln einfach durch die wände durch
+  field: game_development
+  terms: [collision tunneling (continuous collision detection)]
+- id: game-pathfinding-es
+  said: en mi juego los enemigos se quedan atascados en las esquinas y no encuentran el camino
+  field: game_development
+  terms: [pathfinding and navmesh]
+- id: game-rubberband-pt
+  said: no multiplayer meu personagem fica voltando pra trás quando tem lag
+  field: game_development
+  terms: [rubber-banding (client-side prediction)]
+- id: game-hitbox-en
+  said: in my game I keep getting hit even though the attack missed me by a mile
+  field: game_development
+  terms: [hitbox mismatch]
+
+# Generic coding requests with tempting words: no field of media work.
+- id: media-none-react-render
+  said: render the list of users in React and sort the newest ones first
+  field: null
+- id: media-none-csv-export
+  said: export the orders as CSV and add a download button to the table
+  field: null
+- id: media-none-image-upload
+  said: the image upload button is broken on mobile, nothing happens when I tap it
+  field: null
+- id: media-none-cache-layer
+  said: add a layer of caching in front of the database so the API stays fast
+  field: null
+- id: media-none-keyframes-spinner
+  said: add a keyframes animation to the loading spinner
+  field: null
+# CSS keyframes are web frontend work, not animation or video editing.
+- id: media-css-keyframes-is-frontend
+  said: add a css keyframes animation to the loading spinner
+  field: web_frontend
+- id: media-none-de-pdf
+  said: exportiere die rechnungen als pdf und zeig vorher eine vorschau an
+  field: null
+- id: media-none-es-upload
+  said: el botón de subir imagen no funciona en el móvil
+  field: null
+- id: media-none-pt-login
+  said: a tela de login trava quando clico no botão de entrar
+  field: null
+- id: media-none-server-stops
+  said: the server stops suddenly at night and the logs only show a timeout
+  field: null
+- id: media-none-config-path
+  said: the script can't find the path to the config file on windows
+  field: null

@@ -76,6 +76,10 @@ export interface PluginRowHandlers {
   onConnect: (plugin: Plugin) => void | Promise<void>;
   onDisconnect: (id: string) => void;
   onRemove: (plugin: Plugin) => void;
+  /** Speculatively pre-warm a DCR session on pointer-enter / focus. */
+  onPrepareConnect?: (plugin: Plugin) => void;
+  /** Plugins currently waiting on an in-flight browser sign-in. */
+  connectingPluginIds?: ReadonlySet<string>;
 }
 
 /** Display title of a section id, in the current UI language. */
@@ -248,13 +252,20 @@ export function PluginRow({
   onConnect,
   onDisconnect,
   onRemove,
+  onPrepareConnect,
+  connectingPluginIds,
 }: { plugin: Plugin; showStatus?: boolean } & PluginRowHandlers) {
   // One lock per row: the "+" and a menu "Reconnect" can never race into two
   // sign-in flows for the same plugin.
   const { busy, run } = useConnectLock(() => onConnect(plugin));
+  const isBusy = busy || Boolean(connectingPluginIds?.has(plugin.id));
   const detailsId = useId();
   return (
-    <li className="flex min-h-[72px] items-center gap-1 rounded-2xl pr-2 transition-colors hover:bg-secondary focus-within:bg-secondary">
+    <li
+      onPointerEnter={() => onPrepareConnect?.(plugin)}
+      onFocus={() => onPrepareConnect?.(plugin)}
+      className="flex min-h-[72px] items-center gap-1 rounded-2xl pr-2 transition-colors hover:bg-secondary focus-within:bg-secondary"
+    >
       <button
         type="button"
         onClick={() => onOpen(plugin.id)}
@@ -292,7 +303,7 @@ export function PluginRow({
           <span className="hidden shrink-0 text-base text-muted-foreground sm:block">{pluginStatusLabel(plugin)}</span>
         )}
       </button>
-      <RowAction plugin={plugin} busy={busy} run={run} onOpen={onOpen} onDisconnect={onDisconnect} onRemove={onRemove} />
+      <RowAction plugin={plugin} busy={isBusy} run={run} onOpen={onOpen} onDisconnect={onDisconnect} onRemove={onRemove} />
     </li>
   );
 }
@@ -395,9 +406,16 @@ export function PluginBrowse({
   plugins, categoryOrder, loading, error, refreshing, onRefresh,
   scope, onScope, sectionId, onSection, query, onQuery, managing, onManage,
   onAdd, onCommunity, onMarketplace, onCustomApis, banner,
-  onOpen, onConnect, onDisconnect, onRemove,
+  onOpen, onConnect, onDisconnect, onRemove, onPrepareConnect, connectingPluginIds,
 }: PluginBrowseProps) {
-  const handlers: PluginRowHandlers = { onOpen, onConnect, onDisconnect, onRemove };
+  const handlers: PluginRowHandlers = {
+    onOpen,
+    onConnect,
+    onDisconnect,
+    onRemove,
+    onPrepareConnect,
+    connectingPluginIds,
+  };
   const sections = scope === "catalog" ? catalogSections(plugins, categoryOrder) : ownSections(plugins);
   const openSection = sectionId
     ? allSections(plugins, categoryOrder).find((section) => section.id === sectionId) ?? null

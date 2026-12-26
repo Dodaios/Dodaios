@@ -211,7 +211,11 @@ class LeadPreTurn:
             explicit = explicit_skill(prompt)
             if explicit is not None:
                 out = explicit[1] or self.text
-        return "\n\n".join(part for part in (out, *self.blocks) if part)
+        from .progress_caption import GUIDE
+
+        # All CLI seats, including ACP, receive the same per-turn instructions.
+        guide = "" if out.lstrip().startswith("/") else GUIDE
+        return "\n\n".join(part for part in (out, *self.blocks, guide) if part)
 
 
 async def prepare(text: str, *, carries_recall: bool) -> LeadPreTurn:
