@@ -24,8 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, get_args, get_origin
 
-import yaml
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from .ack_brain_config import AckBrainConfig
 from .branding import KEYRING_SERVICE_NAME, LEGACY_KEYRING_SERVICE_NAMES
@@ -33,12 +32,14 @@ from .env_prefix import accepted_names
 from .google_auth_config import GoogleAuthConfig
 from .identity_boot import resolve_config_file
 from .instance import current_instance, data_dir_source, resolve_data_dir
-from .live_config import LiveConfig
+from .live_config import LIVE_PERSISTED_ENV_KEYS, LiveConfig
+from .marketplace_config import MarketplaceConfig
 from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
+from .provider_failover_config import ProviderFailoverConfigMixin
 
 # Pure stdlib: the wake-engine enum + the default phrase (single source of truth).
-from .wake_constants import DEFAULT_WAKE_PHRASE, WAKE_ENGINES
+from .wake_constants import DEFAULT_WAKE_PHRASE
 
 # Paths
 
@@ -259,9 +260,22 @@ _PROVIDER_SECRET_OVERRIDES: ContextVar[Mapping[str, str | None] | None] = Contex
 # Sub-configs (Pydantic models per layer)
 
 
+_PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
 class ProfileConfig(BaseModel):
     name: str = "default"
     language: str = "auto"
+
+    @field_validator("name")
+    @classmethod
+    def _validate_profile_name(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not _PROFILE_NAME_RE.fullmatch(cleaned):
+            raise ValueError(
+                "Profile name must match ^[A-Za-z0-9_-]{1,64}$ (no path separators or traversal)."
+            )
+        return cleaned
 
 
 class PersonaConfig(BaseModel):
@@ -271,50 +285,20 @@ class PersonaConfig(BaseModel):
 
 
 class WakeWordConfig(BaseModel):
-    """User-editable ``[trigger.wake_word]``; ``phrase`` is the single source of truth."""
+    """Migrate obsolete names, provider choices and user paths on read.
 
-    # extra="allow": future or legacy sub-keys survive a self-mod round-trip (AP-16).
-    model_config = ConfigDict(extra="allow")
+    The opt-in is a separate trigger setting. Reading a configuration never
+    starts listening or changes files on disk.
+    """
 
+    model_config = ConfigDict(frozen=True, extra="ignore")
     phrase: str = DEFAULT_WAKE_PHRASE
-    # Detection engine; "auto" picks the best path for the phrase. Unknown values coerce to "auto"
-    # (AP-16).
-    engine: str = "auto"
-    custom_model_path: str = ""
-    # Language the wake word is SPOKEN in, independent of [ui].language; "auto" keeps the legacy
-    # cascade. Resolved by dodaios/speech/wake_model_fetch.py::resolve_wake_language.
-    language: str = "auto"
-    # READ-COMPAT ONLY, ignored at runtime (the Sensitivity slider was removed); kept so old files
-    # parse (AP-16).
-    sensitivity: float = 0.5
-    fuzzy_match_ratio: float = 0.8
-    # Deprecated porcupine-era keys (never wired), kept so an old jarvis.toml still validates.
-    provider: str = "openwakeword"
-    keyword: str = "jarvis"
-    custom_keyword_file: str = ""
+    engine: str = "dodaios"
 
-    @field_validator("engine", mode="before")
+    @field_validator("phrase", "engine", mode="before")
     @classmethod
-    def _coerce_engine(cls, value: object) -> str:
-        text = str(value or "").strip().lower()
-        return text if text in WAKE_ENGINES else "auto"
-
-    @field_validator("language", mode="before")
-    @classmethod
-    def _coerce_language(cls, value: object) -> str:
-        # Normalize only; unknown values fall through the cascade in resolve_wake_language (AP-16).
-        text = str(value or "").strip().lower()
-        return text or "auto"
-
-    @field_validator("sensitivity", mode="before")
-    @classmethod
-    def _floor_sensitivity(cls, value: object) -> float:
-        try:
-            number = float(value)  # type: ignore[arg-type]
-        except (TypeError, ValueError):
-            return 0.5
-        # Lift below-floor values instead of rejecting (AP-16); 0.5 restores a working wake.
-        return min(1.0, max(0.5, number))
+    def _migrate(cls, value: object, info: ValidationInfo) -> str:
+        return DEFAULT_WAKE_PHRASE if info.field_name == "phrase" else "dodaios"
 
 
 class TriggerConfig(BaseModel):
@@ -353,14 +337,6 @@ class TriggerConfig(BaseModel):
         """
         return tuple(h for h in (self.hotkey_call,) if h.strip())
 
-    # False (default): lightweight local wake (openWakeWord only, CPU, no faster-whisper). True adds
-    # the heavy RollingWhisperWake backstop + VAD probe (see
-    # docs/local-wakeword/RESEARCH-AND-DESIGN.md).
-    heavy_local_whisper: bool = False
-    # True (default): an OpenWakeWord hit is only a candidate, confirmed by cloud STT against a
-    # strict "hey/hi/hallo + jarv" pattern to remove bare-"Jarvis" false fires. False restores
-    # raw-OWW behaviour.
-    require_hey_prefix: bool = True
 
 
 class STTConfig(BaseModel):
@@ -379,18 +355,6 @@ class STTConfig(BaseModel):
     # Cloud-first default "cpu"; set "cuda" on a CUDA box (falls back at runtime without CUDA).
     device: str = "cpu"
     compute_type: str = "int8_float16"
-    # The LOCAL wake-match / live-preview Whisper (distinct from ``model``): small and on CPU by
-    # default, since GPU kernel JIT at load costs ~71 s vs ~0.45 s for ``base`` on CPU.
-    wake_model: str = "base"
-    wake_device: str = "cpu"
-    wake_compute_type: str = "int8"
-    # Opt-in GPU wake: a custom phrase (``stt_match``) runs ``large-v3-turbo`` on the GPU instead of
-    # ``base`` on the CPU, only after an out-of-process inference probe passed
-    # (``dodaios.plugins.stt._wake_gpu_inference_verified``); a live backstop drops back to base/cpu
-    # and persists the bad verdict if the GPU model wedges (AP-25). Default CPU: this flag is the
-    # complete CPU<->GPU switch (plain, custom-phrase and hot-swap paths), because sticky GPU caches
-    # once latched one transient failure across every restart.
-    wake_high_accuracy: bool = False
     language: str = "auto"
     # Vocabulary biasing sent as Whisper's ``prompt``; empty = none. Cloud plugins only: the local
     # provider ignores it (an initial prompt on silent audio hallucinated as the transcript).
@@ -420,8 +384,6 @@ class TTSConfig(BaseModel):
     # applied to every sink (speaker, browser voice, telephony).
     volume: float = Field(default=1.0, ge=0.0, le=1.0)
     streaming: bool = True
-    stability: float = 0.5
-    similarity_boost: float = 0.75
     style: float = 0.0
     # SAPI5 (Windows robotic TTS) is an emergency brake: default false means no silent fallback to
     # the Windows voice when a cloud voice fails.
@@ -2091,28 +2053,12 @@ class VoiceConfig(BaseModel):
     """
     model_config = ConfigDict(extra="allow")
 
-    # Realtime tool exposure (ADR-0035, 2026-08-19). "hybrid" (default): the
-    # live model calls every Jarvis tool itself — the supervisor catalog minus
-    # the computer-use vehicles, rendered compactly under
-    # ``realtime_tool_declaration_budget_tokens`` — plus one ``jarvis_action``
-    # function for computer use, screen looks and any capability it has no
-    # function for; the Tool Model runs only those delegated turns. "delegate":
-    # the pre-ADR-0035 default — one compact jarvis_action function, every
-    # action turn goes to the key-aware router Brain. "direct": the whole
-    # dynamic catalog natively and no jarvis_action (diagnostic; a live
-    # reproduction on a TPM-metered wire cost ~26k input tokens per response,
-    # BUG-051). Read once per session; unknown values fail closed to
-    # "delegate".
-    realtime_tool_mode: str = "hybrid"
     # Token bound (chars / 4) for tool declarations; overflow is dropped by priority and logged
     # (still reachable via jarvis_action). A provider capability (AP-21) may lower it. 0 = off.
     realtime_tool_declaration_budget_tokens: int = 0
     # Idle minutes before the LOCAL voice stack releases the accelerator; 0 = never
     # (``realtime.local_server.supervisor.idle_release_s``).
     local_idle_release_minutes: int = Field(default=30, ge=0, le=1440)
-    # ADR-0034: a NEW turn while a jarvis_action call is unanswered answers it with "still
-    # executing"; the result is spoken later. False = the transport waits.
-    realtime_unblock_pending_tool_calls: bool = True
     # The owner's opt-in to clarifying questions from agents (read by
     # ``dodaios.agent_chat.ask_gate`` and ``dodaios.society.ask_tool``).
     # DEFAULT OFF since 2026-06-09 (maintainer mandate): a question fired on
@@ -2531,21 +2477,6 @@ class DictationConfig(BaseModel):
         return _clamped_polish_int(value, default=12_000, low=4_000, high=20_000)
 
 
-class MarketplaceConfig(BaseModel):
-    """Marketplace OAuth: a hosted callback base (headless VPS); empty = loopback."""
-
-    public_callback_base_url: str = ""
-    # Community index (public registry by default); empty disables the community section.
-    community_index_url: str = "https://dodaios.github.io/marketplace/index.json"
-    # Publish endpoint; empty hides Publish (the hosted endpoint was retired).
-    publish_endpoint: str = ""
-    # Registry repo for Publish without an endpoint: an issue opened as the signed-in user
-    # (docs/marketplace/agent-templates.md).
-    publish_registry_repo: str = "Dodaios/marketplace"
-    publish_github_client_id: str = "Iv23li1YcX62KJO67whO"
-    model_config = ConfigDict(extra="allow")
-
-
 class PointerConfig(BaseModel):
     """[pointer]: resolves the element under the cursor when the utterance points at it."""
 
@@ -2649,12 +2580,11 @@ class GlmCodingPlanConfig(BaseModel):
     )
 
 
-class AgenticIdeConfig(BaseModel):
+class AgenticIdeConfig(ProviderFailoverConfigMixin, BaseModel):
     """Agentic IDE behaviour that is not per-workspace state."""
 
     # AP-16: a key written by a NEWER install must not fail this one's boot.
     model_config = ConfigDict(extra="allow")
-
     glm: GlmCodingPlanConfig = Field(default_factory=GlmCodingPlanConfig)
 
     prompt_writer: str = Field(
@@ -2690,6 +2620,18 @@ class AgenticIdeConfig(BaseModel):
         ),
     )
 
+    follow_main_restart_gap_minutes: float = Field(
+        default=30.0,
+        ge=0.0,
+        le=1440.0,
+        description=(
+            "With follow_main on: how long the app runs at least before it restarts "
+            "itself for new Python code. Merges that land meanwhile are fetched and "
+            "their frontend is built as always; one restart then loads them all. "
+            "0 restarts as soon as nothing would be lost."
+        ),
+    )
+
     pane_notifications: bool = Field(
         default=True,
         description=(
@@ -2699,6 +2641,7 @@ class AgenticIdeConfig(BaseModel):
             "what was already collected."
         ),
     )
+    keep_awake: bool = Field(default=False, description="Keep host awake while agent turns run.")
 
     model_fallback: bool = Field(
         default=True,
@@ -2867,6 +2810,9 @@ class BriefsConfig(BaseModel):
     #: ``revise``: a faulty brief goes back to its writer once. ``note``: checked
     #: and recorded, never sent back. ``off``: briefs go out as written.
     check: Literal["revise", "note", "off"] = "revise"
+    #: Engineering advice in direct coding threads. Only research opts into
+    #: sending bounded source excerpts to the explicitly configured writer.
+    direct_mode: Literal["auto", "local", "research", "off"] = "auto"
     #: Pick the effort from the size of the job when none was named.
     auto_effort: bool = True
     #: A thread an agent opened gets the standing rules for work orders once.
@@ -2877,6 +2823,9 @@ class BriefsConfig(BaseModel):
     acceptance: bool = True
     #: Keep every order and its outcome in ``briefs.db``.
     record: bool = True
+    #: Name the field of work of a request and give the agent that field's terms
+    #: for what the person described in everyday words (``briefs/field_terms.py``).
+    field_terms: bool = True
 
 
 class JarvisConfig(BaseModel):
@@ -2973,11 +2922,19 @@ class JarvisConfig(BaseModel):
 
 # Loading logic
 
-#: Parsed ``jarvis.toml`` payloads, keyed by path -> (identity, data).
-#: ``load_config`` runs from many sites, some on the event loop; re-parsing a
-#: large TOML there can stall the loop for seconds when GC pressure is high.
 _TOML_CACHE: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
+_CONFIG_CACHE: dict[Any, tuple[Path | None, tuple[int, int] | None, JarvisConfig]] = {}
+_FILE_CRED_CACHE: dict[Path, tuple[tuple[int, int] | None, dict[str, str]]] = {}
+_DOTENV_CACHE: dict[Path, tuple[tuple[int, int] | None, dict[str, str]]] = {}
 _TOML_CACHE_LOCK = threading.Lock()
+
+
+def _file_stat_id(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.stat()
+        return (info.st_mtime_ns, info.st_size)
+    except OSError:  # missing or unreadable file is treated as absent/uncached
+        return None
 
 
 def _copy_toml_data(value: Any) -> Any:
@@ -2992,41 +2949,33 @@ def _copy_toml_data(value: Any) -> Any:
 def clear_config_cache() -> None:
     """Forget everything derived from the config file, including the route cache."""
     with _TOML_CACHE_LOCK:
-        _TOML_CACHE.clear()
-        _ENDPOINT_ROUTE_CACHE.clear()
+        for cache in (
+            _TOML_CACHE, _CONFIG_CACHE, _FILE_CRED_CACHE, _DOTENV_CACHE, _ENDPOINT_ROUTE_CACHE
+        ):
+            cache.clear()
+    with _SECRET_REVISION_LOCK:
+        _SECRET_CACHE.clear()
 
 
 def _load_toml(path: Path) -> dict[str, Any]:
-    # mtime AND size: either alone misses some edits. An unstat-able file is
-    # not cached; the read below reports the real error.
-    identity: tuple[int, int] | None = None
-    try:
-        info = path.stat()
-        identity = (info.st_mtime_ns, info.st_size)
-    except OSError:
-        identity = None
-
+    identity = _file_stat_id(path)
     if identity is not None:
         with _TOML_CACHE_LOCK:
             cached = _TOML_CACHE.get(path)
         if cached is not None and cached[0] == identity:
             return _copy_toml_data(cached[1])
-
-    # tomllib rejects a UTF-8 BOM, which Windows editors write on Save-As.
-    raw = path.read_bytes()
-    if raw.startswith(b"\xef\xbb\xbf"):
-        raw = raw[3:]
+    raw = path.read_bytes().removeprefix(b"\xef\xbb\xbf")
     data = tomllib.loads(raw.decode("utf-8"))
-
     if identity is not None:
         with _TOML_CACHE_LOCK:
             _TOML_CACHE[path] = (identity, data)
-        # The cache keeps the pristine parse; the caller gets a copy.
         return _copy_toml_data(data)
     return data
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
+    import yaml
+
     with path.open(encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
 
@@ -3067,13 +3016,8 @@ _PERSISTED_PROVIDER_ENV_KEYS: tuple[str, ...] = (
     "JARVIS__GOOGLE__VERTEX_PROJECT",
     "JARVIS__GOOGLE__VERTEX_LOCATION",
     "JARVIS__GOOGLE__SERVICE_ACCOUNT_PATH",
-    # GPT-Live profile.
-    "JARVIS__LIVE__MODEL",
-    "JARVIS__LIVE__VOICE",
-    "JARVIS__LIVE__BACKEND_MODEL",
-    "JARVIS__LIVE__REASONING_EFFORT",
-    "JARVIS__LIVE__WEB_SEARCH",
-    "JARVIS__LIVE__CONFIGURED",
+    # GPT-Live profile (every scalar key mirrored by the drift guard).
+    *LIVE_PERSISTED_ENV_KEYS,
 )
 
 
@@ -3100,6 +3044,8 @@ def refresh_persisted_env_from_user_registry(
 
     Call once at boot before :func:`load_config`. ``read`` is a test seam. Returns the keys changed.
     """
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
+        return {}
     reader = read if read is not None else _read_user_env_var
     changed: dict[str, str] = {}
     for name in keys:
@@ -3271,9 +3217,6 @@ def _migrate_worker_env_vars() -> None:
             os.environ[new_name] = old_val  # process-local only, no setx
 
 
-#: Paths whose dictation-shortcut backfill has already been attempted in THIS
-#: process. The on-disk marker is the durable guard; this only keeps a hot
-#: ``load_config`` loop from re-reading the file for a migration that is done.
 _DICTATION_HOTKEY_HEALED: set[Path] = set()
 _LEGACY_CODEX_REALTIME_HEALED: set[Path] = set()
 
@@ -3286,17 +3229,14 @@ def _heal_legacy_codex_realtime_once(path: Path) -> None:
     try:
         from dodaios.core.config_writer import migrate_removed_codex_realtime_provider
 
-        migrated = migrate_removed_codex_realtime_provider(path=path)
+        if migrate_removed_codex_realtime_provider(path=path):
+            logging.getLogger(__name__).warning(
+                "Migrated the removed codex-subscription-realtime selection to "
+                "GPT-Live with the ChatGPT subscription."
+            )
     except Exception:  # noqa: BLE001 - a boot migration must not block startup
         logging.getLogger(__name__).warning(
-            "Could not migrate the removed Codex Realtime voice selection.",
-            exc_info=True,
-        )
-        return
-    if migrated:
-        logging.getLogger(__name__).warning(
-            "Migrated the removed codex-subscription-realtime selection to "
-            "GPT-Live with the ChatGPT subscription."
+            "Could not migrate the removed Codex Realtime voice selection.", exc_info=True
         )
 
 
@@ -3311,16 +3251,14 @@ def _heal_retired_voice_pipeline_once(path: Path) -> None:
     try:
         from dodaios.core.config_writer import migrate_retired_voice_pipeline
 
-        migrated = migrate_retired_voice_pipeline(path=path)
+        if migrate_retired_voice_pipeline(path=path):
+            logging.getLogger(__name__).warning(
+                "Voice calls now run only on realtime providers; removed the retired "
+                "[voice] mode/profile settings from the config."
+            )
     except Exception:  # noqa: BLE001 - a boot migration must not block startup
         logging.getLogger(__name__).warning(
             "Could not migrate the retired pipeline voice settings.", exc_info=True
-        )
-        return
-    if migrated:
-        logging.getLogger(__name__).warning(
-            "Voice calls now run only on realtime providers; removed the retired "
-            "[voice] mode/profile settings from the config."
         )
 
 
@@ -3337,53 +3275,70 @@ def _heal_dictation_hotkeys_once(path: Path) -> None:
         pass
 
 
-def load_config(
-    config_file: Path | None = None,
-    profile: str | None = None,
-) -> JarvisConfig:
-    """Load config from TOML + optional YAML profile + env overrides.
+def _jarvis_env_snapshot() -> tuple[tuple[str, str], ...]:
+    return tuple(sorted((k, v) for k, v in os.environ.items() if k.startswith("JARVIS__")))
 
-    Precedence, lowest to highest: jarvis.toml, profiles/<active>.yaml, ``JARVIS__*``
-    env. ``config_file=None`` uses :func:`resolve_config_path`; an explicit path wins.
-    """
+
+def load_config(config_file: Path | None = None, profile: str | None = None) -> JarvisConfig:
+    """Load config from TOML + optional YAML profile + env overrides."""
     if config_file is None:
         config_file = resolve_config_path()
-        # The codex-subscription-realtime adapter was removed 2026-08-10. A
-        # config still pinning it is routed onto GPT-Live with the ChatGPT
-        # subscription before the first parse so the UI and runtime see one
-        # state.
         _heal_legacy_codex_realtime_once(config_file)
-        # The pipeline voice mode was retired 2026-11-24: drop its [voice]
-        # mode/profile keys and move a subscription profile onto GPT-Live.
         _heal_retired_voice_pipeline_once(config_file)
-        # One-time dictation-shortcut backfill BEFORE the file is read, so the
-        # very first boot after the update already sees the healed values
-        # (BUG-010 config drift; see config_writer for why a marker and not an
-        # empty-means-default rule). Only for the RESOLVED path: a caller that
-        # names a file explicitly — a test, a doctor script — gets it read, not
-        # rewritten. Process-local guard so repeated loads cost nothing.
         _heal_dictation_hotkeys_once(config_file)
-    if not config_file.exists():
-        # No config file → pure defaults (useful for tests)
-        data: dict[str, Any] = {}
-    else:
-        data = _load_toml(config_file)
 
-    if profile is None:
-        profile = os.environ.get("JARVIS_PROFILE") or data.get("profile", {}).get("name")
+    cfg_id = _file_stat_id(config_file)
+    env_profile = os.environ.get("JARVIS_PROFILE")
+    inst = current_instance()
+    key_head = (
+        config_file, cfg_id, profile, env_profile,
+        inst.is_default, inst.port_offset, str(DATA_DIR), PROFILES_DIR,
+    )
+    with _TOML_CACHE_LOCK:
+        entry = _CONFIG_CACHE.get((key_head, _jarvis_env_snapshot()))
+    if entry is not None:
+        cached_path, cached_id, cached_cfg = entry
+        if cached_path is None or _file_stat_id(cached_path) == cached_id:
+            return cached_cfg
 
-    if profile and profile != "default":
-        profile_file = PROFILES_DIR / f"{profile}.yaml"
-        if profile_file.exists():
-            data = _deep_merge(data, _load_yaml(profile_file))
+    data: dict[str, Any] = _load_toml(config_file) if cfg_id is not None else {}
+    # Newer Live builds persist a voice model that this transport cannot select.
+    # Ignore only those saved choices on downgrade. Keep the file intact for
+    # upgrades and let a schema that supports selection validate its own field.
+    live = data.get("live")
+    if (
+        isinstance(live, dict)
+        and "subscription_model" not in LiveConfig.model_fields
+        and live.get("subscription_model") in ("gpt-live-1-codex", "gpt-live-1.1-codex")
+    ):
+        del live["subscription_model"]
+    resolved = profile or env_profile or data.get("profile", {}).get("name")
+    prof_path: Path | None = None
+    prof_id: tuple[int, int] | None = None
+    if resolved and resolved != "default":
+        resolved_str = str(resolved).strip()
+        if not _PROFILE_NAME_RE.fullmatch(resolved_str):
+            raise ValueError(
+                f"Invalid profile name {resolved_str!r}: must match ^[A-Za-z0-9_-]{{1,64}}$."
+            )
+        base_profiles = PROFILES_DIR.resolve()
+        candidate = (base_profiles / f"{resolved_str}.yaml").resolve()
+        if not candidate.is_relative_to(base_profiles):
+            raise ValueError(f"Profile path escapes profiles directory: {resolved_str!r}")
+        prof_path = candidate
+        prof_id = _file_stat_id(prof_path)
+        if prof_id is not None:
+            data = _deep_merge(data, _load_yaml(prof_path))
 
-    # Worker-tier conflict is resolved before env overrides land.
     data = _dedupe_worker_tier_tables(data)
-    # Back-compat: copy old JARVIS__BRAIN__SUB_JARVIS__* env names to WORKER.
     _migrate_worker_env_vars()
-    data = _apply_env_overrides(data)
-    data = _apply_instance_overrides(data)
-    return JarvisConfig(**data)
+    data = _apply_instance_overrides(_apply_env_overrides(data))
+    cfg = JarvisConfig(**data)
+    with _TOML_CACHE_LOCK:
+        if len(_CONFIG_CACHE) >= 16:
+            _CONFIG_CACHE.clear()
+        _CONFIG_CACHE[(key_head, _jarvis_env_snapshot())] = (prof_path, prof_id, cfg)
+    return cfg
 
 
 # (section, field, default) ports the dev instance shifts by
@@ -3408,7 +3363,9 @@ def _apply_instance_overrides(data: dict[str, Any]) -> dict[str, Any]:
         base = table.get(field, default)
         if not isinstance(base, int) or isinstance(base, bool):
             base = default
-        table[field] = identity.port(base)
+        slot = os.environ.get("JARVIS_PREVIEW_SLOT", "")
+        extra = (int(slot) + 1) * 100 if slot in {"0", "1", "2", "3"} else 0
+        table[field] = identity.port(base) + extra
     memory = data.get("memory")
     if not isinstance(memory, dict):
         memory = {}
@@ -3432,11 +3389,8 @@ _PLATFORM_KEYRING_BACKEND: Any | None = None
 _LAST_KEYRING_FAILED_SLOT: str | None = None
 _SECRET_REVISION_LOCK = threading.Lock()
 _SECRET_REVISIONS: dict[str, int] = {}
-# Bumped by every in-process credential write or delete, whatever the slot, so
-# caches keyed on "which keys exist" need no per-path invalidation.
 _SECRET_GENERATION: int = 0
-# Called with the slot name after every successful write or delete; all save
-# paths go through ``set_secret`` / ``delete_secret``.
+_SECRET_CACHE: dict[tuple[Any, ...], str | None] = {}
 _SECRET_CHANGE_LISTENERS: list[Any] = []
 
 
@@ -3464,6 +3418,7 @@ def _mark_secret_changed(key: str) -> None:
     with _SECRET_REVISION_LOCK:
         _SECRET_REVISIONS[key] = _SECRET_REVISIONS.get(key, 0) + 1
         _SECRET_GENERATION += 1
+        _SECRET_CACHE.clear()
         listeners = list(_SECRET_CHANGE_LISTENERS)
     for listener in listeners:
         try:
@@ -3488,34 +3443,44 @@ class _FileCredStore:
     def __init__(self, path: Path | None = None) -> None:
         self._explicit = path
 
+    def _path(self) -> Path:
+        return self._explicit or (_resolve_writable_data_dir() / "credentials.json")
+
     def _file(self) -> Path:
-        p = (
-            self._explicit
-            if self._explicit is not None
-            else (_resolve_writable_data_dir() / "credentials.json")
-        )
+        p = self._path()
         p.parent.mkdir(parents=True, exist_ok=True)
         return p
 
     def _load(self) -> dict[str, str]:
         try:
-            f = self._file()
-            return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+            f = self._path()
+            fid = _file_stat_id(f)
+            if fid is None:
+                return {}
+            with _TOML_CACHE_LOCK:
+                cached = _FILE_CRED_CACHE.get(f)
+                if cached is not None and cached[0] == fid:
+                    return cached[1]
+            parsed = json.loads(f.read_text(encoding="utf-8"))
+            if not isinstance(parsed, dict):
+                return {}
+            with _TOML_CACHE_LOCK:
+                _FILE_CRED_CACHE[f] = (fid, parsed)
+            return parsed
         except Exception:  # noqa: BLE001 — a corrupt store must never crash a read
             return {}
 
     def _save(self, data: dict[str, str]) -> None:
         f = self._file()
-        # Per-process temp name so racing processes do not clobber each other.
         tmp = f.with_name(f"{f.name}.tmp.{os.getpid()}")
         try:
-            # Born 0600 (write_text + chmod would expose the key briefly on a
-            # multi-user machine). A stale same-pid tmp is removed so O_EXCL works.
             tmp.unlink(missing_ok=True)
             descriptor = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
                 stream.write(json.dumps(data))
             os.replace(tmp, f)
+            with _TOML_CACHE_LOCK:
+                _FILE_CRED_CACHE.pop(f, None)
         except OSError as exc:
             tmp.unlink(missing_ok=True)
             raise RuntimeError(f"failed to write credential store {f}: {exc}") from exc
@@ -3529,13 +3494,13 @@ class _FileCredStore:
 
     def set(self, service: str, username: str, password: str) -> None:
         with _FILE_CRED_STORE_LOCK:
-            data = self._load()
+            data = dict(self._load())
             data[self._k(service, username)] = password
             self._save(data)
 
     def delete(self, service: str, username: str) -> None:
         with _FILE_CRED_STORE_LOCK:
-            data = self._load()
+            data = dict(self._load())
             if data.pop(self._k(service, username), None) is not None:
                 self._save(data)
 
@@ -3817,63 +3782,71 @@ def _refresh_legacy_copies(key: str, value: str) -> None:
             if store.get(service, key) is not None:
                 store.set(service, key, value)
         except Exception as exc:  # noqa: BLE001 — best effort, see the docstring
-            log.warning(
-                "legacy file credential copy of %s under %s not refreshed (%s)",
-                key,
-                service,
-                type(exc).__name__,
-            )
+            log.warning("Legacy credential copy not refreshed (%s)", type(exc).__name__)
 
 
-def get_secret(key: str, env_fallback: str | None = None) -> str | None:
-    """Retrieve a secret from every portable credential source.
+def _read_dotenv_map(env_file: Path) -> dict[str, str]:
+    fid = _file_stat_id(env_file)
+    if fid is None:
+        return {}
+    with _TOML_CACHE_LOCK:
+        cached = _DOTENV_CACHE.get(env_file)
+        if cached is not None and cached[0] == fid:
+            return cached[1]
+    parsed: dict[str, str] = {}
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, _, v = line.partition("=")
+            parsed.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    with _TOML_CACHE_LOCK:
+        _DOTENV_CACHE[env_file] = (fid, parsed)
+    return parsed
 
-    Priority: OS keyring, ENV, ``.env``, file fallback; a fallback copy beats
-    only a stale OS copy. Legacy services (``LEGACY_KEYRING_SERVICES``) are tried
-    when the current one is empty.
 
-    Args:
-        key: Secret name in the Credential Manager (e.g. "anthropic_api_key").
-        env_fallback: ENV variable checked when keyring is empty (e.g. "ANTHROPIC_API_KEY").
-    """
-    _ensure_keyring_backend()
-    # Derive the ENV name from the slot (``groq_api_key`` -> ``GROQ_API_KEY``) so
-    # the keyring -> ENV -> .env order holds for every slot (headless hosts).
-    if env_fallback is None:
-        env_fallback = key.upper()
-
-    # A file value marks a later save whose platform write failed; read it first
-    # so an older OS value cannot shadow it after a restart.
-    file_val: str | None = None
+def _secret_cache_key(key: str, env_fallback: str) -> tuple[Any, ...] | None:
     try:
-        file_val = _FileCredStore().get(KEYRING_SERVICE, key)
-    except Exception:  # noqa: BLE001, S110 — unreadable fallback is absent
-        pass
+        import keyring
 
+        if getattr(keyring.get_password, "__module__", "") != "keyring.core":
+            return None
+        backend = keyring.get_keyring()
+    except (ImportError, AttributeError, RuntimeError):  # keyring unavailable — uncached lookup
+        return None
+    if not (
+        getattr(backend, "_jarvis_file_backend", False)
+        or getattr(backend, "_jarvis_platform_wrapper", False)
+        or type(backend).__module__.startswith("keyring.")
+    ):
+        return None
+    cred = _resolve_writable_data_dir() / "credentials.json"
+    env_p = PROJECT_ROOT / ".env"
+    return (
+        key, env_fallback, secret_generation(), _FILE_BACKEND_ACTIVE,
+        id(_PLATFORM_KEYRING_BACKEND), id(backend),
+        os.environ.get(env_fallback) if env_fallback else None,
+        cred, _file_stat_id(cred), env_p, _file_stat_id(env_p),
+    )
+
+
+def _read_keyring_secret(key: str, file_val: str | None) -> tuple[str | None, str | None]:
     platform_val: str | None = None
-    # Lazy import — keyring requires pywin32 on Windows
     try:
         import keyring
 
         active_val = keyring.get_password(KEYRING_SERVICE, key)
         active_backend = keyring.get_keyring()
         if _FILE_BACKEND_ACTIVE and getattr(active_backend, "_jarvis_file_backend", False):
-            # The global keyring is the file backend; keep reading the retained
-            # platform backend for slots that never needed a fallback.
             file_val = active_val or file_val
-            platform_backend = _PLATFORM_KEYRING_BACKEND
-            if platform_backend is not None and _is_platform_keyring_backend(platform_backend):
+            pb = _PLATFORM_KEYRING_BACKEND
+            if pb is not None and _is_platform_keyring_backend(pb):
                 try:
-                    platform_val = platform_backend.get_password(KEYRING_SERVICE, key)
+                    platform_val = pb.get_password(KEYRING_SERVICE, key)
                 except Exception:  # noqa: BLE001 — locked platform stays fallback-only
                     platform_val = None
         else:
             platform_val = active_val
-    except Exception:  # noqa: BLE001
-        # A reachable-but-locked OS keyring raises here even though
-        # _ensure_keyring_backend saw a viable backend. Degrade to the 0600 file
-        # store and retry once, so a key saved to the file fallback in a prior run
-        # is still visible instead of dead-ending on the locked keyring.
+    except Exception:  # noqa: BLE001 — locked/failing OS keyring degrades to file fallback
         global _LAST_KEYRING_FAILED_SLOT
         _LAST_KEYRING_FAILED_SLOT = key
         if _install_file_cred_backend("keyring read failed"):
@@ -3881,42 +3854,51 @@ def get_secret(key: str, env_fallback: str | None = None) -> str | None:
                 import keyring
 
                 file_val = keyring.get_password(KEYRING_SERVICE, key) or file_val
-            except Exception:  # noqa: BLE001, S110
+            except Exception:  # noqa: BLE001, S110 — fallback read failed; absent
                 pass
+    return platform_val, file_val
 
-    # Nothing under the current service: try the legacy service names (read-only)
-    # so a legacy OS-keyring value still beats ENV.
+
+def _lookup_secret(key: str, env_fallback: str) -> str | None:
+    file_val: str | None = None
+    try:
+        file_val = _FileCredStore().get(KEYRING_SERVICE, key)
+    except Exception:  # noqa: BLE001, S110 — unreadable fallback is absent
+        pass
+    platform_val, file_val = _read_keyring_secret(key, file_val)
     if not platform_val and not file_val:
         platform_val, file_val = _read_legacy_secret(key)
-
-    # OS keyring beats ENV unless a newer fallback copy exists; the fallback then
-    # beats only the stale OS copy.
     if platform_val and not file_val:
         return platform_val
-
     if env_fallback and (val := os.environ.get(env_fallback)):
         return val
+    if env_fallback:
+        dotenv_vals = _read_dotenv_map(PROJECT_ROOT / ".env")
+        for name in accepted_names(env_fallback):
+            if name in dotenv_vals:
+                return dotenv_vals[name]
+    return file_val or None
 
-    # Development fallback: .env file; the DODAIOS_ spelling wins over JARVIS_.
-    env_file = PROJECT_ROOT / ".env"
-    if env_file.exists() and env_fallback:
-        names = accepted_names(env_fallback)
-        found: dict[str, str] = {}
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            if k.strip() in names:
-                found.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-        for name in names:
-            if name in found:
-                return found[name]
 
-    if file_val:
-        return file_val
-
-    return None
+def get_secret(key: str, env_fallback: str | None = None) -> str | None:
+    """Retrieve a secret from OS keyring, ENV, ``.env``, or local 0600 file fallback."""
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
+        return None
+    _ensure_keyring_backend()
+    if env_fallback is None:
+        env_fallback = key.upper()
+    ck = _secret_cache_key(key, env_fallback)
+    if ck is not None:
+        with _SECRET_REVISION_LOCK:
+            if ck in _SECRET_CACHE:
+                return _SECRET_CACHE[ck]
+    val = _lookup_secret(key, env_fallback)
+    if ck is not None and ck[2] == secret_generation() and ck[3] == _FILE_BACKEND_ACTIVE:
+        with _SECRET_REVISION_LOCK:
+            if len(_SECRET_CACHE) >= 2048:
+                _SECRET_CACHE.clear()
+            _SECRET_CACHE[ck] = val
+    return val
 
 
 def get_secret_any(candidates: tuple[tuple[str, str | None], ...]) -> str | None:
@@ -4223,12 +4205,11 @@ def _cached_endpoint_route(
         if cached is not None:
             return cached
 
-    if path.exists():
-        data = _apply_env_overrides(_load_toml(path))
-    else:
-        data = _apply_env_overrides({})
+    data = _apply_env_overrides(_load_toml(path) if path.exists() else {})
     route = _endpoint_route_from_mapping(data, provider_id, vendor_default_base_url)
     if identity is not None:
+        if len(_ENDPOINT_ROUTE_CACHE) >= 256:
+            _ENDPOINT_ROUTE_CACHE.clear()
         _ENDPOINT_ROUTE_CACHE[key] = route
     return route
 
@@ -4274,6 +4255,8 @@ def resolve_provider_endpoint(
 
 def set_secret(key: str, value: str) -> bool:
     """Store a secret in the OS keyring (or the headless 0600 file fallback). True on success."""
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
+        return False
     _ensure_keyring_backend()
     # Re-detect the OS backend on an explicit save after a fallback swap, so a
     # stale platform entry cannot shadow the new value after restart.
@@ -4389,6 +4372,8 @@ def delete_secret(key: str, *, env_fallback: str | None = None) -> bool:
     """Remove one slot from the keyring, file store and environment fallbacks."""
     from dodaios.core.secret_environment import delete_secret_environment
 
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
+        return False
     _ensure_keyring_backend()
     results = [_delete_secret_in(svc, key) for svc in (KEYRING_SERVICE, *LEGACY_KEYRING_SERVICES)]
     gone = all(absent for absent, _ in results)

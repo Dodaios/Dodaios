@@ -74,7 +74,6 @@ BLOCKING: tuple[str, ...] = (
     "dodaios.dictation",
     "dodaios.docs",
     "dodaios.documents",
-    "dodaios.dodaiosx",
     "dodaios.evals",
     "dodaios.friends",
     "dodaios.google_cli",

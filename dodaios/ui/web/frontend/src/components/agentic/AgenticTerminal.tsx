@@ -42,7 +42,7 @@
  *   canvas renderer draws on a grid, which is what a terminal actually is.
  */
 import "@xterm/xterm/css/xterm.css";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Loader2, Paperclip } from "lucide-react";
@@ -92,7 +92,7 @@ export type {
   SplitDirection,
 } from "./terminal/paneShared";
 
-export function AgenticTerminal({
+export const AgenticTerminal = memo(function AgenticTerminal({
   onSwapWithFocused,
   name,
   workspaceId,
@@ -138,6 +138,7 @@ export function AgenticTerminal({
   arranging = false,
   layoutBusy = false,
   sizeLead = false,
+  staggerBuild = false,
 }: AgenticTerminalProps) {
   const paneMenu = usePaneContextMenu(headerMode === "compact" || headerMode === "minimal");
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -431,6 +432,7 @@ export function AgenticTerminal({
     restartToken,
     geometryReady,
     fontReady,
+    staggerBuild,
   });
   usePaneStageSwitch({ active, containerRef, termRef, parkedRef, replayCurtainRef, preservedViewportRef, replayGenerationRef, replayRevealFrameRef, visibilityRef, resizeRef, returnResizeRef, claimResizeRef, repaintOnReturnRef, settleRebuildRef, activeRef, setTailReady, armCurtainWatchdog });
 
@@ -629,7 +631,7 @@ export function AgenticTerminal({
         // click landed, and the ring around it faded in over the next 150 ms.
         // On a grid where the focused pane is the one standing accent, that
         // read as a flicker rather than as a pane taking focus.
-        "relative flex h-full w-full flex-col overflow-hidden backdrop-blur-[4px]",
+        "relative flex h-full w-full flex-col overflow-hidden",
         headerMode === "none" ? "border-0" : "border",
         headerMode === "compact" ? "rounded-2xl" : headerMode === "none" || minimal ? "rounded-none" : "rounded-lg",
         "transition-[box-shadow,border-color,opacity] duration-150 ease-out motion-reduce:transition-none",
@@ -886,4 +888,4 @@ export function AgenticTerminal({
       )}
     </div>
   );
-}
+});

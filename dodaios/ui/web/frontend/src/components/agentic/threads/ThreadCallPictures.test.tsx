@@ -1,6 +1,9 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TurnBlock, TurnItem } from "@/components/agentchat/reduce";
+import { workspaceFileUrl } from "@/lib/agenticIdeApi";
+import { folderViewId } from "@/store/panelWorkspace";
+import { ThreadImageFolder } from "./threadPictures";
 import { callPictures, ThreadTimeline } from "./ThreadTimeline";
 
 const viewed: TurnBlock = {
@@ -18,6 +21,45 @@ function turn(blocks: TurnBlock[]): TurnItem {
 }
 
 afterEach(cleanup);
+
+describe("workspace image inspections", () => {
+  const read = { ...viewed, image: { mode: "inspect" as const, urls: [] } };
+  const thread = (folder: string, blocks: TurnBlock[]) =>
+    <ThreadImageFolder.Provider value={folder}>
+      <ThreadTimeline items={[{ ...turn(blocks), status: "running" }]} sessionId="s1" bottomInset={0} />
+    </ThreadImageFolder.Provider>;
+
+  it.each([
+    ["/repo", "/repo/plots/draft #1.png"],
+    ["C:\\Repo", "c:\\repo\\plots\\draft #1.png"],
+  ])("waits for success and deduplicates absolute and relative reads in %s", (folder, path) => {
+    const first = { ...read, input: { path } };
+    const again = { ...read, callId: "c2", input: { arguments: { file_path: "./plots/draft #1.png" } } };
+    const view = render(thread(folder, [{ ...first, output: null }]));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByTestId("image-activity").textContent).toContain("Inspecting image");
+    const src = workspaceFileUrl(folderViewId(folder), "plots/draft #1.png");
+    for (const blocks of [[first, { ...again, output: null }], [{ ...first, output: null }, again], [first, again]]) {
+      view.rerender(thread(folder, blocks));
+      expect(screen.getByRole("img").getAttribute("src")).toBe(src);
+      expect(screen.getByTestId("image-activity").querySelector("[role=status]")).toBeNull();
+    }
+  });
+
+  it("keeps local files out of unscoped threads, failed reads, ordinary text and unrelated calls", () => {
+    const view = render(thread("", [read]));
+    expect(screen.queryByRole("img")).toBeNull();
+    view.rerender(thread("/repo", [
+      viewed,
+      { ...read, callId: "failed", isError: true },
+      { ...read, callId: "invalid", input: { image_paths: [
+        "../outside.png", "/repo/../outside.png", "/other/one.png", "https://example.test/a.png",
+        "file:///repo/shot.png", "//host/share/a.png", "C:\\other\\shot.png", "report.md", "page.svg",
+      ] }, output: "See /repo/shot.png" },
+    ]));
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+});
 
 describe("pictures a tool brought back", () => {
   it("belong to the call that brought them, not to the answer", () => {
@@ -48,11 +90,33 @@ describe("pictures in the agent's own words", () => {
   const shown: TurnBlock = { kind: "text", id: "m2", text: "The chart:\n\n![Build times](</api/outputs/s/files/chart.png/download?disposition=inline>)" };
   const pickedUp: TurnBlock = { ...picture, id: "media-def" };
 
-  it("show a picture the answer sets in itself larger than one the chat only picked up", () => {
+  it("keep both explicit and picked-up pictures compact in coding threads", () => {
     render(<ThreadTimeline items={[turn([shown, pickedUp])]} sessionId="s1" bottomInset={0} />);
-    const [own, found] = [...document.querySelectorAll("[data-testid=chat-media]")].map((media) => media.closest(".prose")?.className ?? "");
-    expect(own).toContain("max-h-[360px]");
-    expect(own).not.toContain("max-h-48");
+    const media = [...document.querySelectorAll("[data-testid=chat-media]")];
+    expect(media).toHaveLength(2);
+    for (const entry of media) expect(entry.getAttribute("data-layout")).toBe("compact");
+    const [own, found] = media.map((entry) => entry.closest(".prose")?.className ?? "");
+    expect(own).toContain("max-h-[200px]");
     expect(found).toContain("max-h-48");
+  });
+
+  it("groups consecutive media blocks into one horizontal thumbnail strip", () => {
+    const blocks: TurnBlock[] = [
+      { kind: "text", id: "m1", text: "Generated assets:" },
+      { kind: "text", id: "media-1", text: "![Logo A](</api/outputs/s/files/a.png/download?disposition=inline>)" },
+      { kind: "text", id: "media-2", text: "![Logo B](</api/outputs/s/files/b.png/download?disposition=inline>)" },
+      { kind: "text", id: "media-3", text: "![Logo C](</api/outputs/s/files/c.png/download?disposition=inline>)" },
+    ];
+    render(<ThreadTimeline items={[turn(blocks)]} sessionId="s1" bottomInset={0} />);
+    const strip = screen.getByTestId("chat-media-strip");
+    expect(strip.querySelectorAll("img")).toHaveLength(3);
+  });
+
+  it("keeps expanded work-log screenshots compact instead of 440px tall", () => {
+    render(<ThreadTimeline items={[turn([viewed, picture, answer])]} sessionId="s1" bottomInset={0} />);
+    fireEvent.click(screen.getByTestId("thread-worked-for"));
+    const preview = screen.getByTestId("thread-line-picture").querySelector("img");
+    expect(preview?.className).toContain("max-h-48");
+    expect(preview?.className).not.toContain("max-h-[440px]");
   });
 });

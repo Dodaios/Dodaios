@@ -203,3 +203,203 @@ def test_a_stall_with_memory_to_spare_blames_only_the_stack(monkeypatch):
     _fake_psutil(monkeypatch, available_gb=12.0)
 
     assert _memory_pressure_note() == ""
+
+
+# ------------------------------------------------- short blocks (ADR-0049, 18)
+
+
+class _BlockRecorder:
+    """Collects short-block reports: ``(blocked_s, stack, skipped)``."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[float, str, int]] = []
+        self.seen = threading.Event()
+
+    def __call__(self, blocked_s: float, stack: str, skipped: int) -> None:
+        self.calls.append((blocked_s, stack, skipped))
+        self.seen.set()
+
+
+async def _parse_a_big_file(seconds: float) -> None:
+    # A synchronous call inside a coroutine: the loop runs nothing else meanwhile.
+    time.sleep(seconds)  # noqa: ASYNC251 - the block under test
+
+
+def _block(loop: asyncio.AbstractEventLoop, seconds: float) -> None:
+    asyncio.run_coroutine_threadsafe(_parse_a_big_file(seconds), loop).result(timeout=5.0)
+
+
+def _short_block_watchdog(loop, recorder, **changes):
+    # The long-stall check is pushed out of the way; only short blocks matter here.
+    settings = {"interval_s": 5.0, "stall_s": 60.0, "block_s": 0.1, "on_block": recorder}
+    settings.update(changes)
+    watchdog = EventLoopWatchdog(loop, **settings)
+    watchdog.start()
+    time.sleep(0.2)  # the heartbeat runs and the sampler finds it
+    return watchdog
+
+
+def test_a_short_block_is_reported_with_its_length_and_stack(live_loop):
+    recorder = _BlockRecorder()
+    watchdog = _short_block_watchdog(live_loop, recorder)
+    try:
+        _block(live_loop, 0.3)
+        assert recorder.seen.wait(2.0), "a 300 ms block went unreported"
+    finally:
+        watchdog.stop()
+
+    blocked_s, stack, skipped = recorder.calls[0]
+    assert 0.2 <= blocked_s < 2.0
+    assert "_parse_a_big_file" in stack, f"the report must name the blocking call:\n{stack}"
+    assert skipped == 0
+
+
+def test_a_loop_that_only_awaits_reports_no_block(live_loop):
+    recorder = _BlockRecorder()
+    watchdog = _short_block_watchdog(live_loop, recorder, block_s=0.3)
+
+    async def _busy_but_polite() -> None:
+        for _ in range(40):
+            time.sleep(0.01)  # noqa: ASYNC251 - short synchronous work, under the threshold
+            await asyncio.sleep(0.005)
+
+    try:
+        asyncio.run_coroutine_threadsafe(_busy_but_polite(), live_loop).result(timeout=5.0)
+        time.sleep(0.1)
+    finally:
+        watchdog.stop()
+    assert recorder.calls == []
+
+
+def test_short_block_reports_are_rate_limited_and_count_the_rest(live_loop):
+    recorder = _BlockRecorder()
+    watchdog = _short_block_watchdog(live_loop, recorder, block_report_every_s=1.0)
+    try:
+        _block(live_loop, 0.2)
+        assert recorder.seen.wait(2.0)
+        _block(live_loop, 0.2)  # inside the window: counted, not logged
+        time.sleep(1.1)
+        recorder.seen.clear()
+        _block(live_loop, 0.2)
+        assert recorder.seen.wait(2.0)
+    finally:
+        watchdog.stop()
+
+    assert [skipped for _blocked, _stack, skipped in recorder.calls] == [0, 1]
+
+
+def test_short_block_reports_can_be_turned_off(live_loop):
+    recorder = _BlockRecorder()
+    watchdog = _short_block_watchdog(live_loop, recorder, block_s=None)
+    try:
+        assert watchdog._sampler is None, "no sampler thread when reports are off"
+        _block(live_loop, 0.3)
+        time.sleep(0.2)
+    finally:
+        watchdog.stop()
+    assert recorder.calls == []
+
+
+def test_a_paused_loop_is_not_reported_as_a_block_when_it_resumes():
+    """Shutdown stops the loop, then runs it again with run_until_complete.
+
+    The heartbeat could not run during the pause; the first thing the resumed
+    loop does is the shutdown coroutine. That lateness is no block, and the
+    shutdown coroutine's stack is not its cause.
+    """
+    recorder = _BlockRecorder()
+    loop = asyncio.new_event_loop()
+    ready = threading.Event()
+    stopped = threading.Event()
+    resume = threading.Event()
+
+    async def _shutdown_work() -> None:
+        time.sleep(0.08)  # noqa: ASYNC251 - ordinary teardown work, under the threshold
+
+    def _serve() -> None:
+        asyncio.set_event_loop(loop)
+        loop.call_soon(ready.set)
+        loop.run_forever()
+        stopped.set()
+        resume.wait(5.0)
+        loop.run_until_complete(_shutdown_work())
+
+    thread = threading.Thread(target=_serve, name="test-loop", daemon=True)
+    thread.start()
+    assert ready.wait(5.0)
+    watchdog = _short_block_watchdog(loop, recorder)
+    try:
+        loop.call_soon_threadsafe(loop.stop)
+        assert stopped.wait(5.0)
+        time.sleep(0.5)  # the loop runs nothing: its heartbeat falls far behind
+        resume.set()
+        thread.join(timeout=5.0)
+        time.sleep(0.2)
+    finally:
+        watchdog.stop()
+        loop.close()
+    assert recorder.calls == [], f"a paused loop was reported as blocked: {recorder.calls}"
+
+
+def _blocked_for(loop: asyncio.AbstractEventLoop, seconds: float) -> threading.Thread:
+    """Hold ``loop`` in one synchronous call from a helper thread."""
+    blocker = threading.Thread(target=_block, args=(loop, seconds), daemon=True)
+    blocker.start()
+    time.sleep(0.05)  # the call is running on the loop now
+    return blocker
+
+
+def test_a_stop_and_start_leave_one_heartbeat_chain(live_loop, monkeypatch):
+    beats: list[float] = []
+    real_heartbeat = EventLoopWatchdog._heartbeat
+
+    def _counting(self, *args):
+        beats.append(time.monotonic())
+        return real_heartbeat(self, *args)
+
+    monkeypatch.setattr(EventLoopWatchdog, "_heartbeat", _counting)
+    watchdog = _short_block_watchdog(live_loop, _BlockRecorder())
+    # While the loop is busy, the old chain's next beat is still pending when
+    # stop() and start() both run; it must not live on beside the new chain.
+    blocker = _blocked_for(live_loop, 0.2)
+    watchdog.stop()
+    watchdog.start()
+    blocker.join(timeout=5.0)
+    try:
+        time.sleep(0.1)
+        beats.clear()
+        time.sleep(1.0)
+    finally:
+        watchdog.stop()
+    # One chain beats every 50 ms: about 20 in a second; two chains about 40.
+    assert len(beats) <= 26, f"{len(beats)} heartbeats in one second: two chains run"
+
+
+def test_a_restart_does_not_report_the_time_it_was_stopped(live_loop):
+    recorder = _BlockRecorder()
+    watchdog = _short_block_watchdog(live_loop, recorder)
+    watchdog.stop()
+    time.sleep(0.5)  # the last heartbeat's due time is long past
+    # The loop is busy for a moment as watching starts again, so the sampler
+    # looks before the new chain's first beat has run.
+    blocker = _blocked_for(live_loop, 0.15)
+    watchdog.start()
+    blocker.join(timeout=5.0)
+    try:
+        time.sleep(0.3)
+    finally:
+        watchdog.stop()
+    reported = [blocked_s for blocked_s, _stack, _skipped in recorder.calls]
+    assert all(blocked_s < 0.3 for blocked_s in reported), (
+        f"the stopped half second was reported as a block: {reported}"
+    )
+
+
+def test_stop_cancels_the_pending_heartbeat(live_loop):
+    watchdog = _short_block_watchdog(live_loop, _BlockRecorder())
+    handle = watchdog._heartbeat_handle
+    assert handle is not None
+    watchdog.stop()
+    time.sleep(0.05)  # the cancel is handed to the loop thread
+    assert handle.cancelled()
+    assert watchdog._heartbeat_handle is None

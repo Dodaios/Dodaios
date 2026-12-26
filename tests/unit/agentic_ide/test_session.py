@@ -320,6 +320,9 @@ async def test_a_pane_whose_replay_lost_its_start_asks_the_agent_to_repaint(
 
     sizes = [(cols, rows) for tid, cols, rows in fake_pty.resizes if tid == pty]
     assert (100, 29) in sizes, "the agent was never told its window changed"
+    # The restore follows on its own task; the re-join does not wait for it.
+    await asyncio.gather(*registry._repaint_checks)
+    sizes = [(cols, rows) for tid, cols, rows in fake_pty.resizes if tid == pty]
     assert sizes[-1] == (100, 30), "the pane must be left at the size it really is"
 
 
@@ -486,10 +489,12 @@ async def test_a_pane_resized_while_its_agent_loaded_is_repainted_once_ready(
 
     assert await registry._prompt_ready_then_settle(session, term)
 
-    sizes = [(cols, rows) for tid, cols, rows in fake_pty.resizes if tid == pty]
-    assert sizes[:2] == [(104, 29), (104, 30)]
+    # The nudge's restore runs on its own task: the slot is not held for it.
+    assert [(cols, rows) for tid, cols, rows in fake_pty.resizes if tid == pty] == [(104, 29)]
     assert not term.resized_while_booting
     await asyncio.gather(*registry._repaint_checks)
+    sizes = [(cols, rows) for tid, cols, rows in fake_pty.resizes if tid == pty]
+    assert sizes[:2] == [(104, 29), (104, 30)]
     assert fake_pty.resizes[-1][1:] == (104, 30)
 
 
@@ -609,6 +614,8 @@ async def test_a_line_mode_agent_is_nudged_once(
     registry.detach(term.key, session.id)
     fake_pty.resizes.clear()
     await registry.attach(term.name, 80, 24, _noop_output, _noop_exit)
+    # The nudge finishes on its own task; nothing follows it for a line-mode CLI.
+    await asyncio.gather(*registry._repaint_checks)
 
     assert not registry._repaint_checks
     assert [(c, r) for tid, c, r in fake_pty.resizes if tid == pty] == [(80, 23), (80, 24)]

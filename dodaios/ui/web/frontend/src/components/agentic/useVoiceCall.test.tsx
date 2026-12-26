@@ -51,6 +51,16 @@ describe("useVoiceCall", () => {
     cleanup();
   });
 
+  it("coalesces same-tick presses and can hang up during a slow connection", async () => {
+    const { result } = renderHook(() => useVoiceCall());
+    await act(async () => { await Promise.all([result.current.toggleCall(), result.current.toggleCall()]); });
+    expect(fakes.requestVoiceCall).toHaveBeenCalledOnce();
+    act(() => useEventStore.setState({ voiceState: "connecting" }));
+    await act(async () => { await Promise.all([result.current.toggleCall(), result.current.toggleCall()]); });
+    expect(fakes.requestVoiceHangup).toHaveBeenCalledOnce();
+    expect(fakes.requestVoiceCall).toHaveBeenCalledOnce();
+  });
+
   it("asks the host and nothing else when the host arms the call", async () => {
     const { result } = renderHook(() => useVoiceCall());
 

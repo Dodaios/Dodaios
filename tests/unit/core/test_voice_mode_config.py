@@ -9,6 +9,7 @@ both and lands every install on a working realtime selection.
 from __future__ import annotations
 
 import json
+import os
 import tomllib
 from pathlib import Path
 
@@ -45,12 +46,43 @@ def boot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     return _load
 
 
+@pytest.mark.parametrize("model", ["gpt-live-1-codex", "gpt-live-1.1-codex"])
+def test_boot_reads_newer_live_selection_without_rewriting_it(
+    tmp_path: Path, model: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for key in list(os.environ):
+        if key.startswith("JARVIS__LIVE__"):
+            monkeypatch.delenv(key)
+    path = tmp_path / "jarvis.toml"
+    content = (
+        '[live]\nauth_mode = "chatgpt_subscription"\n'
+        f'subscription_model = "{model}"\n'
+        'subscription_voice = "cove"\nsubscription_backend_model = "saved"\n'
+    ).encode()
+    path.write_bytes(content)
+
+    live = cfg_mod.load_config(path, profile="default").live
+    assert live.auth_mode == "chatgpt_subscription"
+    assert live.subscription_backend_model == "saved"
+    assert not live.configured
+    assert path.read_bytes() == content
+
+
+@pytest.mark.parametrize("key", ["subscription_model", "subscription_modle"])
+def test_boot_still_rejects_invalid_live_settings(tmp_path: Path, key: str) -> None:
+    from pydantic import ValidationError
+
+    path = tmp_path / "jarvis.toml"
+    path.write_text(f'[live]\n{key} = "unknown"\n', encoding="utf-8")
+    with pytest.raises(ValidationError, match=rf"live\.{key}"):
+        cfg_mod.load_config(path, profile="default")
+
+
 def test_voice_config_has_no_engine_switch() -> None:
-    voice = cfg_mod.JarvisConfig().voice
     assert "mode" not in cfg_mod.VoiceConfig.model_fields
     assert "profile" not in cfg_mod.VoiceConfig.model_fields
     assert cfg_mod.JarvisConfig().brain.realtime is None
-    assert voice.realtime_tool_mode == "hybrid"
+    assert "realtime_tool_mode" not in cfg_mod.VoiceConfig.model_fields
 
 
 def test_pipeline_mode_migrates_and_keeps_the_realtime_provider(boot) -> None:

@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Final
 
 log = logging.getLogger(__name__)
@@ -59,18 +60,19 @@ def _known(provider: str) -> bool:
     return provider_row(provider) is not None or supports_api_runner(provider)
 
 
+@lru_cache(maxsize=64)
 def _tool_capable(provider: str) -> bool:
     """Whether ``provider``'s brain plugin can call tools inside the brain loop.
 
     Read from the plugin itself (``can_call_tools`` / ``supports_tools``) via
-    the ``jarvis.brain`` entry point, never from the name (AP-21). A plugin
+    the cached ``jarvis.brain`` entry points, never from the name (AP-21). A plugin
     that cannot be loaded here answers True: the turn then fails honestly
     instead of a healthy provider being skipped by a probe glitch.
     """
-    from dodaios.core.entry_points import entry_points
+    from dodaios.core.entry_points import entry_points_for
 
     try:
-        eps = [ep for ep in entry_points(group="jarvis.brain") if ep.name == provider]
+        eps = [ep for ep in entry_points_for("jarvis.brain") if ep.name == provider]
         if not eps:
             return True
         cls = eps[0].load()

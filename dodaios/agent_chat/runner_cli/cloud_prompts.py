@@ -22,6 +22,7 @@ from dodaios.agent_chat.questions import (
     DEFAULTED,
     DELEGATOR,
     DELEGATOR_NOTE,
+    MAX_QUESTIONS,
     SINGLE,
     TEXT,
     QuestionAnswer,
@@ -614,9 +615,9 @@ def _coerce_schema_value(raw: str, schema: dict[str, Any]) -> Any:
 def _schema_to_question_specs(
     message: str, requested_schema: dict[str, Any]
 ) -> tuple[list[tuple[str, dict[str, Any]]], tuple[QuestionSpec, ...]] | None:
-    """Convert a flat JSON-schema elicitation object into 1..4 ``QuestionSpec``s."""
+    """Convert a flat JSON-schema elicitation object into a bounded series of questions."""
     props = requested_schema.get("properties")
-    if not isinstance(props, dict) or not props or len(props) > 4:
+    if not isinstance(props, dict) or not props or len(props) > MAX_QUESTIONS:
         return None
     fields: list[tuple[str, dict[str, Any]]] = []
     specs: list[QuestionSpec] = []

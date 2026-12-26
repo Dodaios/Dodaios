@@ -402,7 +402,7 @@ def _looks_like_desktop_control(text: str) -> bool:
 # open-verb, the "und" made it a compound open-and-operate command, and a
 # plain provider-check request was deterministically shipped to the
 # computer-use loop — clicking through the browser instead of calling the
-# provider-test endpoint). openrouter/openai/openwakeword must never count
+# provider-test endpoint). openrouter/openai must never count
 # as "open".
 _OPEN_VERB_RE = re.compile(
     r"\b(?:oeffn\w*|aufmach\w*|aufzumach\w*|start\w*|open(?:s|ed|ing)?|launch\w*)\b",

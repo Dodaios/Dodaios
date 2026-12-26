@@ -109,7 +109,6 @@ _LEGACY_NAME_MODULES = {
     "dodaios/brain/identity.py": "tells a model the former names mean the app, not itself",
     "dodaios/memory/core_memory.py": "skips the persona name earlier versions stored",
     "dodaios/autostart/windows.py": "removes shortcuts and scripts of earlier versions",
-    "dodaios/dodaiosx/paths.py": "keeps a capture folder created under the earlier name",
     "dodaios/society/roster.py": "the lead's persisted roster row name",
     "dodaios/society/credentials.py": "reserves the JARVIS* environment prefix",
 }

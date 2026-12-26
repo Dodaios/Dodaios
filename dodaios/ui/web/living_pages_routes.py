@@ -59,8 +59,10 @@ async def _page_or_404(page: LivingPage | None) -> dict[str, Any]:
 
 @router.get("")
 async def list_living_pages() -> dict[str, Any]:
-    pages = await asyncio.to_thread(get_store().list_pages)
-    return {"pages": [await living_refresh.page_state(get_store(), p) for p in pages]}
+    store = get_store()
+    pages = await asyncio.to_thread(store.list_pages)
+    states = await asyncio.gather(*(living_refresh.page_state(store, p) for p in pages))
+    return {"pages": list(states)}
 
 
 @router.get("/by-slug/{slug}")

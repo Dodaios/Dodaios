@@ -56,14 +56,17 @@ import json
 import os
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from loguru import logger
 
+from dodaios.core import view_invalidation
 from dodaios.core.path_safety import UnsafePathError, safe_child
+
+from .file_memo import FileMemo
 
 #: Saves arrive from several request handlers at once; the last writer has to be
 #: the one that lands rather than the one that finished its rename first.
@@ -110,7 +113,13 @@ class Project:
     scratch: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        # Every field is a plain value, so a flat copy is what ``asdict`` would
+        # build, without its recursive walk. The sidebar's project list builds
+        # one of these per project on every read.
+        return {name: getattr(self, name) for name in _PROJECT_FIELDS}
+
+
+_PROJECT_FIELDS = tuple(field.name for field in fields(Project))
 
 
 @dataclass(slots=True)
@@ -264,9 +273,15 @@ def project_id_for(path: str | Path) -> str:
     return digest.hexdigest()[:16]
 
 
-def _load_projects() -> list[Project]:
+def _parse_projects(raw: bytes) -> tuple[Project, ...]:
+    """The projects in the bytes of ``projects.json``; none when it cannot be used."""
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError as exc:
+        logger.warning("Chat library: unreadable {}, ignoring it: {}", _projects_path().name, exc)
+        return ()
     out: list[Project] = []
-    for item in _unwrap(_read_json(_projects_path()), "projects"):
+    for item in _unwrap(data, "projects"):
         path = str(item.get("path") or "").strip()
         if not path:
             continue
@@ -288,11 +303,38 @@ def _load_projects() -> list[Project]:
                 scratch=bool(item.get("scratch")),
             )
         )
-    return out
+    return tuple(out)
+
+
+#: Every project read goes through here, and the IDE sidebar reads the list
+#: after each workspace switch and on every poll of every window. The file
+#: changes only when a project is opened, renamed, moved or removed, so it is
+#: parsed once per change (another process, such as the dev app, included).
+_PROJECTS = FileMemo(_parse_projects)
+
+
+def _load_projects() -> list[Project]:
+    path = _projects_path()
+    try:
+        stored = _PROJECTS.read(path)
+    except FileNotFoundError:
+        # Silent on purpose: no library file yet is the normal first-run state.
+        return []
+    except OSError as exc:
+        logger.warning("Chat library: cannot read {}: {}", path.name, exc)
+        return []
+    # Fresh objects on every call: callers change them and then save the list,
+    # and a save that fails must not leave its change behind in the memo.
+    return [replace(project) for project in stored]
 
 
 def _save_projects(projects: list[Project]) -> bool:
-    return _write_json(_projects_path(), _envelope("projects", [p.to_dict() for p in projects]))
+    saved = _write_json(_projects_path(), _envelope("projects", [p.to_dict() for p in projects]))
+    if saved:
+        # The sidebar's project tree is built from this list; a connected
+        # window re-reads it once instead of waiting for its fallback poll.
+        view_invalidation.invalidate(view_invalidation.TOPIC_IDE_PROJECTS)
+    return saved
 
 
 def list_projects(*, include_archived: bool = False) -> list[Project]:

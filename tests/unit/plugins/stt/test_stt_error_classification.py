@@ -40,7 +40,6 @@ from dodaios.plugins.stt.errors import (
     status_from_exception,
 )
 from dodaios.plugins.stt.gemini_api import GeminiSTT
-from dodaios.plugins.stt.groq_api import GroqWhisperAPI
 from dodaios.plugins.stt.openai_api import OpenAIWhisperAPI
 from dodaios.plugins.stt.openrouter_stt import OpenRouterSTT
 
@@ -117,13 +116,6 @@ def _raise_from_openrouter(status: int, headers: dict[str, str] | None = None) -
     return excinfo.value
 
 
-def _raise_from_groq(status: int, headers: dict[str, str] | None = None) -> BaseException:
-    provider = GroqWhisperAPI(
-        api_key="k", http_client=_mock_client(_responder(status, headers))
-    )
-    with pytest.raises(Exception) as excinfo:  # noqa: PT011 — type is the assertion
-        asyncio.run(provider.transcribe_pcm(_fake_pcm()))
-    return excinfo.value
 
 
 def _raise_from_gemini(status: int, headers: dict[str, str] | None = None) -> BaseException:
@@ -144,7 +136,6 @@ def _raise_from_gemini(status: int, headers: dict[str, str] | None = None) -> Ba
 _RAISERS = {
     "openai-api": _raise_from_openai,
     "openrouter-stt": _raise_from_openrouter,
-    "groq-api": _raise_from_groq,
     "gemini-api": _raise_from_gemini,
 }
 
@@ -177,21 +168,6 @@ def test_the_typed_error_is_still_a_runtime_error(provider_id: str) -> None:
     exc = _RAISERS[provider_id](500)
     assert isinstance(exc, RuntimeError)
     assert exc.status == 500
-
-
-def test_groq_keeps_raising_the_httpx_error_it_always_raised() -> None:
-    """Groq's exemption is intentional — pin it so nobody "unifies" it.
-
-    That plugin is under a total ``dodaios.*``-import ban (it re-implements even
-    the keyring read for that reason), so it cannot reach the shared error type.
-    It never needed it: its failure was already the one the pipeline could read,
-    which is exactly why the retry ladder worked here and nowhere else.
-    """
-    exc = _raise_from_groq(429, {"Retry-After": "7"})
-
-    assert isinstance(exc, httpx.HTTPStatusError)
-    assert exc.response.status_code == 429
-    assert exc.response.headers["Retry-After"] == "7"
 
 
 @pytest.mark.parametrize(

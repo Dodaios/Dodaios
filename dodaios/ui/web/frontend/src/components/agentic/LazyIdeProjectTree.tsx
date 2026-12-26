@@ -3,7 +3,8 @@ import { ViewErrorBoundary } from "@/components/ViewErrorBoundary";
 import { useT } from "@/i18n";
 import { useEventStore } from "@/store/events";
 
-const ThreadTree = lazy(() => import("./threads/ThreadTree").then((module) => ({ default: module.ThreadTree })));
+export const loadThreadTree = () => import("./threads/ThreadTree").then((module) => ({ default: module.ThreadTree }));
+const ThreadTree = lazy(loadThreadTree);
 
 /** The sidebar's list; its code is fetched after the shell has painted. */
 export function LazyIdeProjectTree() {

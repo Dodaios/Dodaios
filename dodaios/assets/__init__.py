@@ -1,10 +1,7 @@
 """Bundled binary assets shipped with the Jarvis package.
 
 Currently:
-- ``wakeword/``: the word-agnostic openWakeWord feature backbones
-  (melspectrogram, embedding) that a user-trained custom wake model needs to
-  load offline. NO named wake model ships (design 2026-07-07). Loaded via
-  :func:`bundled_wakeword_models` from the openWakeWord provider.
+- ``wakeword/``: the locally trained Dodaios detector and its checksum.
 - ``vad/``: the Silero VAD ONNX model (MIT-licensed, ~2.2 MB) that powers
   end-of-speech detection (:mod:`dodaios.audio.vad`). Bundled so the core voice
   loop closes a turn on every install profile without the redundant
@@ -28,11 +25,6 @@ from __future__ import annotations
 from pathlib import Path
 
 _WAKEWORD_DIR = Path(__file__).resolve().parent / "wakeword"
-_WAKEWORD_FILES = {
-    "melspec": "melspectrogram.onnx",
-    "embedding": "embedding_model.onnx",
-}
-
 _VAD_DIR = Path(__file__).resolve().parent / "vad"
 _SILERO_VAD_FILE = "silero_vad.onnx"
 
@@ -41,26 +33,10 @@ _APP_ICON_FILE = "dodaios.ico"
 _APP_ICON_PNG_FILE = "dodaios.png"
 
 
-def bundled_wakeword_models() -> dict[str, Path] | None:
-    """Return absolute paths to the bundled openWakeWord backbone assets.
-
-    Returns ``None`` when either required file is missing (partial checkout).
-    The caller (``openwakeword_provider``) then hands a bare custom-model path
-    to openWakeWord, which resolves backbones from its own package resources.
-    No named wake model ships (design 2026-07-07).
-
-    Keys: ``melspec`` (preprocessing), ``embedding`` (shared backbone) — both
-    word-agnostic; they carry no wake vocabulary of their own.
-    """
-    if not _WAKEWORD_DIR.is_dir():
-        return None
-    resolved: dict[str, Path] = {}
-    for key, filename in _WAKEWORD_FILES.items():
-        path = _WAKEWORD_DIR / filename
-        if not path.is_file():
-            return None
-        resolved[key] = path
-    return resolved
+def bundled_wake_model() -> Path | None:
+    """Resolve only package resources. No fallback to a network or user path."""
+    path = _WAKEWORD_DIR / "dodaios.npz"
+    return path if path.is_file() and path.with_suffix(".sha256").is_file() else None
 
 
 def bundled_silero_vad_model() -> Path | None:
@@ -150,7 +126,7 @@ def bundled_music_player_icon() -> Path | None:
 
 
 __all__ = [
-    "bundled_wakeword_models",
+    "bundled_wake_model",
     "bundled_silero_vad_model",
     "bundled_app_icon",
     "bundled_app_icon_png",

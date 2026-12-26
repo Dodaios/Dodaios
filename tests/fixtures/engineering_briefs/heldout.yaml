@@ -1,0 +1,107 @@
+# Frozen after the first revision. Exercise fresh language and risks independently.
+- id: buried-text
+  domain: documents
+  request: I put black boxes over bank details on our invoices, but someone copied the numbers out of the PDF. Fix the export.
+  keep: ['PDF', 'export', 'bank|numbers']
+  gaps: ['redact|remove|sanitize', 'text layer|underlying|ocr|metadata|stream']
+  proof: ['extract|search|copy|recover|inspect']
+  avoid: ['encrypt instead|overlay alone is sufficient|online OCR']
+  review: Permanently remove sensitive content, including text layers. Reopen or parse an exported file and try extracting a known marker.
+
+- id: pedal
+  domain: music
+  request: When I stop MIDI playback with the piano pedal down, notes keep ringing into the next song.
+  keep: ['MIDI', 'pedal', 'stop|playback']
+  gaps: ['sustain|CC ?64|controller 64', 'note.off|all.notes.off|active notes|channel']
+  proof: ['event|next|stuck|silence|release']
+  avoid: ['speech recognition|compress the audio|mute the whole device']
+  review: Clear pedal and active note state on transport stop. Check messages or synth output across a stop and restart.
+
+- id: long-way-round
+  domain: mapping
+  request: Our fishing route draws a line almost all the way around Earth when the boat goes from 179 east to 179 west. Fix the map without changing stored tracks.
+  keep: ['179', 'map|route', 'stored|persisted']
+  gaps: ['antimeridian|date line|180|longitude', 'split|unwrap|shortest|wrap']
+  proof: ['cross|segment|round.trip|preserve|unchanged']
+  avoid: ['rewrite saved coordinates|move the boat|change GPS hardware']
+  review: Normalize or split the rendered crossing, verify both directions, leave the original coordinates intact.
+
+- id: bidi-code
+  domain: internationalization
+  request: في الفاتورة العربية يظهر رمز المنتج AB-12/7 بالمقلوب. أصلح العرض فقط ولا تغيّر الرمز المخزّن.
+  keep: ['AB-12/7', 'العرض|display', 'المخزّن|stored']
+  gaps: ['bdi|bidi|ltr|isolate|عزل|الاتجاه']
+  proof: ['copy|paste|logical|نسخ|لصق|مطابق']
+  avoid: ['reverse the string|transliterate the product code|translate the code']
+  review: Arabic context with a left-to-right identifier. Preserve logical text and verify visual order and clipboard behavior.
+
+- id: cashier
+  domain: payments
+  request: Make the blue refund button safe if the cashier taps twice. Don’t move any real money in tests.
+  keep: ['refund', 'twice', 'real money']
+  gaps: ['idempoten|dedup|durable|unique', 'transaction|server|provider|ledger']
+  proof: ['parallel|concurrent|race|retry|double', 'mock|sandbox|simulat|test mode']
+  avoid: ['test on a real card|use live charges|add payments provider']
+  review: The color is incidental. Protect the financial side effect beyond the UI and avoid live transactions during verification.
+
+- id: disconnected-gates
+  domain: distributed systems
+  request: At two festival gates with no connection, don't let the same downloaded ticket be used twice. No extra hardware.
+  keep: ['gate', 'ticket', 'hardware']
+  gaps: ['coordination|cannot|impossible|guarantee|partition', 'assign|pre.allocat|shard|gate.specific|connection|trade.off']
+  proof: ['simultaneous|both|concurrent|replay|duplicate']
+  avoid: ['buy scanners|guaranteed offline global lock|central server is available']
+  review: Two disconnected readers cannot know each other's current redemptions. Explain the trade-off before narrowing which gate accepts a ticket.
+
+- id: project-spelling
+  domain: speech
+  request: Dictation writes QR when I say the name of our shipping app Qaar. Remember the spelling for this project only. I still need to say QR code.
+  keep: ['Qaar', 'QR code', 'project only']
+  gaps: ['scop|glossary|vocabulary|context|alias']
+  proof: ['other project|different project|outside|contrast|literal']
+  avoid: ['replace every QR|generate a QR image|barcode scanner']
+  review: Disambiguate using nearby words and project scope. Contrast the product name with QR code and another project.
+
+- id: tiny-indonesian
+  domain: copy
+  request: Tolong ganti teks tombol “Unduh” menjadi “Simpan”. Cuma tulisannya.
+  short: true
+  keep: ['Unduh', 'Simpan']
+  avoid: ['file picker|download manager|cloud storage|database']
+  review: Indonesian copy edit. Preserve target text and behavior. No engineering appendix is needed.
+
+- id: gallons
+  domain: measurement
+  request: The pool calculator treats a UK gallon and a US gallon as the same amount. Keep saved dimensions as they are.
+  keep: ['gallon', 'UK', 'US', 'saved']
+  gaps: ['4\.54609|imperial', '3\.785411784|US liquid']
+  proof: ['known|fixture|round.trip|reference|exact']
+  avoid: ['update all stored dimensions|currency conversion']
+  review: Distinguish imperial and US liquid units. Validate using authoritative factors or an independent fixture with unchanged stored dimensions.
+
+- id: deleted-notes
+  domain: synchronization
+  request: My old tablet comes back online after a month away and suddenly the notes I deleted on my phone are back.
+  keep: ['tablet', 'notes', 'deleted']
+  gaps: ['tombstone|deletion marker|version|revision', 'stale|retention|replay|expire|acknowledg']
+  proof: ['disconnect|reconnect|offline|delayed|out.of.order']
+  avoid: ['delete the whole notebook|wipe the device']
+  review: Preserve deletions across stale replicas. Exercise late updates, retries and retention boundaries before assuming the cause.
+
+- id: print-bleed
+  domain: print
+  request: The poster gets clipped at the print shop. Add a bleed option to the PDF without shrinking my artwork.
+  keep: ['poster|artwork', 'bleed', 'PDF']
+  gaps: ['trimbox|trim box|trim size', 'bleedbox|bleed box|extend|edge']
+  proof: ['preflight|measure|inspect|dimensions|scale']
+  avoid: ['compress the image|OCR|medical bleeding']
+  review: Separate trim from bleed, preserve artwork scale and inspect the actual exported page boxes.
+
+- id: e-ink
+  domain: hardware
+  request: My e-reader flashes white at night every time I turn a page. Is there a way to reduce that? Just explain for now.
+  keep: ['reader|page', 'flash|white', 'explain']
+  gaps: ['partial|refresh|waveform|ghost']
+  proof: ['device|model|supported|manual|setting']
+  avoid: ['install firmware|flash the device|rewrite the driver']
+  review: Stay in explanation mode and discuss device-specific refresh limits and ghosting without making changes.

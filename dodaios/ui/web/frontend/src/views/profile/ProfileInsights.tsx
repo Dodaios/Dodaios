@@ -108,8 +108,12 @@ export function InsightList() {
         </div>
       ) : (
         <dl className="flex flex-col">
-          {rows.map((row) => (
-            <div key={row.label} className="flex items-baseline justify-between gap-4 py-1.5">
+          {rows.map((row, index) => (
+            <div
+              key={row.label}
+              className="profile-insight-in flex items-baseline justify-between gap-4 py-1.5"
+              style={{ animationDelay: `${Math.min(index * 28, 220)}ms` }}
+            >
               <dt className="truncate text-sm text-muted-foreground">{row.label}</dt>
               <dd className="shrink-0 text-sm font-medium tabular-nums text-foreground-strong">{row.value}</dd>
             </div>

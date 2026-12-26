@@ -74,6 +74,18 @@ export function ActionLinkCard({ link }: { link: ActionLink }) {
   const subtitle = linkSubtitle(link, t);
   const openAria = fill(t("action_links.open_aria"), { title });
 
+  if (link.kind === "github_pr" || link.kind === "github_pr_new" || link.kind === "gitlab_mr") {
+    return <span data-testid="action-link-card" data-kind={link.kind} className="min-w-0 max-w-full">
+      <button type="button" data-testid="action-link-open" title={link.url} aria-label={openAria}
+        onClick={() => void openExternalUrl(link.url)}
+        className="inline-flex max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 align-middle text-xs text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+        {link.host === "github.com" ? <GitHubMark className="h-3.5 w-3.5" /> : <SiteIcon host={link.host} className="h-3.5 w-3.5" />}
+        <span className="truncate">{link.context}</span>
+        <span className="max-w-48 truncate font-medium text-foreground">{link.ref ? `#${link.ref}` : title}</span>
+      </button>
+    </span>;
+  }
+
   return (
     <article
       data-testid="action-link-card"
@@ -116,7 +128,13 @@ export const ActionLinkCards = memo(function ActionLinkCards({
   turn: TurnItem;
   className?: string;
 }) {
-  const links = useMemo(() => extractActionLinks(turn), [turn]);
+  // GitHub pull requests render natively inline inside assistant responses with
+  // live state icons and open the Pull Request side panel directly, so omit them
+  // from the turn-footer action cards to keep the footer focused on changes.
+  const links = useMemo(
+    () => extractActionLinks(turn).filter((link) => link.kind !== "github_pr"),
+    [turn],
+  );
   if (links.length === 0) return null;
   return (
     <div

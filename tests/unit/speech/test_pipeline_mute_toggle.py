@@ -64,7 +64,7 @@ class FakePlayer:
 def _make_pipeline(bus: EventBus) -> tuple[SpeechPipeline, FakeTTS, FakePlayer]:
     tts = FakeTTS()
     player = FakePlayer()
-    pipeline = SpeechPipeline(tts=tts, bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=tts, bus=bus)
     pipeline._player = player  # type: ignore[assignment]
     return open_classic_voice_session(pipeline), tts, player
 
@@ -203,7 +203,6 @@ async def test_activation_gate_blocked_even_when_external_gate_says_yes() -> Non
     pipeline = SpeechPipeline(
         tts=tts,
         bus=bus,
-        enable_whisper_wake=False,
         activation_gate=lambda: True,
     )
     pipeline._player = player  # type: ignore[assignment]
