@@ -393,6 +393,22 @@ export function updateModelFallback(enabled: boolean): Promise<ModelFallbackStat
   });
 }
 
+/** Whether a thread a usage limit stopped goes on by itself when the limit resets; null on an older backend. */
+export async function fetchLimitResume(): Promise<{ enabled: boolean } | null> {
+  const res = await fetch("/api/agentic-ide/accounts/limit-resume", { cache: "no-store" });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(await detail(res));
+  return (await res.json()) as { enabled: boolean };
+}
+
+export function updateLimitResume(enabled: boolean): Promise<{ enabled: boolean }> {
+  return send<{ enabled: boolean }>("/api/agentic-ide/accounts/limit-resume", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
 export interface ProviderFailoverPlatform {
   platform: AccountPlatform;
   runner: string;

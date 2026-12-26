@@ -20,6 +20,7 @@ import { messageAuthor, parseReplyTo, type ReplyToMeta } from "./replyTo";
 import { parseTurnFiles, type TurnFiles } from "./turnFiles";
 import { foldSuggestion, type SuggestionState } from "./promptSuggestion";
 import { textBlock } from "./textBlock";
+import { limitOfTurn, resumeOfTurn, type TurnLimit } from "./turnLimit";
 
 export { parseReplyTo, userAttachments, type ReplyToMeta, type UserAttachment };
 
@@ -254,7 +255,7 @@ export interface SetupStep {
 
 export type { WaitingAgent };
 
-export interface TurnItem extends ActivityState {
+export interface TurnItem extends ActivityState, TurnLimit {
   context?: ContextReading;
   permissionMode?: string;
   cwd?: string;
@@ -1604,7 +1605,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           p.usage && typeof p.usage === "object" && Object.keys(p.usage as object).length > 0
             ? (p.usage as Record<string, unknown>)
             : turn.liveUsage,
-        costUsd: num(p.cost_usd),
+        costUsd: num(p.cost_usd), ...limitOfTurn(p),
         ...(typeof p.billed_via_key === "boolean" ? { billedViaKey: p.billed_via_key } : {}),
         // A runtime's own error event earlier in the turn stays its reason
         // when the end of the turn names none.
@@ -1845,6 +1846,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       }));
     }
 
+    case "limit_resume": return updateTurn(base, turnId, (turn) => ({ ...turn, ...resumeOfTurn(p) }));
     case "turn_files": {
       if (!turnId) return base;
       const changedFiles = parseTurnFiles(p);

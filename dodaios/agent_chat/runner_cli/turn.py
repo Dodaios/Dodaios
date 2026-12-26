@@ -472,6 +472,17 @@ async def _continue_on_fallback_model(
     return _rc.replace(outcome, error=mf.exhausted_error(spent), tool_error=False), original
 
 
+def _limit_fields(outcome: _Outcome) -> dict[str, Any]:
+    """``usage_limit`` for ``turn_finished``: named for every failed run, so that nobody
+    reads a limit out of a tool's output instead."""
+    from dodaios.agent_chat.limit_resume import usage_limit
+
+    if outcome.status != "error":
+        return {}
+    limit = None if outcome.tool_error else usage_limit(outcome.error, outcome.limit)
+    return {"usage_limit": limit}
+
+
 async def _wait_for_reset(handle: TurnHandle, seconds: float) -> bool:
     """Sleep up to *seconds* while returning ``False`` immediately on user cancel."""
     if seconds <= 0:
@@ -1255,6 +1266,7 @@ async def run_cli_turn(
                 "usage": outcome.usage,
                 "error": outcome.error,
                 "cost_usd": outcome.cost_usd,
+                **_limit_fields(outcome),
             },
         )
     )
@@ -1867,6 +1879,7 @@ async def resume_hosted_cli_turn(
                 "usage": outcome.usage,
                 "error": outcome.error,
                 "cost_usd": outcome.cost_usd,
+                **_limit_fields(outcome),
             },
         )
     )
