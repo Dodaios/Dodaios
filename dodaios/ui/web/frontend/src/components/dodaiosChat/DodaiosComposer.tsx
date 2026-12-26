@@ -9,14 +9,20 @@ import {
   ComposerBrainPicker,
   type BrainSection,
 } from "@/components/agentchat/ComposerBrainPicker";
+import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
 import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
 import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { effortLabel } from "@/components/agentchat/AgentComposer";
+import { choicesInText } from "@/components/agentchat/composerChips";
 import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
+import type { ToolChoice } from "@/components/agentchat/toolChoices";
 import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
 import { useComposerEffort } from "@/components/agentchat/useComposerEffort";
+import { useComposerTypeahead } from "@/components/agentchat/useComposerTypeahead";
 import { useVoiceModeSwitch } from "@/components/home/assistantStatus";
+import { NodeRequestChip, nodeRequestMessage } from "@/components/nodes/NodeRequestChip";
+import type { NodeType } from "@/components/nodes/nodeModel";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/ui/combobox";
 import { useT } from "@/i18n";
@@ -51,6 +57,7 @@ export interface DodaiosComposerProps {
  *  - Voice Call button (full Voice mode & live CallWindow)
  *  - All models selector (ComposerBrainPicker)
  *  - Reasoning effort selector
+ *  - "@" list of agents, node types and connected plugins
  *  - Send button
  */
 export function DodaiosComposer({
@@ -83,7 +90,10 @@ export function DodaiosComposer({
   const voiceMode = useVoiceModeSwitch();
 
   const [value, setValue] = useState("");
+  const [choices, setChoices] = useState<ToolChoice[]>([]);
+  const [nodeType, setNodeType] = useState<NodeType>();
   const [attachError, setAttachError] = useState("");
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -114,6 +124,30 @@ export function DodaiosComposer({
   }, [catalog, connections, store]);
   const provider = providers.find((p) => p.id === draft.provider) ?? null;
 
+  // Only "@": this box sends a slash command as plain text, so it offers none.
+  const triggers = useMemo(() => (provider?.typeahead ?? []).filter((char) => char === "@"), [provider]);
+  const addChoice = useCallback(
+    (choice: ToolChoice) => setChoices((rows) => [...rows.filter((row) => row.id !== choice.id), choice]),
+    [],
+  );
+  const typeahead = useComposerTypeahead(
+    textareaRef,
+    value,
+    setValue,
+    {
+      surface,
+      provider: draft.provider,
+      cwd: draft.cwd,
+      triggers,
+      model: draft.model,
+      stance: draft.permissionMode,
+      nodes: surface === "jarvis",
+    },
+    undefined,
+    setNodeType,
+    addChoice,
+  );
+
   const onAttachProblem = useCallback(
     (message: string, severity: "warning" | "error") => {
       setAttachError(severity === "warning" ? t("agent_chat.attach_nothing") : message);
@@ -134,7 +168,7 @@ export function DodaiosComposer({
 
   const onSend = useCallback(async () => {
     const content = value.trim();
-    if (!content && files.attachments.length === 0) return;
+    if (!content && (nodeType || files.attachments.length === 0)) return;
     if (files.analyzing > 0) return;
     const held = files.take();
     if (!content && held.attachments.length === 0) return;
@@ -142,21 +176,27 @@ export function DodaiosComposer({
 
     const prevText = value;
     const activeReply = replyTo;
+    const tools = choicesInText(content, choices).map((row) => row.id);
+    const message = nodeType ? nodeRequestMessage(nodeType, content) : content;
     setValue("");
+    setChoices([]);
+    setNodeType(undefined);
     setAttachError("");
     if (activeReply) onClearReply?.();
 
-    const result = activeReply
-      ? await send(content, held.attachments, [], undefined, undefined, toReplyPayload(activeReply))
-      : await send(content, held.attachments);
+    const result = activeReply || tools.length
+      ? await send(message, held.attachments, tools, undefined, undefined, activeReply ? toReplyPayload(activeReply) : undefined)
+      : await send(message, held.attachments);
     if (result === "failed" || (result === undefined && store.getState().lastError)) {
       setValue(prevText);
+      setChoices(choices);
+      setNodeType(nodeType);
       restoreHeldFiles(store, activeSessionId ?? "", held);
       if (activeReply) onRestoreReply?.(activeReply);
     } else {
       releaseHeldFiles(held);
     }
-  }, [value, files, send, store, activeSessionId, replyTo, onClearReply, onRestoreReply]);
+  }, [value, choices, nodeType, files, send, store, activeSessionId, replyTo, onClearReply, onRestoreReply]);
 
   const dictation = useComposerDictation(setValue, () => void onSend(), { ref: textareaRef, value });
 
@@ -268,10 +308,16 @@ export function DodaiosComposer({
       ? draft.model || provider.label
       : t("agent_chat.pick_provider");
 
-  const hasDraft = value.trim().length > 0 || files.attachments.length > 0 || dictation.awaitingText;
+  const hasDraft = value.trim().length > 0 || (!nodeType && files.attachments.length > 0) || dictation.awaitingText;
   const canSend = connected && files.analyzing === 0 && hasDraft;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (typeahead.onKeyDown(event)) return;
+    if (nodeType && event.key === "Backspace" && !value) {
+      event.preventDefault();
+      setNodeType(undefined);
+      return;
+    }
     if (event.key === "Escape" && dictation.dictating) {
       event.preventDefault();
       dictation.cancel();
@@ -295,6 +341,7 @@ export function DodaiosComposer({
 
   return (
     <div
+      ref={cardRef}
       data-testid="dodaios-composer"
       data-tour="chat-composer"
       data-dragging={files.dragging ? "true" : undefined}
@@ -360,14 +407,29 @@ export function DodaiosComposer({
         </div>
       )}
 
+      {nodeType && (
+        <div className="px-3.5 pt-3">
+          <NodeRequestChip
+            type={nodeType}
+            onRemove={() => {
+              setNodeType(undefined);
+              textareaRef.current?.focus();
+            }}
+          />
+        </div>
+      )}
+
       <textarea
         ref={textareaRef}
         rows={1}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={handleKeyDown}
+        onKeyUp={typeahead.refresh}
+        onClick={typeahead.refresh}
+        onBlur={typeahead.blur}
         onPaste={files.onPaste}
-        placeholder="Message Dodaios..."
+        placeholder={nodeType ? t(`nodes.new.ask.${nodeType}`) : "Message Dodaios..."}
         aria-label="Message Dodaios"
         data-testid="dodaios-composer-input"
         className="dodaios-composer-textarea"
@@ -517,6 +579,18 @@ export function DodaiosComposer({
           {lastError && <span data-testid="dodaios-composer-error">{lastError}</span>}
         </div>
       )}
+
+      <ComposerTypeahead
+        anchorRef={cardRef}
+        open={typeahead.open}
+        grouped
+        trigger={typeahead.token?.trigger ?? null}
+        items={typeahead.items}
+        loading={typeahead.loading}
+        activeIndex={typeahead.activeIndex}
+        onHover={typeahead.setActiveIndex}
+        onPick={typeahead.pick}
+      />
     </div>
   );
 }
