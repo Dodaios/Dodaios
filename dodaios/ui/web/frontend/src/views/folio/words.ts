@@ -15,6 +15,8 @@ import {
   type FolioRun,
   type FolioSourceRecord,
 } from "@/lib/folioApi";
+import type { FolioBet } from "@/lib/folioBetsApi";
+import type { FolioOpportunity } from "@/lib/folioOpportunities";
 
 export type Translate = (key: string) => string;
 
@@ -123,9 +125,15 @@ export type InboxItem =
   | { key: string; type: "cell"; cell: FolioCell; shared: boolean }
   | { key: string; type: "source"; source: FolioSourceRecord }
   | { key: string; type: "check"; check: FolioCheck }
-  | { key: string; type: "lesson"; lesson: FolioLesson };
+  | { key: string; type: "lesson"; lesson: FolioLesson }
+  /** A feature bet (Bets.tsx): an open one in "Bets", an ended one in the history. */
+  | { key: string; type: "bet"; bet: FolioBet }
+  /** No charter in force: "Bets" invites the person to confirm one; a click opens the charter. */
+  | { key: string; type: "charter"; state: string }
+  /** A candidate capability a hard limit of the charter refused. */
+  | { key: string; type: "refused"; candidate: FolioOpportunity };
 
-export type InboxGroup = "needs" | "work" | "ideas" | "past" | "learned";
+export type InboxGroup = "needs" | "work" | "bets" | "refused" | "ideas" | "past" | "learned";
 
 export interface Inbox {
   groups: { id: InboxGroup; items: InboxItem[] }[];
@@ -176,8 +184,13 @@ export function timeOf(item: InboxItem): number {
       return item.source.at_ms || item.source.rest?.since_ms || 0;
     case "lesson":
       return item.lesson.ts_ms;
+    case "bet":
+      return item.bet.ended_ms || (item.bet.stage === "case" ? item.bet.created_ms : item.bet.updated_ms) || item.bet.created_ms;
+    case "refused":
+      return item.candidate.at_ms;
     case "research":
     case "check":
+    case "charter":
       return 0;
   }
 }

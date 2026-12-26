@@ -567,6 +567,205 @@
       "collapse_all": "Collapse all",
       "expand_all": "Expand all",
       "viewed": "Viewed"
+    },
+    "bets": {
+      "group": "Bets",
+      "new_place": "adds a new place",
+      "written": "written {when}",
+      "ended": "ended {when}",
+      "counts": "{n} of {total}",
+      "stage": {
+        "case": "Case, waits for you",
+        "prototype": "Prototype",
+        "trial": "Trial",
+        "removing": "Being removed",
+        "restoring": "Being restored",
+        "kept": "Kept",
+        "removed": "Removed",
+        "dropped": "Not this",
+        "shelved": "Stopped at the prototype"
+      },
+      "row": {
+        "prototype_ready": "Prototype ready to look at",
+        "prototype_work": "Prototype in work",
+        "trial_counts": "Trial, {n} of {total} so far",
+        "trial_work": "Trial in work"
+      },
+      "charter": {
+        "title": "Confirm a charter to get bets"
+      },
+      "decide": {
+        "prototype": "Build a prototype",
+        "drop": "Not this",
+        "trial": "Start the trial",
+        "shelve": "Remove",
+        "restore": "Keep it after all",
+        "use": "I used it",
+        "reason_label": "Why not this one",
+        "reason_hint": "Why not? Your words are kept as you write them.",
+        "cancel": "Cancel"
+      },
+      "prototype_wait": "The prototype is being built. The trial can start once you can look at it.",
+      "one_at_a_time": "Another bet is past its case ({n} of {total}). This one waits until it ends.",
+      "removal_waits": {
+        "failed": "The removal failed twice. It waits for you.",
+        "declined": "The coding agent declined the removal. It waits for you."
+      },
+      "section": {
+        "case": "The case",
+        "source": "Where it came from",
+        "nearest": "Nearest existing capability",
+        "stage": "Stage",
+        "prototype": "The prototype",
+        "trial": "The trial",
+        "result": "How it ended"
+      },
+      "field": {
+        "problem": "The problem",
+        "audience": "For whom",
+        "why_now": "Why now",
+        "proof": "The smallest proof",
+        "ends": "What would end it",
+        "cost": "What it costs to run",
+        "surface": "What it adds to the product",
+        "replaces": "What it replaces or moves into",
+        "services": "Services it needs",
+        "new_place": "A new top-level place",
+        "switch": "The switch of its trial",
+        "measure": "Its measure"
+      },
+      "none": "None",
+      "yes": "Yes",
+      "no": "No",
+      "measure": {
+        "uses": "At least {n} uses you report within {days} days.",
+        "references": "At least {n} new lines naming {what} within {days} days.",
+        "fixed": "Fixed since the trial started."
+      },
+      "result": {
+        "used": "Kept: it reached {n} of {total} within {days} days.",
+        "unused": "Removed: it reached {n} of {total} within {days} days.",
+        "removal_withdrawn": "Kept: you took the removal back before it ran.",
+        "removal_refused": "Kept: you turned the removal down.",
+        "restored": "Kept: its removal was undone.",
+        "dropped": "Not this.",
+        "shelved": "Stopped at the prototype. Its branch stays.",
+        "prototype_discarded": "Stopped: the prototype was discarded before it was built.",
+        "prototype_failed": "Stopped: the prototype failed.",
+        "prototype_declined": "Stopped: the coding agent declined the prototype.",
+        "prototype_closed": "Stopped: the prototype was closed.",
+        "trial_not_built": "Stopped: the trial was not built."
+      },
+      "reason": "Your reason",
+      "look_pr": "Open pull request #{number}",
+      "look_branch": "On the local branch",
+      "look_open": "Look at it",
+      "established": "What it established",
+      "established_none": "Nothing written down yet.",
+      "trial": {
+        "so_far": "{n} of {total} so far",
+        "counted": "{n} of {total} counted",
+        "ends": "ends {when}",
+        "ended": "ended {when}",
+        "waits": "It starts counting once its change has landed.",
+        "unreadable": "Its use cannot be read right now. Nothing is concluded from that."
+      },
+      "came_from": "From {source}, by the move: {what}.",
+      "came_from_round": "From an earlier round of candidates.",
+      "written_case": "Written as a case, not drafted from a candidate.",
+      "source": {
+        "need": "a need you showed",
+        "adjacent": "two capabilities that go together",
+        "outside": "a public source",
+        "transfer": "another field"
+      },
+      "move": {
+        "combine": "combine",
+        "transfer": "transfer",
+        "invert": "invert a principle",
+        "remove": "remove",
+        "automate": "automate",
+        "serve": "serve someone new"
+      },
+      "nearest_none": "Nothing on the map shares its words.",
+      "nearest_unknown": "The map cannot be read right now.",
+      "decided": {
+        "opened": "Case written",
+        "prototype": "You chose to build a prototype",
+        "trial": "You started the trial",
+        "drop": "You said not this",
+        "shelve": "You removed it at the prototype",
+        "restore": "You took the removal back"
+      },
+      "refused": {
+        "group": "Refused",
+        "show": "Show",
+        "hide": "Hide",
+        "state": "Refused by the charter",
+        "crossed": "Crosses: {what}",
+        "candidate": "The candidate",
+        "limit": "The hard limit it crossed",
+        "limits": "The hard limits it crossed",
+        "final": "Reshaped once and refused again: final.",
+        "reshaped": "A reshaped candidate."
+      },
+      "error": {
+        "bet_first_visit": "Confirm which projects Folio looks after first.",
+        "bet_no_revision": "Nothing can run in this project right now, so no prototype can be built.",
+        "bet_needs_charter": "This bet needs a service, and only a confirmed charter can allow one. Confirm the charter first.",
+        "bet_crosses_limit": "A hard limit of the charter names a service this bet needs.",
+        "bet_one_at_a_time": "Another bet is in prototype or trial. One at a time.",
+        "bet_not_a_case": "This bet is no longer a case.",
+        "bet_not_a_prototype": "This bet is no longer at its prototype.",
+        "bet_prototype_not_ready": "The prototype cannot be looked at yet.",
+        "bet_prototype_running": "The prototype is being built right now. Stop its run first.",
+        "bet_removal_running": "The removal is running or waits for review. Stop or reject it there.",
+        "bet_not_removed": "There is no removal to take back.",
+        "bet_no_trial_running": "No trial of this bet is running, so no use can be counted.",
+        "bet_work_settled": "The work for this step was settled already.",
+        "bet_unknown": "This bet is gone.",
+        "bet_no_project": "This project is not looked after any more.",
+        "bet_ended": "This bet has ended.",
+        "bet_measure_fixed": "The trial started: its measure stays as it is.",
+        "bet_prototype_never_merges": "A prototype is never merged.",
+        "bet_shares": "The three shares must be whole numbers that make 100."
+      }
+    },
+    "shares": {
+      "label": "Split of the work Folio starts itself",
+      "part": "{what} {n} of 100",
+      "kind": {
+        "upkeep": "Upkeep",
+        "improvement": "Improvement",
+        "bets": "Bets"
+      },
+      "starts": "{n} of {total} starts in the last {days} days",
+      "of": "of 100",
+      "sum": "Makes {n} of 100",
+      "whole": "Each share is a whole number from 0 to 100.",
+      "too_few": "Too few starts to judge the split yet: {n} of {needed} in {days} days.",
+      "no_discovery": "With bets at 0, Folio looks for no new capabilities.",
+      "save": "Save",
+      "cancel": "Cancel"
+    },
+    "capabilities": {
+      "pill": "Can do",
+      "title": "What it can do",
+      "stale": "no longer found in the code",
+      "edited": "worded by you",
+      "found": "found in {n} of {total} places",
+      "partial": "The map is not complete yet: {n} of {total} parts sorted.",
+      "empty": "Nothing on the map yet.",
+      "no_area": "Other",
+      "evidence": "Where it shows in the code",
+      "gone": "gone",
+      "job": "What a user can get done",
+      "area": "Area",
+      "remove": "Take off the map",
+      "error": {
+        "capability_needs_job": "Say in one sentence what a user can get done.",
+        "capability_unknown": "This entry is no longer on the map."
+      }
     }
   }
 }

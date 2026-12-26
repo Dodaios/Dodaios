@@ -13,6 +13,7 @@
  */
 
 import { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile } from "./folioDiff";
+import { normalizeOpportunityRounds, type FolioOpportunityRound } from "./folioOpportunities";
 export { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile };
 
 /** 1: proposals wait for the person. 2: runs alone up to a pull request. 3: runs alone to main. */
@@ -460,6 +461,8 @@ export interface FolioOverview {
   research_wait?: string;
   /** Per project that is switched on: what it can do today. Read-only; `normalizeOverview` always sets it. */
   capabilities?: FolioCapabilityMap[];
+  /** Per project that is switched on: its newest opportunity round (#2358); none from a backend without rounds. */
+  opportunities?: FolioOpportunityRound[];
   paused: boolean;
   /** The person has not confirmed the choice of projects yet. */
   first_visit: boolean;
@@ -866,6 +869,7 @@ export function normalizeOverview(raw: unknown): FolioOverview {
     })),
     research_wait: text(data.research_wait),
     capabilities: list<Partial<FolioCapabilityMap>>(data.capabilities).map(normalizeCapabilityMap),
+    opportunities: normalizeOpportunityRounds((data as { opportunities?: unknown }).opportunities),
     first_visit: Boolean(data.first_visit),
     syncing: Boolean(data.syncing),
     status: {

@@ -351,6 +351,7 @@ own (Enter sends it; the first line is the title, the whole text the order), a
 row of pills with the kinds of work that occur in the project (one is on at a
 time and filters every section), then the sections in a fixed order: *Needs
 you* (work to review, proposals to approve), *Pull requests* (runs in work),
+*Bets* and the folded *Refused* (feature bets, below, where there are any),
 *Ideas* (research, proposals that wait for a coding agent), *History* and
 *Learned* (goals, kinds of work, sources of proposals, lessons, checks). A
 section is one bordered list of rows and shows 6 of them; "View all" shows
@@ -571,8 +572,26 @@ the entry: a round that words the job the old way adds evidence to it instead
 of a second entry. A removed entry stays as a tombstone: the same job is not
 brought back, and a round that names it is dropped. A merged entry stands for
 the one it was merged into. Evidence the person names is checked like any
-other. These calls have no route yet; the page for the map comes with a later
-step.
+other. The person rewords and removes an entry on the charter's page (below);
+merging has no route yet.
+
+Routes, all under `/api/folio`: `GET /projects/{key}/capabilities/nearest?text=`
+(the entries nearest to a text, the closest first, without their scores),
+`PUT /capabilities/{id}` with `job` and `area` (a field left out stays as it
+was; a blank job is refused with `capability_needs_job`), and
+`DELETE /capabilities/{id}`. An entry the map does not list answers 404
+(`capability_unknown`).
+
+**On the page** the map is one of the small buttons of the charter's page,
+"Can do", and stands under the charter's lists when all are shown
+(`views/folio/Capabilities.tsx`): one section per area, the entries without an
+area last, each a quiet label over one container, six rows before "View all".
+A row is a state icon, the job and one line of facts: a stale entry is marked
+"no longer found in the code", an entry the person worded says so, and the
+places it was found in read "x of n". While the map is a part, a line under it
+says how many surfaces were sorted, "x of n". A click opens the entry over the
+list with where it shows in the code (a place no longer found is struck
+through), the person's reword and "Take off the map".
 
 `nearest(store, project, text)` returns the entries closest to a text by words,
 current and stale ones, each with its state and a score from 0 to 1: a
@@ -666,8 +685,9 @@ kinds of file that were not found, both about the last reading of the files and
 said in every state once there was one, also after a confirmation or a
 discard; the decision (confirm, draft again,
 discard); one field for a line of the person's own, with the list it goes to
-picked beside the send button; a row of small buttons that shows one list or
-all five; then the lists, each a quiet label over one container, six rows
+picked beside the send button; a row of small buttons that shows one list,
+all five, or what the project can do ("Can do", the capability map above);
+then the lists, each a quiet label over one container, six rows
 before "View all", the newest line first. A row is a state icon (waits, in
 force, new, changed, would be removed), the line, and where it comes from
 with its time. A click opens the line over the list with the passage and the
@@ -677,6 +697,53 @@ the control that caused it: one on a line in that line's detail and no other.
 Limits fixed in code (`charter.py`): 6 drafted lines per list, 12 lines per
 list in all, 240 characters per line, 12,000 characters read per file (3,000
 per decision record).
+
+## Feature bets on the page (`views/folio/Bets.tsx`)
+
+The bets of a project (`GET /api/folio/projects/{key}/bets`, from `bets.py`)
+are rows of the project's list like any other work. A backend without that
+route answers 404, and the page shows nothing of bets.
+
+- **"Bets"**, above the ideas: the bets that have not ended, the newest first
+  (a case by when it was written, a later stage by when it last moved), one
+  row each. A row is the stage's icon, the bet's title and one line of facts:
+  the stage with its counts where it has them ("Trial, 2 of 5 so far"), "adds
+  a new place" where it does, and the time. The section is there only when a
+  bet is; without a charter in force it opens with one row that invites the
+  person to confirm one, and that row opens the charter.
+- **"Refused"**, folded under "Show": the candidates of the newest opportunity
+  round (`opportunities` of `GET /api/folio`, #2358) that a hard limit of the
+  charter stopped, each with the limit it crossed in its line of facts.
+- A bet that ended (kept, removed, "not this", stopped at the prototype) joins
+  the history with its result.
+- A list cut down to one kind of work holds no bet.
+
+A click opens the bet over the list. Under its title stands the decision the
+stage takes: "Build a prototype" and "Not this" at the case; "Start the trial"
+(once the prototype can be looked at) and "Remove" at the prototype; "Keep it
+after all" for a removal; "I used it" while a trial measured by reported uses
+runs. "Not this" asks for the reason in the person's own words and sends it
+exactly as written, nothing trimmed; the ended bet shows it in a quotation
+(`result.reason`, else the reason of the `drop` decision). A case that waits
+while another bet is past its case says so ("1 of 1"); a removal that waits
+for the person says why. Then, in order: how it ended, the prototype (its pull
+request, or its local branch and a link to its run, and what it established),
+the trial (its measure, the counts so far "x of n" and the day it ends), the
+case as written with its services, new place, switch and measure, where it
+came from (the source and the move of the candidate it was drafted from, or
+that it was written as a case), the nearest entry of the capability map with
+its area and whether it is stale, and the stage with every decision and its
+time. A refusal is said in words beside the decision.
+
+**The split** of self-started work is one control in the project's head,
+beside the mode: "70 · 20 · 10". A click opens the three shares, each a whole
+number "of 100" with its starts in the window ("7 of 10 starts in the last 7
+days"); the sum is said as "Makes n of 100" and only a sum of 100 is saved
+(`PUT /api/folio/projects/{key}/shares`). With too few starts the form says the
+split cannot be judged yet, and a bets share of 0 says that no discovery runs.
+These three are the only shares on the page; every other number is a count.
+
+Limit fixed in code (`Bets.tsx`): a reason of at most 600 characters.
 
 ## Who may do what
 
@@ -690,7 +757,16 @@ it and discarding what waits need the person at the app's window, like a seal.
 An agent with the control key can read it and ask for a draft, which is in
 force for nothing.
 
+Rewording or removing an entry of the capability map needs the person at the
+app's window too; an agent with the control key can read the map and ask what
+is nearest to a text.
+
 ## Not built yet
+
+- A "not this" sends the person's reason with the decision
+  (`POST /api/folio/bets/{id}/drop` with `{"reason": ...}`); keeping it on the
+  bet word for word is up to the bets route (#2359), and the page shows it
+  once the bet carries it.
 
 - Work across several repositories in one run (level 4 work is proposed, and
   always waits for the person).
@@ -724,7 +800,12 @@ repositories. No model is asked and nothing reaches the network.
 The capability map is tested on a small Go service and on real git
 repositories built for each rule (`test_capabilities.py`), its collectors one
 at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
-`map`) are judged by those two files.
+`map`) are judged by those two files. Its routes are tested in
+`test_capability_routes.py`.
+
+The page's bets, refused candidates, split and capability map are tested on
+the rendered page against the routes held in memory
+(`dodaios/ui/web/frontend/src/views/folio/Bets.test.tsx`), in every locale.
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
 verification harness. Folio's own choice, goal, record, lesson, build and judge

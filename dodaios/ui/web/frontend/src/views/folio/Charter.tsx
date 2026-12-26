@@ -31,6 +31,7 @@ import {
   ArrowLeft,
   ArrowUp,
   Ban,
+  Boxes,
   Briefcase,
   CircleCheck,
   CircleDashed,
@@ -60,6 +61,7 @@ import {
 } from "@/lib/folioCharterApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
+import { CapabilitySections } from "./Capabilities";
 import { CONTAINER, SECTION_HEAD } from "./Inbox";
 import { COLUMN, ErrorLine, TextLink, joinFacts } from "./parts";
 import { word, type Translate } from "./words";
@@ -70,7 +72,9 @@ const MAX_LINE_CHARS = 240;
 const MAX_LINES = 12;
 
 const ALL = "all";
-type Pill = typeof ALL | CharterSection;
+/** The capability map's pill: what the project can do today, by area (Capabilities.tsx). */
+const CAN = "can";
+type Pill = typeof ALL | CharterSection | typeof CAN;
 
 /** A list's glyph, sized here so it reads the same on a pill and in the list picker's menu. */
 const SECTION_ICON: Record<CharterSection, ReactNode> = {
@@ -298,7 +302,7 @@ function CharterBody({ charter, project, actions }: { charter: Charter; project:
   >;
   // A line that left the charter (removed, discarded) gives way to the list.
   const current = opened ? (CHARTER_SECTIONS.flatMap((section) => rows[section]).find((row) => row.key === opened) ?? null) : null;
-  const shown = pill === ALL ? CHARTER_SECTIONS : [pill];
+  const shown = pill === ALL ? CHARTER_SECTIONS : pill === CAN ? [] : [pill];
 
   return (
     <>
@@ -321,7 +325,7 @@ function CharterBody({ charter, project, actions }: { charter: Charter; project:
         onAdd={(section, text) => save("add", section, (old) => [...old, { id: "", text }])}
       />
       <div role="group" aria-label={t("folio.charter.lists")} className="flex flex-wrap gap-2" data-testid="folio-charter-pills">
-        {([ALL, ...CHARTER_SECTIONS] as Pill[]).map((name) => {
+        {([ALL, ...CHARTER_SECTIONS, CAN] as Pill[]).map((name) => {
           const on = name === pill;
           return (
             <button
@@ -332,7 +336,7 @@ function CharterBody({ charter, project, actions }: { charter: Charter; project:
               data-section={name}
               onClick={() => {
                 setPill(name);
-                if (name !== ALL) setTarget(name);
+                if (name !== ALL && name !== CAN) setTarget(name);
               }}
               className={cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-body font-medium transition-colors [&>svg]:h-4 [&>svg]:w-4",
@@ -340,8 +344,8 @@ function CharterBody({ charter, project, actions }: { charter: Charter; project:
                 on ? "border-accent text-accent" : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
               )}
             >
-              {name === ALL ? <LayoutList aria-hidden="true" /> : SECTION_ICON[name]}
-              {name === ALL ? t("folio.charter.all") : t(`folio.charter.section.${name}.short`)}
+              {name === ALL ? <LayoutList aria-hidden="true" /> : name === CAN ? <Boxes aria-hidden="true" /> : SECTION_ICON[name]}
+              {name === ALL ? t("folio.charter.all") : name === CAN ? t("folio.capabilities.pill") : t(`folio.charter.section.${name}.short`)}
             </button>
           );
         })}
@@ -389,6 +393,7 @@ function CharterBody({ charter, project, actions }: { charter: Charter; project:
           );
         })}
       </div>
+      {(pill === ALL || pill === CAN) && <CapabilitySections project={project} actions={actions} />}
       <LineDetail
         row={current}
         charter={charter}
