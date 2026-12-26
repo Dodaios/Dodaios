@@ -15,6 +15,31 @@ Each release below records its own measurements. Historical media and local
 test reports under `Out/` are workstation artifacts, excluded from Git.
 They are available only on machines that retained those specific runs.
 
+# Canopy 0.6.4 on Windows
+
+The campus opens in seconds. `Tools/opening.py` measured the time from the
+start of the launcher to the open scene in 4K on a Ryzen 7 7800X3D with a
+GeForce RTX 5070 Ti, with a real roster of 38 sessions and other builds that
+kept the processor between 74 % and 100 % busy.
+
+| | 0.6.2 | 0.6.4 |
+| --- | --- | --- |
+| First opening | 32 to 46 s | 5.0 s, median of five runs (4.8 to 6.1 s) |
+| Build of the scene | 15 to 21 s | 0.2 to 0.4 s |
+| Return to a parked campus | not measured | 0.7 s |
+| Change of the district | not measured | 0.4 to 0.5 s |
+| Setup file | 797 MB | 602 MB |
+
+A second program that fills the graphics card still delays the first picture.
+With another 4K campus beside it three openings took 13 to 20 s. Without the
+raised priority the same openings took 18 to 32 s. An unwatched campus used
+0.2 processor cores and drew no pictures.
+
+`Tools/qualify_native.py` passed on the packaged game: four districts, three
+resolutions, the four graphics profiles, every material and the display paint
+on each start. Pictures of the old and the new game show the same scene. The
+native game was not run on macOS or Linux.
+
 # Canopy 0.6.3 on Windows
 
 Every place where two paths or roads meet, and both ends of every bridge, is

@@ -459,7 +459,9 @@ struct Monitors::FState
                 DeskSeat = INDEX_NONE;
                 Grant.Empty();
             }
-            Desktop.Tick();
+            // The second page starts after the first one painted every desk.
+            if (Board.Serial() > 0)
+                Desktop.Tick();
             return;
         }
         const auto& Edit = Actor->Edit;
@@ -818,8 +820,11 @@ void Monitors::Tick(double Seconds, double Rate, const Film& Camera)
     // The page paints a few frames behind the hands. Send it slightly ahead.
     for (DeskBrowser* Page : {&State->Desktop, &State->Board})
         Page->Clock(Seconds + .07 * Rate, Rate);
-    State->Present(MainSeat);
-    State->Sheet();
+    if (Awake)
+    {
+        State->Present(MainSeat);
+        State->Sheet();
+    }
     UTextureRenderTarget2D* Atlas = State->DeskSeat >= 0 ? State->Desktop.Atlas() : nullptr;
     struct FRequest
     {

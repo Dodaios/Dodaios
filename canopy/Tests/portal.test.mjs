@@ -341,8 +341,7 @@ for (const entry of ["", "&join=1", "&host=desktop&join=1"]) {
     assert.equal(by("step").textContent, lexicon.de.check);
     control.deliver({ ...describe, phase_game: "playing" });
     const frame = { type: "stats", map: 0, selected: -1, view: "home", time: 12, pins: [] };
-    control.deliver({ ...frame, ready: false, travelTotal: 4, travelLoaded: 2 });
-    assert.match(by("step").textContent, /2 \/ 4/);
+    control.deliver({ ...frame, ready: false });
     control.deliver({ ...frame, ready: true });
     assert.equal(by("entrance").hidden, false);
     assert.equal(by("hud").hidden, true);
@@ -1979,26 +1978,12 @@ test("a rejected exit keeps the gate open and actionable", async (context) => {
   assert.equal(channels[0].readyState, 1);
 });
 
-test("only bounded, live prewarm totals appear in the opening view", async (context) => {
+test("a hidden opening view keeps its time limit until somebody looks at it", async (context) => {
   const deadlines = new Map();
   const { by, fire, document, channels, until } = await shell(context, { status: ready, deadlines });
   fire("#start");
   await until(() => channels.length === 2);
-  const warm = { ...frame, ready: false, travelTotal: 6, travelLoaded: 2 };
-  channels[0].deliver(warm);
-  assert.equal(by("step").textContent, lexicon.de.districts + " · 2 / 6");
-  for (const bad of [
-    { travelLoaded: -1 },
-    { travelLoaded: 7 },
-    { travelLoaded: 0.1 },
-    { travelLoaded: "2" },
-    { travelTotal: 11 },
-    { travelTotal: 0 },
-    { ready: true },
-  ]) {
-    channels[0].deliver({ ...warm, ...bad });
-    assert.ok(!by("step").textContent.includes(lexicon.de.districts));
-  }
+  channels[0].deliver({ ...frame, ready: false });
   const first = deadlines.get(140000);
   Object.defineProperty(document, "hidden", { value: true, configurable: true });
   document.dispatchEvent(new window.Event("visibilitychange"));

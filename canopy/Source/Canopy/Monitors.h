@@ -37,6 +37,8 @@ public:
     void Product(int32 Seat, const FString& Receipt, const FString& Format, UTexture* Texture, int32 Triangles,
                  bool Replaced);
     void Tick(double Seconds, double Rate, const Film& Camera);
+    // The display pages may start.
+    bool Awake = false;
     // Occupied desks around the camera, nearest first. The station may answer
     // with their steps. It applies the person's source permission.
     const TArray<int32>& Near() const;

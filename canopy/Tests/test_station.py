@@ -22,7 +22,7 @@ from unittest.mock import patch
 from aiohttp import WSMsgType, WSServerHandshakeError
 from aiohttp.test_utils import TestClient as LocalClient, TestServer as LocalServer
 
-from station import server
+from station import process, server
 from station.installer import EXECUTABLES, host_target, machine_type
 from Tests.test_native_runtime import make_cook
 from Tools.bundle import build_package
@@ -207,6 +207,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                 side_effect=AssertionError("unexpected desktop launch"),
             ),
             patch.object(asyncio, "create_subprocess_exec", new=fake_start),
+            patch.object(process, "prefer_graphics", return_value=True),
         ):
             hook.start()
             self.addCleanup(hook.stop)
@@ -1910,10 +1911,49 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.station.game.alive)
         await second.close()
         await eventually(lambda: not self.station.gate.viewers)
+        self.assertEqual(self.station.frame_budget(), 12)
         self.station.unused_since = time.monotonic() - self.station.args.idle - 2
-        await eventually(lambda: not self.station.game.alive)
+        with patch.object(server, "ample_memory", return_value=True):
+            self.assertEqual(self.station.frame_budget(), 0, "Nothing is drawn for nobody")
+            await asyncio.sleep(1.3)
+            self.assertTrue(self.station.game.alive)
+        with patch.object(server, "ample_memory", return_value=False):
+            await eventually(lambda: not self.station.game.alive)
         self.assertFalse(self.station.stats)
         self.assertEqual(self.renderers[0].returncode, 0)
+
+    async def test_a_desktop_click_starts_the_game_before_its_window_connects(self):
+        await self.install()
+        self.station.expected = True
+        self.station.arrive()
+        await eventually(lambda: self.station.game.alive)
+        self.assertFalse(self.station.gate.viewers)
+        video = await self.viewer()
+        self.assertEqual(len(self.renderers), 1, "The window joins the running game")
+        await video.close()
+
+    async def test_a_changed_game_is_stopped_after_its_quick_start(self):
+        await self.install()
+        self.assertTrue(await asyncio.to_thread(self.station.game.installer.verify))
+        video = await self.viewer()
+        self.assertTrue(self.station.game.unverified)
+        mesh = next(self.station.game.installer.scene.glob("*.cny"))
+        mesh.write_bytes(mesh.read_bytes()[::-1])
+        self.station.game.launched -= server.VERIFY_AFTER
+        with self.assertLogs("station.process", level="ERROR"):
+            await eventually(lambda: self.station.game.state == "damaged")
+        self.assertFalse(self.station.game.alive)
+        await video.close()
+
+    async def test_an_early_start_is_repeated_for_a_browser_without_h264(self):
+        await self.install()
+        self.station.expected = True
+        self.station.arrive()
+        await eventually(lambda: self.station.game.alive)
+        video = await self.viewer(profile="compat")
+        await eventually(lambda: len(self.renderers) == 2 and self.station.game.alive)
+        self.assertIn("-PixelStreamingWebRTCFps=30", self.renderers[-1].command)
+        await video.close()
 
     async def test_shutdown_releases_background_work_and_sockets(self):
         await self.install()
@@ -1975,20 +2015,13 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             "ready": False,
             "map": 2,
             "selected": -1,
-            "travelLoaded": 2,
-            "travelTotal": 6,
+            "load": 2,
         }
-        for invalid in (
-            {"travelLoaded": 7},
-            {"travelTotal": True},
-            {"travelLoaded": "1"},
-            {"travelTotal": 11},
-            {"ready": True},
-        ):
+        for invalid in ({"load": -1}, {"load": True}, {"load": "1"}, {"map": 4}, {"ready": 1}):
             self.station.on_stats({**event, **invalid})
             self.assertEqual(self.station.stats, {})
         self.station.on_stats(event)
-        self.assertEqual((await receive(ctrl, "stats"))["travelLoaded"], 2)
+        self.assertEqual((await receive(ctrl, "stats"))["load"], 2)
         self.station.on_stats({"type": "stats", "ready": True, "map": 2, "selected": 0})
         await receive(ctrl, "frame", lambda data: "approved0()" in str(data))
         self.assertTrue(self.station.render_attached())

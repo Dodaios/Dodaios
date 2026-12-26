@@ -118,6 +118,7 @@ class CameraPrivacy(unittest.IsolatedAsyncioTestCase):
         s.game = SimpleNamespace(
             alive=True,
             stopping=False,
+            unverified=False,
             state="playing",
             status=lambda: {"installed": True},
             staging=True,

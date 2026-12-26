@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Containers/StaticArray.h"
 
 namespace Canopy
 {
@@ -20,7 +21,7 @@ struct Sight
         const FVector Extent(Bound * Width, Bound * Width, 0.);
         return FBox(-Extent - FVector(0., 0., 65.), Extent + FVector(0., 0., 1400.));
     }
-    TMap<int32, TArray<int32>> Bins;
+    TStaticArray<TArray<int32>, Count * Count> Bins;
     TArray<Face> Geometry;
 
     static int Cell(float X) { return FMath::FloorToInt32(X / Width); }
@@ -48,7 +49,7 @@ struct Sight
         const int32 Index = Geometry.Add(Face{A, U, V, Base, Top, Glass, Walkable, Water});
         for (int Y = Y0; Y <= Y1; ++Y)
             for (int X = X0; X <= X1; ++X)
-                Bins.FindOrAdd(Key(X, Y)).Add(Index);
+                Bins[Key(X, Y)].Add(Index);
     }
 
     void Trunk(const FTransform& Tree);
@@ -65,10 +66,7 @@ struct Sight
         for (int Y = Y0; Y <= Y1; ++Y)
             for (int X = X0; X <= X1; ++X)
             {
-                const auto* Faces = Bins.Find(Key(X, Y));
-                if (!Faces)
-                    continue;
-                for (const int32 Index : *Faces)
+                for (const int32 Index : Bins[Key(X, Y)])
                 {
                     const auto& P = Geometry[Index];
                     if (P.Glass || (P.Water ? !Wet : FloorOnly && !P.Walkable) || P.High < Base || P.Low > Top)

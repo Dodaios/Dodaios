@@ -30,10 +30,7 @@ bool Sight::Blocks(const FBox& Bounds, TArray<FVector>& Triangle) const
     for (int Y = Y0; Y <= Y1; ++Y)
         for (int X = X0; X <= X1; ++X)
         {
-            const auto* Faces = Bins.Find(Key(X, Y));
-            if (!Faces)
-                continue;
-            for (const int32 Index : *Faces)
+            for (const int32 Index : Bins[Key(X, Y)])
             {
                 const auto& P = Geometry[Index];
                 if (P.Water || P.High < Bounds.Min.Z || P.Low > Bounds.Max.Z)
