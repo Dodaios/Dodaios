@@ -1,5 +1,7 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 
+import { withOutbox } from "@/components/agentchat/outbox";
+import type { TimelineItem } from "@/components/agentchat/reduce";
 import { useAgentChatStore, type AgentChatStore, type AgentChatStoreHook } from "@/store/agentChat";
 
 /**
@@ -38,4 +40,10 @@ export function useAgentChatApi(): AgentChatStoreHook {
 export function useAgentChat<T>(selector: (state: AgentChatStore) => T): T {
   const store = useContext(AgentChatStoreContext);
   return store(selector);
+}
+
+/** `items` with this chat's messages that are sent and not recorded yet. */
+export function useWithOutbox(items: TimelineItem[], sessionId: string | null | undefined): TimelineItem[] {
+  const outbox = useAgentChat((state) => state.outbox);
+  return useMemo(() => withOutbox(items, outbox, sessionId ?? null), [items, outbox, sessionId]);
 }

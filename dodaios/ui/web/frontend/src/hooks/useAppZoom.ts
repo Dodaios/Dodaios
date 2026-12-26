@@ -40,7 +40,7 @@ import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
 import { appZoomIntentFor, nextAppZoom, type AppZoomIntent } from "@/lib/appZoom";
 import { installAppZoomWheel } from "@/lib/appZoomWheel";
 import { armZoomTransition, installZoomTransition } from "@/lib/zoomTransition";
-import { useAppZoomSettings } from "@/store/appZoomSettings";
+import { followScreenZoom, useAppZoomSettings } from "@/store/appZoomSettings";
 import { useEventStore } from "@/store/events";
 import { windowIdentity } from "@/lib/sectionWindows";
 
@@ -215,6 +215,15 @@ export function useAppZoom(): void {
   }, [embedded]);
 
   useEffect(() => (embedded ? installZoomTransition(window) : undefined), [embedded]);
+
+  // A window that moves to a screen of another size is resized there. Only in
+  // Electron, where the zoom is known to leave the screen's size alone; the
+  // other shells take the new screen over at the next start.
+  useEffect(() => {
+    if (!embedded || !electronSetZoom()) return;
+    window.addEventListener("resize", followScreenZoom);
+    return () => window.removeEventListener("resize", followScreenZoom);
+  }, [embedded]);
 
   // Apply the level to THIS window — on start (the window opens at 100 %), on
   // every step, and when another window changed it through storage.

@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 
+import { reorderShown } from "@/lib/modelPreferences";
 import { idList, storedValue } from "@/lib/storedValue";
 
 /**
@@ -32,10 +33,11 @@ export function moveId(ids: string[], id: string, target: string): string[] {
   return next;
 }
 
-export function useProviderOrder(): [string[], (shown: string[], id: string, target: string) => void] {
+/** `all` is the picker's whole list when its rail shows only a part of it. */
+export function useProviderOrder(): [string[], (shown: string[], id: string, target: string, all?: string[]) => void] {
   const saved = providerOrder.use();
-  const move = useCallback((shown: string[], id: string, target: string) => {
-    const moved = moveId(shown, id, target);
+  const move = useCallback((shown: string[], id: string, target: string, all: string[] = shown) => {
+    const moved = reorderShown(all, moveId(shown, id, target));
     // Keep the places of providers not on this rail (another picker's).
     providerOrder.write([...moved, ...providerOrder.read().filter((entry) => !moved.includes(entry))]);
   }, []);

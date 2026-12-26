@@ -121,6 +121,65 @@ def test_the_toolbar_is_up_before_any_area_is_chosen(picker) -> None:
     assert _selection(events) is None
 
 
+def test_standby_reuses_only_static_icons_and_every_start_has_fresh_pixels(qt, monkeypatch):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QPixmap
+
+    from dodaios.appshot.picker import annotate, renderer
+
+    samples = []
+    events = []
+    screen = qt.primaryScreen()
+    screens = SimpleNamespace(
+        screens=lambda: [screen], primaryScreen=lambda: screen, screenAt=lambda _point: screen
+    )
+    monkeypatch.setattr(renderer, "QGuiApplication", screens)
+
+    def sample(screen):
+        samples.append(screen)
+        frame = QPixmap(screen.size())
+        frame.fill(QColor(len(samples), 10, 20))
+        return frame
+
+    monkeypatch.setattr(renderer, "grab_preview", sample)
+    monkeypatch.setattr(renderer, "preview_capture_allowed", lambda: True)
+    monkeypatch.setattr(renderer, "_claim_keyboard", lambda _win: None)
+    monkeypatch.setattr(renderer, "_emit", events.append)
+    owner = renderer.Picker(qt, resident=True)
+    create = owner.make_window
+
+    def hidden_window(display, frame):
+        win = create(display, frame)
+        win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        return win
+
+    monkeypatch.setattr(owner, "make_window", hidden_window)
+    annotate._tool_icon.cache_clear()
+    owner.warm_up()
+    initial = annotate._tool_icon.cache_info()
+    assert initial.misses > 0 and not samples and not events
+    for index in range(12):
+        owner.keep_area = bool(index % 2)
+        owner.start()
+        win = owner._focused
+        assert win is not None and win._toolbar.isVisible()
+        assert win._toolbar._keep.isChecked() == owner.keep_area
+        assert win._frozen.toImage().pixelColor(0, 0).red() == index + 1
+        assert events[-1]["event"] == "ready" and events[-1]["shown"] > 0
+        owner.finish(None, None)
+        assert not owner._windows
+        assert win._frozen is None and win._patches._frozen is None
+    assert len(samples) == 12
+    assert annotate._tool_icon.cache_info().misses == initial.misses
+    # A moved overlay still needs glyphs at its new scale and theme.
+    light = annotate._tool_icon("copy", QColor("white").rgba(), 1)
+    dark = annotate._tool_icon("copy", QColor("black").rgba(), 1)
+    scaled = annotate._tool_icon("copy", QColor("white").rgba(), 2)
+    assert len({icon.cacheKey() for icon in (light, dark, scaled)}) == 3
+
+
 def test_releasing_the_area_drag_takes_the_appshot_at_once(picker) -> None:
     owner, win, _window, events = picker
     _drag(win, (100, 120), (300, 270))

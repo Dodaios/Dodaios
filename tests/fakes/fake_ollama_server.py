@@ -40,6 +40,7 @@ class FakeOllamaModel:
     template: str = "{{ .Prompt }}"
     #: When True the ``/api/show`` probe for this model answers 500.
     show_fails: bool = False
+    remote_model: str = ""
     #: Present in ``/api/ps`` when set.
     loaded: bool = False
     #: Vector length ``/api/embed`` answers with (0 = the server returns no vector).
@@ -178,6 +179,7 @@ class FakeOllamaServer:
             "details": self._details(m),
             "model_info": model_info,
             "capabilities": list(m.capabilities),
+            **({"remote_model": m.remote_model} if m.remote_model else {}),
         }
 
     def _ps_row(self, m: FakeOllamaModel) -> dict[str, Any]:

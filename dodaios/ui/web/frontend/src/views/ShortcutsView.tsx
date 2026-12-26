@@ -16,7 +16,7 @@
  * the voice keybind normalisation), never through a copied list, so it cannot
  * tell a different story than the app.
  */
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Keyboard, Pencil } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,7 @@ import { QuickSwitchKeybind } from "@/views/settings/QuickSwitchKeybind";
 import { AppZoomChordRow, AppZoomKeybinds, sameChord } from "@/views/settings/AppZoomKeybinds";
 import { CharacterChordRow } from "@/views/settings/CharacterChordRow";
 import { KeyCaps, NoKeys, ShortcutListRow } from "@/views/settings/ShortcutListRow";
+import { KeybindingsSettingsSection } from "@/views/settings/KeybindingsSettingsSection";
 import { AppshotShortcutField } from "@/views/AppshotShortcutField";
 import { DictationKeyNotices, dictationModeChanged } from "@/views/voice/shortcuts/DictationKeyNotices";
 import { appZoomIntentFor, type AppZoomComboProblem, type AppZoomIntent } from "@/lib/appZoom";
@@ -158,8 +159,18 @@ interface Pressed {
 function KeyTester({ config }: { config: KeybindsConfig | null }) {
   const t = useT();
   const isMac = detectKeyboardPlatform() === "mac";
-  const quickSwitch = useQuickSwitchSettings();
-  const appZoom = useAppZoomSettings();
+  const quickSwitchEnabled = useQuickSwitchSettings((s) => s.enabled);
+  const quickSwitchCombo = useQuickSwitchSettings((s) => s.combo);
+  const appZoomEnabled = useAppZoomSettings((s) => s.enabled);
+  const appZoomBindings = useAppZoomSettings((s) => s.bindings);
+  const quickSwitch = useMemo(
+    () => ({ enabled: quickSwitchEnabled, combo: quickSwitchCombo }),
+    [quickSwitchEnabled, quickSwitchCombo],
+  );
+  const appZoom = useMemo(
+    () => ({ enabled: appZoomEnabled, bindings: appZoomBindings }),
+    [appZoomEnabled, appZoomBindings],
+  );
   const appChords = useAppChordSettings((s) => s.bindings);
   const [pressed, setPressed] = useState<Pressed | null>(null);
 
@@ -437,7 +448,8 @@ function AppChordRow({ shortcut, id }: { shortcut: AppSettingShortcut; id: AppCh
   const bindings = useAppChordSettings((s) => s.bindings);
   const setBinding = useAppChordSettings((s) => s.setBinding);
   const appZoom = useAppZoomSettings((s) => s.bindings);
-  const quickSwitch = useQuickSwitchSettings();
+  const quickSwitchEnabled = useQuickSwitchSettings((s) => s.enabled);
+  const quickSwitchCombo = useQuickSwitchSettings((s) => s.combo);
 
   const problemFor = useCallback(
     (next: string) => {
@@ -448,12 +460,12 @@ function AppChordRow({ shortcut, id }: { shortcut: AppSettingShortcut; id: AppCh
       if (id === "shortcut_overlay" || id === "ide_menu") others.push(...Object.values(appZoom));
       const problem = appChordProblem(id, next, others);
       if (problem) return t(CHORD_PROBLEM_KEY[problem]);
-      if (quickSwitch.enabled && sameChord(next, quickSwitch.combo)) {
+      if (quickSwitchEnabled && sameChord(next, quickSwitchCombo)) {
         return t("settings_view.app_zoom.problem_quick_switch");
       }
       return null;
     },
-    [id, bindings, appZoom, quickSwitch.enabled, quickSwitch.combo, t],
+    [id, bindings, appZoom, quickSwitchEnabled, quickSwitchCombo, t],
   );
   const onChange = useCallback((combo: string) => setBinding(id, combo), [id, setBinding]);
 
@@ -647,6 +659,7 @@ export function ShortcutsView() {
           <KeyTester config={keybinds.config} />
           <DictationKeyNotices />
           <ShortcutList keybinds={keybinds} />
+          <KeybindingsSettingsSection />
           <OptionsCard voiceConfig={keybinds.config} />
         </div>
       </div>

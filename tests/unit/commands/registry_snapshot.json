@@ -503,22 +503,22 @@
  },
  {
   "id": "wake-word-set",
-  "title": "Change wake word",
-  "method": "PUT",
-  "path": "/api/settings/wake-word",
+  "title": "Set wake listening",
+  "method": "POST",
+  "path": "/api/settings/wake-word/activation",
   "path_params": [],
-  "dangerous": false,
+  "dangerous": true,
   "worker_allowed": false,
   "ui_section": "settings",
-  "description_sha256": "0e89a64d68ce28f3f01a1a1a7a3f4ca7c1a690c55ab15ae7128dd75a00add826",
-  "params_sha256": "43f8c67f0d44f263a64d2007fa8eac94bd63f92d120f581095a2f15eda0c877d",
+  "description_sha256": "91d9acc1fad136ab5ee9bad4b50e107561e4c9e261a546e654f61e09691c8d5f",
+  "params_sha256": "529f2ac93e33efcfb92541c82aee200127615fc51a1e6a1e3517d73cc3df83ea",
   "voice_aliases": {
-   "de": "23ab360cac685f5a846d440ea101edbf65348fd2fa7bcb63cbd7a1399dd1856a",
+   "de": "27f400b4544d54461d8278d54a01303e91d086b2c19c99c5f17cf73c4f00e2c7",
    "en": [
-    "change my wake word to nova"
+    "turn on wake word listening"
    ],
-   "es": "a0b30fe1e109886d159f72ec99eb98a9040c488ef19aa394779523f2e7588072",
-   "pt": "b2260b0c44db76b395fadf8f5eed3c73ceefa381468d43370032a5dee29dd1cb"
+   "es": "264561f81c7aa0fbb52b20a2606a75a2057c990ee4769fa731844580a50632ab",
+   "pt": "4428802134878b144d089fca98a9576130d39d211095c87d282383d78985a1d6"
   }
  },
  {

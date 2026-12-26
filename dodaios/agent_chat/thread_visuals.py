@@ -46,19 +46,19 @@ VISUAL_TOKENS: Final[tuple[str, ...]] = (
 _COLOURS: Final[str] = ", ".join(f"`var(--{name})`" for name in VISUAL_TOKENS)
 
 VISUALS_GUIDE: Final[str] = (
-    "Visuals: this chat draws what you show, so explain with a picture when one says it "
-    "better than a paragraph: how parts connect, a flow, a comparison, numbers, a layout. "
-    "A fenced `mermaid` block is drawn as a diagram; prefer it for flows, sequences and "
-    "structures. A fenced `svg` or `html` block is drawn in place as a figure instead of "
-    "being shown as code: write a complete `<svg>` with a viewBox, or a self-contained "
-    "HTML fragment with inline CSS, no external files, at most about 700px wide. Scripts "
-    "in it run only after the person clicks, so draw with static HTML, CSS and SVG. For "
-    f"colours use {_COLOURS} and set no background of your own, then it reads in light "
-    "and dark; a visual with fixed colours is shown on a white page. A picture or a "
-    "self-contained HTML page you saved is shown where you write `![short title](path)`: "
-    "save it in the system temp folder, or in this folder when the person wants to keep "
-    "it. One visual per point, after a sentence that says what it shows; never repeat "
-    "its markup as text, and add none where a sentence is enough."
+    "Visuals: use a fenced `mermaid` diagram when clearer than prose. Prefer mindmap for "
+    "connected ideas, flowchart for steps. Other supported headers: agentflow-beta, "
+    "swimlane-beta, sequenceDiagram, stateDiagram-v2, gantt, timeline, kanban, journey, "
+    "xychart-beta, pie, sankey-beta, treemap-beta, radar-beta, quadrantChart, venn-beta, "
+    "treeView-beta, gitGraph, architecture-beta, C4Context, block, classDiagram, erDiagram, "
+    "requirementDiagram, usecase-beta, eventmodeling, ishikawa-beta, cynefin-beta, "
+    "wardley-beta, railroad-ebnf-beta, packet. Use free-form HTML or SVG visuals only "
+    "when explicitly requested, including saved pages and images. For those previews use "
+    "a fenced `svg` with a viewBox or self-contained `html` with inline CSS and no external "
+    f"files. Scripts run only after the person clicks. Use {_COLOURS} and no background. "
+    "Show saved pictures or pages with `![short title](path)` from the system temp folder "
+    "or this folder if asked to keep them. One visual per point, after a sentence that "
+    "says what it shows. Do not repeat its markup."
 )
 
 #: Claude Code's flag for text added to its system prompt.
@@ -72,8 +72,8 @@ def draws_visuals(session: Any) -> bool:
     return bool(kit_for(str(getattr(session, "surface", "") or "agent")).turn_prompts)
 
 
-def tell_claude_code(argv: list[str], session: Any) -> None:
-    """Add the guide to a Claude Code thread's system prompt, in place.
+def tell_claude_code(argv: list[str], session: Any, guide: str = VISUALS_GUIDE) -> None:
+    """Add ``guide`` to a Claude Code thread's system prompt, in place.
 
     The planner may already append text (the Dodaios tools' preamble); the
     guide joins it, since the flag counts once. A turn whose prompt comes from
@@ -83,10 +83,10 @@ def tell_claude_code(argv: list[str], session: Any) -> None:
         return
     if _APPEND_FLAG in argv:
         at = argv.index(_APPEND_FLAG) + 1
-        if at < len(argv) and VISUALS_GUIDE not in argv[at]:
-            argv[at] = f"{argv[at]} {VISUALS_GUIDE}"
+        if at < len(argv) and guide not in argv[at]:
+            argv[at] = f"{argv[at]} {guide}"
         return
-    argv += [_APPEND_FLAG, VISUALS_GUIDE]
+    argv += [_APPEND_FLAG, guide]
 
 
 __all__ = ["VISUALS_GUIDE", "VISUAL_FENCES", "VISUAL_TOKENS", "draws_visuals", "tell_claude_code"]

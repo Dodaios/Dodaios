@@ -47,6 +47,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -55,7 +57,7 @@ from typing import Any
 
 from loguru import logger
 
-from . import agent_sessions
+from . import agent_sessions, transcript_rows
 
 #: How many turns a transcript answers with. A conversation view is a window on
 #: the recent past; scrolling further back is a different feature with a
@@ -302,6 +304,62 @@ def _claude_file(session_id: str, home: Path | None) -> Path | None:
     if not projects.is_dir():
         return None
     return next(projects.glob(f"*/{session_id}.jsonl"), None)
+
+
+#: A record a sweep looked for and did not find is looked for again after this
+#: long, then twice as long each further miss, up to :data:`MISS_MAX_S`. A pane
+#: opened and never used has no record, and globbing a CLI's whole projects
+#: folder for it every two seconds is work that scales with idle panes.
+MISS_FIRST_S = 5.0
+MISS_MAX_S = 60.0
+
+#: (layout, session id, home) -> (look again at, current delay, epoch).
+_misses: dict[tuple[str, str, str], tuple[float, float, object]] = {}
+_misses_lock = threading.Lock()
+
+
+def locate(
+    layout: str,
+    session_id: str,
+    home: Path | None,
+    *,
+    epoch: object = None,
+    now: float | None = None,
+) -> Path | None:
+    """The record of ``session_id`` for a caller that asks on a clock.
+
+    ``layout`` is ``"claude"`` or ``"codex"``. A miss is remembered with
+    backoff (:data:`MISS_FIRST_S` doubling to :data:`MISS_MAX_S`), so a pane
+    whose CLI has written nothing yet does not glob the folder every sweep.
+    ``epoch`` is what makes a record likely to appear (the pane's last
+    submission): a different one forgets the miss and looks at once. Callers
+    that read once on a person's request use the finders directly.
+    """
+    finder = {"claude": _claude_file, "codex": _codex_file}.get(layout)
+    if finder is None or not session_id:
+        return None
+    key = (layout, session_id, str(home or ""))
+    moment = time.monotonic() if now is None else now
+    with _misses_lock:
+        missed = _misses.get(key)
+    if missed is not None and missed[2] == epoch and moment < missed[0]:
+        return None
+    path = finder(session_id, home)
+    with _misses_lock:
+        if path is not None:
+            _misses.pop(key, None)
+        else:
+            delay = MISS_FIRST_S
+            if missed is not None and missed[2] == epoch:
+                delay = min(missed[1] * 2.0, MISS_MAX_S)
+            _misses[key] = (moment + delay, delay, epoch)
+    return path
+
+
+def forget_misses() -> None:
+    """Drop every remembered miss — for tests and a registry torn down."""
+    with _misses_lock:
+        _misses.clear()
 
 
 def _claude_turns(session_id: str, home: Path | None) -> list[Turn] | None:
@@ -689,6 +747,7 @@ class _EventLog:
 
     def __init__(self, *, provider: str, live: bool) -> None:
         self.events: list[dict[str, Any]] = []
+        self._seq = 0
         self.provider = provider
         self.live = live
         self.model = ""
@@ -712,9 +771,9 @@ class _EventLog:
     # ----------------------------------------------------------------- core
     def _emit(self, kind: str, payload: dict[str, Any], ts: int) -> None:
         self.last_ms = max(self.last_ms, ts)
-        self.events.append(
-            {"seq": len(self.events) + 1, "ts_ms": ts, "kind": kind, "payload": payload}
-        )
+        # Counted, not measured: a kept log drops turns no answer shows any more.
+        self._seq += 1
+        self.events.append({"seq": self._seq, "ts_ms": ts, "kind": kind, "payload": payload})
 
     def _ensure_turn(self, ts: int) -> str:
         if self.turn_id is None:
@@ -986,226 +1045,14 @@ def _claude_events(sid: str, home: Path | None, live: bool, path: Path | None = 
     path0, path = path, path or _claude_file(sid, home)
     if path is None:
         return None
-    log = _EventLog(provider="claude", live=live)
-    for row in _rows(path):
-        # A sidechain is a sub-agent's, not this pane's: only an explicit ``path`` reads one.
-        if bool(row.get("isSidechain")) != (path0 is not None):
-            continue
-        kind = str(row.get("type") or "")
-        if kind == "permission-mode":
-            # The CLI's stance is a fact of the pane, stated by the pane; the
-            # chat's composer shows it where it shows the picked mode of a
-            # session it runs itself.
-            mode = row.get("permissionMode")
-            if isinstance(mode, str) and mode:
-                log.permission_mode = mode
-            continue
-        if kind == "mode":
-            # `plan` is a stance too, written under its own record kind.
-            mode = row.get("mode")
-            if mode == "plan":
-                log.permission_mode = "plan"
-            continue
-        if kind == "system" and row.get("subtype") == "turn_duration":
-            log.close_turn(_ts_ms(row.get("timestamp")) or log.last_ms)
-            continue
-        if kind == "attachment":
-            # A message the person typed while a turn ran: the CLI records it
-            # here and hands it to the model at its next step (mid-turn
-            # steering). Notices queued by the CLI itself carry another origin.
-            queued = _typed_while_working(row.get("attachment"))
-            if queued is not None:
-                log.user(
-                    _spoken(str(queued.get("prompt") or "")),
-                    _ts_ms(row.get("timestamp") or queued.get("timestamp")) or log.last_ms,
-                    queued=True,
-                )
-            continue
-        if kind not in ("user", "assistant"):
-            continue
-        message = row.get("message")
-        if not isinstance(message, dict):
-            continue
-        ts = _ts_ms(row.get("timestamp")) or log.last_ms
-        content = message.get("content")
-        if kind == "user":
-            # `isMeta` marks the harness writing in the user's name — command
-            # caveats, session notes — which no person typed.
-            if row.get("isMeta"):
-                continue
-            if isinstance(content, str):
-                if content in {
-                    "[Request interrupted by user]", "[Request interrupted by user for tool use]",
-                }:
-                    log.close_turn(ts, "cancelled")
-                    continue
-                log.user(_spoken(content), ts)
-                continue
-            if not isinstance(content, list):
-                continue
-            spoken: list[str] = []
-            for block in content:
-                if not isinstance(block, dict):
-                    continue
-                btype = str(block.get("type") or "")
-                if btype == "tool_result":
-                    log.tool_result(
-                        str(block.get("tool_use_id") or ""),
-                        block.get("content"),
-                        bool(block.get("is_error")),
-                        ts,
-                    )
-                elif btype == "text":
-                    spoken.append(str(block.get("text") or ""))
-            if spoken:
-                if any(text in {
-                    "[Request interrupted by user]", "[Request interrupted by user for tool use]",
-                } for text in spoken):
-                    log.close_turn(ts, "cancelled")
-                else:
-                    log.user(_spoken("\n\n".join(spoken)), ts)
-            continue
-
-        # assistant
-        model = message.get("model")
-        if isinstance(model, str) and model:
-            log.model = model
-        effort = row.get("effort")
-        if isinstance(effort, str) and effort:
-            log.effort = effort
-        mid = str(message.get("id") or row.get("uuid") or "")
-        row_id = str(row.get("uuid") or mid)
-        if isinstance(content, str):
-            log.text(content, row_id, ts)
-            log.usage(mid, message.get("usage"), ts)
-            if message.get("stop_reason") == "end_turn":
-                log.close_turn(ts)
-            continue
-        if not isinstance(content, list):
-            continue
-        for block in content:
-            if not isinstance(block, dict):
-                continue
-            btype = str(block.get("type") or "")
-            if btype == "thinking":
-                log.thinking(str(block.get("thinking") or ""), mid, ts)
-            elif btype == "text":
-                log.text(str(block.get("text") or ""), row_id, ts)
-            elif btype == "tool_use":
-                log.tool_call(
-                    str(block.get("id") or row_id),
-                    str(block.get("name") or "tool"),
-                    block.get("input"),
-                    ts,
-                )
-        log.usage(mid, message.get("usage"), ts)
-        if message.get("stop_reason") == "end_turn":
-            log.close_turn(ts)
-    log.finish()
-    return log
+    return transcript_rows.resumed_claude(path, live, sidechain=path0 is not None)
 
 
-def _codex_events(session_id: str, home: Path | None, live: bool) -> list[dict[str, Any]] | None:
+def _codex_events(session_id: str, home: Path | None, live: bool) -> _EventLog | None:
     path = _codex_file(session_id, home)
     if path is None:
         return None
-    log = _EventLog(provider="codex", live=live)
-    for row in _rows(path):
-        kind = str(row.get("type") or "")
-        payload = row.get("payload")
-        if not isinstance(payload, dict):
-            continue
-        ts = _ts_ms(row.get("timestamp")) or log.last_ms
-        if kind == "turn_context":
-            model = payload.get("model")
-            if isinstance(model, str) and model:
-                log.model = model
-            continue
-        if kind == "event_msg":
-            ptype = str(payload.get("type") or "")
-            if ptype == "task_complete":
-                error = payload.get("error")
-                if isinstance(error, dict) and error.get("message"):
-                    log.error = str(error["message"])
-                    log.close_turn(ts, "error")
-                else:
-                    log.close_turn(ts)
-            elif ptype == "turn_aborted":
-                log.close_turn(ts, "cancelled")
-            elif ptype == "token_count":
-                info = payload.get("info")
-                usage = (
-                    info.get("last_token_usage") or info.get("total_token_usage")
-                    if isinstance(info, dict)
-                    else None
-                )
-                if isinstance(usage, dict):
-                    counted = {
-                        key: int(usage[key])
-                        for key in _USAGE_KEYS
-                        if isinstance(usage.get(key), int | float)
-                        and not isinstance(usage.get(key), bool)
-                    }
-                    log.usage_total(counted, ts)
-            continue
-        if kind != "response_item":
-            continue
-        ptype = str(payload.get("type") or "")
-        # Tool items have different item IDs for the call and its output. Their
-        # shared call_id is the join key (also for custom/code-mode tools).
-        item_id = str(payload.get("call_id") or payload.get("id") or f"row-{len(log.events)}")
-        if ptype == "message":
-            role = str(payload.get("role") or "")
-            content = payload.get("content")
-            texts: list[str] = []
-            if isinstance(content, str):
-                texts.append(content)
-            elif isinstance(content, list):
-                texts.extend(
-                    str(block.get("text") or "")
-                    for block in content
-                    if isinstance(block, dict) and str(block.get("type") or "").endswith("text")
-                )
-            joined = "\n\n".join(t for t in texts if t)
-            if role == "user":
-                log.user(_spoken(joined), ts)
-            elif role == "assistant":
-                log.text(joined, item_id, ts)
-            # `developer` is the harness briefing the model — not conversation.
-        elif ptype in ("function_call", "local_shell_call", "custom_tool_call"):
-            # A custom tool (apply_patch) carries its body as `input`, not `arguments`.
-            arguments = payload.get("arguments", payload.get("input"))
-            if isinstance(arguments, str):
-                try:
-                    arguments = json.loads(arguments)
-                except (ValueError, TypeError):
-                    # Keep the raw string — the timeline prints either shape.
-                    pass
-            log.tool_call(
-                item_id,
-                str(payload.get("name") or payload.get("type") or "tool"),
-                arguments,
-                ts,
-            )
-        elif ptype in ("function_call_output", "custom_tool_call_output"):
-            output = payload.get("output")
-            is_error = False
-            if isinstance(output, dict):
-                is_error = bool(output.get("is_error") or output.get("error"))
-            log.tool_result(item_id, output, is_error, ts)
-        elif ptype == "reasoning":
-            parts: list[str] = []
-            for key in ("summary", "content"):
-                blocks = payload.get(key)
-                if isinstance(blocks, list):
-                    parts.extend(
-                        str(block.get("text") or "")
-                        for block in blocks
-                        if isinstance(block, dict) and block.get("text")
-                    )
-            log.thinking("\n\n".join(p for p in parts if p), item_id, ts)
-    log.finish()
-    return log
+    return transcript_rows.resumed_codex(path, live)
 
 
 _EVENT_READERS: dict[str, Callable[[str, Path | None, bool], _EventLog | None]] = {

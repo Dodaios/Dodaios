@@ -23,6 +23,7 @@ has never produced output simply comes back with no rows.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
 #: Panes per request — the office polls only the handful of monitors near its
@@ -46,8 +47,7 @@ class _Screen(Protocol):
 
 
 class _Transcript(Protocol):
-    @property
-    def screen(self) -> _Screen: ...
+    def reading(self) -> AbstractContextManager[_Screen]: ...
 
 
 class _Terminal(Protocol):
@@ -113,9 +113,10 @@ def _find(session: _Session, key: str) -> Any | None:
 
 def pane_screen(workspace_id: str, term: _Terminal) -> dict[str, Any]:
     """One pane's visible screen, trimmed and capped."""
-    screen = term.transcript.screen
-    rows = screen.display()
-    cursor = screen.visible_cursor
+    with term.transcript.reading() as screen:
+        rows = screen.display()
+        cursor = screen.visible_cursor
+        cols, height = screen.cols, screen.rows
     offset = max(0, len(rows) - MAX_ROWS)
     lines = [row[:MAX_COLS] for row in rows[offset:]]
     if cursor is not None:
@@ -126,8 +127,8 @@ def pane_screen(workspace_id: str, term: _Terminal) -> dict[str, Any]:
         "workspace_id": workspace_id,
         "key": term.key,
         "name": term.name,
-        "cols": min(screen.cols, MAX_COLS),
-        "rows": min(screen.rows, MAX_ROWS),
+        "cols": min(cols, MAX_COLS),
+        "rows": min(height, MAX_ROWS),
         "lines": lines,
         "cursor": list(cursor) if cursor is not None else None,
         # Changes exactly when the screen can have: a monitor redraws on it.

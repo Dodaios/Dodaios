@@ -40,8 +40,25 @@ def guard(changed: list[str]) -> list[str]:
     return [path for path in changed if PROTECTED.search(path.replace("\\", "/"))]
 
 
+_SECRET_ENV_SUBSTRINGS: Final[tuple[str, ...]] = (
+    "API_KEY",
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "PRIVATE_KEY",
+    "CREDENTIAL",
+    "AUTH",
+)
+
+
 def _env(worktree: Path) -> dict[str, str]:
-    env = dict(os.environ)
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k != "JARVIS_CONTROL_API_KEY"
+        and not any(marker in k.upper() for marker in _SECRET_ENV_SUBSTRINGS)
+    }
     paths = [str(worktree)]
     if (worktree / "src").is_dir():
         paths.insert(0, str(worktree / "src"))

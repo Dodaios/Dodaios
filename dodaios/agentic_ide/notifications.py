@@ -31,6 +31,8 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from loguru import logger
 
+from dodaios.core import view_invalidation
+
 from .activity import (
     RESIZE_SHADOW_S,
     STILL_S,
@@ -120,6 +122,11 @@ class Notification:
         }
 
 
+def _changed() -> None:
+    """Tell connected windows the notification list changed (they re-read it once)."""
+    view_invalidation.invalidate(view_invalidation.TOPIC_IDE_NOTIFICATIONS)
+
+
 class NotificationCenter:
     """The bounded list of entries, newest first. Event-loop only, not thread-safe."""
 
@@ -128,6 +135,7 @@ class NotificationCenter:
 
     def add(self, entry: Notification) -> Notification:
         self._entries.append(entry)
+        _changed()
         return entry
 
     def list(self) -> list[Notification]:
@@ -148,6 +156,8 @@ class NotificationCenter:
             # Frozen: replaced, not mutated, so a handed-out list keeps its content.
             self._entries[index] = Notification(**{**entry.to_dict(), "read": True})
             changed += 1
+        if changed:
+            _changed()
         return changed
 
     def clear(self, ids: Iterable[str] | None = None) -> int:
@@ -155,12 +165,16 @@ class NotificationCenter:
         if ids is None:
             dropped = len(self._entries)
             self._entries.clear()
+            if dropped:
+                _changed()
             return dropped
         wanted = {str(i) for i in ids}
         kept = [entry for entry in self._entries if entry.id not in wanted]
         dropped = len(self._entries) - len(kept)
         self._entries.clear()
         self._entries.extend(kept)
+        if dropped:
+            _changed()
         return dropped
 
     def forget_workspace(self, workspace_id: str) -> int:
@@ -197,9 +211,14 @@ class NotificationCenter:
         if dropped:
             self._entries.clear()
             self._entries.extend(kept)
+            _changed()
             return dropped
+        relabelled = False
         for index, entry in enumerate(kept):
+            relabelled = relabelled or entry is not self._entries[index]
             self._entries[index] = entry
+        if relabelled:
+            _changed()
         return 0
 
 
@@ -218,9 +237,30 @@ class _PaneWatch:
     #: Screen fingerprint at the previous sweep and when it last CHANGED (the detector).
     digest: str = ""
     changed_at: float = 0.0
+    #: The transcript and output generation ``digest`` was taken at.
+    output: tuple[Any, int] | None = None
     process_generation: int = 0
     moving_since: float | None = None
     stamped_working_at: float = 0.0
+
+
+def _output(term: Any) -> tuple[Any, int] | None:
+    """The pane's transcript and its output generation; None when it keeps none."""
+    transcript = getattr(term, "transcript", None)
+    generation = getattr(transcript, "generation", None)
+    return (transcript, generation) if isinstance(generation, int) else None
+
+
+def _same_output(before: tuple[Any, int] | None, now: tuple[Any, int] | None) -> bool:
+    """The same transcript object at the same generation: nothing was printed."""
+    return before is not None and now is not None and before[0] is now[0] and before[1] == now[1]
+
+
+def _digest(term: Any, watch: _PaneWatch | None, output: tuple[Any, int] | None) -> str:
+    """The pane's screen fingerprint, hashed again only once it printed something."""
+    if watch is not None and _same_output(watch.output, output):
+        return watch.digest
+    return screen_digest(term)
 
 
 def _stopped_at(term: Any, watch: _PaneWatch) -> float:
@@ -321,7 +361,8 @@ class ActivityWatcher:
     ) -> Notification | None:
         watch = self._panes.get(ident)
         process_generation = int(getattr(term, "process_generation", 0))
-        digest = screen_digest(term)
+        output = _output(term)
+        digest = _digest(term, watch, output)
         if watch is None or watch.process_generation != process_generation:
             # First sight: nothing is filed. The screen is recorded as still for a
             # LONG time; assuming movement would "stop" and ring for every quiet
@@ -342,6 +383,7 @@ class ActivityWatcher:
                 resume_needed=bool(getattr(term, "resume_continuation_needed", False)),
                 digest=digest,
                 changed_at=settled_at,
+                output=output,
                 process_generation=process_generation,
             )
             self._panes[ident] = watch
@@ -354,6 +396,7 @@ class ActivityWatcher:
             self._checkpoint_resume_state(term, activity, watch, now)
             return None
 
+        watch.output = output
         if digest != watch.digest:
             watch.digest = digest
             # A changed picture is movement unless it is a resize redraw (shadow
@@ -723,6 +766,15 @@ async def _run(registry: Registry) -> None:
                 await _publish_changes(registry)
             except Exception as exc:  # noqa: BLE001 - one bad pane must not end the sweep
                 logger.warning("Agentic IDE: pane notification sweep failed: {}", exc)
+            # A pane's recap line changed: windows re-read the state once
+            # instead of polling it every 4 s (ADR-0049, item 7). Its own guard,
+            # so a failing step above cannot silence recap notices for good.
+            try:
+                from .recap_feed import announce_changes
+
+                await announce_changes(registry)
+            except Exception as exc:  # broad-except: the fallback poll still delivers it  # noqa: BLE001
+                logger.warning("Agentic IDE: recap change check failed: {}", exc)
     except asyncio.CancelledError:  # pragma: no cover - shutdown
         raise
     finally:

@@ -83,7 +83,7 @@ def test_native_primary_origin_never_raises():
 
 
 # --------------------------------------------------------------------------- #
-# primary_monitor_raw_dpi — physical DPI for physical-size bar scaling          #
+# monitor_size_and_dpi_at — physical DPI for physical-size bar scaling          #
 # --------------------------------------------------------------------------- #
 def test_dpi_from_xrandr_line_parses_px_and_mm():
     # A real "connected primary" line: 3840 px over 630 mm → 25.4*3840/630.
@@ -106,7 +106,30 @@ def test_dpi_from_xrandr_line_none_when_no_physical_size():
     assert mon._dpi_from_xrandr_line("DP-1 disconnected") is None
 
 
-def test_primary_monitor_raw_dpi_never_raises():
-    # Best-effort: a real physical DPI (plausible float) or None on any host.
-    result = mon.primary_monitor_raw_dpi()
-    assert result is None or (isinstance(result, float) and 30.0 < result < 600.0)
+def test_monitor_size_and_dpi_at_never_raises():
+    # Best-effort: the monitor's size and a real physical DPI, or None on any host.
+    result = mon.monitor_size_and_dpi_at(0, 0)
+    if result is not None:
+        width, height, dpi = result
+        assert width > 0 and height > 0
+        assert dpi is None or isinstance(dpi, float)
+
+
+def test_x11_monitor_size_and_dpi_reads_the_monitor_under_the_point(monkeypatch):
+    class _Proc:
+        stdout = (
+            "Screen 0: minimum 320 x 200, current 6400 x 2160\n"
+            "DP-1 connected primary 2560x1440+0+0 (normal left) 590mm x 330mm\n"
+            "HDMI-1 connected 3840x2160+2560+0 (normal left) 630mm x 360mm\n"
+            "DP-2 connected (normal left inverted right x axis y axis)\n"
+        )
+
+    monkeypatch.setattr(mon.shutil, "which", lambda name: "/usr/bin/xrandr")
+    monkeypatch.setattr(mon.subprocess, "run", lambda *a, **k: _Proc())
+
+    assert mon._x11_monitor_size_and_dpi_at(100, 100) == (
+        2560, 1440, pytest.approx(25.4 * 2560 / 590)
+    )
+    assert mon._x11_monitor_size_and_dpi_at(3000, 100) == (
+        3840, 2160, pytest.approx(25.4 * 3840 / 630)
+    )

@@ -81,7 +81,7 @@ def _pipeline(bus: EventBus, *, watchdog_delay_s: float) -> SpeechPipeline:
     pinned to 1 here so the legacy "one discrete phrase per watchdog" contract
     these tests encode still holds; the multi-beat cadence has its own tests."""
     tts = FakeTTS()
-    pipe = SpeechPipeline(tts=tts, bus=bus, enable_whisper_wake=False)
+    pipe = SpeechPipeline(tts=tts, bus=bus)
     pipe._player = FakePlayer()  # type: ignore[assignment]
     pipe._spawn_watchdog_delay_s = watchdog_delay_s
     pipe._heartbeat_max_count = 1

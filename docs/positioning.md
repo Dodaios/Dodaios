@@ -1,226 +1,47 @@
-# Positioning: what Dodaios stands for
+# What Dodaios stands for
 
-Decided by the maintainer on 15 November 2026; the promise was last changed on
-3 December 2026. The README, the website and
-every launch text follow this page. What a public text may and may not say is
-in [positioning-claims.md](positioning-claims.md).
+README direction, December 23, 2026. The [earlier positioning notes](https://github.com/Dodaios/Dodaios/blob/731e3b85885c5cf8fa464262efe813b7882494a9/docs/positioning.md) preserve previous decisions and the history of the technical illustrations. Use the [claims guide](positioning-claims.md) when checking a public statement.
 
 ## Who it is for
 
-People who work with AI all day and already pay more than one AI company.
-Most are developers and technical founders. They run coding agents every day
-and use a chat assistant, a dictation tool and a documents tool beside them.
-
-They have enough tools. Each company they pay now builds its own app for
-everything, around its own models and its own account. So they work in two or
-three places, and none knows what happened in the others.
+Developers who already use one or more coding CLIs (Claude Code, Codex, Cursor CLI, OpenCode) and spend too much time babysitting tabs, repeating earlier decisions, and stitching results back together by hand.
 
 ## The promise
 
-> **The open-source desktop app with a voice-controlled, self-improving AI agent.**
-
-Use it word for word, and never alone: what Dodaios is always follows. In the
-README a one-sentence definition and the demo video follow it immediately;
-longer texts such as a launch post can use the full definition below.
-
-> Dodaios is a locally installed, open-source Python program that runs as a
-> desktop app or as a headless server with a browser UI on Windows, macOS and
-> Linux. It turns a personal AI assistant into the control center for the work
-> you do on your computer.
+> **Stop managing your coding agents by hand.**
 >
-> At its core is a "lead" assistant you can talk to by voice (wake word,
-> dictation, real-time spoken conversation and, as an early preview, phone
-> calls), by chat or from a paired phone. It isn't tied to one provider and
-> works with Claude, OpenAI, Gemini or local Ollama models. It handles tasks
-> itself through tools, computer use, plugins, CLIs and MCP servers. Above all,
-> it hands work off to coding agents. They run side by side in a built-in
-> Agentic IDE as real Claude Code or Codex terminals, on your computer or on
-> your own servers over SSH, each with a call sign you can address by name, plus
-> Git integration and task splitting. There is also a "society" of persistent,
-> named agents that message each other.
->
-> Long-running work is covered by memory (about you, the people around you and
-> the assistant's own persona), standing tasks, workflows, skills and opt-in
-> life admin. The assistant also makes its own outputs, such as documents,
-> slides, sheets and dashboards, and can propose and build the skills, routines
-> and agents it is missing. A trust layer sets hard limits: outside Bypass
-> permissions, moving money, handling credentials, permanent deletion and first
-> contact with someone new always need your confirmation. In short, Dodaios is
-> a voice-driven, locally running operating system for AI agents that makes one
-> assistant the conductor of your models, your coding agents and your own
-> computer.
+> Dodaios is your open-source personal AI agent for software development. Describe what you need by text or voice. It pulls earlier project decisions, writes repo-grounded briefs for Claude Code, Codex, Cursor CLI, and OpenCode on your own plans, keys, or local models, runs them in parallel, and brings the results back to one chat.
 
-The maintainer wrote the definition himself and settled on it late in the
-evening of 16 November 2026. On 3 December 2026 he replaced the one-liner
-and opening paragraph to lead directly with Dodaios's voice-controlled,
-self-improving AI agent, self-set learning goals, and all-in-one local
-open-source desktop app, keeping self-improvement grounded in the immutable
-judge measuring every change on the person's own work.
-A few places in the definition were
-adjusted so that each sentence is true in the code on main: phone calls are a
-preview, the coding agents (not the assistant) reach servers over SSH, life
-admin is opt-in, the self-building loop makes skills, routines and agents, and
-the hard limits do not hold in a chat set to Bypass permissions
-([positioning-claims.md](positioning-claims.md)). "Operating system for AI
-agents" is a figure of speech for what the app coordinates. Do not use it to
-say that Dodaios is an operating system, and do not name another product as
-the comparison.
-
-Earlier promises:
-
-- From 2 to 3 December 2026: "One desktop assistant for every model and
-  coding agent you already use." The maintainer replaced it with a direct
-  opening line leading with the voice-controlled, self-improving AI agent
-  and all-in-one open-source desktop app, paired with a concise opening
-  paragraph on self-set learning goals and the immutable judge.
-- From 25 November to 2 December 2026: "One self-improving AI agent that
-  manages them all." The maintainer replaced it with a clearer opening line
-  about using the models and coding agents the reader already pays for,
-  leaving self-improvement to the paragraph right below.
-- From 19 to 25 November 2026: "All your coding agents in one chat." The
-  maintainer replaced it in the README with the self-improving line.
-- On 19 November 2026: "Your chief of staff for coding agents."
-  The maintainer replaced it the same day with the one-chat line and wrote
-  a new first paragraph for the README to go with it.
-- On 18 November 2026: "All your coding agents, managed from one chat."
-  The maintainer replaced it the same evening with the chief-of-staff line.
-- On 18 November 2026: "Be the CEO, not the babysitter of your coding agents."
-  The maintainer replaced it the same evening with the one-chat line.
-- Briefly on 18 November 2026: "Stop babysitting terminals. One assistant
-  runs your coding agents for you." The maintainer replaced it the same day
-  with a shorter line about the reader's role.
-- From the evening of 16 November to 18 November 2026: "One voice-driven
-  assistant that directs your models, your coding agents and your computer.",
-  taken from the last sentence of the definition. The maintainer replaced it
-  with a line that names the reader's problem first: watching one terminal per
-  coding agent.
-- Earlier in the evening of 16 November 2026: "Your AI-native office. Talk,
-  write, build.", with the definition "Dodaios brings everything together: a
-  voice assistant that knows your work, Nodes for docs, slides and sheets, and
-  coding agents it runs for you. Open source, on your desktop, with the models
-  you already use." The maintainer replaced it with his own definition, which
-  says what the program is before what it holds.
-- Until the evening of 16 November 2026: "Talk to one assistant. It runs your
-  coding agents for you." It reduced Dodaios to one coding feature.
-- Until the morning of 16 November 2026: "One workspace for everything you do
-  with AI.", followed by a list of features in one sentence.
-
-The problem it solves, in the reader's own day: the work is spread over a chat
-app, a dictation app, a documents tool and a terminal per coding agent; none
-of them knows what the others did; so the person copies between them and keeps
-track. Dodaios puts it in one app on the computer, around one assistant that
-keeps track.
-
-Promise, definition and problem together hold the three things a model
-maker's own app does not offer:
-
-1. **Not one maker's.** Nine coding agents and eleven families of model
-   providers work in one window.
-2. **Yours.** Open source, on your computer, no Dodaios account, on the plans
-   and keys you already have.
-3. **One assistant, and you can talk to it.** It can look up what every agent
-   did.
+The personal assistant can look up earlier decisions and pass them to coding tools. Long histories are summarized and can miss older wording. [Conversation history](adr/0045-lead-keeps-one-endless-conversation.md) and [recall](lead-recall.md) explain the scope.
 
 ## How the README is built
 
-Updated by the maintainer on 1 December 2026 to put the working product first
-while keeping every measured claim and honest limitation intact:
+Lead with the core pain point and a two-sentence definition of what Dodaios is. Place the silent desktop walkthrough immediately below the opening, followed directly by copyable macOS/Linux and Windows install commands, direct desktop installers, and the standalone `dodaios` launch command.
 
-1. **Product and demo above the fold**: Logo, the exact promise, a one-sentence
-   definition of what Dodaios is, badges, a compact language toggle, and the
-   42-second 60 fps demo video right at the top.
-2. **Quick install immediately after the demo**: One-line commands for macOS,
-   Linux and Windows, with desktop installers, `pipx` and headless server flags
-   in a collapsible block.
-3. **Three-second scan ("Why Dodaios")**: The reader's problem first, followed
-   by four concrete rows pairing each capability with measured proof (1,393 PRs
-   from one person directing coding agents, -40 % memory tokens with 20/24
-   learner proposals declined, 11 provider families on existing plans/keys, and
-   the broader desktop app).
-4. **Inside the app**: Real dark-mode screenshots of the Agentic IDE, provider
-   onboarding and plugin catalog, alongside the orchestration diagram and a
-   summary of voice, tools, documents (nodes) and mobile.
-5. **How it works, benchmarks and limitations**: The weekly shipping chart
-   (light and dark mode), the three components + immutable judge diagram, the
-   reproducible offline benchmark table and commands, expandable plots and
-   real-installation numbers, and plain limitations.
-6. **Plans and keys, good to know, docs, contributing and license**: Answering
-   the three reader questions (plans/keys, local data + OAuth token service,
-   Bypass permissions vs. asking modes) directly.
-
-Every sentence about what Dodaios does is in the present tense and names
-something the code on main does. Nobody installs an idea. A number names its
-measure and its count of tasks; a gain whose range includes zero is written
-with its range and called "no loss" or "not proven", never "better". The
-sources are the table "What exists today" in
-[self-improvement.md](self-improvement.md), together with
-[self-change.md](self-change.md), [self-build.md](self-build.md) and
-[coding-run-verification.md](coding-run-verification.md). How each figure is
-made is in [readme-figures.md](readme-figures.md).
+Follow with concrete mechanisms ("Why Dodaios"), supported coding CLIs and model providers, a three-step quick start, and one candid "Good to know" section that answers subscription usage, local vs. cloud data flow, default permission modes, and current beta limits without hedging the opening. Preserve the language menu and contributor markers.
 
 ## Updating the README
 
-The README is a living document, and it changes only when the maintainer
-asks for an update, for example after new research or an architecture
-decision. A pull request for a feature does not touch it. The one exception
-is the contributors block, which its workflow rewrites.
+Update the README when the maintainer requests it. A feature pull request leaves it alone. The contributors workflow updates its own block. Keep those markers intact. Use absolute links in the root document because it also appears on the package page. Run `python scripts/ci/check_readme_absolute_urls.py` and check both mobile and desktop layouts.
 
-When an update is asked for:
+The translations in `docs/i18n/` follow only when the maintainer asks for them.
 
-1. Read the sources named above and what has landed since the last update.
-   A part moves out of "Limitations and future work" only when the code on
-   main does it.
-2. Measure again: run the commands in [readme-figures.md](readme-figures.md),
-   write the new values into `assets/readme/results.json` and draw the plots
-   with `python scripts/readme_figures.py`. The abstract, the tables and the
-   plots must show the same numbers.
-3. Make a figure that explains again when a component changed, from its
-   prompt in [readme-figures.md](readme-figures.md). Never draw one by hand as
-   boxes. Read every label in the result against the prompt.
-4. Bring in the new concepts or decisions the maintainer names, as a part of
-   the method when the code does it, else as a limitation.
-5. Run `python scripts/ci/check_readme_absolute_urls.py`.
-
-The translations in `docs/i18n/` follow only when the maintainer asks for
-them.
+Check claims against the stable build a visitor can install. Read the relevant technical sources and changes since the previous update. Before reusing a benchmark, repeat its commands in [README figures](readme-figures.md), update `assets/readme/results.json` and regenerate plots with `python scripts/readme_figures.py`. Keep the method, task count, uncertainty and date with each result. If a component changed, remake its illustration from the source prompt and verify its labels.
 
 ## The five pillars
 
-Each is something a person would otherwise open another tool for.
-
-| Pillar | What is there today |
+| What the developer wants | What to show |
 | --- | --- |
-| **An assistant that does the work** | Named by the person. 48 plugins, any MCP server, its own browser, computer use, a memory you can read, routines. It briefs coding agents and follows their work |
-| **Your coding agents, side by side** | Nine agents as chat threads and terminals, four threads side by side, teams of two to eight, an editor and a Git client, terminal agents on your own servers |
-| **Your voice, in every app** | A wake word, spoken conversation, dictation into any app. Wake word and dictation can run on the computer with no key |
-| **Docs, decks, sheets and whiteboards** | Seven kinds of node, each with its own editor: made from a sentence, edited by hand |
-| **With you when you leave the desk** | The same conversation in the phone app, in Telegram and in the person's own Slack app; with the person's Slack sign-in the assistant also reads and posts there |
+| Return to an earlier decision | The original exchange and the question that brings it back |
+| Explain the goal naturally | [Voice](product/start-here/start-your-first-voice-conversation.md) or chat with the assistant |
+| Hand work to a coding tool | A [brief](agent-briefs.md) with the relevant constraint and the developer's words |
+| Inspect the work | [Coding threads](agentic-ide-threads.md), the actual diff and the command that ran |
+| Decide what happens next | What failed, what is still unknown and what requires the person's judgment |
 
 ## How it differs
 
-The tool made for one job is usually better at that job. Dodaios differs in
-what it joins, and in whose it is.
+A developer with an efficient terminal workflow may have little reason to change. Parallel agents, model selection and voice input are available elsewhere. The question worth testing is whether returning to the same assistant saves someone from reconstructing a project decision without sacrificing accuracy.
 
-- **A model maker's own desktop app** covers much of the same ground with
-  that maker's models and account. Dodaios runs that maker's coding agent
-  too, next to the agents of other makers.
-- **Most tools that run many coding agents** stop at code. Dodaios adds the
-  assistant that briefs and follows them, the voice and the documents.
-- **An AI code editor** is built around the file you edit. Dodaios is built
-  around the work you hand out.
-- **A dictation app** types what you say. Here the same voice also reaches
-  an assistant that can act on it.
-- **A launcher with AI** answers and starts things. Dodaios keeps the work:
-  the threads, the documents, the memory.
-- **Most assistants in a messenger** have no place to work in. Dodaios is
-  the desktop that the messenger chat belongs to.
+Keep the model, task and permissions comparable. After an interruption, ask only whether the change can ship. Check the original decision, project, branch and actual output. Record every reminder. A correct guess from the code alone is weak evidence of recall. If an existing tool achieves the same result with the same effort, do not claim a switching advantage.
 
-In November 2026 we knew of no product that joins all four of these:
-
-- dictation into any app
-- the coding agents of several makers
-- documents that the assistant makes and a person edits
-- a chat in a messenger
-
-Each of the four has a strong specialist, and a reader judges each pillar
-against it. So say what each part does, and never that it is the best at it.
+For [coding run verification](coding-run-verification.md), a local test pass cannot establish the full verdict. Never imply that the default policy blocks a merge or that connected tools share the same permissions.

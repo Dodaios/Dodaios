@@ -44,7 +44,7 @@ class MultiSpawnTool:
         "properties": {
             "harness": {
                 "type": "string",
-                "enum": ["python-script", "screenshot"],
+                "enum": ["screenshot"],
                 "description": "Which harness to spawn N times.",
             },
             "prompts": {

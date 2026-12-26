@@ -171,19 +171,21 @@ def _fresh(ritual: Ritual, day: RitualDay | None, at_ms: int) -> bool:
 
 #: The assistant's command that lists the person's open pull requests.
 PULL_REQUESTS_TOOL: Final[str] = "pull-requests-list"
-def looks_only(name: str, args: dict[str, Any] | None = None) -> bool:
+def looks_only(
+    name: str, args: dict[str, Any] | None = None, *, folder: str = ""
+) -> bool:
     """Whether a call that asked for an approval in a gathering run only looks.
 
-    The vendor CLI's own looking tools (reading a file, a web page), as for a
-    standing task that watches, and every command of the app's registry that
-    is a plain read (a ``GET`` that is not marked dangerous): the list of the
-    person's pull requests, of their routines, of their rituals.
+    The vendor CLI's own looking tools (confined to ``folder`` when reading
+    files), as for a standing task that watches, and every command of the app's
+    registry that is a plain read (a ``GET`` that is not marked dangerous): the
+    list of the person's pull requests, of their routines, of their rituals.
     """
     from dodaios.core.mcp_names import TOOLS_SERVER_NAMES, own_cli_tool
     from dodaios.standing_tasks.service import run_may
 
     bare = str(name or "").strip()
-    if run_may(bare, dict(args or {}), autonomy="watch", folder=""):
+    if run_may(bare, dict(args or {}), autonomy="watch", folder=folder):
         return True
     tool = own_cli_tool(bare)
     if tool is None:
@@ -216,10 +218,12 @@ def answer_open_cards(service: Any, session_id: str) -> int:
         pending = list(service.pending_approvals(session_id))
         if not pending:
             return 0
+        session = service.store.get_session(session_id) if hasattr(service, "store") else None
+        folder = str(getattr(session, "cwd", "") or "")
         calls = getattr(service, "_approval_call", {})
         for approval_id in pending:
             name, args = calls.get(approval_id) or ("", {})
-            if looks_only(name, args):
+            if looks_only(name, args, folder=folder):
                 service.resolve_approval(session_id, approval_id, "allow")
                 continue
             refused += bool(

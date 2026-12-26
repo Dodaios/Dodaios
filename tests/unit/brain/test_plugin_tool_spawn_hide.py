@@ -1,12 +1,4 @@
-"""A connected plugin tool's turn must use the (router-only) plugin tool directly,
-not spawn a worker that can't reach it.
-
-Forensic 2026-06-27 (voice 17:44): "Schau mal nach was in meinem Google Calendar
-am 29. ist" (a German request to check the calendar) spawned a worker
-("a larger chunk of work") which has no google_calendar tool (plugin tools are
-router-tier only, AP-5/AP-14) and answered "I can't do that". ``_hide_spawn_when_
-plugin_tool_handles_turn`` drops the spawn vehicles on a calendar (plugin-tool)
-turn so the router calls the tool inline."""
+"""A connected developer plugin handles its own requests inline."""
 from __future__ import annotations
 
 import re
@@ -24,35 +16,35 @@ def _mgr() -> BrainManager:
 
 def _surface() -> dict:
     return {
-        "google_calendar": object(),
+        "linear/list_issues": object(),
         "search_web": object(),
         "spawn_worker": object(),
         "multi_spawn": object(),
     }
 
 
-def test_calendar_turn_hides_spawn_keeps_tool():
+def test_project_turn_hides_spawn_keeps_tool():
     m = _mgr()
     out = m._hide_spawn_when_plugin_tool_handles_turn(
-        _surface(), "Was habe ich heute für Termine?"  # i18n-allow
+        _surface(), "Which tickets are in my backlog?"
     )
-    assert "google_calendar" in out
+    assert "linear/list_issues" in out
     assert "search_web" in out  # inline answer path stays open
     assert "spawn_worker" not in out
     assert "multi_spawn" not in out
 
 
-def test_exact_failing_utterance_now_hides_spawn():
+def test_explicit_plugin_request_hides_spawn():
     m = _mgr()
     out = m._hide_spawn_when_plugin_tool_handles_turn(
         _surface(),
-        "Schau mal bitte nach, was in meinem Google Calendar am 29. für Termine sind",  # i18n-allow
+        "List my open Linear tickets",
     )
     assert "spawn_worker" not in out and "multi_spawn" not in out
-    assert "google_calendar" in out
+    assert "linear/list_issues" in out
 
 
-def test_non_calendar_turn_keeps_spawn():
+def test_unrelated_turn_keeps_spawn():
     m = _mgr()
     surface = _surface()
     out = m._hide_spawn_when_plugin_tool_handles_turn(surface, "Erzähl mir einen Witz")  # i18n-allow
@@ -64,7 +56,7 @@ def test_artifact_build_request_keeps_spawn():
     m = _mgr()
     m._research_wants_artifact = lambda _t: True  # type: ignore[method-assign]
     out = m._hide_spawn_when_plugin_tool_handles_turn(
-        _surface(), "Erstelle mir einen Kalender-Report als Datei"
+        _surface(), "Write a sprint report as a file"
     )
     assert "spawn_worker" in out
 
@@ -73,7 +65,7 @@ def test_explicit_subagent_vehicle_keeps_spawn():
     m = _mgr()
     m._force_spawn_pattern = re.compile(r"deep dive|subagent", re.I)
     out = m._hide_spawn_when_plugin_tool_handles_turn(
-        _surface(), "Mach einen deep dive in meinen Kalender"
+        _surface(), "Do a deep dive into my Linear tickets"
     )
     assert "spawn_worker" in out
 
@@ -85,4 +77,4 @@ def test_no_plugin_tool_in_surface_keeps_spawn():
     out = m._hide_spawn_when_plugin_tool_handles_turn(
         surface, "Was habe ich heute für Termine?"  # i18n-allow
     )
-    assert "spawn_worker" in out  # no calendar tool present => don't hide
+    assert "spawn_worker" in out  # no issue tool present => don't hide

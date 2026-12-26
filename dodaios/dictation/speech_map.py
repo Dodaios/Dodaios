@@ -18,8 +18,11 @@ every pause.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -119,29 +122,28 @@ def _hysteresis(probabilities: np.ndarray) -> np.ndarray:
     return flags
 
 
-class SpeechMapper:
-    """Builds a :class:`SpeechMap` from the recording as it arrives."""
+_SHARED_SESSION_LOCK = threading.Lock()
+_SHARED_SESSION: Any = None
+_SHARED_SESSION_FAILED = False
 
-    def __init__(self) -> None:
-        self._pending = np.zeros(0, dtype=np.float32)
-        self._probabilities: list[float] = []
-        self._levels: list[float] = []
-        #: Frame-wise "speech" as judged while the audio arrived.
-        self._live: list[bool] = []
-        self._speaking = False
-        self._speech_frames = 0
-        self._peak = 0.0
-        self._total_samples = 0
-        self._session = None
-        self._state: np.ndarray | None = None
-        self._context: np.ndarray | None = None
-        self._model_failed = False
 
-    def _ensure_model(self) -> bool:
-        if self._session is not None:
-            return True
-        if self._model_failed:
-            return False
+def load_shared_speech_model() -> Any | None:
+    """Load and cache the stateless Silero ONNX ``InferenceSession`` once per process.
+
+    Per-dictation LSTM state and context live on each :class:`SpeechMapper`
+    instance, so sharing the immutable ONNX session avoids spending 1-4 s
+    creating a new session on every dictation start.
+    """
+    global _SHARED_SESSION, _SHARED_SESSION_FAILED
+    if _SHARED_SESSION is not None:
+        return _SHARED_SESSION
+    if _SHARED_SESSION_FAILED:
+        return None
+    with _SHARED_SESSION_LOCK:
+        if _SHARED_SESSION is not None:
+            return _SHARED_SESSION
+        if _SHARED_SESSION_FAILED:
+            return None
         try:
             import onnxruntime
 
@@ -153,20 +155,68 @@ class SpeechMapper:
             options = onnxruntime.SessionOptions()
             options.inter_op_num_threads = 1
             options.intra_op_num_threads = 1
-            self._session = onnxruntime.InferenceSession(
+            _SHARED_SESSION = onnxruntime.InferenceSession(
                 str(path), providers=["CPUExecutionProvider"], sess_options=options
             )
-            self._state = np.zeros((2, 1, 128), dtype=np.float32)
-            self._context = np.zeros((1, _CONTEXT), dtype=np.float32)
         except Exception as exc:  # noqa: BLE001 - the loudness detector takes over
-            self._model_failed = True
-            self._session = None
+            _SHARED_SESSION_FAILED = True
+            _SHARED_SESSION = None
             log.info(
                 "Dictation speech model unavailable (%s: %s); judging by loudness.",
                 type(exc).__name__,
                 exc,
             )
+            return None
+        return _SHARED_SESSION
+
+
+async def warm_speech_model() -> bool:
+    """Load the shared Silero ONNX session off the asyncio event loop."""
+    if _SHARED_SESSION is not None:
+        return True
+    if _SHARED_SESSION_FAILED:
+        return False
+    return (await asyncio.to_thread(load_shared_speech_model)) is not None
+
+
+class SpeechMapper:
+    """Builds a :class:`SpeechMap` from the recording as it arrives."""
+
+    def __init__(self, *, allow_sync_load: bool = True) -> None:
+        self._pending = np.zeros(0, dtype=np.float32)
+        self._probabilities: list[float] = []
+        self._levels: list[float] = []
+        #: Frame-wise "speech" as judged while the audio arrived.
+        self._live: list[bool] = []
+        self._speaking = False
+        self._speech_frames = 0
+        self._peak = 0.0
+        self._total_samples = 0
+        self._session: Any = None
+        self._state: np.ndarray | None = None
+        self._context: np.ndarray | None = None
+        self._model_failed = False
+        self._allow_sync_load = bool(allow_sync_load)
+
+    def _ensure_model(self) -> bool:
+        if self._session is not None:
+            return True
+        if self._model_failed:
             return False
+        session = _SHARED_SESSION
+        if session is None:
+            if _SHARED_SESSION_FAILED:
+                self._model_failed = True
+                return False
+            if not self._allow_sync_load:
+                return False
+            session = load_shared_speech_model()
+            if session is None:
+                self._model_failed = True
+                return False
+        self._session = session
+        self._state = np.zeros((2, 1, 128), dtype=np.float32)
+        self._context = np.zeros((1, _CONTEXT), dtype=np.float32)
         return True
 
     def _score(self, frame: np.ndarray) -> float:
@@ -320,6 +370,12 @@ class SpeechMapper:
         last = min(len(self._live), -(-end // _FRAME))
         return sum(self._live[first:last]) * _FRAME / SAMPLE_RATE
 
+    def ending_speech(self, start: int, end: int) -> float:
+        """Check the final map before reusing a reading made during a pause."""
+        first = max(0, start // _FRAME)
+        flags, _ = self._flags()
+        return float(flags[first : -(-end // _FRAME)].sum()) * _FRAME / SAMPLE_RATE
+
     def _flags(self) -> tuple[np.ndarray, str]:
         levels = np.asarray(self._levels, dtype=np.float32)
         probabilities = np.asarray(self._probabilities, dtype=np.float32)
@@ -337,7 +393,15 @@ class SpeechMapper:
         # with; it is then kept whole rather than cut on a guess.
         if threshold >= peak:
             threshold = peak * _ENERGY_PEAK_SHARE
-        return levels >= threshold, "energy"
+        flags = levels >= threshold
+        # A loud earlier syllable must not set the gate for a soft ending.
+        # Recover sustained sound above room tone after established speech.
+        # The span builder still rejects isolated clicks and short noise.
+        if flags.any():
+            last = int(np.flatnonzero(flags)[-1]) + 1
+            quiet_gate = max(_ENERGY_ABSOLUTE_MIN, floor * _ENERGY_FLOOR_FACTOR)
+            flags[last:] = levels[last:] >= quiet_gate
+        return flags, "energy"
 
     def map(self, start: int = 0, end: int | None = None) -> SpeechMap:
         """The speech between two sample offsets, relative to ``start``."""

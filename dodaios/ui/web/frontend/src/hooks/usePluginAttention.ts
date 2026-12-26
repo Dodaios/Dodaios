@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { bootSettled } from "@/lib/bootStagger";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import type { CatalogPlugin, Plugin } from "@/views/plugins/pluginTypes";
 
 /** One plugin whose connection needs the person. */
@@ -27,10 +28,16 @@ const POLL_MS = 60_000;
 
 let current: PluginAttention = CALM;
 let timer: ReturnType<typeof setInterval> | null = null;
+let unsubscribeActivity: (() => void) | null = null;
+let lastCheckedAt = 0;
 let generation = 0;
 const listeners = new Set<() => void>();
 
-async function check(run: number): Promise<void> {
+async function check(run: number, force = false): Promise<void> {
+  if (!force && typeof document !== "undefined" && (document.hidden || isWindowPaused())) {
+    return;
+  }
+  lastCheckedAt = Date.now();
   try {
     const res = await fetch("/api/marketplace/plugins", { cache: "no-store" });
     if (!res.ok) return;
@@ -72,6 +79,11 @@ function subscribe(listener: () => void): () => void {
     // Non-critical: the first check waits out the boot burst (see bootStagger).
     void bootSettled().then(() => check(run));
     timer = setInterval(() => void check(run), POLL_MS);
+    unsubscribeActivity = subscribeWindowActivity(() => {
+      if (!isWindowPaused() && Date.now() - lastCheckedAt >= POLL_MS) {
+        void check(run);
+      }
+    });
   }
   return () => {
     listeners.delete(listener);
@@ -79,6 +91,8 @@ function subscribe(listener: () => void): () => void {
       generation += 1;
       if (timer !== null) clearInterval(timer);
       timer = null;
+      unsubscribeActivity?.();
+      unsubscribeActivity = null;
       current = CALM;
     }
   };
@@ -86,7 +100,7 @@ function subscribe(listener: () => void): () => void {
 
 /** Read the plugin list again now, e.g. right after a reconnect. */
 export function refreshPluginAttention(): Promise<void> {
-  return listeners.size > 0 ? check(generation) : Promise.resolve();
+  return listeners.size > 0 ? check(generation, true) : Promise.resolve();
 }
 
 /**

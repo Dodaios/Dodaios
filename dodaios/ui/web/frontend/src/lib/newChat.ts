@@ -41,7 +41,8 @@ const FOCUS_ATTEMPTS = 30;
 export function focusChatComposer(): void {
   let attempts = 0;
   const tryFocus = () => {
-    const field = document.querySelector<HTMLElement>("[data-jarvis-chat-input]");
+    const field = document.querySelector<HTMLElement>(".dodaios-composer-textarea")
+      ?? document.querySelector<HTMLElement>("[data-jarvis-chat-input]");
     if (field) {
       field.focus();
       return;

@@ -15,7 +15,8 @@ feature "only adds a bit" until the app takes seconds to become usable.
 
 What it measures: the size of the ES module entry chunk that ``dist/index.html``
 actually references (never a guessed filename — ``dist/`` accumulates stale
-hashed chunks from earlier builds), plus the stylesheet it loads. Lazy chunks
+hashed chunks from earlier builds) together with every chunk that entry
+imports statically, plus the stylesheet it loads. Lazy chunks
 are deliberately NOT counted: they are the fix, and they load off the critical
 path.
 
@@ -75,6 +76,30 @@ def _kb(path: Path) -> float:
     return path.stat().st_size / 1024.0
 
 
+#: A chunk's STATIC imports of its siblings: ``from"./a.js"`` and the bare
+#: ``import"./a.js"``. A lazy ``import("./a.js")`` has a parenthesis and is not one.
+_STATIC_IMPORT_RE = re.compile(r"""(?:\bfrom|\bimport)\s*["']\./([^"']+\.js)["']""")
+
+
+def _startup_chunks(entry: Path) -> list[Path]:
+    """The entry and every chunk it imports statically, directly or through another.
+
+    These are all fetched and parsed before the first paint. Since 2026-12-15
+    the build keeps React and the icons in files of their own beside the
+    entry, so the entry file alone no longer says what a start costs.
+    """
+    seen: dict[str, Path] = {}
+    todo = [entry]
+    while todo:
+        chunk = todo.pop()
+        if chunk.name in seen or not chunk.is_file():
+            continue
+        seen[chunk.name] = chunk
+        text = chunk.read_text(encoding="utf-8", errors="replace")
+        todo.extend(chunk.parent / name for name in _STATIC_IMPORT_RE.findall(text))
+    return list(seen.values())
+
+
 def main() -> int:
     if not INDEX_HTML.is_file():
         print(f"SKIP: no frontend build at {INDEX_HTML} (run `npm run build`)")
@@ -99,7 +124,8 @@ def main() -> int:
     except ValueError:
         budget_kb = DEFAULT_ENTRY_BUDGET_KB
 
-    entry_kb = _kb(entry)
+    chunks = _startup_chunks(entry)
+    entry_kb = sum(_kb(chunk) for chunk in chunks)
 
     css_match = _CSS_RE.search(html)
     css_kb = 0.0
@@ -108,7 +134,10 @@ def main() -> int:
         if css.is_file():
             css_kb = _kb(css)
 
-    print(f"entry chunk : {entry.name}  {entry_kb:8.1f} KB  (budget {budget_kb:.0f} KB)")
+    print(
+        f"startup     : {entry.name} + {len(chunks) - 1} static chunk(s)"
+        f"  {entry_kb:8.1f} KB  (budget {budget_kb:.0f} KB)"
+    )
     if css_kb:
         print(f"stylesheet  : {css_kb:8.1f} KB  (not budgeted, reported for context)")
 

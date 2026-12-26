@@ -15,12 +15,16 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import logging
 import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 from dodaios.marketplace.token_store import Tokens
+
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Shared session shape — the frontend reads this to render the right dialog
@@ -87,6 +91,39 @@ ERROR_UNKNOWN = "unknown"
 """Anything else; retry may help."""
 
 
+_CLIENT_ERROR_CODES: tuple[str, ...] = (
+    "invalid_client",
+    "unauthorized_client",
+    # Google answers a deleted or disabled OAuth client with these
+    # codes instead of invalid_client. Unmapped, they fell through to
+    # the generic text and the refresh retried forever as transient.
+    "deleted_client",
+    "disabled_client",
+)
+
+_GRANT_REVOKED_MARKERS: tuple[str, ...] = (
+    "invalid_grant",
+    # Providers that report an expired or revoked refresh token with non-RFC
+    # error codes or descriptions (e.g. X answers HTTP 400 invalid_request
+    # with "Value passed for the token was invalid."; Slack, GitHub and DCR
+    # servers return token_revoked, expired_token, invalid_refresh_token,
+    # bad_refresh_token or invalid_token).
+    "invalid_refresh_token",
+    "bad_refresh_token",
+    "token_revoked",
+    "revoked_token",
+    "expired_token",
+    "token_expired",
+    "refresh_token_expired",
+    "invalid_token",
+    "value passed for the token was invalid",
+    "refresh token has expired",
+    "refresh token is invalid",
+    "token has been expired",
+    "token has been revoked",
+)
+
+
 def sanitize_provider_error(detail: str, *, limit: int = 160) -> str:
     """Normalize untrusted bodies without retaining any provider-supplied text.
 
@@ -96,24 +133,63 @@ def sanitize_provider_error(detail: str, *, limit: int = 160) -> str:
     lowered = detail.lower()
     if "access_denied" in lowered:
         message = "Authorization was declined. Try again when access is approved."
-    elif any(
-        code in lowered
-        for code in (
-            "invalid_client",
-            "unauthorized_client",
-            # Google answers a deleted or disabled OAuth client with these
-            # codes instead of invalid_client. Unmapped, they fell through to
-            # the generic text and the refresh retried forever as transient.
-            "deleted_client",
-            "disabled_client",
-        )
-    ):
+    elif any(code in lowered for code in _CLIENT_ERROR_CODES):
         message = "invalid_client: The provider does not accept this app registration."
-    elif "invalid_grant" in lowered:
+    elif any(marker in lowered for marker in _GRANT_REVOKED_MARKERS):
         message = "Authorization expired or was revoked. Connect again."
     else:
         message = "provider request failed"
     return message[:max(0, limit)]
+
+
+def refresh_expires_at(payload: Mapping[str, Any]) -> datetime | None:
+    """Return when the provider caps the refresh grant itself, if stated.
+
+    Some providers (Google in Testing status, Slack user grants, or time-capped
+    DCR servers) return ``refresh_token_expires_in``. Refreshing cannot extend
+    that ceiling, so callers persist it in ``Tokens.extra["refresh_expires_at"]``
+    instead of letting the grant expire days later without warning.
+    """
+    nested = payload.get("authed_user")
+    raw = (
+        nested.get("refresh_token_expires_in") if isinstance(nested, Mapping) else None
+    ) or payload.get("refresh_token_expires_in")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return None
+    try:
+        seconds = int(raw)
+    except ValueError:
+        log.debug("ignoring non-numeric refresh_token_expires_in from provider")
+        return None
+    if seconds <= 0:
+        return None
+    return datetime.now(UTC) + timedelta(seconds=seconds)
+
+
+def record_refresh_expiry(
+    extra: dict[str, str],
+    payload: Mapping[str, Any],
+    *,
+    plugin_id: str | None = None,
+    warn: bool = False,
+    hint: str = "",
+) -> datetime | None:
+    """Persist a provider-capped refresh lifetime into ``extra`` and optionally warn."""
+    grant_ends = refresh_expires_at(payload)
+    if grant_ends is None:
+        return None
+    extra["refresh_expires_at"] = grant_ends.isoformat()
+    if warn and plugin_id:
+        suffix = f" {hint}" if hint else ""
+        log.warning(
+            "plugin %s: the provider limits this sign-in to %.1f days (ends %s); "
+            "refreshing cannot extend it.%s",
+            plugin_id,
+            (grant_ends - datetime.now(UTC)).total_seconds() / 86_400,
+            grant_ends.isoformat(timespec="minutes"),
+            suffix,
+        )
+    return grant_ends
 
 
 class AuthHandler(Protocol):

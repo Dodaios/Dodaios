@@ -1,8 +1,10 @@
 import { useMemo } from "react";
 import { isChartFenceLine } from "@/lib/chartSpec";
+import { visualFenceLanguage } from "@/lib/visualFence";
 import { cn } from "@/lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { linkBareThreadCodes } from "./chatLinks";
+import { MessageHoverActions } from "./MessageHoverActions";
 import "./leadConversation.css";
 
 /**
@@ -37,7 +39,7 @@ export const REPLY_PROSE = cn(
 /** The person's own message in the conversation look, wherever it is drawn. */
 export const OWN_BUBBLE = "jarvis-chat-out jarvis-chat-tinted lead-bubble-own max-w-[80%] px-4 py-2";
 
-export type ReplyBlockKind = "para" | "list" | "code" | "chart" | "quote" | "heading" | "table" | "rule" | "reference";
+export type ReplyBlockKind = "para" | "list" | "code" | "chart" | "visual" | "quote" | "heading" | "table" | "rule" | "reference";
 export interface ReplyBlock { kind: ReplyBlockKind; text: string }
 export interface ReplyPart {
   text: string;
@@ -53,6 +55,11 @@ const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 function kindOf(lines: string[]): ReplyBlockKind {
   const first = lines[0];
   if (isChartFenceLine(first)) return "chart";
+  const fenceOpen = /^ {0,3}(?:`{3,}|~{3,})[ \t]*([^\s`~]*)/.exec(first);
+  if (fenceOpen) {
+    const end = lines.length > 1 && FENCE.test(lines[lines.length - 1]) ? -1 : undefined;
+    if (visualFenceLanguage(fenceOpen[1] ?? "", lines.slice(1, end).join("\n"))) return "visual";
+  }
   if (lines.some((line) => FENCE.test(line))) return "code";
   if (/^ {0,3}#{1,6}\s/.test(first)) return "heading";
   if (lines.length > 1 && lines[0].includes("|") && TABLE_RULE.test(lines[1])) return "table";
@@ -107,7 +114,7 @@ export function splitReply(markdown: string): ReplyPart[] {
   const written = charts ? blocks.reduce((sum, block) => sum + (block.kind === "chart" ? 0 : block.text.length + 2), 0) : text.length;
   const paragraphs = blocks.filter((block) => block.kind === "para").length;
   const note = written > MAX_MESSAGE_CHARS || paragraphs > MAX_MESSAGES
-    || blocks.some((block) => block.kind === "heading" || block.kind === "table" || block.kind === "reference");
+    || blocks.some((block) => block.kind === "heading" || block.kind === "table" || block.kind === "reference" || block.kind === "visual");
   // A document stays whole, its chart inside it. In a message the chart stands between the bubbles.
   if (note || !charts) return [{ text, note }];
   const parts: ReplyPart[] = [];
@@ -130,26 +137,54 @@ export function splitReply(markdown: string): ReplyPart[] {
  * right now: only then does a new bubble ease in, so a finished conversation
  * loads still.
  */
-export function LeadReply({ text, live = false }: { text: string; live?: boolean }) {
+export function LeadReply({
+  text,
+  live = false,
+  messageId,
+  author,
+}: {
+  text: string;
+  live?: boolean;
+  messageId?: string;
+  author?: string;
+}) {
   // A coding agent's code in the words ("#bddece") opens its thread.
   const parts = useMemo(() => splitReply(linkBareThreadCodes(text)), [text]);
   if (!parts.length) return null;
   return (
     <div data-testid="agent-text" className="lead-bubbles" data-live={live ? "" : undefined}>
-      {parts.map((part, index) => (
-        <div
-          key={index}
-          data-testid="lead-bubble"
-          data-note={part.note ? "" : undefined}
-          data-chart={part.chart ? "" : undefined}
-          // A message is a grey bubble; a document stays a card with an edge; a chart brings its own card.
-          className={cn("lead-bubble", part.chart ? "" : part.note ? "border border-border bg-card shadow-rim" : "jarvis-chat-in")}
-        >
-          <div className={REPLY_PROSE}>
-            <ChatMarkdown text={part.text} />
+      {parts.map((part, index) => {
+        const bubble = (
+          <div
+            data-testid="lead-bubble"
+            data-note={part.note ? "" : undefined}
+            data-chart={part.chart ? "" : undefined}
+            // A message is a grey bubble; a document stays a card with an edge; a chart brings its own card.
+            className={cn("lead-bubble", part.chart ? "" : part.note ? "border border-border bg-card shadow-rim" : "jarvis-chat-in")}
+          >
+            <div className={REPLY_PROSE}>
+              <ChatMarkdown text={part.text} />
+            </div>
           </div>
-        </div>
-      ))}
+        );
+        if (part.chart) return <div key={index} className="lead-bubble-row">{bubble}</div>;
+        return (
+          <div
+            key={index}
+            data-note-row={part.note ? "" : undefined}
+            className="lead-bubble-row group/bubble"
+          >
+            {bubble}
+            {!live ? (
+              <MessageHoverActions
+                text={part.text}
+                messageId={messageId}
+                author={author}
+              />
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }

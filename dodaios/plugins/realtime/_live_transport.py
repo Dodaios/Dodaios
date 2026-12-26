@@ -64,8 +64,9 @@ def websocket_connect_kwargs(connector: Any, *, sock: Any = None) -> dict[str, A
         return {}
     kwargs: dict[str, Any] = {"compression": None}
     if sock is not None:
+        # A supplied socket already selects direct transport. Before websockets
+        # 15, a proxy keyword leaks through to asyncio and aborts the handshake.
         kwargs["sock"] = sock
-        kwargs["proxy"] = None
     return kwargs
 
 
@@ -396,9 +397,10 @@ class PreparedTcpSocket:
         if not self._task.done():
             if wait_s <= 0:
                 return None
-            try:
-                await asyncio.wait_for(asyncio.shield(self._task), timeout=wait_s)
-            except (TimeoutError, asyncio.CancelledError, OSError):  # caller connects normally
+            # A slow or cancelled preparation can fall back to a normal connect.
+            # Cancellation of the call itself must reach the allocation owner.
+            done, _ = await asyncio.wait({self._task}, timeout=wait_s)
+            if not done:
                 return None
         if self._task.cancelled():
             return None

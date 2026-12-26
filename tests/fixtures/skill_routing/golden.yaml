@@ -56,32 +56,6 @@ skills:
       - text: "erzaehl mir was ueber konzentration und produktivitaet"
         reason: knowledge question, no activation intent
 
-  plugin-gmail:
-    positives:
-      - text: "lies mir meine neuen nachrichten im posteingang vor"
-        channel: trigger
-        lang: de
-        min_band: fire
-        source: authored
-      - text: "gibt es was neues in meinem postfach"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "check my inbox for anything important"
-        channel: relevance
-        lang: en
-        min_band: narrow
-        source: authored
-      - text: "schreib eine mail an das team"
-        channel: relevance
-        lang: de
-        min_band: narrow
-        source: authored
-    hard_negatives:
-      - text: "was ist Gmail eigentlich fuer ein dienst"
-        reason: definitional question about the app
-
   plugin-github:
     positives:
       - text: "zeig mir meine offenen pull requests"
@@ -103,23 +77,27 @@ skills:
       - text: "was ist eigentlich GitHub fuer eine plattform?"
         reason: definitional question (negative control, skill-routing eval)
 
-  plugin-google_calendar:
+  plugin-aws:
     positives:
-      - text: "was steht denn heute so im kalender"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "verschieb meinen termin auf morgen nachmittag"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "do i have any meetings this afternoon"
-        channel: trigger
+      - text: "inspect my aws cloud resources and costs"
+        channel: relevance
         lang: en
         min_band: narrow
         source: authored
+    hard_negatives:
+      - text: "was ist aws eigentlich fuer ein anbieter?"
+        reason: definitional question about the cloud provider
+
+  plugin-gitlab:
+    positives:
+      - text: "inspect open merge requests on my gitlab account"
+        channel: relevance
+        lang: en
+        min_band: narrow
+        source: authored
+    hard_negatives:
+      - text: "was ist gitlab eigentlich fuer eine plattform?"
+        reason: definitional question about the platform
 
   plugin-slack:
     positives:
@@ -254,19 +232,6 @@ skills:
         min_band: narrow
         source: authored
 
-  plugin-asana:
-    positives:
-      - text: "welche asana aufgaben stehen noch offen"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "assign that asana task to me"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-
   plugin-cloudflare:
     positives:
       - text: "aendere den dns eintrag bei cloudflare"
@@ -279,278 +244,6 @@ skills:
         lang: en
         min_band: narrow
         source: authored
-
-  plugin-google_drive:
-    positives:
-      - text: "such die datei in meinem google drive"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      # Genuine cross-skill collision, not a scorer defect: since plugin-dropbox
-      # started shipping, "share that <x> folder" describes both skills equally
-      # well and Dropbox wins on "share"/"folder". A human would ask which one
-      # too. Recorded as a gap rather than papered over with a threshold change.
-      - text: "share that drive folder with the team"
-        channel: relevance
-        lang: en
-        min_band: narrow
-        source: authored
-        known_gap: true
-
-  plugin-dropbox:
-    positives:
-      - text: "lade die datei in meine dropbox hoch"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "share the dropbox link with me"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-      - text: "such den vertrag in meiner dropbox"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "share that dropbox folder with anna"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-
-  plugin-home_assistant:
-    positives:
-      - text: "mach bitte das licht im wohnzimmer aus"
-        channel: relevance
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "turn the kitchen lights off please"
-        channel: relevance
-        lang: en
-        min_band: narrow
-        source: authored
-      - text: "stell die heizung im schlafzimmer auf 21 grad"
-        channel: relevance
-        lang: de
-        min_band: narrow
-        source: authored
-    hard_negatives:
-      - text: "was ist home assistant eigentlich fuer eine software"
-        reason: definitional question about the product, not a request to act
-
-  plugin-todoist:
-    positives:
-      - text: "trag das bitte in todoist ein"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "what is on my todoist list today"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-      - text: "setz milch auf meine todoist liste"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "what's due in todoist today"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-
-  plugin-clickup:
-    positives:
-      - text: "zeig mir die offenen clickup tasks"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "create a clickup task for that"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-      - text: "zeig mir meine clickup aufgaben"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "create a clickup task for the rewrite"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-
-  plugin-airtable:
-    positives:
-      - text: "schreib die zeile in die airtable basis"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "read the airtable records for me"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-      - text: "welche eintraege stehen in meiner airtable basis"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "update that airtable record"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-
-  plugin-canva:
-    positives:
-      - text: "mach mir ein neues design in canva"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "export that canva design as a pdf"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-      - text: "mach mir ein canva poster fuer den vortrag"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "export my canva design as a pdf"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-
-  plugin-higgsfield:
-    positives:
-      - text: "generier mir ein bild mit higgsfield"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "create a video with higgsfield"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-      - text: "mach mir einen character in higgs field"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-    hard_negatives:
-      - text: "was ist higgsfield eigentlich fuer ein dienst"
-        reason: definitional question about the product, not a request to act
-
-  plugin-cal_com:
-    positives:
-      - text: "wann ist mein naechster termin bei cal com"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "book a slot in cal com"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-      - text: "welche buchungen habe ich morgen in calcom"
-        channel: trigger
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "cancel my calcom booking on friday"
-        channel: trigger
-        lang: en
-        min_band: narrow
-        source: authored
-
-  # Two connectors, one domain (2026-08-18). Spotify keeps the generic
-  # "musik"/"music" trigger; YouTube Music triggers on its brand only and
-  # otherwise routes by relevance + the brain's connection-state veto. The
-  # positives below are the DISCRIMINATIVE phrasings each side owns; anything
-  # both could mean is deliberately not scored (it would be arbitrary).
-  plugin-spotify:
-    positives:
-      - text: "spiel mir was von radiohead"
-        channel: relevance
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "pausier mal kurz"
-        channel: relevance
-        lang: de
-        min_band: narrow
-        source: authored
-      - text: "what song is this"
-        channel: relevance
-        lang: en
-        min_band: narrow
-        source: authored
-      - text: "mach den naechsten song"
-        channel: relevance
-        lang: de
-        min_band: narrow
-        source: authored
-      # The generic music capture, moved here from plugin-youtube_music
-      # 2026-08-20: no brand word, so the shared music skill takes the turn and
-      # music_service.reroute_music_tool picks the connected service at execute
-      # time. Pinned so a future trigger edit cannot silently break the doctrine.
-      - text: "play my liked songs"
-        channel: trigger
-        lang: en
-        min_band: fire
-        source: authored
-    hard_negatives:
-      - text: "was ist spotify eigentlich fuer ein dienst"
-        reason: definitional question about the product, not a request to act
-
-  plugin-youtube_music:
-    positives:
-      # "play my liked songs" moved to plugin-spotify 2026-08-20. It carries no
-      # brand word, and a play-verb next to a music noun is the GENERIC music
-      # capture that plugin-spotify owns by design ("Generic capture lands
-      # here, then music_service swaps to the preferred connected connector" —
-      # plugin-spotify/SKILL.md, dodaios/core/music_service.py §3). Demanding a
-      # brand-only skill win a brand-less sentence asked the matcher to
-      # contradict the shipped routing doctrine; the connector is corrected at
-      # execute time by reroute_music_tool, which is the real boundary.
-      - text: "spiel meine playlist auf youtube music"
-        channel: trigger
-        lang: de
-        min_band: fire
-        source: authored
-      - text: "zeig mir meine likes"
-        channel: relevance
-        lang: de
-        min_band: fire
-        source: authored
-      - text: "add this to my chill playlist"
-        channel: relevance
-        lang: en
-        min_band: fire
-        source: authored
-      - text: "like diesen song"
-        channel: relevance
-        lang: de
-        min_band: narrow
-        source: authored
-    hard_negatives:
-      - text: "was ist youtube music eigentlich"
-        reason: definitional question about the product, not a request to act
 
   skill-creator:
     positives:

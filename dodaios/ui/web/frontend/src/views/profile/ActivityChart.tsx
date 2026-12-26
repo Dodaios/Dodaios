@@ -179,10 +179,13 @@ function Bars({
               >
                 <span
                   className={cn(
-                    "block w-full rounded-t-[4px] transition-colors duration-150",
+                    "profile-bar-in block w-full rounded-t-[4px] transition-[height,background-color] duration-200 ease-out",
                     dim ? "bg-[rgb(var(--accent-rgb)/0.38)]" : "bg-accent",
                   )}
-                  style={{ height: `${heightPct(w.total)}%` }}
+                  style={{
+                    height: `${heightPct(w.total)}%`,
+                    animationDelay: `${Math.min(i * 12, 180)}ms`,
+                  }}
                 />
               </div>
             );

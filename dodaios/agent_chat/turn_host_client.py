@@ -51,6 +51,10 @@ LIVE_HOST_PATIENCE_S = 10.0
 HOST_LOST_CODE = -1
 
 
+class _SpawnCancelled(Exception):
+    """Stop arrived before the spawn request was sent."""
+
+
 class TurnHandedOver(RuntimeError):
     """Another app process attached to the turn host and carries this turn on.
 
@@ -109,7 +113,7 @@ def _read_state(path: Path) -> dict[str, Any] | None:
 def _host_alive(state: dict[str, Any] | None) -> bool:
     from dodaios.terminal.pty_host_client import host_is_alive
 
-    return host_is_alive(state, module=MODULE)
+    return host_is_alive(state, module=MODULE, frozen_flag=FROZEN_FLAG)
 
 
 def host_running() -> bool:
@@ -339,6 +343,7 @@ class TurnHostClient:
         turns: list[dict[str, Any]],
         host_pid: int,
         build: str = "",
+        mcp_proxy_port: int = 0,
     ) -> None:
         self._reader = reader
         self._writer = writer
@@ -351,6 +356,8 @@ class TurnHostClient:
         self._next_rid = 1
         self._closed = False
         self.host_pid = host_pid
+        #: Loopback port of the turn host's resilient MCP reverse proxy (0 on older hosts).
+        self.mcp_proxy_port = int(mcp_proxy_port or 0)
         #: The host runs other code than this app (it outlives app updates).
         self.outdated = build != BUILD
         #: Spawns on their way to the host.
@@ -362,6 +369,27 @@ class TurnHostClient:
     def connected(self) -> bool:
         return not self._closed
 
+    def mcp_proxy_base_url(self) -> str | None:
+        """Loopback base URL of the host's resilient MCP proxy, or ``None``."""
+        if self._closed or self.mcp_proxy_port <= 0:
+            return None
+        return f"http://127.0.0.1:{self.mcp_proxy_port}"
+
+    def sync_mcp_upstream(self, base_url: str | None = None, *, ready: bool = True) -> None:
+        """Tell the host where this app's local MCP server listens and whether reattach is ready."""
+        if self._closed or self.mcp_proxy_port <= 0:
+            return
+        url = (base_url or "").strip()
+        if not url:
+            try:
+                from dodaios.core import runtime_refs
+
+                url = str(runtime_refs.get_api_base_url() or "").strip()
+            except (ImportError, AttributeError, RuntimeError) as exc:
+                log.debug("turn host: could not read api base url: %s", exc)
+                url = ""
+        self._send({"op": "set_mcp_upstream", "url": url, "ready": bool(ready)})
+
     async def spawn(
         self,
         argv: list[str],
@@ -372,12 +400,15 @@ class TurnHostClient:
         keep_stdin: bool,
         meta: dict[str, Any],
         close_stdin_on: str = "",
+        cancel: asyncio.Event | None = None,
     ) -> HostedCli:
         self._spawning += 1
         try:
             session_id = str(meta.get("session_id") or "")
             if session_id:
                 await self._kill_unattached_session_turns(session_id)
+            if cancel is not None and cancel.is_set():
+                raise _SpawnCancelled
             reply = await self._request(
                 {
                     "op": "spawn",
@@ -685,6 +716,7 @@ class TurnHostClient:
                     ok = False
                 if not ok and not cli.detached and cli.returncode is None:
                     cli._on_lost()
+            new_client.sync_mcp_upstream(ready=True)
         except asyncio.CancelledError:
             raise
         finally:
@@ -809,7 +841,12 @@ def _client_from(
 ) -> TurnHostClient:
     turns = [t for t in reply.get("turns") or () if isinstance(t, dict)]
     client = TurnHostClient(
-        reader, writer, turns, int(reply.get("pid") or 0), str(reply.get("build") or "")
+        reader,
+        writer,
+        turns,
+        int(reply.get("pid") or 0),
+        str(reply.get("build") or ""),
+        int(reply.get("mcp_proxy_port") or 0),
     )
     log.info("turn host attached (pid %s) — %d turn(s) held", client.host_pid, len(turns))
     return client
@@ -883,6 +920,29 @@ async def get_client(*, start: bool = True) -> TurnHostClient | None:
         return _client
 
 
+async def ensure_mcp_proxy(base_url: str | None = None) -> str | None:
+    """Start or attach to the turn host and return its resilient MCP proxy base URL.
+
+    Returns ``None`` when host mode is disabled, the host could not be reached,
+    or an older build still holds live turns.
+    """
+    client = await get_client(start=True)
+    if client is not None and client.outdated and client.holds_nothing():
+        client = await _renew_outdated(client)
+    if client is None or not client.connected:
+        return None
+    proxy_base = client.mcp_proxy_base_url()
+    if not proxy_base:
+        return None
+    client.sync_mcp_upstream(base_url, ready=True)
+    # Keep the older host attached for its existing turns. Its proxy may
+    # decode compressed tool lists twice, so new turns use the app directly
+    # until the host is idle and can be replaced.
+    if client.outdated:
+        return None
+    return proxy_base
+
+
 async def spawn(
     argv: list[str],
     *,
@@ -892,6 +952,7 @@ async def spawn(
     keep_stdin: bool,
     meta: dict[str, Any],
     close_stdin_on: str = "",
+    cancel: asyncio.Event | None = None,
 ) -> HostedCli | None:
     """Start ``argv`` in the turn host, or ``None`` when no host can take it."""
     client = await get_client(start=True)
@@ -899,6 +960,7 @@ async def spawn(
         client = await _renew_outdated(client)
     if client is None:
         return None
+    client.sync_mcp_upstream(ready=True)
     try:
         return await client.spawn(
             argv,
@@ -908,7 +970,11 @@ async def spawn(
             keep_stdin=keep_stdin,
             meta=meta,
             close_stdin_on=close_stdin_on,
+            cancel=cancel,
         )
+    except _SpawnCancelled:
+        log.debug("turn host: Stop cancelled the pending CLI launch")
+        return None
     except (ConnectionError, RuntimeError, OSError) as exc:
         log.warning("turn host: spawn refused (%s) — the CLI runs in-process", exc)
         return None
@@ -950,6 +1016,24 @@ def live_turn_ids() -> set[str]:
     if client is None or not client.connected:
         return set()
     return {str(cli.meta.get("turn_id") or "") for cli in client.live()} - {""}
+
+
+def restart_safe_turn_ids() -> set[str]:
+    """Turns the next app can find through the same host's state file."""
+    client = _client
+    if client is None or not client.connected or not host_available():
+        return set()
+    state = _read_state(_state_path())
+    if (
+        not state
+        or state.get("pid") != client.host_pid
+        or state.get("proto") != PROTOCOL_VERSION
+        or not state.get("port")
+        or not state.get("token")
+        or not _host_alive(state)
+    ):
+        return set()
+    return live_turn_ids() if client is _client else set()
 
 
 def live_processes() -> tuple[int, list[tuple[int, dict[str, Any]]]]:
@@ -1039,12 +1123,14 @@ __all__ = [
     "TurnHandedOver",
     "TurnHostClient",
     "detach_all",
+    "ensure_mcp_proxy",
     "get_client",
     "host_available",
     "host_running",
     "live_turn_ids",
     "may_hold_turns",
     "read_spool",
+    "restart_safe_turn_ids",
     "spawn",
     "spool_dir",
     "spooled_cli",

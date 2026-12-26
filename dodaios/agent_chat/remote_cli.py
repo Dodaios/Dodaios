@@ -194,6 +194,7 @@ class RemoteCliProcess:
         revoke: Callable[[], None] | None = None,
     ) -> None:
         self._process = process
+        self.remote_cwd = ""
         self._stack = stack
         self.stdin = _Stdin(process.stdin)
         self.stdout = process.stdout
@@ -289,7 +290,7 @@ def placement_note(computer: Any, remote_cwd: str, *, tools_connected: bool = Fa
     details = [
         part
         for part in (
-            getattr(facts, "hostname", None) and f"host name {facts.hostname}",
+            facts and getattr(facts, "hostname", None) and f"host name {facts.hostname}",
             getattr(facts, "os_name", None),
         )
         if part
@@ -486,6 +487,8 @@ async def spawn(
         # (measured), and a POSIX CLI may ignore the hang-up until it writes.
         await remote_os.run_script(opened, host, stop_command, timeout_s=30)
 
-    return RemoteCliProcess(
+    proc = RemoteCliProcess(
         process, stack, stop=stop, revoke=bridge.app.revoke if bridge is not None else None,
     )
+    proc.remote_cwd = remote_cwd
+    return proc

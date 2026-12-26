@@ -1,0 +1,13 @@
+schema_version = "1.0.0"
+id = "canopy_link"
+version = "0.5.0"
+name = "Canopy Link"
+tagline = "Send meshes and finished renders to the local Canopy studio"
+maintainer = "Dodaios"
+type = "add-on"
+tags = ["Import-Export"]
+blender_version_min = "5.0.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Deliver a model or finished render to the local Canopy inbox"

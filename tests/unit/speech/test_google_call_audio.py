@@ -80,6 +80,24 @@ async def test_words_said_before_the_client_hears_reach_it_first_and_faster(quic
         await closed(desk, client)
 
 
+async def test_open_line_before_the_microphone_handshake_keeps_first_words(quick):
+    pipe = FakeCallPipe()
+    desk = CallAudio(pipe, interruptions=True)
+    client = FakeCallClient(await desk.start())
+    try:
+        desk.open = True
+        first = tone(0.1, 1000)
+        pipe.microphone.say(first)
+        await until(lambda: desk._backlog == first)
+        await client.open_microphone()
+        await asyncio.wait_for(desk.server.taken.wait(), 2)
+        last = tone(0.1, 2000)
+        pipe.microphone.say(last)
+        assert await client.heard(len(first + last)) == first + last
+    finally:
+        await closed(desk, client)
+
+
 async def test_mute_and_a_dictation_beside_the_call_reach_the_client_as_silence(quick):
     pipe = FakeCallPipe()
     desk, client = await opened(pipe)

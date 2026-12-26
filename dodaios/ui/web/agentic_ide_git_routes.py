@@ -5,9 +5,13 @@ Endpoints (all under ``/api/agentic-ide/git``)::
     GET  /inspect             Branch, changes, ahead/behind, branches, worktrees
     GET  /changes             Changed files under a folder, with line counts
     GET  /diff                One file's change against the last commit
+    GET  /file-stats          Added/removed line counts across working tree and named commits
     GET  /overview            A workspace's branches with merged-into, PR and CI state
     GET  /session-status      GitHub branch, pull request and CI status per pane
     GET  /done-gate           The agent done gate's last verdict per pane (local files only)
+    GET  /thread-status       GitHub branch, pull request and CI status of an IDE thread
+    GET  /thread-done-gate    The agent done gate's last verdict for an IDE thread
+    POST /thread-status/batch Both of the above for many threads in one request
     GET  /branch/contents     A branch's own commits and changed files
     GET  /branch/diff         How a branch changed one file
     GET  /branch/editors      Where a branch's checkout can be opened on this computer
@@ -35,7 +39,9 @@ The older routes take the folder they work on — a workspace folder, a project
 path or a worktree. The Git tab's own actions (pull, switch, ``/branch/*``) take
 the id of an open workspace instead, so they can only ever act on a repository
 the person has open. All of them run git in the anyio threadpool (plain ``def``
-handlers), never on the event loop. Loopback-only like the rest of the IDE API.
+handlers), never on the event loop; the status routes the window polls use
+their own capacity limiter instead (see "status polling" below). Loopback-only
+like the rest of the IDE API.
 
 A failed git call answers 422 with ``{"detail": {"message", "code"}}`` so the
 UI can offer the follow-up it has for that code (``dirty`` → "remove anyway?").
@@ -43,10 +49,17 @@ UI can offer the follow-up it has for that code (``dirty`` → "remove anyway?")
 
 from __future__ import annotations
 
-from dataclasses import asdict
+import asyncio
+import time
+from collections.abc import Awaitable, Callable, Hashable
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, TypeVar
 
+import anyio
+from anyio import CapacityLimiter
+from anyio.lowlevel import RunVar
+from anyio.to_thread import run_sync
 from fastapi import APIRouter, HTTPException, Query, Request
 from loguru import logger
 from pydantic import BaseModel, Field
@@ -62,6 +75,8 @@ from dodaios.agentic_ide import (
     github_link,
     github_pulls,
     github_status,
+    pane_changes,
+    scm,
 )
 from dodaios.agentic_ide.git_ops import GitError, PrepareMode
 from dodaios.agentic_ide.session import Session, account_home, get_registry
@@ -70,6 +85,8 @@ from dodaios.agentic_ide.thread_folders import allowed_thread_folder
 from dodaios.ui.web.surface_security import is_loopback_request
 
 router = APIRouter(prefix="/api/agentic-ide/git", tags=["agentic-ide-git"])
+
+T = TypeVar("T")
 
 
 def _open_folders(app_state: Any = None) -> list[str]:
@@ -130,6 +147,7 @@ class CommitRequest(FolderRequest):
 
 class PullRequestRequest(FolderRequest):
     title: str = Field("", max_length=300)
+    body: str = Field("", max_length=20000)
     draft: bool = False
 
 
@@ -158,6 +176,7 @@ class DeleteBranchRequest(BranchRequest):
 class BranchPullRequestRequest(WorkspaceRequest):
     branch: str = Field("", max_length=300, description="Branch to open it from; current if empty")
     title: str = Field("", max_length=300)
+    body: str = Field("", max_length=20000)
     draft: bool = False
 
 
@@ -174,7 +193,7 @@ class RemoveWorktreeRequest(FolderRequest):
 @router.get("/inspect", summary="Git status, branches and worktrees of a folder")
 def inspect_folder(folder: str = Query(..., min_length=1)) -> dict:
     try:
-        return git_ops.inspect(folder).to_dict()
+        return git_ops.inspect(_repository_folder(folder)).to_dict()
     except GitError as exc:
         raise _fail(exc) from exc
 
@@ -198,14 +217,43 @@ def _thread_folder(folder: str) -> Path:
     return path
 
 
+def _repository_folder(raw: str, *, main_checkout: bool = False) -> Path:
+    """A grant for one subdirectory does not authorize its parent checkout."""
+    folder = _thread_folder(raw)
+    root = git_ops.repo_root(folder)
+    if root is not None:
+        _thread_folder(str(root))
+        if main_checkout:
+            main_root = git_ops.inspect(root).main_root
+            if main_root:
+                _thread_folder(main_root)
+    return folder
+
+
 @router.get("/diff", summary="How one file under a folder differs from the last commit")
 def folder_file_diff(
-    folder: str = Query(..., min_length=1), path: str = Query(..., min_length=1)
+    folder: str = Query(..., min_length=1),
+    path: str = Query(..., min_length=1),
+    commits: str = Query(""),
+    since_ms: int = Query(0, ge=0),
 ) -> dict:
     try:
-        return asdict(git_changes.file_diff(_thread_folder(folder), path))
+        return asdict(
+            git_changes.file_diff(_thread_folder(folder), path, commits=commits, since_ms=since_ms)
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/file-stats", summary="Added and removed line counts for changed files under a folder")
+def folder_file_stats(
+    folder: str = Query(..., min_length=1),
+    commits: str = Query(""),
+    since_ms: int = Query(0, ge=0),
+) -> dict:
+    return asdict(
+        git_changes.folder_file_stats(_thread_folder(folder), commits=commits, since_ms=since_ms)
+    )
 
 
 @router.get("/overview", summary="Branches of a workspace's repository with PR and CI state")
@@ -225,7 +273,154 @@ def workspace_overview(
     return git_overview.overview(folder, refresh=refresh, wait_for_github=False).to_dict()
 
 
+# ------------------------------------------------------------ status polling
+#
+# The pane headers and the thread list poll the routes below every 15–20 s for
+# every row. Each one reads git, a done-gate file or the chat store, so many
+# rows at once could fill the worker pool that click handlers share (ADR-0049,
+# item 16). They therefore run off the loop under their own capacity limiter,
+# and an answer that does not wait for a running read is kept for a few
+# seconds per thread or workspace, with identical requests in flight sharing
+# one read.
+
+#: Worker threads the status reads may hold at once, outside the shared pool.
+_STATUS_WORKERS = 4
+#: Worker threads that may sit waiting for a running GitHub read to land.
+_WAITING_WORKERS = 4
+#: Seconds an answer that did not wait for a read is served again as is.
+_STATUS_TTL_S = 3.0
+#: Answers kept at most; the oldest go first once there are more.
+_MAX_CACHED_ANSWERS = 1024
+#: Threads one batched request may name, per kind.
+_MAX_BATCH_IDS = 200
+#: Seconds after start before tabs behind the front one are read ahead.
+_READ_AHEAD_AFTER_S = 10.0
+_IMPORTED_AT = time.monotonic()
+
+_status_limiters: RunVar[tuple[CapacityLimiter, CapacityLimiter]] = RunVar(
+    "agentic_git_status_limiters"
+)
+
+
+def _limiters() -> tuple[CapacityLimiter, CapacityLimiter]:
+    """This event loop's (status, waiting) limiters, made on first use."""
+    pair = _status_limiters.get(None)
+    if pair is None:
+        pair = (CapacityLimiter(_STATUS_WORKERS), CapacityLimiter(_WAITING_WORKERS))
+        _status_limiters.set(pair)
+    return pair
+
+
+async def _off_loop(function: Callable[[], T], *, waiting: bool = False) -> T:
+    """Run ``function`` in a worker thread under the status routes' own limiter.
+
+    ``waiting`` work may block on a GitHub read for seconds; it has a limiter
+    of its own so it never holds up the quick answers.
+    """
+    status, wait = _limiters()
+    return await run_sync(function, limiter=wait if waiting else status)
+
+
+class _StatusCache:
+    """Recent answers by key, and the one read in flight per key.
+
+    A request whose answer is younger than the TTL gets it at once; one that
+    arrives while the same answer is being read waits for that read instead
+    of starting its own. Failures are never kept: the next request reads again.
+    """
+
+    def __init__(self, ttl: float = _STATUS_TTL_S) -> None:
+        self.ttl = ttl
+        self._answers: dict[Hashable, tuple[float, Any]] = {}
+        self._running: dict[Hashable, asyncio.Future[Any]] = {}
+
+    def clear(self) -> None:
+        self._answers.clear()
+
+    async def get(self, key: Hashable, read: Callable[[], Awaitable[T]]) -> T:
+        loop = asyncio.get_running_loop()
+        while True:
+            hit = self._answers.get(key)
+            if hit is not None and time.monotonic() - hit[0] < self.ttl:
+                return hit[1]
+            running = self._running.get(key)
+            if running is None or running.get_loop() is not loop:
+                break
+            try:
+                return await asyncio.shield(running)
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if not running.cancelled() or (task is not None and task.cancelling()):
+                    raise
+                # The request that was reading went away; read for this one.
+        shared: asyncio.Future[Any] = loop.create_future()
+        self._running[key] = shared
+        try:
+            value = await read()
+        except asyncio.CancelledError:
+            shared.cancel()
+            raise
+        except BaseException as exc:  # broad-except: handed on to the waiters, then re-raised
+            shared.set_exception(exc)
+            shared.exception()  # retrieved here, so an unshared failure is not reported twice
+            raise
+        finally:
+            if self._running.get(key) is shared:
+                del self._running[key]
+        shared.set_result(value)
+        self._store(key, value)
+        return value
+
+    def _store(self, key: Hashable, value: Any) -> None:
+        self._answers.pop(key, None)
+        self._answers[key] = (time.monotonic(), value)
+        while len(self._answers) > _MAX_CACHED_ANSWERS:
+            del self._answers[next(iter(self._answers))]
+
+
+def _status_cache(request: Request) -> _StatusCache:
+    """The app's answer cache; one per app, so a second app never sees the first's."""
+    state = request.app.state
+    cache = getattr(state, "agentic_git_status_cache", None)
+    if not isinstance(cache, _StatusCache):
+        cache = _StatusCache()
+        state.agentic_git_status_cache = cache
+    return cache
+
+
+def forget_status_answers(request: Request) -> None:
+    """Something changed on GitHub from this app: no kept answer predates it."""
+    _status_cache(request).clear()
+
+
+def _read_ahead_allowed() -> bool:
+    """Not in the first seconds after start, when the first screen is being drawn."""
+    return time.monotonic() - _IMPORTED_AT >= _READ_AHEAD_AFTER_S
+
+
 @router.get("/session-status", summary="Current GitHub branch, pull request and CI status per pane")
+async def session_github_status_route(
+    request: Request,
+    workspace_id: str = Query(..., min_length=1),
+    wait: float = Query(
+        0, ge=0, le=5, description="Seconds to wait for a read already running to finish"
+    ),
+    instant: bool = Query(
+        False, description="Answer from the last read at once; the caller asks again"
+    ),
+) -> dict:
+    """See :func:`session_github_status`; off the loop, under the status limiter."""
+    effective = wait if instant else _LEGACY_WAIT_S
+    if effective > 0:
+        return await _off_loop(
+            lambda: session_github_status(workspace_id, wait=wait, instant=instant), waiting=True
+        )
+    return await _status_cache(request).get(
+        ("session-status", workspace_id),
+        lambda: _off_loop(lambda: session_github_status(workspace_id, wait=0, instant=True)),
+    )
+
+
 def session_github_status(
     workspace_id: str = Query(..., min_length=1),
     wait: float = Query(
@@ -255,9 +450,11 @@ def session_github_status(
         raise HTTPException(status_code=404, detail="Workspace not found.")
     # The tabs behind this one are read ahead, and kept recent while this one
     # is shown, so a header there has its branch the moment someone switches.
-    for other in registry.sessions:
-        if other.id != workspace_id and github_status.due(other.id):
-            github_status.read_ahead(other.id, _pane_records(other))
+    # Not right after start: the first screen comes first.
+    if _read_ahead_allowed():
+        for other in registry.sessions:
+            if other.id != workspace_id and github_status.due(other.id):
+                github_status.read_ahead(other.id, _pane_records(other))
     return github_status.board(workspace_id, _pane_records(session), wait=wait)
 
 
@@ -285,7 +482,16 @@ def _pane_records(session: Session) -> list[PaneBranchRecord]:
 
 
 @router.get("/done-gate", summary="The agent done gate's last verdict per pane")
-def pane_done_gate(workspace_id: str = Query(..., min_length=1)) -> dict:
+async def pane_done_gate_route(
+    request: Request, workspace_id: str = Query(..., min_length=1)
+) -> dict:
+    """See :func:`pane_done_gate`; off the loop, under the status limiter."""
+    return await _status_cache(request).get(
+        ("done-gate", workspace_id), lambda: _off_loop(lambda: pane_done_gate(workspace_id))
+    )
+
+
+def pane_done_gate(workspace_id: str) -> dict:
     """What ``scripts/agent_done_gate.py`` last said about each pane's session.
 
     Read from the gate's own state files in the repository's git common dir,
@@ -327,8 +533,79 @@ def _thread_and_agent(request: Request, session_id: str) -> tuple[Any, str, str]
     return session, str(folder or ""), row.agent if row is not None else ""
 
 
+@router.get("/thread-commits", summary="Commits created by this coding thread and its agents")
+async def thread_commits(
+    request: Request, session_id: str = Query(..., min_length=1)
+) -> list[dict]:
+    from dodaios.ui.web.agent_chat_routes import _service
+
+    session, folder, _agent = await _off_loop(lambda: _thread_and_agent(request, session_id))
+    if not folder:
+        raise HTTPException(status_code=404, detail="Thread folder unavailable.")
+    store = _service(request).store
+    seq = await _off_loop(lambda: store.last_seq(session_id))
+    return await _status_cache(request).get(
+        ("thread-commits", session_id, folder, session.vendor_session, session.account_id, seq),
+        lambda: _off_loop(lambda: _read_thread_commits(session, folder, store)),
+    )
+
+
+def _read_thread_commits(session: Any, folder: str, store: Any) -> list[dict]:
+    from dodaios.agent_chat.service import resolve_runner
+    from dodaios.agent_chat.subagent_transcripts import discover_subagents
+
+    events = store.commit_events(session.session_id)
+    if session.forked_from:
+        # Forks copy earlier tool calls with the original event timestamps.
+        events = [event for event in events if event["ts_ms"] >= session.created_ms]
+    ids = pane_changes.confirmed_commit_ids(events)
+    if session.vendor_session:
+        runner = resolve_runner(
+            session.provider,
+            surface=session.surface,
+            runtime=session.runtime,
+            account_id=session.account_id or "",
+        )
+        # Inline agents are already in the store. Separate transcripts have
+        # independent call ids, so never pair calls and results across them.
+        for child in discover_subagents(
+            runner,
+            session.vendor_session,
+            since_ms=session.created_ms,
+            account_id=session.account_id or None,
+        ):
+            ids.update(pane_changes.confirmed_commit_ids(child.events))
+    try:
+        return [asdict(commit) for commit in scm.thread_commits(folder, ids)]
+    except GitError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@dataclass(frozen=True, slots=True)
+class _ThreadStatus:
+    """A thread's GitHub answer, with what is needed to wait for a newer one."""
+
+    key: str
+    record: PaneBranchRecord
+    answer: dict[str, Any]
+
+
+def _thread_status(request: Request, session_id: str, wait: float) -> _ThreadStatus:
+    record = thread_branch_record(request, session_id)
+    key = f"thread:{record.history_id}"
+    return _ThreadStatus(key, record, github_status.board(key, [record], wait=wait))
+
+
+async def _thread_status_now(request: Request, session_id: str) -> _ThreadStatus:
+    """The answer from the last read, shared by requests within the TTL."""
+    return await _status_cache(request).get(
+        ("thread-status", session_id),
+        lambda: _off_loop(lambda: _thread_status(request, session_id, 0)),
+    )
+
+
 @router.get("/thread-status", summary="GitHub branch, pull request and CI status of a thread")
-def thread_github_status(
+async def thread_github_status(
     request: Request,
     session_id: str = Query(..., min_length=1),
     wait: float = Query(
@@ -345,11 +622,19 @@ def thread_github_status(
     """
     if not instant:
         wait = _LEGACY_WAIT_S
+    if wait > 0:
+        found = await _off_loop(lambda: _thread_status(request, session_id, wait), waiting=True)
+        return found.answer
+    return (await _thread_status_now(request, session_id)).answer
+
+
+def thread_branch_record(request: Request, session_id: str) -> PaneBranchRecord:
+    """The same session evidence feeds the thread badge and the review page."""
     session, folder, agent = _thread_and_agent(request, session_id)
     from dodaios.ui.web.agent_chat_routes import _service
 
     store = _service(request).store
-    record = PaneBranchRecord(
+    return PaneBranchRecord(
         pane=THREAD_KEY,
         history_id=session.session_id,
         # Empty for a thread on another computer, or one whose worktree is gone
@@ -363,17 +648,16 @@ def thread_github_status(
         # CLI whose transcript is not read still has its work in its own record.
         events=lambda: store.list_events(session.session_id),
         events_stamp=lambda: store.last_seq(session.session_id),
+        # Only the new rows, for the evidence worker (ADR-0049, item 19).
+        events_after=lambda seq: store.list_events(session.session_id, after_seq=seq),
         # Verified pull requests persist in SQLite so icons survive restarts,
         # cache eviction, deleted branches and rotated CLI transcripts.
         saved_prs=lambda: store.list_thread_prs(session.session_id),
         on_prs=lambda items: store.save_thread_prs(session.session_id, items),
     )
-    return github_status.board(f"thread:{session.session_id}", [record], wait=wait)
 
 
-@router.get("/thread-done-gate", summary="The agent done gate's last verdict for a thread")
-def thread_done_gate(request: Request, session_id: str = Query(..., min_length=1)) -> dict:
-    """What ``/done-gate`` says about a pane, for an IDE thread, under ``thread``."""
+def _thread_done_gate(request: Request, session_id: str) -> dict:
     session, folder, _agent = _thread_and_agent(request, session_id)
     if not folder:
         return {"panes": {THREAD_KEY: None}}
@@ -381,6 +665,97 @@ def thread_done_gate(request: Request, session_id: str = Query(..., min_length=1
         pane=THREAD_KEY, folder=folder, session_id=session.vendor_session or ""
     )
     return {"panes": done_gate_status.board([record])}
+
+
+async def _thread_done_gate_now(request: Request, session_id: str) -> dict:
+    return await _status_cache(request).get(
+        ("thread-done-gate", session_id),
+        lambda: _off_loop(lambda: _thread_done_gate(request, session_id)),
+    )
+
+
+@router.get("/thread-done-gate", summary="The agent done gate's last verdict for a thread")
+async def thread_done_gate(request: Request, session_id: str = Query(..., min_length=1)) -> dict:
+    """What ``/done-gate`` says about a pane, for an IDE thread, under ``thread``."""
+    return await _thread_done_gate_now(request, session_id)
+
+
+class ThreadStatusBatchRequest(BaseModel):
+    session_ids: list[str] = Field(
+        default_factory=list, max_length=_MAX_BATCH_IDS, description="Threads for GitHub status"
+    )
+    done_gate_ids: list[str] = Field(
+        default_factory=list, max_length=_MAX_BATCH_IDS, description="Threads for the done gate"
+    )
+    wait: float = Field(
+        0, ge=0, le=5, description="Seconds to wait, in all, for reads already running to finish"
+    )
+
+
+def _failure(exc: Exception, what: str, session_id: str) -> dict[str, Any]:
+    """How one thread's failed answer reads in a batch: what its own route would answer."""
+    if isinstance(exc, HTTPException):
+        return {"status": exc.status_code, "detail": exc.detail}
+    logger.opt(exception=exc).warning("Git routes: {} of thread {} failed", what, session_id)
+    return {"status": 500, "detail": "Internal Server Error"}
+
+
+def _settle(found: dict[str, _ThreadStatus], wait: float) -> dict[str, dict[str, Any]]:
+    """Wait, ``wait`` seconds in all, for the reads still running to land."""
+    deadline = time.monotonic() + wait
+    settled: dict[str, dict[str, Any]] = {}
+    for session_id, item in found.items():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        settled[session_id] = github_status.board(item.key, [item.record], wait=left)
+    return settled
+
+
+@router.post("/thread-status/batch", summary="GitHub status and done gate of many threads at once")
+async def thread_status_batch(request: Request, req: ThreadStatusBatchRequest) -> dict:
+    """What ``/thread-status`` (with ``instant``) and ``/thread-done-gate`` answer
+    for each named thread, in one request, so the thread list asks once per
+    poll instead of once per row (ADR-0049, item 6).
+
+    ``threads`` and ``done_gate`` hold each thread's answer exactly as its own
+    route gives it; ``errors`` holds, per kind, the status and detail its own
+    route would have failed with (an unknown thread is a 404 there).
+    With ``wait`` the threads whose GitHub read is still running are waited
+    for, all of them together for at most that many seconds.
+    """
+    status_ids = list(dict.fromkeys(item for item in req.session_ids if item))
+    gate_ids = list(dict.fromkeys(item for item in req.done_gate_ids if item))
+    found: dict[str, _ThreadStatus] = {}
+    gates: dict[str, dict[str, Any]] = {}
+    errors: dict[str, dict[str, dict[str, Any]]] = {"threads": {}, "done_gate": {}}
+
+    async def read_status(session_id: str) -> None:
+        try:
+            found[session_id] = await _thread_status_now(request, session_id)
+        except Exception as exc:  # noqa: BLE001  # broad-except: logged; one thread fails alone
+            errors["threads"][session_id] = _failure(exc, "GitHub status", session_id)
+
+    async def read_gate(session_id: str) -> None:
+        try:
+            gates[session_id] = await _thread_done_gate_now(request, session_id)
+        except Exception as exc:  # noqa: BLE001  # broad-except: logged; one thread fails alone
+            errors["done_gate"][session_id] = _failure(exc, "done gate", session_id)
+
+    async with anyio.create_task_group() as group:
+        for session_id in status_ids:
+            group.start_soon(read_status, session_id)
+        for session_id in gate_ids:
+            group.start_soon(read_gate, session_id)
+    threads = {sid: found[sid].answer for sid in status_ids if sid in found}
+    pending = {sid: found[sid] for sid in threads if threads[sid].get("refreshing")}
+    if req.wait > 0 and pending:
+        threads.update(await _off_loop(lambda: _settle(pending, req.wait), waiting=True))
+    return {
+        "threads": threads,
+        "done_gate": {sid: gates[sid] for sid in gate_ids if sid in gates},
+        "errors": errors,
+    }
 
 
 # The editors a branch's checkout is offered in, when installed.
@@ -471,6 +846,7 @@ def open_branch(request: Request, req: OpenBranchRequest) -> dict:
         )
     from dodaios.platform import open_path
 
+    folder = _thread_folder(str(folder))
     if req.target == "folder":
         return {"opened": bool(open_path.open_file(folder)), "path": str(folder)}
     if req.target not in _BRANCH_EDITORS:
@@ -621,6 +997,21 @@ def bind_github_repository(req: BindingRequest) -> dict:
     return {"ok": True, "repo": req.repo.strip()}
 
 
+class ProjectSourceRequest(BaseModel):
+    source: Literal["new", "url"]
+    value: str = Field(..., min_length=1, max_length=2048)
+
+
+@router.post("/projects", summary="Initialize or clone into a new project folder")
+def start_project(req: ProjectSourceRequest) -> dict:
+    try:
+        return {"folder": str(github_clone.start_project(req.value, remote=req.source == "url"))}
+    except GitError as exc:
+        raise _fail(exc) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=422, detail="Could not create project folder.") from exc
+
+
 class CloneRequest(BaseModel):
     repo: str = Field(..., min_length=3, max_length=200, description="owner/name")
 
@@ -651,7 +1042,14 @@ def clone_github_repository(req: CloneRequest) -> dict:
 @router.post("/prepare", summary="Prepare a checkout for a new workspace or agent")
 def prepare_checkout(req: PrepareRequest) -> dict:
     try:
-        return git_ops.prepare(req.folder, req.mode, branch=req.branch, base=req.base).to_dict()
+        prepared = git_ops.prepare(
+            _repository_folder(req.folder, main_checkout=req.mode == "new_worktree"),
+            req.mode,
+            branch=req.branch,
+            base=req.base,
+        )
+        _thread_folder(prepared.folder)
+        return prepared.to_dict()
     except GitError as exc:
         raise _fail(exc) from exc
 
@@ -659,7 +1057,7 @@ def prepare_checkout(req: PrepareRequest) -> dict:
 @router.post("/commit", summary="Stage every change and commit it")
 def commit_changes(req: CommitRequest) -> dict:
     try:
-        sha = git_ops.commit_all(req.folder, req.message)
+        sha = git_ops.commit_all(_repository_folder(req.folder), req.message)
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True, "commit": sha}
@@ -668,7 +1066,7 @@ def commit_changes(req: CommitRequest) -> dict:
 @router.post("/push", summary="Push the current branch")
 def push_branch(req: FolderRequest) -> dict:
     try:
-        upstream = git_ops.push(req.folder)
+        upstream = git_ops.push(_repository_folder(req.folder))
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True, "upstream": upstream}
@@ -677,7 +1075,7 @@ def push_branch(req: FolderRequest) -> dict:
 @router.post("/fetch", summary="Fetch every remote")
 def fetch_remotes(req: FolderRequest) -> dict:
     try:
-        git_ops.fetch(req.folder)
+        git_ops.fetch(_repository_folder(req.folder))
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True}
@@ -686,10 +1084,35 @@ def fetch_remotes(req: FolderRequest) -> dict:
 @router.post("/pull-request", summary="Open a pull request for the current branch")
 def open_pull_request(req: PullRequestRequest) -> dict:
     try:
-        url = git_ops.create_pull_request(req.folder, title=req.title, draft=req.draft)
+        url = git_ops.create_pull_request(
+            _repository_folder(req.folder), title=req.title, body=req.body, draft=req.draft
+        )
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True, "url": url}
+
+
+class GeneratePrCopyRequest(BaseModel):
+    folder: str = Field(..., min_length=1)
+    branch: str = Field(default="")
+    base: str = Field(default="")
+
+
+@router.post(
+    "/pull-request/generate",
+    summary="Generate a PR title and description from branch diff",
+)
+async def generate_pull_request_copy(req: GeneratePrCopyRequest, request: Request) -> dict:
+    from dodaios.agentic_ide.git_ai_copy import generate_pr_copy, make_brain_completer
+
+    brain = getattr(getattr(request.app, "state", None), "brain_manager", None)
+    result = await generate_pr_copy(
+        str(await asyncio.to_thread(_repository_folder, req.folder)),
+        base=req.base,
+        branch=req.branch,
+        llm_complete=make_brain_completer(brain),
+    )
+    return result.to_dict()
 
 
 # The Git tab's actions. Each names an open workspace, never a path: the folder
@@ -774,7 +1197,7 @@ def delete_branch(req: DeleteBranchRequest, request: Request = None) -> dict:  #
 def _create_pull_request(folder: Path, req: BranchPullRequestRequest) -> str:
     """Push the branch if needed and open its pull request. Returns the URL."""
     return github_pulls.open_for_branch(
-        folder, branch=req.branch, title=req.title, draft=req.draft
+        folder, branch=req.branch, title=req.title, body=req.body, draft=req.draft
     )
 
 
@@ -792,7 +1215,7 @@ def open_branch_pull_request(req: BranchPullRequestRequest) -> dict:
 @router.post("/merge", summary="Merge the current branch back into its target")
 def merge_branch(req: MergeRequest) -> dict:
     try:
-        sha = git_ops.merge_back(req.folder, into=req.into)
+        sha = git_ops.merge_back(_repository_folder(req.folder, main_checkout=True), into=req.into)
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True, "commit": sha}
@@ -804,7 +1227,9 @@ def merge_branch(req: MergeRequest) -> dict:
     openapi_extra={"x-jarvis-dangerous": True},
 )
 def remove_worktree(req: RemoveWorktreeRequest, request: Request = None) -> dict:  # type: ignore[assignment]
-    if git_ops.worktree_in_use(req.worktree, _open_folders(_app_state(request))):
+    source = _repository_folder(req.folder, main_checkout=True)
+    target = _thread_folder(req.worktree)
+    if git_ops.worktree_in_use(str(target), _open_folders(_app_state(request))):
         raise HTTPException(
             status_code=422,
             detail={
@@ -815,7 +1240,7 @@ def remove_worktree(req: RemoveWorktreeRequest, request: Request = None) -> dict
         )
     try:
         summary = git_ops.remove_worktree(
-            req.folder, req.worktree, force=req.force, delete_branch=req.delete_branch
+            source, str(target), force=req.force, delete_branch=req.delete_branch
         )
     except GitError as exc:
         raise _fail(exc) from exc
@@ -825,7 +1250,34 @@ def remove_worktree(req: RemoveWorktreeRequest, request: Request = None) -> dict
 @router.post("/worktrees/prune", summary="Forget worktrees whose folders are gone")
 def prune_worktrees(req: FolderRequest) -> dict:
     try:
-        git_ops.prune_worktrees(req.folder)
+        git_ops.prune_worktrees(_repository_folder(req.folder))
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True}
+
+
+class ProjectScriptRunRequest(BaseModel):
+    folder: str = Field(..., min_length=1)
+    action_id: str = Field(default="")
+    mode: str = Field(default="action")
+
+
+@router.get("/project-scripts", summary="Read dodaios.json (or t3.json fallback) scripts")
+def get_project_scripts(folder: str) -> dict:
+    from dodaios.agentic_ide.project_scripts import load_project_scripts
+
+    return load_project_scripts(_thread_folder(folder)).to_dict()
+
+
+@router.post("/project-scripts/run", summary="Run a configured project script or worktree setup")
+def run_project_script(req: ProjectScriptRunRequest) -> dict:
+    from dodaios.agentic_ide.project_scripts import run_project_action, run_worktree_setup
+
+    if req.mode == "setup":
+        return run_worktree_setup(_thread_folder(req.folder)).to_dict()
+    if not req.action_id.strip():
+        raise HTTPException(status_code=422, detail="action_id is required")
+    try:
+        return run_project_action(_thread_folder(req.folder), req.action_id.strip()).to_dict()
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

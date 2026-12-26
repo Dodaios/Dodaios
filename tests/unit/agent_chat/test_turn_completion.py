@@ -193,6 +193,19 @@ async def test_plain_offer_is_corrected_once_without_reauthorizing_the_task(card
     assert await gate.next_prompt() is None
 
 
+async def test_denial_stops_an_approved_build(card_world):
+    from dodaios.agent_chat.events import plan_update_events
+
+    svc, handle, _ = card_world
+    gate = TurnCompletion(svc, handle, "Build", allow_correction=True, approved_plan=True)
+    steps = [{"step": "Build", "status": "completed"}, {"step": "Publish", "status": "pending"}]
+    for event in plan_update_events(handle.turn_id, "p", steps):
+        await gate.emit(event)
+    await gate.ask("c", "Publish", {}, "Publish files")
+    await gate.emit(make_event("turn_finished", {"status": "done", "usage": {}}))
+    assert await gate.next_prompt() is None
+
+
 async def test_denial_prevents_plain_offer_correction(card_world):
     _, _, gate = card_world
     await gate.ask("c", "Write", {}, "Write file")
@@ -394,3 +407,24 @@ async def test_chats_without_the_credential_tool_are_never_steered(card_world, m
     prompt = await gate.next_prompt()
     assert prompt is None or "society_request_credential" not in prompt
     assert not gate.credential_corrected
+
+
+def test_partial_stop_instead_of_finishing_catches_mid_task_pauses():
+    from dodaios.agent_chat.turn_completion import partial_stop_instead_of_finishing
+
+    assert partial_stop_instead_of_finishing(
+        "Create the report and save it to disk",
+        "I created the folder. Would you like me to write the rest?",
+    )
+    assert partial_stop_instead_of_finishing(
+        "Erstelle die Dateien und prüfe alles",  # i18n-allow
+        "Ordner ist angelegt. Soll ich weitermachen?",  # i18n-allow
+    )
+    assert not partial_stop_instead_of_finishing(
+        "Explain how caching works",
+        "Here is the first part. Would you like me to continue?",
+    )
+    assert not partial_stop_instead_of_finishing(
+        "Create the report and save it to disk",
+        "Done. The report is saved to report.md and all checks passed.",
+    )

@@ -8,6 +8,10 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from dodaios.appshot.hdr_recording import HdrCapture
 
 
 def emit(phase: str, **values: object) -> None:
@@ -31,7 +35,10 @@ def run(
         importlib.import_module(module)
     # Keep all Qt imports inside the desktop sidecar (headless/base boot is safe).
     from PySide6.QtCore import QObject, QRect, Qt, QTimer, Signal
-    from PySide6.QtGui import QImage, QPainter, QPen
+    from PySide6.QtGui import QImage, QPainter, QPen, QScreen
+
+    # Importing the backend in standby opens no capture device or portal.
+    from PySide6.QtMultimedia import QMediaCaptureSession, QScreenCapture, QVideoSink
     from PySide6.QtWidgets import (
         QApplication,
         QLabel,
@@ -40,17 +47,13 @@ def run(
         QWidget,
     )
 
-    from dodaios.appshot.picker.renderer import Picker, _SelectWindow
     from dodaios.appshot.recording_frame import owned_capture_image
-    from dodaios.appshot.recording_hud import RecordingHint, RecordingHud
+    from dodaios.appshot.recording_hud import RecordingHud
     from dodaios.appshot.recording_labels import LABELS
-    from dodaios.appshot.recording_options import RecordingOptions, effective_fps, output_size
-    from dodaios.appshot.region import selection_fractions
+    from dodaios.appshot.recording_options import RecordingOptions, effective_fps
+    from dodaios.appshot.recording_picker import RecordingPicker
     from dodaios.appshot.video_encoder import FirstFramePoster, VideoEncoder
     from dodaios.platform.probes import is_wayland
-
-    # Importing the backend in standby opens no capture device or portal.
-    importlib.import_module("PySide6.QtMultimedia")
 
     app = QApplication(["Dodaios — Screen recording"])
     from dodaios.platform.qt_sidecar import hide_from_dock
@@ -61,14 +64,14 @@ def run(
     preferences = RecordingOptions.model_validate(options or {})
 
     class ParentPipe(QObject):
-        stop = Signal()
+        stop = Signal(bool)
         start = Signal(dict)
 
         def read(self) -> None:
             try:
                 for line in sys.stdin:
                     if line.strip() == "stop":
-                        self.stop.emit()
+                        self.stop.emit(False)
                         continue
                     try:
                         command = json.loads(line)
@@ -78,7 +81,7 @@ def run(
                         self.start.emit(command)
             except OSError:
                 pass  # A closed pipe means the parent exited: always stop below.
-            self.stop.emit()
+            self.stop.emit(True)
 
     class Preview(QWidget):
         """Wayland crops the portal-approved source in a visible preview."""
@@ -137,65 +140,6 @@ def run(
             self.start = None
             self.update()
 
-    class RecordingSelectWindow(_SelectWindow):
-        """Finish a video selection immediately, without screenshot annotation tools."""
-
-        def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-            if event.button() != Qt.MouseButton.LeftButton or self._start is None:
-                return
-            end = event.position()
-            frac = selection_fractions(
-                self._start.x(), self._start.y(), end.x(), end.y(), self.width(), self.height()
-            )
-            self._start = None
-            self._end = None
-            if frac is not None:
-                self._owner.finish(self, frac)
-            else:
-                self.update()
-
-    class RecordingPicker(Picker):
-        def make_window(self, screen, frozen):
-            return RecordingSelectWindow(screen, frozen, self)
-
-        def start(self, *, shield: bool = False) -> None:
-            super().start(shield=shield)
-            for window in self._windows:
-                screen = window.screen_ref
-                dpr = screen.devicePixelRatio()
-                size = output_size(
-                    round(screen.size().width() * dpr), round(screen.size().height() * dpr),
-                    preferences.resolution,
-                )
-                screen_labels = dict(labels)
-                screen_labels["select"] += (
-                    f"\n{screen.name()} · {size[0]} × {size[1]} · "
-                    f"{effective_fps(preferences.fps, screen.refreshRate())} FPS · "
-                    f"{preferences.bitrate_mbps} Mbps"
-                )
-                panel = RecordingHint(
-                    window,
-                    screen_labels,
-                    lambda w=window: self.finish(w, (0, 0, 1, 1)),
-                    window.devicePixelRatioF(),
-                )
-                panel.move(max(0, (window.width() - panel.width()) // 2), 24)
-                panel.show()
-
-        def finish(self, window, frac) -> None:
-            if self._done:
-                return
-            self._done = True
-            for timer in self.findChildren(QTimer):
-                timer.stop()
-            for win in self._windows:
-                win.hide()
-            app.processEvents()
-            if window is None or frac is None:
-                session.stop()
-            else:
-                session.select(window.screen_ref, frac)
-
     class Session(QWidget):
         def __init__(self) -> None:
             super().__init__()
@@ -207,35 +151,37 @@ def run(
             self.stop_button = QPushButton(labels["cancel"])
             self.stop_button.clicked.connect(self.stop)
             self.layout_box.addWidget(self.stop_button)
-            self.encoder = None
-            self.screen = None
-            self.frac = None
-            self.started = None
+            assert output is not None
+            self.output = output
+            self.encoder: VideoEncoder | None = None
+            self.source_screen: QScreen | None = None
+            self.frac: tuple[float, float, float, float] | None = None
+            self.started: float | None = None
             self.reported = False
             self.finishing = False
             self.completed = False
             self.error = ""
-            self.last_image = None
+            self.last_image: QImage | None = None
             self.poster = FirstFramePoster()
-            self.hud = None
+            self.hud: RecordingHud | None = None
             #: Full-depth capture when the monitor runs HDR / wide gamut (Windows).
-            self.hdr = None
-            self.preview = None
-            self.capture = None
-            self.capture_session = None
-            self.sink = None
-            self.picker = None
+            self.hdr: HdrCapture | None = None
+            self.preview: Preview | None = None
+            self.capture: QScreenCapture | None = None
+            self.capture_session: QMediaCaptureSession | None = None
+            self.sink: QVideoSink | None = None
+            self.picker: RecordingPicker | None = None
             self.last_frame = 0.0
-            self.dimensions = None
+            self.dimensions: tuple[int, int] | None = None
             self.permission_checked = 0.0
             self.fps = effective_fps(preferences.fps, None)
-            self.refresh_hz = None
+            self.refresh_hz: float | None = None
             self.monitor_name = ""
             self.timer = QTimer(self)
             self.timer.setTimerType(Qt.TimerType.PreciseTimer)
             self.timer.timeout.connect(self.tick)
-            self.timer.start(max(1, 1000 // self.fps))
             self.selection_deadline = time.perf_counter() + 180
+            self.timer.start(180_000)  # No frame-rate wakeups during selection.
 
         def begin(self) -> None:
             emit("selecting")
@@ -243,19 +189,19 @@ def run(
                 self.show()
                 self.start_capture()
             else:
-                self.picker = RecordingPicker(app)
-                self.picker.start()
+                self.picker = picker
+                self.picker.begin(self, labels, preferences)
+                if self.finishing:
+                    return
                 # ``at`` lets the parent log press-to-visible across processes.
                 emit("selection_ready", at=time.time())
 
         def start_capture(self) -> None:
-            from PySide6.QtMultimedia import QMediaCaptureSession, QScreenCapture, QVideoSink
-
             self.capture_session = QMediaCaptureSession(self)
             self.capture = QScreenCapture(self)
             self.sink = QVideoSink(self)
-            if self.screen is not None:
-                self.capture.setScreen(self.screen)
+            if self.source_screen is not None:
+                self.capture.setScreen(self.source_screen)
             self.capture_session.setScreenCapture(self.capture)
             self.capture_session.setVideoSink(self.sink)
             self.sink.videoFrameChanged.connect(self.portal_frame)
@@ -278,6 +224,9 @@ def run(
             if image.isNull():
                 return
             self.last_image = image
+            if self.encoder is not None and self.encoder.first_frame_at is None:
+                self.tick()  # Hand over the first usable frame without waiting another tick.
+                self.timer.start()
             if is_wayland() and self.preview is None and self.frac is None:
                 self.label.setText(labels["preview"])
                 self.preview = Preview(image, self)
@@ -291,7 +240,8 @@ def run(
         def select(self, screen, frac) -> None:
             if self.finishing or self.frac is not None:
                 return
-            self.screen = screen
+            self.selected_at = time.perf_counter()
+            self.source_screen = screen
             self.frac = frac
             if self.preview is not None:
                 self.preview.hide()
@@ -306,29 +256,35 @@ def run(
                 # The portal does not expose the source's global screen position.
                 self.resize(290, 90)
                 self.show()
-            # Let the selection overlays disappear before capturing pixels.
-            QTimer.singleShot(250, self.start_encoder)
+            # Allow two display refreshes for the compositor to retire the
+            # overlays. No fixed quarter-second delay on high-refresh screens.
+            hz = screen.refreshRate() if screen is not None else None
+            delay = round(2000 / effective_fps(120, hz))
+            QTimer.singleShot(delay, self, self.start_encoder)
 
         def start_encoder(self) -> None:
             if self.finishing:
                 return
-            self.refresh_hz = self.screen.refreshRate() if self.screen is not None else None
-            self.monitor_name = self.screen.name() if self.screen is not None else ""
+            self.last_image = None  # Discard any pre-selection portal frame.
+            screen = self.source_screen
+            self.refresh_hz = screen.refreshRate() if screen is not None else None
+            self.monitor_name = screen.name() if screen is not None else ""
             self.fps = effective_fps(preferences.fps, self.refresh_hz)
             self.timer.setInterval(max(1, 1000 // self.fps))
             if self.hud is not None:
                 from dodaios.appshot.hdr_recording import choose_hdr_capture
 
                 # An HDR or wide-gamut monitor is read at full depth instead.
+                assert self.frac is not None
                 self.hdr = choose_hdr_capture(
-                    int(self.hud.frame.winId()), tuple(self.frac),
+                    int(self.hud.frame.winId()), self.frac,
                     preferences.resolution, self.fps,
                 )
             # Python 3.11's Windows monotonic clock can tick only every 15.6 ms.
             # QPC keeps 60/120 FPS frames and the audio epoch distinguishable.
             self.started = time.perf_counter()
             self.encoder = VideoEncoder(
-                output, options=preferences, fps=self.fps, epoch=self.started,
+                self.output, options=preferences, fps=self.fps, epoch=self.started,
                 hdr=self.hdr is not None,
             )
             self.encoder.start()
@@ -371,8 +327,8 @@ def run(
                     "The recorder did not receive usable frames. Check screen recording permission."
                 )
                 return
-            if self.screen is not None:
-                if effective_fps(preferences.fps, self.screen.refreshRate()) != self.fps:
+            if self.source_screen is not None:
+                if effective_fps(preferences.fps, self.source_screen.refreshRate()) != self.fps:
                     self.fail("The display refresh rate changed. Start a new recording.")
                     return
             if self.hdr is not None:
@@ -391,6 +347,7 @@ def run(
                 self.fail("The screen resolution changed. Start a new recording for the new size.")
                 return
             self.dimensions = size
+            assert self.frac is not None
             x, y, width, height = self.frac
             rect = QRect(
                 round(x * size[0]),
@@ -407,9 +364,13 @@ def run(
             self.report(elapsed)
 
         def report(self, elapsed: float) -> None:
+            assert self.encoder is not None
             if self.encoder.ready.is_set() and not self.reported:
                 self.reported = True
+                first = self.encoder.first_frame_at
                 emit("recording", width=self.encoder.size[0], height=self.encoder.size[1],
+                     first_frame_ms=round((first - self.selected_at) * 1000, 1) if first else None,
+                     confirmed_ms=round((time.perf_counter() - self.selected_at) * 1000, 1),
                      fps=self.fps, bitrate_mbps=preferences.bitrate_mbps,
                      system_audio=preferences.system_audio, display_name=self.monitor_name,
                      refresh_hz=self.refresh_hz)
@@ -437,10 +398,13 @@ def run(
                 self.hdr.stop()
             self.label.setText(labels["saving"])
             self.stop_button.setEnabled(False)
-            if self.encoder:
-                self.encoder.stop(max(0, time.perf_counter() - self.started))
+            if self.encoder is None:
+                self.finish()
+                return
+            assert self.started is not None
+            self.encoder.stop(max(0, time.perf_counter() - self.started))
             # A stuck native encoder cannot keep recording or leave an orphan.
-            QTimer.singleShot(15000, self.force_finish)
+            QTimer.singleShot(15000, self, self.force_finish)
 
         def force_finish(self) -> None:
             if self.encoder and not self.encoder.done.is_set():
@@ -455,7 +419,7 @@ def run(
             error = self.error or (self.encoder.error if self.encoder else "")
             if error:
                 emit("error", message=error)
-            elif self.encoder and output.is_file():
+            elif self.encoder and self.output.is_file():
                 emit(
                     "saved",
                     duration_s=round(self.encoder.duration, 1),
@@ -473,7 +437,17 @@ def run(
                 emit("cancelled")
             if self.hud is not None:
                 self.hud.close()
-            app.quit()
+            if error or closing or not standby:
+                app.quit()
+                return
+            # Drop every buffer and native capture object before announcing
+            # standby. Never reuse an encoder, its audio device or a timer.
+            self.hide()
+            self.poster.image = None
+            self.last_image = self.encoder = self.hdr = None
+            self.preview = self.picker = self.hud = None
+            self.destroyed.connect(retired)
+            self.deleteLater()
 
         def save_preview(self) -> dict:
             try:
@@ -493,16 +467,17 @@ def run(
                 560, 560, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
-            poster = output.with_suffix(".jpg")
+            poster = self.output.with_suffix(".jpg")
             if not thumbnail.save(str(poster), "JPG", 82):
                 return {}  # An optional poster failure does not invalidate the video.
-            screen = self.screen or app.primaryScreen()
+            screen = self.source_screen or app.primaryScreen()
             if screen is None:
                 return {}
+            area = screen.geometry()
             return {
                 "preview": True, "screen_name": screen.name(),
-                "monitor": list(screen.geometry().getRect()),
-                "rect": list(self.frac or (0, 0, 1, 1)),
+                "monitor": [area.x(), area.y(), area.width(), area.height()],
+                "rect": list(self.frac) if self.frac is not None else [0, 0, 1, 1],
             }
 
         def closeEvent(self, event) -> None:  # noqa: N802
@@ -512,17 +487,30 @@ def run(
             event.ignore()
             self.stop()
 
+    picker = RecordingPicker(app)
     session = None
     closing = False
     pipe = ParentPipe()
 
-    def stop() -> None:
-        nonlocal closing
-        closing = True
-        if session is None:
+    def retired() -> None:
+        nonlocal session
+        session = None
+        # The destroyed signal comes just before Qt destroys the children.
+        QTimer.singleShot(0, ready)
+
+    def ready() -> None:
+        if closing:
             app.quit()
         else:
+            emit("ready")
+
+    def stop(eof: bool = True) -> None:
+        nonlocal closing
+        closing = closing or eof
+        if session is not None:
             session.stop()
+        elif closing:
+            app.quit()
 
     def begin(command=None) -> None:
         nonlocal session, output, labels, preferences
@@ -561,40 +549,20 @@ def run(
             session.fail("Screen capture could not start. Check desktop support and permissions.")
 
     def warm_up() -> None:
-        """Pay Qt's first-window cost in standby, so the press opens the picker at once.
-
-        The first overlay, the first hint pill, fonts, style sheets and the
-        screen-grant read cost several hundred milliseconds once. Everything is
-        built off the glass (``WA_DontShowOnScreen``): no pixels are read, no
-        window appears and no permission is asked.
-        """
-        if session is not None or closing or is_wayland():
-            return
-        try:
-            RecordingPicker(app).warm_up()  # Reads the grant; paints one overlay off the glass.
-            probe = QWidget()
-            probe.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
-            box = QVBoxLayout(probe)
-            box.addWidget(QLabel(labels["portal"]))
-            box.addWidget(QPushButton(labels["cancel"]))
-            hint = RecordingHint(probe, dict(labels), lambda: None, probe.devicePixelRatioF())
-            hint.show()
-            probe.show()
-            app.processEvents()
-            probe.repaint()
-            probe.close()
-            probe.deleteLater()
-            app.processEvents()
-            # The picker takes the keyboard through this module on every press.
-            importlib.import_module("dodaios.platform.window_state")
-        except Exception as exc:  # noqa: BLE001 - only the first press pays the cost
-            sys.stderr.write(f"appshot-recording: warm-up failed ({exc!r}).\n")
+        """Create hidden native surfaces without reading or showing the desktop."""
+        if not is_wayland() and not closing:
+            try:
+                if sys.platform == "win32":
+                    importlib.import_module("dodaios.platform.window_state")
+                picker.prepare()
+            except Exception as exc:  # noqa: BLE001 - the first press retries
+                sys.stderr.write(f"appshot-recording: warm-up failed ({exc!r}).\n")
+        ready()
 
     pipe.stop.connect(stop)
     pipe.start.connect(begin)
     threading.Thread(target=pipe.read, name="appshot-recording-parent", daemon=True).start()
     if standby:
-        emit("ready")  # No Session, timers, pixels or permission prompts in standby.
         QTimer.singleShot(0, warm_up)
     else:
         QTimer.singleShot(0, begin)

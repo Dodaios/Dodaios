@@ -51,14 +51,12 @@ log = logging.getLogger(__name__)
 #: ``to_thread`` here is filesystem, subprocess and native-library calls, none of
 #: which get faster past a few dozen in flight. Matches CPython's own default
 #: ceiling so the change is a shape change, not a capacity change.
-MAX_WORKERS = 32
+MAX_WORKERS = 16
 
-#: Floor, independent of core count. The pool exists to absorb BLOCKING calls,
-#: and how many of those are in flight has nothing to do with how many cores the
-#: host has — a 2-core VPS still probes audio devices, scans folders and shells
-#: out to CLIs concurrently. CPython's ``cpu_count + 4`` would put such a host at
-#: 6 workers and reintroduce the growth stall this module exists to remove.
-MIN_WORKERS = 16
+#: Floor, independent of core count. Eight resident workers absorb concurrent
+#: blocking filesystem, subprocess and native-library calls without keeping
+#: dozens of idle OS threads pinned on desktop hosts.
+MIN_WORKERS = 8
 
 #: How long a prewarm worker parks before giving its thread back. Only an upper
 #: bound for a gate that is released within milliseconds — it exists so a
@@ -69,7 +67,7 @@ _PREWARM_TIMEOUT_S = 30.0
 def default_worker_count(cpu_count: int | None = None) -> int:
     """How many workers to keep resident."""
     cores = cpu_count if cpu_count is not None else (os.cpu_count() or 4)
-    return max(MIN_WORKERS, min(MAX_WORKERS, cores + 4))
+    return max(MIN_WORKERS, min(MAX_WORKERS, cores // 2))
 
 
 def prewarm(pool: ThreadPoolExecutor, workers: int) -> threading.Thread:
@@ -142,19 +140,14 @@ def install_prewarmed_default_executor(loop, *, workers: int | None = None):
 # that brings a few of them up at a moment nobody is waiting on.
 
 #: How long anyio keeps an idle worker once :func:`keep_anyio_workers_alive`
-#: ran — effectively for the life of the loop. anyio only prunes idle workers
-#: when it hands out the next job, and a pruned worker is a ``Thread.start()``
-#: on the loop later.
-ANYIO_KEEP_ALIVE_S = 10 * 365 * 24 * 3600
+#: ran — 5 minutes covers interactive bursts without pinning idle OS threads
+#: for the entire process lifetime.
+ANYIO_KEEP_ALIVE_S = 300
 
-#: How many anyio workers :func:`warm_anyio_worker_pool` brings up. Sync routes
-#: burst in handfuls (a section mounting asks for its settings, its lists and
-#: its status at once), and the slowest of them hold a worker for seconds, so
-#: a burst that arrives while the long ones are still running finds the pool
-#: empty and pays a ``Thread.start()`` on the loop — the very stall the warm-up
-#: exists to avoid. Matched to :data:`MAX_WORKERS` so a section can never be
-#: starved by another section that is mid-read.
-ANYIO_WARM_WORKERS = 32
+#: How many anyio workers :func:`warm_anyio_worker_pool` brings up. Eight
+#: resident workers cover mount-time bursts without spawning dozens of idle
+#: threads on boot.
+ANYIO_WARM_WORKERS = 8
 
 
 def keep_anyio_workers_alive() -> bool:

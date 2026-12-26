@@ -233,13 +233,22 @@ export function installPaneSizing(p: PanePorts, s: PaneState, a: ReturnType<type
       claimOwner: (deferredResize?.claimOwner ?? false) || claimOwner,
     };
     if (deferredResizeTimer !== undefined) return;
-    deferredResizeTimer = window.setTimeout(() => {
+    const applyDeferred = () => {
       deferredResizeTimer = undefined;
+      // A write handed over in slices is still ONE write from the agent (a
+      // replay, a flood flushed at once), and reflowing between two of its
+      // slices is the mid-parse reflow this wait exists to avoid. Its size
+      // is fixed, so it ends on its own: wait it out rather than give up.
+      if (!s.disposed && s.slicedWrites > 0) {
+        deferredResizeTimer = window.setTimeout(applyDeferred, RESIZE_PARSE_WAIT_MS);
+        return;
+      }
       const pending = deferredResize;
       deferredResize = null;
       if (s.disposed || !pending) return;
       applyResize(pending.claimOwner);
-    }, RESIZE_PARSE_WAIT_MS);
+    };
+    deferredResizeTimer = window.setTimeout(applyDeferred, RESIZE_PARSE_WAIT_MS);
   };
 
   s.resumeResize = () => {

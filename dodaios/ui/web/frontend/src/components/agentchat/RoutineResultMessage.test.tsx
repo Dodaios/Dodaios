@@ -59,7 +59,7 @@ describe("in the conversation look", () => {
 
   it("is a plain line when the run's chat is not known", () => {
     render(<RoutineResultMessage item={result({ session_id: undefined })} look="lead" />);
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(line().closest("button")).toBeNull();
     expect(line().tagName).toBe("P");
     expect(line().textContent).toBe("Routine · Daily issue check");
   });

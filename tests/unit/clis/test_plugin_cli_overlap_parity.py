@@ -22,7 +22,10 @@ def _cli_names() -> set[str]:
 
 
 def test_overlap_keys_are_real_plugin_ids():
-    unknown = set(PLUGIN_CLI_OVERLAP) - _plugin_ids()
+    # The native Workspace tools still share a CLI even after catalog retirement.
+    native = {"gmail", "google_calendar", "google_drive"}
+    assert all(PLUGIN_CLI_OVERLAP[name] == "gws" for name in native)
+    unknown = set(PLUGIN_CLI_OVERLAP) - _plugin_ids() - native
     assert not unknown, f"PLUGIN_CLI_OVERLAP keys not in plugin catalog: {unknown}"
 
 
