@@ -51,6 +51,7 @@ import time
 from typing import Any
 
 from dodaios.core.protocols import Transcript
+from dodaios.dictation import idle_release
 from dodaios.dictation.idle_release import DEFAULT_IDLE_MINUTES, IdleRelease
 from dodaios.dictation.recognition_io import (
     DecodeReader,
@@ -242,7 +243,10 @@ class LocalFinalSTT:
         self._cpu_only_host = False
         #: Releases the worker after ``idle_release_s`` without a dictation.
         self._idle = IdleRelease(
-            idle_release_s, self._release_idle_worker, name="dictation-final-idle"
+            idle_release_s,
+            self._release_idle_worker,
+            name="dictation-final-idle",
+            keep=lambda: idle_release.memory_is_ample(),
         )
         #: True from an idle release until the worker is up again (or its start
         #: failed): the engine is in front, it only has to start.

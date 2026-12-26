@@ -12,7 +12,12 @@ import { Notice, VoicePage } from "@/views/voice/kit";
 const ACTIVE_POLL_MS = 2000;
 
 /** The recognizer reasons the tab has a sentence for. */
-const ENGINE_NOTICES: ReadonlySet<string> = new Set(["no_key", "no_key_slow", "other_provider"]);
+const ENGINE_NOTICES: ReadonlySet<string> = new Set([
+  "no_key",
+  "no_key_slow",
+  "other_provider",
+  "provider_gone",
+]);
 
 /**
  * The Dictation tab: how to dictate, then what was dictated.

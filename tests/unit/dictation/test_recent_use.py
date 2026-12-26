@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from dodaios.dictation import recent_use
+from dodaios.dictation import idle_release, recent_use
 from dodaios.speech.pipeline import SpeechPipeline as Control
 
 
@@ -101,6 +101,7 @@ def test_the_engine_is_warmed_at_start_for_somebody_who_was_dictating(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("JARVIS_DICTATION_BOOT_WARMUP", raising=False)
+    monkeypatch.setattr(idle_release, "memory_is_ample", lambda: False)
     engine = _Engine()
     _boot_warmup(_pipeline(tmp_path, engine))
     assert engine.warmed == 0  # never dictated: no engine from boot
@@ -110,5 +111,23 @@ def test_the_engine_is_warmed_at_start_for_somebody_who_was_dictating(
     assert engine.warmed == 1
 
     _set_last_use(tmp_path, 3600.0)  # an hour ago: the engine had been given back
+    _boot_warmup(_pipeline(tmp_path, engine))
+    assert engine.warmed == 1
+
+
+def test_spare_memory_warms_the_engine_for_a_dictation_of_the_last_day(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("JARVIS_DICTATION_BOOT_WARMUP", raising=False)
+    monkeypatch.setattr(idle_release, "memory_is_ample", lambda: True)
+    engine = _Engine()
+    _boot_warmup(_pipeline(tmp_path, engine))
+    assert engine.warmed == 0  # never dictated: no engine, however much memory
+
+    _set_last_use(tmp_path, 3600.0)
+    _boot_warmup(_pipeline(tmp_path, engine))
+    assert engine.warmed == 1
+
+    _set_last_use(tmp_path, 3 * 24 * 3600.0)
     _boot_warmup(_pipeline(tmp_path, engine))
     assert engine.warmed == 1

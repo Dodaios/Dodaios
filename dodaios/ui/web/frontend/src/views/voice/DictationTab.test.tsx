@@ -348,6 +348,15 @@ describe("the recognizer notice", () => {
     );
   });
 
+  it("does not blame a missing key when the provider itself is gone", () => {
+    dictation({ status: status({ engine: engine("provider_gone") }) });
+    render(<DictationTab />);
+
+    const text = screen.getByTestId("dictation-engine-notice").textContent;
+    expect(text).toContain("groq-api is not available in this version.");
+    expect(text).not.toContain("No key is saved");
+  });
+
   it("leaves a reason it has no sentence for unsaid", () => {
     dictation({ status: status({ engine: engine("something_new") }) });
     render(<DictationTab />);

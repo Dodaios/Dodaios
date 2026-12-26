@@ -973,10 +973,7 @@ class DictationControlMixin(_HostBase):
             wrap=_wrap,
         )
         if worker is not None:
-            worker.cloud_behind = any(not r.on_device for r in resolution.recognizers[1:])
-            # A visible card may still fail its first CUDA decode. Keep the
-            # worker's tested CPU engine when there is no cloud to take over.
-            worker._allow_cpu = not has_accelerator or not worker.cloud_behind
+            self._tell_worker_what_stands_behind(worker, resolution, has_accelerator)
         self._dictation_resolution_cache = (signature, resolution)
         _pl.log.info(
             "Dictation recognizers: %s%s",
@@ -989,6 +986,19 @@ class DictationControlMixin(_HostBase):
             f" [{resolution.detail}]" if resolution.detail else "",
         )
         return resolution
+
+    @staticmethod
+    def _tell_worker_what_stands_behind(
+        worker: Any, resolution: Any, has_accelerator: bool
+    ) -> None:
+        """Let the local engine know who takes a dictation it does not."""
+        cloud = [r.id for r in resolution.recognizers[1:] if not r.on_device]
+        # A busy card hands dictations to the provider the person chose, never
+        # to another one that only stands in for a failure.
+        worker.cloud_behind = resolution.configured in cloud
+        # A visible card may still fail its first CUDA decode. Keep the
+        # worker's tested CPU engine when there is no cloud to take over.
+        worker._allow_cpu = not has_accelerator or not cloud
 
     def _dictation_parakeet(self) -> Any | None:
         """The one Parakeet recognizer of this pipeline, built on first use."""
@@ -1068,16 +1078,16 @@ class DictationControlMixin(_HostBase):
         boot. Warmed at once when the person was dictating shortly before the
         app closed (``dodaios.dictation.recent_use``): the worker would still
         be running but for the restart, and the next dictation must not wait
-        for its cold start. ``JARVIS_DICTATION_BOOT_WARMUP=1`` (or
-        ``force=True``) prewarms always.
+        for its cold start. A longer gap, up to a day, warms it only where the
+        computer has memory to spare, which is also where an idle engine is
+        kept. ``JARVIS_DICTATION_BOOT_WARMUP=1`` (or ``force=True``) prewarms
+        always.
         """
         if getattr(self, "_dictation_warmup_shutdown", False):
             return
-        if (
-            not force
-            and os.environ.get("JARVIS_DICTATION_BOOT_WARMUP") != "1"
-            and not self._dictation_was_in_use()
-        ):
+        wanted = force or os.environ.get("JARVIS_DICTATION_BOOT_WARMUP") == "1"
+        wanted = wanted or self._dictation_was_in_use()
+        if not wanted and not self._dictation_was_in_use(within_a_day=True):
             return
         try:
             loop = asyncio.get_running_loop()
@@ -1095,8 +1105,11 @@ class DictationControlMixin(_HostBase):
         async def _warm() -> None:
             started = time.monotonic()
             try:
+                from dodaios.dictation.idle_release import memory_is_ample
                 from dodaios.dictation.recognition_io import run_recognizer_setup
 
+                if not wanted and not await run_recognizer_setup(memory_is_ample):
+                    return
                 await run_recognizer_setup(warm)
             except asyncio.CancelledError:
                 raise
@@ -1119,11 +1132,13 @@ class DictationControlMixin(_HostBase):
 
         return DATA_DIR / "cache"
 
-    def _dictation_was_in_use(self) -> bool:
+    def _dictation_was_in_use(self, *, within_a_day: bool = False) -> bool:
         """Whether the engine would still be running had the app not restarted."""
         from dodaios.dictation import recent_use
 
         idle_s = self._dictation_idle_release_s(getattr(self, "_dictation_cfg", None))
+        if within_a_day:
+            idle_s = max(idle_s, recent_use.WITHOUT_RELEASE_S)
         return recent_use.was_in_use(self._dictation_use_dir(), idle_s)
 
     @staticmethod

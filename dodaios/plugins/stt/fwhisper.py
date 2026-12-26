@@ -543,7 +543,11 @@ def _new_whisper_model(
     # for the model revision on EVERY build — a network round-trip on the boot
     # path (observed in the 2026-09-01 cold-boot log), and a hang/timeout when
     # the machine boots faster than its network comes up. Only a genuine cache
-    # miss goes online.
+    # miss goes online. A checkpoint with a file missing is no miss to the hub
+    # client: it would build and then fail on every clip, so it is completed first.
+    from dodaios.core.whisper_checkpoint import download_checkpoint, finish_partial_checkpoint
+
+    finish_partial_checkpoint(model_name)
     try:
         return model_class(model_name, local_files_only=True, **kwargs)
     except OSError as exc:
@@ -555,7 +559,8 @@ def _new_whisper_model(
             model_name,
             exc.__class__.__name__,
         )
-    return model_class(model_name, **kwargs)
+    download_checkpoint(model_name)
+    return model_class(model_name, local_files_only=True, **kwargs)
 
 
 # --- Boot-time wake-model prefetch (TTU iteration 10) -----------------------

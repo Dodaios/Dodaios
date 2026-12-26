@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 import dodaios.dictation.local_preview as preview_mod
+from dodaios.dictation import idle_release
 from dodaios.dictation.idle_release import IdleRelease
 from dodaios.dictation.local_final import LocalEngineUnavailable, LocalFinalSTT
 from dodaios.dictation.local_preview import (
@@ -69,6 +70,8 @@ def spawned(monkeypatch: pytest.MonkeyPatch) -> list[_FakeWorker]:
     monkeypatch.setattr(preview_mod, "faster_whisper_available", lambda: True)
     monkeypatch.setattr(preview_mod, "_spawn_worker_model", _spawn)
     monkeypatch.setattr(detection, "free_accelerator_gb", lambda: (6.0, "nvml"))
+    # Memory is short unless a test says otherwise, whatever this computer has.
+    monkeypatch.setattr(idle_release, "memory_is_ample", lambda: False)
     reset_local_preview_for_tests()
     yield workers
     reset_local_preview_for_tests()
@@ -133,7 +136,57 @@ def test_the_watch_thread_releases_and_ends() -> None:
     assert not watch.watching
 
 
+def test_an_engine_is_kept_while_memory_is_ample_and_released_once_it_is_short() -> None:
+    clock = _Clock()
+    ample = [True]
+    released: list[int] = []
+    watch = IdleRelease(
+        60.0, lambda: released.append(1) or True, name="t", clock=clock, keep=lambda: ample[0]
+    )
+    clock.now += 61.0
+    again = watch.check()
+    assert again is not None and again > 0  # looked at again later
+    assert released == []
+
+    ample[0] = False
+    assert watch.check() is None
+    assert released == [1]
+
+
+@pytest.mark.parametrize(
+    ("ram_gb", "card", "ample"),
+    [
+        (8.0, (8.0, "nvml"), True),
+        (2.0, (8.0, "nvml"), False),
+        (8.0, (2.0, "nvml"), False),
+        (8.0, (0.0, "none"), False),  # unknown is not "to spare"
+    ],
+)
+def test_memory_is_ample_needs_room_in_both_places(
+    monkeypatch: pytest.MonkeyPatch, ram_gb: float, card: tuple[float, str], ample: bool
+) -> None:
+    import psutil
+
+    import dodaios.hardware.detection as detection
+
+    memory = SimpleNamespace(available=int(ram_gb * 1024**3))
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: memory)
+    monkeypatch.setattr(detection, "free_accelerator_gb", lambda: card)
+    assert idle_release.memory_is_ample() is ample
+
+
 # ------------------------------------------------------------ the final pass
+
+
+def test_a_final_engine_stays_up_where_memory_is_ample(
+    spawned: list[_FakeWorker], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stt = LocalFinalSTT("large-v3-turbo")
+    stt.warm_up()
+    _make_idle(stt)
+    monkeypatch.setattr(idle_release, "memory_is_ample", lambda: True)
+    assert stt._idle.check() is not None
+    assert stt.is_warm and not spawned[0].closed
 
 
 def test_an_idle_final_engine_is_released_and_the_next_dictation_starts_it_again(

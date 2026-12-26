@@ -44,12 +44,15 @@ def _resolve(
     parakeet: bool = False,
     whisper_in_process: bool = False,
     built: list[str] | None = None,
+    gone: tuple[str, ...] = (),
 ) -> Resolution:
     """Resolve for a host described by its keys and installed engines."""
     built = built if built is not None else []
 
     def _cloud(name: str) -> Any:
         built.append(name)
+        if name in gone:
+            return None  # its plugin is not in this version
         return _Provider(name, model=f"{name}-model")
 
     return resolve_recognizers(
@@ -490,3 +493,45 @@ async def test_offline_dictation_reuses_the_worker_that_can_decode(
         assert built == []
     finally:
         worker.close()
+
+
+def test_a_chosen_provider_whose_plugin_is_gone_leaves_the_next_key_as_stand_in() -> None:
+    """2026-12-16: the local engine failed and nothing stood behind it."""
+    resolution = _resolve(
+        "groq-api",
+        keyed=("groq-api", "openai-api"),
+        worker=True,
+        accelerator=True,
+        gone=("groq-api",),
+    )
+    assert _ids(resolution) == [WHISPER_ID, "openai-api"]
+    assert resolution.reason == "provider_gone"
+    assert "No key" not in resolution.detail
+
+
+def test_a_gone_provider_without_another_key_is_not_reported_as_a_missing_key() -> None:
+    resolution = _resolve(
+        "groq-api", keyed=("groq-api",), worker=True, accelerator=True, gone=("groq-api",)
+    )
+    assert _ids(resolution) == [WHISPER_ID]
+    assert resolution.reason == "provider_gone"
+
+
+@pytest.mark.parametrize(
+    ("behind", "hands_over", "cpu_allowed"),
+    [("groq-api", True, False), ("openai-api", False, False), ("", False, True)],
+)
+def test_a_busy_card_hands_over_only_to_the_chosen_provider(
+    behind: str, hands_over: bool, cpu_allowed: bool
+) -> None:
+    from dodaios.speech.pipeline_parts.dictation_control import DictationControlMixin
+
+    recognizers = [Recognizer(id=WHISPER_ID, provider=None, on_device=True)]
+    if behind:
+        recognizers.append(Recognizer(id=behind, provider=None))
+    worker = SimpleNamespace()
+    DictationControlMixin._tell_worker_what_stands_behind(
+        worker, Resolution(recognizers=tuple(recognizers), configured="groq-api"), True
+    )
+    assert worker.cloud_behind is hands_over
+    assert worker._allow_cpu is cpu_allowed

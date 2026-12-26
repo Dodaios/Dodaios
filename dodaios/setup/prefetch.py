@@ -16,7 +16,6 @@ from __future__ import annotations
 import importlib.util
 import os
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 
@@ -48,16 +47,9 @@ def _whisper_models_needed() -> list[str]:
 def _download_whisper_model(name: str) -> None:
     """Fetch one faster-whisper model into the standard HuggingFace cache —
     the exact cache ``WhisperModel(name)`` resolves at runtime."""
-    from faster_whisper.utils import download_model
+    from dodaios.core.whisper_checkpoint import download_checkpoint
 
-    from dodaios.speech.local_models import _whisper_model_cache_issue
-
-    # The Hub may return an existing partial snapshot when its remote is
-    # unreachable. Check the returned directory before announcing success.
-    directory = name if Path(name).is_dir() else download_model(name)
-    issue = _whisper_model_cache_issue(directory)
-    if issue is not None:
-        raise OSError(f"{name}: {issue}")
+    download_checkpoint(name)
 
 
 def _compile_app_modules() -> bool:

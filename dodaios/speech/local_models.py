@@ -66,7 +66,6 @@ _WHISPER_MODEL_ALLOW_PATTERNS = (
     "tokenizer.json",
     "vocabulary.*",
 )
-_WHISPER_MODEL_REQUIRED_FILES = ("config.json", "model.bin", "tokenizer.json")
 # Cache issue for a checkpoint that was never downloaded: the common first-run
 # state, which gets the plain "download it once" sentence instead of a file list.
 _WHISPER_NOT_DOWNLOADED = "the model has not been downloaded yet"
@@ -367,17 +366,11 @@ def _whisper_model_cache_issue(name: str) -> str | None:
                 return _WHISPER_NOT_DOWNLOADED
         # A snapshot directory alone can be a partial download. The tokenizer
         # must also be local, otherwise the recognizer fetches one during boot.
-        missing = [
-            file
-            for file in _WHISPER_MODEL_REQUIRED_FILES
-            if not (directory / file).is_file() or (directory / file).stat().st_size == 0
-        ]
-        if not any(
-            file.is_file() and file.stat().st_size > 0 for file in directory.glob("vocabulary.*")
-        ):
-            missing.append("vocabulary.*")
+        from dodaios.core.whisper_checkpoint import missing_files, partial_issue
+
+        missing = missing_files(directory)
         if missing:
-            return f"missing or empty model files: {', '.join(missing)}"
+            return partial_issue(missing)
         return None
     except Exception as exc:  # noqa: BLE001 — an uncertain cache is not ready
         log.debug("Whisper checkpoint %r is not cached locally: %s", name, exc)

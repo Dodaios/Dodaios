@@ -12,6 +12,12 @@ final pass), and a dictation starts both again the moment the key goes down.
 So an engine nobody has used for a while is released, and the next press pays
 that start once.
 
+That start is only short while the weights are in the file cache. On a busy
+computer it took 16 s (2026-12-16), and the person waited for all of it after
+letting go of the key. So an engine stays where the computer has memory to
+spare (:func:`memory_is_ample`) and is looked at again from time to time; it is
+given back once memory gets short.
+
 :class:`IdleRelease` is the clock for it. The owner calls :meth:`IdleRelease.arm`
 when it has an engine, :meth:`IdleRelease.touch` whenever the engine is used,
 and hands in the callable that puts the engine down. One daemon thread watches
@@ -35,6 +41,34 @@ DEFAULT_IDLE_MINUTES = 3.0
 #: How soon the watch looks again when the engine was busy at its deadline.
 _BUSY_RETRY_S = 15.0
 
+#: How often an engine kept for spare memory is looked at again.
+_KEEP_RECHECK_S = 60.0
+
+#: Free memory beside the running engine that counts as "to spare": system
+#: memory for the programs the person opens next, accelerator memory for
+#: another model or a game.
+AMPLE_RAM_GB = 4.0
+AMPLE_ACCELERATOR_GB = 4.0
+
+
+def memory_is_ample() -> bool:
+    """Whether an unused engine is in nobody's way. ``False`` when unknown.
+
+    Blocking (it may ask the driver's command line tool): call it from a thread.
+    """
+    try:
+        import psutil
+
+        from dodaios.hardware.detection import free_accelerator_gb
+
+        if psutil.virtual_memory().available < AMPLE_RAM_GB * 1024**3:
+            return False
+        free_gb, source = free_accelerator_gb()
+    except (ImportError, OSError, RuntimeError):  # unreadable: give the memory back
+        log.debug("dictation idle release: free memory is unknown", exc_info=True)
+        return False
+    return source != "none" and free_gb >= AMPLE_ACCELERATOR_GB
+
 
 class IdleRelease:
     """Call ``release`` once ``idle_s`` pass without a :meth:`touch`.
@@ -42,6 +76,8 @@ class IdleRelease:
     ``release`` answers ``True`` when the engine is gone (released now, or
     dropped by somebody else meanwhile) and ``False`` when it was busy; a busy
     engine is asked again shortly. ``idle_s <= 0`` switches the watch off.
+    ``keep`` is asked first once the time is over: while it answers ``True``
+    the engine stays and the watch looks again later.
     """
 
     def __init__(
@@ -51,8 +87,10 @@ class IdleRelease:
         *,
         name: str,
         clock: Callable[[], float] = time.monotonic,
+        keep: Callable[[], bool] | None = None,
     ) -> None:
         self.idle_s = float(idle_s)
+        self._keep = keep
         self._release = release
         self._name = name
         self._clock = clock
@@ -104,6 +142,8 @@ class IdleRelease:
         if remaining > 0:
             return remaining
         try:
+            if self._keep is not None and self._keep():
+                return _KEEP_RECHECK_S
             released = self._release()
         except Exception:  # noqa: BLE001 - a failed release must not end the watch silently
             log.exception("%s: releasing the idle engine failed", self._name)
@@ -122,4 +162,4 @@ class IdleRelease:
                 self._stop = None
 
 
-__all__ = ["DEFAULT_IDLE_MINUTES", "IdleRelease"]
+__all__ = ["DEFAULT_IDLE_MINUTES", "IdleRelease", "memory_is_ample"]
