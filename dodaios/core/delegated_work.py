@@ -21,6 +21,7 @@ class DelegatedWork:
     key: str
     name: str
     probe: Callable[[], Awaitable[dict[str, Any] | None]]
+    cancel_owned: Callable[[], None] | None = None
 
 
 _owners: dict[tuple[str, str], Callable[[DelegatedWork], None]] = {}

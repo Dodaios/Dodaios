@@ -51,7 +51,7 @@ class VolumePlayer:
 
 
 def _pipeline(bus: EventBus, *, volume: float = 1.0) -> tuple[SpeechPipeline, VolumePlayer]:
-    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus)
     player = VolumePlayer(_volume=volume)
     pipeline._player = player  # type: ignore[assignment]
     return pipeline, player
@@ -87,7 +87,7 @@ def test_get_tts_volume_reads_the_live_player() -> None:
 
 
 def test_get_tts_volume_without_a_player_falls_back_to_what_was_asked() -> None:
-    pipeline = SpeechPipeline(tts=FakeTTS(), bus=None, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=FakeTTS(), bus=None)
     pipeline._player = None  # type: ignore[assignment]
     assert pipeline.get_tts_volume() == 1.0  # nothing configured, nothing asked
     pipeline.set_tts_volume(0.0)
@@ -155,7 +155,7 @@ async def test_a_call_from_another_thread_publishes_on_the_pipeline_loop() -> No
 
 
 def test_without_a_bus_the_volume_still_applies() -> None:
-    pipeline = SpeechPipeline(tts=FakeTTS(), bus=None, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=FakeTTS(), bus=None)
     player = VolumePlayer()
     pipeline._player = player  # type: ignore[assignment]
     pipeline.set_tts_volume(0.0)
@@ -188,7 +188,7 @@ def test_the_speaker_disc_can_unmute_again(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_no_pet_shortcut_is_armed_any_more() -> None:
     """The desktop pet is gone (docs/pets.md), and so is its show/hide key."""
-    pipeline = SpeechPipeline(tts=FakeTTS(), bus=None, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=FakeTTS(), bus=None)
     bindings, _edges = pipeline._build_hotkey_bindings()
     assert "pet_toggle" not in bindings
     with pytest.raises(TypeError):

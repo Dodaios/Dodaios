@@ -12,11 +12,11 @@ def test_card_block_includes_only_active_plugins():
     mgr = BrainManager.__new__(BrainManager)
     tools = {
         "run-shell": _T("run-shell"),
-        "google-calendar/list_events": _T("google-calendar/list_events"),
+        "linear/list_issues": _T("linear/list_issues"),
     }
     block = mgr._plugin_usage_cards_block(tools)
-    assert "Plugin: google-calendar" in block
-    assert "list_events" in block          # the card body mentions the tool
+    assert "Plugin: linear" in block
+    assert "team identifiers" in block          # the card body mentions the tool
 
 
 def test_card_block_empty_without_plugin_tools():

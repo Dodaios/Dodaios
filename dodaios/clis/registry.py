@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from pathlib import Path
 from typing import Any
 
+from dodaios.clis import probe_snapshot
 from dodaios.clis.auth import CliAuthManager
 from dodaios.clis.catalog import CliCatalog
 from dodaios.clis.installer import CliInstaller
-from dodaios.clis.prober import PROBE_ALL_TIMEOUT_S, CliStatusProber
+from dodaios.clis.prober import AUTH_CONNECTED_TTL_S, PROBE_ALL_TIMEOUT_S, CliStatusProber
 from dodaios.clis.spec import CliSpec, CliStatus
 from dodaios.clis.tool import CliTool
 from dodaios.clis.usage_log import UsageLog
@@ -43,6 +46,7 @@ class CliToolRegistry:
         usage_log: UsageLog | None = None,
         installer: CliInstaller | None = None,
         bus: Any = None,
+        snapshot_path: Path | None = None,
     ) -> None:
         self._catalog = catalog or CliCatalog()
         self._prober = prober or CliStatusProber()
@@ -53,11 +57,48 @@ class CliToolRegistry:
         self._tools: dict[str, CliTool] = {}
         self._status_cache: dict[str, CliStatus] = {}
         self._bootstrapped = False
+        self._snapshot_path = snapshot_path
+        # CLIs seeded from the snapshot and still young enough to skip a probe.
+        self._seeded_fresh: set[str] = set()
+
+    def seed_from_snapshot(self) -> int:
+        """Show the last probe results at once; ``bootstrap`` then re-probes what is stale."""
+        if self._snapshot_path is None:
+            return 0
+        saved = probe_snapshot.load(self._snapshot_path)
+        now = time.time()
+        for spec in self._catalog.all().values():
+            hit = saved.get(spec.name)
+            if hit is None:
+                continue
+            status, probed_at = hit
+            self._status_cache[spec.name] = status
+            if 0 <= now - probed_at < AUTH_CONNECTED_TTL_S:
+                self._seeded_fresh.add(spec.name)
+            if self._is_usable(spec, status):
+                tool = CliTool(spec, auth=self._auth, usage_log=self._usage)
+                self._tools[tool.name] = tool
+        if self._status_cache:
+            self._sync_capabilities()
+        return len(self._status_cache)
+
+    async def _save_snapshot(self) -> None:
+        if self._snapshot_path is None:
+            return
+        try:
+            await asyncio.to_thread(
+                probe_snapshot.save, self._snapshot_path, dict(self._status_cache)
+            )
+        except OSError as exc:
+            log.warning("cli-registry: could not save the probe snapshot (%s)", exc)
 
     async def bootstrap(self) -> None:
-        specs = list(self._catalog.all().values())
+        all_specs = list(self._catalog.all().values())
+        specs = [s for s in all_specs if s.name not in self._seeded_fresh]
+        kept = {n: self._status_cache[n] for n in self._seeded_fresh if n in self._status_cache}
+        self._seeded_fresh = set()
         try:
-            self._status_cache = await asyncio.wait_for(
+            self._status_cache = kept | await asyncio.wait_for(
                 self._prober.probe_all(specs), timeout=_BOOTSTRAP_CEILING_S
             )
         except TimeoutError:
@@ -66,11 +107,11 @@ class CliToolRegistry:
                 "keeping %d CLI(s) at 'unknown' status instead of hanging boot.",
                 _BOOTSTRAP_CEILING_S, len(specs),
             )
-            self._status_cache = {
+            self._status_cache = kept | {
                 spec.name: CliStatus(error="probe_all timed out") for spec in specs
             }
         self._tools = {}
-        for spec in specs:
+        for spec in all_specs:
             status = self._status_cache.get(spec.name)
             if not status or not self._is_usable(spec, status):
                 continue
@@ -78,10 +119,11 @@ class CliToolRegistry:
             self._tools[tool.name] = tool
         self._bootstrapped = True
         self._sync_capabilities()
+        await self._save_snapshot()
         log.info(
             "cli-registry: %d of %d CLIs exposed as tools",
             len(self._tools),
-            len(specs),
+            len(all_specs),
         )
         # Live-reload bridge: the UI server schedules bootstrap() as a
         # background task that usually finishes AFTER the brain was built
@@ -158,6 +200,7 @@ class CliToolRegistry:
         old_status = self._status_cache.get(cli_name)
         status = await self._prober.probe(spec)
         self._status_cache[cli_name] = status
+        await self._save_snapshot()
         tool_name = f"cli_{cli_name}"
         had_tool = tool_name in self._tools
         if self._is_usable(spec, status):

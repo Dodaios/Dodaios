@@ -10,10 +10,8 @@
     },
     "name": {
       "pill": "Name",
-      "title": "Hey! What would you like to call me?",
-      "lede": "Pick any name you like. It is also my wake word: say it out loud, and I'm listening. You can change it anytime in Settings.",
-      "label": "Assistant name",
-      "placeholder": "Type a name…"
+      "title": "Meet Dodaios",
+      "lede": "Say “Dodaios” to start a conversation. You can turn on local detection in the voice step or use the Call shortcut."
     },
     "connect": {
       "pill": "Connect",
@@ -87,7 +85,7 @@
         "voice": "Rather talk? This is voice chat. Click the bar, say your wake word or press your Call shortcut, then just speak. The wave shows who is talking.",
         "ide": "The Agentic IDE runs coding agents such as Claude Code and Codex in real terminals, on your own projects. Type to them directly, or let {name} steer them by voice.",
         "plugins": "Plugins connect {name} to the apps you use: mail, calendar, notes, smart home and more. Each one becomes a new tool, and anything that sends or changes something asks you first.",
-        "wake": "Your wake word lives here in Settings. Say \"Hey {name}\" and {name} listens. Change the word, pick its language or test it anytime.",
+        "wake": "Turn on local detection here and say “Dodaios” to start a conversation. You can also check the model and microphone here.",
         "done": "That's the tour! Talk to {name} whenever you like, and if you're ever stuck, just ask. Settings → App runs this guide again."
       }
     },

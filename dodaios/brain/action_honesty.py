@@ -43,6 +43,13 @@ _FALSE_COMPLETION_RE = re.compile(
     r"\bich\s+(?:spiele?|offne|starte|sende|schicke|speichere|"  # i18n-allow: German output matcher
     r"lege\s+an|setze|mache)\s+"  # i18n-allow: German output matcher
     r"(?:dir|fur\s+dich)\b|"  # i18n-allow: German output matcher
+    r"\bich\s+(?:ubermittle|ubergebe|gebe\s+(?:das\s+|die\s+)?frei|"  # i18n-allow: DE output
+    r"bestatige|richte\s+.{0,48}\bein|fuhre\s+.{0,48}\bweiter|"  # i18n-allow: DE output
+    r"mache\s+mich\s+(?:sofort\s+|direkt\s+|jetzt\s+)?an\s+die\s+arbeit|"  # i18n-allow: DE output
+    r"kummere\s+mich(?:\s+(?:sofort|direkt|jetzt))?\s+darum)\b|"  # i18n-allow: DE output
+    r"\b(?:ubermittle|ubergebe|bestatige)\s+ich\b|"  # i18n-allow: DE V2 inversion
+    r"\b(?:gebe\s+ich\s+.{0,32}\bfrei|richte\s+ich\s+.{0,48}\bein|"  # i18n-allow: DE V2
+    r"fuhre\s+ich\s+.{0,48}\bweiter)\b|"  # i18n-allow: DE V2 inversion
     r"\bich\s+habe\s+(?:dir|fur\s+dich)\s+"  # i18n-allow: DE output
     r"(?:gerade\s+)?.{0,48}"
     r"(?:gespielt|abgespielt|angemacht|angeschaltet|"  # i18n-allow: DE output
@@ -73,7 +80,12 @@ _FALSE_COMPLETION_RE = re.compile(
     # The gap may not hold a negation: the German honest fallback itself
     # says "I have started no action" and is not a claim.
     r"\bich\s+habe\s+(?:(?!\b(?:kein\w*|nicht|nichts|nie)\b).){0,48}"  # i18n-allow: DE
-    r"(?:geoffnet|gestartet)\b|"  # i18n-allow: DE output
+    r"(?:geoffnet|gestartet|weitergefuhrt|freigegeben|ubermittelt|"  # i18n-allow: DE output
+    r"eingerichtet|erstellt|konfiguriert|beauftragt)\b|"  # i18n-allow: DE output
+    r"\bi(?:'m|\s+am)\s+(?:submitting|approving|continuing|setting\s+up|"
+    r"configuring|handling|taking\s+care\s+of)\s+(?:the|your|that|it)\b|"
+    r"\bi(?:'ve|\s+have)\s+(?:just\s+)?(?:submitted|approved|continued|set\s+up|"
+    r"configured)\s+(?:the|your|that|it)\b|"
     r"\b(?:ist|sind)\s+(?:jetzt|nun)\s+"  # i18n-allow: DE output
     r"(?:offen|geoffnet|gestartet)\b|"  # i18n-allow: DE output
     # A clause that is nothing but "done" claims the whole request is
@@ -107,11 +119,13 @@ _ACTION_COMMITMENT_RE = re.compile(
     r"(?:schaue|schau|gucke|nachschauen|nachsehen|"  # i18n-allow: German output matcher
     r"pr(?:u|ue)fen|checken|nachforschen|recherchieren|"  # i18n-allow: German output matcher
     r"lesen|holen|(?:o|oe)ffnen|speichern|eintragen|"  # i18n-allow: German output matcher
-    r"starten)|"  # i18n-allow: German output matcher
+    r"starten|ubermitteln|freigeben|einrichten|weiterfuhren|"  # i18n-allow: German output matcher
+    r"erstellen|konfigurieren|beauftragen|delegieren|ubernehmen|erledigen)|"  # i18n-allow: DE
     r"\bich\s+werfe(?:\s+(?:kurz|mal))?\s+"  # i18n-allow: German output matcher
     r"einen?\s+blick|"  # i18n-allow: German output matcher
     r"\b(?:let\s+me|i(?:'ll|\s+will|'m\s+going\s+to|\s+am\s+going\s+to|\s+can))\s+"
-    r"(?:look|check|review|read|fetch|open|save|enter|start|research|inspect)|"
+    r"(?:look|check|review|read|fetch|open|save|enter|start|research|inspect|"
+    r"submit|approve|continue|set\s+up|configure|handle|get\s+right\s+on\s+it)|"
     r"\b(?:voy\s+a|dejame)\s+"
     r"(?:mirar|revisar|consultar|leer|buscar|abrir|"  # i18n-allow: Spanish output matcher
     r"guardar|anotar|iniciar)"  # i18n-allow: Spanish output matcher
@@ -188,7 +202,7 @@ _FUNCTION_WORDS: frozenset[str] = frozenset(
 _SUBORDINATE_OPENER_RE = re.compile(
     r"^(?:(?:und|oder|aber|and|or|but|y|pero)\s+)?"  # i18n-allow: German/Spanish output matcher
     r"(?:"
-    r"wenn|sobald|falls|weil|damit|bevor|nachdem|"  # i18n-allow: German output matcher
+    r"wenn|sobald|falls|weil|damit|bevor|nachdem|um|"  # i18n-allow: German output matcher
     r"bis|solange|sofern|obwohl|dass|ob|sowie|"  # i18n-allow: German output matcher
     r"once|if|until|till|because|unless|whether|while|when|"
     r"as\s+soon\s+as|so\s+that|"

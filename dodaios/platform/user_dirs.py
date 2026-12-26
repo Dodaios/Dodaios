@@ -28,6 +28,19 @@ _DOWNLOADS_ID = (0x374DE290, 0x123F, 0x4565, (0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E
 _PICTURES_ID = (0x33E28130, 0x4E1E, 0x4676, (0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3B, 0xC3, 0xBB))
 
 
+def real_local_app_data() -> str | None:
+    """Read Local AppData from the Windows shell even if a launcher overrode the environment."""
+    if os.name != "nt":
+        return None
+    try:
+        # FOLDERID_LocalAppData
+        folder = (0xF1B32785, 0x6FBA, 0x4FCF, (0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91))
+        path = windows_known_folder(folder)
+        return str(path) if path else None
+    except (OSError, AttributeError, ValueError):  # Callers fall back to the environment.
+        return None
+
+
 def downloads_dir() -> Path:
     """The user's Downloads folder. Never ``None``: ``~/Downloads`` is the floor."""
     fallback = Path.home() / "Downloads"
@@ -120,4 +133,6 @@ def windows_known_folder(folder: tuple[int, int, int, tuple[int, ...]]) -> Path 
         ole32.CoTaskMemFree(out)
 
 
-__all__ = ["downloads_dir", "pictures_dir", "windows_known_folder", "xdg_user_dir"]
+__all__ = [
+    "downloads_dir", "pictures_dir", "real_local_app_data", "windows_known_folder", "xdg_user_dir"
+]

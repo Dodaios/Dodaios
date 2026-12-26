@@ -1,0 +1,17 @@
+BasedOnStyle: LLVM
+ColumnLimit: 118
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+AccessModifierOffset: -4
+DerivePointerAlignment: false
+PointerAlignment: Left
+BreakBeforeBraces: Allman
+SortIncludes: Never
+IncludeBlocks: Preserve
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+Cpp11BracedListStyle: true
+FixNamespaceComments: true
+StatementMacros: [UCLASS, USTRUCT, UENUM, UPROPERTY, UFUNCTION, GENERATED_BODY]

@@ -90,8 +90,10 @@ async def test_list_models_hides_jarvis_aliases_unless_asked(fake: FakeOllamaSer
 
 async def test_list_models_drops_cloud_references(fake: FakeOllamaServer) -> None:
     fake.add("gpt-oss:cloud", size=0)
+    fake.add("custom:latest", remote_model="remote:cloud")
     models = await inv.list_models(ROOT, transport=fake.transport())
     assert all(not m.name.endswith(":cloud") for m in models)
+    assert "custom:latest" not in {m.name for m in models}
 
 
 async def test_a_broken_manifest_keeps_its_row_without_facts(fake: FakeOllamaServer) -> None:

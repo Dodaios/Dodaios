@@ -6,6 +6,8 @@ import hashlib
 import logging
 import os
 import shutil
+import threading
+import time
 import uuid
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future
@@ -17,6 +19,7 @@ from typing import Any, Final
 
 from dodaios.agent_chat import dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
+from dodaios.agent_runtimes import RUNNER_RUNTIMES
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli")
 
@@ -33,6 +36,11 @@ class CliUnavailable(RuntimeError):
 #: panes' launch picks — three readers of one fact, so a CLI added here is
 #: offerable everywhere at once.
 CLI_BINARIES: Final[dict[str, tuple[str, ...]]] = {
+    # ACP runtime ids name the executable on the host. A user-defined
+    # runner has no fixed executable, so the SSH launcher resolves argv[0]
+    # from that turn's expanded plan when the command name is empty.
+    **{runner: (name,) for runner, name in RUNNER_RUNTIMES.items()},
+    "custom-cli": ("",),
     "claude-cli": ("claude", "claude.cmd", "claude.exe"),
     "codex-cli": ("codex", "codex.cmd", "codex.exe"),
     "agy-cli": ("agy", "agy.exe"),
@@ -57,23 +65,55 @@ CLI_BINARIES: Final[dict[str, tuple[str, ...]]] = {
 }
 
 
-def _which(*names: str) -> str | None:
-    if _REMOTE_PLANNING.get():
-        return names[0] if names else None
-    # The well-known install dirs a GUI-launched process does not inherit
-    # (``~/.local/bin``, ``~/.grok/bin``, npm's prefix) — best-effort, and the
-    # same augmentation a pane runs before it resolves its CLI.
+_WHICH_CACHE_LOCK = threading.Lock()
+_WHICH_ENSURED_PATH: tuple[str, float] | None = None
+_WHICH_CACHE: dict[tuple[tuple[str, ...], str, int], tuple[float, str | None]] = {}
+_WHICH_TTL_S = 30.0
+
+
+def _ensure_cli_paths_cached() -> None:
+    global _WHICH_ENSURED_PATH
+    path_env = os.environ.get("PATH", "")
+    now = time.monotonic()
+    with _WHICH_CACHE_LOCK:
+        if (
+            _WHICH_ENSURED_PATH is not None
+            and _WHICH_ENSURED_PATH[0] == path_env
+            and now - _WHICH_ENSURED_PATH[1] < _WHICH_TTL_S
+        ):
+            return
     try:
         from dodaios.core.path_augment import ensure_cli_paths
 
         ensure_cli_paths()
     except Exception:  # noqa: BLE001, S110 — PATH augmentation is best-effort
         pass
+    with _WHICH_CACHE_LOCK:
+        _WHICH_ENSURED_PATH = (os.environ.get("PATH", ""), time.monotonic())
+
+
+def _which(*names: str) -> str | None:
+    if _REMOTE_PLANNING.get():
+        return names[0] if names else None
+    _ensure_cli_paths_cached()
+    path_env = os.environ.get("PATH", "")
+    cache_key = (names, path_env, id(shutil.which))
+    now = time.monotonic()
+    with _WHICH_CACHE_LOCK:
+        hit = _WHICH_CACHE.get(cache_key)
+        if hit is not None and now - hit[0] < _WHICH_TTL_S:
+            return hit[1]
+    found: str | None = None
     for name in names:
-        found = shutil.which(name)
-        if found:
-            return found
-    return None
+        cand = shutil.which(name)
+        if cand:
+            found = cand
+            break
+    with _WHICH_CACHE_LOCK:
+        if len(_WHICH_CACHE) >= 256:
+            _WHICH_CACHE.clear()
+        _WHICH_CACHE[cache_key] = (now, found)
+    return found
 
 
 def cli_installed(runner: str) -> bool:
@@ -82,7 +122,8 @@ def cli_installed(runner: str) -> bool:
         from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
         return resolve_cursor_binary() is not None
-    return _rc._which(*CLI_BINARIES.get(runner, ())) is not None
+    names = CLI_BINARIES.get(runner)
+    return bool(names and names[0] and _rc._which(*names))
 
 
 def _is_batch(binary: str) -> bool:
@@ -162,6 +203,7 @@ ACCOUNT_OVERRIDE: ContextVar[str] = ContextVar("agent_chat.account_override", de
 
 
 _CATALOG_IGNORE_CONFIG: ContextVar[bool] = ContextVar("cli_catalog.ignore_config", default=False)
+_EXACT_ACCOUNT: ContextVar[bool] = ContextVar("cli_catalog.exact_account", default=False)
 
 #: Set while a turn is planned for ANOTHER computer (a society agent placed on
 #: a VPS): binary lookups answer the bare name, since the CLI is found on the
@@ -190,11 +232,13 @@ _LEAD_RECORD: ContextVar[Any] = ContextVar("agent_chat.lead_record", default=Non
 
 @contextmanager
 def cli_catalog_scope(
-    *, account_id: str | None = None, cwd: Path | None = None, ignore_user_config: bool = False
+    *, account_id: str | None = None, cwd: Path | None = None, ignore_user_config: bool = False,
+    exact_account: bool = False,
 ):
     """One request/turn uses one account environment for discovery and spawning."""
     account_token = ACCOUNT_OVERRIDE.set(account_id) if account_id is not None else None
     config_token = _CATALOG_IGNORE_CONFIG.set(ignore_user_config)
+    exact_token = _EXACT_ACCOUNT.set(exact_account)
     cwd_token = _CATALOG_CWD.set(cwd)
     env_token = _ACCOUNT_ENVS.set({})
     model_token = _PREPARED_MODELS.set({})
@@ -205,6 +249,7 @@ def cli_catalog_scope(
         _ACCOUNT_ENVS.reset(env_token)
         _CATALOG_CWD.reset(cwd_token)
         _CATALOG_IGNORE_CONFIG.reset(config_token)
+        _EXACT_ACCOUNT.reset(exact_token)
         if account_token is not None:
             ACCOUNT_OVERRIDE.reset(account_token)
 
@@ -281,7 +326,11 @@ def _account_env(platform: str) -> dict[str, str]:
             account = pinned
         else:
             account = agent_accounts.active_account(platform)  # type: ignore[arg-type]
-        account = _seat_with_budget(platform, account)
+        if _EXACT_ACCOUNT.get():
+            if account.id != requested:
+                raise CliUnavailable("The selected account is no longer available.")
+        else:
+            account = _seat_with_budget(platform, account)
         _note_turn_seat(platform, account.id)
         _share_user_setup(platform, account.id)
         env = agent_accounts.spawn_env(platform, account.id, base=os.environ)  # type: ignore[arg-type]
@@ -513,6 +562,12 @@ class CliPlan:
     #: ``agent_runtimes.warm.Lease``): driven instead of spawning ``argv``.
     #: Its owner contains it, so the turn adds no process tree of its own.
     proc: Any | None = None
+    #: Optional native title generator invoked off the event loop when a
+    #: headless CLI (e.g. ``codex exec``) skips its own interactive titler.
+    native_title: Callable[[str], str] | None = None
+    #: Optional hook called off the event loop with ``(vendor_session, title)``
+    #: to record a generated native title into the CLI's own session index.
+    record_title: Callable[[str, str], Any] | None = None
 
 
 def _resolved_cwd(raw: Path | str | None) -> Path:
@@ -609,23 +664,29 @@ def _identity_message(
     prompt: str,
     identity: dodaios_harness.Identity | None,
     resume: str | None,
+    *,
+    tools: bool = True,
 ) -> str:
     """The message a planner hands its CLI, with the identity's part in it.
 
-    Claude Code (and GLM, which is Claude Code) take the identity as a
-    system-prompt file; only a resumed lead conversation gets its catch-up in
-    front of the message (what landed in the chat outside this CLI session:
-    spoken turns, reports, side threads). Every other seat carries the
-    identity in the message (:func:`_with_identity`), the compact cut where
-    the prompt travels on argv. DeepSeek Harness keeps no session, so each of
-    its messages opens a fresh conversation. A custom CLI gets none.
+    A fresh chat carries its history once, in the system file or the message.
+    A custom command or a missing system file gets only the conversation,
+    without private prompt layers. A resumed chat needs only the catch-up.
     """
-    if runner in _CLAUDE_CODE_RUNNERS:
-        society = identity is not None and identity.session_id.startswith("society:")
-        if identity is not None and resume and not society and identity.catchup:
+    if runner in _CLAUDE_CODE_RUNNERS or runner == "custom-cli":
+        if identity is None:
+            return prompt
+        if resume:
+            if identity.session_id.startswith("society:"):
+                return prompt
             return identity.catchup + prompt
-        return prompt
-    if runner == "custom-cli":
+        if runner in _CLAUDE_CODE_RUNNERS and tools and identity.path is not None:
+            return prompt
+        history = identity.transcript
+        if runner == "custom-cli":
+            history = history[-dodaios_harness.COMPACT_MAX_CHARS :]
+        if history:
+            return f"<conversation_history>\n{history}\n</conversation_history>\n\n{prompt}"
         return prompt
     if runner == "dsh-cli":
         resume = None
@@ -679,7 +740,7 @@ def lead_model_input(
         model=model,
         effort=effort,
         system=system,
-        message=_identity_message(runner, prompt, identity, resume),
+        message=_identity_message(runner, prompt, identity, resume, tools=tools),
     )
 
 

@@ -27,6 +27,7 @@ import { PlacementSection } from "@/views/computers/Placement";
 import { Empty, Group, Row, Section, sectionActionCls } from "@/views/computers/surface";
 import { ConnectDialog } from "@/views/computers/ConnectDialog";
 import { PairedServers, usePairedServers } from "@/views/computers/PairedServers";
+import { useNavState } from "@/store/viewHistory";
 
 /** Keyframes the provisioning bar uses; scoped by name, shipped with the view. */
 const KEYFRAMES = `@keyframes computers-indeterminate {
@@ -76,7 +77,7 @@ export function ComputersView() {
   const computers = useComputers();
   const pairedServers = usePairedServers();
   const checkAll = useCheckAll();
-  const [open, setOpen] = useState<{ id: string; tab: DetailTab } | null>(null);
+  const [open, setOpen] = useNavState<{ id: string; tab: DetailTab } | null>("settings", "computers-open", null);
   const [adding, setAdding] = useState(false);
 
   const rows = useMemo(() => computers.data ?? [], [computers.data]);

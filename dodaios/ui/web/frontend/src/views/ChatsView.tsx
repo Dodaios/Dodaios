@@ -19,6 +19,7 @@ import { useResizablePane } from "@/hooks/useResizablePane";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { PaneResizer } from "@/components/layout/PaneResizer";
 import { useVoiceReadiness } from "@/hooks/useVoiceReadiness";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import {
   ChatsApiError,
   deleteTextConversation,
@@ -78,8 +79,17 @@ export function ChatsView({
   // fresh as the user chats (GET /api/chats is a fast local query).
   useEffect(() => {
     void refresh();
-    const id = window.setInterval(() => void refresh(), LIST_REFRESH_MS);
-    return () => window.clearInterval(id);
+    const id = window.setInterval(() => {
+      if (isWindowPaused() || document.hidden) return;
+      void refresh();
+    }, LIST_REFRESH_MS);
+    const unsub = subscribeWindowActivity(() => {
+      if (!isWindowPaused() && !document.hidden) void refresh();
+    });
+    return () => {
+      window.clearInterval(id);
+      unsub();
+    };
   }, [refresh]);
 
   const openConversation = useCallback(

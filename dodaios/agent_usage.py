@@ -931,6 +931,31 @@ def _claude_account_file(config_dir: Path) -> Path:
     return claude_account_file(config_dir)
 
 
+def claude_extra_enabled(home: Path) -> bool:
+    """Only live, affirmative credit eligibility permits an extra usage offer."""
+    from dodaios.claude_credentials import claude_login_in
+
+    login = claude_login_in(home)
+    if login.status != "valid":
+        return False
+    bearer = login.access_token or _claude_keychain_bearer(home)
+    if not bearer:
+        return False
+    payload = _http_get_json(
+        _CLAUDE_PLAIN_USAGE_URL,
+        {
+            "Authorization": f"Bearer {bearer}",
+            "anthropic-beta": _CLAUDE_OAUTH_BETA,
+            "Accept": "application/json",
+        },
+    )
+    extra = payload.get("extra_usage") if isinstance(payload, dict) else None
+    if not isinstance(extra, dict) or extra.get("is_enabled") is not True:
+        return False
+    limit, used = extra.get("monthly_limit"), extra.get("used_credits")
+    return limit is None or (isinstance(used, (int, float)) and used < limit)
+
+
 def _claude_usage(account: AgentAccount) -> AccountUsage:
     """Usage for ONE Claude seat: the live endpoint, else its own disk cache."""
     from dodaios.claude_credentials import claude_login_in
@@ -1462,6 +1487,25 @@ def read_usage(account: AgentAccount) -> AccountUsage:
         )
 
 
+def cached_usage(
+    account: AgentAccount, *, ttl: float = USAGE_TTL_S * 5.0
+) -> AccountUsage | None:
+    """Return the most recent in-memory or remembered usage reading with zero network IO.
+
+    Used by hot paths (default coding-agent selection, live lead context) that
+    must never stall on an HTTP round-trip or scan large transcript directories.
+    """
+    hit = _CACHE.get(account, ttl)
+    if hit is not None:
+        return hit
+    if account.platform == "claude":
+        try:
+            return _remembered_usage(account, None)
+        except Exception as exc:  # broad-except: a corrupt cache never breaks selection
+            logger.debug("Agent usage: remembered cache read failed ({})", type(exc).__name__)
+    return None
+
+
 def collect(
     accounts: list[AgentAccount],
     *,
@@ -1503,6 +1547,7 @@ __all__ = [
     "WARNING_PERCENT",
     "AccountUsage",
     "UsageWindow",
+    "cached_usage",
     "claude_resets",
     "clear_cache",
     "collect",

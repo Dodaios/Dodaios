@@ -424,7 +424,7 @@ def test_the_pull_request_route_pushes_and_titles_from_the_first_commit(
     answer = routes.open_branch_pull_request(routes.BranchPullRequestRequest(workspace_id="w1"))
     assert answer == {"ok": True, "url": "https://x/3"}
     assert seen == {
-        "repo": "o/r", "head": "feature/x", "base": "main", "title": "add b.txt", "draft": False,
+        "repo": "o/r", "head": "feature/x", "base": "main", "title": "add b.txt", "body": "", "draft": False,
     }  # fmt: skip
     assert _git(remote, "rev-parse", "feature/x") == tip  # pushed first
 

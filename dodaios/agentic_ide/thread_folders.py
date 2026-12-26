@@ -8,23 +8,35 @@ workspace, and for nothing else on the machine.
 
 from __future__ import annotations
 
-import os
+import threading
 from pathlib import Path
 
 from loguru import logger
 
+from dodaios.platform.approved_paths import approved_path
+
+# A native picker result is an explicit grant for this run of the app.
+# Never add a request body, recent path, terminal output or saved chat cwd here.
+_picked: set[Path] = set()
+_lock = threading.Lock()
+
 
 def _resolved(path: str | Path) -> Path | None:
     try:
-        return Path(path).expanduser().resolve()
-    except (OSError, ValueError, RuntimeError):  # unresolvable: not a known folder
-        return None
+        folder = Path(path).expanduser()
+        if folder.is_absolute():
+            return folder.resolve(strict=True)
+    except (OSError, ValueError, RuntimeError):
+        return None  # Missing roots and broken links cannot authorize a request.
+    return None
 
 
-def _inside(child: Path, parent: Path) -> bool:
-    a = os.path.normcase(str(child))
-    b = os.path.normcase(str(parent))
-    return a == b or a.startswith(b.rstrip("\\/") + os.sep)
+def remember_picked_folder(path: str) -> None:
+    """Called only after a successful choice in the native directory dialog."""
+    folder = _resolved(path)
+    if folder is not None and folder.is_dir():
+        with _lock:
+            _picked.add(folder)
 
 
 def _known_roots() -> list[Path]:
@@ -32,23 +44,55 @@ def _known_roots() -> list[Path]:
     try:
         from dodaios.agentic_ide.library import list_projects
 
-        roots += [project.path for project in list_projects(include_archived=True) if project.path]
-    except Exception as exc:  # noqa: BLE001 - an unreadable library leaves the workspaces
+        roots += [
+            p.path
+            for p in list_projects(include_archived=False)
+            if p.path and not getattr(p, "scratch", False)
+        ]
+    except Exception as exc:  # noqa: BLE001 - open workspaces still have their own grants
         logger.debug("Agentic IDE: project list unreadable for a folder check: {}", exc)
     try:
         from dodaios.agentic_ide.session import get_registry
 
         roots += [str(session.folder) for session in get_registry().sessions if session.folder]
-    except Exception as exc:  # noqa: BLE001 - no registry (a bare test app) leaves the projects
+    except Exception as exc:  # noqa: BLE001 - an unavailable registry grants nothing
         logger.debug("Agentic IDE: workspace list unreadable for a folder check: {}", exc)
-    return [path for path in (_resolved(root) for root in roots) if path is not None]
+    with _lock:
+        picked = list(_picked)
+    return picked + [path for root in roots if (path := _resolved(root)) is not None]
+
+
+def approved_chat_roots() -> tuple[Path, ...]:
+    """Active grants plus the dedicated private chat workspace, never the home directory."""
+    from dodaios.core.paths import chat_workspace_dir
+
+    roots = _known_roots()
+    workspace = chat_workspace_dir()
+    path = _resolved(workspace)
+    if path is not None and not workspace.is_symlink() and path == workspace.absolute():
+        roots = [*roots, path]
+    return tuple(dict.fromkeys(roots))
 
 
 def allowed_thread_folder(folder: str | Path) -> Path | None:
-    """``folder`` resolved, when it is an existing directory inside a known root."""
-    path = _resolved(folder)
-    if path is None or not path.is_absolute() or not path.is_dir():
-        return None
-    if any(_inside(path, root) for root in _known_roots()):
-        return path
-    return None
+    """Return only an explicitly connected, picked or currently open folder."""
+    path = approved_path(folder, _known_roots())
+    return path if path is not None and path.is_dir() else None
+
+
+def private_chat_folder() -> str:
+    """Get the dedicated application folder without falling back to the user profile."""
+    from dodaios.core.paths import chat_workspace_dir
+
+    workspace = chat_workspace_dir()
+    workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if workspace.is_symlink() or workspace.resolve(strict=True) != workspace.absolute():
+        raise PermissionError("Choose an approved working folder.")
+    return str(workspace)
+
+
+def require_chat_folder(folder: str) -> None:
+    """A saved or queued chat must still have access when its next turn starts."""
+    target = approved_path(folder, approved_chat_roots())
+    if target is None or not target.is_dir():
+        raise PermissionError("Select a connected project or choose an approved folder.")

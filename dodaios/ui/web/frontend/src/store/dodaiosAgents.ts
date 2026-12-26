@@ -104,6 +104,51 @@ interface SubAgentStore {
   clear: () => void;
 }
 
+const MAX_SUB_AGENTS = 100;
+const AUTO_SWEEP_INTERVAL_MS = 10_000;
+let lastAutoSweepAt = 0;
+
+function pruneSubAgents(
+  nodes: Record<string, SubAgentNode>,
+  now: number,
+): Record<string, SubAgentNode> {
+  const entries = Object.entries(nodes);
+  const kept: Record<string, SubAgentNode> = {};
+  let removedAny = false;
+  for (const [tid, node] of entries) {
+    if (node.ui_fade_at !== undefined && node.ui_fade_at <= now) {
+      removedAny = true;
+      continue;
+    }
+    kept[tid] = node;
+  }
+  const keptEntries = Object.entries(kept);
+  if (keptEntries.length > MAX_SUB_AGENTS) {
+    removedAny = true;
+    // Evict oldest finished nodes first; keep running nodes intact.
+    keptEntries.sort((a, b) => {
+      const aRunning = a[1].status === "running" ? 1 : 0;
+      const bRunning = b[1].status === "running" ? 1 : 0;
+      if (aRunning !== bRunning) return aRunning - bRunning;
+      return (a[1].ui_appeared_at ?? 0) - (b[1].ui_appeared_at ?? 0);
+    });
+    const toDrop = keptEntries.length - MAX_SUB_AGENTS;
+    for (let i = 0; i < toDrop; i += 1) {
+      delete kept[keptEntries[i][0]];
+    }
+  }
+  if (!removedAny) return nodes;
+  for (const node of Object.values(kept)) {
+    if (node.children_trace_ids.length > 0) {
+      const filtered = node.children_trace_ids.filter((cid) => cid in kept);
+      if (filtered.length !== node.children_trace_ids.length) {
+        kept[node.trace_id] = { ...node, children_trace_ids: filtered };
+      }
+    }
+  }
+  return kept;
+}
+
 export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
   subAgents: {},
 
@@ -113,15 +158,21 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
     const parentTraceId = normalizeTraceId(payloadObj.parent_trace_id);
 
     set((state) => {
-      const nodes = { ...state.subAgents };
+      let nodes: Record<string, SubAgentNode> | null = null;
+      const ensureMutable = (): Record<string, SubAgentNode> => {
+        if (nodes === null) nodes = { ...state.subAgents };
+        return nodes;
+      };
+      const currentNodes = (): Record<string, SubAgentNode> => nodes ?? state.subAgents;
 
       const upsert = (
         tid: string,
         patch: Partial<SubAgentNode> & { kind: NodeKind; name: string },
       ) => {
-        const existing = nodes[tid];
+        const target = ensureMutable();
+        const existing = target[tid];
         if (existing) {
-          nodes[tid] = { ...existing, ...patch };
+          target[tid] = { ...existing, ...patch };
         } else {
           const base: SubAgentNode = {
             trace_id: tid,
@@ -141,16 +192,20 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
             started_ns: timestampNs,
             ui_appeared_at: Date.now(),
           };
-          nodes[tid] = { ...base, ...patch };
+          target[tid] = { ...base, ...patch };
         }
       };
 
       const linkToParent = (parentTid: string | null, childTid: string) => {
         if (!parentTid) return;
-        const parent = nodes[parentTid];
+        const parent = currentNodes()[parentTid];
         if (!parent) return;
         if (!parent.children_trace_ids.includes(childTid)) {
-          parent.children_trace_ids = [...parent.children_trace_ids, childTid];
+          const target = ensureMutable();
+          target[parentTid] = {
+            ...parent,
+            children_trace_ids: [...parent.children_trace_ids, childTid],
+          };
         }
       };
 
@@ -159,9 +214,10 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
         success: boolean,
         extras: Partial<SubAgentNode> = {},
       ) => {
-        const node = nodes[tid];
+        const node = currentNodes()[tid];
         if (!node) return;
-        nodes[tid] = {
+        const target = ensureMutable();
+        target[tid] = {
           ...node,
           status: success ? "completed" : "failed",
           completed_ns: timestampNs,
@@ -191,16 +247,18 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
           break;
         }
         case "JarvisAgentReviewTriggered": {
-          if (!traceId || !nodes[traceId]) break;
+          const existing = traceId ? currentNodes()[traceId] : undefined;
+          if (!traceId || !existing) break;
           const iter = safeNumber(payloadObj.iteration);
-          nodes[traceId] = {
-            ...nodes[traceId],
-            review_iterations: Math.max(nodes[traceId].review_iterations, iter),
+          ensureMutable()[traceId] = {
+            ...existing,
+            review_iterations: Math.max(existing.review_iterations, iter),
           };
           break;
         }
         case "JarvisAgentTaskCompleted": {
-          if (!traceId) break;
+          if (!traceId || !currentNodes()[traceId]) break;
+          const existing = currentNodes()[traceId];
           const success = Boolean(payloadObj.success);
           const summary = safeString(payloadObj.summary);
           const durationS = safeNumber(payloadObj.duration_s);
@@ -208,22 +266,22 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
           const error = payloadObj.error as string | null | undefined;
           markCompleted(traceId, success, {
             duration_ms: durationS * 1000,
-            cost_usd: (nodes[traceId]?.cost_usd ?? 0) + costUsd,
+            cost_usd: existing.cost_usd + costUsd,
             error: error ?? null,
             prompts: summary
-              ? [...(nodes[traceId]?.prompts ?? []), `[summary] ${summary}`]
-              : nodes[traceId]?.prompts ?? [],
+              ? [...existing.prompts, `[summary] ${summary}`]
+              : existing.prompts,
           });
           break;
         }
         case "BrainTurnStarted": {
           if (!parentTraceId) break;
-          const parent = nodes[parentTraceId];
+          const parent = currentNodes()[parentTraceId];
           if (!parent) break;
           const preview = safeString(payloadObj.system_prompt_preview);
           const provider = safeString(payloadObj.provider);
           const model = safeString(payloadObj.model);
-          nodes[parentTraceId] = {
+          ensureMutable()[parentTraceId] = {
             ...parent,
             provider: parent.provider || provider || null,
             model: parent.model || model || null,
@@ -236,12 +294,12 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
           // jarvis_agent" heuristic. With multi-spawn (>=2 concurrent nodes)
           // that pick is ambiguous, so we only attribute usage when exactly
           // one running node is unambiguous.
-          const running = Object.values(nodes).filter(
+          const running = Object.values(currentNodes()).filter(
             (n) => n.kind === "jarvis_agent" && n.status === "running",
           );
           if (running.length !== 1) break;
           const newest = running[0];
-          nodes[newest.trace_id] = {
+          ensureMutable()[newest.trace_id] = {
             ...newest,
             tokens_in: newest.tokens_in + safeNumber(payloadObj.tokens_in),
             tokens_out: newest.tokens_out + safeNumber(payloadObj.tokens_out),
@@ -251,7 +309,7 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
         }
         case "ToolCallStarted": {
           if (!parentTraceId) break;
-          const parent = nodes[parentTraceId];
+          const parent = currentNodes()[parentTraceId];
           if (!parent) break;
           const entry: ToolCallEntry = {
             trace_id: traceId ?? null,
@@ -260,7 +318,7 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
             started_ns: timestampNs,
             status: "running",
           };
-          nodes[parentTraceId] = {
+          ensureMutable()[parentTraceId] = {
             ...parent,
             tool_calls: [...parent.tool_calls, entry],
           };
@@ -268,7 +326,7 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
         }
         case "ToolCallCompleted": {
           if (!traceId) break;
-          for (const [parentTid, parent] of Object.entries(nodes)) {
+          for (const [parentTid, parent] of Object.entries(currentNodes())) {
             const idx = parent.tool_calls.findIndex(
               (tc) => tc.trace_id === traceId && tc.status === "running",
             );
@@ -281,7 +339,7 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
                 output_preview: safeString(payloadObj.output_preview),
                 error: (payloadObj.error as string | null | undefined) ?? null,
               };
-              nodes[parentTid] = { ...parent, tool_calls: nextCalls };
+              ensureMutable()[parentTid] = { ...parent, tool_calls: nextCalls };
               break;
             }
           }
@@ -289,7 +347,7 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
         }
         case "HarnessDispatched": {
           if (!traceId) break;
-          const running = Object.values(nodes).filter(
+          const running = Object.values(currentNodes()).filter(
             (n) => n.kind === "jarvis_agent" && n.status === "running",
           );
           const parent =
@@ -308,7 +366,7 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
           break;
         }
         case "HarnessCompleted": {
-          if (!traceId) break;
+          if (!traceId || !currentNodes()[traceId]) break;
           const result = payloadObj.result as
             | Record<string, unknown>
             | null
@@ -324,6 +382,13 @@ export const useSubAgentStore = create<SubAgentStore>((set, get) => ({
           break;
       }
 
+      if (nodes === null) return state;
+      const now = Date.now();
+      const count = Object.keys(nodes).length;
+      if (count > MAX_SUB_AGENTS || now - lastAutoSweepAt >= AUTO_SWEEP_INTERVAL_MS) {
+        lastAutoSweepAt = now;
+        nodes = pruneSubAgents(nodes, now);
+      }
       return { subAgents: nodes };
     });
   },

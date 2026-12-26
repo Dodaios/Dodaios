@@ -5,12 +5,17 @@ import { fill, useT } from "@/i18n";
 import { useRunLocale } from "@/components/runs/format";
 import {
   fetchAutoSwitch,
+  fetchLimitResume,
   fetchModelFallback,
+  fetchProviderFailover,
   switchSeat,
   updateAutoSwitch,
+  updateLimitResume,
   updateModelFallback,
+  updateProviderFailover,
   type AutoSwitchState,
-  type ModelFallbackState,
+  type ProviderFailoverState,
+  type ProviderFailoverUpdate,
   type SeatSwitchEvent,
 } from "@/lib/agentAccountsApi";
 import { cn } from "@/lib/utils";
@@ -29,6 +34,9 @@ const POLL_JITTER_MS = 5_000;
 
 /** The spent share at which work moves on, offered as "how much is left". */
 const THRESHOLDS = [90, 95, 97, 99, 100] as const;
+
+/** Per-provider reserve thresholds for cross-provider failover. */
+const PROVIDER_THRESHOLDS = [80, 85, 90, 95, 97, 100] as const;
 
 interface Notice {
   text: string;
@@ -204,7 +212,9 @@ export function AutoSwitchBar() {
           className="h-7 w-auto shrink-0 text-[11px]"
         />
       </div>
-      <ModelFallbackToggle />
+      <LimitSwitch name="model_fallback" />
+      <ProviderFailoverControl />
+      <LimitSwitch name="limit_resume" />
       {seat.notice && (
         <p
           data-testid="seat-switch-notice"
@@ -224,26 +234,33 @@ export function AutoSwitchBar() {
 }
 
 /**
- * Whether a coding thread whose model hits its usage or rate limit goes on
- * on the next model of its CLI's chain, in the same thread. Read once when
- * the bar mounts; absent on a backend without the feature.
+ * One yes-or-no answer to a limit. `model_fallback`: the thread goes on on the
+ * next model of its CLI's chain. `limit_resume`: a thread nothing could carry
+ * past the limit goes on by itself at the reset. Read once when the bar
+ * mounts; absent on a backend without the feature.
  */
-function ModelFallbackToggle() {
+const LIMIT_SWITCHES = {
+  model_fallback: { id: "model-fallback-toggle", load: fetchModelFallback, save: updateModelFallback },
+  limit_resume: { id: "limit-resume-toggle", load: fetchLimitResume, save: updateLimitResume },
+};
+
+function LimitSwitch({ name }: { name: keyof typeof LIMIT_SWITCHES }) {
   const t = useT();
-  const [state, setState] = useState<ModelFallbackState | null>(null);
+  const { id, load, save } = LIMIT_SWITCHES[name];
+  const [state, setState] = useState<{ enabled: boolean } | null>(null);
   const [failed, setFailed] = useState("");
   useEffect(() => {
     let alive = true;
-    fetchModelFallback()
+    load()
       .then((next) => { if (alive) setState(next); })
       .catch(() => { /* no line: the bar keeps its subscription switch */ });
     return () => { alive = false; };
-  }, []);
+  }, [load]);
   if (!state) return null;
   const toggle = async (enabled: boolean) => {
     setFailed("");
     try {
-      setState(await updateModelFallback(enabled));
+      setState(await save(enabled));
     } catch (err) {
       setFailed(fill(t("ide_side_panel.subscriptions.switch.failed"), { error: (err as Error).message }));
     }
@@ -252,20 +269,187 @@ function ModelFallbackToggle() {
     <>
       <div className="flex min-h-7 items-center gap-2">
         <Switch
-          id="model-fallback-toggle"
-          data-testid="model-fallback-toggle"
+          id={id}
+          data-testid={id}
           checked={state.enabled}
           onCheckedChange={(enabled) => void toggle(enabled)}
-          aria-label={t("ide_side_panel.subscriptions.switch.model_fallback")}
+          aria-label={t(`ide_side_panel.subscriptions.switch.${name}`)}
         />
-        <QuickTooltip content={t("ide_side_panel.subscriptions.switch.model_fallback_tip")} side="bottom" className="min-w-0 flex-1">
-          <label htmlFor="model-fallback-toggle" className="block cursor-pointer truncate text-[11.5px] text-foreground">
-            {t("ide_side_panel.subscriptions.switch.model_fallback")}
+        <QuickTooltip content={t(`ide_side_panel.subscriptions.switch.${name}_tip`)} side="bottom" className="min-w-0 flex-1">
+          <label htmlFor={id} className="block cursor-pointer truncate text-[11.5px] text-foreground">
+            {t(`ide_side_panel.subscriptions.switch.${name}`)}
           </label>
         </QuickTooltip>
       </div>
       {failed && <p role="status" className="text-[10.5px] text-destructive">{failed}</p>}
     </>
+  );
+}
+
+/**
+ * Cross-provider automatic failover control: toggle, per-provider reserve
+ * thresholds, return policy, live next-hop routing preview, and recent digest.
+ */
+function ProviderFailoverControl() {
+  const t = useT();
+  const lang = useRunLocale();
+  const [state, setState] = useState<ProviderFailoverState | null>(null);
+  const [failed, setFailed] = useState("");
+  useEffect(() => {
+    let alive = true;
+    fetchProviderFailover()
+      .then((next) => {
+        if (alive) setState(next);
+      })
+      .catch(() => {
+        /* older backend without provider-failover route: hide control */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const thresholdOptions = useMemo(
+    () =>
+      PROVIDER_THRESHOLDS.map((percent) => ({
+        value: String(percent),
+        label:
+          percent >= 100
+            ? t("ide_side_panel.subscriptions.switch.at_limit")
+            : fill(t("ide_side_panel.subscriptions.switch.at_left"), { left: 100 - percent }),
+      })),
+    [t],
+  );
+
+  const returnOptions = useMemo(
+    () => [
+      { value: "stay", label: t("ide_side_panel.subscriptions.switch.return_stay") },
+      { value: "return_on_reset", label: t("ide_side_panel.subscriptions.switch.return_on_reset") },
+    ],
+    [t],
+  );
+
+  if (!state) return null;
+
+  const apply = async (patch: ProviderFailoverUpdate) => {
+    setFailed("");
+    try {
+      setState(await updateProviderFailover(patch));
+    } catch (err) {
+      setFailed(
+        fill(t("ide_side_panel.subscriptions.switch.failed"), { error: (err as Error).message }),
+      );
+    }
+  };
+
+  const setPlatformThreshold = (platform: string, percent: number) => {
+    const nextThresholds = { ...state.thresholds, [platform]: percent };
+    void apply({ thresholds: nextThresholds });
+  };
+
+  const latest = state.events[0];
+  const activePreviews = state.preview.filter((item) => item.next_label);
+
+  return (
+    <div data-testid="provider-failover-control" className="space-y-1.5 pt-0.5">
+      <div className="flex min-h-7 items-center gap-2">
+        <Switch
+          id="provider-failover-toggle"
+          data-testid="provider-failover-toggle"
+          checked={state.enabled}
+          onCheckedChange={(enabled) => void apply({ enabled })}
+          aria-label={t("ide_side_panel.subscriptions.switch.provider_failover")}
+        />
+        <QuickTooltip
+          content={t("ide_side_panel.subscriptions.switch.provider_failover_tip")}
+          side="bottom"
+          className="min-w-0 flex-1"
+        >
+          <label
+            htmlFor="provider-failover-toggle"
+            className="block cursor-pointer truncate text-[11.5px] text-foreground"
+          >
+            {t("ide_side_panel.subscriptions.switch.provider_failover")}
+          </label>
+        </QuickTooltip>
+      </div>
+      {state.enabled && (
+        <div
+          data-testid="provider-failover-details"
+          className="space-y-1.5 rounded-md border border-border/50 bg-muted/25 px-2 py-1.5"
+        >
+          {state.platforms.map((row) => {
+            const current = PROVIDER_THRESHOLDS.reduce((best, value) =>
+              Math.abs(value - row.threshold) < Math.abs(best - row.threshold) ? value : best,
+            );
+            return (
+              <div
+                key={row.platform}
+                data-testid={`provider-threshold-row-${row.platform}`}
+                className="flex items-center justify-between gap-2"
+              >
+                <span className="min-w-0 truncate text-[11px] text-muted-foreground">
+                  {row.display_name}
+                  {row.spent_percent !== null && (
+                    <span className="ml-1 tabular-nums text-[10px] opacity-80">
+                      ({Math.round(row.spent_percent)}%)
+                    </span>
+                  )}
+                </span>
+                <BrandedSelect
+                  value={String(current)}
+                  options={thresholdOptions}
+                  onValueChange={(value) => setPlatformThreshold(row.platform, Number(value))}
+                  ariaLabel={fill(t("ide_side_panel.subscriptions.switch.provider_threshold"), {
+                    provider: row.display_name,
+                  })}
+                  testId={`provider-threshold-${row.platform}`}
+                  className="h-6 w-auto shrink-0 text-[10.5px]"
+                />
+              </div>
+            );
+          })}
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <span className="min-w-0 truncate text-[10.5px] text-muted-foreground">
+              {t("ide_side_panel.subscriptions.switch.return_policy")}
+            </span>
+            <BrandedSelect
+              value={state.return_policy}
+              options={returnOptions}
+              onValueChange={(value) =>
+                void apply({ return_policy: value as "stay" | "return_on_reset" })
+              }
+              ariaLabel={t("ide_side_panel.subscriptions.switch.return_policy")}
+              testId="provider-return-policy"
+              className="h-6 w-auto shrink-0 text-[10.5px]"
+            />
+          </div>
+          {activePreviews.length > 0 && (
+            <p
+              data-testid="provider-failover-preview"
+              className="truncate text-[10px] text-muted-foreground"
+            >
+              {activePreviews
+                .map((p) => `${p.from_label} → ${p.next_label}`)
+                .join(" · ")}
+            </p>
+          )}
+          {latest && (
+            <p
+              data-testid="provider-failover-event"
+              className="truncate text-[10px] text-muted-foreground"
+            >
+              {fill(t("ide_side_panel.subscriptions.switch.provider_event"), {
+                time: clock(latest.at, lang),
+                from: latest.from_platform,
+                to: latest.to_platform,
+              })}
+            </p>
+          )}
+        </div>
+      )}
+      {failed && <p role="status" className="text-[10.5px] text-destructive">{failed}</p>}
+    </div>
   );
 }
 

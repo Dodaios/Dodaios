@@ -1,0 +1,8 @@
+Dodaios offline wake detector, model v1
+
+The bundled dodaios.npz contains the numeric weights of a model trained from
+random initialization on synthetic speech. No pretrained feature extractors
+are required. The training scripts are in scripts/wake/ and the protocol,
+evaluation limits and data provenance are in docs/local-wakeword/RESEARCH-AND-DESIGN.md.
+
+SHA-256: b7172ba895eb52278971b1c1f5ead493c6a0b734dff02af9f9eab6347997031e

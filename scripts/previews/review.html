@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dodaios · Dev</title><link rel="stylesheet" href="/review.css"><script defer src="/review.js"></script></head>
+<body>
+<header id="top"><h1 id="title"></h1><span id="stats"></span><span class="spacer"></span><select id="lang" aria-label="Language"></select></header>
+<div id="error" role="alert"></div>
+<section id="personal" aria-live="polite"></section>
+<div id="shell">
+  <aside id="side"><nav id="list"></nav>
+    <div id="pick" hidden><span id="count"></span><div class="tools"><button id="combine" class="btn" type="button"></button><button id="combineDesktop" class="btn" type="button"></button></div></div>
+  </aside>
+  <article id="detail"></article>
+</div>
+<dialog id="dialog"><h2 id="heading"></h2><p id="subject"></p><p id="description"></p><textarea id="notes" rows="4" maxlength="1600"></textarea><footer><button id="cancel" class="btn" type="button"></button><button id="confirm" type="button"></button></footer></dialog>
+<dialog id="viewer" aria-labelledby="bigcap">
+  <header><span id="bigcap"></span><span class="spacer"></span><a id="orig" class="btn" target="_blank" rel="noopener noreferrer"></a>
+    <button id="vprev" class="btn icon" type="button"></button><button id="vnext" class="btn icon" type="button"></button><button id="vclose" class="btn icon" type="button"></button></header>
+  <div id="canvas"><img id="big" alt=""></div>
+</dialog>
+</body></html>

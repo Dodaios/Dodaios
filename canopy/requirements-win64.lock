@@ -1,0 +1,6 @@
+# Direct tools used for the Windows x64 release on Python 3.11.
+# Use with -c when installing requirements.txt on the release builder.
+aiohttp==3.13.5
+numpy==2.1.3
+pillow==13.0.0
+pyinstaller==6.22.0

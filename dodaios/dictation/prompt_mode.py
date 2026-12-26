@@ -37,9 +37,8 @@ from dodaios.dictation.polish_prompt import (
 log = logging.getLogger(__name__)
 
 #: Bumped whenever the wording below changes in a way that could change model
-#: behaviour (history: git log). v8: one paragraph, no worked examples; the
-#: guards' discard conditions are stated as facts.
-PROMPT_MODE_PROMPT_VERSION: Final[int] = 8
+#: behaviour (history: git log). v9: field terminology and observable outcomes in scope.
+PROMPT_MODE_PROMPT_VERSION: Final[int] = 9
 
 #: The status a successful Prompt Mode delivery reports on the history row.
 #: Lives in ``POLISH_STATUSES`` (the shared vocabulary) — restated here as a
@@ -182,7 +181,10 @@ _SYSTEM_PROMPT: Final[str] = (
     "coding agent. Write the message they mean, in their place and in the language "
     "they spoke; it is pasted into that agent's input field as if typed. The agent "
     'sees the conversation, so a reference like "that" stays a reference. The '
-    "answer is discarded if it drops an identifier, number or quoted string from "
+    "message should use established terms from the relevant field where clear. Preserve "
+    "uncertain wording. For changes, express the intended observable result and how to "
+    "recognize it without adding scope, guessed causes or targets. The answer is discarded "
+    "if it drops an identifier, number or quoted string from "
     "the transcript, asks for a prompt to be written when the user never said "
     f'"prompt", or grows a transcript under {_MIN_MEASURED_WORDS} words past '
     f"{_INFLATION_FACTOR:g} times its length. Return the message between <prompt> "

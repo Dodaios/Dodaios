@@ -41,7 +41,7 @@ import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -126,6 +126,7 @@ class OllamaModelInfo:
     template: str = ""
     #: True when ``/api/show`` answered — False means only ``/api/tags`` facts.
     probed: bool = True
+    cloud: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,6 +320,7 @@ def _merge_show(info: OllamaModelInfo, show: dict[str, Any]) -> OllamaModelInfo:
         parameters=str(show.get("parameters") or ""),
         template=str(show.get("template") or ""),
         probed=True,
+        cloud=info.cloud or bool(show.get("remote_host") or show.get("remote_model")),
     )
 
 
@@ -363,8 +365,30 @@ async def list_models(
     return probed
 
 
+def is_cloud_reference(name: str) -> bool:
+    return name.lower().endswith((":cloud", "-cloud"))
+
+
+async def coding_models(root: str, selected: str = "") -> list[OllamaModelInfo]:
+    """Include explicit cloud references, probing just one model at launch."""
+    async with _client(None) as client:
+        rows, _ = await _sweep(
+            client,
+            normalize_server_root(root),
+            include_hidden=False,
+            include_cloud=True,
+            selected=selected,
+        )
+    return sorted(rows, key=lambda row: row.cloud)
+
+
 async def _sweep(
-    client: httpx.AsyncClient, root: str, *, include_hidden: bool
+    client: httpx.AsyncClient,
+    root: str,
+    *,
+    include_hidden: bool,
+    include_cloud: bool = False,
+    selected: str = "",
 ) -> tuple[list[OllamaModelInfo], frozenset[str]]:
     """``/api/tags`` + ``/api/show`` per kept download: ``(models newest first,
     every local name incl. hidden aliases)``."""
@@ -378,14 +402,24 @@ async def _sweep(
         if not isinstance(row, dict):
             continue
         info = _from_tags_row(row)
-        if not info.name or info.name.endswith(":cloud") or row.get("remote"):
+        if not info.name or (selected and selected != info.name):
             continue
+        if is_cloud_reference(info.name) or any(
+            row.get(k) for k in ("remote", "remote_host", "remote_model")
+        ):
+            if not include_cloud:
+                continue
+            info = replace(info, cloud=True)
         names.add(info.name)
         if not include_hidden and is_hidden_alias(info.name):
             continue
         base.append(info)
     semaphore = asyncio.Semaphore(_SHOW_CONCURRENCY)
     probed = await asyncio.gather(*(_show(client, root, m, semaphore) for m in base))
+    if not include_cloud:
+        # A custom tag can reveal its remote origin only in /api/show.
+        names.difference_update(m.name for m in probed if m.cloud)
+        probed = [m for m in probed if not m.cloud]
     return sorted(probed, key=lambda m: m.modified_at, reverse=True), frozenset(names)
 
 

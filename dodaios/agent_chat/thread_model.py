@@ -287,7 +287,7 @@ async def fill_in(service: Any, session_id: str) -> None:
     """
     from dodaios.agent_chat.service import session_runner
 
-    session = service.store.get_session(session_id)
+    session = await asyncio.to_thread(service.store.get_session, session_id)
     if (
         session is None
         or session.surface != "agent"

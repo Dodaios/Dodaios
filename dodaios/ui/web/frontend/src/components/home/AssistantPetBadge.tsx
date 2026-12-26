@@ -21,7 +21,7 @@ export function AssistantPetBadge({ className }: { className?: string } = {}) {
   const toggle = useAssistantPanelStore((s) => s.toggle);
 
   const ownName = assistantName.trim();
-  const name = ownName && ownName !== NEUTRAL_ASSISTANT_NAME ? ownName : t("sidebar.conversation");
+  const name = ownName && ownName !== "Assistant" ? ownName : NEUTRAL_ASSISTANT_NAME;
   const actionLabel = t(open ? "sidebar.assistant_panel_hide" : "sidebar.assistant_panel_show");
 
   return (

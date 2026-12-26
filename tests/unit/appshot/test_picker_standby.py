@@ -45,3 +45,27 @@ def test_resident_finish_releases_every_screen_without_quitting(monkeypatch):
     assert not owner._started
     renderer.Picker.finish(owner, None, None)
     assert len(calls) == 6, "duplicate finish cannot emit a second selection"
+
+
+def test_cancel_in_the_first_event_batch_never_leaves_a_late_ready_event(monkeypatch):
+    events = []
+    monkeypatch.setattr(renderer, "_emit", events.append)
+    monkeypatch.setattr(renderer, "QCursor", SimpleNamespace(pos=lambda: None))
+    monkeypatch.setattr(
+        renderer,
+        "QGuiApplication",
+        SimpleNamespace(screens=list, screenAt=lambda _pos: None, primaryScreen=lambda: None),
+    )
+
+    def process_events():
+        if not owner._done:
+            renderer.Picker.finish(owner, None, None)
+
+    owner = SimpleNamespace(
+        _app=SimpleNamespace(processEvents=process_events),
+        _started=False,
+        _resident=True,
+        _parts=None,
+    )
+    renderer.Picker.start(owner)
+    assert events == [{"event": "selection", "cancelled": True}]

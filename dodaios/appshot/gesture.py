@@ -31,8 +31,14 @@ from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
-#: Poll period. A deliberate two-key press lasts far longer than this.
+#: Active poll period when a watched modifier is down or recently pressed.
 POLL_S = 0.05
+#: Adaptive idle poll periods when neither modifier key is held (saves idle CPU).
+_IDLE_POLL_S = 0.12
+_DEEP_IDLE_POLL_S = 0.25
+_ACTIVE_WINDOW_S = 2.0
+_DEEP_IDLE_AFTER_S = 15.0
+_WIN32_INPUT_IDLE_S = 5.0
 #: A second gesture within this window is the same press, not a new one.
 _REFIRE_GUARD_S = 0.6
 #: Shift/Ctrl: both keys must go down within this long of each other.
@@ -168,6 +174,41 @@ def make_probe(family: str = "alt") -> tuple[Probe | None, str]:
         return None, f"The keyboard could not be read ({type(exc).__name__})."
 
 
+def _make_win32_input_idle_reader() -> Callable[[], float | None] | None:
+    """Return a cheap reader for seconds since the last OS keyboard/mouse input (Win32)."""
+    import sys  # noqa: PLC0415
+
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes  # noqa: PLC0415
+
+        class _LastInputInfo(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        get_last = user32.GetLastInputInfo
+        get_last.argtypes = [ctypes.POINTER(_LastInputInfo)]
+        get_last.restype = ctypes.c_int
+        get_ticks = kernel32.GetTickCount
+        get_ticks.restype = ctypes.c_uint
+        info = _LastInputInfo()
+        info.cbSize = ctypes.sizeof(_LastInputInfo)
+
+        def read_idle_s() -> float | None:
+            if not get_last(ctypes.byref(info)):
+                return None
+            # Unsigned 32-bit wrap-safe subtraction.
+            elapsed_ms = (get_ticks() - info.dwTime) & 0xFFFFFFFF
+            return elapsed_ms / 1000.0
+
+        return read_idle_s
+    except (OSError, AttributeError, ValueError):
+        log.debug("appshot: GetLastInputInfo unavailable", exc_info=True)
+        return None
+
+
 class BothKeysWatcher:
     """Calls ``on_fire`` once each time both keys of a pair are down together."""
 
@@ -192,6 +233,9 @@ class BothKeysWatcher:
         self._armed = True
         self._last_fire = float("-inf")
         self._first_down: float | None = None
+        self._any_down = False
+        self._last_activity = self._clock()
+        self._read_input_idle = _make_win32_input_idle_reader() if poll_s >= POLL_S else None
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -217,9 +261,12 @@ class BothKeysWatcher:
             # the other again is a new gesture.
             self._armed = True
         if not (left or right):
+            self._any_down = False
             self._first_down = None
             return False
+        self._any_down = True
         now = self._clock()
+        self._last_activity = now
         if self._first_down is None:
             self._first_down = now
         if left and right and self._armed:
@@ -237,8 +284,23 @@ class BothKeysWatcher:
             return True
         return False
 
+    def _next_poll_s(self) -> float:
+        """Adaptive poll period: full rate on key activity, backed off when idle."""
+        if self._poll_s < POLL_S or self._any_down:
+            return self._poll_s
+        idle_s = self._clock() - self._last_activity
+        if idle_s < _ACTIVE_WINDOW_S:
+            return self._poll_s
+        if self._read_input_idle is not None:
+            sys_idle = self._read_input_idle()
+            if sys_idle is not None and sys_idle >= _WIN32_INPUT_IDLE_S:
+                return max(self._poll_s, _DEEP_IDLE_POLL_S)
+        if idle_s >= _DEEP_IDLE_AFTER_S:
+            return max(self._poll_s, _DEEP_IDLE_POLL_S)
+        return max(self._poll_s, _IDLE_POLL_S)
+
     def _run(self) -> None:
-        while not self._stop.wait(self._poll_s):
+        while not self._stop.wait(self._next_poll_s()):
             try:
                 self.step()
             except Exception:  # noqa: BLE001 - one bad read must not kill the shortcut

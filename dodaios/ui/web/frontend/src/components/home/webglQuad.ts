@@ -1,4 +1,5 @@
 import { releaseWebglContext } from "@/hooks/useWebglSurface";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 
 /** Shared full-screen vertex shader for 2D fragment-only WebGL surfaces. */
 const FULLSCREEN_VERTEX = `
@@ -96,10 +97,17 @@ export function mountAnimatedCanvas(
   let running = false;
 
   const tick = (now: number) => {
+    if (isWindowPaused() || document.hidden) {
+      running = false;
+      frame = 0;
+      last = -1;
+      return;
+    }
     const dt = last < 0 ? 0 : Math.min(0.1, (now - last) / 1000);
     last = now;
     if (!session.step(dt, now)) {
       running = false;
+      frame = 0;
       return;
     }
     frame = requestAnimationFrame(tick);
@@ -111,7 +119,7 @@ export function mountAnimatedCanvas(
       session.drawStatic();
       return;
     }
-    if (running) return;
+    if (running || isWindowPaused() || document.hidden) return;
     running = true;
     last = -1;
     frame = requestAnimationFrame(tick);
@@ -126,6 +134,17 @@ export function mountAnimatedCanvas(
   fit();
   session.drawStatic();
   wake();
+
+  const unsubActivity = subscribeWindowActivity(() => {
+    if (isWindowPaused() || document.hidden) {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      running = false;
+      last = -1;
+    } else {
+      wake();
+    }
+  });
 
   const detach = observeCanvasSurface(canvas, {
     onResize: fit,
@@ -143,6 +162,7 @@ export function mountAnimatedCanvas(
   return {
     wake,
     unmount() {
+      unsubActivity();
       cancelAnimationFrame(frame);
       running = false;
       detach();

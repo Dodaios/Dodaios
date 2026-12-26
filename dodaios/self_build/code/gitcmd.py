@@ -75,10 +75,12 @@ def git(
     timeout: float = GIT_TIMEOUT_S,
     stdin: str | None = None,
 ) -> Result:
+    from dodaios.core.git_safe import safe_git_prefix
+
     # core.longpaths: a worktree under a deep project folder holds paths past
     # Windows' 260 characters (a test run's __pycache__); without it git could
     # not remove the worktree. Other platforms ignore the setting.
-    argv = ["git", "-c", "core.quotepath=off", "-c", "core.longpaths=true", *args]
+    argv = [*safe_git_prefix(allow_network=True), "-c", "core.longpaths=true", *args]
     if stdin is None:
         return run(argv, cwd, timeout=timeout)
     return run(argv, cwd, timeout=timeout, stdin=stdin)

@@ -1,0 +1,62 @@
+[
+  {
+    "asset": "fir_sapling",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/fir_sapling/fir_sapling_1k.gltf",
+    "source_md5": "7b1a5ceae7be69954510b5a5c719b4fb",
+    "variant": 2
+  },
+  {
+    "asset": "pine_sapling_small",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/pine_sapling_small/pine_sapling_small_1k.gltf",
+    "source_md5": "237a7672645631550ae571743aa9f55b",
+    "variant": 0
+  },
+  {
+    "asset": "shrub_02",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/shrub_02/shrub_02_1k.gltf",
+    "source_md5": "8f7254d279c0c49c0b3edfe260aa5c86",
+    "variant": 0
+  },
+  {
+    "asset": "fern_02",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/fern_02/fern_02_1k.gltf",
+    "source_md5": "cf276874d37bfb73c299504a6b355b77",
+    "variant": 0
+  },
+  {
+    "asset": "grass_medium_01",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/grass_medium_01/grass_medium_01_1k.gltf",
+    "source_md5": "28dd8247f3faa749bf87a0b84be01e7e",
+    "variant": 0
+  },
+  {
+    "asset": "rock_face_01",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/rock_face_01/rock_face_01_1k.gltf",
+    "source_md5": "b4855bc7e841a17a94332561a9b301c0",
+    "variant": 0
+  },
+  {
+    "asset": "rock_face_02",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/rock_face_02/rock_face_02_1k.gltf",
+    "source_md5": "f4c7eefa474143b14312409cad4fb4b8",
+    "variant": 0
+  },
+  {
+    "asset": "boulder_01",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/boulder_01/boulder_01_1k.gltf",
+    "source_md5": "26e2eef4a1f68c9557c65cd375b21d6c",
+    "variant": 0
+  },
+  {
+    "asset": "rock_moss_set_01",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/rock_moss_set_01/rock_moss_set_01_1k.gltf",
+    "source_md5": "75113cc1c21806cca5d8badad4737af7",
+    "variant": 0
+  },
+  {
+    "asset": "dead_tree_trunk",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/dead_tree_trunk/dead_tree_trunk_1k.gltf",
+    "source_md5": "7bbf9fc9fdf61b50ed0495a29c03ecab",
+    "variant": 0
+  }
+]

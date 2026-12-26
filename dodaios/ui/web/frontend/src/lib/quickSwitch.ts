@@ -35,9 +35,7 @@ import {
   TestFlaskIcon,
   VoiceIcon,
 } from "@/components/icons/sectionIcons";
-import en from "@/i18n/locales/en.json";
-import de from "@/i18n/locales/de.json";
-import es from "@/i18n/locales/es.json";
+import quickSwitchLocales from "virtual:quick-switch-labels";
 import {
   NAV_FOOTER_ITEMS,
   LISTED_NAV_GROUPS,
@@ -47,16 +45,9 @@ import {
 import { SECTION_LABELS, type SectionId } from "@/store/events";
 import type { HomeSurface } from "@/lib/homeSurface";
 
-import { uiDictionary } from "@/i18n";
-
 type LocaleTree = Record<string, unknown>;
 function activeLocales(): readonly LocaleTree[] {
-  const list: LocaleTree[] = [en, de, es];
-  const pt = uiDictionary("pt");
-  if (pt !== en) list.push(pt);
-  const zh = uiDictionary("zh");
-  if (zh !== en) list.push(zh);
-  return list;
+  return quickSwitchLocales;
 }
 const HAS_CJK = /\p{Script=Han}/u;
 

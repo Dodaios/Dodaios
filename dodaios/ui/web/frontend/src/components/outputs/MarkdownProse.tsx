@@ -21,7 +21,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { cn } from "@/lib/utils";
-import { openExternalUrl } from "@/lib/openExternal";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { artifactInlineUrl, type ArtifactSummary } from "@/hooks/useOutputs";
 import { isRemoteMedia, MarkdownPicture } from "@/components/agentchat/MediaPreview";
 import { CodeBlock } from "@/components/docs/CodeBlock";
@@ -175,7 +175,7 @@ export function MarkdownProse({
               rel="noopener noreferrer"
               onClick={(e) => {
                 e.preventDefault();
-                void openExternalUrl(href);
+                void openLink(href);
               }}
               {...rest}
             >
