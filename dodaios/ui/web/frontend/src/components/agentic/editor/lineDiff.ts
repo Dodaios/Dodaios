@@ -25,7 +25,7 @@ export const MAX_DIFF_LINES = 20_000;
 const splitLines = (text: string) => text.split(/\r\n|\r|\n/);
 
 /** The shortest edit script as [kind, oldIndex, newIndex] steps. */
-function editScript(a: string[], b: string[]): ("=" | "-" | "+")[] | null {
+export function editScript(a: string[], b: string[]): ("=" | "-" | "+")[] | null {
   const n = a.length;
   const m = b.length;
   const max = Math.min(n + m, MAX_EDIT_DISTANCE);

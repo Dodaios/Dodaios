@@ -244,3 +244,22 @@ def existing_conversation() -> Any:
         writer(session_id)
 
     return _make
+
+
+@pytest.fixture
+def link_test_file(monkeypatch: pytest.MonkeyPatch):
+    """Model a redirected configuration file even on systems without link privileges."""
+    def link_file(link: Path, external: Path) -> None:
+        try:
+            link.symlink_to(external)
+        except OSError:
+            # Windows can deny link creation. Simulate only the redirected file lookup.
+            link.write_bytes(external.read_bytes())
+            resolve = Path.resolve
+
+            def redirected(path, *args, **kwargs):
+                return resolve(external if path == link else path, *args, **kwargs)
+
+            monkeypatch.setattr(Path, "resolve", redirected)
+
+    return link_file

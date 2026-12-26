@@ -254,7 +254,9 @@ def _chat_app(tmp_path: Path) -> tuple[FastAPI, AgentChatService]:
     return app, service
 
 
-def test_the_composer_tells_the_thread_where_build_returns_to(tmp_path: Path) -> None:
+def test_the_composer_tells_the_thread_where_build_returns_to(
+    tmp_path: Path, approved_chat_folder
+) -> None:
     app, service = _chat_app(tmp_path)
     with TestClient(app) as client:
         # Codex: its runner, and so its ladder, is the same on every machine.
@@ -483,7 +485,7 @@ def test_a_fork_builds_where_its_source_would(tmp_path: Path) -> None:
         build_mode="approve-for-me",
         surface="agent",
     )
-    fork = fork_session(svc, source, runner="codex-cli")
+    fork = fork_session(svc, source)
     assert (fork.permission_mode, fork.build_mode) == ("plan", "approve-for-me")
 
 
@@ -512,7 +514,9 @@ def test_a_mode_the_ladder_does_not_offer_is_not_where_build_goes(
     asyncio.run(scenario())
 
 
-def test_the_plan_route_takes_the_pill_s_mode(tmp_path: Path) -> None:
+def test_the_plan_route_takes_the_pill_s_mode(
+    tmp_path: Path, approved_chat_folder
+) -> None:
     app, service = _chat_app(tmp_path)
     sent: list[str] = []
 
@@ -542,7 +546,9 @@ def test_the_plan_route_takes_the_pill_s_mode(tmp_path: Path) -> None:
         assert sent == [turn_prompts.PLAN_GO_AHEAD]
 
 
-def test_a_provider_change_reads_the_mode_in_the_old_ladder_s_words(tmp_path: Path) -> None:
+def test_a_provider_change_reads_the_mode_in_the_old_ladder_s_words(
+    tmp_path: Path, approved_chat_folder
+) -> None:
     app, _ = _chat_app(tmp_path)
     with TestClient(app) as client:
         created = client.post(

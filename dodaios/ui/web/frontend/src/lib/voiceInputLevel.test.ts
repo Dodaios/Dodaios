@@ -37,7 +37,7 @@ describe("voice input level", () => {
   it("expires a stalled producer sample", () => {
     setVoiceInputLevel(0.9, "native", 100);
 
-    expect(readVoiceInputLevel(320)).toBe(0.9);
-    expect(readVoiceInputLevel(321)).toBe(0);
+    expect(readVoiceInputLevel(1100)).toBe(0.9);
+    expect(readVoiceInputLevel(1101)).toBe(0);
   });
 });

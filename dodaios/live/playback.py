@@ -6,6 +6,7 @@ Transcript history keeps its existing session/segment schema.
 
 from __future__ import annotations
 
+import base64
 import logging
 import math
 from typing import Any, Literal
@@ -71,6 +72,63 @@ def source_interval(start: object, end: object) -> bool:
         and math.isfinite(end)
         and 0 <= start < end
     )
+
+
+def has_signal(audio: str) -> bool:
+    """Zero PCM encodes as only A and padding. No PCM allocation on silent calls."""
+    return bool(audio.strip("A="))
+
+
+class TimedPlayout:
+    """Recover from stalls without playing a second copy of elapsed silence.
+
+    Continuous voice sends silence at the source rate while listening. A local
+    stall can deliver seconds of it in a burst. Keep a packet reserve and skip
+    only whole, digitally silent packets in that burst, up to the underrun.
+    Never touch a voiced packet, the gaps after it, or a discontinuous stream.
+    """
+
+    def __init__(self) -> None:
+        self._epoch = -1
+        self._end = 0.0
+        self._buffer_until = 0.0
+        self._debt = 0.0
+
+    def frame(
+        self, *, epoch: int, audio: str, start: float, end: float,
+        discard_before: float, now_ms: float,
+    ) -> dict | None:
+        if end <= discard_before:
+            return None
+        if start < discard_before:
+            # A reflected packet can straddle an interruption. Drop only
+            # its cancelled prefix, using source samples.
+            pcm = base64.b64decode(audio)
+            skip = math.ceil(len(pcm) // 2 * (discard_before - start) / (end - start))
+            if skip * 2 >= len(pcm):
+                return None
+            start += (end - start) * skip / (len(pcm) // 2)
+            audio = base64.b64encode(pcm[skip * 2:]).decode("ascii")
+        duration = end - start
+        if epoch != self._epoch or abs(start - self._end) > 1:
+            self._buffer_until = now_ms
+            self._debt = 0.0
+        elif now_ms - self._buffer_until >= 750:
+            # Leave room for device buffering and packet scheduling jitter.
+            self._debt = now_ms - self._buffer_until - 250
+        elif now_ms >= self._buffer_until:
+            self._debt = 0.0
+        self._epoch, self._end = epoch, end
+        if self._debt:
+            if has_signal(audio) or self._debt < duration:
+                self._debt = 0.0
+            elif self._buffer_until - now_ms >= 150:
+                self._debt -= duration
+                return None
+        self._buffer_until = max(now_ms, self._buffer_until) + duration
+        return playback_frame(
+            AudioTimedFrame, epoch=epoch, audio=audio, start_ms=start, end_ms=end,
+        )
 
 
 class AudioArrivalTiming:

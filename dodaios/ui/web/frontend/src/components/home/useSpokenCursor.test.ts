@@ -35,11 +35,15 @@ describe("playback-confirmed spoken cursor", () => {
   it("keeps a new bus caption grey before the audio socket's metadata arrives", () => {
     setTimedSpeechSession("current");
     const { result } = renderHook(() => useSpokenCursor("New caption", true, "live:current:new"));
+    const rt = renderHook(() => useSpokenCursor("Realtime line", true, "rt:current:turn-1"));
     const old = renderHook(() => useSpokenCursor("Old caption", true, "live:previous:old"));
     expect(result.current).toBe(0);
+    expect(rt.result.current).toBe(0);
     expect(old.result.current).toBeNull();
     act(() => publishTimedSpeechPlayback("live:current:new", "New caption", 3));
+    act(() => publishTimedSpeechPlayback("rt:current:turn-1", "Realtime line", 8));
     expect(result.current).toBe(3);
+    expect(rt.result.current).toBe(8);
   });
   it("does not invent progress from time, levels or the speaking state", () => {
     vi.useFakeTimers();

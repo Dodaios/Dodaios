@@ -33,7 +33,7 @@ from typing import Any
 
 from PIL import Image
 
-from dodaios.ui.dodaiosbar import interaction, renderer
+from dodaios.ui.dodaiosbar import interaction, renderer, shortcut_feedback
 
 log = logging.getLogger("dodaios.ui.dodaiosbar.qt")
 
@@ -417,6 +417,7 @@ class QtJarvisBarOverlay:
         size_scale: float = 1.0,
         follow_cursor_monitor: bool = True,
     ) -> None:
+        self._chat_expanded = False
         self._persistent_flag = bool(persistent)
         self._accent = accent
         self._opacity = max(0.2, min(1.0, float(opacity)))
@@ -521,9 +522,17 @@ class QtJarvisBarOverlay:
         )
         self._enqueue_if_started(self._sync_visibility_ui)
 
+    _shortcut: shortcut_feedback.ShortcutHint | None = None
+
+    def note_shortcut(self, edge: str, observed: float) -> None:
+        shortcut_feedback.notify(
+            self, edge, observed, self._enqueue_if_started, self._do_show_ui
+        )
+
     def show(self, mode: str = "listen") -> None:
         if mode not in renderer.MODES:
             return
+        self._shortcut = None
         self._connect_timeline.note_mode(self._mode, mode, time.perf_counter())
         self._mode = mode
         self._desired_visible = not self._startup_gated and (
@@ -533,6 +542,7 @@ class QtJarvisBarOverlay:
         self._enqueue_if_started(self._sync_visibility_ui)
 
     def hide(self) -> None:
+        self._shortcut = None
         self._desired_visible = False
         self._enqueue_if_started(self._sync_visibility_ui)
 
@@ -819,6 +829,9 @@ class QtJarvisBarOverlay:
             # and fades), so it joins the tick key AND vetoes the idle skip.
             # Without the veto the confirmation is never seen: a settled idle
             # bar skips exactly the frames the tick would live in.
+            effective_mode, surface_mode = shortcut_feedback.frame(
+                self, effective_mode, self._sync_visibility_ui
+            )
             drop_visual = self._current_drop_visual()
             connect_look = self._connect_timeline.look(self._mode, now)
             tick_key = (
@@ -859,7 +872,7 @@ class QtJarvisBarOverlay:
                 speaker_muted=getattr(self, "_speaker_muted", False),
                 hovered_action=self._hover_action(),
                 call_ring=self._call_ring_phase(),
-                surface_mode=self._mode,
+                surface_mode=surface_mode,
                 prompt_mode=self._prompt_mode,
                 prompt_mode_paused=self._prompt_mode_paused,
                 drop_state=drop_visual,
@@ -899,10 +912,17 @@ class QtJarvisBarOverlay:
         self._static_tick_key = None
         self._static_tick_count = 0
 
+    def chat_anchor(self) -> dict[str, int]:
+        return renderer.chat_anchor(self._x, self._y, self._prompt_mode)
+
+    def set_chat_expanded(self, expanded: bool) -> None:
+        self._chat_expanded = expanded
+        self._enqueue_if_started(self._sync_visibility_ui)
+
     def _sync_visibility_ui(self) -> None:
         if self._window is None:
             return
-        if self._desired_visible and not self._startup_gated:
+        if self._desired_visible and not self._startup_gated and not self._chat_expanded:
             self._do_show_ui()
         else:
             self._set_hovered_ui(False)
@@ -959,7 +979,7 @@ class QtJarvisBarOverlay:
         window.raise_()
 
     def _z_order_guard_ui(self) -> None:
-        if self._desired_visible:
+        if self._desired_visible and not self._chat_expanded:
             self._reconcile_dynamic_position_ui()
             self._raise_ui()
 
@@ -1550,7 +1570,7 @@ class QtJarvisBarOverlay:
         if action == "talk":
             self._call_ring_started_t = time.perf_counter()
         if action == "compose":
-            self._invoke_callback(self._on_compose or self._on_show_window, "compose")
+            self._invoke_callback(self._on_compose, "compose")
         elif action == "speaker":
             self._invoke_callback(self._on_speaker_toggle, "speaker-toggle")
         elif action == "mute":

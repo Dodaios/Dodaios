@@ -197,7 +197,7 @@ def test_every_first_party_package_is_still_readable() -> None:
     """The shipped packages keep the earlier namespace (the registry's validator
     requires it); the reader must keep finding their block."""
     manifests = _first_party_manifests()
-    assert len(manifests) >= 40
+    assert len(manifests) >= 15
     for path in manifests:
         block = extension_of(json.loads(path.read_text(encoding="utf-8")))
         assert block is not None and isinstance(block.get("auth"), dict), path

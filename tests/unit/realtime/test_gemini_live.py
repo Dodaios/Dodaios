@@ -1086,6 +1086,32 @@ def _session_over(sdk_turns: list[list[SimpleNamespace]]) -> _GeminiLiveSession:
 
 
 @pytest.mark.asyncio
+async def test_input_previews_and_unfinished_chunks_do_not_commit_early():
+    def part(text, finished, *, preview=False):
+        value = SimpleNamespace(text=text, finished=finished)
+        return _fake_message(server_content=SimpleNamespace(
+            input_transcription=None if preview else value,
+            interim_input_transcription=value if preview else None,
+        ))
+
+    session = _session_over([[
+        part("open gate", False, preview=True),
+        part("Open Git", False),
+        part("Hub", False),
+        part("", True),
+        part("next", False),
+        part("next line", True),
+        _user_speaking_message("legacy", turn_complete=True),
+    ]])
+    assert [
+        (e.text, e.is_final) async for e in session.receive() if e.type == "input_transcript"
+    ] == [
+        ("open gate", False), ("Open Git", False), ("Open GitHub", False),
+        ("Open GitHub", True), ("next", False), ("next line", True), ("legacy", True),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_tool_boundary_survives_the_interrupted_edge_the_server_sends_first() -> None:
     """The REAL wire shape: ``interrupted`` then ``turn_complete`` after a tool call.
 

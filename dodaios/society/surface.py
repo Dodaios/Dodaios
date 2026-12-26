@@ -191,7 +191,9 @@ async def _scoped_tool_for_session(session_id: str, capability: str) -> Tool | N
     try:
         service = rt.chat_service()
         store = getattr(service, "store", None)
-        session = store.get_session(session_id) if store is not None else None
+        session = (
+            await asyncio.to_thread(store.get_session, session_id) if store is not None else None
+        )
     except Exception:  # noqa: BLE001 — a missing chat provenance must not offer a tool
         log.warning("society: scoped chat lookup failed for %s", session_id, exc_info=True)
         return None
@@ -240,18 +242,25 @@ async def _scoped_tool_for_session(session_id: str, capability: str) -> Tool | N
     )
     if tool.name not in picked:
         return None
-    return cast(
-        Tool,
-        _GatedTool(
-            tool,
-            agent,
-            capability,
-            _effective_approval_mode(agent, session, _permission_override(rt, session)),
-            rt,
-            session=session,
-            requires_grant=True,
-        ),
-    )
+    # Both the approval override and the persisted mode can wait on
+    # a writer. Bind them on a worker, never on the desktop event loop.
+    def bind() -> Tool:
+        override = _permission_override(rt, session)
+        return cast(
+            Tool,
+            _GatedTool(
+                tool,
+                agent,
+                capability,
+                _effective_approval_mode(agent, session, override),
+                rt,
+                session=session,
+                requires_grant=True,
+                bound_override=override,
+            ),
+        )
+
+    return await asyncio.to_thread(bind)
 
 
 async def tools_for_cli_session(
@@ -270,7 +279,11 @@ async def tools_for_cli_session(
     if rt is None or await rt.store.kill_switch():
         return {}
     service = rt.chat_service()
-    session = service.store.get_session(session_id) if service is not None else None
+    session = (
+        await asyncio.to_thread(service.store.get_session, session_id)
+        if service is not None
+        else None
+    )
     agent = await rt.roster.get(agent_id)
     if (
         session is None
@@ -283,8 +296,8 @@ async def tools_for_cli_session(
     rt.cache_agent(agent)
     merged = dict(tools)
     merged.update(society_tools(getattr(brain, "_config", None), brain, session))
-    select = society_tool_filter(session)
-    selected = select(merged) if select is not None else {}
+    select = await asyncio.to_thread(society_tool_filter, session)
+    selected = await asyncio.to_thread(select, merged) if select is not None else {}
     if session.permission_mode in ("plan", "read-only"):
         selected = {
             name: tool
@@ -424,6 +437,7 @@ class _GatedTool:
         *,
         session: Any = None,
         requires_grant: bool = False,
+        bound_override: str | None = None,
     ) -> None:
         self._inner = inner
         self._agent = agent
@@ -445,7 +459,9 @@ class _GatedTool:
         self._persisted_session_mode = (
             str(getattr(persisted, "permission_mode", "") or "") if persisted is not None else None
         )
-        self._permission_override = _permission_override(runtime, session)
+        self._permission_override = (
+            bound_override if bound_override is not None else _permission_override(runtime, session)
+        )
         self._permission_ceiling = str(agent.permission_ceiling)
         self._require_approval = frozenset(agent.approval_rules.get("require_approval", []))
         self._always_allow = frozenset(agent.approval_rules.get("always_allow", []))
@@ -505,11 +521,14 @@ class _GatedTool:
         ):
             return ToolResult(False, {"reason": "blocked_by_policy"}, "chat provenance unavailable")
         try:
-            halted = await self._runtime.store.kill_switch()
-            live = await self._runtime.roster.get(self._agent.agent_id)
             service = self._runtime.chat_service()
             store = getattr(service, "store", None)
-            session = store.get_session(self._session_id) if store is not None else None
+            session, override = await asyncio.to_thread(
+                _live_chat_policy, self._runtime, store, self._session_id
+            )
+            # Recheck the live grant after any wait for the busy chat database.
+            halted = await self._runtime.store.kill_switch()
+            live = await self._runtime.roster.get(self._agent.agent_id)
         except Exception:  # noqa: BLE001 — unavailable policy data must not authorize a call
             log.warning("society gate: live policy lookup failed for %s", self.name, exc_info=True)
             return ToolResult(
@@ -530,7 +549,7 @@ class _GatedTool:
             or str(getattr(session, "permission_mode", "") or "")
             != self._persisted_session_mode
             or str(getattr(self._session, "permission_mode", "") or "") != self._session_mode
-            or _permission_override(self._runtime, session) != self._permission_override
+            or override != self._permission_override
         ):
             return ToolResult(False, {"reason": "blocked_by_policy"}, "chat permissions changed")
         if self._session_mode in ("plan", "read-only"):
@@ -813,6 +832,11 @@ def _workspace_fallback(cfg: Any, agent_id: str) -> Path:
     return memory_data_dir(cfg) / "society" / agent_id / "workspace"
 
 
+def _live_chat_policy(runtime: Any, store: Any, session_id: str) -> tuple[Any, str]:
+    session = store.get_session(session_id) if store is not None else None
+    return session, _permission_override(runtime, session) if session is not None else ""
+
+
 def _permission_override(runtime: Any, session: Any) -> str:
     service = runtime.chat_service()
     store = getattr(service, "store", None)
@@ -855,7 +879,8 @@ def society_tool_filter(session: Any) -> Callable[[dict[str, Tool]], dict[str, T
             for n, t in tools.items()
             if n.startswith(_OWN_PREFIX) and getattr(t, "risk_tier", "monitor") == "safe"
         }
-    approval_mode = _effective_approval_mode(agent, session, _permission_override(rt, session))
+    override = _permission_override(rt, session)
+    approval_mode = _effective_approval_mode(agent, session, override)
 
     def _apply(tools: dict[str, Tool]) -> dict[str, Tool]:
         if getattr(agent, "execution_environment", "local") == "sandbox":
@@ -866,7 +891,7 @@ def society_tool_filter(session: Any) -> Callable[[dict[str, Tool]], dict[str, T
             return {
                 name: cast(Tool, _GatedTool(
                     tool, agent, "core:sandbox", approval_mode, rt,
-                    session=session, requires_grant=True,
+                    session=session, requires_grant=True, bound_override=override,
                 ))
                 for name, tool in tools.items()
                 if isinstance(tool, SandboxTool)
@@ -902,7 +927,7 @@ def society_tool_filter(session: Any) -> Callable[[dict[str, Tool]], dict[str, T
                 Tool,
                 _GatedTool(
                     tool, agent, cap_id, approval_mode, rt,
-                    session=session, requires_grant=True,
+                    session=session, requires_grant=True, bound_override=override,
                 ),
             )
             for name, tool in picked.items()
@@ -920,6 +945,7 @@ def society_tool_filter(session: Any) -> Callable[[dict[str, Tool]], dict[str, T
                         approval_mode,
                         rt,
                         session=session,
+                        bound_override=override,
                     ),
                 )
                 for name, tool in own.items()

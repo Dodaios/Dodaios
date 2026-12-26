@@ -32,7 +32,14 @@ export function DesignsView() {
   const t = useT();
   const pushToast = useEventStore((s) => s.pushToast);
   const theme = useThemeValue();
-  const { loaded, active, designs, load, activate, reset, remove, rename } = useDesignsStore();
+  const loaded = useDesignsStore((s) => s.loaded);
+  const active = useDesignsStore((s) => s.active);
+  const designs = useDesignsStore((s) => s.designs);
+  const load = useDesignsStore((s) => s.load);
+  const activate = useDesignsStore((s) => s.activate);
+  const reset = useDesignsStore((s) => s.reset);
+  const remove = useDesignsStore((s) => s.remove);
+  const rename = useDesignsStore((s) => s.rename);
 
   const [prompt, setPrompt] = useState("");
   const [sending, setSending] = useState(false);

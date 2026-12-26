@@ -25,9 +25,10 @@ def _free_port() -> int:
 
 
 @pytest.mark.asyncio
-async def test_warming_ws_is_fast_closed_with_1013() -> None:
+@pytest.mark.parametrize("desktop", [True, False])
+async def test_warming_ws_is_fast_closed_with_1013(desktop: bool) -> None:
     logging.disable(logging.CRITICAL)
-    bs = FastBootstrap(session_token=_TOKEN)
+    bs = FastBootstrap(session_token=_TOKEN, desktop_chrome=desktop)
     port = _free_port()
     await bs.serve("127.0.0.1", port)  # NOT set_app -> warming
     try:
@@ -38,7 +39,11 @@ async def test_warming_ws_is_fast_closed_with_1013() -> None:
             open_timeout=3,
             origin=f"http://127.0.0.1:{port}",
             additional_headers={"Cookie": f"jarvis_session={_TOKEN}"},
+            compression="deflate",
         ) as ws:
+            # Compression is negotiated before the real app takes over.
+            extensions = ws.response.headers.get("Sec-WebSocket-Extensions", "")
+            assert ("permessage-deflate" in extensions) is not desktop
             with pytest.raises(websockets.ConnectionClosed) as exc:
                 await asyncio.wait_for(ws.recv(), timeout=3)
             assert exc.value.code == 1013

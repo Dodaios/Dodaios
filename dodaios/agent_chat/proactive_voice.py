@@ -228,8 +228,9 @@ def build_prompt(kind: str, payloads: list[dict[str, Any]], situation: Situation
         lines += [f"> {line}" for line in situation.recent]
     lines += [
         "",
-        f"Write the message in {language}. Talk like a capable person who knows them, in "
-        "the informal form (German: du). One to three short sentences. The first sentence "
+        f"Write the message in {language}. Talk like a calm, high-agency chief of staff who "
+        "knows them, in the informal form (German: du) — crisp, zero filler, understated dry "
+        "tone when natural. One to three short sentences. The first sentence "
         "says what is due or what happened. A background line may follow only when it "
         "connects directly: the block that comes right after, or a failed routine whose "
         "work fits into the time that is due now (say you can do it together then; a "

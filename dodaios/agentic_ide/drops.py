@@ -212,14 +212,32 @@ def safe_name(raw: str) -> str:
     return cleaned[:120]
 
 
+def _verified_drop_dir(workspace: str | Path, *, create: bool) -> Path | None:
+    root = Path(workspace).expanduser().resolve()
+    jarvis_dir = root / ".jarvis"
+    target = root / DROP_DIRNAME
+    if jarvis_dir.is_symlink() or target.is_symlink():
+        raise DropError("Refusing to use a symlinked .jarvis/drops directory.")
+    if create:
+        target.mkdir(parents=True, exist_ok=True)
+        if jarvis_dir.is_symlink() or target.is_symlink():
+            raise DropError("Refusing to use a symlinked .jarvis/drops directory.")
+    elif not target.is_dir():
+        return None
+    resolved = target.resolve()
+    if not resolved.is_relative_to(root):
+        raise DropError("Drop directory resolves outside the workspace.")
+    return resolved
+
+
 def drop_dir(workspace: str | Path) -> Path:
     """The workspace's drop directory, created and self-ignoring."""
-    target = Path(workspace).expanduser() / DROP_DIRNAME
-    target.mkdir(parents=True, exist_ok=True)
+    target = _verified_drop_dir(workspace, create=True)
+    assert target is not None
     # The directory hides its whole contents from git without the user ever
     # having to edit their own .gitignore. Written once; harmless to rewrite.
     marker = target.parent / ".gitignore"
-    if not marker.exists():
+    if not marker.exists() and not marker.is_symlink():
         try:
             marker.write_text("*\n", encoding="utf-8")
         except OSError as exc:  # noqa: BLE001 - cosmetic, never fatal
@@ -230,21 +248,24 @@ def drop_dir(workspace: str | Path) -> Path:
 def sweep(workspace: str | Path, *, keep_seconds: int = KEEP_SECONDS) -> int:
     """Delete drop copies older than ``keep_seconds``. Returns how many went."""
     try:
-        target = Path(workspace).expanduser() / DROP_DIRNAME
-        if not target.is_dir():
+        target = _verified_drop_dir(workspace, create=False)
+        if target is None:
             return 0
         cutoff = time.time() - max(0, keep_seconds)
         removed = 0
         with os.scandir(target) as it:
             for item in it:
                 try:
-                    if item.is_file(follow_symlinks=False) and item.stat().st_mtime < cutoff:
+                    if (
+                        item.is_file(follow_symlinks=False)
+                        and item.stat(follow_symlinks=False).st_mtime < cutoff
+                    ):
                         os.unlink(item.path)
                         removed += 1
                 except OSError:
                     continue
         return removed
-    except OSError:
+    except (OSError, DropError):
         return 0
 
 

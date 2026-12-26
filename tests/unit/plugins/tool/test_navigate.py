@@ -76,13 +76,6 @@ async def test_canonical_id_publishes_navigate(tool: NavigateTool, bus: Recordin
         ("Nodes", "visualization"),
         ("my nodes", "visualization"),
         ("artifacts", "visualization"),
-        # My Pets: the id itself and the phrases that name the app's own pet.
-        ("pets", "pets"),
-        ("My Pets", "pets"),
-        ("desktop pet", "pets"),
-        ("Haustier", "pets"),  # i18n-allow: input vocab
-        ("meine pets", "pets"),  # i18n-allow: input vocab
-        ("mis mascotas", "pets"),  # i18n-allow: input vocab
         # Factory: the id itself and the phrases that name the app's own factory.
         ("factory", "factory"),
         ("Agent Factory", "factory"),

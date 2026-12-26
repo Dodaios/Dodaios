@@ -38,6 +38,9 @@ USER_SIZE_MAX = 2.0
 USER_SIZE_DEFAULT = 1.0
 USER_SIZE_SCALE = 1.0
 DISPLAY_SCALE = 1.0
+#: The window size in pixels, set by ``apply_display_scale``.
+WIN_W: int
+WIN_H: int
 LEVEL_STALE_S = 0.35
 DROP_STATE_NONE = "none"
 DROP_STATE_ARMED = "armed"
@@ -301,6 +304,17 @@ def pill_center_x(width: float) -> float:
 def pill_center_y(height: float) -> float:
     """Vertical centre of a pill of ``height`` pixels (at the window's bottom)."""
     return WIN_H - design.BOTTOM_PAD * design_scale() - height / 2.0
+
+
+def chat_anchor(x: int, y: int, prompt_mode: bool) -> dict[str, int]:
+    """The visible pill in screen coordinates, excluding the tooltip and clear margins."""
+    w, h = target_pill_size("idle", hovered=True, prompt_mode=prompt_mode)
+    return {
+        "x": round(x + pill_center_x(w) - w / 2),
+        "y": round(y + pill_center_y(h) - h / 2),
+        "width": w,
+        "height": h,
+    }
 
 
 class JarvisBarRenderer:

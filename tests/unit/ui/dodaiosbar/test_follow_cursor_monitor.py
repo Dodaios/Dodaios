@@ -8,8 +8,20 @@ only migrate when the cursor's monitor actually changes.
 """
 from __future__ import annotations
 
+import pytest
+
+from dodaios.platform import monitors
 from dodaios.ui.dodaiosbar import interaction, renderer
 from dodaios.ui.dodaiosbar.overlay import JarvisBarOverlay
+
+
+@pytest.fixture(autouse=True)
+def _isolated_scale(monkeypatch):
+    """No real monitor is read, and the module-wide bar size is put back."""
+    monkeypatch.setattr(monitors, "monitor_size_and_dpi_at", lambda x, y: None)
+    renderer.apply_display_scale(renderer.BASE_DISPLAY_SCALE, user_size=1.0)
+    yield
+    renderer.apply_display_scale(1.0, user_size=1.0)
 
 
 # --------------------------------------------------------------------------- #
@@ -24,6 +36,8 @@ def _bare_tk_bar(follow: bool = True) -> JarvisBarOverlay:
     bar._x, bar._y = 0, 0
     bar._rel_pos = None
     bar._cur_work = None
+    bar._canvas = None
+    bar._user_size_scale = 1.0
     return bar
 
 
@@ -49,6 +63,103 @@ def test_tk_migrates_to_the_cursor_monitor_keeping_the_relative_spot(monkeypatch
     assert bar._cur_work == secondary
     assert bar._x == 1920 + (2560 - renderer.WIN_W) // 2
     assert bar._y == 1440 - renderer.WIN_H
+
+
+# A 27-inch WQHD primary with a 28-inch 4K screen to its left, taskbar excluded.
+_WQHD = (0, 0, 2560, 1392)
+_UHD = (-3840, 0, 3840, 2088)
+
+
+def _two_densities(monkeypatch, bar: JarvisBarOverlay) -> None:
+    monkeypatch.setattr(
+        monitors,
+        "monitor_size_and_dpi_at",
+        lambda x, y: (3840, 2160, 154.0) if x < 0 else (2560, 1440, 110.0),
+    )
+    monkeypatch.setattr(bar, "_work_area_for_point", lambda x, y: _UHD if x < 0 else _WQHD)
+
+
+def test_tk_keeps_its_physical_size_on_a_monitor_of_another_density(monkeypatch):
+    bar = _bare_tk_bar()
+    _two_densities(monkeypatch, bar)
+    bar._enter_monitor(_WQHD)
+    bar._rel_pos = (0.5, 1.0)
+    inches_on_wqhd = renderer.WIN_W / 110.0
+
+    monkeypatch.setattr(bar, "_cursor_global", lambda: (-500, 500))
+    assert bar._project_onto_cursor_monitor() is True
+    assert renderer.WIN_W / 154.0 == pytest.approx(inches_on_wqhd, rel=0.02)
+    # Still bottom-centre, measured with the new size.
+    assert bar._x == pytest.approx(-1920 - renderer.WIN_W / 2, abs=1)
+    assert bar._y == 2088 - renderer.WIN_H
+
+    monkeypatch.setattr(bar, "_cursor_global", lambda: (500, 500))
+    assert bar._project_onto_cursor_monitor() is True
+    assert renderer.WIN_W / 110.0 == pytest.approx(inches_on_wqhd)
+
+
+def test_tk_drag_onto_another_monitor_resizes_around_the_bottom_centre(monkeypatch):
+    bar = _bare_tk_bar(follow=False)
+    _two_densities(monkeypatch, bar)
+    bar._enter_monitor(_WQHD)
+    applied: list[str] = []
+    saved: list[tuple] = []
+    redraws: list[int] = []
+
+    class _Root:
+        def geometry(self, spec: str) -> None:
+            applied.append(spec)
+
+    bar._root = _Root()
+    bar._drop_active = False
+    bar._drop_quiet_until = 0.0
+    bar._save_position = lambda *a: saved.append(a)
+    monkeypatch.setattr(bar, "_redraw_now", lambda: redraws.append(1))
+    old_w, old_h = renderer.WIN_W, renderer.WIN_H
+    bar._x, bar._y = -2000, 900
+    centre, bottom = bar._x + old_w / 2, bar._y + old_h
+    bar._drag = {"moved": True}
+
+    bar._on_release(None)
+
+    assert renderer.WIN_W > old_w
+    assert bar._x + renderer.WIN_W / 2 == pytest.approx(centre, abs=1)
+    assert bar._y + renderer.WIN_H == bottom
+    assert applied == [f"{renderer.WIN_W}x{renderer.WIN_H}+{bar._x}+{bar._y}"]
+    assert redraws == [1]
+    assert saved
+
+
+def test_tk_poll_redraws_a_resized_bar_at_once(monkeypatch):
+    bar = _bare_tk_bar()
+    _two_densities(monkeypatch, bar)
+    bar._enter_monitor(_WQHD)
+    bar._rel_pos = (0.5, 1.0)
+    calls: list[str] = []
+
+    class _Root:
+        def winfo_ismapped(self) -> bool:
+            return True
+
+        def geometry(self, spec: str) -> None:
+            calls.append(spec)
+
+        def after_cancel(self, timer: str) -> None:
+            calls.append(f"cancel {timer}")
+
+        def after(self, _ms: int, _fn) -> str:
+            return "poll"
+
+    bar._root = _Root()
+    bar._running = True
+    bar._frame_timer = "idle-frame"
+    monkeypatch.setattr(bar, "_schedule_frame", lambda: calls.append("frame"))
+    monkeypatch.setattr(bar, "_cursor_global", lambda: (-500, 500))
+
+    bar._schedule_cursor_monitor_guard()
+
+    geometry = f"{renderer.WIN_W}x{renderer.WIN_H}+{bar._x}+{bar._y}"
+    assert calls == [geometry, "cancel idle-frame", "frame"]
 
 
 def test_tk_does_not_migrate_while_cursor_stays_on_the_same_monitor(monkeypatch):

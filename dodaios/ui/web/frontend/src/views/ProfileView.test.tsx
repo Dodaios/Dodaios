@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+import { OverlayModal } from "@/components/layout/OverlayModal";
 import { ProfileView } from "@/views/ProfileView";
 
 // SourceCard subscribes to a WS client in a useEffect; null keeps the effect a
@@ -179,6 +180,7 @@ async function openMemory() {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -449,5 +451,62 @@ describe("activity", () => {
     expect(screen.getByRole("tab", { name: "Chats" }).getAttribute("aria-selected")).toBe("true");
     // The Monday held one chat and two agent runs; the chat series keeps one.
     await waitFor(() => expect(lastBar()).not.toBe(before));
+  });
+
+  it("renders cached stats immediately with entrance animation while insights refresh", async () => {
+    window.localStorage.setItem(
+      "dodaios.board.insights.v1",
+      JSON.stringify(BASE_ROUTES["/api/board/insights"]().body),
+    );
+    window.localStorage.setItem(
+      "dodaios.board.summary.v1",
+      JSON.stringify(BASE_ROUTES["/api/board/personal/summary"]().body),
+    );
+
+    const pendingInsights = new Promise<Response>(() => {});
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/board/insights")) return pendingInsights;
+      for (const prefix of Object.keys(BASE_ROUTES)) {
+        if (url.startsWith(prefix)) {
+          const { status = 200, body } = BASE_ROUTES[prefix]();
+          return {
+            ok: status >= 200 && status < 300,
+            status,
+            statusText: "OK",
+            json: async () => body,
+            text: async () => JSON.stringify(body),
+          } as Response;
+        }
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+
+    renderWithClient(<ProfileView />);
+
+    const stats = await screen.findByTestId("profile-stats");
+    expect(within(stats).getByText("3,795")).toBeTruthy();
+    expect(stats.querySelectorAll(".profile-stat-in").length).toBeGreaterThanOrEqual(5);
+    expect(screen.getByTestId("activity-bars").querySelectorAll(".profile-bar-in").length).toBe(3);
+  });
+
+  it("Escape closes an open ProfileDrawer without closing the enclosing OverlayModal", async () => {
+    installFetchMock(BASE_ROUTES);
+    const onClose = vi.fn();
+    renderWithClient(
+      <OverlayModal title="Settings" testId="settings-hub-dialog" onClose={onClose}>
+        <ProfileView />
+      </OverlayModal>,
+    );
+
+    await screen.findByTestId("profile-hero");
+    await openDetails();
+    expect(screen.getByTestId("details-panel")).toBeTruthy();
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByTestId("details-panel")).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

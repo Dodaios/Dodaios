@@ -161,7 +161,8 @@ def test_claude_background_shell_task_gets_no_agent_card() -> None:
 
 def test_subagent_progress_is_live_only() -> None:
     progress = [
-        ev for ev in _claude_events()
+        ev
+        for ev in _claude_events()
         if ev["kind"] == "subagent_progress" and not is_model_report(ev)
     ]
     assert progress and all(is_transient(ev) for ev in progress)
@@ -268,3 +269,58 @@ def test_claude_synthetic_model_is_not_reported() -> None:
     line["message"]["model"] = "<synthetic>"
     events = translate_claude_line(line, st)
     assert not [e for e in events if e["kind"] == "subagent_progress"]
+
+
+def test_split_launch_keeps_assignment_and_receivers_do_not_share_completion() -> None:
+    st = _CodexState(turn_id="turn")
+    events = []
+    for call, prompt in [("a", "Audit permissions"), ("b", "Inspect fakes")]:
+        events += translate_codex_line(
+            _collab("started", {"id": call, "tool": "spawn_agent", "prompt": prompt}),
+            st,
+        )
+    for call, receivers in [("b", ["childB"]), ("a", ["childA", "childC"])]:
+        events += translate_codex_line(
+            _collab(
+                "completed", {"id": call, "tool": "spawn_agent", "receiver_thread_ids": receivers}
+            ),
+            st,
+        )
+    starts = [e["payload"] for e in events if e["kind"] == "subagent_started"]
+    assert [(s["thread_id"], s["prompt"]) for s in starts] == [
+        ("childB", "Inspect fakes"),
+        ("childA", "Audit permissions"),
+        ("childC", "Audit permissions"),
+    ]
+    assert len({s["agent_id"] for s in starts}) == 3
+    assert not st.pending_assignments
+    events = translate_codex_line(
+        _collab(
+            "completed",
+            {
+                "id": "w",
+                "tool": "wait",
+                "agents_states": {"childA": {"failed": "test"}, "childC": {"completed": "ok"}},
+            },
+        ),
+        st,
+    )
+    finishes = [e["payload"] for e in events if e["kind"] == "subagent_finished"]
+    assert [(s["agent_id"], s["status"]) for s in finishes] == [
+        (starts[1]["agent_id"], "failed"),
+        (starts[2]["agent_id"], "done"),
+    ]
+
+
+def test_structured_spawn_inputs_keep_only_explicit_text_parts() -> None:
+    from dodaios.agent_chat.subagent_events import make_subagent_started
+
+    items = [
+        {"type": "input_text", "text": "Inspect the renderer."},
+        {"type": "image", "text": "embedded image"},
+        {"type": "text", "text": "Report timings."},
+        {"type": "other", "text": "internal guidance"},
+    ]
+    for key in ("message", "prompt", "items"):
+        event = make_subagent_started("t", "call", {key: items})
+        assert event["payload"]["prompt"] == "Inspect the renderer.\nReport timings."

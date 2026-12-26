@@ -19,7 +19,8 @@ import type { FolioOverview } from "@/lib/folioApi";
 import { useEventStore } from "@/store/events";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeThreadsStore } from "@/store/ideThreads";
-import { useIdeBrowserLinkStore } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { useLinkChoiceStore } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { pullRequestOfUrl, usePullRequestPanelStore } from "@/store/idePullRequest";
 import { folioKeys } from "@/hooks/useFolio";
 import { firstVisitOverview, localDiff, readingOverview, workingOverview } from "@/views/folio/testFixtures";
 
@@ -114,6 +115,8 @@ beforeEach(() => {
   calls = [];
   failing = {};
   useEventStore.setState({ activeSection: "folio", toasts: [], assistantName: "Nova" });
+  // The person chose to open links in the app; the choice itself is tested with its dialog.
+  useLinkChoiceStore.setState({ preference: "app", asking: null });
   vi.stubGlobal("fetch", backend());
 });
 
@@ -453,10 +456,10 @@ describe("a project's page", () => {
     expect(within(learned()).getByTestId("folio-view-all").getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("opens GitHub PR rows directly in the IDE browser, while proposals and runs without a PR open their Folio detail", async () => {
+  it("opens GitHub PR rows directly in the Pull request tab, while proposals and runs without a PR open their Folio detail", async () => {
     vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
     useIdeThreadsStore.setState({ selection: { projectId: "", sessionId: null } });
-    useIdeBrowserLinkStore.setState({ pending: null });
+    usePullRequestPanelStore.setState({ current: null });
     try {
       renderView();
       await screen.findByTestId("folio-project");
@@ -471,25 +474,25 @@ describe("a project's page", () => {
       useEventStore.setState({ activeSection: "folio" });
       fireEvent.click(within(work).getByTestId("folio-back"));
 
-      // A merged run with a GitHub PR: clicking the row opens the PR directly in the embedded IDE browser.
+      // A merged run with a GitHub PR: clicking the row opens the PR directly in the Pull request tab.
       useIdeThreadsStore.setState({ selection: { projectId: "", sessionId: null } });
       fireEvent.click(rowOf("past:run:r-dates"));
       expect(screen.queryByTestId("folio-pane")).toBeNull();
       expect(useEventStore.getState().activeSection).toBe("agentic-ide");
       expect(threadOpen()).toBe("thread-dates");
-      expect(useIdeBrowserLinkStore.getState().pending?.url).toBe(state.runs.find((run) => run.id === "r-dates")!.pr!.url);
-      expect(useIdeSidePanelStore.getState().tabs).toContain("browser");
+      expect(usePullRequestPanelStore.getState().current).toEqual(pullRequestOfUrl(state.runs.find((run) => run.id === "r-dates")!.pr!.url));
+      expect(useIdeSidePanelStore.getState().tabs).toContain("pull-request");
 
-      // A run waiting for review on GitHub: clicking the row opens its PR directly in the IDE browser too.
+      // A run waiting for review on GitHub: clicking the row opens its PR directly in the Pull request tab too.
       useEventStore.setState({ activeSection: "folio" });
-      useIdeBrowserLinkStore.setState({ pending: null });
+      usePullRequestPanelStore.setState({ current: null });
       fireEvent.click(rowOf("review:r-paste"));
       expect(screen.queryByTestId("folio-pane")).toBeNull();
       expect(useEventStore.getState().activeSection).toBe("agentic-ide");
       expect(threadOpen()).toBe("thread-paste");
-      expect(useIdeBrowserLinkStore.getState().pending?.url).toBe("https://github.com/example/harbor-notes/pull/231");
+      expect(usePullRequestPanelStore.getState().current).toEqual(pullRequestOfUrl("https://github.com/example/harbor-notes/pull/231"));
     } finally {
-      useIdeBrowserLinkStore.setState({ pending: null });
+      usePullRequestPanelStore.setState({ current: null });
       useEventStore.setState({ activeSection: "folio" });
     }
   });
@@ -504,7 +507,7 @@ describe("a project's page", () => {
     }
   });
 
-  it("in the desktop app a GitHub PR without a coding thread still switches to the IDE and opens the browser panel", async () => {
+  it("in the desktop app a GitHub PR without a coding thread still switches to the IDE and opens the Pull request tab", async () => {
     vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
     state.runs.find((run) => run.id === "r-dates")!.thread = "";
     try {
@@ -512,16 +515,16 @@ describe("a project's page", () => {
       await screen.findByTestId("folio-project");
       fireEvent.click(rowOf("past:run:r-dates"));
       expect(useEventStore.getState().activeSection).toBe("agentic-ide");
-      expect(useIdeBrowserLinkStore.getState().pending?.url).toBe(state.runs.find((run) => run.id === "r-dates")!.pr!.url);
-      expect(useIdeSidePanelStore.getState().tabs).toContain("browser");
+      expect(usePullRequestPanelStore.getState().current).toEqual(pullRequestOfUrl(state.runs.find((run) => run.id === "r-dates")!.pr!.url));
+      expect(useIdeSidePanelStore.getState().tabs).toContain("pull-request");
       // A run without a PR opens its Folio detail; its thread link opens its thread alone.
-      useIdeBrowserLinkStore.setState({ pending: null });
+      usePullRequestPanelStore.setState({ current: null });
       useEventStore.setState({ activeSection: "folio" });
       fireEvent.click(within(openRow("work:r-search")).getByTestId("folio-open-thread"));
       expect(threadOpen()).toBe("thread-search");
-      expect(useIdeBrowserLinkStore.getState().pending).toBeNull();
+      expect(usePullRequestPanelStore.getState().current).toBeNull();
     } finally {
-      useIdeBrowserLinkStore.setState({ pending: null });
+      usePullRequestPanelStore.setState({ current: null });
       useEventStore.setState({ activeSection: "folio" });
     }
   });
@@ -762,21 +765,21 @@ describe("work in hand", () => {
 });
 
 describe("a run in review", () => {
-  it("on GitHub redirects straight to the pull request in the IDE browser", async () => {
+  it("on GitHub redirects straight to the pull request in the Pull request tab", async () => {
     vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
-    useIdeBrowserLinkStore.setState({ pending: null });
+    usePullRequestPanelStore.setState({ current: null });
     try {
       renderView();
       await screen.findByTestId("folio-project");
       fireEvent.click(rowOf("review:r-paste"));
       expect(screen.queryByTestId("folio-pane")).toBeNull();
       expect(useEventStore.getState().activeSection).toBe("agentic-ide");
-      expect(useIdeBrowserLinkStore.getState().pending?.url).toBe("https://github.com/example/harbor-notes/pull/231");
-      expect(useIdeSidePanelStore.getState().tabs).toContain("browser");
+      expect(usePullRequestPanelStore.getState().current).toEqual(pullRequestOfUrl("https://github.com/example/harbor-notes/pull/231"));
+      expect(useIdeSidePanelStore.getState().tabs).toContain("pull-request");
       // A GitHub review needs no local diff fetch.
       expect(calls.some((c) => c.url.endsWith("/diff"))).toBe(false);
     } finally {
-      useIdeBrowserLinkStore.setState({ pending: null });
+      usePullRequestPanelStore.setState({ current: null });
       useEventStore.setState({ activeSection: "folio" });
     }
   });
@@ -1167,15 +1170,15 @@ describe("the goals it set itself and what it knows about its work", () => {
       "r-older-4:declined",
     ]);
     expect(lines().map((line) => line.querySelectorAll("button").length)).toEqual([1, 1, 1, 1, 1]);
-    // A run with a GitHub PR opens that PR directly in the IDE browser.
+    // A run with a GitHub PR opens that PR directly in the Pull request tab.
     vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
-    useIdeBrowserLinkStore.setState({ pending: null });
+    usePullRequestPanelStore.setState({ current: null });
     try {
       fireEvent.click(within(lines()[0]).getByRole("button", { name: /Sort notes by the day they were written/ }));
       expect(useEventStore.getState().activeSection).toBe("agentic-ide");
-      expect(useIdeBrowserLinkStore.getState().pending?.url).toBe(state.runs.find((run) => run.id === "r-dates")!.pr!.url);
+      expect(usePullRequestPanelStore.getState().current).toEqual(pullRequestOfUrl(state.runs.find((run) => run.id === "r-dates")!.pr!.url));
     } finally {
-      useIdeBrowserLinkStore.setState({ pending: null });
+      usePullRequestPanelStore.setState({ current: null });
       useEventStore.setState({ activeSection: "folio" });
     }
     // The oldest of them (no PR): the agent's reason for declining it is read in Folio.

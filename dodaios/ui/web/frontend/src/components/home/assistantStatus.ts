@@ -3,7 +3,6 @@ import { useCallback } from "react";
 import { useVoiceCall } from "@/components/agentic/useVoiceCall";
 import type { TimelineItem } from "@/components/agentchat/reduce";
 import { useVoiceReadiness } from "@/hooks/useVoiceReadiness";
-import { bindVoiceChat } from "@/lib/agentChatApi";
 import { transcriptFromMessages, type TranscriptLine } from "@/lib/homeTranscript";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
@@ -35,7 +34,7 @@ export function transcriptFromTimeline(items: readonly TimelineItem[]): Transcri
  * A call never leaves the conversation: the chat stays on screen, the call
  * window (components/home/CallWindow) shows the call and its controls, and
  * what is said lands in the conversation as ordinary messages. Before the
- * call starts, the chat on stage is bound on the backend (`bindVoiceChat`):
+ * call starts, the chat on stage is bound by the call request:
  * the call starts with its history and its turns are filed into it. An
  * archived voice chat opened from the history is continued as itself.
  */
@@ -64,10 +63,7 @@ export function useVoiceModeSwitch() {
     home.setCallProblem(null);
     home.setCallPending(true);
     const release = () => window.setTimeout(() => useHomeStore.getState().setCallPending(false), CALL_PENDING_GRACE_MS);
-    void bindVoiceChat(chat.activeSessionId, voiceThread).catch((err: unknown) => {
-      // The call still starts; it just lands in the one conversation.
-      console.info("Voice chat binding failed.", err);
-    });
+    // The call POST binds this chat before arming. A second PUT can race it.
     void toggleCall({ sessionId: chat.activeSessionId, voiceSessionId: voiceThread }).finally(release);
   }, [active, busy, connected, connecting, setActiveSection, toggleCall]);
 

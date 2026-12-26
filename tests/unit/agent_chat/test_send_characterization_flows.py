@@ -814,7 +814,7 @@ async def test_a_detached_turn_stays_open_and_skips_the_end_of_turn_work(rig: Ri
         await run.task
     assert "turn_finished" not in " ".join(rig.kinds(sid))
     assert [m[0] for m in rig.journal if m[0] in {"kit.turn_completed", "open_turn_prompts"}] == []
-    assert ctrl and len(rig.marks("controls.turn_completed")) == 1
+    assert ctrl and len(rig.marks("controls.turn_completed")) == 0
 
 
 async def test_a_turn_handed_to_another_process_is_left_open(

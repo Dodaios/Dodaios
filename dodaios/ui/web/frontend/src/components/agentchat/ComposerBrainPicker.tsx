@@ -1,9 +1,11 @@
+import { ComposerSpeed } from "./ComposerSpeed";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Eye, EyeOff, MoreHorizontal, RotateCcw, Star } from "lucide-react";
 
 import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/ui/combobox";
 import { useT } from "@/i18n";
-import { applyOrder, moveBeside, reorderShown, useFavoriteModels, useModelOrder, type DropSide } from "@/lib/modelPreferences";
+import { DRAG_SORT_CLASS, dragSortProps } from "@/lib/dragSort";
+import { applyOrder, moveBeside, reorderShown, useChatFavoritesOnly, useFavoriteModels, useModelOrder, type DropSide } from "@/lib/modelPreferences";
 import { orderBy, useProviderOrder } from "@/lib/providerOrder";
 import { cn } from "@/lib/utils";
 import { modelAccessFamily, preferredModelAccess, useModelAccess, type ModelAccess } from "@/lib/modelAccess";
@@ -20,11 +22,12 @@ import { useAgentRailPreferences } from "./agentRailPreferences";
  * every provider at once, so the rail is for browsing and never hides a
  * model from someone who knows its name.
  *
- * Each model has a star, and its row can be dragged to another place. A
- * starred earlier version leaves the "older models" fold. On the front page
- * the rail's star is a tab with the starred models. In the IDE it is a filter:
- * the starred agents and those with a starred model, each showing only its
- * starred models, or all of them when the agent has none starred.
+ * Each model has a star. Its row and the rail's marks can be dragged to
+ * another place with either mouse button. A starred earlier version leaves
+ * the "older models" fold. The rail's star is a persisted favorites filter: providers with a starred model (and starred
+ * agents in the IDE), each showing only its starred models, or all of them
+ * when a starred IDE agent has none starred. Turning the star filter off
+ * restores full catalog access.
  *
  * It opens on the provider that is answering now, so the current model is
  * one glance away. Stars and order live in this browser only — a convenience,
@@ -51,7 +54,7 @@ const LocalModelQuickstart = lazy(() => import("@/components/onboarding/localMod
 /** The provider the one-click local model sets up. */
 const LOCAL_SECTION = "ollama";
 
-const FAVORITES = "favorites";
+const EMPTY_STRINGS: readonly string[] = [];
 export function ComposerBrainPicker({
   value,
   groups,
@@ -106,22 +109,30 @@ export function ComposerBrainPicker({
   agentRail?: boolean;
 }) {
   const t = useT();
-  const [favorites, toggleFavorite, saveFavorites] = useFavoriteModels();
+  const [favorites, toggleFavorite] = useFavoriteModels();
+  const [chatFavoritesOnly, toggleChatFavoritesOnly] = useChatFavoritesOnly();
   const { order: modelOrder, save: saveModelOrder, reset: resetModelOrder } = useModelOrder();
   const [section, setSectionState] = useState(currentSection);
-  const preferences = useAgentRailPreferences();
+  const prefFavoritesOnly = useAgentRailPreferences((s) => (agentRail ? s.favoritesOnly : false));
+  const prefFavorites = useAgentRailPreferences((s) => (agentRail ? s.favorites : EMPTY_STRINGS));
+  const prefHidden = useAgentRailPreferences((s) => (agentRail ? s.hidden : EMPTY_STRINGS));
   const [showHidden, setShowHidden] = useState(false);
   const [actions, setActions] = useState<{ family: string; anchor: HTMLButtonElement; top: number } | null>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
   const setSection = useCallback(
     (next: string) => {
       setSectionState(next);
-      if (next !== FAVORITES) onBrowse?.(next);
+      onBrowse?.(next);
     },
     [onBrowse],
   );
   const [access, rememberAccess] = useModelAccess();
   const [providerOrder, moveProvider] = useProviderOrder();
+  const favoritesOnly = agentRail ? (prefFavoritesOnly && !showHidden) : chatFavoritesOnly;
+  // The providers with at least one starred model.
+  const withStars = useMemo(() => new Set(groups
+    .filter((group) => [...group.options, ...(group.more?.options ?? [])].some(({ value: model }) => favorites.includes(model)))
+    .map((group) => group.id)), [groups, favorites]);
   const families = useMemo(() => {
     const byFamily = new Map<string, BrainSection[]>();
     for (const entry of orderBy(sections, (s) => s.id, providerOrder)) {
@@ -130,28 +141,30 @@ export function ComposerBrainPicker({
     }
     return [...byFamily].map(([family, entries]) => {
       const options = entries.map((entry) => ({ ...entry, kind: entry.access ?? "api" as const, disabled: entry.muted }));
-      const selected = preferredModelAccess(options, access[family])!;
+      const preferred = preferredModelAccess(options, access[family])!;
+      const selected = favoritesOnly && !withStars.has(preferred.id)
+        ? (options.find((entry) => withStars.has(entry.id)) ?? preferred)
+        : preferred;
       // Prefer the API row's company name over a subscription product's name.
       const brand = entries.find((entry) => entry.access === "api") ?? entries[0];
       const cli = entries.filter((entry) => typeof entry.installed === "boolean");
       const uninstalled = cli.length > 0 && cli.every((entry) => entry.installed === false);
       return { family, entries, options, selected, brand, uninstalled };
     });
-  }, [sections, providerOrder, access]);
-  const favoritesOnly = agentRail && preferences.favoritesOnly && !showHidden;
-  const hasHidden = agentRail && families.some(({ family }) => preferences.hidden.includes(family));
-  // The providers with at least one starred model.
-  const withStars = useMemo(() => new Set(groups
-    .filter((group) => [...group.options, ...(group.more?.options ?? [])].some(({ value: model }) => favorites.includes(model)))
-    .map((group) => group.id)), [groups, favorites]);
+  }, [sections, providerOrder, access, favoritesOnly, withStars]);
+  const hasHidden = agentRail && families.some(({ family }) => prefHidden.includes(family));
   const railFamilies = useMemo(() => {
-    if (!agentRail) return families;
+    if (!agentRail) {
+      return favoritesOnly
+        ? families.filter(({ entries }) => entries.some(({ id }) => withStars.has(id)))
+        : families;
+    }
     return families.filter(({ family, entries }) => showHidden
-      ? preferences.hidden.includes(family)
-      : !preferences.hidden.includes(family)
-        && (!favoritesOnly || preferences.favorites.includes(family) || entries.some(({ id }) => withStars.has(id))))
+      ? prefHidden.includes(family)
+      : !prefHidden.includes(family)
+        && (!favoritesOnly || prefFavorites.includes(family) || entries.some(({ id }) => withStars.has(id))))
       .sort((a, b) => Number(a.uninstalled) - Number(b.uninstalled));
-  }, [agentRail, families, showHidden, favoritesOnly, preferences.hidden, preferences.favorites, withStars]);
+  }, [agentRail, families, showHidden, favoritesOnly, prefHidden, prefFavorites, withStars]);
   const activeFamily = railFamilies.find((entry) => entry.entries.some((s) => s.id === section)) ?? railFamilies[0];
   const activeSection = activeFamily?.selected.id;
   const activeConnect = activeFamily?.selected.connect;
@@ -206,21 +219,14 @@ export function ComposerBrainPicker({
   const railGroups = useMemo(() => {
     const ids = new Set(railFamilies.flatMap(({ entries }) => entries.map(({ id }) => id)));
     // A starred agent without a starred model shows all of them.
-    const whole = new Set(railFamilies.filter(({ family }) => preferences.favorites.includes(family))
+    const whole = new Set(railFamilies.filter(({ family }) => prefFavorites.includes(family))
       .flatMap(({ entries }) => entries.map(({ id }) => id)).filter((id) => !withStars.has(id)));
     return starred.filter(({ id }) => ids.has(id)).map((group) => favoritesOnly && !whole.has(group.id)
       ? { ...group, options: group.options.filter((option) => favorites.includes(option.value)), more: undefined }
       : group);
-  }, [railFamilies, starred, favoritesOnly, withStars, favorites, preferences.favorites]);
+  }, [railFamilies, starred, favoritesOnly, withStars, favorites, prefFavorites]);
 
   const browseGroups = useMemo<ComboboxGroup[]>(() => {
-    if (!agentRail && section === FAVORITES) {
-      const all = starred.flatMap((group) => [...group.options, ...(group.more?.options ?? [])]);
-      const options = favorites
-        .map((fav) => all.find((option) => option.value === fav))
-        .filter((option): option is NonNullable<typeof option> => Boolean(option));
-      return options.length ? [{ id: FAVORITES, options }] : [];
-    }
     const own = railGroups.find((group) => group.id === activeSection) ?? railGroups[0];
     if (!own) return [];
     // The connect row above says why these rows are off; a search result still says it itself.
@@ -232,13 +238,18 @@ export function ComposerBrainPicker({
       options: own.options.map(plain),
       more: own.more && { ...own.more, options: own.more.options.map(plain) },
     }];
-  }, [agentRail, section, activeSection, activeConnect, starred, railGroups, favorites]);
+  }, [activeSection, activeConnect, railGroups]);
 
   function reorder(groupId: string, model: string, target: string, side: DropSide) {
     const valuesOf = (list: ComboboxGroup[]) => list.find((group) => group.id === groupId)?.options.map((option) => option.value) ?? [];
     const shown = moveBeside(valuesOf(browseGroups), model, target, side);
-    if (groupId === FAVORITES) saveFavorites(reorderShown(favorites, shown));
-    else saveModelOrder(groupId, reorderShown(valuesOf(starred), shown));
+    saveModelOrder(groupId, reorderShown(valuesOf(starred), shown));
+  }
+
+  /** The rail may show only some providers (starred, hidden); the others keep their places. */
+  function moveMark(dragged: string, target: string) {
+    const brands = (list: typeof families) => list.map(({ brand }) => brand.id);
+    moveProvider(brands(railFamilies), dragged, target, brands(families));
   }
 
   const onOpenChange = useCallback(
@@ -286,32 +297,34 @@ export function ComposerBrainPicker({
       className="scrollbar-jarvis flex w-12 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border bg-sheen/[0.03] p-1.5"
     >
       <RailButton
-        active={agentRail ? favoritesOnly : section === FAVORITES}
-        label={t(agentRail ? "ide_threads.favorite_agents" : "agent_chat.favorites")}
+        active={favoritesOnly}
+        label={t("ide_threads.favorite_agents")}
         onSelect={() => {
-          if (!agentRail) setSection(FAVORITES);
+          if (!agentRail) toggleChatFavoritesOnly();
           else {
             setShowHidden(false);
-            if (!showHidden || !preferences.favoritesOnly) preferences.toggleFilter();
+            if (!showHidden || !prefFavoritesOnly) useAgentRailPreferences.getState().toggleFilter();
           }
         }}
         testId="composer-model-rail-favorites"
       >
-        <Star className={cn("h-4 w-4", (!agentRail || favoritesOnly) && "fill-current")} aria-hidden />
+        <Star className={cn("h-4 w-4", favoritesOnly && "fill-current")} aria-hidden />
       </RailButton>
       <span className="mx-1 my-0.5 border-b border-border" aria-hidden />
       {railFamilies.map(({ family, entries, brand: s, uninstalled }, index) => (
         <RailButton
           key={family}
-          reorder={favoritesOnly || showHidden ? undefined : {
+          reorder={{
             id: s.id,
-            onMove: (dragged, target) => moveProvider(railFamilies.map((o) => o.brand.id), dragged, target),
+            // Agents that are not installed always stand last.
+            group: agentRail && uninstalled ? "uninstalled" : undefined,
+            onMove: moveMark,
             onStep: (step) => {
               const target = railFamilies[index + step];
-              if (target) moveProvider(railFamilies.map((o) => o.brand.id), s.id, target.brand.id);
+              if (target) moveMark(s.id, target.brand.id);
             },
           }}
-          active={section !== FAVORITES && activeFamily?.family === family}
+          active={activeFamily?.family === family}
           label={agentRail && uninstalled ? `${s.label} · ${t("agent_chat.provider_not_installed")}` : s.label}
           muted={agentRail && entries.some((entry) => entry.installed != null) ? uninstalled : entries.every((entry) => entry.muted)}
           onActions={agentRail ? (anchor) => openActions(family, anchor) : undefined}
@@ -319,7 +332,7 @@ export function ComposerBrainPicker({
           testId={`composer-model-rail-${s.id}`}
         >
           <span className={cn("inline-flex scale-[1.3]", agentRail && uninstalled && "grayscale")}>{s.icon}</span>
-          {agentRail && !favoritesOnly && !showHidden && preferences.favorites.includes(family) &&
+          {agentRail && !favoritesOnly && !showHidden && prefFavorites.includes(family) &&
             <Star className="absolute right-0 top-0 h-2.5 w-2.5 fill-current text-warning" aria-hidden />}
         </RailButton>
       ))}
@@ -346,17 +359,17 @@ export function ComposerBrainPicker({
       }}>
       <p className="px-2 py-1 text-xs text-muted-foreground">{actionFamily.brand.label}</p>
       {!showHidden && <button type="button" className={actionRow} onClick={() => {
-        const wasFavorite = preferences.favorites.includes(actions.family);
+        const wasFavorite = prefFavorites.includes(actions.family);
         finishActions(actions.anchor, !favoritesOnly || !wasFavorite);
-        preferences.toggleFavorite(actions.family);
+        useAgentRailPreferences.getState().toggleFavorite(actions.family);
       }}>
         <Star className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        {t(preferences.favorites.includes(actions.family) ? "agent_chat.favorite_remove" : "agent_chat.favorite_add")}
+        {t(prefFavorites.includes(actions.family) ? "agent_chat.favorite_remove" : "agent_chat.favorite_add")}
       </button>}
       <button type="button" className={actionRow} onClick={() => {
         finishActions(actions.anchor, false);
         if (showHidden && railFamilies.length === 1) setShowHidden(false);
-        preferences.toggleHidden(actions.family);
+        useAgentRailPreferences.getState().toggleHidden(actions.family);
       }}>
         {showHidden ? <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <EyeOff className="h-3.5 w-3.5 shrink-0" aria-hidden />}
         {t(showHidden ? "ide_threads.restore_agent" : "ide_threads.hide_agent")}
@@ -373,16 +386,20 @@ export function ComposerBrainPicker({
   );
 
   return (
-    <span className={cn("inline-flex min-w-0 items-center", className)} title={title}>
+    <>
+    <span className={cn("inline-flex min-w-0 max-w-full items-center", className)} title={title}>
       <Combobox
         value={value}
         groups={starred}
         browseGroups={browseGroups}
-        searchGroups={agentRail ? railGroups : undefined}
+        searchGroups={railGroups}
         tabWithinPanel={agentRail}
-        browseHeader={section !== FAVORITES && activeFamily ? <>
+        browseHeader={activeFamily ? <>
           <ModelAccessSwitch
-            options={activeFamily.options} value={activeFamily.selected.kind}
+            options={favoritesOnly && activeFamily.entries.some((entry) => withStars.has(entry.id))
+              ? activeFamily.options.filter((entry) => withStars.has(entry.id))
+              : activeFamily.options}
+            value={activeFamily.selected.kind}
             onChange={(kind) => rememberAccess(activeFamily.family, kind)} />
           {activeConnect}
           {offerLocal && (
@@ -406,9 +423,7 @@ export function ComposerBrainPicker({
         searchPlaceholder={searchPlaceholder}
         emptyLabel={
           favoritesOnly && railFamilies.length === 0
-            ? t("ide_threads.favorite_agents_empty")
-            : section === FAVORITES && favorites.length === 0
-            ? t("agent_chat.favorites_empty")
+            ? t(agentRail ? "ide_threads.favorite_agents_empty" : "agent_chat.favorites_empty")
             : t("agent_chat.no_models")
         }
         disabled={disabled}
@@ -418,17 +433,18 @@ export function ComposerBrainPicker({
         triggerPrefix={triggerPrefix}
         chevron={chevron}
         panelMinWidth={360}
-        className={COMPOSER_CONTROL_CLASS}
+        className={cn(COMPOSER_CONTROL_CLASS, "min-w-0 max-w-full")}
       />
     </span>
+    {!agentRail && <ComposerSpeed />}
+    </>
   );
 }
 
-/** The drag payload a rail mark carries: the provider id it stands for. */
-const RAIL_DRAG = "application/x-jarvis-provider";
-
 export interface RailReorder {
   id: string;
+  /** Marks trade places only within their group. */
+  group?: string;
   /** Drop `dragged` onto this mark's place. */
   onMove: (dragged: string, target: string) => void;
   /** Alt+Arrow: one place up (-1) or down (+1). */
@@ -455,7 +471,6 @@ export function RailButton({
   onActions?: (anchor: HTMLButtonElement) => void;
   children: ReactNode;
 }) {
-  const [dropTarget, setDropTarget] = useState(false);
   return (
     <button
       type="button"
@@ -467,26 +482,7 @@ export function RailButton({
         event.preventDefault();
         onActions(event.currentTarget);
       })}
-      draggable={Boolean(reorder)}
-      onDragStart={(event) => {
-        if (!reorder) return;
-        event.dataTransfer.setData(RAIL_DRAG, reorder.id);
-        event.dataTransfer.effectAllowed = "move";
-      }}
-      onDragOver={(event) => {
-        if (!reorder || !event.dataTransfer.types.includes(RAIL_DRAG)) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-        setDropTarget(true);
-      }}
-      onDragLeave={() => setDropTarget(false)}
-      onDrop={(event) => {
-        setDropTarget(false);
-        const dragged = event.dataTransfer.getData(RAIL_DRAG);
-        if (!reorder || !dragged) return;
-        event.preventDefault();
-        reorder.onMove(dragged, reorder.id);
-      }}
+      {...(reorder && dragSortProps(reorder.group ?? "rail", reorder.id, (target) => reorder.onMove(reorder.id, target)))}
       onKeyDown={(event) => {
         if (onActions && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
           event.preventDefault();
@@ -511,7 +507,7 @@ export function RailButton({
         "relative flex aspect-square w-full shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sheen/[0.08] hover:text-foreground",
         active && "bg-sheen/[0.06] text-foreground",
         muted && "opacity-50",
-        dropTarget && "ring-1 ring-border-strong",
+        reorder && DRAG_SORT_CLASS,
       )}
     >
       {active && (
@@ -530,4 +526,4 @@ export function RailButton({
  * medium-weight word with a quiet chevron that lifts on hover.
  */
 export const COMPOSER_CONTROL_CLASS =
-  "h-8 w-auto max-w-[240px] gap-1.5 rounded-lg border-transparent bg-transparent px-2 py-0 text-sm font-medium text-foreground/80 shadow-none hover:border-transparent hover:bg-secondary hover:text-foreground focus-visible:ring-1 aria-expanded:bg-secondary aria-expanded:text-foreground aria-expanded:ring-0 [&>svg:last-child]:h-3.5 [&>svg:last-child]:w-3.5";
+  "h-8 w-auto min-w-0 max-w-[min(100%,240px)] gap-1.5 rounded-lg border-transparent bg-transparent px-2 py-0 text-sm font-medium text-foreground/80 shadow-none hover:border-transparent hover:bg-secondary hover:text-foreground focus-visible:ring-1 aria-expanded:bg-secondary aria-expanded:text-foreground aria-expanded:ring-0 [&>svg:last-child]:h-3.5 [&>svg:last-child]:w-3.5";

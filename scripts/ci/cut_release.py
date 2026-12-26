@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
+import json
 import re
 import sys
 import tomllib
@@ -121,14 +123,28 @@ def section_notes(changelog: str, version: str) -> str:
     return (match.group(1) if match else "").strip().rstrip("-").strip()
 
 
+def _release_inventory(path: Path, previous: str, updated: str) -> bytes | None:
+    """Advance the reviewed lock digest only across the editable package bump."""
+    if not path.is_file():
+        return None  # Older checkouts may not carry the license snapshot.
+    index = json.loads(path.read_text(encoding="utf-8"))
+    inputs = index["inputs"]
+    if inputs.get("uv.lock") != hashlib.sha256(previous.encode("utf-8")).hexdigest():
+        raise ValueError("uv.lock differs from the reviewed license inventory; sync it first.")
+    inputs["uv.lock"] = hashlib.sha256(updated.encode("utf-8")).hexdigest()
+    return (json.dumps(index, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
+
+
 def apply(version: str, notes: str, today: str, root: Path = REPO_ROOT) -> None:
     pyproject = root / "pyproject.toml"
     text = pyproject.read_text(encoding="utf-8")
     lock = root / "uv.lock"
     lock_text = None
+    inventory = root / "external-licenses" / "inventory.json"
+    inventory_bytes = None
     if lock.is_file():
         project = tomllib.loads(text)["project"]
-        lock_text = lock.read_text(encoding="utf-8")
+        previous = lock_text = lock.read_text(encoding="utf-8")
         pattern = (
             rf'(?m)(^name = "{re.escape(project["name"])}"\nversion = ")[^"]+'
             r'("\nsource = \{ editable = "\." \})'
@@ -136,6 +152,7 @@ def apply(version: str, notes: str, today: str, root: Path = REPO_ROOT) -> None:
         lock_text, count = re.subn(pattern, rf"\g<1>{version}\g<2>", lock_text)
         if count != 1:
             raise ValueError("uv.lock must contain exactly one editable project version")
+        inventory_bytes = _release_inventory(inventory, previous, lock_text)
     text = re.sub(r'(?m)^version = "[^"]+"', f'version = "{version}"', text, count=1)
     pyproject.write_bytes(text.encode("utf-8"))
     init = root / "dodaios" / "__init__.py"
@@ -148,6 +165,8 @@ def apply(version: str, notes: str, today: str, root: Path = REPO_ROOT) -> None:
     changelog.write_bytes((head + "\n---\n\n" + section + rest).encode("utf-8"))
     if lock_text is not None:
         lock.write_bytes(lock_text.encode("utf-8"))
+    if inventory_bytes is not None:
+        inventory.write_bytes(inventory_bytes)
 
 
 def main(argv: list[str] | None = None) -> int:

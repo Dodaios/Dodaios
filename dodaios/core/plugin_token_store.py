@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import wraps
@@ -35,6 +36,49 @@ from typing import Any, Protocol
 from dodaios.core.credential_lock import storage_lock
 
 log = logging.getLogger(__name__)
+
+_TOKEN_CACHE_LOCK = threading.Lock()
+_TOKEN_CACHE_GEN: int = 0
+_TOKEN_READ_CACHE: dict[tuple[Any, ...], Tokens | None] = {}
+
+
+def token_cache_generation() -> int:
+    """Monotonic counter bumped on every in-process TokenStore save or delete."""
+    with _TOKEN_CACHE_LOCK:
+        return _TOKEN_CACHE_GEN
+
+
+def _invalidate_token_read_cache() -> None:
+    global _TOKEN_CACHE_GEN
+    with _TOKEN_CACHE_LOCK:
+        _TOKEN_CACHE_GEN += 1
+        _TOKEN_READ_CACHE.clear()
+
+
+def _shared_keyring_read_key(plugin_id: str) -> tuple[Any, ...] | None:
+    """Return a coherence-checked cache key for default keyring-backed reads, or None."""
+    try:
+        import keyring
+
+        from dodaios.core import config as cfg_mod
+
+        if getattr(cfg_mod.get_secret, "__module__", "") != "dodaios.core.config":
+            return None
+        if getattr(keyring.get_password, "__module__", "") != "keyring.core":
+            return None
+        backend = keyring.get_keyring()
+        if not (
+            getattr(backend, "_jarvis_file_backend", False)
+            or getattr(backend, "_jarvis_platform_wrapper", False)
+            or type(backend).__module__.startswith("keyring.")
+        ):
+            return None
+        gen = cfg_mod.secret_generation()
+    except (ImportError, AttributeError, RuntimeError):  # keyring unavailable; fall through locked
+        return None
+    with _TOKEN_CACHE_LOCK:
+        tgen = _TOKEN_CACHE_GEN
+    return (plugin_id, gen, tgen, id(backend))
 
 
 def _transaction(method):
@@ -599,8 +643,19 @@ class TokenStore:
             backend if backend is not None else ChunkedBackend(KeyringBackend())
         )
 
+    def _uses_default_keyring(self) -> bool:
+        return (
+            self.shared_credentials
+            and isinstance(self._backend, ChunkedBackend)
+            and isinstance(self._backend._backend, KeyringBackend)
+        )
+
     def save(self, plugin_id: str, tokens: Tokens) -> None:
-        self._backend.set(_keyring_key(plugin_id), tokens.to_json())
+        try:
+            self._backend.set(_keyring_key(plugin_id), tokens.to_json())
+        finally:
+            if self._uses_default_keyring():
+                _invalidate_token_read_cache()
 
     @property
     def shared_credentials(self) -> bool:
@@ -609,7 +664,7 @@ class TokenStore:
     @_transaction
     def compare_and_save(self, plugin_id: str, expected: Tokens, updated: Tokens) -> bool:
         """Do not replace a reconnect/disconnect that won a concurrent race."""
-        current = self.load(plugin_id)
+        current = self._load_uncached(plugin_id)
         if current == updated:
             return True  # A previous write committed before reporting failure.
         if current != expected:
@@ -617,7 +672,7 @@ class TokenStore:
         self.save(plugin_id, updated)
         return True
 
-    def load(self, plugin_id: str) -> Tokens | None:
+    def _load_uncached(self, plugin_id: str) -> Tokens | None:
         raw = self._backend.get(_keyring_key(plugin_id))
         if raw is None:
             return None
@@ -625,6 +680,22 @@ class TokenStore:
             return Tokens.from_json(raw)
         except (ValueError, KeyError) as exc:
             raise RuntimeError(f"corrupted token blob for plugin {plugin_id!r}: {exc}") from exc
+
+    def load(self, plugin_id: str) -> Tokens | None:
+        cache_key = _shared_keyring_read_key(plugin_id) if self._uses_default_keyring() else None
+        if cache_key is not None:
+            with _TOKEN_CACHE_LOCK:
+                if cache_key in _TOKEN_READ_CACHE:
+                    return _TOKEN_READ_CACHE[cache_key]
+        result = self._load_uncached(plugin_id)
+        if cache_key is not None:
+            fresh_key = _shared_keyring_read_key(plugin_id)
+            if fresh_key == cache_key:
+                with _TOKEN_CACHE_LOCK:
+                    if len(_TOKEN_READ_CACHE) >= 512:
+                        _TOKEN_READ_CACHE.clear()
+                    _TOKEN_READ_CACHE[cache_key] = result
+        return result
 
     def delete(self, plugin_id: str) -> None:
         key = _keyring_key(plugin_id)
@@ -635,5 +706,8 @@ class TokenStore:
             raise RuntimeError(
                 f"token deletion could not be verified for plugin {plugin_id!r}"
             ) from exc
+        finally:
+            if self._uses_default_keyring():
+                _invalidate_token_read_cache()
         if remaining is not None:
             raise RuntimeError(f"token deletion failed for plugin {plugin_id!r}")

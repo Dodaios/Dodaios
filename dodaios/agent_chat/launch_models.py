@@ -12,6 +12,43 @@ from dodaios.agent_chat.speed import normalize_speed, speed_args
 
 ModelCatalogs = dict[str, list[dict[str, Any]]]
 
+_MODEL_FAMILY_FILLER = frozenset({"agent", "agents", "agenten", "cli", "model", "models", "code"})
+
+
+def cli_names_model_family(spoken: str, model: str) -> bool:
+    """True when an unknown ``cli`` names ``model``'s family (e.g. 'gemini' + 'gemini-4-neon')."""
+    if not spoken or not model:
+        return False
+    spoken_tokens = [t for t in _tokens(spoken) if t not in _MODEL_FAMILY_FILLER]
+    if not spoken_tokens or any(len(t) < 2 for t in spoken_tokens):
+        return False
+    model_tokens = set(_tokens(model))
+    return bool(model_tokens) and all(t in model_tokens for t in spoken_tokens)
+
+
+def catalog_scope_for_launch(
+    args: Mapping[str, Any],
+    installed: Mapping[str, bool],
+    resolve_cli: Any,
+) -> dict[str, bool]:
+    """Limit live model discovery to the explicitly requested CLI(s)."""
+    raw = args.get("agents")
+    entries = raw if isinstance(raw, list) and raw else [args]
+    requested: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        spoken = str(entry.get("cli") or args.get("cli") or "").strip()
+        if not spoken:
+            return dict(installed)
+        cli = resolve_cli(spoken)
+        if cli is None:
+            return dict(installed)
+        requested.add(cli)
+    if not requested:
+        return dict(installed)
+    return {cli: bool(installed.get(cli, False)) for cli in requested}
+
 
 async def live_catalog(
     cwd: str,
@@ -113,6 +150,16 @@ def catalog_models(row: ProviderRow, live: ModelCatalogs | None = None) -> list[
     if live is not None and row.runner in live:
         return live[row.runner]
     return model_lists.recall(row.runner) or offered_models(row.agent)
+
+
+def project_catalog_models(
+    row: ProviderRow, live: ModelCatalogs | None, folder: str
+) -> list[dict[str, Any]]:
+    """Read model choices using the launch account and project scope."""
+    from dodaios.agent_chat.runner_cli import cli_catalog_scope
+
+    with cli_catalog_scope(cwd=Path(folder) if folder else None):
+        return catalog_models(row, live)
 
 
 def check_stored_model(session: Any) -> None:

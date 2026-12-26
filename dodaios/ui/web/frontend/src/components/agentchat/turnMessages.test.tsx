@@ -56,7 +56,8 @@ describe("agent messages inside the turn that asked for them", () => {
     // The front page is the assistant's own messages: it draws no line for
     // an agent's answer and nothing that would open one.
     expect(container.querySelector("[data-trace-entry='message']")).toBeNull();
-    expect(container.querySelector("[data-testid='agent-turn'] button")).toBeNull();
+    const buttons = container.querySelectorAll("[data-testid='agent-turn'] button");
+    expect(Array.from(buttons, button => button.getAttribute("aria-label"))).toEqual(["Reply", "More actions", "Reply", "More actions"]);
     rerender(timeline(false));
     openWork();
     // No full-text cards: one line per answer, inside the turn.

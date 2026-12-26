@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { NoticeItem, ToolBlock, TurnBlock, TurnItem, TurnStatus } from "@/components/agentchat/reduce";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EMPTY_TIMELINE, reduceEvents, type NoticeItem, type ToolBlock, type TurnBlock, type TurnItem, type TurnStatus } from "@/components/agentchat/reduce";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useSideFileStore } from "@/store/sideFile";
 import { pictureUrls, ThreadTimeline } from "./ThreadTimeline";
+import { clearChatFileStatsCache } from "./useChatFileStats";
 
 const tool = (id: string, command: string, over: Partial<ToolBlock> = {}): ToolBlock => ({
   kind: "tool", callId: id, name: "Bash", input: { command }, output: "ok", isError: false,
@@ -244,19 +245,72 @@ describe("changed files card", () => {
     const paths = ["src/a.ts", "src/b.ts", "docs/c.md", "lib/d.py", "e.json"];
     show(turn(paths.map((path, i) => edit(`e${i}`, path))));
     const card = screen.getByTestId("thread-changed-files");
-    expect(card.textContent).toContain("5 files edited");
+    expect(card.textContent).toContain("Edited 5 files+10−5View changes");
     expect(screen.getByText("a.ts")).toBeTruthy();
     // Names stand alone: no folder for a name no other changed file shares.
     expect(screen.queryByText("src")).toBeNull();
     expect([...card.querySelectorAll("[data-file-icon]")].map((icon) => icon.getAttribute("data-file-icon")).length).toBe(3);
     expect(screen.queryByText("d.py")).toBeNull();
     const all = screen.getByTestId("thread-changed-files-all");
-    expect(all.textContent).toBe("Show all+10 -5");
+    expect(all.textContent).toBe("Show all");
     fireEvent.click(all);
     expect(screen.getByText("d.py")).toBeTruthy();
     expect(all.textContent).toContain("Show less");
     fireEvent.click(all);
     expect(screen.queryByText("e.json")).toBeNull();
+  });
+
+  const finished = (payload: Record<string, unknown>, blocks: ToolBlock[] = [tool("c1", "", { name: "RunCommand", input: { command: "python fix.py" } })]) => {
+    const item = turn(blocks);
+    return reduceEvents({ ...EMPTY_TIMELINE, items: [item] }, [{ seq: 99, ts_ms: 99, kind: "turn_files", payload: { turn_id: item.id, undone: [], partial: false, ...payload } }]).items[0] as typeof item;
+  };
+  const kept = (path: string, added: number, removed: number, folder = "C:/Repo") => ({ path, folder, added, removed, status: "modified", base: "a", after: "b" });
+
+  it("lists what Git found when the agent wrote its files with commands", () => {
+    show(finished({ files: [kept("src/remote.py", 2, 2), kept("tests/test_sync.py", 33, 0)], partial: true }));
+    const card = screen.getByTestId("thread-changed-files");
+    expect(card.textContent).toContain("Edited 2 files+35−2");
+    expect(card.textContent).toContain("Some changes may not be listed.");
+    expect(screen.getAllByTestId("thread-change-bar").map((bar) => bar.getAttribute("aria-label"))).toEqual(["+2 −2", "+33 −0"]);
+    expect(screen.queryByTestId("thread-changed-files-all")).toBeNull();
+  });
+
+  it("counts a file its calls and Git both name once, and drops one whose change is gone", () => {
+    show(finished(
+      { files: [kept("src/a.ts", 1, 1)], undone: ["C:\\Repo\\src\\scratch.ts"] },
+      [edit("e1", "src/a.ts"), edit("e2", "c:\\repo\\src\\a.ts"), edit("e3", "src/scratch.ts"), edit("e4", "D:/other/note.md")],
+    ));
+    expect(screen.getByTestId("thread-changed-files").textContent).toContain("Edited 2 files");
+    expect(screen.getByText("a.ts")).toBeTruthy();
+    expect(screen.getByText("note.md")).toBeTruthy();
+    expect(screen.queryByText("scratch.ts")).toBeNull();
+  });
+
+  it("shows a file an older turn's call only named", () => {
+    show(turn([tool("e1", "", { name: "Edit", input: { changes: [{ path: "C:/Repo/src/host.py", kind: "update" }] } })]));
+    expect(screen.getByTestId("thread-changed-files").textContent).toContain("Edited 1 file");
+    expect(screen.getByText("host.py")).toBeTruthy();
+    expect(screen.queryByTestId("thread-change-bar")).toBeNull();
+  });
+
+  it("reads a row's lines from the turn's own record", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ path: "src/a.ts", status: "modified", added: 1, removed: 0, hunks: [{ header: "@@ -1 +1 @@", lines: [{ kind: "add", text: "from git", old_no: null, new_no: 1 }] }] }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const item = finished({ files: [kept("src/a.ts", 1, 0)] });
+    render(<ThreadTimeline items={[item]} sessionId="s1" bottomInset={0} folder="C:/Repo" />);
+    fireEvent.click(screen.getByText("a.ts"));
+    expect(await screen.findByText("from git")).toBeTruthy();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toContain(`/api/agent-chat/sessions/s1/turns/${item.id}/file-diff?folder=C%3A%2FRepo&path=src%2Fa.ts`);
+    vi.unstubAllGlobals();
+  });
+
+  it("offers Undo only for a turn that worked in the thread's own checkout", () => {
+    const checkpoint = { ref: "r", commit: "c", filesChanged: 1, paired: true };
+    const own = { ...finished({ files: [kept("a.ts", 1, 0)] }), checkpoint };
+    const view = render(<ThreadTimeline items={[own]} sessionId="s1" bottomInset={0} folder="C:/Repo" />);
+    expect(screen.getByTestId("thread-changed-files-undo").textContent).toBe("Undo");
+    view.rerender(<ThreadTimeline items={[{ ...finished({ files: [kept("a.ts", 1, 0, "C:/wt")] }), checkpoint }]} sessionId="s1" bottomInset={0} folder="C:/Repo" />);
+    expect(screen.queryByTestId("thread-changed-files-undo")).toBeNull();
   });
 
   it("names the folder only when two changed files share a name", () => {
@@ -279,8 +333,14 @@ describe("a file beside the thread", () => {
     tool(id, "", { name: "Write", input: { file_path: path, content: "print(1)\nprint(2)" } });
 
   beforeEach(() => {
+    clearChatFileStatsCache();
     useSideFileStore.setState({ file: null, nonce: 0 });
     useIdeSidePanelStore.setState({ open: false, tabs: [], layout: null, focusedPane: null });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearChatFileStatsCache();
   });
 
   it("opens a changed file in the side panel's File tab", () => {
@@ -308,6 +368,194 @@ describe("a file beside the thread", () => {
     fireEvent.click(step!);
     fireEvent.click(screen.getByTestId("thread-diff-open"));
     expect(useSideFileStore.getState().nonce).toBe(2);
+  });
+
+  it("opens a highlighted file reference in an answer with the turn's matched diff", async () => {
+    const edited: ToolBlock = tool("e1", "", {
+      name: "Edit",
+      input: {
+        file_path: "C:/wt/fix/dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx",
+        old_string: "const a = 1;",
+        new_string: "const a = 2;",
+      },
+    });
+    render(
+      <ThreadTimeline
+        items={[turn([edited, { kind: "text", id: "n1", text: "Updated `ThreadTimeline.tsx` (Commit `1517ad4449`)." }])]}
+        sessionId="s1"
+        bottomInset={0}
+        folder="C:/Repo"
+      />,
+    );
+    fireEvent.click(screen.getByTestId("chat-path-link"));
+    await waitFor(() => expect(useSideFileStore.getState().file?.path).toBe("ThreadTimeline.tsx"));
+    const file = useSideFileStore.getState().file;
+    expect(file?.fromChat).toBe(true);
+    expect(file?.diff?.[0]).toMatchObject({ added: 1, removed: 1 });
+    expect(file?.commits).toEqual(["1517ad4449"]);
+    expect(useIdeSidePanelStore.getState().active).toBe("file");
+  });
+
+  it("passes commit and turn-start context for a path-only runner edit (Antigravity/Codex)", async () => {
+    const agyEdit: ToolBlock = tool("e1", "", {
+      name: "edit_file",
+      input: { TargetFile: "C:/wt/fix/dodaios/agent_runtimes/acp.py" },
+      startedMs: 1_700_000_200_000,
+    });
+    render(
+      <ThreadTimeline
+        items={[turn([agyEdit, { kind: "text", id: "n1", text: "Landed Commit `1517ad4449` in `acp.py`." }])]}
+        sessionId="s1"
+        bottomInset={0}
+        folder="C:/Repo"
+      />,
+    );
+    fireEvent.click(screen.getByTestId("chat-path-link"));
+    await waitFor(() => expect(useSideFileStore.getState().file?.path).toBe("acp.py"));
+    const file = useSideFileStore.getState().file;
+    expect(file?.diff).toBeNull();
+    expect(file?.commits).toEqual(["1517ad4449"]);
+    expect(file?.sinceMs).toBeGreaterThan(0);
+  });
+
+  it("shows green +N and red −M counts beside changed file links from inline edits without fetching", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const edited: ToolBlock = tool("e1", "", {
+      name: "Edit",
+      input: {
+        file_path: "C:/wt/fix/dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx",
+        old_string: "const a = 1;",
+        new_string: "const a = 2;\nconst b = 3;",
+      },
+    });
+    render(
+      <ThreadTimeline
+        items={[turn([edited, { kind: "text", id: "n1", text: "Updated `ThreadTimeline.tsx`." }])]}
+        sessionId="s1"
+        bottomInset={0}
+        folder="C:/Repo"
+      />,
+    );
+    const link = screen.getByTestId("chat-path-link");
+    const stat = link.querySelector("[data-testid=chat-path-stat]");
+    expect(stat?.querySelector(".text-success")?.textContent).toBe("+2");
+    expect(stat?.querySelector(".text-destructive")?.textContent).toBe("−1");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("fetches git file stats once for path-only edits and landed commits, hiding stats on unchanged files", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        available: true,
+        files: [{ path: "dodaios/agent_runtimes/acp.py", added: 9, removed: 2 }],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const agyEdit: ToolBlock = tool("e1", "", {
+      name: "edit_file",
+      input: { TargetFile: "C:/wt/fix/dodaios/agent_runtimes/acp.py" },
+      startedMs: 1_700_000_200_000,
+    });
+    render(
+      <ThreadTimeline
+        items={[
+          turn([
+            agyEdit,
+            { kind: "text", id: "n1", text: "Landed Commit `1517ad4449` in `acp.py` (checked `README.md`)." },
+          ]),
+        ]}
+        sessionId="s1"
+        bottomInset={0}
+        folder="C:/Repo"
+      />,
+    );
+
+    const [changedLink, unchangedLink] = screen.getAllByTestId("chat-path-link");
+    await waitFor(() => {
+      const stat = changedLink.querySelector("[data-testid=chat-path-stat]");
+      expect(stat?.querySelector(".text-success")?.textContent).toBe("+9");
+      expect(stat?.querySelector(".text-destructive")?.textContent).toBe("−2");
+    });
+    expect(unchangedLink.querySelector("[data-testid=chat-path-stat]")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("/api/agentic-ide/git/file-stats?");
+    expect(url).toContain("commits=1517ad4449");
+    expect(url).toContain("since_ms=");
+  });
+
+  it("refreshes cached git file stats when a live turn finishes", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ available: true, files: [{ path: "src/app.py", added: 1, removed: 0 }] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ available: true, files: [{ path: "src/app.py", added: 5, removed: 2 }] }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const first = { ...turn([{ kind: "text", id: "a1", text: "Checked `src/app.py`." }]), id: "t1" };
+    const secondRunning = { ...turn([{ kind: "text", id: "a2", text: "Updating `src/app.py`..." }], "running"), id: "t2" };
+    const { rerender } = render(<ThreadTimeline items={[first, secondRunning]} sessionId="s1" bottomInset={0} folder="C:/Repo" />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    const secondDone = { ...turn([{ kind: "text", id: "a2", text: "Updated `src/app.py`." }], "done"), id: "t2" };
+    rerender(<ThreadTimeline items={[first, secondDone]} sessionId="s1" bottomInset={0} folder="C:/Repo" />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const links = screen.getAllByTestId("chat-path-link");
+    await waitFor(() => {
+      const stat = links[1].querySelector("[data-testid=chat-path-stat]");
+      expect(stat?.querySelector(".text-success")?.textContent).toBe("+5");
+      expect(stat?.querySelector(".text-destructive")?.textContent).toBe("−2");
+    });
+  });
+
+  it("aligns inline chip counts and side-panel clicks on git diff for landed commits and multi-edit files", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        available: true,
+        files: [{ path: "tests/test_git_changes.py", added: 88, removed: 0 }],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const edit1: ToolBlock = tool("e1", "", {
+      name: "edit_file",
+      input: { Path: "C:/wt/feat/tests/test_git_changes.py", Target: "pass", Replacement: "line1\nline2" },
+    });
+    const edit2: ToolBlock = tool("e2", "", {
+      name: "edit_file",
+      input: { Path: "C:/wt/feat/tests/test_git_changes.py", Target: "line2", Replacement: "line2a\nline2b" },
+    });
+    const workTurn = { ...turn([edit1, edit2, { kind: "text", id: "w", text: "Edited `test_git_changes.py`." }]), id: "t1" };
+    const summaryTurn = {
+      ...turn([{ kind: "text", id: "s", text: "Landed Commit `ea65985b70` with `test_git_changes.py`." }]),
+      id: "t2",
+    };
+    render(<ThreadTimeline items={[workTurn, summaryTurn]} sessionId="s1" bottomInset={0} folder="C:/Repo" />);
+
+    const links = screen.getAllByTestId("chat-path-link");
+    await waitFor(() => {
+      for (const link of links) {
+        const stat = link.querySelector("[data-testid=chat-path-stat]");
+        expect(stat?.querySelector(".text-success")?.textContent).toBe("+88");
+        expect(stat?.querySelector(".text-destructive")).toBeNull();
+      }
+    });
+
+    fireEvent.click(links[1]);
+    await waitFor(() => expect(useSideFileStore.getState().file?.path).toBe("test_git_changes.py"));
+    const side = useSideFileStore.getState().file;
+    expect(side?.preferGitDiff).toBe(true);
+    expect(side?.commits).toEqual(["ea65985b70"]);
+    expect(side?.diff?.length).toBe(2);
   });
 });
 
@@ -445,6 +693,18 @@ describe("switching threads", () => {
     expect(screen.queryByText("message 0")).toBeNull();
     expect(await screen.findByText("message 0")).toBeTruthy();
   });
+
+  it("caps very long threads (>80 items) after opening and expands older turns on demand", async () => {
+    const huge = Array.from({ length: 100 }, (_, index) => user(`h${index}`, `huge-msg-${index}`));
+    render(<ThreadTimeline items={huge} sessionId="huge" bottomInset={0} />);
+    expect(screen.getByText("huge-msg-99")).toBeTruthy();
+    const more = await screen.findByTestId("thread-timeline-show-earlier");
+    expect(more.textContent).toContain("(40)");
+    expect(screen.queryByText("huge-msg-0")).toBeNull();
+    fireEvent.click(more);
+    expect(await screen.findByText("huge-msg-0")).toBeTruthy();
+    expect(screen.queryByTestId("thread-timeline-show-earlier")).toBeNull();
+  });
 });
 
 describe("model fallback line", () => {
@@ -467,6 +727,50 @@ describe("model fallback line", () => {
   });
 });
 
+describe("network resume notices", () => {
+  it("shows a pause once in the live trace and folds both transitions with finished work", () => {
+    const live = reduceEvents(EMPTY_TIMELINE, [
+      { seq: 1, ts_ms: 1, kind: "turn_started", payload: { turn_id: "t1" } },
+      { seq: 2, ts_ms: 2, kind: "reasoning", payload: { turn_id: "t1", text: "Checking files" } },
+      { seq: 3, ts_ms: 3, kind: "notice", payload: { turn_id: "t1", kind: "network_waiting" } },
+    ]);
+    const draw = (items: typeof live.items) => <ThreadTimeline items={items} sessionId="s1" bottomInset={0} />;
+    const view = render(draw(live.items));
+    expect(screen.getByTestId("network-waiting-notice")).toBeTruthy();
+    const back = reduceEvents(live, [
+      { seq: 4, ts_ms: 4, kind: "notice", payload: { turn_id: "t1", kind: "network_resumed" } },
+    ]);
+    view.rerender(draw(back.items));
+    expect(screen.getByTestId("network-resumed-notice")).toBeTruthy();
+    const done = reduceEvents(back, [
+      { seq: 5, ts_ms: 5, kind: "turn_finished", payload: { turn_id: "t1", status: "done" } },
+    ]);
+    view.rerender(draw(done.items));
+    expect(screen.queryByTestId("network-waiting-notice")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+    expect(screen.getByTestId("network-resumed-notice")).toBeTruthy();
+  });
+
+  it("renders waiting and resumed notices as quiet status pills", () => {
+    const waiting: NoticeItem = {
+      type: "notice", id: "net-1", kind: "network_waiting", text: "Connection lost — waiting for internet to return before continuing…",
+      agentName: "", agentId: "", status: "", tsMs: 1, resolved: "",
+      data: { kind: "network_waiting", runner: "claude-cli", attempt: 1 },
+    };
+    const resumed: NoticeItem = {
+      ...waiting, id: "net-2", kind: "network_resumed", text: "Internet connection is back — continuing automatically.",
+      data: { kind: "network_resumed", runner: "claude-cli", offline_seconds: 12 },
+    };
+    render(<ThreadTimeline items={[turn([{ kind: "text", id: "a", text: "Working..." }]), waiting, resumed]} sessionId="s1" bottomInset={0} />);
+    const waitEl = screen.getByTestId("network-waiting-notice");
+    const resumeEl = screen.getByTestId("network-resumed-notice");
+    expect(waitEl.getAttribute("role")).toBe("status");
+    expect(resumeEl.getAttribute("role")).toBe("status");
+    expect(waitEl.textContent).toContain("waiting for internet");
+    expect(resumeEl.textContent).toContain("continuing automatically");
+  });
+});
+
 describe("a picture sent with a message", () => {
   it("opens in full on a click", () => {
     const sent = { type: "user" as const, id: "u1", text: "look at this", tsMs: 1,
@@ -476,5 +780,176 @@ describe("a picture sent with a message", () => {
     fireEvent.click(screen.getByTestId("thread-sent-picture"));
     const viewer = screen.getByTestId("chat-media-viewer");
     expect(viewer.querySelector("img")?.getAttribute("src")).toBe("/api/outputs/shot.png");
+  });
+
+  it("renders forwarded Dodaios image_refs as visual thumbnails without raw reference text", () => {
+    const url1 = "/api/outputs/chat-media-111/files/tasks/chat/artifacts/files/media.png/download?disposition=inline";
+    const url2 = "/api/outputs/chat-media-222/files/tasks/chat/artifacts/files/media.png/download?disposition=inline";
+    const timeline = reduceEvents(EMPTY_TIMELINE, [
+      {
+        seq: 1,
+        ts_ms: 1_700_000_000_000,
+        kind: "user_message",
+        payload: {
+          author: { agent_id: "jarvis", name: "Dodaios" },
+          typed: "Fix the header spacing shown in the screenshots",
+          text: "Fix the header spacing shown in the screenshots\n\nVisual references for THIS work order (actual image files):\n- img_aaa: \".jarvis/visual-references/img_aaa.png\"",
+          attachments: [
+            { name: "screenshot.png", kind: "image", described_by: "none", image_ref: "img_aaa", url: url1 },
+            { name: "screenshot.png", kind: "image", described_by: "none", image_ref: "img_bbb", url: url2 },
+          ],
+        },
+      },
+    ]);
+    render(<ThreadTimeline items={timeline.items} sessionId="s1" bottomInset={0} />);
+
+    // Author label and clean prompt show; raw visual-references path text is hidden.
+    expect(screen.getByTestId("thread-message-author").textContent).toContain("Dodaios");
+    expect(screen.getByText("Fix the header spacing shown in the screenshots")).toBeTruthy();
+    expect(screen.queryByText(/Visual references for THIS work order/)).toBeNull();
+
+    // Both forwarded images (even with the same filename) render as preview thumbnails.
+    const strip = screen.getByTestId("thread-sent-files");
+    const thumbs = strip.querySelectorAll("[data-testid='thread-sent-picture'] img");
+    expect(thumbs).toHaveLength(2);
+    expect(thumbs[0].getAttribute("src")).toBe(url1);
+    expect(thumbs[1].getAttribute("src")).toBe(url2);
+
+    // Clicking opens the lightbox with gallery navigation across both forwarded images.
+    fireEvent.click(screen.getAllByTestId("thread-sent-picture")[0]);
+    const viewer = screen.getByTestId("chat-media-viewer");
+    expect(viewer.querySelector("img")?.getAttribute("src")).toBe(url1);
+    expect(screen.getByTestId("chat-media-gallery-count").textContent).toContain("1 of 2");
+  });
+
+  it("falls back to a clean image chip when a forwarded image URL fails to load", () => {
+    const sent = {
+      type: "user" as const,
+      id: "u-broken",
+      text: "inspect this",
+      tsMs: 1,
+      attachments: [{ name: "broken.png", kind: "image" as const, url: "/api/outputs/broken.png", describedBy: "none" }],
+    };
+    render(<ThreadTimeline items={[sent]} sessionId="s1" bottomInset={0} />);
+    fireEvent.error(screen.getByRole("img", { name: "broken.png" }));
+    expect(screen.getByTestId("thread-sent-picture-fallback").textContent).toContain("broken.png");
+  });
+});
+
+describe("runner switched divider", () => {
+  it("renders an inline divider pill for a runner_switched event", () => {
+    const switched: NoticeItem = {
+      type: "notice",
+      id: "n-switch-1",
+      kind: "runner_switched",
+      text: "",
+      agentName: "",
+      agentId: "",
+      status: "",
+      tsMs: 10,
+      resolved: "",
+      data: {
+        from_runner: "codex-cli",
+        to_runner: "agy-cli",
+        from_model: "gpt-5-codex",
+        to_model: "gemini-3-pro",
+        carried_messages: 4,
+      },
+    };
+    render(<ThreadTimeline items={[turn([{ kind: "text", id: "a", text: "Done." }]), switched]} sessionId="s1" bottomInset={0} />);
+    const pill = screen.getByTestId("thread-runner-switched");
+    expect(pill.getAttribute("role")).toBe("note");
+    expect(pill.textContent).toBe("Switched from codex-cli · gpt-5-codex to agy-cli · gemini-3-pro");
+  });
+});
+
+describe("turn checkpoint diff viewer", () => {
+  it("opens the turn-scoped diff dialog with changed files and unified patch", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          turn_id: "turn-diff-1",
+          ref: "refs/dodaios/checkpoints/s1/turn-turn-diff-1",
+          base_ref: "refs/dodaios/checkpoints/s1/turn-turn-0",
+          files: [{ path: "src/feature.ts", added: 2, removed: 1 }],
+          patch: [
+            "diff --git a/src/feature.ts b/src/feature.ts",
+            "@@ -1,2 +1,3 @@",
+            "-const oldVal = 1;",
+            "+const newVal = 2;",
+            "+export { newVal };",
+          ].join("\n"),
+          truncated: false,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const checkpointedTurn: TurnItem = {
+      ...turn([{ kind: "text", id: "a", text: "Updated feature.ts." }]),
+      id: "turn-diff-1",
+      checkpoint: {
+        ref: "refs/dodaios/checkpoints/s1/turn-turn-diff-1",
+        commit: "abc1234",
+        filesChanged: 1,
+      },
+    };
+    try {
+      render(<ThreadTimeline items={[checkpointedTurn]} sessionId="s1" bottomInset={0} />);
+      const diffBtn = screen.getByTestId("thread-turn-diff-btn");
+      expect(screen.getByTestId("thread-revert-turn")).toBeTruthy();
+
+      fireEvent.click(diffBtn);
+
+      const dialog = await screen.findByTestId("thread-turn-diff-dialog");
+      expect(dialog).toBeTruthy();
+      const filesList = await screen.findByTestId("thread-turn-diff-files");
+      expect(filesList.textContent).toContain("src/feature.ts");
+      expect(filesList.textContent).toContain("+2");
+      expect(filesList.textContent).toContain("-1");
+
+      const patchView = screen.getByTestId("thread-turn-diff-patch");
+      expect(patchView.textContent).toContain("+const newVal = 2;");
+      expect(patchView.textContent).toContain("-const oldVal = 1;");
+      expect(screen.getByTestId("thread-turn-diff-copy")).toBeTruthy();
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "/api/agent-chat/sessions/s1/checkpoints/turn-diff-1/diff",
+        { cache: "no-store" },
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});
+
+describe("failed queued prompt rendering", () => {
+  it("renders a failed message_dequeued notice as a right-aligned user bubble instead of muted text", () => {
+    const timeline = reduceEvents(EMPTY_TIMELINE, [
+      {
+        seq: 1,
+        ts_ms: 1_700_000_000_000,
+        kind: "notice",
+        payload: {
+          kind: "message_queued",
+          queue_id: "q-failed-1",
+          text: "Verification addendum to the current work.",
+        },
+      },
+      {
+        seq: 2,
+        ts_ms: 1_700_000_005_000,
+        kind: "notice",
+        payload: {
+          kind: "message_dequeued",
+          queue_id: "q-failed-1",
+          status: "failed",
+          text: "Verification addendum to the current work.",
+        },
+      },
+    ]);
+    render(<ThreadTimeline items={timeline.items} sessionId="s1" bottomInset={0} />);
+    const row = screen.getByTestId("thread-dequeued-message");
+    expect(row.className).toContain("items-end");
+    expect(row.textContent).toContain("Verification addendum to the current work.");
+    expect(screen.getByRole("alert").textContent).toBe("Failed");
   });
 });

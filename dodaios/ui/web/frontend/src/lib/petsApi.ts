@@ -16,6 +16,9 @@ export interface Pet {
   /** Keyed by pet state; a custom pet may leave states out (see STATE_FALLBACKS). */
   animations: Partial<Record<string, PetAnimation>>;
   sheet_url: string;
+  /** Optional one-shot acts (idle flourishes & rich working variations) from `acts_sheet_url`. */
+  acts?: Partial<Record<string, PetAnimation>>;
+  acts_sheet_url?: string;
 }
 
 export interface PetsState {

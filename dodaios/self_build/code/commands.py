@@ -57,12 +57,11 @@ class _Disk:
 
 
 def _python(files: Any) -> str:
-    """The project's own interpreter when it has a virtual environment."""
-    for name in _VENVS:
-        for rel in ("Scripts/python.exe", "bin/python"):
-            if files.is_file(f"{name}/{rel}"):
-                return str(Path(files.root) / name / rel)
-    return "python"
+    """Return the trusted host interpreter; never execute an agent-writable worktree venv."""
+    import sys
+
+    _ = files
+    return sys.executable
 
 
 def _python_tests(files: Any) -> bool:

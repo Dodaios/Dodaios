@@ -100,12 +100,10 @@ def test_the_kit_holds_what_a_writer_needs_before_it_writes(briefs_on, project):
     assert made["their_words_mean"] == [
         {"said": "Hochladen", "means": "upload() in sync/client.py"}  # i18n-allow
     ]
-    assert {row["said"] for row in made["their_words_leave_open"]} >= {"kaputt"}  # i18n-allow
-    assert made["make_precise"][0]["field"] == "a defect"
-    assert made["open_points"][0]["question_for_the_person"] == "What should happen instead?"
+    assert {"their_words_leave_open", "make_precise", "open_points"}.isdisjoint(made)
     assert "Codex" in made["recipient"]["recipient"]
     assert made["effort"]["level"] in ("medium", "high")
-    assert "standing rules" in made["agent_already_knows"]
+    assert "agent_already_knows" not in made
 
 
 def test_a_look_up_never_waits_for_a_slow_file_index(project, monkeypatch):

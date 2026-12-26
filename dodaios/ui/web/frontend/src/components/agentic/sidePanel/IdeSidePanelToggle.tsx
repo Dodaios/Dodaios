@@ -27,11 +27,20 @@ export function IdeSidePanelToggle({ className }: { className?: string }) {
   // instead of waiting for a first answer. Only a shut panel needs the count.
   const panes = useWorkspacePanes();
   const waiting = open ? 0 : workspaceAgents(panes, activeWorkspaceId).filter((pane) => dotKindFor(pane) === "waiting").length;
+  const prepare = () => {
+    if (open || useIdeSidePanelStore.getState().tabs.length === 0) return;
+    // The global caption must not import the IDE on startup.
+    void import("./sidePanelTabs").then((tabs) => tabs.preloadVisibleTabs()).catch(() => {
+      // The actual open uses the regular view error boundary.
+    });
+  };
   const action = t(open ? "ide_side_panel.collapse" : "ide_side_panel.expand");
   const label = waiting > 0 ? `${action} (${fill(t("ide_side_panel.rail_waiting"), { n: waiting })})` : action;
   return (
     <button
       type="button"
+      onPointerEnter={prepare}
+      onFocus={prepare}
       onClick={() => setOpen(!open)}
       title={label}
       aria-label={label}

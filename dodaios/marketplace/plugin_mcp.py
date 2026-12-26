@@ -84,13 +84,10 @@ def plugin_to_mcp_server_spec(
             description=plugin.description,
             install_command=resolved_install,
             transport="stdio",
-            # A community entry is a command line somebody else wrote, and the
-            # user approved it from a dialog, not from reading the code. It
-            # starts with the environment it needs and its own token — never
-            # with the owner's other credentials (dodaios.mcp.env_isolation).
-            # A seed plugin is this project's own; a locally uploaded one the
-            # user put there themselves.
-            isolate_env=plugin.source == "community",
+            # Every non-seed plugin (community or locally uploaded manifest)
+            # runs with an isolated environment so it never inherits the owner's
+            # other credentials (dodaios.mcp.env_isolation).
+            isolate_env=plugin.source not in {"seed", "builtin", "local"},
         )
         return server_spec, env_overrides
 

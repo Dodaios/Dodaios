@@ -23,6 +23,10 @@ interface NavSidebarStore {
   toggle: () => void;
   /** Bring the list back if it is currently collapsed or dragged shut. */
   expand: () => void;
+  /** Whether the Extensions navigation column is folded while Plugins/MCPs/Skills is active. */
+  extensionsCollapsed: boolean;
+  toggleExtensions: () => void;
+  setExtensionsCollapsed: (collapsed: boolean) => void;
 }
 
 /**
@@ -34,6 +38,7 @@ export const useNavSidebarStore = create<NavSidebarStore>((set, get) => ({
   collapsed: readCollapsed(),
   narrow: false,
   widenNonce: 0,
+  extensionsCollapsed: false,
   toggle: () => {
     const { collapsed, narrow, setCollapsed } = get();
     if (!collapsed && !narrow) {
@@ -56,4 +61,6 @@ export const useNavSidebarStore = create<NavSidebarStore>((set, get) => ({
     }
     set({ collapsed });
   },
+  toggleExtensions: () => set((state) => ({ extensionsCollapsed: !state.extensionsCollapsed })),
+  setExtensionsCollapsed: (extensionsCollapsed) => set({ extensionsCollapsed }),
 }));
