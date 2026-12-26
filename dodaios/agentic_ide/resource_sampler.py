@@ -38,6 +38,7 @@ from dodaios.agentic_ide.resource_usage import (
     stem,
 )
 from dodaios.core.process_snapshot import ProcessRow, command_line, read_processes
+from dodaios.core.process_tree import end_trees
 
 _MB = 1024 * 1024
 #: The app's own package, so its helper processes are recognised by module name.
@@ -508,27 +509,16 @@ class ResourceSampler:
                 for one in ids
                 if one in self._owned_tools
             }
-        victims: list[Any] = []
+        roots: list[Any] = []
         for pid in wanted:
             try:
                 process = psutil.Process(pid)
                 if abs(int(process.create_time()) - started[pid]) > 1:
                     continue  # the id was reused by another process
-                victims.extend([*process.children(recursive=True), process])
+                roots.append(process)
             except psutil.Error:  # it ended by itself, which is what was asked for
                 continue
-        for process in victims:
-            try:
-                process.terminate()
-            except psutil.Error:  # already gone, or not ours to end; the count says how many were
-                continue
-        _gone, alive = psutil.wait_procs(victims, timeout=1.5)
-        for process in alive:
-            try:
-                process.kill()
-            except psutil.Error:  # it ended between the wait and the kill
-                continue
-        return len(victims)
+        return end_trees(roots)
 
 
 def _row_lines(lines: tuple[deque[float | None], ...]) -> dict[str, list[float | None]]:
