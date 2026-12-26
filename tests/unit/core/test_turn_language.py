@@ -19,9 +19,11 @@ import pytest
 
 from dodaios.core.turn_language import (
     DEFAULT_LOCALE,
+    detect_conversation_language,
     detect_language_request,
     detect_text_language,
     normalize_language_tag,
+    resolve_conversation_language,
     resolve_output_language,
     resolve_transcript_language,
     resolve_turn_language,

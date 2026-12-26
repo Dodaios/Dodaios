@@ -769,7 +769,8 @@ SHERPA_BUNDLES: dict[str, SherpaBundle] = {
 
 #: The voices the local TTS install fetches — one per reply language. Anything
 #: less would read that language in another one's accent. All the same gender
-#: except French, where Siwis is the only catalogued voice.
+#: except French: of the masculine voices upstream, Tom's data is AGPL and Gilles
+#: had twice the word errors of Siwis in a speech recognition round trip (#2010).
 PIPER_DEFAULT_VOICES: tuple[str, ...] = (
     "vits-piper-de_DE-thorsten-medium",
     "vits-piper-en_US-ryan-medium",

@@ -232,12 +232,22 @@ def test_voices_cover_every_supported_reply_language() -> None:
 
 
 def test_default_voices_share_one_speaker_profile() -> None:
-    """All three defaults must be the same kind of speaker, per the test above."""
+    """The defaults must be the same kind of speaker, per the test above.
+
+    Only a language without a catalogued voice of that kind may differ: the
+    usable French voice is Siwis, a woman's (#2010).
+    """
     from dodaios.speech.local_models import PIPER_DEFAULT_VOICES, SHERPA_BUNDLES
 
-    genders = {SHERPA_BUNDLES[v].gender for v in PIPER_DEFAULT_VOICES}
+    masculine = {b.language for b in SHERPA_BUNDLES.values() if b.gender == "masculine"}
+    differs = {
+        SHERPA_BUNDLES[v].language
+        for v in PIPER_DEFAULT_VOICES
+        if SHERPA_BUNDLES[v].gender != "masculine"
+    }
 
-    assert len(genders) == 1
+    assert differs == {"fr"}
+    assert not differs & masculine
 
 
 def test_module_exposes_the_expected_provider_surface() -> None:

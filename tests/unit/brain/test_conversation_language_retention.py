@@ -136,6 +136,17 @@ def test_a_continuation_turn_keeps_its_phrase_language() -> None:
         TURN_LANGUAGE.reset(token)
 
 
+def test_the_brain_accepts_every_reply_language_the_settings_offer() -> None:
+    from dodaios.i18n.locales import LANGUAGE_NAMES, REPLY_LANGUAGE_CHOICES
+
+    assert "fr" in REPLY_LANGUAGE_CHOICES
+    m = _mgr()
+    for code in REPLY_LANGUAGE_CHOICES:
+        m.set_reply_language(code)
+        if code != "auto":
+            assert f"Always reply in {LANGUAGE_NAMES[code]}" in m._reply_language_directive()
+
+
 def test_system_phrases_for_a_language_without_translations_are_english() -> None:
     for text in _TURKISH:
         assert resolve_output_language("auto", "unknown", text) == "en"

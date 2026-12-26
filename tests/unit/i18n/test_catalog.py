@@ -89,9 +89,7 @@ def test_reply_and_mission_languages_come_from_the_central_list() -> None:
     from dodaios.core.turn_language import _REPLY_PINS
     from dodaios.missions.events import MISSION_LANGUAGES
 
-    assert SUPPORTED_REPLY_LANGUAGES == ("auto", *SUPPORTED_LOCALES)
-    # French can be chosen for replies without translated phrases.
-    assert REPLY_LANGUAGES == (*SUPPORTED_REPLY_LANGUAGES, "fr")
+    assert SUPPORTED_REPLY_LANGUAGES == REPLY_LANGUAGES == ("auto", *SUPPORTED_LOCALES)
     assert _REPLY_PINS == frozenset(SUPPORTED_LOCALES)
     assert MISSION_LANGUAGES == SUPPORTED_LOCALES
 

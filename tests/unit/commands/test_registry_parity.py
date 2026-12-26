@@ -121,9 +121,9 @@ def test_worker_commands_are_explicitly_non_dangerous_and_non_configuring() -> N
 
 
 def test_reply_languages_match_brain_source_of_truth() -> None:
-    from dodaios.brain.manager import _REPLY_LANGS
+    from dodaios.brain.manager import SUPPORTED_REPLY_LANGUAGES
 
-    assert set(REPLY_LANGUAGES) == _REPLY_LANGS
+    assert REPLY_LANGUAGES == SUPPORTED_REPLY_LANGUAGES
 
 
 def test_brain_switch_enum_excludes_subagent_only_providers() -> None:

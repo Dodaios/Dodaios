@@ -35,10 +35,11 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
-from dodaios.i18n.locales import REPLY_LANGUAGE_CHOICES
+from dodaios.i18n.locales import SUPPORTED_LOCALES
 
-# The central language list (dodaios.i18n.locales, constants only).
-REPLY_LANGUAGES: tuple[str, ...] = REPLY_LANGUAGE_CHOICES
+# The central language list (dodaios.i18n.locales, constants only); parity-
+# tested against dodaios.brain.manager.SUPPORTED_REPLY_LANGUAGES.
+REPLY_LANGUAGES: tuple[str, ...] = ("auto", *SUPPORTED_LOCALES)
 
 @dataclass(frozen=True)
 class AppCommand:
