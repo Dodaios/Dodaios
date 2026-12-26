@@ -707,17 +707,28 @@ async def test_the_person_seals_or_discards_a_waiting_goal(world: World, tmp_pat
 _DOCS = Path(__file__).resolve().parents[3] / "docs" / "folio.md"
 
 
-def test_the_registry_is_the_table_the_docs_promise() -> None:
-    """Every metric's unit, direction and guardrails are the ones the table in docs/folio.md
-    names: a change to the kernel file that flips a direction or swaps a guardrail fails
-    here, whoever makes it."""
+def _documented_registry() -> dict[str, tuple[str, str, tuple[str, ...]]]:
+    """The metric table of docs/folio.md, ``name -> (unit, direction, guardrails)``: the
+    promise the registry keeps, read as data."""
     rows: dict[str, tuple[str, str, tuple[str, ...]]] = {}
     for line in _DOCS.read_text(encoding="utf-8").splitlines():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         if len(cells) == 5 and cells[0].startswith("`") and cells[2] in metrics.UNITS:
             guards = tuple(guard.strip().strip("`") for guard in cells[4].split(","))
             rows[cells[0].strip("`")] = (cells[2], cells[3].replace(" ", "_"), guards)
-    assert rows == {name: (m.unit, m.way, m.guards) for name, m in metrics.REGISTRY.items()}
+    return rows
+
+
+def test_the_registry_is_the_table_the_docs_promise() -> None:
+    """Every metric's unit, direction and guardrails are the ones the table in docs/folio.md
+    names: a change to the kernel file that flips a direction or swaps a guardrail fails
+    here, whoever makes it. The registry is called, not read as text."""
+    registered = {name: (m.unit, m.way, m.guards) for name, m in metrics.REGISTRY.items()}
+    assert registered == _documented_registry()
+    # The goals read the same directions: what the page and the judge use.
+    assert {name: goals.METRICS[name] for name in registered} == {
+        name: way for name, (_unit, way, _guards) in _documented_registry().items()
+    }
 
 
 def test_every_goal_carries_the_registry_direction_on_the_page(tmp_path: Path) -> None:
