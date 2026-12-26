@@ -602,6 +602,104 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_DECISIONS}::test_the_log_keeps_a_stated_number_per_project_and_drops_the_oldest",),
         "the log keeps the newest decisions of a project and drops the oldest",
     ),
+    Mutant(
+        "decision-forgets-the-runs-opened",
+        "choice",
+        "decisions.py",
+        "opened = max(0, store.runs_since(0) - 1)",
+        "opened = 0",
+        (f"{_DECISIONS}::test_a_decision_holds_its_reason_and_the_runs_opened_before", _REPLAY),
+        "a decision holds how many runs Folio had opened before, which seeds the lot",
+    ),
+    Mutant(
+        "decision-keeps-ended-goals",
+        "choice",
+        "decisions.py",
+        'store.goals(key, states=("open",))',
+        "store.goals(key)",
+        (f"{_DECISIONS}::test_a_decision_rebuilds_the_candidates_the_rule_was_given", _REPLAY),
+        "a decision holds the goals that were open, never one that had ended",
+    ),
+    Mutant(
+        "decision-keeps-the-chosen-projects-goals",
+        "choice",
+        "decisions.py",
+        "projects = list(dict.fromkeys(candidate.project.key for candidate in choice.among))",
+        "projects = [choice.project.key]",
+        (f"{_DECISIONS}::test_a_decision_rebuilds_the_candidates_the_rule_was_given", _REPLAY),
+        "a decision holds the open goals of every project it could have chosen from",
+    ),
+    Mutant(
+        "decision-drops-the-reasons-fields",
+        "choice",
+        "decisions.py",
+        "json.dumps(choice.fields, sort_keys=True),",
+        '"{}",',
+        (f"{_DECISIONS}::test_a_decision_holds_its_reason_and_the_runs_opened_before", _REPLAY),
+        "a decision holds the reason as the run's first journal line says it, with its fields",
+    ),
+    Mutant(
+        "decision-forgets-the-size",
+        "choice",
+        "decisions.py",
+        "size=proposal.size,",
+        'size="small",',
+        (f"{_DECISIONS}::test_a_decision_rebuilds_the_candidates_the_rule_was_given",),
+        "a decision holds every proposal as the rule was given it",
+    ),
+    Mutant(
+        "decision-made-when-written",
+        "choice",
+        "decisions.py",
+        "stamp = choice.at_ms or now_ms()",
+        "stamp = now_ms()",
+        (f"{_DECISIONS}::test_a_decision_rebuilds_the_candidates_the_rule_was_given", _REPLAY),
+        "a decision holds the moment of the choice",
+    ),
+    Mutant(
+        "settled-only-in-an-active-pass",
+        "choice",
+        "loop.py",
+        "        self.decisions.settle()\n"
+        "        for project in self.store.projects(include_gone=True):\n"
+        '            if project.gone or project.choice == "off":\n'
+        "                changed = self._give_up(project, stamp) or changed\n"
+        "            elif project.enabled and not project.blocked:\n",
+        "        for project in self.store.projects(include_gone=True):\n"
+        '            if project.gone or project.choice == "off":\n'
+        "                changed = self._give_up(project, stamp) or changed\n"
+        "            elif project.enabled and not project.blocked:\n"
+        "                self.decisions.settle()\n",
+        (f"{_DECISIONS}::test_a_run_gets_its_outcome_whatever_became_of_its_project",),
+        "once the run has ended, the pass attaches how, whatever became of its project",
+    ),
+    Mutant(
+        "lot-unweighted",
+        "choice",
+        "decisions.py",
+        "return max(1, len(decision.offered)) if decision.lot else 1",
+        "return 1",
+        (f"{_DECISIONS}::test_the_lot_counts_each_run_for_the_proposals_it_was_drawn_among",),
+        "a run drawn by lot among k counts k times, so the lot's counts are a fair sample",
+    ),
+    Mutant(
+        "too-few-counts-agreeing",
+        "choice",
+        "decisions.py",
+        '"too_few": self.runs < KNOWN_FROM,',
+        '"too_few": self.agree < KNOWN_FROM,',
+        (f"{_DECISIONS}::test_a_replay_says_too_few_until_enough_runs_it_agrees_with_have_ended",),
+        "below 10 known ends a replay says it has too few to go by",
+    ),
+    Mutant(
+        "too-few-counts-weighted",
+        "choice",
+        "decisions.py",
+        '"too_few": self.runs < KNOWN_FROM,',
+        '"too_few": sum(self.ended.values()) < KNOWN_FROM,',
+        (f"{_DECISIONS}::test_the_lot_counts_each_run_for_the_proposals_it_was_drawn_among",),
+        "below 10 runs of known end a replay says it has too few, however they are weighted",
+    ),
 )
 
 #: The worlds whose fingerprints must match across processes.

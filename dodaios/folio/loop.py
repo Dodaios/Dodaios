@@ -259,14 +259,15 @@ class Folio:
         """Blocking: bring one project's rests and goals up to date. True when one changed."""
         runs, proposals = self._facts(project.key)
         rested = record.sync_rests(self.store, project.key, proposals, stamp)
-        # How each run Folio chose by itself ended goes into its decision log.
-        self.decisions.settle(project.key, runs)
         return goals.review(self.store, project.key, runs, proposals, stamp) or rested
 
     def learn(self) -> bool:
         """Blocking: count what the settled runs say, for every project Folio looks after."""
         stamp = now_ms()
         changed = False
+        # How each run Folio chose by itself ended goes into its decision log, whatever has
+        # become of its project since: switched off, gone, quiet or blocked.
+        self.decisions.settle()
         for project in self.store.projects(include_gone=True):
             if project.gone or project.choice == "off":
                 changed = self._give_up(project, stamp) or changed

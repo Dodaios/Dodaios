@@ -506,20 +506,25 @@ drawn by lot, and every proposal Folio could have started at that moment, in
 the order the rule was given them, each with the record of its kind of work
 as counts (how each settled run ended, the newest first, and when the newest
 ended). The decision also holds the open goals of those projects and how many
-runs Folio had opened before. Once the run has ended, the pass attaches how:
-merged as built, corrected, closed, failed or declined; a run that was stopped
-or held is written down as stopped, which is no end, since its proposal is
-offered again. What the person sealed is not Folio's choice and leaves no
-decision. The log holds ids, kinds of work, counts and times, never a title,
-prompt or note, and keeps the newest 500 decisions per project.
+runs Folio had opened before. Once the run has ended, the next pass attaches
+how, whatever has become of its project since (switched off, gone, quiet or
+blocked): merged as built, corrected, closed, failed or declined; a run that
+was stopped or held is written down as stopped, which is no end, since its
+proposal is offered again. What the person sealed is not Folio's choice and
+leaves no decision. The log holds ids, kinds of work, counts and times, never
+a title, prompt or note, and keeps the newest 500 decisions per project.
 
 A **replay** gives a choice rule every stored decision as it was and counts
 how often the rule picks what was picked and, where it agrees and the run has
-ended, how those runs ended, as "x of n"; below 10 known ends it says it has
-too few to go by. The decisions drawn by lot are counted apart: only there was
-the run picked without any rule, so only there do the runs a rule agrees with
-show fairly how that rule's runs would end. Folio's own rule, replayed, picks
-what it picked on every decision (`tests/folio_world`, #2347).
+ended, how those runs ended, as "x of n"; below 10 runs of known end it says
+it has too few to go by. The decisions drawn by lot are counted apart: only
+there was the run picked without any rule, every proposal equally likely, so
+only there can the runs a rule agrees with show without bias how that rule's
+runs would end. A rule agrees with a draw among k proposals one time in k, so
+in the lot's part each of those runs counts k times: its counts stand for
+every decision of the lot, and a decision with few alternatives weighs no more
+than its share. Folio's own rule, replayed, picks what it picked on every
+decision (`tests/folio_world`, #2347).
 
 ## The capability map (`capabilities.py`)
 

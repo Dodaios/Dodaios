@@ -164,6 +164,21 @@ class Plan:
     rot: tuple[Rot, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class Knew:
+    """What Folio knew when it chose a run by itself, read again before the run opened:
+    what the run's decision must hold (#2347)."""
+
+    #: The proposals ``Folio._free`` admitted at the moment of the choice, in its order.
+    offered: tuple[str, ...]
+    #: The goals open then in the projects of those proposals.
+    goals: frozenset[str]
+    #: How many runs the world had opened before this one.
+    opened: int
+    #: The fields of the reason, as the choice gave them.
+    fields: dict[str, Any]
+
+
 @dataclass(slots=True)
 class Start:
     """One run the world started, and how it ended."""
@@ -239,9 +254,9 @@ class Trace:
     moves: list[tuple[str, str, str, str]] = field(default_factory=list)
     #: Every change the judge looked at.
     judged: list[Judgement] = field(default_factory=list)
-    #: Per run Folio chose by itself: the proposals ``Folio._free`` admitted at the moment
-    #: of the choice, in its order, read again (what the decision log must hold, #2347).
-    offered: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: Per run Folio chose by itself: what it knew at the moment of the choice, read again
+    #: (what the decision log must hold, #2347).
+    knew: dict[str, Knew] = field(default_factory=dict)
     #: Per project and area: the checks a merged change passed, in the order of the merges,
     #: with the cell whose change it was (the truth the reusable-check claims read).
     proven: dict[tuple[str, str], dict[str, CellKey]] = field(default_factory=dict)
@@ -646,12 +661,12 @@ class World:
         by_id = {p.id: p for p in proposals}
         levels = {r.id: by_id[r.proposal].level for r in runs if r.proposal in by_id}
         why = self.deps.say(f"choice.{chosen.reason}", **chosen.fields)
-        admitted = self._admitted(chosen.at_ms) if chosen.among else None
+        knew = self._knew(chosen) if chosen.among else None
         run = self.folio._begin(proposal, project, why)
         # ``Folio._tick``: Folio's own choice is written down with what it could have chosen.
         self.folio.decisions.record(chosen, run)
-        if admitted is not None:
-            self.trace.offered[run.id] = admitted
+        if knew is not None:
+            self.trace.knew[run.id] = knew
         name, cell = self.names[project.key], record.cell_of(proposal)
         truth = self.truths[name]
         spec = truth.cells[cell]
@@ -693,14 +708,24 @@ class World:
             start.outcome, start.blocked = "failed", stored.note
         return (name, cell)
 
-    def _admitted(self, stamp: int) -> tuple[str, ...]:
-        """What ``Folio._next`` chose among at ``stamp``, read again from the store before
-        the run opens (nothing has written to it since the choice)."""
+    def _knew(self, chosen: Choice) -> Knew:
+        """What ``Folio._next`` chose among at the moment of ``chosen`` and what Folio knew
+        then, read again from the store before the run opens (nothing has written to it
+        since the choice)."""
         projects = [p for p in self.store.projects() if p.enabled and not p.blocked]
-        return tuple(
-            candidate.proposal.id
+        admitted = [
+            candidate
             for place, project in enumerate(projects)
-            for candidate in self.folio._free(project, place, stamp)
+            for candidate in self.folio._free(project, place, chosen.at_ms)
+        ]
+        keys = {candidate.project.key for candidate in admitted}
+        return Knew(
+            offered=tuple(candidate.proposal.id for candidate in admitted),
+            goals=frozenset(
+                goal.id for key in keys for goal in self.store.goals(key, states=("open",))
+            ),
+            opened=len(self.trace.starts),
+            fields=dict(chosen.fields),
         )
 
     async def _open(self, run: Run, proposal: Proposal, project: Project) -> str:

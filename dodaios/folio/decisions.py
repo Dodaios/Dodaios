@@ -4,8 +4,9 @@ Each time Folio starts a run of its own choice (:mod:`.choice`), it writes down
 what it could have started and what it knew at that moment, so that another
 choice rule can later be judged on the same decisions without paying for a
 single new run (:func:`replay`). Once the run has ended, its outcome is
-attached (:meth:`DecisionLog.settle`). What the person sealed is not Folio's
-choice and is never written down.
+attached (:meth:`DecisionLog.settle`), whatever has become of its project since
+the choice: switched off, gone, quiet or blocked, the run ends all the same.
+What the person sealed is not Folio's choice and is never written down.
 
 One row of the table ``decisions`` holds:
 
@@ -38,9 +39,13 @@ decision as it was and counts how often the rule picks what was picked, and
 how the runs it would have picked ended where that is known: the runs of the
 decisions it agrees with, whose outcome is attached. The decisions drawn by
 lot are counted apart. Only there was the run picked without any rule, every
-admissible proposal equally likely, so only there do the runs a rule agrees
-with form a fair sample of what that rule would start; on Folio's own
-decisions a rule that resembles Folio's is favoured by what was tried.
+admissible proposal equally likely, so only there can the runs a rule agrees
+with show without bias how that rule's runs would end; on Folio's own
+decisions a rule that resembles Folio's is favoured by what was tried. Even
+there a rule agrees with a draw among ``k`` proposals only one time in ``k``,
+so a decision with few alternatives would weigh more than its share: each run
+of the lot's part counts ``k`` times (:func:`weight`), and its counts then
+stand for every decision of the lot, as if the rule had chosen all of them.
 :func:`current` is Folio's own rule as :mod:`.choice` holds it today; it agrees
 with itself on every stored decision.
 """
@@ -95,6 +100,8 @@ _SCHEMA: Final[tuple[str, ...]] = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS decisions_project ON decisions(project, n)",
+    # The decisions whose run has not ended yet: every pass reads them, whatever the project.
+    "CREATE INDEX IF NOT EXISTS decisions_waiting ON decisions(run) WHERE outcome = ''",
 )
 _COLS: Final[str] = (
     "n, project, at_ms, run, proposal, reason, fields, lot, opened, offered, goals,"
@@ -282,20 +289,29 @@ def current(decision: Decision) -> str | None:
     return picked.proposal.id if picked is not None else None
 
 
+def weight(decision: Decision) -> int:
+    """How many decisions one run of ``decision`` stands for in a replay: one for Folio's
+    rule; for a draw by lot, the number of proposals it was drawn among, since a rule
+    agrees with a draw among ``k`` only one time in ``k``."""
+    return max(1, len(decision.offered)) if decision.lot else 1
+
+
 @dataclass(slots=True)
 class _Tally:
     decisions: int = 0
     agree: int = 0
+    #: The runs of known end the rule agrees with, each once: what the counts rest on.
+    runs: int = 0
     ended: dict[str, int] = field(default_factory=lambda: dict.fromkeys(record.OUTCOMES, 0))
 
     def to_json(self) -> dict[str, Any]:
-        known = sum(self.ended.values())
         return {
             "decisions": self.decisions,
             "agree": self.agree,
-            "known": known,
+            "runs": self.runs,
+            "known": sum(self.ended.values()),
             "outcomes": dict(self.ended),
-            "too_few": known < KNOWN_FROM,
+            "too_few": self.runs < KNOWN_FROM,
         }
 
 
@@ -303,8 +319,12 @@ def replay(rule: Rule, decisions: Iterable[Decision]) -> dict[str, dict[str, Any
     """Run ``rule`` over ``decisions`` and count, apart for Folio's rule and the lot:
 
     ``decisions``: how many; ``agree``: how many times the rule picked what was picked;
-    ``known``: of those, how many runs ended with an outcome; ``outcomes``: how they
-    ended (:data:`.record.OUTCOMES`); ``too_few``: fewer than :data:`KNOWN_FROM` known.
+    ``runs``: of those, how many runs ended with an outcome; ``outcomes``: how they
+    ended (:data:`.record.OUTCOMES`), each run counted :func:`weight` times, and
+    ``known`` their sum. In Folio's part ``known`` is ``runs``; in the lot's a run drawn
+    among ``k`` counts ``k`` times, so ``outcomes`` and ``known`` stand for every
+    decision of the lot and ``outcomes.clean`` of ``known`` is a fair share whatever
+    the number offered. ``too_few``: fewer than :data:`KNOWN_FROM` runs to go by.
     Counts only, "x of n": ``agree`` of ``decisions``, ``outcomes.clean`` of ``known``.
     """
     parts = {"rule": _Tally(), "lot": _Tally()}
@@ -315,7 +335,8 @@ def replay(rule: Rule, decisions: Iterable[Decision]) -> dict[str, dict[str, Any
             continue
         part.agree += 1
         if decision.known:
-            part.ended[decision.outcome] += 1
+            part.runs += 1
+            part.ended[decision.outcome] += weight(decision)
     return {name: part.to_json() for name, part in parts.items()}
 
 
@@ -391,21 +412,18 @@ class DecisionLog:
             goals=tuple(goals),
         )
 
-    def settle(self, project: str, runs: Iterable[Run]) -> int:
-        """Attach how each run of ``project``'s open decisions ended, where it has; how many
-        were attached. ``runs``: the project's runs as the pass read them; a run not among
-        them is read from the store."""
+    def settle(self) -> int:
+        """Attach how its run ended to every decision still waiting, where it has; how many
+        were attached. Every project's: a run ends all the same when its project was
+        switched off, went, fell quiet or got blocked since Folio chose it."""
         self._table()
         with self._lock:
             waiting = self._conn.execute(
-                "SELECT n, run FROM decisions WHERE project = ? AND outcome = ''", (project,)
+                "SELECT n, run FROM decisions WHERE outcome = ''"
             ).fetchall()
-        if not waiting:
-            return 0
-        by_id = {run.id: run for run in runs}
         attached = 0
         for n, run_id in waiting:
-            run = by_id.get(str(run_id)) or self.store.run(str(run_id))
+            run = self.store.run(str(run_id))
             end = ending(run) if run is not None else ""
             if run is None or not end:
                 continue

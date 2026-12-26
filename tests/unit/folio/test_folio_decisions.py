@@ -33,6 +33,7 @@ def offer(
     place: int = 0,
     source: str = "scout",
     level: int = 1,
+    size: str = "small",
     at: int = 0,
 ) -> Candidate:
     """A candidate whose kind of work (its own) had runs that ended as ``ran`` says, the
@@ -46,6 +47,7 @@ def offer(
         title=f"Work {ident}",
         prompt="Do it.",
         level=level,
+        size=size,
         created_ms=at,
     )
     cell = None
@@ -136,6 +138,46 @@ async def test_a_decision_is_written_for_every_self_started_run_and_none_the_per
     assert [d.run for d in world.folio.decisions.decisions()] == [started.run]
 
 
+@pytest.mark.parametrize("became", ["off", "gone", "quiet"])
+async def test_a_run_gets_its_outcome_whatever_became_of_its_project(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, became: str
+) -> None:
+    key = await ready(world, tmp_path, mode=2)
+    monkeypatch.setattr(loop, "MAX_AUTO_RUNS_PER_DAY", 99)
+    world.thread.script = [_declines]
+    await world.folio.tick()
+    # While the run Folio chose is under way, the person switches Folio off for the
+    # project, or the project leaves the library, or it falls quiet and gets blocked.
+    if became == "off":
+        await world.folio.set_project(key, choice="off")
+    elif became == "gone":
+        world.store.mark_gone(set())
+    else:
+        was = world.store.project(key)
+        assert was is not None
+        world.store.sync_project(
+            key,
+            folder=was.folder,
+            name=was.name,
+            repo=was.repo,
+            active=False,
+            activity={},
+            blocked="not a git repository",
+            has_tests=was.has_tests,
+        )
+    await world.finish_runs()
+    project = world.store.project(key)
+    assert project is not None and not (project.enabled and not project.blocked), became
+    (decision,) = world.folio.decisions.decisions(key)
+    run = world.store.run(decision.run)
+    assert run is not None and run.state == "declined"
+    assert decision.outcome == "", "nothing has read how it ended yet"
+
+    world.folio.learn()
+    (decision,) = world.folio.decisions.decisions(key)
+    assert (decision.outcome, decision.known) == ("declined", True)
+
+
 # ------------------------------------------------------------------ replay
 
 
@@ -195,65 +237,121 @@ def test_replay_of_another_rule_counts_as_expected_with_the_drawn_runs_apart(
         run = decide(store, log, among, picked, lot=lot)
         if how != "building":
             end(store, run, how)
-    assert log.settle("one", store.runs(project="one")) == 6
+    assert log.settle() == 6
 
     nothing = dict.fromkeys(record.OUTCOMES, 0)
     counted = log.replay(oldest)
     assert counted["rule"] == {
         "decisions": 4,
         "agree": 3,
+        "runs": 2,
         "known": 2,
         "outcomes": nothing | {"failed": 1, "declined": 1},
         "too_few": True,
     }
+    # The one run of the lot it agrees with and that ended was drawn among three: it
+    # stands for three of the lot's decisions.
     assert counted["lot"] == {
         "decisions": 3,
         "agree": 2,
-        "known": 1,
-        "outcomes": nothing | {"clean": 1},
+        "runs": 1,
+        "known": 3,
+        "outcomes": nothing | {"clean": 3},
         "too_few": True,
     }
     assert decisions.replay(oldest, log.decisions("one")) == counted
     assert log.replay(oldest, project="two")["rule"]["decisions"] == 0
 
 
-def test_a_replay_with_enough_known_runs_does_not_say_too_few(tmp_path: Path) -> None:
+def test_a_replay_says_too_few_until_enough_runs_it_agrees_with_have_ended(
+    tmp_path: Path,
+) -> None:
     store = FolioStore(tmp_path / "f.db")
     log = DecisionLog(store)
-    for n in range(decisions.KNOWN_FROM):
-        end(store, decide(store, log, [offer(f"p{n}")]), "clean")
-    log.settle("one", [])
-    counted = log.replay()
-    assert counted["rule"]["known"] == decisions.KNOWN_FROM
-    assert counted["rule"]["outcomes"]["clean"] == decisions.KNOWN_FROM
-    assert counted["rule"]["too_few"] is False
+    runs = [decide(store, log, [offer(f"p{n}")]) for n in range(decisions.KNOWN_FROM)]
+    for run in runs[1:]:
+        end(store, run, "clean")
+    log.settle()
+    counted = log.replay()["rule"]
+    # Every decision agrees, but one run is still under way: the runs of known end count.
+    assert (counted["agree"], counted["runs"]) == (decisions.KNOWN_FROM, decisions.KNOWN_FROM - 1)
+    assert counted["too_few"] is True
+    end(store, runs[0], "clean")
+    log.settle()
+    counted = log.replay()["rule"]
+    assert counted["known"] == counted["runs"] == decisions.KNOWN_FROM
+    assert counted["outcomes"]["clean"] == decisions.KNOWN_FROM
+    assert counted["too_few"] is False
+
+
+def test_the_lot_counts_each_run_for_the_proposals_it_was_drawn_among(tmp_path: Path) -> None:
+    """A rule agrees with a draw among ``k`` one time in ``k``: unweighted, the decisions with
+    few alternatives would weigh more than their share."""
+    store = FolioStore(tmp_path / "f.db")
+    log = DecisionLog(store)
+
+    def first(decision: Decision) -> str | None:
+        """Another rule: the first proposal offered."""
+        return decision.offered[0].proposal if decision.offered else None
+
+    # Ten draws among ten, two among two, each draw a different proposal: the rule agrees
+    # with one of each kind. Its picks end clean wherever ten were offered and fail
+    # wherever two were, so over the lot's twelve decisions it would end ten clean.
+    for k, how in ((10, "clean"), (2, "failed")):
+        for drawn in range(k):
+            among = [offer(f"k{k}d{drawn}o{n}", "c") for n in range(k)]
+            end(store, decide(store, log, among, among[drawn].proposal.id, lot=True), how)
+    assert log.settle() == 12
+    nothing = dict.fromkeys(record.OUTCOMES, 0)
+    counted = log.replay(first)
+    assert counted["lot"] == {
+        "decisions": 12,
+        "agree": 2,
+        "runs": 2,
+        "known": 12,
+        "outcomes": nothing | {"clean": 10, "failed": 2},
+        "too_few": True,
+    }
+    assert counted["rule"]["decisions"] == 0
+    # Folio's rule is not a draw: each run stands for itself.
+    assert decisions.weight(replace(log.decisions()[0], lot=False)) == 1
 
 
 # ------------------------------------------------------------------ what is stored
+
+
+def _goal(project: str, subject: str) -> Goal:
+    return Goal(
+        id="",
+        project=project,
+        kind="source",
+        subject=subject,
+        metric="bad_proposals",
+        target=1,
+        span=4,
+        unit="proposals",
+    )
 
 
 def test_a_decision_rebuilds_the_candidates_the_rule_was_given(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     log = DecisionLog(store)
     among = [
-        offer("a", "cxrfdc", at=5, level=2),
+        offer("a", "cxrfdc", at=5, level=2, size="medium"),
         offer("b", project=TWO, place=1, source="issue", at=3),
     ]
-    goal = store.open_goal(
-        Goal(
-            id="",
-            project="two",
-            kind="source",
-            subject="issue",
-            metric="bad_proposals",
-            target=1,
-            span=4,
-            unit="proposals",
-        )
-    )
+    goal = store.open_goal(_goal("two", "issue"))
+    # The open goals of every project offered, the chosen one's or not; never one that has
+    # ended (it would be rebuilt as open), never one of a project nothing was offered from.
+    mine = store.open_goal(_goal("one", "scout"))
+    met = store.open_goal(_goal("one", "idea"))
+    store.settle_goal(met, "met", {}, 2_000)
+    store.open_goal(_goal("three", "scout"))
     decide(store, log, among, at=4_242)
     (decision,) = log.decisions()
+    assert decision.proposal == "b", "the chosen proposal is the other project's"
     assert decision.at_ms == 4_242
+    assert {row["id"] for row in decision.goals} == {goal.id, mine.id}
     rebuilt = decision.candidates()
     for was, now in zip(among, rebuilt, strict=True):
         assert (now.proposal.id, now.project.key, now.place) == (
@@ -291,7 +389,7 @@ def test_a_decision_rebuilds_the_candidates_the_rule_was_given(tmp_path: Path) -
         "failed": 1,
         "declined": 1,
     }
-    (held,) = decision.open_goals()
+    held = next(g for g in decision.open_goals() if g.project == "two")
     assert (held.id, held.project, held.kind, held.subject, held.metric) == (
         goal.id,
         "two",
@@ -302,6 +400,17 @@ def test_a_decision_rebuilds_the_candidates_the_rule_was_given(tmp_path: Path) -
     assert (held.target, held.span, held.unit, held.state) == (1, 4, "proposals", "open")
 
 
+def test_a_decision_holds_its_reason_and_the_runs_opened_before(tmp_path: Path) -> None:
+    store = FolioStore(tmp_path / "f.db")
+    log = DecisionLog(store)
+    store.open_run(offer("before").proposal, 2)  # a run Folio did not choose (a seal)
+    decide(store, log, [offer("a", "cc"), offer("b", "c")])
+    decide(store, log, [offer("c")], "c", lot=True)
+    newest, oldest = log.decisions()
+    assert (oldest.reason, oldest.fields, oldest.opened) == ("fewest", {"n": 1}, 1)
+    assert (newest.reason, newest.fields, newest.opened, newest.lot) == ("lot", {"n": 1}, 2, True)
+
+
 def test_how_a_run_ended_is_attached_once_it_has(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     log = DecisionLog(store)
@@ -309,23 +418,22 @@ def test_how_a_run_ended_is_attached_once_it_has(tmp_path: Path) -> None:
         how: decide(store, log, [offer(how)])
         for how in ("clean", "corrected", "closed", "failed", "declined", "stopped", "review")
     }
-    assert log.settle("one", store.runs(project="one")) == 0, "nothing has ended yet"
+    assert log.settle() == 0, "nothing has ended yet"
     for how, run in runs.items():
         if how != "review":
             end(store, run, how)
         else:
             store.save_run(run, state="review", stage="review")
-    # A run the pass did not read is read from the store.
-    assert log.settle("one", []) == 6
+    assert log.settle() == 6
     by_run = {d.run: d for d in log.decisions()}
     for how, run in runs.items():
         want = "" if how == "review" else how
         assert by_run[run.id].outcome == want, how
         assert by_run[run.id].known == (how in record.OUTCOMES)
     assert by_run[runs["failed"].id].ended_ms == (store.run(runs["failed"].id) or run).updated_ms
-    assert log.settle("one", store.runs(project="one")) == 0, "an outcome is attached once"
+    assert log.settle() == 0, "an outcome is attached once"
     end(store, runs["review"], "clean")
-    assert log.settle("one", store.runs(project="one")) == 1
+    assert log.settle() == 1
 
 
 def test_the_log_keeps_a_stated_number_per_project_and_drops_the_oldest(
@@ -368,7 +476,7 @@ def test_no_private_text_is_stored(tmp_path: Path) -> None:
         stored.append(Candidate(added, ONE, None, 0))
     run = decide(store, log, stored)
     store.save_run(run, state="failed", stage="done", note=secrets[4], summary=secrets[1])
-    log.settle("one", store.runs(project="one"))
+    log.settle()
     conn, lock = store.database()
     with lock:
         rows = conn.execute("SELECT * FROM decisions").fetchall()
@@ -379,7 +487,7 @@ def test_no_private_text_is_stored(tmp_path: Path) -> None:
 def test_reading_an_empty_or_damaged_log(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     log = DecisionLog(store)
-    assert log.decisions() == [] and log.settle("one", []) == 0
+    assert log.decisions() == [] and log.settle() == 0
     empty: dict[str, Any] = log.replay()
     assert empty["rule"]["decisions"] == 0 and empty["rule"]["too_few"] is True
     decide(store, log, [offer("a")])

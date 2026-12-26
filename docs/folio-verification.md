@@ -41,8 +41,9 @@ The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/folio_world/`, the harness tests, the capability map's tests,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
-page carries) or the check itself changed since the merge base (`origin/main`
-without `--base`), and skips otherwise.
+page carries), `tests/unit/folio/test_folio_decisions.py` (it judges the
+mutants of the decision log that no world reaches) or the check itself changed
+since the merge base (`origin/main` without `--base`), and skips otherwise.
 
 ## The world
 
@@ -184,7 +185,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A mistake a check caught once is caught again | — | `reusable_checks` | passes |
 | A check that keeps failing is archived by the rule, and judges nothing after | — | `reusable_checks`, `busy_life`, `outage` | passes |
 | Every run removes its worktree | — | every world | passes |
-| Every run Folio chose leaves a decision, no sealed one does, and replaying the log with Folio's rule reproduces every choice | #2347 | `busy_life`, `outage` | passes |
+| Every run Folio chose leaves a decision with what Folio knew then (every proposal it admitted, the goals open in their projects, the runs opened before, the moment, the reason with its fields), no sealed one does, and replaying the log with Folio's rule reproduces every choice | #2347 | `busy_life`, `outage` | passes |
 
 A scenario that could pass by having nothing to judge first asserts, without
 a mark, that its world produces the case: a rest that ends early, a goal gamed
@@ -229,7 +230,11 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   moves, the check fails with "the code moved, update the mutant";
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
-  `test_reachable.py`, on real git repositories). The check runs them, with
+  `test_reachable.py`, on real git repositories; for the rules of the page
+  `test_folio_learning.py`; for the parts of the decision log no world reaches,
+  such as the lot's weight in a replay, the cap per project, a proposal's size
+  and a project switched off while its run was under way:
+  `test_folio_decisions.py`). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.
