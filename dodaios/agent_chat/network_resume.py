@@ -7,10 +7,11 @@ a red error card, this module:
 
 1. Classifies the failure (ignoring deterministic non-network failures such as
    usage limits, auth errors, billing, context overflow, or local providers).
-2. Probes outbound connectivity (DNS resolution + TCP:443 to globally reliable
-   anycast endpoints) using a shared per-event-loop monitor so multiple
-   concurrent coding agents share one polling cadence and all receive the green
-   light together the moment internet returns.
+2. Probes with verified HTTPS requests: the runner's own model service where
+   it is known (a block can take only that one), else globally reliable
+   endpoints. A router's or firewall's block page cannot answer for them. A
+   shared monitor per event loop and service lets concurrent coding agents
+   share one polling cadence and resume together.
 3. Emits ``network_waiting`` and ``network_resumed`` thread notices while
    keeping the turn live (and immediately cancellable via ``handle.cancel``).
 4. Resumes the agent's native conversation (or continues with the original
@@ -27,7 +28,9 @@ import time
 import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from typing import Any, Final
+from typing import Any, Final, Literal
+
+import httpx
 
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
@@ -52,15 +55,31 @@ CONTINUE_PROMPT: Final[str] = (
     "is complete."
 )
 
-#: DNS-resolved HTTPS endpoints raced to verify both DNS and outbound routing.
-PROBE_ENDPOINTS: Final[tuple[tuple[str, int], ...]] = (
-    ("cloudflare.com", 443),
-    ("dns.google", 443),
-    ("one.one.one.one", 443),
+#: HTTPS endpoints raced to verify DNS, outbound routing and that no portal answers.
+PROBE_ENDPOINTS: Final[tuple[str, ...]] = (
+    "https://cloudflare.com",
+    "https://dns.google",
+    "https://one.one.one.one",
 )
 
-#: Per-probe TCP connect timeout in seconds.
-PROBE_TIMEOUT_S: Final[float] = 3.0
+#: The model service behind a runner, where it is always the same one. The other
+#: CLIs let the person pick among services, so only the general check fits them.
+_RUNNER_SERVICES: Final[dict[str, str]] = {
+    "claude-cli": "https://api.anthropic.com",
+    "codex-cli": "https://chatgpt.com",
+    "grok-cli": "https://cli-chat-proxy.grok.com",
+}
+
+#: Any of these moves Claude Code to a service Dodaios does not know.
+_CLAUDE_REROUTED_BY: Final[tuple[str, ...]] = (
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+)
+
+#: One probe's whole budget in seconds: name lookup, connection, TLS and answer.
+PROBE_TIMEOUT_S: Final[float] = 5.0
 
 #: Polling schedule while offline: starts responsive, backs off gently.
 INITIAL_POLL_DELAY_S: Final[float] = 3.0
@@ -69,6 +88,9 @@ MAX_POLL_DELAY_S: Final[float] = 15.0
 #: Short backoff and cap when online but hitting a transient network error.
 TRANSIENT_BACKOFF_S: Final[float] = 3.0
 MAX_TRANSIENT_RETRIES: Final[int] = 3
+
+#: A run that worked this long before the next blip starts a new retry count.
+HEALTHY_RUN_S: Final[float] = 600.0
 
 #: Maximum distinct offline wait-and-resume episodes within one turn.
 MAX_OFFLINE_EPISODES: Final[int] = 20
@@ -91,6 +113,14 @@ _NON_NETWORK_RE: Final = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
+#: A service's refusal. While that service cannot be reached it never said so: the
+#: words come from a block page, or from a CLI that could not renew its login.
+_REFUSED_RE: Final = re.compile(
+    r"authentication failed|failed to authenticate|not authenticated|"
+    r"(?:oauth )?token has expired|please run /login|\b401\b|\b403\b",
+    re.IGNORECASE,
+)
+
 #: Transport, DNS, socket, TLS and stream-disconnect signatures across CLIs/SDKs.
 _NETWORK_ERROR_RE: Final = re.compile(
     r"\b(?:enotfound|eai_again|eai_noname|econnrefused|econnreset|etimedout|"
@@ -110,7 +140,10 @@ _NETWORK_ERROR_RE: Final = re.compile(
     r"readtimeout|apitimeouterror|serverdisconnectederror|connection lost|connection aborted|"
     r"connecterror|connecttimeout|readerror|remoteprotocolerror|clientconnectorerror|"
     r"provider_unreachable|could not be reached|no internet|internet disconnected|"
-    r"\boffline\b|tls handshake|ssl handshake",
+    r"\boffline\b|tls handshake|ssl handshake|"
+    r"connection to the api was lost|connection dropped|request timed out|"
+    r"response (?:stopped arriving|stalled)|went to sleep|error sending request|"
+    r"proxy[_ ]tunnel|gateway intercepting the request",
     re.IGNORECASE,
 )
 
@@ -129,45 +162,50 @@ def looks_like_network_error(error: str | None) -> bool:
     return bool(_NETWORK_ERROR_RE.search(error))
 
 
-async def _try_tcp_connect(host: str, port: int, timeout_s: float) -> bool:
-    writer: asyncio.StreamWriter | None = None
+def _https_answers(url: str, timeout_s: float) -> bool:
+    """Whether ``url``'s own server answers, with any status (blocking)."""
     try:
-        _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=timeout_s)
-        return True
-    except (OSError, TimeoutError):  # Offline is an expected probe result during recovery.
+        # The system's trust store too: a company that inspects TLS is not offline.
+        trust = httpx.create_ssl_context()
+        trust.load_default_certs()
+        httpx.head(url, timeout=timeout_s, verify=trust)
+    except httpx.TransportError:  # Offline is an expected probe result during recovery.
         return False
-    finally:
-        if writer is not None:
-            writer.close()
-            try:
-                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
-            except (OSError, TimeoutError):
-                log.debug("network probe socket close timed out for %s:%d", host, port)
+    except (ImportError, ValueError, OSError) as exc:
+        # A proxy setting httpx cannot use says nothing about the network.
+        log.warning("network probe could not run: %s", exc)
+    return True
+
+
+async def _default_probe_service(url: str, timeout_s: float = PROBE_TIMEOUT_S) -> bool:
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(_https_answers, url, timeout_s), timeout=timeout_s
+        )
+    except TimeoutError:  # Offline is an expected probe result during recovery.
+        return False
 
 
 async def _default_probe_internet(timeout_s: float = PROBE_TIMEOUT_S) -> bool:
-    """Return True as soon as any well-known DNS-resolved HTTPS endpoint connects."""
+    """Return True as soon as any well-known HTTPS endpoint answers."""
     tasks = [
-        asyncio.create_task(_try_tcp_connect(host, port, timeout_s))
-        for host, port in PROBE_ENDPOINTS
+        asyncio.create_task(_default_probe_service(url, timeout_s))
+        for url in PROBE_ENDPOINTS
     ]
-    pending: set[asyncio.Task[bool]] = set(tasks)
     try:
-        while pending:
-            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                if not task.cancelled() and task.exception() is None and task.result():
-                    return True
+        for answer in asyncio.as_completed(tasks):
+            if await answer:
+                return True
         return False
     finally:
-        for task in pending:
+        for task in tasks:
             task.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
-#: Monkeypatchable probe entry point.
+#: Monkeypatchable probe entry points.
 probe_internet: Callable[..., Awaitable[bool]] = _default_probe_internet
+probe_service: Callable[[str], Awaitable[bool]] = _default_probe_service
 
 
 async def check_online(*, probe: Callable[[], Awaitable[bool]] | None = None) -> bool:
@@ -184,13 +222,49 @@ async def check_online(*, probe: Callable[[], Awaitable[bool]] | None = None) ->
     return bool(await probe_internet())
 
 
+#: ``blocked``: the internet works, the runner's own service does not answer.
+Link = Literal["online", "blocked", "offline"]
+
+
+def _service_of(runner: str) -> str:
+    """The URL of the one service ``runner`` needs, or ``""`` when it is not known."""
+    if runner == "claude-cli" and any(os.environ.get(name) for name in _CLAUDE_REROUTED_BY):
+        return ""
+    if runner == "glm-cli":
+        from dodaios.core.config import load_config
+
+        try:
+            return load_config().agentic_ide.glm.base_url
+        except (OSError, ValueError) as exc:
+            log.warning("network probe: GLM endpoint setting unreadable (%s)", exc)
+            return ""
+    return _RUNNER_SERVICES.get(runner, "")
+
+
+async def check_link(service: str = "") -> Link:
+    """What works right now for a runner that needs ``service``.
+
+    The service itself decides when it answers: behind an allowlist it may be
+    the only host that does.
+    """
+    unpatched = probe_service is _default_probe_service
+    if unpatched and os.environ.get("PYTEST_CURRENT_TEST"):
+        service = ""  # as in ``check_online``: no live sockets in unrelated tests
+    if service and await probe_service(service):
+        return "online"
+    if not await check_online():
+        return "offline"
+    return "blocked" if service else "online"
+
+
 ProbeProgress = Callable[[int, int], Awaitable[None]]
 
 
 class _ConnectivityMonitor:
-    """Shared per-event-loop polling hook so parallel agents share one probe loop."""
+    """Shared polling hook so parallel agents on one service share one probe loop."""
 
-    def __init__(self) -> None:
+    def __init__(self, service: str = "") -> None:
+        self._service = service
         self._green_light: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
         self._waiters: int = 0
@@ -282,7 +356,7 @@ class _ConnectivityMonitor:
             await asyncio.sleep(delay)
             self._publish(number)
             try:
-                if await check_online():
+                if await check_link(self._service) == "online":
                     green_light.set()
                     return
             except (OSError, TimeoutError, RuntimeError) as exc:
@@ -290,18 +364,14 @@ class _ConnectivityMonitor:
             delay = min(delay * 1.5, cap)
 
 
-_MONITORS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _ConnectivityMonitor] = (
-    weakref.WeakKeyDictionary()
-)
+_MONITORS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[str, _ConnectivityMonitor]
+] = weakref.WeakKeyDictionary()
 
 
-def _loop_monitor() -> _ConnectivityMonitor:
-    loop = asyncio.get_running_loop()
-    monitor = _MONITORS.get(loop)
-    if monitor is None:
-        monitor = _ConnectivityMonitor()
-        _MONITORS[loop] = monitor
-    return monitor
+def _loop_monitor(service: str = "") -> _ConnectivityMonitor:
+    monitors = _MONITORS.setdefault(asyncio.get_running_loop(), {})
+    return monitors.setdefault(service, _ConnectivityMonitor(service))
 
 
 def is_waiting_for_internet() -> bool:
@@ -311,8 +381,7 @@ def is_waiting_for_internet() -> bool:
     except RuntimeError:
         log.debug("Network recovery status requested outside a running event loop")
         return False
-    monitor = _MONITORS.get(loop)
-    return bool(monitor is not None and monitor._waiters > 0)
+    return any(monitor._waiters > 0 for monitor in _MONITORS.get(loop, {}).values())
 
 
 async def wait_for_internet(
@@ -374,18 +443,30 @@ def _cancelled_outcome(outcome: _Outcome, resume: str | None) -> _Outcome:
     )
 
 
-def _is_recoverable_network_outcome(outcome: _Outcome) -> bool:
-    if outcome.tool_error:
-        return False
+def _recovery_for(outcome: _Outcome, link: Link) -> Literal["wait", "retry", ""]:
+    """How a failed run goes on over ``link``: wait for it, try again shortly, or not."""
     if outcome.limit and outcome.limit.hit:
-        return False
-    return not is_non_network_error(outcome.error)
+        return ""
+    error = outcome.error or ""
+    own_words = outcome.from_stderr or not outcome.tool_error
+    if link == "offline":
+        # Whatever failed last, nothing can go on without a connection. Only the
+        # CLI's own word on something else (a limit, a full context) stands.
+        stands = own_words and is_non_network_error(_REFUSED_RE.sub("", error))
+        return "" if stands else "wait"
+    if not own_words:
+        return ""
+    if link == "blocked":
+        words = _REFUSED_RE.sub("", error)
+        refused = words != error and not is_non_network_error(words)
+        return "wait" if refused or looks_like_network_error(error) else ""
+    return "retry" if looks_like_network_error(error) else ""
 
 
 async def _wait_for_offline_recovery(
-    handle: Any, outcome: _Outcome, runner: str, attempt: int
+    handle: Any, outcome: _Outcome, runner: str, attempt: int, service: str = ""
 ) -> bool:
-    """Emit waiting notice, block until internet returns, emit resumed notice."""
+    """Emit waiting notice, block until the link is back, emit resumed notice."""
     log.info(
         "agent chat %s: %s lost internet (%s); waiting for connectivity to return",
         handle.turn_id,
@@ -418,7 +499,7 @@ async def _wait_for_offline_recovery(
             )
         )
 
-    elapsed = await _loop_monitor().wait_for_online(handle.cancel, on_probe=progress)
+    elapsed = await _loop_monitor(service).wait_for_online(handle.cancel, on_probe=progress)
     if elapsed is None or handle.cancel.is_set():
         return False
     offline_seconds = max(1, int(round(elapsed)))
@@ -462,6 +543,19 @@ async def _wait_for_transient_retry(
     return not handle.cancel.is_set()
 
 
+def _service_for(handle: Any, runner: str) -> str | None:
+    """The service this turn needs (``""`` = not known), ``None`` = no internet here."""
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    session = getattr(handle, "session", None)
+    computer_id = str(getattr(session, "computer_id", "") or "")
+    provider = str(getattr(session, "provider", "") or "")
+    if is_cloud_target(computer_id) or is_local_provider(provider):
+        return None
+    # Another computer's service, or Ollama's: only the general check fits.
+    return "" if computer_id or provider in OLLAMA_IDS else _service_of(runner)
+
+
 async def continue_after_network_drop(
     handle: Any,
     outcome: _Outcome,
@@ -479,26 +573,21 @@ async def continue_after_network_drop(
     """
     if outcome.status != "error" or handle.cancel.is_set():
         return outcome
-    session = getattr(handle, "session", None)
-    computer_id = str(getattr(session, "computer_id", "") or "")
-    provider = str(getattr(session, "provider", "") or "")
-    if is_cloud_target(computer_id) or is_local_provider(provider):
+    service = await asyncio.to_thread(_service_for, handle, runner)
+    if service is None:
         return outcome
-
     current_resume = outcome.vendor_session or resume
     offline_episodes = 0
     transient_retries = 0
 
     while outcome.status == "error" and not handle.cancel.is_set():
-        if not _is_recoverable_network_outcome(outcome):
-            break
-
-        looks_network = looks_like_network_error(outcome.error)
-        online = await check_online()
+        if not _recovery_for(outcome, "offline"):
+            break  # no state of the link would change this failure
+        recovery = _recovery_for(outcome, await check_link(service))
         if handle.cancel.is_set():
             return _cancelled_outcome(outcome, current_resume)
 
-        if not online:
+        if recovery == "wait":
             if offline_episodes >= MAX_OFFLINE_EPISODES:
                 log.warning(
                     "agent chat %s: %s reached max offline resume episodes (%d)",
@@ -509,9 +598,11 @@ async def continue_after_network_drop(
                 break
             offline_episodes += 1
             transient_retries = 0
-            if not await _wait_for_offline_recovery(handle, outcome, runner, offline_episodes):
+            if not await _wait_for_offline_recovery(
+                handle, outcome, runner, offline_episodes, service
+            ):
                 return _cancelled_outcome(outcome, current_resume)
-        elif looks_network:
+        elif recovery == "retry":
             if transient_retries >= MAX_TRANSIENT_RETRIES:
                 log.info(
                     "agent chat %s: %s exhausted transient network retries (%d)",
@@ -532,7 +623,10 @@ async def continue_after_network_drop(
             started_work=started_work(),
             conversation=conversation,
         )
+        started = time.monotonic()
         again = await run_again(prompt, conversation)
+        if time.monotonic() - started >= HEALTHY_RUN_S:
+            transient_retries = 0
         outcome = outcome.merged_with(again)
         current_resume = outcome.vendor_session or current_resume
 
