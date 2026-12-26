@@ -567,6 +567,25 @@
       "collapse_all": "Collapse all",
       "expand_all": "Expand all",
       "viewed": "Viewed"
+    },
+    "worth": {
+      "state": "A question for you",
+      "title": "Was “{what}” worth it?",
+      "asked": "asked {when}",
+      "label": "Was it worth it?",
+      "about_run": "A merged change",
+      "about_goal": "A goal that was reached",
+      "finished_run": "merged {when}",
+      "finished_goal": "ended {when}",
+      "worth": "Worth it",
+      "not_worth": "Not worth it",
+      "note": "A sentence, if you like",
+      "stop": "Stop asking",
+      "count": "worth it: {n} of {total} answers",
+      "count_few": "worth it: {n} of {total} answers, too few to say",
+      "rest": "Not worth it twice in a row: {name} sets no goal of this kind until {until}.",
+      "off": "You switched off the weekly question about worth.",
+      "on": "Ask again"
     }
   }
 }

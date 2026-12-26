@@ -61,8 +61,12 @@ export function goalCounted(t: Translate, goal: FolioGoal): string {
   return fill(t(`folio.goals.row.${goal.unit === "proposals" ? "proposals" : "runs"}`), { counted: goal.progress.counted, span: goal.span });
 }
 
-/** One goal: its state, what it asks for, where it stands or how it ended, and what it started from. */
-export function GoalDetail({ goal, locale }: { goal: FolioGoal; locale: string }) {
+/**
+ * One goal: its state, what it asks for, where it stands or how it ended, and what it started from.
+ * `worth`: the person's answers on its kind of goal ("worth it: 2 of 3 answers"), beside its state;
+ * `children`: what follows from them (`Worth.tsx`).
+ */
+export function GoalDetail({ goal, locale, worth = "", children }: { goal: FolioGoal; locale: string; worth?: string; children?: ReactNode }) {
   const t = useT();
   const key = `folio.goals.${goal.kind}`;
   const start = goalValues(t, goal, goal.baseline, locale);
@@ -82,6 +86,11 @@ export function GoalDetail({ goal, locale }: { goal: FolioGoal; locale: string }
         <p className="flex items-center gap-2 text-body font-medium text-foreground" data-testid="folio-goal-state">
           {goalIcon(goal)}
           {capital(t(`folio.goals.state.${goal.state}`), locale)}
+          {worth && (
+            <span className="font-normal text-muted-foreground" data-testid="folio-goal-worth">
+              · {worth}
+            </span>
+          )}
         </p>
       </DetailHead>
       <Block>
@@ -97,6 +106,7 @@ export function GoalDetail({ goal, locale }: { goal: FolioGoal; locale: string }
           </p>
         </div>
       </Block>
+      {children}
     </article>
   );
 }

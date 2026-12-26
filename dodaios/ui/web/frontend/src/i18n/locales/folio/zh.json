@@ -567,6 +567,25 @@
       "collapse_all": "全部折叠",
       "expand_all": "全部展开",
       "viewed": "已查看"
+    },
+    "worth": {
+      "state": "一个问题想问你",
+      "title": "“{what}”值得吗？",
+      "asked": "提问于{when}",
+      "label": "值得吗？",
+      "about_run": "一项已合并的更改",
+      "about_goal": "一个已达成的目标",
+      "finished_run": "合并于 {when}",
+      "finished_goal": "结束于 {when}",
+      "worth": "值得",
+      "not_worth": "不值得",
+      "note": "想说的话，可以写一句",
+      "stop": "不再询问",
+      "count": "值得：{total} 个回答中 {n} 个",
+      "count_few": "值得：{total} 个回答中 {n} 个，太少，还说明不了什么",
+      "rest": "连续两次不值得：在 {until} 之前，{name} 不会设定这类目标。",
+      "off": "你已关闭每周关于是否值得的提问。",
+      "on": "重新开始询问"
     }
   }
 }

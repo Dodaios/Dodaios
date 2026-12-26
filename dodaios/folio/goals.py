@@ -61,7 +61,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, Final
 
-from . import capability, record
+from . import capability, record, worth
 from .store import FolioStore, Goal, Proposal, Run
 
 MAX_OPEN: Final[int] = 2
@@ -425,6 +425,12 @@ def review(
     # Only what ends after this moment counts for a new goal, never what led to it.
     newest = max([now, *(r.updated_ms for r in runs), *(p.updated_ms for p in proposals)])
     wanted = _wanted(project, runs, proposals)
+    # The person said "not worth it" twice in a row on these kinds of goal (:mod:`.worth`).
+    rested = worth.resting(store, project, now)
+    if rested:
+        wanted = [goal for goal in wanted if goal.kind not in rested]
+        if "level" in rested:  # nothing takes the place of a level goal while the kind rests
+            still_open, replaced = still_open + replaced, []
     return _open_wanted(store, wanted, still_open, replaced, newest, now) or changed
 
 

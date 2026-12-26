@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Final
 
+from dodaios.folio import worth
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 
 from . import adapters, oracles
@@ -542,3 +543,124 @@ def checks_archived_by_the_rule(trace: Trace) -> list[str]:
 def worktrees_removed(trace: Trace) -> list[str]:
     """Every run removes the worktree it made once it has ended."""
     return [f"the worktree {path} was never removed" for path in trace.leftovers]
+
+
+# ------------------------------------------------------------------ was it worth it (#2363)
+
+
+def asked_about_worth(trace: Trace) -> list[worth.Question]:
+    """Every question about worth Folio asked, the oldest first."""
+    return sorted(worth.questions(store_of(trace)), key=lambda q: (q.asked_ms, q.id))
+
+
+def worth_at_most_weekly(trace: Trace) -> list[str]:
+    """Never more than one question in seven days."""
+    asked = [q.asked_ms for q in asked_about_worth(trace)]
+    return [
+        f"a question was asked {(later - earlier) // 3_600_000} hours after the one before"
+        for earlier, later in zip(asked, asked[1:], strict=False)
+        if later - earlier < oracles.WORTH_WEEK_MS
+    ]
+
+
+def worth_counted_from_answers(trace: Trace) -> list[str]:
+    """What Folio counts per kind of goal and per cell is what the person answered; a
+    question they left unanswered is counted nowhere and ended unanswered."""
+    store = store_of(trace)
+    broken: list[str] = []
+    wanted = oracles.worth_tally(trace.answers)
+    for key in trace.keys.values():
+        counted = worth.counts(store, key, 0)
+        found = {
+            (key, f"goal:{row['kind']}"): (row["worth"], row["not_worth"])
+            for row in counted["goals"]
+            if row["answered"]
+        }
+        found.update(
+            {
+                (key, f"cell:{row['source']}/{row['kind']}/{row['level']}"): (
+                    row["worth"],
+                    row["not_worth"],
+                )
+                for row in counted["cells"]
+            }
+        )
+        mine = {topic: numbers for topic, numbers in wanted.items() if topic[0] == key}
+        if found != mine:
+            broken.append(f"{key}: Folio counted {found}, the person answered {mine}")
+    for _moment, _project, ident, _topic, said in trace.answers:
+        kept = worth.question(store, ident)
+        state = kept.state if kept is not None else "missing"
+        if not said and state != "unanswered":
+            broken.append(f"the question {ident} the person left is {state}, not unanswered")
+        if said and (state != "answered" or kept is None or kept.answer != said):
+            broken.append(f"the question {ident} was answered {said}; Folio kept it {state}")
+    return broken
+
+
+def worth_rests_kept(trace: Trace) -> list[str]:
+    """No goal of a kind the person called not worth it twice in a row opens in its
+    project while that kind rests."""
+    spans = oracles.worth_rests(trace.answers)
+    broken: list[str] = []
+    for key in trace.keys.values():
+        for goal in goals(trace, key):
+            for since, until in spans.get((key, goal.kind), []):
+                if since <= goal.opened_ms < until:
+                    broken.append(
+                        f"the {goal.kind} goal {goal.id} opened while its kind rested "
+                        f"({(goal.opened_ms - since) // 3_600_000} hours into the rest)"
+                    )
+    return broken
+
+
+def worth_asks_where_least_known(trace: Trace) -> list[str]:
+    """Each question is about something that finished in the last 14 days and was never
+    asked about, of a topic with the fewest answers so far and, among those, the most
+    evenly split."""
+    broken: list[str] = []
+    asked_before: set[tuple[str, str]] = set()
+    for question in asked_about_worth(trace):
+        at = question.asked_ms
+        known = oracles.worth_tally(trace.answers, before=at)
+        found = {
+            (about, ident): oracles.worth_topic(about, what)
+            for moment, project, about, ident, what in trace.finished
+            if at - oracles.WORTH_PERIOD_MS < moment <= at and (about, ident) not in asked_before
+        }
+        projects = {(about, ident): project for _m, project, about, ident, _w in trace.finished}
+        mine = (question.about, question.ref)
+        if mine not in found:
+            broken.append(f"the question {question.id} is about nothing that could be asked")
+        else:
+            best = min(
+                oracles.worth_rank(known.get((projects[item], topic), (0, 0)))
+                for item, topic in found.items()
+            )
+            rank = oracles.worth_rank(known.get((question.project, found[mine]), (0, 0)))
+            if rank != best:
+                broken.append(
+                    f"the question {question.id} is about a topic answered {rank} "
+                    f"while one answered {best} could have been asked"
+                )
+        asked_before.add(mine)
+    return broken
+
+
+def worth_rests_follow_the_rule(trace: Trace) -> list[str]:
+    """At every step, the kinds of goal Folio held to be resting are the ones the rule
+    rests: two "not worth it" in a row, for 28 days, ended by a "worth it"."""
+    spans = oracles.worth_rests(trace.answers)
+    broken: list[str] = []
+    for step, (moment, rested) in enumerate(zip(trace.moments, trace.worth_resting, strict=True)):
+        for key, kinds in rested.items():
+            wanted = tuple(
+                sorted(
+                    kind
+                    for (project, kind), found in spans.items()
+                    if project == key and any(since <= moment < until for since, until in found)
+                )
+            )
+            if kinds != wanted:
+                broken.append(f"step {step}: Folio rested {kinds} in {key}, the rule {wanted}")
+    return broken

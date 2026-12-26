@@ -38,7 +38,8 @@ import { ProposalDetail } from "./folio/Proposals";
 import { CheckDetail, LessonDetail, PastDetail } from "./folio/Records";
 import { ReviewDetail, WorkDetail, openRunPr } from "./folio/Runs";
 import { COLUMN, Count, ErrorLine, TextLink } from "./folio/parts";
-import { inbox, itemOf, projectKinds, projectPage, waitingFor, type InboxItem } from "./folio/words";
+import { WorthDetail, WorthNote, worthCount } from "./folio/Worth";
+import { inbox, itemOf, projectKinds, projectPage, waitingFor, type InboxItem, type ProjectPage as Page } from "./folio/words";
 import { useNavState } from "@/store/viewHistory";
 
 export function FolioView() {
@@ -199,14 +200,14 @@ function Projects({
   // The project the person picked; before that, the one where the most waits for them.
   const current =
     enabled.find((project) => project.key === picked) ??
-    [...enabled].sort((a, b) => waitingFor(data, b.key) - waitingFor(data, a.key))[0];
+    [...enabled].sort((a, b) => waitingFor(data, b) - waitingFor(data, a))[0];
 
   return (
     <>
       <nav aria-label={t("folio.spine.label")} className="flex shrink-0 flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-border px-8 pb-2">
         <div role="tablist" className="-mb-2 flex flex-wrap items-center gap-x-6">
           {enabled.map((project) => {
-            const waiting = waitingFor(data, project.key);
+            const waiting = waitingFor(data, project);
             const on = project.key === current.key;
             return (
               <button
@@ -321,6 +322,8 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
             seat={data.status.seat}
             pastRuns={pastRuns}
             onOpenRun={openRun}
+            worth={page.record?.worth}
+            asking={page.asking}
           />
         </div>
       ) : (
@@ -346,6 +349,8 @@ function Detail({
   seat,
   pastRuns,
   onOpenRun,
+  worth,
+  asking,
 }: {
   item: InboxItem;
   project: FolioProject;
@@ -358,7 +363,11 @@ function Detail({
   /** The settled runs the list holds, by id, with the title of their work. */
   pastRuns: ReadonlyMap<string, string>;
   onOpenRun: (id: string) => void;
+  /** The person's answers about worth in this project, per kind of goal and kind of work. */
+  worth: NonNullable<Page["record"]>["worth"] | undefined;
+  asking: Page["asking"];
 }) {
+  const t = useT();
   switch (item.type) {
     case "research":
       return <ResearchDetail item={item.investigation} repo={project.repo} />;
@@ -379,10 +388,33 @@ function Detail({
       return <ProposalDetail key={item.key} proposal={item.proposal} project={project} actions={actions} locale={locale} agent={seat} />;
     case "past":
       return <PastDetail key={item.key} run={item.run} proposal={item.proposal} titles={titles} locale={locale} />;
-    case "goal":
-      return <GoalDetail key={item.key} goal={item.goal} locale={locale} />;
-    case "cell":
-      return <CellDetail key={item.key} cell={item.cell} shared={item.shared} locale={locale} runs={pastRuns} onOpenRun={onOpenRun} />;
+    case "goal": {
+      const counted = worth?.goals.find((row) => row.kind === item.goal.kind);
+      return (
+        <GoalDetail key={item.key} goal={item.goal} locale={locale} worth={counted?.answered ? worthCount(t, counted) : ""}>
+          <WorthNote restUntil={counted?.rest_until_ms} worth={asking} actions={actions} locale={locale} />
+        </GoalDetail>
+      );
+    }
+    case "cell": {
+      const { cell } = item;
+      const counted = worth?.cells.find((row) => row.source === cell.source && row.kind === cell.kind && row.level === cell.level);
+      return (
+        <CellDetail
+          key={item.key}
+          cell={cell}
+          shared={item.shared}
+          locale={locale}
+          runs={pastRuns}
+          onOpenRun={onOpenRun}
+          worth={counted?.answered ? worthCount(t, counted) : ""}
+        >
+          <WorthNote worth={asking} actions={actions} locale={locale} />
+        </CellDetail>
+      );
+    }
+    case "worth":
+      return <WorthDetail key={item.key} question={item.question} actions={actions} locale={locale} />;
     case "source":
       return <SourceDetail key={item.key} source={item.source} locale={locale} />;
     case "check":
