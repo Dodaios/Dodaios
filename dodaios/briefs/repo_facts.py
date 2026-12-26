@@ -28,12 +28,24 @@ that measuring the kit at a past commit writes no file.
 from __future__ import annotations
 
 import logging
+import os
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 from typing import Any, Final, Protocol
 
+from dodaios.briefs.repo_reader import (
+    project_root,
+    read_text,
+    run_git,
+    safe_path,
+    safe_text,
+    shareable,
+)
 from dodaios.rsi import domains
 
 __all__ = [
@@ -114,13 +126,6 @@ class RepoFacts:
         return out
 
 
-def _read(path: Path, limit: int) -> str:
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")[:limit]
-    except OSError:  # an unreadable file gives no facts, it is not an error
-        return ""
-
-
 class RepoFiles(Protocol):
     """Where a look-up reads a repository, by paths relative to its root."""
 
@@ -153,33 +158,47 @@ class RepoFiles(Protocol):
 
 
 class DiskFiles:
-    """A repository's folder on disk: what the app reads, as it always did."""
+    """Validated, byte-bounded reads. Only the chosen folder can contribute evidence."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
 
     def is_file(self, rel: str) -> bool:
-        return (self.root / rel).is_file()
+        path = safe_path(self.root, rel)
+        return path is not None and path.is_file()
 
     def is_dir(self, rel: str) -> bool:
-        return (self.root / rel).is_dir()
+        path = safe_path(self.root, rel)
+        return path is not None and path.is_dir()
 
     def read(self, rel: str, limit: int = 200_000) -> str:
-        return _read(self.root / rel, limit)
+        path = safe_path(self.root, rel)
+        return read_text(path, limit) if path is not None else ""
 
     def names(self, rel: str) -> list[str]:
-        return [p.name for p in (self.root / rel).iterdir()]
+        path = safe_path(self.root, rel)
+        if path is None:
+            return []
+        with os.scandir(path) as entries:
+            return [item.name for item in islice(entries, 256) if shareable(item.name)]
 
     def source(self, rel: str) -> str:
-        from dodaios.agentic_ide.code_skeleton import read_source
-
-        return read_source(str(self.root), rel)
+        path = safe_path(self.root, rel)
+        if path is None or path.stat().st_size > 400_000:
+            return ""
+        text = read_text(path, 400_000)
+        return "" if "PRIVATE KEY-----" in text else text
 
     def index(self, wait_s: float) -> Any:
         return _index_within(self.root, wait_s)
 
     def files_with(self, word: str, stop_at: float) -> list[str] | None:
         return _files_with(self.root, word, stop_at)
+
+
+_HOUSE_CHECKS_TTL_S: Final[float] = 60.0
+_HOUSE_CHECKS_CACHE: dict[str, tuple[float, list[str]]] = {}
+_HOUSE_CHECKS_LOCK = threading.Lock()
 
 
 def house_checks(folder: str | Path, *, files: RepoFiles | None = None) -> list[str]:
@@ -189,12 +208,26 @@ def house_checks(folder: str | Path, *, files: RepoFiles | None = None) -> list[
     landing or testing, then the test commands its manifests define. Read
     only; no command is run. ``files``: read there instead of the folder on disk.
     """
-    root = Path(folder).expanduser()
+    root = files.root if files is not None else project_root(folder)
+    if root is None:
+        return []
+    use_cache = files is None
+    cache_key = str(root)
+    if use_cache:
+        now = time.monotonic()
+        with _HOUSE_CHECKS_LOCK:
+            cached = _HOUSE_CHECKS_CACHE.get(cache_key)
+            if cached is not None and now - cached[0] < _HOUSE_CHECKS_TTL_S:
+                return list(cached[1])
     files = files if files is not None else DiskFiles(root)
     found: list[str] = []
 
     def add(command: str) -> None:
         command = " ".join(command.split())
+        if not re.fullmatch(r"[\w./ ~:=,+@-]+", command) or safe_text(command) != command:
+            return
+        if re.search(r" (?:-c|--eval|--token|--password|--key)\b", command):
+            return
         if command and command not in found and len(found) < _MAX_CHECKS:
             found.append(command)
 
@@ -212,6 +245,11 @@ def house_checks(folder: str | Path, *, files: RepoFiles | None = None) -> list[
             add(commands.shown(list(argv)))
     except Exception:  # noqa: BLE001 - no detectable test command is an answer too
         log.debug("brief facts: test command detection failed for %s", root, exc_info=True)
+    if use_cache:
+        with _HOUSE_CHECKS_LOCK:
+            if len(_HOUSE_CHECKS_CACHE) >= 32:
+                _HOUSE_CHECKS_CACHE.pop(next(iter(_HOUSE_CHECKS_CACHE)))
+            _HOUSE_CHECKS_CACHE[cache_key] = (time.monotonic(), list(found))
     return found
 
 
@@ -222,13 +260,14 @@ def _node_checks(files: RepoFiles, paths: frozenset[str]) -> tuple[list[str], li
     commands: list[str] = []
     roots: list[str] = []
     manifests = sorted(
-        (p for p in paths if p.endswith("package.json") and p.count("/") <= _MANIFEST_DEPTH),
+        (p for p in paths if p.rsplit("/", 1)[-1] == "package.json"
+         and p.count("/") <= _MANIFEST_DEPTH),
         key=lambda p: (p.count("/"), p),
     )
     for rel in manifests[:_MAX_MANIFESTS]:
         try:
             package = json.loads(files.read(rel, 200_000) or "{}")
-        except ValueError:  # a broken manifest names no scripts
+        except (ValueError, RecursionError):  # a broken manifest names no scripts
             continue
         scripts = package.get("scripts") if isinstance(package, dict) else None
         if not isinstance(scripts, dict):
@@ -236,10 +275,16 @@ def _node_checks(files: RepoFiles, paths: frozenset[str]) -> tuple[list[str], li
         where = str(Path(rel).parent).replace("\\", "/")
         if where != ".":
             roots.append(where)
+        manager = next(
+            (engine for lock, engine in (("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"),
+                                         ("bun.lock", "bun"))
+             if files.is_file(str(Path(rel).with_name(lock)))),
+            "npm",
+        )
         for name in _NODE_SCRIPTS:
             body = str(scripts.get(name) or "")
             if body and "no test specified" not in body:
-                run = "npm test" if name == "test" else f"npm run {name}"
+                run = f"{manager} test" if name == "test" else f"{manager} run {name}"
                 commands.append(run if where == "." else f"{run} (in {where})")
     return commands, roots
 
@@ -262,21 +307,16 @@ _SCAN_BYTES: Final[int] = 200_000
 
 def _files_with(root: Path, word: str, stop_at: float) -> list[str] | None:
     """The files that contain ``word``; ``None`` when ``git grep`` cannot answer."""
-    import subprocess
-
     left = stop_at - time.monotonic()
     if left <= 0.05:
         return []
-    try:
-        got = subprocess.run(  # noqa: S603 - fixed argv, a read-only search
-            ["git", "-C", str(root), "grep", "-I", "-i", "-l", "-F", "-e", word],  # noqa: S607
-            capture_output=True, text=True, timeout=min(_GREP_TIMEOUT_S, left), check=False,
-        )
-    except (OSError, subprocess.SubprocessError):  # no git or too slow: no answer
+    status, stdout = run_git(
+        root, ["grep", "-z", "-I", "-i", "-l", "-F", "--no-textconv", "-e", word],
+        timeout_s=min(_GREP_TIMEOUT_S, left),
+    )
+    if status not in (0, 1):  # 1 means no match; anything else, not a repository
         return None
-    if got.returncode not in (0, 1):  # 1 means no match; anything else, not a repository
-        return None
-    return got.stdout.splitlines()
+    return stdout.split("\0")
 
 
 def _scan_for(
@@ -297,6 +337,29 @@ def _scan_for(
     return found
 
 
+def _collect_word_hits(
+    files: RepoFiles, words: list[str], paths: frozenset[str], stop_at: float
+) -> dict[str, list[str]]:
+    """Map each search word to matching paths, running disk git-grep calls concurrently."""
+    if isinstance(files, DiskFiles) and len(words) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(words))) as pool:
+            futures = {word: pool.submit(files.files_with, word, stop_at) for word in words}
+            raw_hits = {word: fut.result() for word, fut in futures.items()}
+        if any(found is None for found in raw_hits.values()):
+            return _scan_for(files, words, paths, stop_at)
+        return {
+            word: list(filter(paths.__contains__, found or ()))
+            for word, found in raw_hits.items()
+        }
+    hits: dict[str, list[str]] = {}
+    for word in words:
+        found = files.files_with(word, stop_at)
+        if found is None:
+            return _scan_for(files, words, paths, stop_at)
+        hits[word] = list(filter(paths.__contains__, found))
+    return hits
+
+
 def _content_candidates(
     files: RepoFiles, text: str, paths: frozenset[str], *, deadline_s: float
 ) -> list[str]:
@@ -313,14 +376,7 @@ def _content_candidates(
     words = terms.search_words(text, limit=_MAX_SEARCH_WORDS)
     if not words or not paths or deadline_s <= 0:
         return []
-    stop_at = time.monotonic() + deadline_s
-    hits: dict[str, list[str]] = {}
-    for word in words:
-        found = files.files_with(word, stop_at)
-        if found is None:
-            hits = _scan_for(files, words, paths, stop_at)
-            break
-        hits[word] = list(filter(paths.__contains__, found))
+    hits = _collect_word_hits(files, words, paths, time.monotonic() + deadline_s)
     scores: dict[str, float] = {}
     matched: dict[str, int] = {}
     for word, holding in hits.items():
@@ -392,13 +448,7 @@ def path_exists(facts: RepoFacts, token: str) -> bool:
     if "/" not in posix:
         # A bare file name stands for any file of that name.
         return any(p == posix or p.endswith("/" + posix) for p in facts.paths)
-    try:
-        candidate = Path(posix).expanduser()
-        if not candidate.is_absolute():
-            candidate = Path(facts.folder) / posix
-        return candidate.exists()
-    except OSError:  # a name the file system cannot even ask about is not a real path
-        return False
+    return safe_path(Path(facts.folder), posix) is not None
 
 
 def nearest(facts: RepoFacts, token: str, *, limit: int = 3) -> list[str]:
@@ -415,18 +465,6 @@ def nearest(facts: RepoFacts, token: str, *, limit: int = 3) -> list[str]:
     names = {p.rsplit("/", 1)[-1].lower(): p for p in sorted(facts.paths, reverse=True)}
     close = difflib.get_close_matches(base, list(names), n=limit, cutoff=0.78)
     return [names[name] for name in close]
-
-
-def _files_for(root: Path, files: RepoFiles | None) -> RepoFiles | None:
-    """``files`` when given, else the folder on disk; None when there is no such folder."""
-    if files is not None:
-        return files
-    try:
-        if not root.is_dir():
-            return None
-    except OSError:  # a folder that cannot be asked about is an unknown folder
-        return None
-    return DiskFiles(root)
 
 
 def lookup(
@@ -449,19 +487,19 @@ def lookup(
     facts = RepoFacts(folder=str(folder or ""))
     if not facts.folder:
         return facts
-    root = Path(facts.folder).expanduser()
-    files = _files_for(root, files)
-    if files is None:
+    root = files.root if files is not None else project_root(folder)
+    if root is None:
         return facts
     # What the project's own files say about checking a change needs no index.
     facts.checks = house_checks(root, files=files)
+    files = files if files is not None else DiskFiles(root)
     index = files.index(min(_INDEX_WAIT_S, deadline_s * 0.6))
     if index is None:
         # A very large folder, or a machine under load: the brief is checked on
         # its wording this time, and the index is ready for the next one.
         return facts
     facts.known = True
-    facts.paths = frozenset(entry.rel for entry in index.entries)
+    facts.paths = frozenset(entry.rel for entry in index.entries if shareable(entry.rel))
     facts.files = len(facts.paths)
     node_commands, facts.frontend_roots = _node_checks(files, facts.paths)
     for command in node_commands:
@@ -469,16 +507,29 @@ def lookup(
             facts.checks.append(command)
 
     words = " ".join(part for part in (text, extra_words) if part and part.strip())
+    return _starting_points(facts, files, index, words, kind, started, deadline_s)
+
+
+def _starting_points(
+    facts: RepoFacts,
+    files: RepoFiles,
+    index: Any,
+    words: str,
+    kind: str,
+    started: float,
+    deadline_s: float,
+) -> RepoFacts:
+    root = files.root
     try:
         by_name = index.suggest(words, limit=MAX_STARTING_POINTS * 2)
     except Exception:  # noqa: BLE001 - a ranking fault leaves the brief without hints
         log.warning("brief facts: file ranking failed for %s", root, exc_info=True)
         by_name = []
     # A request rarely uses a file's name; it uses the words that stand in it.
-    by_content = _content_candidates(
-        files, words, facts.paths, deadline_s=max(0.0, deadline_s * 0.5)
-    )
+    budget = min(deadline_s * 0.5, deadline_s - (time.monotonic() - started))
+    by_content = _content_candidates(files, words, facts.paths, deadline_s=max(0.0, budget))
     candidates = list(dict.fromkeys([*by_content, *by_name]))[: MAX_STARTING_POINTS * 3]
+    candidates = [rel for rel in candidates if rel in facts.paths and files.is_file(rel)]
     if not candidates:
         return facts
     ranked, excerpts = list(candidates), {}
@@ -499,7 +550,7 @@ def lookup(
         # Only the lines that mention the request are worth a writer's attention;
         # the outline around them is what the agent reads for itself.
         _, _, hits = (excerpts.get(rel) or "").partition(_HIT_MARK)
-        lines = " ".join(hits.split())
+        lines = " ".join(safe_text(hits).split())
         points.append(StartingPoint(path=rel, lines=lines[:_EXCERPT_CHARS]))
     # A file that mentions the request beats one that only has a fitting name,
     # the code beats its tests, and a file with neither is not shown at all

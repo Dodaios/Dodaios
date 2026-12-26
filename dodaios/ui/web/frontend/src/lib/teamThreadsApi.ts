@@ -51,6 +51,8 @@ export interface TeamSeat {
   model_options: TeamModelOption[];
   /** The seat's effort levels; empty where it has none to pick. */
   efforts: string[];
+  /** The seat's default effort; "" for aggregators whose default varies by upstream model. */
+  default_effort?: string;
   ready: boolean;
   local: boolean;
 }
@@ -60,6 +62,8 @@ export interface TeamModelOption {
   label: string;
   /** Empty: the seat's own levels apply. */
   efforts: string[];
+  /** Resolved default effort for this model; "" when none applies. */
+  default_effort?: string;
 }
 
 export interface TeamSeatPick {
@@ -292,7 +296,7 @@ export function useTeamThreads(enabled = true) {
     queryFn: async () => (await json<{ threads: TeamThreadRow[] }>(base)).threads,
     enabled,
     refetchInterval: (query) => nextPollIn(lastAnswer(query.state), LIST_POLL_MS),
-    refetchIntervalInBackground: true,
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -313,7 +317,7 @@ export function useTeamThread(teamId: string | null, enabled = true) {
       lastAnswer(query.state),
       query.state.data?.state === "running" ? WORKING_POLL_MS : IDLE_POLL_MS,
     ),
-    refetchIntervalInBackground: true,
+    refetchIntervalInBackground: false,
   });
 }
 

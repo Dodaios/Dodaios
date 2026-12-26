@@ -4,7 +4,7 @@ import { useEventStore } from "@/store/events";
 const openExternalUrl = vi.fn().mockResolvedValue(true);
 vi.mock("@/lib/openExternal", () => ({ openExternalUrl: (url: string) => openExternalUrl(url) }));
 
-import { CloudMark, StartedByBadge } from "./StartedByBadge";
+import { CloudMark, ForkedBadge, StartedByBadge } from "./StartedByBadge";
 
 afterEach(cleanup);
 
@@ -21,6 +21,22 @@ describe("the started-by mark on a thread's logo", () => {
   it("says another Dodaios agent opened it when the lead did not", () => {
     render(<StartedByBadge startedBy="scout" testId="badge" />);
     expect(screen.getByTestId("badge").getAttribute("aria-label")).toBe("Started by a Dodaios agent");
+  });
+});
+
+describe("the forked mark on a thread's logo", () => {
+  it("names the source thread when known and falls back cleanly otherwise", () => {
+    const { rerender } = render(<ForkedBadge sourceTitle="Fix login" testId="fork" />);
+    const named = screen.getByTestId("fork");
+    expect(named.getAttribute("aria-label")).toBe("Forked from Fix login");
+    expect(named.getAttribute("title")).toBe("Forked from Fix login");
+    expect(named.className).toContain("-bottom-1");
+    expect(named.querySelector("svg")).not.toBeNull();
+
+    rerender(<ForkedBadge secondary testId="fork" />);
+    const plain = screen.getByTestId("fork");
+    expect(plain.getAttribute("aria-label")).toBe("Forked chat");
+    expect(plain.className).toContain("-top-1");
   });
 });
 

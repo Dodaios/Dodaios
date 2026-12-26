@@ -58,11 +58,13 @@ that instead of quietly routing panes to whichever login the CLI finds.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
 import shutil
 import threading
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -271,10 +273,69 @@ def _builtin(platform: Platform) -> AgentAccount:
     )
 
 
+#: The parsed store, kept while the file keeps its size and mtime: a thread
+#: list asks for an account's folder twice per row, and parsing the file each
+#: time was a measurable share of the serving process's time (ADR-0049).
+#: ``(path, (size, mtime_ns) or None when absent, parsed at, state)``.
+_store_cache: tuple[str, tuple[int, int] | None, float, dict[str, Any]] | None = None
+_STORE_CACHE_LOCK = threading.Lock()
+#: Even an unchanged-looking file is parsed again this often, for a rewrite
+#: that kept both size and mtime.
+_STORE_CACHE_TTL_S = 300.0
+#: A file written this recently may change again within the filesystem's
+#: timestamp granularity without its signature moving, so it is not cached.
+_STORE_RACY_NS = 2_000_000_000
+
+
+def _invalidate_store_cache() -> None:
+    global _store_cache
+    with _STORE_CACHE_LOCK:
+        _store_cache = None
+
+
 def _read_store() -> dict[str, Any]:
+    """The stored state, parsed once per change of the file. Shared: never mutate it.
+
+    A writer takes :func:`_store_for_update` instead, which is a private copy.
+    """
+    global _store_cache
+    path = _store_path()
+    key = str(path)
+    try:
+        st = path.stat()
+        sig: tuple[int, int] | None = (st.st_size, st.st_mtime_ns)
+    except FileNotFoundError:  # no store yet is the first-run state, and cacheable
+        sig = None
+    except OSError as exc:
+        # Unreadable right now: parse (which reports why) without caching.
+        logger.debug("Agent accounts: store could not be checked ({})", exc)
+        return _parse_store(path)
+    now = time.monotonic()
+    with _STORE_CACHE_LOCK:
+        cached = _store_cache
+    if (
+        cached is not None
+        and cached[0] == key
+        and cached[1] == sig
+        and now - cached[2] < _STORE_CACHE_TTL_S
+    ):
+        return cached[3]
+    state = _parse_store(path)
+    if sig is None or time.time_ns() - sig[1] >= _STORE_RACY_NS:
+        with _STORE_CACHE_LOCK:
+            _store_cache = (key, sig, now, state)
+    return state
+
+
+def _store_for_update() -> dict[str, Any]:
+    """A private, mutable copy of the stored state for a writer to change."""
+    return copy.deepcopy(_read_store())
+
+
+def _parse_store(path: Path) -> dict[str, Any]:
     """The stored state, or an empty one for every unreadable shape."""
     try:
-        raw = _store_path().read_text(encoding="utf-8")
+        raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:  # no store yet is the first-run state
         return {"accounts": [], "active": {}}
     except OSError as exc:
@@ -319,6 +380,8 @@ def _write_store(state: Mapping[str, Any]) -> None:
         os.replace(tmp, path)
     except OSError as exc:
         logger.warning("Agent accounts: store could not be written: {}", exc)
+    finally:
+        _invalidate_store_cache()
 
 
 def _parse_account(raw: Any) -> AgentAccount | None:
@@ -352,14 +415,8 @@ def _parse_account(raw: Any) -> AgentAccount | None:
 # ------------------------------------------------------------------ query
 
 
-def list_accounts(platform: Platform) -> list[AgentAccount]:
-    """Every account of *platform*, the built-in one first.
-
-    The order is what the switcher renders, and it is deliberately stable: the
-    default login stays at the top so the familiar entry never moves under the
-    cursor as accounts are added.
-    """
-    stored = _read_store()["accounts"]
+def _accounts_in(stored: list[Any], platform: Platform) -> list[AgentAccount]:
+    """The accounts of *platform* in one already-read store, built-in first."""
     added = [
         account
         for account in (_parse_account(entry) for entry in stored)
@@ -368,9 +425,51 @@ def list_accounts(platform: Platform) -> list[AgentAccount]:
     return [_builtin(platform), *added]
 
 
+def list_accounts(platform: Platform) -> list[AgentAccount]:
+    """Every account of *platform*, the built-in one first.
+
+    The order is what the switcher renders, and it is deliberately stable: the
+    default login stays at the top so the familiar entry never moves under the
+    cursor as accounts are added.
+    """
+    return _accounts_in(_read_store()["accounts"], platform)
+
+
 def all_accounts() -> list[AgentAccount]:
-    """Every account of every platform, grouped by platform."""
-    return [account for platform in platforms() for account in list_accounts(platform)]
+    """Every account of every platform, grouped by platform.
+
+    One read of the store for all of them. Reading it once per platform made
+    every id lookup cost a file read per CLI, and opening one workspace looks
+    ids up for every pane: 178 reads of this file for a 16-pane workspace.
+    """
+    stored = _read_store()["accounts"]
+    return [account for platform in platforms() for account in _accounts_in(stored, platform)]
+
+
+def _resolve_in(stored: list[Any], account_id: str) -> AgentAccount | None:
+    """``resolve`` against an already-read store."""
+    order = platforms()
+    for platform in order:
+        if account_id == builtin_id(platform):
+            return _builtin(platform)
+    # Only the rows carrying this id are parsed (a pane's account label asks
+    # this for every pane on every state read), and they are taken in platform
+    # order, as ``all_accounts`` lists them, so even a duplicated id in a
+    # hand-edited store resolves to the same row it always did.
+    found = [
+        account
+        for account in (
+            _parse_account(entry)
+            for entry in stored
+            if isinstance(entry, dict) and entry.get("id") == account_id
+        )
+        if account is not None
+    ]
+    for platform in order:
+        for account in found:
+            if account.platform == platform:
+                return account
+    return None
 
 
 def resolve(account_id: str | None) -> AgentAccount | None:
@@ -379,11 +478,9 @@ def resolve(account_id: str | None) -> AgentAccount | None:
         return None
     for platform in platforms():
         if account_id == builtin_id(platform):
+            # Known without the store: the built-in login is never written there.
             return _builtin(platform)
-    for account in all_accounts():
-        if account.id == account_id:
-            return account
-    return None
+    return _resolve_in(_read_store()["accounts"], account_id)
 
 
 def active_account(platform: Platform) -> AgentAccount:
@@ -393,9 +490,12 @@ def active_account(platform: Platform) -> AgentAccount:
     — a deleted or hand-edited account must degrade to the login that always
     exists, never to "no account" (which has no directory to spawn against).
     """
-    pinned = _read_store()["active"].get(platform)
+    state = _read_store()
+    pinned = state["active"].get(platform)
     if isinstance(pinned, str):
-        account = resolve(pinned)
+        # The same read answers both questions: which id is pinned, and
+        # whether it is still an account of this CLI.
+        account = _resolve_in(state["accounts"], pinned)
         if account is not None and account.platform == platform:
             return account
     return _builtin(platform)
@@ -448,7 +548,7 @@ def create_account(platform: Platform, label: str) -> AgentAccount:
         builtin=False,
     )
     with _WRITE_LOCK:
-        state = _read_store()
+        state = _store_for_update()
         state["accounts"] = [*state["accounts"], account.to_dict()]
         _write_store(state)
     logger.info("Agent accounts: added {} account {!r}", platform, clean_label)
@@ -466,7 +566,7 @@ def rename_account(account_id: str, label: str) -> AgentAccount:
     if not clean_label:
         raise AccountError("An account needs a name.")
     with _WRITE_LOCK:
-        state = _read_store()
+        state = _store_for_update()
         entries = []
         for entry in state["accounts"]:
             if isinstance(entry, dict) and entry.get("id") == account_id:
@@ -494,7 +594,7 @@ def set_active(platform: Platform, account_id: str) -> AgentAccount:
     if account is None or account.platform != platform:
         raise AccountError("That account no longer exists.")
     with _WRITE_LOCK:
-        state = _read_store()
+        state = _store_for_update()
         state["active"] = {**state["active"], platform: account_id}
         _write_store(state)
     logger.info("Agent accounts: {} now defaults to {!r}", platform, account.label)
@@ -513,7 +613,7 @@ def delete_account(account_id: str, *, remove_files: bool = False) -> AgentAccou
     if account.builtin:
         raise AccountError("The default login cannot be removed.")
     with _WRITE_LOCK:
-        state = _read_store()
+        state = _store_for_update()
         state["accounts"] = [
             entry
             for entry in state["accounts"]
@@ -594,7 +694,7 @@ def auto_switch() -> AutoSwitch:
 def set_auto_switch(*, enabled: bool | None = None, at_percent: float | None = None) -> AutoSwitch:
     """Change the auto-switch choice; omitted fields keep their stored value."""
     with _WRITE_LOCK:
-        state = _read_store()
+        state = _store_for_update()
         current = state.get("auto_switch") if isinstance(state.get("auto_switch"), dict) else {}
         merged = dict(current)  # type: ignore[arg-type]
         if enabled is not None:
@@ -1197,6 +1297,25 @@ def snapshots(platform: Platform) -> list[AccountSnapshot]:
 # ------------------------------------------------------------------- login
 
 
+_WHICH_CACHE: dict[tuple[str, str, int], tuple[float, str | None]] = {}
+
+
+def _cached_which(executable: str) -> str | None:
+    import shutil
+    import time
+
+    key = (executable, os.environ.get("PATH", ""), id(shutil.which))
+    now = time.monotonic()
+    hit = _WHICH_CACHE.get(key)
+    if hit is not None and now - hit[0] < 30.0:
+        return hit[1]
+    found = shutil.which(executable)
+    if len(_WHICH_CACHE) >= 64:
+        _WHICH_CACHE.clear()
+    _WHICH_CACHE[key] = (now, found)
+    return found
+
+
 def _generic_login_argv(account: AgentAccount) -> list[str]:
     """The CLI's own sign-in command, built from what its entry declared.
 
@@ -1205,8 +1324,6 @@ def _generic_login_argv(account: AgentAccount) -> list[str]:
     command at all — a CLI whose only sign-in lives inside its TUI cannot be
     driven from here, and saying so beats opening an empty terminal.
     """
-    import shutil
-
     from dodaios.core.path_augment import ensure_cli_paths
     from dodaios.workspace import agents as workspace_agents
 
@@ -1219,7 +1336,7 @@ def _generic_login_argv(account: AgentAccount) -> list[str]:
             "started from here — open a pane and sign in inside it."
         )
     ensure_cli_paths()
-    binary = shutil.which(entry.executable)
+    binary = _cached_which(entry.executable)
     if binary is None:
         hint = workspace_agents.install_command(entry.name)
         raise FileNotFoundError(

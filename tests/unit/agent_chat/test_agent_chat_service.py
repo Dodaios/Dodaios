@@ -743,7 +743,9 @@ def test_the_jarvis_catalog_offers_api_and_cli_seats(tmp_path: Path, monkeypatch
         assert moved.json()["provider"] == "antigravity"
 
 
-def test_routes_catalog_sessions_and_websocket_snapshot(tmp_path: Path, scripted):
+def test_routes_catalog_sessions_and_websocket_snapshot(
+    tmp_path: Path, scripted, approved_chat_folder
+):
     ScriptedBrain.script = [[BrainDelta(content="hello from fake")]]
     # One portal for the whole test: a bare TestClient opens a fresh event
     # loop per request, and the turn task spawned by POST /messages would be
@@ -774,7 +776,7 @@ def _exercise_routes(client: TestClient, tmp_path: Path) -> None:
     assert created.json()["cwd"] == str(tmp_path)
 
     bad = client.post(
-        "/api/agent-chat/sessions", json={"provider": "fakeprov", "cwd": "/no/such/dir"}
+        "/api/agent-chat/sessions", json={"provider": "fakeprov", "cwd": str(tmp_path / "missing")}
     )
     assert bad.status_code == 400
 

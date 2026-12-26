@@ -945,10 +945,17 @@ def _can_ask(provider: str, account_id: str) -> bool:
 
 #: A vendor CLI's own tools that only look. Its permission prompt asks about some of
 #: them (a file outside the chat's folder, a web page); nobody is there to answer.
+_FILE_READING_TOOLS: Final[frozenset[str]] = frozenset(
+    {"Read", "Glob", "Grep", "LS", "Ls", "NotebookRead"}
+)
 _LOOKING_TOOLS: Final[frozenset[str]] = frozenset(
     {
-        "Read", "Glob", "Grep", "LS", "Ls", "NotebookRead", "WebFetch", "WebSearch",
-        "ToolSearch", "TodoWrite", "ListMcpResourcesTool", "ReadMcpResourceTool",
+        *_FILE_READING_TOOLS,
+        "WebSearch",
+        "ToolSearch",
+        "TodoWrite",
+        "ListMcpResourcesTool",
+        "ReadMcpResourceTool",
         "ReadMcpResourceDirTool",
     }
 )
@@ -973,17 +980,37 @@ def _inside(path: str, folder: str) -> bool:
 def run_may(name: str, args: dict[str, Any], *, autonomy: str, folder: str) -> bool:
     """Whether a call that asked for an approval may run in a run nobody watches.
 
-    Looking is what every level is for. A level above ``watch`` may also write
-    files inside the run's own folder (a draft, a table: "inside Dodaios").
-    Everything else stays refused, whatever the level: a call reaches a card
-    only when the chat's mode, a hard limit or the person's own rule wanted a
-    person to decide.
+    Looking is confined to the run's own folder (and never vault/credential paths).
+    A level above ``watch`` may also write non-``.git`` files inside the run's
+    own folder. Everything else stays refused.
     """
+    from dodaios.credential_broker import vault_guard
+
     bare = str(name or "").strip()
+    call_args = dict(args or {})
+    if vault_guard._blocked_call({"tool_name": bare, "tool_input": call_args}):
+        return False
+    if bare in _FILE_READING_TOOLS:
+        target = str(call_args.get("file_path") or call_args.get("path") or "").strip()
+        if not target:
+            return bool(folder)
+        if not folder:
+            p = Path(target.replace("\\", "/"))
+            return (
+                not target.startswith(("~", "/", "\\"))
+                and not p.is_absolute()
+                and ".." not in p.parts
+                and ":" not in target
+            )
+        return _inside(target, folder)
     if bare in _LOOKING_TOOLS:
         return True
     if autonomy != "watch" and bare in _FILE_WRITING_TOOLS:
-        return _inside(str((args or {}).get("file_path") or (args or {}).get("path") or ""), folder)
+        target = str(call_args.get("file_path") or call_args.get("path") or "").strip()
+        if not _inside(target, folder):
+            return False
+        parts = Path(target.replace("\\", "/")).parts
+        return ".git" not in parts
     return False
 
 

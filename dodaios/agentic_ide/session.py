@@ -62,17 +62,26 @@ PATH. Other batch shims use a one-shot ``cmd /c`` (so rule 1 above still holds).
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import math
 import os
+import queue
 import re
 import shlex
 import shutil
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Sequence,
+)
+from concurrent.futures import Executor, Future
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -80,6 +89,7 @@ from uuid import uuid4
 
 from loguru import logger
 
+from dodaios.core import view_invalidation
 from dodaios.core.workspace_view import (
     VIEW_CHAT,
     VIEW_GRID,
@@ -89,6 +99,7 @@ from dodaios.workspace import agents as workspace_agents
 from dodaios.workspace import launch_picks
 
 from . import (
+    background_placement,
     fork,
     layout_tree,
     library,
@@ -100,7 +111,7 @@ from . import (
     remote,
     resume_store,
 )
-from .activity import NO_READING, Reading, has_work_behind_it, observed, record_work_start
+from .activity import has_work_behind_it, record_work_start
 from .agent_sessions import (
     ResumeHandle,
     can_fork,
@@ -113,16 +124,17 @@ from .agent_sessions import (
     resume_argv,
     resume_env,
 )
+from .background_placement import PlacementListener
 from .folders import ProjectProfile, probe_project
 from .names import free_positions, normalize, position_of, resolve
+from .pane_state import PaneViewer, Terminal, account_label, account_labels
+from .pane_state import PendingPromptAttachmentBatch as PendingPromptAttachmentBatch
+from .screen_settle import settle_soon
 from .terminal_input import (
     THEME_COLOURS,
-    TerminalQueryResponder,
-    TerminalQueryWatch,
     classify_terminal_input,
     is_pointer_noise_only,
 )
-from .transcript import ReplayBuffer, Transcript
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from dodaios.agent_accounts import AgentAccount
@@ -370,8 +382,6 @@ _LATE_ARRIVAL_WINDOW_S = 8.0
 # that otherwise skips the typing wait; past it the prompt goes out anyway.
 _FIRST_PROMPT_COMPOSER_WAIT_S = 20.0
 
-Status = str  # "pending" | "live" | "exited" | "error"
-
 # Verification budget. Measured against a real Claude Code: a plain prompt clears
 # the input line within ~0.3 s, but one carrying an @file reference takes over a
 # second (the agent reads the file before redrawing). A 1.4 s window reported a
@@ -431,6 +441,14 @@ CONVERSATION_DELAYS_S = (1.5, 5.0, 15.0)
 # not ten reasons — each round opens up to _MAX_CANDIDATES session files.
 LOOKUP_COOLDOWN_S = 15.0
 
+# How long a workspace change waits before it is written to the restore point,
+# counted from the first change of a burst. Requests never wait for that write
+# (``Registry._persist`` stages, a background task flushes), so this only bounds
+# how stale the file on disk can get: long enough that opening a workspace and
+# connecting its dozen panes is one write instead of thirteen, short enough that
+# a crash loses at most this much.
+RESUME_SAVE_DELAY_S = 0.25
+
 # ---------------------------------------------------------------------------
 # How many agent CLIs may be COLD-STARTING at the same moment.
 #
@@ -471,6 +489,13 @@ COLD_START_LIMIT = max(2, (os.cpu_count() or 4) // 4)
 # from holding everyone else's slot.
 COLD_START_SETTLE_S = 1.2
 COLD_START_HOLD_MAX_S = 15.0
+
+# How long after a workspace opens its codebase index is queued for building.
+# Past the first paint and the first wave of agent starts, which a walk
+# competing for the interpreter lock slowed several-fold (see
+# ``Registry._open_locked``). The walk itself then waits its turn in the boot
+# queue, so the workspaces a start restores are walked one after the other.
+FILE_INDEX_AFTER_OPEN_S = 2.0
 
 # How long the other panes of one login wait while the first one renews it.
 #
@@ -578,7 +603,7 @@ def _input_line_holds(tail: list[str], needle: str) -> bool:
     return current.lower().startswith(needle[: max(8, len(needle) // 2)])
 
 
-def sanitize_prompt(text: str, *, keep_newlines: bool = False) -> str:
+def sanitize_prompt(text: str, *, keep_newlines: bool = False, strict: bool = False) -> str:
     """Injectable form of ``text``: printable characters only, length-capped.
 
     Escape sequences are removed whole (so ``ESC [ A`` does not leave a stray
@@ -590,6 +615,8 @@ def sanitize_prompt(text: str, *, keep_newlines: bool = False) -> str:
     and ``\\t`` still do not survive: a lone carriage return IS the submit
     keystroke, and a tab is a completion key. Runs of blank lines collapse to
     one, so a stray gap cannot push the prompt out of the visible pane.
+    Delivery paths set ``strict`` to refuse an oversized order before writing
+    any part of it. Callers taking a preview retain the historic length cap.
     """
     from .transcript import strip_ansi
 
@@ -604,16 +631,25 @@ def sanitize_prompt(text: str, *, keep_newlines: bool = False) -> str:
         # everything else is a C0 control and is dropped outright
     cleaned = "".join(kept)
 
-    if not keep_newlines:
-        return " ".join(cleaned.split())[:MAX_PROMPT_CHARS]
-
-    lines: list[str] = []
-    for raw in cleaned.split("\n"):
-        line = " ".join(raw.split())
-        if not line and lines and not lines[-1]:
-            continue
-        lines.append(line)
-    return "\n".join(lines).strip()[:MAX_PROMPT_CHARS]
+    if keep_newlines:
+        lines: list[str] = []
+        for raw in cleaned.split("\n"):
+            # Keep indentation and literal spacing in code examples on delivery.
+            line = raw.rstrip() if strict else " ".join(raw.split())
+            if not line and lines and not lines[-1]:
+                continue
+            lines.append(line)
+        payload = "\n".join(lines).strip()
+    else:
+        payload = " ".join(cleaned.split())
+    if strict and not payload:
+        raise SessionError("The prompt was empty after cleanup.")
+    if strict and len(payload) > MAX_PROMPT_CHARS:
+        raise SessionError(
+            f"The complete prompt exceeds this pane's {MAX_PROMPT_CHARS}-character limit. "
+            "A pane would truncate it. Nothing was sent. Shorten it or use a coding chat thread."
+        )
+    return payload[:MAX_PROMPT_CHARS]
 
 
 def resolve_account(agent: str, requested: str | None) -> str | None:
@@ -643,15 +679,6 @@ def resolve_account(agent: str, requested: str | None) -> str | None:
     return agent_accounts.active_account(agent).id  # type: ignore[arg-type]
 
 
-def account_label(account_id: str | None) -> str | None:
-    """The display name of a pane's account, or ``None`` when it has none."""
-    if not account_id:
-        return None
-    from dodaios import agent_accounts
-
-    account = agent_accounts.resolve(account_id)
-    return account.label if account is not None else None
-
 
 def _requested_account(entry: dict[str, Any]) -> str | None:
     """The account id a wizard/API request asked for, if it named one."""
@@ -669,6 +696,19 @@ def _restore_key(space: resume_store.SnapshotWorkspace) -> str:
     differently-cased path cannot read as a second folder.
     """
     return f"{space.session_id}|{resume_store.folder_key(space.folder)}"
+
+
+async def _home_once_trusted(session: Session, term: Terminal) -> Path | None:
+    """:func:`_redirected_home`, once the workspace's folder trust is written.
+
+    A CLI reads that trust once, as it starts, and the workspace writes it while
+    its grid is being drawn (``Registry._open_locked``), so a pane's start waits
+    for it here, before its own account setup touches the same config files. A
+    pane on a connected computer reads its server's config and waits for nothing.
+    """
+    if not term.computer_id:
+        await session.until_trusted()
+    return _redirected_home(term)
 
 
 def _redirected_home(term: Terminal) -> Path | None:
@@ -920,6 +960,57 @@ def remote_agent_argv(agent: str) -> tuple[str, ...] | None:
     return (name, *spec.launch_args)
 
 
+#: Where a coding CLI was last FOUND on PATH: (agent, binary, PATH, which) ->
+#: (monotonic time, path). Opening a workspace asks for every pane's CLI twice —
+#: once to check it, once to start it — and each answer walked the whole PATH,
+#: on Windows every folder times every PATHEXT suffix, on the event loop.
+#: Only hits are kept, and briefly: a CLI installed a moment ago is found at
+#: once, and one removed since is noticed by the check on reuse.
+_FOUND_BINARIES: dict[tuple[str, str, str, int], tuple[float, str]] = {}
+_FOUND_BINARY_TTL_S = 10.0
+
+
+def _binary_key(agent: str, binary: str) -> tuple[str, str, str, int]:
+    # ``shutil.which`` itself is in the key so a replaced lookup (a test's
+    # stand-in) never reads an answer the real one gave.
+    return (agent, binary, os.environ.get("PATH", ""), id(shutil.which))
+
+
+def _found_binary(agent: str, binary: str) -> str | None:
+    """The path ``agent`` was found at moments ago, if it is still there."""
+    hit = _FOUND_BINARIES.get(_binary_key(agent, binary))
+    if hit is None or time.monotonic() - hit[0] > _FOUND_BINARY_TTL_S:
+        return None
+    try:
+        return hit[1] if os.path.isfile(hit[1]) else None
+    except OSError:  # unreadable now: look it up again like a miss
+        return None
+
+
+def _remember_binary(agent: str, binary: str, exe: str) -> None:
+    if len(_FOUND_BINARIES) >= 64:
+        _FOUND_BINARIES.clear()
+    _FOUND_BINARIES[_binary_key(agent, binary)] = (time.monotonic(), exe)
+
+
+def _require_clis(agents: list[str], computer_id: str | None) -> None:
+    """Refuse a workspace whose CLIs are unknown, or missing where they would run.
+
+    Each CLI once, not once per pane: finding one walks the whole PATH (every
+    folder times every PATHEXT suffix on Windows), and a grid of 16 panes of
+    two CLIs asked the same two questions 16 times.
+    """
+    unknown = [agent for agent in agents if not is_runnable(agent)]
+    if unknown:
+        raise SessionError(f"Unknown agent(s): {', '.join(unknown)}")
+    # A workspace that runs on a computer needs its CLIs THERE, not here — they
+    # are checked on the server before anything is copied.
+    launcher = remote_agent_argv if computer_id else agent_argv
+    missing = [agent for agent in agents if launcher(agent) is None]
+    if missing:
+        raise SessionError(" ".join(_unavailable(m) for m in missing))
+
+
 def agent_argv(agent: str) -> tuple[str, ...] | None:
     """argv that runs ``agent`` as the PTY's own process, or None if missing.
 
@@ -934,23 +1025,26 @@ def agent_argv(agent: str) -> tuple[str, ...] | None:
     if not spec.is_coding_agent:
         return workspace_agents.plain_terminal_argv()
     binary = spec.executable or spec.launch_command or spec.name
-    try:
-        from dodaios.core.path_augment import ensure_cli_paths
+    exe = _found_binary(agent, binary)
+    if exe is None:
+        try:
+            from dodaios.core.path_augment import ensure_cli_paths
 
-        ensure_cli_paths()
-    except Exception:  # noqa: BLE001, S110 - PATH augmentation is best-effort
-        pass
-    if agent == "cursor":
-        from dodaios.workspace.cursor_cli import resolve_cursor_binary
+            ensure_cli_paths()
+        except Exception:  # noqa: S110  # broad-except: PATH augmentation is best-effort
+            pass
+        if agent == "cursor":
+            from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
-        exe = resolve_cursor_binary()
-    else:
-        exe = shutil.which(binary)
-    if exe is None and agent != "cursor":
-        for alias in spec.binary_aliases:
-            exe = shutil.which(alias)
+            exe = resolve_cursor_binary()
+        else:
+            exe = shutil.which(binary)
+            for alias in spec.binary_aliases:
+                if exe is not None:
+                    break
+                exe = shutil.which(alias)
             if exe is not None:
-                break
+                _remember_binary(agent, binary, exe)
     if exe is None:
         return None
     if spec.shell_launch:
@@ -989,643 +1083,16 @@ def _behind_win_shim(spec: workspace_agents.WorkspaceAgent, shim: str) -> tuple[
     return workspace_agents.behind_win_shim(spec, shim)
 
 
-@dataclass(slots=True)
-class PaneViewer:
-    """One attached screen and the geometry it most recently reported."""
-
-    output: Any
-    exit: Any
-    cols: int
-    rows: int
-    #: Called — synchronously, ``(cols, rows)`` — whenever the shared PTY takes
-    #: a size this viewer did not ask for, so a screen that no longer holds the
-    #: pane can follow the one that does (see ``Registry._announce_geometry``).
-    #: ``None`` for a viewer that only consumes bytes.
-    geometry: Any = None
-
 
 @dataclass(frozen=True, slots=True)
-class PendingPromptAttachmentBatch:
-    """One explicitly targeted drop waiting for a spoken pane prompt."""
+class _Nudge:
+    """A repaint nudge between its two halves: the pane is one row short."""
 
-    batch_id: str
-    attachments: tuple[Any, ...]
-    files: tuple[str, ...]
+    manager: Any
+    pty_id: str
+    cols: int
+    rows: int
 
-
-@dataclass(slots=True)
-class Terminal:
-    """One named pane: a call-sign, an agent, and its live PTY (if attached)."""
-
-    # The url-safe key ("t1"), and the call-sign as it is written and spoken
-    # ("T1"). The name is the pane's IDENTITY, not a live read of where it
-    # sits: it is handed out from the grid position the pane is opened at and
-    # then stays put, so an instruction cannot land in a different agent
-    # because a neighbouring pane closed between hearing it and sending it.
-    key: str
-    name: str
-    agent: str  # "claude" | "codex"
-    display_name: str  # "Claude Code"
-    index: int
-    # Stable for THIS pane's lifetime and deliberately unrelated to its visible
-    # call-sign. A closed T1 and a new T1 are different panes; a renamed T1 is
-    # still the same pane. Prompt-history files use this id to preserve exactly
-    # that boundary across app restarts.
-    history_id: str = field(default_factory=lambda: uuid4().hex)
-    prompt_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
-    # Hidden from the chat-mode session list. The pane itself keeps running —
-    # archive is a list filter, not a close. Survives a restart because the
-    # resume snapshot carries it, so a cleaned-up sidebar stays cleaned up.
-    archived: bool = False
-    # Coarse "where does this pane roughly sit" HINTS, derived from the
-    # workspace's layout tree by `_renumber` after every structural change —
-    # never authoritative. The tree (``Session.layout``) is the geometry now:
-    # the flat two-axis grid these fields came from could not say "beside the
-    # top pane only" ("split right" was a full-height column by construction,
-    # so splitting the top pane of a stack restructured the whole workspace —
-    # reported with a drawing on 2026-08-12, fixed by the tree). The two
-    # integers survive because consumers that only SPEAK about the grid
-    # ("the top-left terminal", the resume offer's dots) still think in
-    # columns, and because older builds reading a new resume snapshot can
-    # still place every pane somewhere sensible.
-    column: int = 0
-    slot: int = 0
-    # Which subscription of `agent` this pane runs on (see dodaios.agent_accounts).
-    # Resolved to a concrete id when the pane is CREATED, never read live at
-    # spawn time: flipping the global default must not silently re-point a pane
-    # that is already on screen — least of all one mid-conversation, which would
-    # hand a resumed transcript to an account that has never seen it.
-    account: str | None = None
-    # True only when `account` was DELIBERATELY chosen — named in the wizard's
-    # per-pane picker, passed explicitly to the API, or carried over by
-    # splitting such a pane. False for a pane that simply followed the
-    # workspace's active account at creation. Splits consult this: only a
-    # deliberate seat is worth propagating. Without the distinction every pane
-    # inherited its anchor's account, so in a workspace whose panes all shared
-    # one seat the subscription switcher could never reach a single new pane —
-    # the 2026-08-12 report: "I changed my subscriptions twice and it doesn't
-    # change", with every split resurrecting the seat the user had just left.
-    account_pinned: bool = False
-    # A seat switch that waits for this pane's turn to end (see
-    # `seat_switch`): moving a working agent would cut its step off, so the
-    # move is recorded here and carried out the moment the pane is idle.
-    pending_account: str | None = None
-    # Set by a seat move: the next start must look for the NEWEST copy of the
-    # conversation across every seat of this CLI (`seat_handoff`), because
-    # the seat it now runs on may hold none, or an older one from before an
-    # earlier switch.
-    seat_carry: bool = False
-    # The usage-limit stop (epoch seconds) a seat switch already answered. The
-    # carried transcript still ends in that stop; without this the new seat
-    # would read it as its own limit and switch again.
-    limit_handled_at: float = 0.0
-    # What this pane was OPENED on: the model, the effort level and the
-    # permission stance picked for it before it started
-    # (:mod:`dodaios.workspace.launch_picks`). Empty means "whatever the CLI
-    # itself defaults to", which is what every pane opened before these
-    # existed still gets.
-    #
-    # Held for the pane's whole life rather than spent at spawn, because a
-    # resume rebuilds the launch argv from scratch: without them a pane that
-    # came back from a restart would quietly drop to the CLI's defaults while
-    # its header still claimed the picks it was opened on. A running CLI owns
-    # these three from the moment it starts — changing one here would be a
-    # label the process never sees, so nothing writes them after the spawn
-    # EXCEPT `Registry.apply_picks`, which writes one only after the CLI's own
-    # command for it was typed into the pane and left the input line: then the
-    # process has seen it, and the field says what the pane runs on now.
-    model: str = ""
-    effort: str = ""
-    permission_mode: str = ""
-    #: When `apply_picks` last changed each of the three (epoch seconds), so
-    #: the timeline can tell a pick the chat just typed in from the older
-    #: value the CLI's record still carries until its next reply.
-    picked_at: dict[str, float] = field(default_factory=dict)
-    # Where this pane's agent runs, when that is NOT the workspace folder: the
-    # git worktree a fork was opened in (see `Registry.fork_terminal`). Empty
-    # means the workspace folder, which is every pane that is not such a fork.
-    # `branch` is that worktree's branch, shown in the pane header.
-    folder: str = ""
-    branch: str = ""
-    # The conversation this pane is a COPY of, until its first process has
-    # copied it. Spent by `attach` on the first spawn (the copy then has its
-    # own handle in `resume`), so a restart afterwards resumes the copy rather
-    # than forking the original a second time.
-    fork_from: ResumeHandle | None = None
-    # Where this pane's agent RUNS when that is a connected computer rather
-    # than this machine (``dodaios.computers``): the computer's id, the folder
-    # there, and the snapshot commit the code left here as. The agent then
-    # lives in a tmux session on that computer and keeps working while this
-    # app is closed; this pane is only its viewer. Empty = this machine.
-    computer_id: str = ""
-    remote_folder: str = ""
-    offload_snapshot: str = ""
-    # Set while the pane's folder is on its way to (or back from) its
-    # computer: a viewer attaching then is told "not yet" instead of starting
-    # the agent in the wrong place. Never persisted.
-    placing: str = ""
-    # The last placement's one-line report for the UI ("Not copied: .env").
-    notice: str = ""
-    status: Status = "pending"
-    pty_id: str | None = None
-    # The geometry the PTY ACTUALLY holds, as last handed to `setwinsize`.
-    #
-    # Not derivable from anything else that was already here, which is why it
-    # exists. `transcript.cols` looks like the same number and is not: it is the
-    # DISPLAY mirror, and it drifts from the PTY in both directions. `resize`
-    # floors a request before recording it there, so the transcript can hold a
-    # size the child was never given; and `Transcript.resize` stores whatever it
-    # is handed while its own `ScreenBuffer` clamps to `screen.MIN_COLS` (20), so
-    # `transcript.cols` can equally hold a size the replayed grid is not in.
-    # Two things were reading it as the real geometry — the reattach fallback and
-    # the below-the-floor rescue — and only the PTY's own numbers can answer the
-    # question both are really asking: what size is the AGENT drawing in?
-    #
-    # Zero until the first spawn, meaning "no process has been sized yet".
-    pty_cols: int = 0
-    pty_rows: int = 0
-    # Set just before this pane's agent is killed on purpose (viewer gone, pane
-    # closed, workspace closed). A killed process reports a failure exit exactly
-    # like a crashed one, so without this the resume self-healing in `attach`
-    # would helpfully restart an agent somebody had just stopped — and it would
-    # then run on unwatched, which is the whole thing the kill prevents.
-    stopping: bool = False
-    exit_code: int | None = None
-    # Restored from the snapshot: was this pane's agent running when the app
-    # last saved? Read once, by ``_resume_after_reboot``.
-    was_running: bool = False
-    # Re-joined after an app restart while its last checkpoint saw it working:
-    # whatever it finished in the meantime nobody was watching. The pane
-    # watcher reads this once, on first sight, to report that finish instead
-    # of treating it as history (``notifications.ActivityWatcher._step``).
-    worked_while_detached: bool = False
-    error: str = ""
-    started_at: float | None = None
-    last_output_at: float | None = None
-    # When anything was last typed INTO this pane — every keystroke, not only a
-    # submitted line. It exists to keep the activity detector honest: a terminal
-    # echoes what a person types, so "this pane is producing output" means the
-    # agent is working only when nobody is at the keyboard. Without it, pausing
-    # mid-sentence in a pane reads as an agent that just finished.
-    last_input_at: float | None = None
-    # When this pane's PTY was last RESIZED — a re-join with a new geometry, a
-    # grid re-layout, the repaint nudge. A full-screen TUI answers a size change
-    # by redrawing its whole frame, and that redraw is output plus a changed
-    # screen: exactly the two signals the activity detector reads as "working".
-    # Movement in the shadow of this stamp is the pane being redrawn, not the
-    # agent working — see `activity._resize_shadowed`.
-    last_resize_at: float | None = None
-    # Resized while its agent was still loading, before it had taken the whole
-    # screen — so no repaint check could run for that size, and a CLI that was
-    # not listening yet may still be drawing for the size it was born with.
-    # Settled once the input line appears (see `_prompt_ready_then_settle`).
-    resized_while_booting: bool = False
-    prompts_sent: int = 0
-    last_prompt: str = ""
-    # Runtime-only ownership of a result requested through Jarvis, never a UI field.
-    delegation_result: Any = None
-    delegation_probe_at: float = 0.0
-    # The current process's records are kept as a fallback if the local history
-    # file cannot be written. The full durable history is loaded only when its
-    # UI is opened, never in the workspace-state hot path.
-    prompt_records: list[prompt_history.PromptHistoryEntry] = field(
-        default_factory=list, repr=False, compare=False
-    )
-    # Explicitly targeted drops waiting for this pane's next spoken prompt.
-    # A batch is reserved by identity before composition and removed only after
-    # a successful PTY write. The lock protects short state transitions; model
-    # and PTY awaits never run while it is held. Ephemeral by design: this is a
-    # pending gesture, not workspace history worth restoring after a restart.
-    pending_prompt_attachment_batches: list[PendingPromptAttachmentBatch] = field(
-        default_factory=list, repr=False, compare=False
-    )
-    pending_prompt_attachment_reservations: set[str] = field(
-        default_factory=set, repr=False, compare=False
-    )
-    pending_prompt_attachment_lock: asyncio.Lock = field(
-        default_factory=asyncio.Lock, repr=False, compare=False
-    )
-    # When the last prompt was handed to this pane, as a wall-clock timestamp.
-    #
-    # The receipt the user is shown is built from THIS rather than from the
-    # terminal stream, and that is the whole point. A pane proves a prompt
-    # arrived by echoing it, which requires a chain of things to have gone
-    # right at one particular moment: the pane on screen, its output un-parked,
-    # its socket up, the emulator painted. Every link in that chain has failed
-    # in production at least once, and each failure looks identical from the
-    # user's chair — Jarvis says it sent the brief and the pane shows nothing,
-    # so the honest conclusion is that Jarvis lied. A timestamp in the state
-    # cannot be missed: it is read at mount, at every reconnect and at every
-    # poll, so the receipt is still there when somebody looks ten minutes later.
-    last_prompt_at: float | None = None
-    # When this pane was last GIVEN something to do — by Jarvis or by a person
-    # pressing Enter in it. Distinct from `last_prompt_at`, which only knows
-    # about the injection path, and from `last_input_at`, which counts every
-    # arrow key.
-    #
-    # It exists because the activity detector reads MOVEMENT, and a coding CLI
-    # moves plenty on its own: starting up, it paints a banner, a model line and
-    # whatever warnings it has, then stands still. That is indistinguishable
-    # from an agent finishing a job, so a freshly opened workspace rang its bell
-    # once per pane — sometimes twice, when the startup drawing came in two
-    # bursts — for work nobody had asked for. A pane nobody has given an
-    # instruction cannot have finished one, and this is how that is known.
-    last_submit_at: float | None = None
-    # Did the last prompt actually leave the input line? None = none sent yet.
-    submitted: bool | None = None
-    # Was the last prompt Jarvis sent typed into a RUNNING turn (native
-    # steering) rather than at an idle prompt? Read by the delivery receipt.
-    last_send_mid_turn: bool = False
-    # The jobs-ledger id of the newest tracked submission (dodaios.orchestrator.jobs).
-    last_job_id: str = ""
-    # A hand-pressed Enter on an injected prompt is being checked against the
-    # screen. Kept explicit so another Enter stays on the verified path rather
-    # than being mistaken for a brand-new manual instruction.
-    manual_submit_pending: bool = False
-    manual_submit_token: int = 0
-    bracketed_paste_active: bool = False
-    # Did it arrive with its line structure intact? False means the pane
-    # rejected the pasted block and the single-line fallback carried it — worth
-    # seeing in the log, because it silently costs prompt readability.
-    sent_multiline: bool = False
-    # Where this pane's conversation lives inside the coding CLI's own history.
-    # The pane is the window; this is what the window looks at, and it is the
-    # only reason a closed browser is survivable (see .agent_sessions).
-    resume: ResumeHandle | None = None
-    # Is a conversation-id lookup in flight for this pane, and when did the last
-    # ROUND begin (monotonic — a wall clock can jump)? Both exist because the
-    # lookup now has more than one trigger: the pane starting, and the pane's
-    # conversation actually beginning. Without them a busy pane would stack a
-    # round on top of every keystroke that submits, and two rounds racing each
-    # other could hand one conversation to two panes. Never persisted: they
-    # describe a running pane, not the workspace on disk.
-    lookup_running: bool = False
-    lookup_at: float = 0.0
-    # Did the CURRENT agent process continue that conversation, or start empty?
-    # Reported honestly rather than assumed: a resume can fail, and a user who
-    # is told "resumed" and gets an amnesiac agent has been lied to.
-    resumed: bool = False
-    # Did the last viewer re-join an agent that never stopped (rather than
-    # starting one)? A different claim from `resumed`, and both are worth
-    # telling apart on screen: "continued its conversation" means a NEW process
-    # picked up an old transcript, "still running" means the same process has
-    # been working the whole time you were looking somewhere else.
-    reattached: bool = False
-    # Was this pane last observed actively working? Checkpointed into the
-    # resume snapshot by the pane watcher. Evidence only — nothing is ever
-    # typed on its strength: a re-joined agent that was working and has since
-    # stopped is reported by the bell (``worked_while_detached``), and a
-    # resumed Claude pane finishes an interrupted turn by itself
-    # (``agent_sessions.resume_env``).
-    resume_continuation_needed: bool = False
-    # This pane's agent died because the PTY host went away under a running
-    # app (not because it exited): it is resumed once a host is back.
-    lost_with_host: bool = False
-    # Has this pane's screen been observed STANDING STILL since its current
-    # process started?
-    #
-    # This says only that restore/startup repainting has settled. It never proves
-    # work: that requires a submission stamped with this process generation.
-    # Keeping the claims separate prevents both startup replay and later MCP or
-    # status redraws from retracting a valid Continue offer. Raised by the
-    # notification sweep on an observed still screen (two looks, never one),
-    # cleared on every spawn, and never persisted.
-    idle_seen: bool = False
-    # What this pane is DOING, as the activity sweep last observed it: working,
-    # waiting, asking, starting, exited, failed (see `.activity`). Empty until
-    # the first sweep has looked at this pane, and for a plain terminal, which
-    # runs no agent and therefore has no job to be in the middle of.
-    #
-    # Stamped here rather than kept inside the sweep because whether a screen is
-    # MOVING can only be seen across two looks, and everything else that wants
-    # the answer — the workspace state, the pane list's poll — is a request
-    # handler with exactly one look. `activity_at` is when the observation was
-    # taken (so a reader can tell a live reading from one left behind by a sweep
-    # that has since died), `activity_since` when the pane entered this state
-    # (so "waiting" can be shown with how long it has been waiting).
-    activity: str = ""
-    activity_at: float = 0.0
-    activity_since: float = 0.0
-    # The task's start, independent of activity detection and app uptime.
-    work_started_at: float = 0.0
-    work_pty_id: str = ""
-    # Monotonic identity for the process currently occupying this pane. The
-    # notification watcher outlives PTYs, so it uses this to discard the old
-    # process's screen fingerprint before interpreting a replacement process.
-    process_generation: int = 0
-    # The process generation that most recently received a real instruction.
-    # A startup repaint has no such stamp, even if the pane resumes an old
-    # conversation whose historical prompt count is non-zero.
-    submit_generation: int = -1
-    # The process generation re-joined after an app restart while its agent
-    # already had a job — a conversation on disk, prompts sent, or work seen at
-    # the last checkpoint. The instruction behind that job was submitted in the
-    # previous app's lifetime, so ``submit_generation`` cannot prove it; this
-    # does, for exactly this process (a respawn moves the generation on).
-    # Without it every re-joined agent read "done" while still working. The
-    # same proof is stamped on a process RESUMED to finish a turn that was cut
-    # off mid-work (``agent_sessions.resume_env``): it carries on by itself, so
-    # no submit in this lifetime exists either.
-    adopted_generation: int = -1
-    transcript: Transcript = field(default_factory=Transcript)
-    # The RAW output stream, kept so the next viewer can be handed the screen
-    # this pane is actually showing. Cleared on a fresh spawn, so what a viewer
-    # replays always belongs to the process it is now watching.
-    replay: ReplayBuffer = field(default_factory=ReplayBuffer)
-    # Answers the emulator queries the agent's CLI asks on startup. It lives on
-    # the TERMINAL rather than on the viewer's socket for two reasons: the PTY
-    # outlives its viewers, and the replay handed to a re-joining viewer carries
-    # the original queries — answering those a second time would write the reply
-    # into a prompt the agent has long since opened, which is the corruption
-    # this exists to prevent. Only live output reaches it.
-    queries: TerminalQueryResponder = field(default_factory=TerminalQueryResponder)
-    # When this process's CLI asked its terminal questions (colours, version,
-    # keyboard protocol…) — seen in the output the app receives, so on every
-    # backend including the PTY host. A prompt is not typed into a CLI that is
-    # still asking (``fleet_actions.terminal_questions_settled``).
-    terminal_queries: TerminalQueryWatch = field(default_factory=TerminalQueryWatch)
-    # Where this pane's output currently goes, or None while nobody is looking.
-    #
-    # A mutable slot rather than a closure captured at spawn time, and that is
-    # what makes switching workspaces survivable: the agent keeps running with
-    # no viewer, and a new viewer takes the slot without the PTY ever noticing.
-    # Bound at spawn, cleared on detach, replaced on re-attach.
-    viewer_output: Any = None
-    viewer_exit: Any = None
-    # EVERY viewer currently attached to this pane, newest last. Each entry
-    # keeps its callbacks plus its most recently reported geometry, so promoting
-    # an older viewer restores the one shared PTY to the screen now watching it.
-    # ``viewer_output`` above is the newest entry — the OWNER — which is a
-    # different question from who gets to see the screen.
-    #
-    # One slot was enough only while a pane could be open in one place. It can
-    # be open in several: the desktop app and a browser tab, two windows, a
-    # contributor's dev server beside the app. Every one of them attaches to the
-    # same pane, and with a single slot the last to connect took the output and
-    # every other viewer went silent for good — an agent typing away behind a
-    # screen that never moved again, indistinguishable from a dead terminal, and
-    # only a reload brought it back (reported 2026-07-28, where a leftover tab
-    # from an earlier session quietly held the output of the panes the user was
-    # watching).
-    #
-    # Output is therefore fanned out to all of them, while the OWNER keeps the
-    # decisions that must have exactly one answer: the pseudo-terminal's size,
-    # and who is allowed to hand the slot back (see ``resize`` and ``detach``).
-    watchers: list[PaneViewer] = field(default_factory=list, repr=False, compare=False)
-    # Viewers that want to be TOLD when this pane is handed a prompt, rather
-    # than having to notice it in the output stream.
-    #
-    # Separate from ``watchers`` because it answers a different question. That
-    # list carries the agent's screen, and a screen is exactly what fails to
-    # prove a delivery: the pane may be parked, its emulator unpainted, its
-    # socket reconnecting, or the CLI may simply redraw its input box without
-    # the text ever scrolling into view. Every one of those has happened, and
-    # each time the user was told the brief was sent and saw nothing.
-    #
-    # So delivery is announced on its own channel, and the state carries it too
-    # (``last_prompt_at``) for the viewer that was not connected at that
-    # instant. Neither is a substitute for the other: this one is immediate and
-    # lossy, the state is durable and up to one poll late.
-    prompt_viewers: list[Any] = field(default_factory=list, repr=False, compare=False)
-    # Serializes THIS pane's attach path — see `SessionRegistry.attach`.
-    #
-    # A pane is routinely connected to more than once in the same instant: the
-    # panes of a restored workspace reconnect in a burst while the workspace is
-    # still opening, are answered "not yet", and retry — and a retry that
-    # overlaps the attempt it replaces is two sockets asking for one pane. The
-    # spawn path awaits three times between asking "is a process already
-    # running?" and recording the one it starts — a cold-start slot, the
-    # account's filesystem work, the spawn itself — so a second attempt walked
-    # straight through that gap and started a SECOND agent for one call-sign.
-    #
-    # Measured 2026-07-28: two `claude --resume <the same id>` processes for one
-    # pane, a grid of black panes whose transcripts were filling normally, and
-    # orphaned CLIs burning a subscription with nothing left holding their ids.
-    # The newer spawn takes the viewer slot and clears the replay buffer, which
-    # is exactly what leaves the viewer that IS on screen attached to nothing —
-    # and an agent's TUI paints itself once, so nothing arrives to correct it.
-    #
-    # Per pane rather than one registry-wide lock: attaches to DIFFERENT panes
-    # must stay concurrent, or opening a workspace of a dozen agents would queue
-    # every cold start behind the slowest one.
-    attach_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
-
-    def to_dict(self) -> dict[str, Any]:
-        # Read the replayed screen ONCE. `lines()` walks the whole scrollback,
-        # and both the line count below and the recap want it — asking twice per
-        # pane per poll is a cost with nothing to show for it.
-        lines = self.transcript.lines()
-        # The model-written recap when one has been produced for this pane, the
-        # deterministic one until then. Reading only — the refresh is scheduled
-        # by the /recaps poll, which is the caller that knows a human is
-        # actually looking at this workspace.
-        summary = recap_engine.recap_for(self, lines=lines)
-        reading = self.reading()
-        return {
-            "key": self.key,
-            # The call-sign key is reusable after a pane closes. The chat rail
-            # needs the pane lifetime to keep arrival order honest across a
-            # workspace remount and to put a replacement T1 at the bottom.
-            "history_id": self.history_id,
-            "name": self.name,
-            "agent": self.agent,
-            "display_name": self.display_name,
-            # Can Jarvis type into this pane at all? False for a plain terminal,
-            # which is a shell prompt rather than an agent — the prompt bar and
-            # the voice path both have to know, or they would offer a target
-            # that refuses every instruction sent to it.
-            "accepts_prompts": accepts_prompts(self.agent),
-            # What this pane was OPENED on. Empty means "the CLI's own
-            # default", which is every pane opened before these existed. Read
-            # by the surfaces that SAY what a session runs on — otherwise the
-            # picks would be visible only on the command line, and a list of
-            # panes could not tell an Opus session from a Sonnet one.
-            "model": self.model,
-            "effort": self.effort,
-            "permission_mode": self.permission_mode,
-            "index": self.index,
-            "column": self.column,
-            "slot": self.slot,
-            "status": self.status,
-            "exit_code": self.exit_code,
-            "error": self.error,
-            "started_at": self.started_at,
-            "last_output_at": self.last_output_at,
-            "idle_seconds": (
-                None if self.last_output_at is None else round(time.time() - self.last_output_at, 1)
-            ),
-            "prompts_sent": self.prompts_sent,
-            # A composed brief runs to MAX_PROMPT_CHARS (6 000); nothing reads
-            # more than the opening line back (the UI never renders the field
-            # at all), while the full text used to ride along in every /state
-            # poll AND every model-facing status payload — per pane. 200 chars
-            # matches the focus block's per-pane budget.
-            "last_prompt": self.last_prompt[:200],
-            # How long the delivered text really is, so a client can say "1 of
-            # 2 400 characters" instead of presenting the 200-char excerpt as
-            # if it were everything that was sent.
-            "last_prompt_chars": len(self.last_prompt),
-            # WHEN it was handed over. Cheap enough for every poll (one float),
-            # and it is what turns "this pane has a last prompt" into "this pane
-            # was given a prompt at 15:42:07" — a claim the user can check
-            # against what they just heard Jarvis say. See the field's own
-            # comment for why the receipt may not be built from the terminal
-            # stream instead.
-            "last_prompt_at": self.last_prompt_at,
-            "submitted": self.submitted,
-            "lines_captured": len(lines),
-            # What this pane is doing, in the two lengths the header needs: one
-            # clause for the label (which the pane's width will clip) and one or
-            # two sentences for the tooltip behind it. Derived, never stored —
-            # see .recap for why it is computed on read.
-            "recap": summary.headline,
-            "recap_detail": summary.detail,
-            # Is this pane's agent still on the job, or has it stopped? See
-            # `.reading` — the one question the pane list could not answer, and
-            # the reason it used to say "live" at a terminal that had been
-            # finished for twenty minutes. Empty for a plain shell.
-            "activity": reading.activity,
-            "activity_since": reading.since,
-            # Whether a still screen means "finished" or "never asked for
-            # anything" — the same picture, and not the same news.
-            "worked": has_work_behind_it(self),
-            "resumed": self.resumed,
-            # Whether a handle EXISTS, never the handle itself: it is an
-            # internal pointer into the CLI's history and no client needs it.
-            "has_resume": self.resume is not None,
-            # Chat-mode session list only. The grid still draws every pane.
-            "archived": self.archived,
-            "account": self.account,
-            "account_label": account_label(self.account),
-            # Set only for a pane running in a git worktree of its own.
-            "folder": self.folder,
-            "branch": self.branch,
-            # Set only for a pane running on a connected computer.
-            "computer_id": self.computer_id,
-            "remote_folder": self.remote_folder,
-            # Can this pane be forked with its conversation? False for a CLI
-            # without a fork of its own — the fork then starts a fresh chat.
-            "can_fork": can_fork(self.agent),
-        }
-
-    def to_row(self) -> dict[str, Any]:
-        """This pane as ONE LINE in a list of conversations.
-
-        Deliberately not ``to_dict``: that payload walks the pane's whole
-        scrollback twice (the line count and the recap) and carries the layout
-        and prompt statistics with it. A session list polls every open
-        workspace's panes on a clock, so a dozen scrollback walks per poll is
-        the difference between a list and a stutter — and none of what it pays
-        for is a line in that list.
-
-        What survives is what the line actually shows: who this pane is, what
-        it was last asked to do, and whether it is still doing it. The activity
-        reading is the same one the grid's badge uses (:mod:`.activity`), so a
-        pane cannot say "working" in one place and "done" in the other.
-        """
-        from .task_state import row_activity
-
-        return {
-            "key": self.key,
-            # The pane's LIFETIME id, not its call-sign: T1 is handed on to a
-            # replacement pane, and a list that keys on the call-sign would
-            # quietly show the newcomer's row as the dead one's.
-            "history_id": self.history_id,
-            "name": self.name,
-            "agent": self.agent,
-            "display_name": self.display_name,
-            "accepts_prompts": accepts_prompts(self.agent),
-            "status": self.status,
-            "exit_code": self.exit_code,
-            **row_activity(self),
-            "started_at": self.started_at,
-            "last_output_at": self.last_output_at,
-            # The opening of what was last asked of it — the closest thing a
-            # terminal has to a chat's title. Capped like the full state's copy.
-            "last_prompt": self.last_prompt[:200],
-            "last_prompt_at": self.last_prompt_at,
-            # The pane's title as its header last showed it — pinned, written by
-            # the model, or the work-naming floor read off the screen on the
-            # last header poll — else the last prompt sent, else the message
-            # that opened the CLI's own conversation. From memory alone, never
-            # computed here: this list must not walk a scrollback (see above).
-            # Empty only for a pane that has been asked nothing anywhere; the
-            # list then names the CLI.
-            "recap": recap_engine.known_headline(self),
-            # Whether a readable conversation could exist for this pane at all.
-            # Whether one is actually on disk is the transcript endpoint's
-            # answer; this only says the pane holds a handle to look up.
-            "has_resume": self.resume is not None,
-            "archived": self.archived,
-            "account": self.account,
-            "account_label": account_label(self.account),
-        }
-
-    def reading(self) -> Reading:
-        """Is this pane's agent working, or has it stopped — and since when?
-
-        One place, because two clients ask: the workspace state (what a pane
-        opens with) and the pane-list poll (what it says from then on), and a
-        pane described as working by one and finished by the other is worse than
-        either answer alone.
-
-        A plain terminal reads as nothing at all. It is a shell prompt, not an
-        agent: it stands still for its whole life, so every word this vocabulary
-        has would be a claim about a job it was never given.
-        """
-        if not accepts_prompts(self.agent):
-            return NO_READING
-        return observed(self)
-
-    def to_snapshot(self) -> resume_store.SnapshotTerminal:
-        """This pane as the resume store remembers it."""
-        return resume_store.SnapshotTerminal(
-            key=self.key,
-            name=self.name,
-            agent=self.agent,
-            history_id=self.history_id,
-            archived=self.archived,
-            column=self.column,
-            slot=self.slot,
-            resume=self.resume,
-            prompts_sent=self.prompts_sent,
-            account=self.account,
-            account_pinned=self.account_pinned,
-            continuation_needed=self.resume_continuation_needed,
-            work_started_at=self.work_started_at,
-            work_pty_id=self.work_pty_id,
-            model=self.model,
-            effort=self.effort,
-            permission_mode=self.permission_mode,
-            folder=self.folder,
-            branch=self.branch,
-            fork_from=self.fork_from,
-            computer_id=self.computer_id,
-            remote_folder=self.remote_folder,
-            offload_snapshot=self.offload_snapshot,
-            running=self._counts_as_running(),
-        )
-
-    def _counts_as_running(self) -> bool:
-        """Should a reboot bring this pane's agent back?
-
-        A live agent, obviously. So is one that died with anything but a clean
-        exit: a host that went away with the machine reports an unknown code,
-        and a crash is exactly what recovery is for. An agent that exited 0
-        ended by itself (``/exit``, a finished task) and stays ended, and a
-        pane that never started keeps what the last snapshot said about it.
-        """
-        if self.status == "live":
-            return True
-        if self.status == "exited":
-            return self.exit_code != 0
-        if self.status == "pending":
-            return self.was_running
-        return False
-
-    def cwd(self, workspace_folder: str) -> str:
-        """The folder this pane's agent runs in: its own worktree, else the workspace's."""
-        return self.folder or workspace_folder
 
 
 @dataclass(slots=True)
@@ -1690,6 +1157,27 @@ class Session:
     # double-submit) recognises what is already on screen instead of opening a
     # second copy of it with every call-sign renamed around the collision.
     restored_from: str = ""
+    # The folder's trust pre-seed (see ``Registry._open_locked``): the job, and
+    # its run once begun. It is written while the grid is being drawn, and an
+    # agent starting here waits for it first.
+    trust_job: Callable[[], Coroutine[Any, Any, None]] | None = None
+    trusting: asyncio.Task[None] | None = None
+
+    def begin_trust(self) -> asyncio.Task[None] | None:
+        """Start the trust pre-seed unless it already runs; its task, if any."""
+        if self.trusting is None and self.trust_job is not None:
+            self.trusting = asyncio.create_task(self.trust_job(), name=f"ide-trust-{self.id}")
+        return self.trusting
+
+    async def until_trusted(self) -> None:
+        """Wait for the trust pre-seed, starting it if nobody has yet.
+
+        Shielded: a viewer that gives up waiting must not cancel the seeding
+        for the panes behind it.
+        """
+        task = self.begin_trust()
+        if task is not None and not task.done():
+            await asyncio.shield(task)
 
     def find(self, wanted: str) -> Terminal | None:
         """Terminal by call-sign, key, or a spoken phrase containing one.
@@ -1745,6 +1233,8 @@ class Session:
         return selected
 
     def to_dict(self) -> dict[str, Any]:
+        # One look at the account list for every pane, not one per pane.
+        labels = account_labels(t.account for t in self.terminals)
         return {
             "id": self.id,
             "project_id": self.project_id or library.project_id_for(self.folder),
@@ -1758,7 +1248,7 @@ class Session:
             # fields riding along below are coarse hints for consumers that
             # only talk ABOUT the layout; a client that renders it needs this.
             "layout": layout_tree.to_dict(self.layout) if self.layout else None,
-            "terminals": [t.to_dict() for t in self.terminals],
+            "terminals": [t.to_dict(account_labels=labels) for t in self.terminals],
         }
 
     def to_brief(self) -> dict[str, Any]:
@@ -1847,6 +1337,16 @@ class RestoreResult:
 #: dropped, which is also the one least likely to still have a human in front
 #: of it.
 MAX_WATCHERS = 8
+
+
+def _report_failure(what: str) -> Callable[[asyncio.Task[None]], None]:
+    """A done-callback that logs a background task's failure; nobody awaits it."""
+
+    def _check(task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            logger.opt(exception=exc).warning("Agentic IDE: {} failed", what)
+
+    return _check
 
 
 def _same_viewer(left: Any, right: Any) -> bool:
@@ -2076,6 +1576,54 @@ def _changed_since(top: Path, snapshot: str) -> bool:
         return False
 
 
+class _SaveThread(Executor):
+    """The one thread restore-point writes run on, in the order they were asked for.
+
+    Not the default executor: that pool is only cores + 4 threads, a workspace
+    opening fills it with spawn preparation and folder walks, and a save queued
+    behind those used to hold the registry lock for as long as they took.
+
+    A daemon thread, unlike a ``ThreadPoolExecutor`` worker, so an idle writer
+    never holds the process open at exit. Nothing is lost by that: every write
+    replaces the file atomically (an abandoned one leaves the previous file
+    whole), and the app flushes before it stops (``flush_pending_saves``).
+    """
+
+    def __init__(self) -> None:
+        self._jobs: queue.SimpleQueue[tuple[Future[Any], Callable[..., Any]]] = queue.SimpleQueue()
+        threading.Thread(target=self._work, name="ide-resume-save", daemon=True).start()
+
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future[Any]:
+        future: Future[Any] = Future()
+        self._jobs.put((future, lambda: fn(*args, **kwargs)))
+        return future
+
+    def _work(self) -> None:
+        while True:
+            future, job = self._jobs.get()
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                result = job()
+            except BaseException as exc:  # broad-except: handed to whoever awaits the future
+                future.set_exception(exc)
+            else:
+                future.set_result(result)
+
+
+_SAVE_THREAD: _SaveThread | None = None
+_SAVE_THREAD_LOCK = threading.Lock()
+
+
+def _save_executor() -> _SaveThread:
+    """The save thread, started on first use (never at boot)."""
+    global _SAVE_THREAD
+    with _SAVE_THREAD_LOCK:
+        if _SAVE_THREAD is None:
+            _SAVE_THREAD = _SaveThread()
+        return _SAVE_THREAD
+
+
 class Registry:
     """Process-wide holder of the open Agentic-IDE workspaces.
 
@@ -2101,14 +1649,25 @@ class Registry:
         # without a real pseudo-terminal (and without a coding agent installed).
         self._pty: PtyManager | None = pty_manager
         self._lock = asyncio.Lock()
-        # Held across reading the state AND writing it — see `_persist` for the
-        # interleaving that otherwise loses a freshly discovered conversation id.
+        # Held while staged saves are written to the restore point, so one pass
+        # of the background writer (or a flush) at a time adopts hook-reported
+        # conversation ids and writes — see `_persist`. Requests never take it.
         self._persist_lock = asyncio.Lock()
+        # The background write that follows a change (`_write_behind`), and
+        # whether a change since its last pass still has to reach the disk.
+        self._save_task: asyncio.Task[None] | None = None
+        self._save_due = False
+        # That task, only while it sits in its delay: what `flush_saves` may
+        # cancel once it has written everything itself, so no idle timer is
+        # left pending through shutdown.
+        self._save_sleeper: asyncio.Task[None] | None = None
         # (folder, account config dir) pairs already pre-trusted in this process.
         # A workspace of eight panes on one account would otherwise parse and
         # rewrite the same config file eight times — and that file grows to tens
         # of kilobytes on a heavy user (see dodaios.workspace.trust).
         self._pre_trusted: set[tuple[str, str]] = set()
+        # One open's trust pre-seed at a time — see `_trust_folder`.
+        self._trust_lock = asyncio.Lock()
         # One async gate per redirected account. Waiting here consumes no
         # default-executor thread; only the task that owns the gate enters the
         # synchronous setup lock in ``_prepare_spawn``. This prevents a restore
@@ -2169,6 +1728,20 @@ class Registry:
         # at startup, and the one recovery pass after a host died under us.
         self._rejoin_task: asyncio.Task[None] | None = None
         self._host_recovery: asyncio.Task[None] | None = None
+        # Work a reopen hands off so it can answer at once (the restore point
+        # write, a reopened folder's trust seed), held for the same
+        # weak-reference reason as ``_cold_start_holds``.
+        self._after_restore: set[asyncio.Task[None]] = set()
+        # A restore-point write is already scheduled and has not read the
+        # state yet, so a second reopen in the same instant rides along.
+        self._persist_queued = False
+        # (folder, agent) pairs whose machine-wide trust was seeded in this
+        # process (``_trust_folder``). Opening the same folder again then skips
+        # parsing a CLI config that runs to megabytes on a long-lived install.
+        self._trusted_folders: set[tuple[str, str]] = set()
+        # Task clocks of re-joined agents being read from their histories
+        # after a reopen (``_recover_clock_later``), two at a time.
+        self._clock_reads: asyncio.Semaphore | None = None
 
     # ---------------------------------------------------------------- state
     @property
@@ -2787,13 +2360,56 @@ class Registry:
         if manager is None or not hasattr(manager, "adopt"):
             return
         by_history = self._hosted_for(manager)
+
+        async def _rejoin(term: Terminal, info: Any) -> None:
+            if await self._adopt_one(manager, term, info, clock_later=True):
+                self._recover_clock_later(session, term)
+
+        adoptions = []
         for term in session.terminals:
             info = by_history.pop(term.history_id, None)
             if info is not None and not term.computer_id:
-                await self._adopt_one(manager, term, info)
+                adoptions.append(_rejoin(term, info))
+        # All panes at once: each re-join is a round trip to the host, and the
+        # reopen waits for every one of them — one after another, a grid of
+        # sixteen running agents waited for the sum. They touch nothing but
+        # their own pane.
+        await asyncio.gather(*adoptions)
 
-    async def _adopt_one(self, manager: Any, term: Terminal, info: Any) -> bool:
-        """Re-join ``term`` to the hosted terminal ``info``. True when it is live."""
+    def _recover_clock_later(self, session: Session, term: Terminal) -> None:
+        """Read a re-joined pane's task clock from its history after the reopen.
+
+        That read parses the pane's conversation file — up to tens of
+        megabytes for a long one — and a reopen of a grid of running agents
+        waited for every one of them before showing any. The clock is a
+        label on the pane; the pane is live without it. Two at a time, so a
+        restart re-joining dozens of agents leaves the shared worker threads
+        to the panes being opened meanwhile.
+        """
+        pty_id = term.pty_id
+        if self._clock_reads is None:
+            self._clock_reads = asyncio.Semaphore(2)
+        gate = self._clock_reads
+
+        async def _recover() -> None:
+            async with gate:
+                if term.pty_id != pty_id:
+                    return  # Another process owns this pane's clock by now.
+                await self._recover_work_start(term)
+
+        task = asyncio.get_running_loop().create_task(_recover(), name=f"ide-clock-{term.key}")
+        session.lookups.add(task)
+        task.add_done_callback(session.lookups.discard)
+
+    async def _adopt_one(
+        self, manager: Any, term: Terminal, info: Any, *, clock_later: bool = False
+    ) -> bool:
+        """Re-join ``term`` to the hosted terminal ``info``. True when it is live.
+
+        ``clock_later`` leaves reading the task clock from the pane's history
+        to the caller (``_recover_clock_later``); the pane is bound to this
+        process's clock either way.
+        """
         on_output, on_closed = self._adopted_callbacks(term)
         try:
             result = await manager.adopt(info.terminal_id, on_output, on_closed)
@@ -2830,18 +2446,26 @@ class Registry:
         term.last_output_at = time.time() if result.replay else None
         if await self._adopted_with_work(term):
             term.adopted_generation = term.process_generation
-        await self._recover_work_start(term)
+        if clock_later:
+            Registry._bind_work_clock(term)
+        else:
+            await self._recover_work_start(term)
         logger.info("Agentic IDE: {} re-joined its running agent after an app restart", term.name)
         return True
+
+    @staticmethod
+    def _bind_work_clock(term: Terminal) -> None:
+        """Keep a saved task start only for the process it was measured on."""
+        saved = term.work_started_at if term.work_pty_id == term.pty_id else 0.0
+        term.work_started_at = saved
+        term.work_pty_id = term.pty_id or ""
 
     @staticmethod
     async def _recover_work_start(term: Terminal) -> None:
         """Reconstruct existing tasks off-loop, without sending the agent input."""
         from .work_timing import recover_start
 
-        saved = term.work_started_at if term.work_pty_id == term.pty_id else 0.0
-        term.work_started_at = saved
-        term.work_pty_id = term.pty_id or ""
+        Registry._bind_work_clock(term)
         if term.resume is None:
             return
         generation = (term.process_generation, term.pty_id, term.last_submit_at)
@@ -2891,6 +2515,7 @@ class Registry:
             term.replay.feed(text)
             term.last_output_at = time.time()
             term.terminal_queries.feed(text, term.last_output_at)
+            settle_soon(term)
             for viewer in _viewers(term):
                 await viewer(text)
 
@@ -2914,11 +2539,19 @@ class Registry:
         project_id: str | None = None,
         name: str | None = None,
         computer_id: str | None = None,
+        on_placed: PlacementListener | None = None,
+        later: Callable[..., None] | None = None,
     ) -> Session:
         """Open ``folder`` as a NEW workspace with one terminal per request entry.
 
         ``requested`` entries look like ``{"agent": "claude", "name": "Mika"}``;
         the name is optional and filled from the call-sign pool.
+
+        ``later(func, *args)`` takes what opening still owes once the caller
+        has answered: the folder's trust pre-seed and the resume point (see
+        ``_open_locked``). A route passes its after-the-response queue, so the
+        window that asked draws its grid while that work runs. Without it, both
+        are under way or done when this returns, as they always were.
 
         Opening ADDS a workspace and brings it to the front; whatever was open
         stays open with its agents running. The same folder may be opened more
@@ -2930,6 +2563,12 @@ class Registry:
         there once, and only then may a pane start — its CLI never has to be
         installed on this machine. A failure closes the workspace again and
         raises :class:`PlacementError`.
+
+        With ``on_placed`` that setup runs in the background instead and this
+        returns as soon as the workspace exists: its panes show "Copying the
+        folder to ..." until they may start, and ``on_placed`` hears how it
+        ended. A large folder takes minutes to copy, and a window that waited
+        for it looked frozen the whole time.
         """
         async with self._lock:
             if not requested:
@@ -2970,21 +2609,11 @@ class Registry:
                 ):
                     raise SessionError("The workspace folder must belong to its project.")
 
-            unknown = {
-                str(r.get("agent")) for r in requested if not is_runnable(str(r.get("agent")))
-            }
-            if unknown:
-                raise SessionError(f"Unknown agent(s): {', '.join(sorted(unknown))}")
-
-            # A workspace that runs on a computer needs its CLIs THERE, not
-            # here — they are checked on the server before anything is copied.
-            launcher = remote_agent_argv if computer_id else agent_argv
-            missing = sorted(
-                {str(r.get("agent")) for r in requested if launcher(str(r.get("agent"))) is None}
-            )
-            if missing:
-                raise SessionError(" ".join(_unavailable(m) for m in missing))
+            _require_clis(sorted({str(r.get("agent")) for r in requested}), computer_id)
             placing = self._placing_note(computer_id) if computer_id else ""
+            # The seat each distinct pick lands on, asked once: every answer
+            # reads the account store, and the panes of one CLI ask alike.
+            seats: dict[tuple[str, str | None], str | None] = {}
 
             # Call-signs count from T1 WITHIN this workspace, and every
             # workspace counts from T1 again. That is the whole promise of a
@@ -3003,7 +2632,10 @@ class Registry:
                 terminal_name = _unique_name(wanted, used)
                 used.add(normalize(terminal_name))
                 requested_account = _requested_account(entry)
-                resolved_account = resolve_account(agent, requested_account)
+                seat = (agent, requested_account)
+                if seat not in seats:
+                    seats[seat] = resolve_account(agent, requested_account)
+                resolved_account = seats[seat]
                 terminals.append(
                     Terminal(
                         key=normalize(terminal_name) or f"t{index}",
@@ -3043,6 +2675,7 @@ class Registry:
                 name=name,
                 project_id=project_id,
                 grid=True,
+                later=later,
             )
             logger.info(
                 "Agentic IDE session started: {} terminals in {}",
@@ -3050,13 +2683,10 @@ class Registry:
                 root,
             )
         if computer_id:
-            try:
-                await self._place_new(session, list(session.terminals), computer_id)
-            except BaseException:
-                # Also when the request itself was cancelled: a workspace whose
-                # panes can never start is closed rather than left behind.
-                await self.end(session.id)
-                raise
+            await background_placement.place_or_undo(
+                self, session, list(session.terminals), computer_id, on_placed,
+                lambda: self.end(session.id),
+            )
         return session
 
     # ------------------------------------------------------- workspace helpers
@@ -3109,6 +2739,7 @@ class Registry:
         workspace_id: str | None = None,
         project_id: str | None = None,
         grid: bool = False,
+        later: Callable[..., None] | None = None,
     ) -> Session:
         """Turn a prepared list of panes into a NEW open workspace, at the front.
 
@@ -3117,17 +2748,11 @@ class Registry:
         project probe, the trust pre-seed, the codebase index — so a resumed
         workspace can never quietly differ from a freshly opened one. Both
         callers hold ``self._lock``.
+
+        With ``later`` (see ``start``) the trust pre-seed and the resume point
+        are handed to it instead of being begun here.
         """
         profile = await asyncio.to_thread(probe_project, root)
-
-        # Pre-seed agent trust for this folder so no terminal stops on a
-        # "do you trust this directory?" dialog the user cannot see coming.
-        try:
-            from dodaios.workspace.trust import ensure_trusted
-
-            await asyncio.to_thread(ensure_trusted, root, sorted({t.agent for t in terminals}))
-        except Exception as exc:  # noqa: BLE001 - trust is a convenience
-            logger.warning("Agentic IDE: pre-trust failed: {}", exc)
 
         session = Session(
             id=workspace_id or f"ide_{uuid4().hex[:12]}",
@@ -3148,17 +2773,33 @@ class Registry:
             self._row_major_grid(session)
         self._sessions[session.id] = session
         self._focus_locked(session)
-        # Start indexing the codebase NOW, in a background thread, so the
-        # first spoken instruction can already point the agent at real files
-        # (@path). Deliberately fire-and-forget: nothing waits for it, and a
-        # workspace whose walk is still running just gets a prompt without
-        # file references (AP-26 — no heavy work on an interactive path).
-        try:
-            from . import file_index
-
-            file_index.prime_index(str(root))
-        except Exception as exc:  # noqa: BLE001 - the index is a convenience
-            logger.warning("Agentic IDE: file index not primed: {}", exc)
+        # Pre-seed agent trust for this folder so no terminal stops on a
+        # "do you trust this directory?" dialog the user cannot see coming.
+        # Only an agent's START reads that answer, so it is written while the
+        # grid is being drawn and every spawn waits for it (`_attach_locked`).
+        # Awaited here it held the new workspace back by a parse of each CLI's
+        # whole config: 12 ms for a 2.7 MB file that already trusted the folder,
+        # 52 ms to add a new worktree to it, and that file only grows.
+        session.trust_job = functools.partial(
+            self._trust_folder, root, sorted({t.agent for t in terminals})
+        )
+        if later is None:
+            session.begin_trust()
+        # Index the codebase for @path suggestions once the grid is drawn and
+        # its first agents are starting, not before. The walk is a Python loop
+        # over every file (365 ms for 20 000 files) that holds the interpreter
+        # lock against the event loop: started here, it doubled the answer to a
+        # 16-pane workspace on a new worktree and moved its first agent's start
+        # from 0.14 s to 0.8 s. A spoken instruction comes later than this, and
+        # a look-up that needs the index sooner primes it itself
+        # (`briefs.repo_facts`). Still fire-and-forget: a workspace whose walk
+        # is unfinished gets a prompt without file references (AP-26). The
+        # walk runs through the boot queue (ADR-0049): a start that restores
+        # several workspaces walks them one at a time, after the wake-model
+        # gate and behind the window's requests, instead of all at once.
+        asyncio.get_running_loop().call_later(
+            FILE_INDEX_AFTER_OPEN_S, self._queue_file_index, session.id, str(root)
+        )
         # Start watching the panes for the moment they stop working. Here rather
         # than at boot (AP-26): an install whose user never opens the IDE never
         # runs the sweep at all, and the sweep finishes by itself once the last
@@ -3175,8 +2816,118 @@ class Registry:
             seat_switch.start(self)
         except Exception as exc:  # noqa: BLE001 - switching seats is additive
             logger.warning("Agentic IDE: seat watch not started: {}", exc)
-        await self._persist()
+        if later is None:
+            await self._persist()
+        else:
+            # Awaited here, both stood in front of the answer, and both are
+            # interpreter-bound (parsing a CLI config of megabytes, snapshotting
+            # every open workspace), so even begun beside it they slowed it
+            # down. Begun right after it, they overlap with the window drawing
+            # the grid; a pane that attaches sooner begins the seeding itself
+            # (`Session.until_trusted`).
+            later(self._after_open, session)
         return session
+
+    async def _after_open(self, session: Session) -> None:
+        """What opening ``session`` still owed when its caller answered.
+
+        The trust first and alone: the panes' starts wait for it, nothing waits
+        for the resume point, and side by side they slowed each other down.
+        """
+        await session.until_trusted()
+        await self._persist()
+
+    async def _trust_folder(self, root: Path, agents: list[str]) -> None:
+        """Mark ``root`` trusted for ``agents`` in each CLI's own config.
+
+        One workspace's seeding at a time. It runs after its workspace opened
+        now, so two opens close together (a restore brings several back) would
+        otherwise read and rewrite the same config file side by side, and one
+        folder would lose its entry. An async lock, so a waiter holds no worker
+        thread the panes' own start-up needs.
+        """
+        folder = os.path.normcase(str(root))
+        async with self._trust_lock:
+            # Once per folder and CLI per process: reopening a folder trusted
+            # earlier would otherwise parse a CLI config of megabytes again.
+            pending = [agent for agent in agents if (folder, agent) not in self._trusted_folders]
+            if not pending:
+                return
+            try:
+                from dodaios.workspace.trust import ensure_trusted
+
+                results = await asyncio.to_thread(ensure_trusted, root, pending)
+                # Only what really landed: a failed seed is tried again next time.
+                self._trusted_folders.update(
+                    (folder, result.agent) for result in results or () if result.ok
+                )
+            except Exception as exc:  # broad-except: trust is a convenience
+                logger.warning("Agentic IDE: pre-trust failed: {}", exc)
+
+    def _queue_file_index(self, workspace_id: str, root: str) -> None:
+        """Queue the workspace's file index walk on the boot queue."""
+        if workspace_id not in self._sessions:
+            return
+        try:
+            from dodaios.core import boot_queue
+
+            # LATER: behind everything else queued at start (brain, ambient
+            # loops, routes, scans). A search before the walk ran builds the
+            # index on demand.
+            boot_queue.submit(
+                f"file-index:{workspace_id}",
+                functools.partial(self._build_file_index, workspace_id, root),
+                priority=boot_queue.LATER,
+            )
+        except Exception as exc:  # broad-except: the index is a convenience
+            logger.warning("Agentic IDE: file index not queued: {}", exc)
+
+    async def _build_file_index(self, workspace_id: str, root: str) -> None:
+        """Walk the workspace's files, unless it closed again while the walk waited."""
+        if workspace_id not in self._sessions:
+            return
+        try:
+            from . import file_index
+
+            await asyncio.to_thread(file_index.build_index_now, root)
+        except Exception as exc:  # broad-except: the index is a convenience
+            logger.warning("Agentic IDE: file index not built: {}", exc)
+
+    def _persist_soon(self) -> None:
+        """Write the restore point right after a reopen has answered.
+
+        A reopen changes nothing the file must hold before the user sees the
+        grid: until this lands, the workspace is still remembered as closed,
+        which is exactly what reopening it again recovers from. Reopens in the
+        same instant share one write.
+        """
+        if self._persist_queued:
+            return
+        self._persist_queued = True
+
+        async def _write() -> None:
+            # Cleared BEFORE the write reads the state (under the persist
+            # lock), so a reopen landing while this waits is either read by
+            # this write or schedules the next one — never neither.
+            self._persist_queued = False
+            await self._persist()
+
+        self._after_reopen(_write(), "ide-restore-point")
+
+    def _after_reopen(self, work: Coroutine[Any, Any, None], name: str) -> asyncio.Task[None]:
+        """Run ``work`` after the reopen answered; held, and logged if it fails."""
+        task = asyncio.get_running_loop().create_task(work, name=name)
+        self._after_restore.add(task)
+
+        def _done(finished: asyncio.Task[None]) -> None:
+            self._after_restore.discard(finished)
+            if not finished.cancelled() and finished.exception() is not None:
+                logger.warning(
+                    "Agentic IDE: {} failed after a reopen: {}", name, finished.exception()
+                )
+
+        task.add_done_callback(_done)
+        return task
 
     async def restore(self, snapshot: resume_store.Snapshot) -> RestoreResult:
         """Reopen the workspaces that were OPEN last, starting nothing.
@@ -3233,7 +2984,7 @@ class Registry:
             for space in wanted:
                 try:
                     session = await self._restore_one_locked(space)
-                except SessionError as exc:
+                except SessionError as exc:  # reported to the caller in ``skipped``
                     skipped.append((space.folder, str(exc)))
                     continue
                 if session is None:
@@ -3253,7 +3004,9 @@ class Registry:
             # back.
             if restored:
                 self._focus_locked(was_on_screen or restored[0])
-            await self._persist()
+            # One write for the whole restore point, after the answer, rather
+            # than one per workspace and another here before it.
+            self._persist_soon()
             logger.info(
                 "Agentic IDE resumed {} workspace(s), {} terminal(s); {} skipped",
                 len(restored),
@@ -3308,7 +3061,13 @@ class Registry:
         return wanted
 
     async def restore_workspace(self, workspace_id: str) -> Session:
-        """Explicitly reopen one saved workspace, preserving every session ID."""
+        """Explicitly reopen one saved workspace, preserving every session ID.
+
+        Answers as soon as the panes exist. Nothing here starts an agent, so
+        the work that used to stand between the click and the grid — two
+        restore-point writes and the folder's trust seed — happens after the
+        answer (see ``_open_locked``: the trust job and ``_persist_soon``).
+        """
         async with self._lock:
             existing = self.get(workspace_id)
             if existing is not None:
@@ -3328,7 +3087,7 @@ class Registry:
             session = await self._restore_one_locked(saved)
             if session is None:
                 raise SessionError("That saved workspace could not be reopened.")
-            await self._persist()
+            self._persist_soon()
             return session
 
     async def reorder_workspaces(self, workspace_ids: list[str]) -> list[Session]:
@@ -3372,20 +3131,27 @@ class Registry:
     async def _restore_one_locked(self, space: resume_store.SnapshotWorkspace) -> Session | None:
         """Reopen one remembered workspace. Caller holds the lock."""
         root = Path(space.folder).expanduser()  # noqa: ASYNC240
-        try:
-            if not await asyncio.to_thread(root.is_dir):
-                raise SessionError(
-                    f"{root} is no longer on this machine — that workspace cannot be reopened."
-                )
-        except OSError as exc:
-            raise SessionError(f"Cannot open {root}: {exc}") from exc
+        # Every pane re-validates its account and its worktree against the
+        # disk. That is a read of the account store per pane, plus two stats
+        # for a pane in a worktree — so all of it happens in ONE worker
+        # thread, and each distinct account is resolved once rather than once
+        # per pane. Run on the loop, a reopened grid of sixteen panes paid for
+        # dozens of small reads with every other request waiting behind them.
+        accounts: dict[tuple[str, str | None], str | None] = {}
+
+        def _account(agent: str, remembered: str | None) -> str | None:
+            key = (agent, remembered)
+            if key not in accounts:
+                accounts[key] = resolve_account(agent, remembered)
+            return accounts[key]
 
         def _restored(index: int, entry: resume_store.SnapshotTerminal) -> Terminal:
             # The remembered account, re-validated: a pane must come back on
             # the subscription whose history holds its conversation, and an
             # account deleted in the meantime falls back to the active one
             # rather than failing the reopen.
-            account = resolve_account(entry.agent, entry.account)
+            account = _account(entry.agent, entry.account)
+            worktree = bool(entry.folder) and Path(entry.folder).is_dir()
             return Terminal(
                 key=entry.key or normalize(entry.name) or f"t{index}",
                 name=entry.name,
@@ -3415,8 +3181,8 @@ class Registry:
                 # A worktree deleted in the meantime would leave the agent with
                 # no folder to start in; the pane then falls back to the
                 # workspace folder rather than failing the reopen.
-                folder=entry.folder if entry.folder and Path(entry.folder).is_dir() else "",
-                branch=entry.branch if entry.folder and Path(entry.folder).is_dir() else "",
+                folder=entry.folder if worktree else "",
+                branch=entry.branch if worktree else "",
                 fork_from=entry.fork_from,
                 # A pane saved while its folder was still being copied has no
                 # folder on that computer to start in; it comes back here.
@@ -3426,7 +3192,19 @@ class Registry:
                 was_running=entry.running,
             )
 
-        terminals = [_restored(index, entry) for index, entry in enumerate(space.terminals)]
+        def _prepared() -> list[Terminal]:
+            # Off the event loop: on a network share or a spun-down drive a
+            # stat can block for seconds.
+            if not root.is_dir():
+                raise SessionError(
+                    f"{root} is no longer on this machine — that workspace cannot be reopened."
+                )
+            return [_restored(index, entry) for index, entry in enumerate(space.terminals)]
+
+        try:
+            terminals = await asyncio.to_thread(_prepared)
+        except OSError as exc:
+            raise SessionError(f"Cannot open {root}: {exc}") from exc
         # A snapshot remembers the call-signs each workspace had. Another one may
         # hold them now, and two panes answering to one name would make every
         # spoken instruction ambiguous — so a collision is renamed here. Only the
@@ -3518,11 +3296,16 @@ class Registry:
             if session is None:
                 raise SessionError("That workspace is not open any more.")
             self._focus_locked(session)
-            # The front workspace is the one worth offering back after a
-            # restart, so switching re-points the restore snapshot at it.
-            await self._persist()
-            logger.info("Agentic IDE: switched to {}", session.folder)
-            return session
+        # The front workspace is the one worth offering back after a restart, so
+        # the restore snapshot is re-pointed at it: captured outside the lock and
+        # written behind (``_persist``), so a switch never waits on the disk.
+        await self._persist()
+        logger.info("Agentic IDE: switched to {}", session.folder)
+        return session
+
+    async def restore_point_settled(self) -> None:
+        """Wait until the restore point holds every change made so far."""
+        await self.flush_saves()
 
     async def rename(self, workspace_id: str, name: str) -> Session:
         """Rename one workspace tab without changing its folder or agents."""
@@ -3576,10 +3359,14 @@ class Registry:
             closed = workspace_id in self._sessions
             if closed:
                 await self._close_locked(workspace_id)
-        # Under the persist lock so a save that read the old state cannot land
-        # after the record is gone and write it straight back.
+        # Saves staged while it was open are written by `forget` BEFORE it
+        # removes the record, so none of them can land afterwards and write it
+        # straight back; the persist lock keeps a writer pass (which may stage
+        # once more) from interleaving with the removal.
         async with self._persist_lock:
-            forgotten = await asyncio.to_thread(resume_store.forget, session_ids={workspace_id})
+            forgotten = await asyncio.get_running_loop().run_in_executor(
+                _save_executor(), lambda: resume_store.forget(session_ids={workspace_id})
+            )
         return closed or forgotten > 0
 
     async def close_all(self) -> int:
@@ -3593,30 +3380,34 @@ class Registry:
                 await self._close_locked(workspace_id)
             return count
 
-    def _sync_hooked_session(self, term: Terminal) -> None:
+    def _sync_hooked_session(self, term: Terminal) -> bool:
         """Adopt the conversation id the pane's session hook last reported.
 
         Runs off the loop (one small file read). A pane whose hook never fired
-        keeps the id it was launched with.
+        keeps the id it was launched with. True when the id changed.
         """
         latest = pane_sessions.latest_session(term.history_id)
         if latest is None:
-            return
+            return False
         session_id, at = latest
         if term.resume is not None and term.resume.id == session_id:
-            return
+            return False
         term.resume = ResumeHandle("claude_session", session_id, at or time.time())
         logger.info(
             "Agentic IDE: {} is now on conversation {} (reported by its session hook)",
             term.name,
             session_id[:8],
         )
+        return True
 
-    def _sync_hooked_sessions(self) -> None:
+    def _sync_hooked_sessions(self) -> bool:
+        """Adopt every pane's hook-reported conversation id; True if any changed."""
+        changed = False
         for session in list(self._sessions.values()):
             for term in list(session.terminals):
                 if not term.computer_id and reports_session_starts(term.agent):
-                    self._sync_hooked_session(term)
+                    changed = self._sync_hooked_session(term) or changed
+        return changed
 
     def runtime_status(self) -> dict[str, Any]:
         """Where the agents run right now, for the UI and ``jarvis api``.
@@ -3694,29 +3485,109 @@ class Registry:
         )
 
     async def _persist(self) -> None:
-        """Record the workspace so it can be offered back later.
+        """Record the workspaces so they can be offered back later.
 
-        Best-effort and off the event loop. A resume point is a convenience;
-        failing to write one must never break the workspace that is running
-        perfectly well right now.
+        Returns at once: the state is captured NOW, in memory, and written to
+        disk a moment later by a background task. Every grid action used to
+        await the whole save here — read and merge the restore point, write
+        it, both through the shared thread pool — mostly while holding the
+        registry lock, so switching a workspace or dragging a seam took as long
+        as a disk write behind whatever else the pool was doing, and opening a
+        workspace of twelve panes wrote the file thirteen times in a row.
 
-        **Reading the state and writing it are one indivisible step.** Without
-        that they interleave, and the interleaving loses exactly the valuable
-        part: a pane connecting collects the state and then hands it to a thread,
-        and if the background lookup finds a Codex conversation id in that gap and
-        writes it, the older collected state lands afterwards and erases it.
-        Serialising build-and-write means a later save always reads a state newer
-        than the one the previous save stored.
+        **The state is captured at the call, not at the write.** That keeps
+        every ordering the synchronous save had: snapshots are staged in the
+        order the changes happened and written in that order
+        (``resume_store.flush``), so an older state can never land after a
+        newer one — the interleaving that once lost a freshly discovered Codex
+        conversation id — and a workspace closed right after a change still
+        reaches the file with that change. Readers in this process see staged
+        saves immediately (``resume_store.load``).
+
+        Best-effort: a resume point is a convenience, and failing to write one
+        must never break the workspace that is running perfectly well right
+        now. A change reaches the disk within ``RESUME_SAVE_DELAY_S`` plus one
+        write; shutdown writes what is left (``flush_saves``).
+
+        Every grid change passes through here, so this is also where connected
+        windows hear that the IDE state and the project tree changed (one
+        coalesced notice each, ``dodaios.core.view_invalidation``).
+        """
+        view_invalidation.invalidate(view_invalidation.TOPIC_IDE_STATE)
+        view_invalidation.invalidate(view_invalidation.TOPIC_IDE_PROJECTS)
+        if self._stage():
+            self._save_due = True
+            if self._save_task is None or self._save_task.done():
+                self._save_task = asyncio.get_running_loop().create_task(
+                    self._write_behind(), name="ide-resume-save"
+                )
+
+    def _stage(self) -> bool:
+        """Hand the current state to the restore point's queue. False when nothing is open."""
+        snapshot = self.snapshot()
+        if snapshot is None:
+            return False
+        try:
+            resume_store.stage(snapshot)
+        except Exception as exc:  # broad-except: the workspace comes first
+            logger.warning("Agentic IDE: resume snapshot not staged: {}", exc)
+            return False
+        return True
+
+    async def _write_behind(self) -> None:
+        """Write staged saves a moment after the first change of a burst, until none are due."""
+        me = asyncio.current_task()
+        try:
+            while self._save_due:
+                self._save_sleeper = me
+                try:
+                    await asyncio.sleep(RESUME_SAVE_DELAY_S)
+                finally:
+                    self._save_sleeper = None
+                async with self._persist_lock:
+                    if self._save_due:
+                        await self._write_staged()
+        finally:
+            if self._save_task is me:
+                self._save_task = None
+
+    async def _write_staged(self) -> None:
+        """One pass of the writer. Caller holds ``_persist_lock``.
+
+        Adopts the conversation ids the panes' session hooks reported first,
+        as every save did — and stages once more only if that changed one, so
+        the pass stays one write. Both steps run on the save thread, never on
+        the shared pool.
+        """
+        self._save_due = False
+        loop = asyncio.get_running_loop()
+        try:
+            if await loop.run_in_executor(_save_executor(), self._sync_hooked_sessions):
+                self._stage()
+        except Exception as exc:  # broad-except: what is staged is still worth writing
+            logger.warning("Agentic IDE: session hook ids not read before the save: {}", exc)
+        try:
+            await loop.run_in_executor(_save_executor(), resume_store.flush)
+        except Exception as exc:  # broad-except: the workspace comes first
+            logger.warning("Agentic IDE: resume snapshot not written: {}", exc)
+
+    async def flush_saves(self) -> None:
+        """Write everything staged now instead of after the usual delay.
+
+        For shutdown: the app awaits this (``flush_pending_saves``) before it
+        tears anything down, so a change made just before quitting is not lost
+        to the delay. Safe to call at any time and more than once.
         """
         async with self._persist_lock:
-            await asyncio.to_thread(self._sync_hooked_sessions)
-            snapshot = self.snapshot()
-            if snapshot is None:
-                return
-            try:
-                await asyncio.to_thread(resume_store.save, snapshot)
-            except Exception as exc:  # noqa: BLE001 - the workspace comes first
-                logger.warning("Agentic IDE: resume snapshot not written: {}", exc)
+            await self._write_staged()
+        sleeper = self._save_sleeper
+        if sleeper is not None and not self._save_due:
+            # It was only waiting to write what was just written. Let go of it
+            # first, so a change arriving before the cancel is processed
+            # starts a writer of its own instead of counting on this one.
+            if self._save_task is sleeper:
+                self._save_task = None
+            sleeper.cancel()
 
     async def persist_resume_activity(self) -> None:
         """Checkpoint the "was working" evidence the bell and the resume use.
@@ -3819,7 +3690,11 @@ class Registry:
             # by itself at the next start: the user shut everything down on
             # purpose (see ``boot_restore``).
             try:
-                await asyncio.to_thread(resume_store.note_all_closed)
+                # On the save thread rather than the shared pool: closing the
+                # last tab must not queue behind spawn preparation.
+                await asyncio.get_running_loop().run_in_executor(
+                    _save_executor(), resume_store.note_all_closed
+                )
             except Exception as exc:  # noqa: BLE001 - closing must always succeed
                 logger.warning("Agentic IDE: could not record that everything closed: {}", exc)
         logger.info("Agentic IDE session ended: {}", session.id)
@@ -3941,6 +3816,18 @@ class Registry:
             else:
                 gate.release()
 
+    def _start_slot(self, session: Session, term: Terminal) -> AbstractAsyncContextManager[None]:
+        """The cold-start slot ``term``'s start takes — none for a plain terminal.
+
+        A shell loads no plugins or MCP servers, the burst the slots exist for,
+        and its prompt (`user@host:~$`) is no agent's input line: it held its
+        slot to the ceiling, and the panes behind one started
+        ``COLD_START_HOLD_MAX_S`` late.
+        """
+        if not is_coding_agent(term.agent):
+            return nullcontext()
+        return self._cold_start_slot(ready=lambda: self._prompt_ready_then_settle(session, term))
+
     def _hold_cold_start_slot(
         self, gate: asyncio.Semaphore, ready: Callable[[], Awaitable[bool]] | None
     ) -> None:
@@ -3986,12 +3873,37 @@ class Registry:
         still appears only once it has loaded, and loading is what the slot
         is for.
         """
+        return await self._input_line_shown(term, COLD_START_HOLD_MAX_S)
+
+    async def _input_line_shown(self, term: Terminal, timeout_s: float) -> bool:
+        """Wait, bounded, until ``term`` paints its input line.
+
+        Woken by the pane's output (``Terminal.output_seen``): polled every
+        ``READY_POLL_S``, each cold-start slot outlived the line by an eighth of
+        a second on average, once per wave of a grid that opens in waves. The
+        poll stays as a ceiling, since the status it also reads has no output.
+        """
         from . import fleet_actions
 
-        ready = await fleet_actions.wait_for_input_line(
-            session, [term.name], timeout_s=COLD_START_HOLD_MAX_S
-        )
-        return term.name in ready
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(0.0, timeout_s)
+        wake = term.output_seen
+        while True:
+            # Cleared BEFORE looking, so output landing after the look is
+            # never missed by the wait below.
+            wake.clear()
+            if fleet_actions.input_line_visible(term):
+                return True
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            try:
+                await asyncio.wait_for(
+                    wake.wait(), timeout=min(remaining, fleet_actions.READY_POLL_S)
+                )
+            except TimeoutError:
+                # No output in that window; look again for a status change.
+                continue
 
     async def _prompt_ready_then_settle(self, session: Session, term: Terminal) -> bool:
         """Wait for the input line, then repaint a pane resized while it loaded.
@@ -4017,9 +3929,10 @@ class Registry:
             and term.pty_rows
         ):
             term.resized_while_booting = False
-            # Shielded: the slot's ceiling may cancel this wait, and a nudge
-            # cut between its two resizes leaves the PTY a row short.
-            await asyncio.shield(self._nudge_repaint(term, term.pty_cols, term.pty_rows))
+            # Not waited for: the next pane's slot has nothing to do with this
+            # one's repaint, and the nudge finishes on its own task, where the
+            # slot's ceiling cannot cut it between its two resizes.
+            self._nudge_repaint(term, term.pty_cols, term.pty_rows)
         return ready
 
     async def _acquire_agent_cold_start(self, term: Terminal) -> asyncio.Semaphore | None:
@@ -4403,8 +4316,10 @@ class Registry:
             if needs_repaint:
                 # Either the tail lost its opening frame, or its cursor moves
                 # belong to another geometry. Neither can rebuild this viewer.
-                # Ask for a fresh paint instead of hoping one arrives.
-                await self._nudge_repaint(term, cols, rows)
+                # Ask for a fresh paint instead of hoping one arrives — after
+                # the replay went out, so the repaint lands on top of it, and
+                # without waiting for the nudge to finish (see the method).
+                self._nudge_repaint(term, cols, rows)
             logger.debug("Agentic IDE: {} re-joined a running agent", term.name)
             return term
 
@@ -4551,15 +4466,16 @@ class Registry:
             term.replay.feed(text)
             term.last_output_at = time.time()
             term.terminal_queries.feed(text, term.last_output_at)
-            # To EVERY viewer, not only the newest one. A pane open in two
-            # places has two screens and both are supposed to show the same
-            # agent; sending to one of them is how a window ends up frozen
-            # while the work behind it runs on.
+            settle_soon(term)
+            term.output_seen.set()
+            # Every viewer must receive the output, including secondary windows.
             for viewer in _viewers(term):
                 await viewer(text)
 
         async def _closed(_tid: str, code: int) -> None:
             nonlocal recovered
+            if term.pty_id and term.pty_id != _tid:
+                return  # A delayed exit belongs to the pane's previous process.
             term.pty_id = None
             if code == _HOST_LOST_CODE and self._host_went_away():
                 # Not this agent failing: the host holding it went away. It is
@@ -4626,7 +4542,7 @@ class Registry:
         # pile-up is coding CLIs BOOTING — plugins, hooks, an `npx` process tree
         # per MCP server. The account gate is async so waiters do not occupy the
         # shared executor while one thread owns the filesystem setup lock.
-        redirected_home = _redirected_home(term)
+        redirected_home = await _home_once_trusted(session, term)
         # Recorded ON THE PANE, not only raised. A refusal here is the SAME kind
         # of "this cannot start" as a missing binary or a spawn that threw, and
         # both of those mark the pane before they raise. Left unmarked, the pane
@@ -4711,9 +4627,7 @@ class Registry:
             agent_start_gate = await self._acquire_agent_cold_start(term)
             # One of a few starts at a time (see COLD_START_LIMIT), and the
             # slot stays taken until this pane's input line appears.
-            async with self._cold_start_slot(
-                ready=lambda: self._prompt_ready_then_settle(session, term)
-            ):
+            async with self._start_slot(session, term):
                 try:
                     identity = "pane:" + term.history_id
                     if term.stopping or self._locate(identity, session.id) != (session, term):
@@ -4805,17 +4719,32 @@ class Registry:
         # did. Everything it is about to draw is a CLI painting itself, not an
         # agent working — see the field.
         if agent_start_gate is not None:
-            from . import fleet_actions
+            self._hold_agent_start_gate(term, agent_start_gate)
+        if term.resume is None and can_resume(term.agent) and not term.computer_id:
+            # A CLI that cannot be told its session id (Codex): find out which
+            # one it just created, shortly from now. (Not on a remote pane:
+            # its history is on that computer, not in this machine's folders.)
+            self._schedule_lookup(session, term, term.cwd(session.folder), term.started_at)
+        await self._persist()
+        return term
 
+    def _hold_agent_start_gate(self, term: Terminal, gate: asyncio.Semaphore) -> None:
+        """Give this CLI/account's boot slot back once the pane's input line shows.
+
+        On a task of its own, like ``_hold_cold_start_slot``: the slot gates
+        the NEXT pane of this account, not this pane's viewer. Awaited inside
+        the attach, it kept such a resumed pane's socket silent until the CLI
+        had booted (up to ``READY_TIMEOUT_S``): no handshake, no size report,
+        and its viewer's resize read only after the agent had booted at the
+        provisional size. The ``finally`` gives the slot back whatever happens.
+        """
+        from . import fleet_actions
+
+        async def _hold() -> None:
             try:
                 # The input line, not full prompt readiness: the slot guards
                 # the shared store's boot, which is over once the line exists.
-                ready = await fleet_actions.wait_for_input_line(
-                    session,
-                    [term.name],
-                    timeout_s=fleet_actions.READY_TIMEOUT_S,
-                )
-                if term.name not in ready:
+                if not await self._input_line_shown(term, fleet_actions.READY_TIMEOUT_S):
                     # Never strand the remaining panes behind a CLI that stopped
                     # on login, trust, or an unknown future startup screen. Prompt
                     # delivery still waits independently and therefore stays safe.
@@ -4826,14 +4755,12 @@ class Registry:
                         term.display_name,
                     )
             finally:
-                agent_start_gate.release()
-        if term.resume is None and can_resume(term.agent) and not term.computer_id:
-            # A CLI that cannot be told its session id (Codex): find out which
-            # one it just created, shortly from now. (Not on a remote pane:
-            # its history is on that computer, not in this machine's folders.)
-            self._schedule_lookup(session, term, term.cwd(session.folder), term.started_at)
-        await self._persist()
-        return term
+                gate.release()
+
+        task = asyncio.get_running_loop().create_task(_hold(), name="agent-start-hold")
+        self._cold_start_holds.add(task)
+        task.add_done_callback(self._cold_start_holds.discard)
+        task.add_done_callback(_report_failure(f"{term.name}'s boot-slot hold"))
 
     def _prepare_spawn(self, term: Terminal, folder: str) -> dict[str, str] | None:
         """Everything this pane's agent needs on disk, then its environment.
@@ -5132,7 +5059,7 @@ class Registry:
                 return True
         return False
 
-    async def _nudge_repaint(self, term: Terminal, cols: int, rows: int) -> None:
+    def _nudge_repaint(self, term: Terminal, cols: int, rows: int) -> None:
         """Ask the agent in ``term`` to draw its whole interface again.
 
         A terminal protocol has no "please repaint": the drawing side decides
@@ -5150,15 +5077,63 @@ class Registry:
         could not have been repaired anyway, and that must not cost the user
         the reconnect itself.
 
-        A full-screen agent may let a nudge pass without redrawing (see
-        ``REPAINT_CONFIRM_S``), so for one the answer is checked in the
-        background and the nudge repeated — off the caller's path, because
-        the caller holds the registry lock every other pane's attach waits on.
+        **Only the shrink happens before this returns.** Awaiting the
+        ``REPAINT_NUDGE_S`` hold kept every re-join whose replay cannot stand
+        alone (any agent that has worked for a few minutes) from answering its
+        socket, and a starting grid's next pane from its slot. The restore,
+        and for a full-screen agent the check that the repaint came (see
+        ``REPAINT_CONFIRM_S``), follow on a task of their own.
         """
         clears_before = term.replay.clears
-        if not await self._resize_there_and_back(term, cols, rows):
+        nudge = self._nudge_down(term, cols, rows)
+        if nudge is None:
             return
-        self._watch_repaint(term, clears_before)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # Nothing to wait on (a synchronous caller): put the size back now.
+            # The agent may then see no change and skip the repaint, which is
+            # the most a caller without a loop can be offered.
+            self._nudge_back(term, nudge)
+            return
+        # The newest request for a pane retires the checks before it (see
+        # ``_watch_repaint``).
+        token = object()
+        self._repaint_check_by_pane[term.key] = token
+        task = loop.create_task(self._finish_repaint(term, nudge, clears_before, token))
+        self._keep_repaint_task(term, task, token)
+
+    async def _finish_repaint(
+        self, term: Terminal, nudge: _Nudge, clears_before: int, token: object
+    ) -> None:
+        """The rest of :meth:`_nudge_repaint`: put the size back, then check."""
+        try:
+            await asyncio.sleep(REPAINT_NUDGE_S)
+        except asyncio.CancelledError:
+            # The app is stopping this task, not the nudge: a pane left a row
+            # short would stay that way.
+            self._nudge_back(term, nudge)
+            raise
+        if not self._nudge_back(term, nudge):
+            return
+        if not term.replay.holds_screen:
+            # The same answer ``_watch_repaint`` gives: nothing to wait for on
+            # a line-mode CLI, and a full-screen one still loading is settled
+            # once it has booted.
+            term.resized_while_booting = True
+            return
+        await self._confirm_repaint(term, clears_before, token)
+
+    def _keep_repaint_task(self, term: Terminal, task: asyncio.Task[None], token: object) -> None:
+        """Hold ``task`` until it ends, then drop the pane's token if still its."""
+        self._repaint_checks.add(task)
+        task.add_done_callback(self._repaint_checks.discard)
+
+        def _forget(_done: asyncio.Task[None], key: str = term.key) -> None:
+            if self._repaint_check_by_pane.get(key) is token:
+                del self._repaint_check_by_pane[key]
+
+        task.add_done_callback(_forget)
 
     def _watch_repaint(self, term: Terminal, clears_before: int) -> None:
         """Check in the background that a size change was answered by a repaint.
@@ -5185,14 +5160,7 @@ class Registry:
         token = object()
         self._repaint_check_by_pane[term.key] = token
         task = loop.create_task(self._confirm_repaint(term, clears_before, token))
-        self._repaint_checks.add(task)
-        task.add_done_callback(self._repaint_checks.discard)
-
-        def _forget(_done: asyncio.Task[None], key: str = term.key) -> None:
-            if self._repaint_check_by_pane.get(key) is token:
-                del self._repaint_check_by_pane[key]
-
-        task.add_done_callback(_forget)
+        self._keep_repaint_task(term, task, token)
 
     async def _confirm_repaint(
         self, term: Terminal, clears_before: int, token: object | None = None
@@ -5246,31 +5214,47 @@ class Registry:
         the sizes agreed. The agent kept formatting for a width nobody showed:
         rows drawn over rows, word tails left behind (reported 2026-09-29).
         """
+        nudge = self._nudge_down(term, cols, rows)
+        if nudge is None:
+            return False
+        try:
+            await asyncio.sleep(REPAINT_NUDGE_S)
+        except asyncio.CancelledError:
+            # Whoever cancels this wanted the wait gone, not a pane a row short.
+            self._nudge_back(term, nudge)
+            raise
+        return self._nudge_back(term, nudge)
+
+    def _nudge_down(self, term: Terminal, cols: int, rows: int) -> _Nudge | None:
+        """A nudge's first half: the pane's height one row short. None if it failed."""
         pty_id = term.pty_id
         if not pty_id:
-            return False
+            return None
         # The same holds for the start: a nudge only ever varies the height of
         # the size the agent already has. A re-joining viewer that does not own
         # the pane passes ITS size, and nudging to that width would reflow the
         # agent for a window that was never granted the pane.
-        cols = term.pty_cols or cols
-        rows = term.pty_rows or rows
-        manager = self._pool(term)
+        nudge = _Nudge(self._pool(term), pty_id, term.pty_cols or cols, term.pty_rows or rows)
+        # Two is the floor a TUI can still lay out; below it some redraw into a
+        # single row and never recover the frame.
+        return nudge if self._nudge_resize(term, nudge, max(nudge.rows - 1, 2)) else None
+
+    def _nudge_back(self, term: Terminal, nudge: _Nudge) -> bool:
+        """A nudge's second half: the size the pane holds NOW. False if it failed."""
+        if term.pty_id != nudge.pty_id:
+            # A new process owns the pane now and was sized on its own.
+            return False
+        return self._nudge_resize(term, nudge, term.pty_rows or nudge.rows, term.pty_cols)
+
+    def _nudge_resize(self, term: Terminal, nudge: _Nudge, rows: int, cols: int = 0) -> bool:
+        """One of a nudge's two resizes. Never raises: False if the PTY refused."""
         try:
             # The whole point of the nudge is a full repaint — which must read
             # as the redraw it is, not as the agent suddenly working. Stamped
-            # BEFORE the first resize as well as after the second: the sleep
-            # between them yields the loop, so the shrunken frame's redraw can
-            # arrive before this coroutine runs again.
+            # around both resizes: the wait between them yields the loop, so
+            # the shrunken frame's redraw can arrive before the second runs.
             term.last_resize_at = time.time()
-            # Two is the floor a TUI can still lay out; below it some redraw
-            # into a single row and never recover the frame.
-            manager.resize(pty_id, cols, max(rows - 1, 2))
-            await asyncio.sleep(REPAINT_NUDGE_S)
-            if term.pty_id != pty_id:
-                # A new process owns the pane now and was sized on its own.
-                return False
-            manager.resize(pty_id, term.pty_cols or cols, term.pty_rows or rows)
+            nudge.manager.resize(nudge.pty_id, cols or nudge.cols, rows)
             term.last_resize_at = time.time()
         except Exception as exc:  # noqa: BLE001 - a stale screen beats a failed reconnect
             logger.debug("Agentic IDE: could not nudge {} into a repaint: {}", term.name, exc)
@@ -5596,6 +5580,7 @@ class Registry:
         folder: str = "",
         fork_from: ResumeHandle | None = None,
         branch: str = "",
+        on_placed: PlacementListener | None = None,
     ) -> Terminal:
         """Open one more terminal in the running workspace.
 
@@ -5639,7 +5624,8 @@ class Registry:
         fails. ``folder`` opens it in another folder than the workspace's (a
         worktree fork); ``fork_from`` and ``branch`` make the pane a fork
         (:meth:`fork_terminal`) from the moment it exists, so no viewer can
-        spawn it as a fresh chat first.
+        spawn it as a fresh chat first. With ``on_placed`` that setup runs in
+        the background, as for :meth:`start`, and the pane is returned at once.
         """
         selected_id = workspace_id or self.active_id
         async with self._lock:
@@ -5782,14 +5768,10 @@ class Registry:
                 base.name if base else "the grid",
             )
         if term.computer_id:
-            try:
-                await self._place_new(session, [term], term.computer_id)
-            except BaseException:
-                # Nothing ever started (the pane was gated); take it away rather
-                # than leave a pane that can never start — also when the request
-                # itself was cancelled.
-                await self.close_terminals([term.name], workspace_id=session.id)
-                raise
+            await background_placement.place_or_undo(
+                self, session, [term], term.computer_id, on_placed,
+                lambda: self.close_terminals([term.name], workspace_id=session.id),
+            )
         return term
 
     def fork_suggestion(self, wanted: str, workspace_id: str | None = None) -> dict[str, Any]:
@@ -5854,54 +5836,23 @@ class Registry:
                         f"{other.name} came back with it: they worked in one copy there."
                     )
             return {"moved": True, "message": " ".join(messages), "terminal": term.to_dict()}
-        async with term.attach_lock:
-            was_live = bool(term.pty_id)
-            message = await self._offload_locked(session, term, target, {})
-            if was_live:
-                await self._restart_in_place(session, term)
-        await self._persist()
+        try:
+            async with term.attach_lock:
+                if term.computer_id or term.placing:
+                    raise PlacementError("This pane has already moved. Refresh its location.")
+                from dodaios.agentic_ide.workspace_placement import move_out
+
+                message = await move_out(self, session, term, target, {})
+        finally:
+            await self._persist()
         return {"moved": True, "message": message, "terminal": term.to_dict()}
 
     async def place_workspace(
-        self, workspace_id: str, *, computer_id: str | None
+        self, workspace_id: str, *, computer_id: str | None, running_only: bool = False
     ) -> dict[str, Any]:
-        """Move every pane of a workspace, one folder transfer per folder.
+        from dodaios.agentic_ide.workspace_placement import place_workspace
 
-        To a computer: a pane already on ANOTHER computer stays there (the
-        messages say so) — moving it from there would lose its work. Back:
-        see :meth:`_bring_workspace_back`. Whatever moved before a failure is
-        remembered.
-        """
-        session = self.get(workspace_id)
-        if session is None:
-            raise SessionError("Unknown workspace.")
-        target = computer_id or ""
-        if not target:
-            return await self._bring_workspace_back(session)
-        placements: dict[str, tuple[remote.Placement, str]] = {}
-        moved: list[str] = []
-        messages: list[str] = []
-        try:
-            for term in list(session.terminals):
-                if term.computer_id == target or term.placing:
-                    continue
-                if term.computer_id:
-                    messages.append(
-                        f"{term.name} stays on {self._computer_label(term.computer_id)}; "
-                        "bring it back first to move it."
-                    )
-                    continue
-                async with term.attach_lock:
-                    was_live = bool(term.pty_id)
-                    message = await self._offload_locked(session, term, target, placements)
-                    if was_live:
-                        await self._restart_in_place(session, term)
-                moved.append(term.key)
-                if message and message not in messages:
-                    messages.append(message)
-        finally:
-            await self._persist()
-        return {"moved": moved, "messages": messages}
+        return await place_workspace(self, workspace_id, computer_id, running_only)
 
     async def _bring_workspace_back(self, session: Session) -> dict[str, Any]:
         """Bring every remote pane of ``session`` home (see :meth:`_bring_back_group`).
@@ -5997,8 +5948,9 @@ class Registry:
         term.stopping = True
         try:
             pool.close(term.pty_id)
-        except Exception as exc:  # noqa: BLE001 - the move proceeds; the process is gone or going
-            logger.info("Agentic IDE: stopping {} for a move: {}", term.name, exc)
+        except Exception as exc:  # noqa: BLE001 - never start a second owner on an uncertain stop
+            term.stopping = False
+            raise PlacementError(f"Could not stop {term.name} for its move: {exc}") from exc
         # A local PTY reports its exit through `_closed`, which clears
         # `pty_id` and must land BEFORE the new process is recorded. A remote
         # pool's close is final at once and reports nothing.
@@ -6007,6 +5959,9 @@ class Registry:
                 if term.pty_id is None:
                     break
                 await asyncio.sleep(0.1)
+            if term.pty_id and pool.has(term.pty_id):
+                term.stopping = False
+                raise PlacementError(f"{term.name} has not stopped. Retry when it is idle.")
         term.pty_id = None
 
     async def _offload_locked(
@@ -6015,6 +5970,7 @@ class Registry:
         term: Terminal,
         computer_id: str,
         placements: dict[str, tuple[remote.Placement, str]],
+        *, checked: bool = False,
     ) -> str:
         from dodaios.computers.remote_terminal import pool_for
         from dodaios.computers.service import ComputerError
@@ -6025,7 +5981,8 @@ class Registry:
         key, top = await self._copy_root(local)
         async with self._copy_lock(computer_id, key):
             try:
-                await remote.preflight(pool, pane_launch.remote_commands([term.agent]), where)
+                if not checked:
+                    await remote.preflight(pool, pane_launch.remote_commands([term.agent]), where)
                 placement, joined = await self._join_or_copy(
                     pool, computer_id, local, key, top, term, placements
                 )
@@ -6193,6 +6150,15 @@ class Registry:
             return anchor.computer_id
         places = {t.computer_id for t in session.terminals}
         return places.pop() if len(places) == 1 else ""
+
+    def local_brief_folder(self, place: dict[str, Any], pane: Terminal | None = None) -> str:
+        """Local evidence belongs only to a pane running on this computer."""
+        owner = self.get(str(place.get("workspace_id") or ""))
+        if pane is not None:
+            return str(pane.cwd(owner.folder)) if owner is not None and not pane.computer_id else ""
+        if owner and self.new_pane_computer(owner):
+            return ""
+        return str(place.get("folder") or "")
 
     @staticmethod
     def _computer_label(computer_id: str) -> str:
@@ -7076,6 +7042,8 @@ class Registry:
             raise self._unknown_terminal(wanted)
         owner, term = found
         identity = "pane:" + term.history_id
+        # Refuse before interrupting a running turn or starting follow-through.
+        text = sanitize_prompt(text, keep_newlines=True, strict=True)
         async with term.prompt_lock:
             if self.find_terminal(identity, owner.id) != (owner, term):
                 raise SessionError("The selected terminal was closed; nothing was sent.")
@@ -7320,9 +7288,7 @@ class Registry:
             raise SessionError(
                 f"{term.name} is not running right now (status: {term.status}) — nothing was sent."
             )
-        payload = sanitize_prompt(text, keep_newlines=True)
-        if not payload:
-            raise SessionError("The prompt was empty after cleanup.")
+        payload = text  # sanitized before acquiring the pane lock
 
         # A spawned PTY is not necessarily an interactive CLI yet. Codex in
         # particular can spend tens of seconds opening plugins and MCP servers,
@@ -7866,6 +7832,7 @@ def workspace_changed_event(
     *,
     source_layer: str,
     open_workspaces: int | None = None,
+    message: str = "",
 ) -> Any:
     """The bus event announcing that a WORKSPACE appeared, moved or went away.
 
@@ -7889,6 +7856,7 @@ def workspace_changed_event(
         folder=session.folder if session is not None else "",
         name=session.name if session is not None else "",
         open_workspaces=open_workspaces,
+        message=message,
         source_layer=source_layer,
     )
 
@@ -8020,6 +7988,20 @@ def schedule_boot_restore() -> asyncio.Task[None] | None:
     return loop.create_task(_run(), name="agentic-ide-boot-restore")
 
 
+async def flush_pending_saves() -> None:
+    """Write the restore point's staged changes now — the app's shutdown calls this.
+
+    Workspace changes reach the disk a moment after they happen
+    (``RESUME_SAVE_DELAY_S``); quitting inside that moment must not lose them.
+    Never creates the registry: a process that opened no workspace has nothing
+    to write.
+    """
+    with _REGISTRY_LOCK:
+        registry = _REGISTRY
+    if registry is not None:
+        await registry.flush_saves()
+
+
 def reset_registry() -> None:
     """Drop the registry — tests only."""
     global _REGISTRY
@@ -8047,6 +8029,7 @@ __all__ = [
     "agent_display",
     "coding_mode_active",
     "coding_mode_event",
+    "flush_pending_saves",
     "get_registry",
     "is_runnable",
     "prompt_sent_event",

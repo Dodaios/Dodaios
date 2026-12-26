@@ -9,6 +9,7 @@ import {
   isForThisWindow,
 } from "@/lib/dictationTarget";
 import { clearVoiceInputLevel, setVoiceInputLevel } from "@/lib/voiceInputLevel";
+import { clearDictationLevel } from "@/lib/dictationLevel";
 import { clearVoiceOutputLevel, setVoiceOutputLevel } from "@/lib/voiceOutputLevel";
 import {
   SECTION_LABEL_KEYS,
@@ -23,12 +24,16 @@ import {
   useCommandActivityStore,
   COMMAND_ACTIVITY_EVENTS,
 } from "@/store/commandActivity";
-import { isDictationStartFailure } from "@/lib/dictationRefusal";
-import { STT_FAILURE_REASONS } from "@/hooks/useDictation";
+import {
+  dictationOrder,
+  failOpenDictation,
+  isDictationEvent,
+  handleDictationLevel,
+  handleDictationLifecycle,
+} from "@/hooks/dictationLifecycle";
 import { useMicrophoneToast } from "@/hooks/useMicrophoneToast";
 import { usePermissionToast } from "@/hooks/usePermissionToast";
 import { handleAppshotEditRequest } from "@/store/appshotEditor";
-import { useDeckStore } from "@/store/deck";
 import { useDesignsStore } from "@/store/designs";
 import { MEMORY_WRITE_EVENT, useMemoryWrites } from "@/store/memoryWrites";
 import { useHomeStore } from "@/store/home";
@@ -36,7 +41,9 @@ import { useAgentChatStore } from "@/store/agentChat";
 import { invalidateAgentChatSessions } from "@/lib/agentChatApi";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { PANE_ACTIVITY_EVENT } from "@/store/workspacePanes";
-import { WSAudioLevel, WSEventEnvelope, WSWelcome } from "@/schema/ws";
+import { VIEW_INVALIDATED_EVENT } from "@/lib/socketAwarePoll";
+import { dropBootSnapshot } from "@/lib/bootSnapshot";
+import { WSEventEnvelope, WSWelcome } from "@/schema/ws";
 import {
   useI18nStore,
   hydrateUiLanguage,
@@ -91,11 +98,12 @@ export function useWebSocket(): void {
     if (mounted.current) return;
     mounted.current = true;
 
+    let acceptDictation = dictationOrder();
     const client = new WSClient({
       // `connected` is welcome-gated (see the welcome branch below), so a raw
       // socket open must NOT mark connected — the fast-boot bootstrap also
       // opens then closes with 1013 without ever sending a welcome frame.
-      onOpen: () => {},
+      onOpen: () => { acceptDictation = dictationOrder(); },
       onClose: (code, info) => {
         // 1013 = bootstrap "try again later" → backend still warming, not down.
         // A 4401 with a successful ticket mint (WebKit cookie-less handshake,
@@ -112,8 +120,43 @@ export function useWebSocket(): void {
         clearVoiceOutputLevel("native");
       },
       onMessage: (raw) => {
-        const welcome = WSWelcome.safeParse(raw);
-        if (welcome.success) {
+        if (!raw || typeof raw !== "object") return;
+        const frame = raw as {
+          type?: unknown;
+          input?: unknown;
+          dictation_levels?: unknown;
+          output?: unknown;
+          event_name?: unknown;
+          timestamp_ns?: unknown;
+        };
+
+        // Fast-path 30 Hz audio level frames: zero allocations and zero
+        // validator overhead. Skip redundant writes when already silent.
+        if (frame.type === "audio.level") {
+          const input = frame.input;
+          if (typeof input === "number" && Number.isFinite(input) && input >= 0 && input <= 1) {
+            const output = frame.output;
+            if (
+              output !== undefined &&
+              (typeof output !== "number" || !Number.isFinite(output) || output < 0 || output > 1)
+            ) return;
+            handleDictationLevel(input, frame.dictation_levels);
+            setVoiceInputLevel(input, "native");
+            if (output !== undefined) setVoiceOutputLevel(output, "native");
+          }
+          return;
+        }
+
+        // Fast-path bundle hot-reload push event (avoids polling GET / every 5s).
+        if (frame.type === "bundle_changed") {
+          window.dispatchEvent(new CustomEvent("dodaios:bundle-changed", { detail: raw }));
+          return;
+        }
+
+        if (frame.type === "welcome") {
+          const welcome = WSWelcome.safeParse(raw);
+          if (!welcome.success) return;
+          acceptDictation = dictationOrder();
           // The real app sends `welcome` immediately after accepting the socket;
           // this — not the raw open — is the authoritative "connected" signal.
           setConnected(true);
@@ -153,19 +196,26 @@ export function useWebSocket(): void {
           return;
         }
 
-        const audioLevel = WSAudioLevel.safeParse(raw);
-        if (audioLevel.success) {
-          setVoiceInputLevel(audioLevel.data.input, "native");
-          // Absent (older backend) leaves the tap where it was rather than
-          // asserting silence — see lib/voiceOutputLevel on 0 vs null.
-          const out = audioLevel.data.output;
-          if (out !== undefined) setVoiceOutputLevel(out, "native");
-          return;
-        }
+        if (frame.type !== "event") return;
+        // The backend has news: a read made from here on must not be answered
+        // from the first-screen snapshot, which may predate it.
+        dropBootSnapshot();
 
-        const parsed = WSEventEnvelope.safeParse(raw);
+        // Old dictation frames may omit the stamp. Keep all other envelope
+        // validation, including rejecting malformed timestamps.
+        const parsed = WSEventEnvelope.safeParse(
+          frame.timestamp_ns === undefined && isDictationEvent(frame.event_name)
+            ? { ...frame, timestamp_ns: 0 } : raw,
+        );
         if (!parsed.success) return;
         const env = parsed.data;
+        if (!acceptDictation(env)) return;
+
+        if (env.event_name === "BundleChanged" || env.event_name === "bundle_changed") {
+          window.dispatchEvent(new CustomEvent("dodaios:bundle-changed", { detail: env.payload }));
+        }
+
+        const tsMs = Math.floor(env.timestamp_ns / 1_000_000);
 
         pushEvent({
           id: `${env.timestamp_ns}-${env.trace_id.slice(0, 8)}`,
@@ -173,7 +223,7 @@ export function useWebSocket(): void {
           layer: env.source_layer,
           // Backend sends wall-clock nanoseconds (time.time_ns()); JS Date wants
           // milliseconds. Without this divide new Date(ts) is "Invalid Date".
-          ts: Math.floor(env.timestamp_ns / 1_000_000),
+          ts: tsMs,
           trace_id: env.trace_id,
           payload: env.payload,
         });
@@ -203,11 +253,7 @@ export function useWebSocket(): void {
         // store, so this is a cheap no-op for every other event.
         useEventStore
           .getState()
-          .ingestThinkingEvent(
-            env.event_name,
-            env.payload,
-            Math.floor(env.timestamp_ns / 1_000_000),
-          );
+          .ingestThinkingEvent(env.event_name, env.payload, tsMs);
 
         // Live shell-command activity: the ToolExecutor's run_shell events
         // become lines on the deck's Terminals card. Pre-filtered on the
@@ -215,12 +261,7 @@ export function useWebSocket(): void {
         if (COMMAND_ACTIVITY_EVENTS.has(env.event_name)) {
           useCommandActivityStore
             .getState()
-            .ingest(
-              env.event_name,
-              env.trace_id,
-              env.payload,
-              Math.floor(env.timestamp_ns / 1_000_000),
-            );
+            .ingest(env.event_name, env.trace_id, env.payload, tsMs);
         }
 
         // A feature a macOS permission stopped: ONE toast with one button, only
@@ -237,62 +278,17 @@ export function useWebSocket(): void {
           onMicrophoneEvent(env.event_name, env.payload);
         }
 
-        // A dictation that could not start, or one the backend gave up on.
-        // The composer shows its recording pill from the moment the person
-        // presses the mic, so without this the pill stays with a waveform.
-        // Only a window with a dictation of its own reacts.
-        if (
-          (env.event_name === "DictationRefused" &&
-            isDictationStartFailure((env.payload as { reason?: unknown }).reason)) ||
-          (env.event_name === "ErrorOccurred" &&
-            (env.payload as { layer?: unknown }).layer === "ui.web.dictation")
-        ) {
-          failOpenDictation();
-        }
-
-        // The microphone closed and the recording is being transcribed. The
-        // composer's own Stop already said so; this covers a recording that
-        // ended another way (the length limit, the keyboard shortcut).
-        if (env.event_name === "DictationTranscribing") {
-          useEventStore.getState().markDictationTranscribing();
-        }
-
+        handleDictationLifecycle(env);
         if (env.event_name === "DictationTranscript") {
           routeDictationTranscript(env.payload as DictationTranscriptPayload);
         }
-
-        // Always the last event of a dictation. A composer still waiting at
-        // this point got no text, and the outcome says why.
-        if (env.event_name === "DictationCompleted") {
-          const store = useEventStore.getState();
-          if (store.dictationPhase !== "idle") {
-            const { outcome, error } = env.payload as { outcome?: unknown; error?: unknown };
-            const ended =
-              outcome === "empty" ? "empty" : outcome === "cancelled" ? "cancelled" : "failed";
-            store.finishDictation("", ended);
-            // The pill is gone and the box is unchanged; without a word the
-            // person cannot tell a muted microphone from a refused key.
-            if (ended === "empty") {
-              store.pushToast("info", translate("chats_view.dictation_nothing_heard"));
-            } else if (ended === "failed") {
-              store.pushToast("error", translate(dictationFailureKey(error)));
-            }
-          }
-        }
-
-        // Mission deck: cost, computer-use, capture, terminals, wiki, words.
-        // The reducer hands back the same object for every event it does not
-        // read, so this is one cheap call, not a re-render per event.
-        useDeckStore
-          .getState()
-          .ingest(env.event_name, env.payload, Math.floor(env.timestamp_ns / 1_000_000));
 
         // Front page: the live transcript (heard words, spoken answers,
         // typed turns) the voice stage shows. Same shape of call; the
         // reducer ignores everything but the four text events.
         useHomeStore
           .getState()
-          .ingest(env.event_name, env.payload, Math.floor(env.timestamp_ns / 1_000_000));
+          .ingest(env.event_name, env.payload, tsMs);
 
         // Jarvis-Agents dashboard: build the live tree from the Phase-5.5 events.
         if (SUB_AGENT_EVENT_NAMES.has(env.event_name)) {
@@ -353,11 +349,10 @@ export function useWebSocket(): void {
               role: p.role,
               content: p.text,
               // ns → ms (see EventItem mapping above).
-              ts: Math.floor(env.timestamp_ns / 1_000_000),
+              ts: tsMs,
               thread_id: p.thread_id,
             };
             pushMessage(msg);
-            console.log("[ChatThinking] MessageSent role=", p.role);
             // Brain reply (or system diagnostic) has arrived — thinking off.
             // The "preamble" role is the Flash-Brain pre-ack; it does NOT end
             // the thinking state because the assistant's main reply is still
@@ -366,10 +361,8 @@ export function useWebSocket(): void {
               // Snapshot the live reasoning trace onto this reply so the
               // "Thought for Xs" disclosure can replay it. Also clears the flag.
               useEventStore.getState().finishThinking(msg.id);
-              console.log("[ChatThinking] reply → false");
             } else if (p.role === "system") {
               setChatThinking(false);
-              console.log("[ChatThinking] reply → false");
             }
           }
         }
@@ -385,7 +378,6 @@ export function useWebSocket(): void {
           };
           if (p.layer === "brain" || p.source_layer === "brain") {
             setChatThinking(false);
-            console.log("[ChatThinking] brain-error → false");
           }
           // A realtime provider failed or crossed families mid-call. This is
           // the ONLY channel that reaches the desktop surface, where the
@@ -443,10 +435,9 @@ export function useWebSocket(): void {
           void import("@/components/nodes/live/receive").then((live) => live.receiveNodeChange(payload, queryClient));
         }
 
-        // A new-chat request from outside this window (the backend already raised it): land
-        // on an empty typed chat with the caret in the composer. A detached
-        // solo window is pinned to its section and stays where it is.
-        if (env.event_name === "ComposeRequested" && !useEventStore.getState().solo) {
+        // The bar owns a separate window. Opening it must leave the main
+        // workspace and any draft on stage untouched.
+        if (env.event_name === "ComposeRequested" && env.payload.source !== "jarvis_bar" && !useEventStore.getState().solo) {
           startNewTextChat();
           focusChatComposer();
         }
@@ -499,7 +490,7 @@ export function useWebSocket(): void {
               text: p.text,
               threadId: p.thread_id ?? "",
               done: Boolean(p.done),
-              ts: Math.floor(env.timestamp_ns / 1_000_000),
+              ts: tsMs,
             });
           }
         }
@@ -621,6 +612,14 @@ export function useWebSocket(): void {
           window.dispatchEvent(
             new CustomEvent("jarvis:agentic-ide-changed", { detail: env.payload }),
           );
+          // Panes set up on another computer are copied there AFTER the
+          // workspace opened, so nobody is waiting on a request to hear how
+          // it went: the sentence comes with the event instead.
+          const placed = env.payload as { reason?: unknown; message?: unknown };
+          if (env.event_name === "AgenticIdeWorkspaceChanged" && typeof placed.message === "string" && placed.message) {
+            if (placed.reason === "place_failed") pushToast("error", placed.message);
+            else if (placed.reason === "placed") pushToast("info", placed.message);
+          }
         }
 
         if (env.event_name === "AgenticIdePromptSent") {
@@ -668,6 +667,15 @@ export function useWebSocket(): void {
           // badge keeping up with the pane.
           window.dispatchEvent(
             new CustomEvent(PANE_ACTIVITY_EVENT, { detail: env.payload }),
+          );
+        }
+
+        if (env.event_name === "UiViewInvalidated") {
+          // A view's data changed on the backend (ADR-0049, item 7). Views
+          // that poll slowly while this socket is live read once on it; the
+          // notice carries only a topic, never the state.
+          window.dispatchEvent(
+            new CustomEvent(VIEW_INVALIDATED_EVENT, { detail: env.payload }),
           );
         }
 
@@ -837,6 +845,7 @@ export function useWebSocket(): void {
     singleton = client;
 
     return () => {
+      clearDictationLevel();
       clearVoiceInputLevel("native");
       clearVoiceOutputLevel("native");
       client.close();
@@ -869,6 +878,10 @@ interface DictationTranscriptPayload {
   target?: string;
   /** Set when the backend waits to hear what this window did with the text. */
   delivery_id?: string;
+  /** Stable words agreed upon so far during live streaming. */
+  committed_text?: string;
+  /** Provisional trailing words currently being spoken. */
+  interim_text?: string;
 }
 
 /** What this window did with a dictation routed into the app. */
@@ -889,21 +902,6 @@ function answerDictationDelivery(
   const id = typeof payload.delivery_id === "string" ? payload.delivery_id : "";
   if (!id) return;
   getWSClient()?.send({ type: "command", action: "dictation_delivery", payload: { id, result } });
-}
-
-/**
- * The text key for why a transcription failed. A reason this build does not
- * know gets the general sentence, never the reported value itself.
- */
-function dictationFailureKey(reason: unknown): string {
-  const known = (STT_FAILURE_REASONS as readonly string[]).includes(String(reason));
-  return `dictation.failure.${known ? String(reason) : "unknown"}`;
-}
-
-/** End a dictation of this window whose result can no longer be trusted to arrive. */
-function failOpenDictation(): void {
-  const store = useEventStore.getState();
-  if (store.dictationPhase !== "idle") store.finishDictation("", "failed");
 }
 
 /**
@@ -930,9 +928,25 @@ function failOpenDictation(): void {
  *    vanishes without a word (see lib/dictationTarget.ts).
  */
 function routeDictationTranscript(payload: DictationTranscriptPayload): void {
-  if (payload.is_final !== true) return;
   const text = typeof payload.text === "string" ? payload.text : "";
   const store = useEventStore.getState();
+  if (payload.is_final !== true) {
+    if (text.trim() && store.dictationCapture === "starting") {
+      useEventStore.setState({ dictationCapture: "recording" });
+    }
+    if (store.dictationOwner !== null && store.dictationPhase === "recording") {
+      const committed =
+        typeof payload.committed_text === "string" ? payload.committed_text : "";
+      const interim =
+        typeof payload.interim_text === "string" ? payload.interim_text : "";
+      if (committed || interim) {
+        store.updateDictationLive(committed, interim);
+      } else if (text.trim()) {
+        store.updateDictationLive("", text.trim());
+      }
+    }
+    return;
+  }
   if (store.dictationOwner !== null && store.dictationPhase !== "idle") {
     if (text.trim()) store.finishDictation(text, "text");
     return;

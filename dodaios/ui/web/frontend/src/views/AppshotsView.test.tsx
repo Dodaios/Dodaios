@@ -59,6 +59,55 @@ describe("AppshotsView", () => {
     expect(screen.getByTestId("appshots-try")).toBeDefined();
   });
 
+  it("loads one library per visit and keeps shortcuts ready while switching repeatedly", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/appshot/settings") return json({ ...SETTINGS, recording_hotkey: "ctrl+9" });
+      if (url === "/api/appshot/recording") return json({
+        phase: "idle", capability: { available: true }, recent: [{ id: "saved" }],
+      });
+      if (url === "/api/appshot/library") return json({ items: [] });
+      return json({ appshot: null });
+    });
+    const calls = (path: string) => fetchMock.mock.calls.filter(([url]) => url === `/api/appshot/${path}`).length;
+    const { rerender } = render(<AppshotsView />);
+    await screen.findByTestId("appshots-hotkey");
+    expect(calls("recording")).toBe(0);
+    for (let visit = 1; visit <= 4; visit++) {
+      rerender(<AppshotsView recordingsOnly />);
+      expect(screen.getByTestId("appshots-recording-hotkey")).toBeDefined();
+      expect(screen.queryByTestId("appshots-hotkey")).toBeNull();
+      await waitFor(() => expect(calls("library")).toBe(visit * 2));
+      expect(calls("latest")).toBe(visit);
+      expect(calls("recording")).toBe(visit);
+      rerender(<AppshotsView />);
+      expect(screen.getByTestId("appshots-hotkey")).toBeDefined();
+      expect(screen.queryByTestId("appshots-recording-control")).toBeNull();
+      expect(calls("library")).toBe(visit * 2 + 1);
+      expect(calls("settings")).toBe(1);
+    }
+  });
+
+  it("offers a retry instead of leaving capture controls loading after an error", async () => {
+    let failed = false;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url !== "/api/appshot/settings") return json({ appshot: null, items: [] });
+      if (failed) return json(SETTINGS);
+      failed = true;
+      return json({ detail: "Offline" }, 503);
+    });
+    render(<AppshotsView />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Offline");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTestId("appshots-enabled")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("explains an older backend on the recording page without reading media", async () => {
+    render(<AppshotsView recordingsOnly />);
+    expect(await screen.findByText("Screen recording is not available on this computer.")).toBeDefined();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/appshot/settings"]);
+  });
+
   it("saves one switch with a PUT of just that key", async () => {
     render(<AppshotsView />);
     const sound = await screen.findByTestId("appshots-sound");

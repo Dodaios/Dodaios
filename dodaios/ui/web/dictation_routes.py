@@ -608,33 +608,19 @@ class SettingsBody(BaseModel):
 # ----------------------------------------------------------------------
 
 
-@router.get("/status")
-async def get_status(request: Request) -> dict[str, Any]:
-    """Can dictation run here, is it running, and where would text go?
-
-    Answers honestly on a host that cannot do it rather than hiding the
-    feature: ``available`` false plus a ``reason`` the UI can show.
-    """
-    pipeline = _pipeline()
-    cfg = _config(request)
-    trigger = getattr(cfg, "trigger", None) if cfg is not None else None
-    dictation = _dictation_cfg(request)
-
-    available = False
-    active = False
-    reason = ""
-    if pipeline is None:
-        reason = "No speech pipeline is running (headless, or voice is disabled)."
-    else:
+def _capture_phase(pipeline: Any, *, active: bool) -> str:
+    """An accepted start can still be waiting for its first microphone frame."""
+    phase = getattr(pipeline, "dictation_capture_phase", None)
+    if callable(phase):
         try:
-            available = bool(pipeline.dictation_available())
-            active = bool(pipeline.dictation_active())
-            if not available:
-                reason = "No microphone or no speech-to-text provider is configured."
-        except Exception as exc:  # noqa: BLE001 — never 500 a status probe
-            log.debug("dictation availability probe failed: %s", exc)
-            reason = "Dictation status could not be read."
+            return str(phase())
+        except (RuntimeError, ValueError, TypeError, AttributeError) as exc:
+            log.debug("dictation capture phase unavailable: %s", exc)
+    return "recording" if active else "idle"
 
+
+def _status_details(pipeline: Any) -> dict[str, Any]:
+    """Blocking, optional status details for the settings page."""
     # Whether the transcript could actually be pasted into another app. This is
     # the honest part: on Wayland, on a headless host, or in front of an
     # elevated window it cannot, and saying so up front beats a silent no-op.
@@ -668,11 +654,45 @@ async def get_status(request: Request) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001 — never 500 a status probe
             log.debug("dictation engine probe failed: %s", exc)
 
+    return {"engine": engine, "insertion": insertion}
+
+
+@router.get("/status")
+async def get_status(request: Request, quick: bool = False) -> dict[str, Any]:
+    """Can dictation run here, is it running, and where would text go?
+
+    Answers honestly on a host that cannot do it rather than hiding the
+    feature: ``available`` false plus a ``reason`` the UI can show.
+    Use quick mode to poll capture without checking credentials or insertion.
+    """
+    # These probes can wait on a provider lock, the credential store or the OS.
+    # Read the live state last so a click during a slow probe is reflected.
+    details = {} if quick else await asyncio.to_thread(_status_details, _pipeline())
+    pipeline = _pipeline()
+    cfg = _config(request)
+    trigger = getattr(cfg, "trigger", None) if cfg is not None else None
+    dictation = _dictation_cfg(request)
+
+    available = False
+    active = False
+    reason = ""
+    if pipeline is None:
+        reason = "No speech pipeline is running (headless, or voice is disabled)."
+    else:
+        try:
+            available = bool(pipeline.dictation_available())
+            active = bool(pipeline.dictation_active())
+            if not available:
+                reason = "No microphone or no speech-to-text provider is configured."
+        except Exception as exc:  # noqa: BLE001 — never 500 a status probe
+            log.debug("dictation availability probe failed: %s", exc)
+            reason = "Dictation status could not be read."
+
     return {
         "available": available,
         "active": active,
         "reason": reason,
-        "engine": engine,
+        "capture_phase": _capture_phase(pipeline, active=active),
         "hotkey": str(getattr(trigger, "hotkey_dictate", "") or ""),
         # The hands-free key is its own action, not a mode of the hold key, so
         # both can be armed at once. Reported separately for the same reason:
@@ -684,7 +704,7 @@ async def get_status(request: Request) -> dict[str, Any]:
         "hotkey_paste_last": str(getattr(trigger, "hotkey_paste_last", "") or ""),
         "mode": str(getattr(dictation, "mode", "hold")),
         "target": str(getattr(dictation, "target", "auto")),
-        "insertion": insertion,
+        **details,
     }
 
 
@@ -723,7 +743,12 @@ async def start(body: StartBody, request: Request) -> dict[str, Any]:
                 "dictation is already active, or the microphone is not ready."
             ),
         )
-    return {"ok": True, "active": True, "target": target}
+    return {
+        "ok": True,
+        "active": True,
+        "target": target,
+        "capture_phase": _capture_phase(pipeline, active=True),
+    }
 
 
 @router.post("/stop")

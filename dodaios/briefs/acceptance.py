@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from dodaios.briefs import done
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 __all__ = [
     "CONFIRMED",
@@ -352,14 +353,13 @@ def _steps(run: Ran) -> list[_Step]:
 
 
 def _git(folder: str, *args: str) -> str:
-    try:
-        done_process = subprocess.run(  # noqa: S603 - fixed argv, read-only git
-            ["git", "-C", folder, *args],  # noqa: S607
-            capture_output=True, text=True, timeout=_GIT_TIMEOUT_S, check=False,
-        )
-    except (OSError, subprocess.SubprocessError):  # no git here: no git evidence
+    from dodaios.briefs.repo_reader import project_root, run_git
+
+    root = project_root(folder)
+    if root is None:
         return ""
-    return done_process.stdout.strip() if done_process.returncode == 0 else ""
+    status, output = run_git(root, list(args), timeout_s=_GIT_TIMEOUT_S)
+    return output.strip() if status == 0 else ""
 
 
 def _default_branch(folder: str) -> str:
@@ -385,6 +385,7 @@ def _pull_request_state(repo: str, number: str) -> dict[str, Any] | None:
         got = subprocess.run(  # noqa: S603 - fixed argv, a read of one pull request
             ["gh", "pr", "view", number, "--repo", repo, "--json", "state,mergedAt"],  # noqa: S607
             capture_output=True, text=True, timeout=_GH_TIMEOUT_S, check=False,
+            encoding="utf-8", errors="replace", creationflags=NO_WINDOW_CREATIONFLAGS,
         )
     except (OSError, subprocess.SubprocessError):  # no gh or no network: no answer
         return None
@@ -501,6 +502,37 @@ UNRECORDED: Final[str] = (
 )
 
 
+def _file_result(point: done.Criterion, folder: str) -> Result:
+    """Only a missing file inside the verified project contradicts a file claim."""
+    from dodaios.briefs.repo_reader import project_root, safe_path, shareable
+
+    unknown = Result(point.text, OPEN, "no safe local project file to check")
+    root = project_root(folder)
+    if root is None:
+        return unknown
+    try:
+        target = Path(point.target)
+        if target.is_absolute():
+            target = target.relative_to(root)
+        rel = target.as_posix()
+        if not shareable(rel):
+            return unknown
+        path = safe_path(root, rel)
+        if path is not None and path.is_file():
+            return Result(point.text, CONFIRMED, f"{point.target} exists")
+        # A symlink, hard link or inaccessible path is inconclusive, even
+        # when a path of the same name exists outside this checkout.
+        candidate = root / target
+        if candidate.resolve() == candidate:
+            candidate.lstat()
+    except FileNotFoundError:
+        log.debug("Brief acceptance: a required project file is missing")
+        return Result(point.text, CONTRADICTED, f"{point.target} does not exist in {folder}")
+    except (OSError, ValueError, RuntimeError):  # inaccessible, outside the root or cyclic
+        return unknown
+    return unknown
+
+
 def _judge_one(
     point: done.Criterion,
     *,
@@ -520,16 +552,7 @@ def _judge_one(
             return Result(text, OPEN, f"`{point.target}` was not run in this turn")
         return _command_result(text, found)
     if point.kind == done.KIND_FILE:
-        try:
-            path = Path(point.target).expanduser()
-            exists = (path if path.is_absolute() else Path(folder) / path).exists()
-        except OSError:  # a path that cannot be asked about is not there
-            exists = False
-        if exists:
-            return Result(text, CONFIRMED, f"{point.target} exists")
-        return Result(
-            text, CONTRADICTED, f"{point.target} does not exist in {folder or 'the folder'}"
-        )
+        return _file_result(point, folder)
     if point.kind == done.KIND_TEST:
         found = _last_step(ran, _is_test)
         if found is None:

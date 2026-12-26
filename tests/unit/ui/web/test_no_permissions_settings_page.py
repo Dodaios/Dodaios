@@ -51,7 +51,11 @@ def test_no_locale_carries_a_permissions_nav_label(locale: str) -> None:
 
 
 def test_settings_search_has_no_permissions_group() -> None:
-    source = (_FRONTEND / "views" / "settings" / "settingsSearch.ts").read_text(encoding="utf-8")
+    settings_dir = _FRONTEND / "views" / "settings"
+    source = "\n".join(
+        (settings_dir / name).read_text(encoding="utf-8")
+        for name in ("settingsSearch.ts", "settingsSearchKeys.ts")
+    )
     assert "nav.permissions" not in source
     ids = set(re.findall(r'\{\s*id:\s*"([^"]+)"', source))
     assert {"languages", "wake-word"} <= ids  # the regex reads the real groups

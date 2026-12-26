@@ -1,4 +1,6 @@
-.gigi-avatar { display: inline-flex; flex: none; pointer-events: none; isolation: isolate; }
+.gigi-avatar { display: inline-flex; flex: none; pointer-events: none; isolation: isolate; content-visibility: auto; }
+html[data-window-paused="true"] .gigi-avatar,
+html[data-window-paused="true"] .gigi-avatar * { animation-play-state: paused !important; }
 .gigi-avatar svg { display: block; overflow: visible; }
 .gigi-avatar__pose { transform-origin: 120px 132px; }
 .gigi-avatar__shadow { transform-origin: 120px 242px; }

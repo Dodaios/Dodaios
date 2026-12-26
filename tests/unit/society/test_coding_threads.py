@@ -513,6 +513,34 @@ async def finish(rt: Society, thread: str, text: str, turn_id: str = "t2") -> No
     await settle(rt, thread)
 
 
+async def test_checkpoint_cleanup_leaves_the_next_turn_approval_pending(
+    society: Society, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    service = society.service
+    checkpoint = asyncio.Event()
+    release = asyncio.Event()
+    tasks = []
+
+    async def hold_checkpoint(st, cwd):
+        if st.session_id != society.owner:
+            tasks.append(asyncio.current_task())
+            checkpoint.set()
+            await release.wait()
+
+    monkeypatch.setattr(service, "_capture_turn_checkpoint", hold_checkpoint)
+    thread = await open_thread(society, tmp_path)
+    try:
+        await asyncio.wait_for(checkpoint.wait(), timeout=5)
+        assert not service.is_running(thread)
+        # A new turn can register a card while the previous checkpoint is still saving.
+        service._approval_session["next-turn"] = thread
+    finally:
+        release.set()
+    await asyncio.wait_for(tasks[0], timeout=5)
+    assert service.pending_approvals(thread) == ["next-turn"]
+    await settle(society, thread)
+
+
 async def test_a_waiting_approval_is_reported_once(society: Society, tmp_path: Path):
     rt = society
     thread = await open_thread(rt, tmp_path)
@@ -609,3 +637,22 @@ async def test_each_person_message_keeps_its_own_answer(society: Society, tmp_pa
     await approve(rt, thread, "a1")
     await finish(rt, thread, "Done with the traces.")
     assert len(owner_prompts(rt)) == 5
+
+
+def test_deferred_question_and_late_completion_are_one_piece_of_news():
+    question = {"question_id": "q", "turn_id": "t", "deferred": True}
+
+    def keys(turn):
+        return coding_threads.attention_keys(
+            [], question=question, plan=None, approvals=[], finished_turn=turn
+        )
+
+    assert keys("") == keys("t")
+    assert "turn:next" in keys("next")
+
+
+def test_a_concurrent_reader_cannot_consume_the_terminal_event_before_delivery():
+    update = {"seen_seq": 8}
+    terminal = [{"kind": "plan_ready"}, {"kind": "turn_finished"}]
+    assert coding_threads._while_running(terminal, update) is None
+    assert coding_threads._while_running(terminal + [{"kind": "turn_started"}], update) == update

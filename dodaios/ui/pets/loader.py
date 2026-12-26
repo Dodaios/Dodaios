@@ -14,10 +14,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
+from typing import Any
 
 from PIL import Image, ImageChops
 
@@ -221,8 +223,34 @@ def _decode(path: Path) -> Image.Image:
     return sheet
 
 
+_PET_CACHE_LOCK = threading.Lock()
+_BUILTIN_CACHE: tuple[Path, int, tuple[PetManifest, ...]] | None = None
+_CUSTOM_CACHE: dict[Path, tuple[tuple[Any, ...], tuple[PetManifest, ...]]] = {}
+
+
+def _stat_mtime_size(path: Path) -> tuple[int, int]:
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:  # missing pet file/folder contributes zero signature
+        return (0, 0)
+
+
 def _builtin_manifests() -> list[PetManifest]:
+    global _BUILTIN_CACHE
     root = builtin_root()
+    try:
+        root_mtime = root.stat().st_mtime_ns
+    except OSError as exc:
+        _log.error("built-in pets folder %s is unreadable: %s", root, exc)
+        return []
+    with _PET_CACHE_LOCK:
+        if (
+            _BUILTIN_CACHE is not None
+            and _BUILTIN_CACHE[0] == root
+            and _BUILTIN_CACHE[1] == root_mtime
+        ):
+            return list(_BUILTIN_CACHE[2])
     try:
         folders = [p for p in root.iterdir() if p.is_dir() and BUILTIN_ID_RE.match(p.name)]
     except OSError as exc:
@@ -236,6 +264,8 @@ def _builtin_manifests() -> list[PetManifest]:
             manifests.append(read_manifest(folder, builtin=True))
         except PetManifestError as exc:
             _log.warning("built-in pet %r skipped: %s", folder.name, exc)
+    with _PET_CACHE_LOCK:
+        _BUILTIN_CACHE = (root, root_mtime, tuple(manifests))
     return manifests
 
 
@@ -243,12 +273,23 @@ def list_custom(root: Path) -> list[PetManifest]:
     """Every valid user pet under ``root``; broken ones are skipped with a warning."""
     root = Path(root)
     try:
+        root_mtime = root.stat().st_mtime_ns
         folders = [p for p in root.iterdir() if p.is_dir() and USER_ID_RE.match(p.name)]
     except FileNotFoundError:  # A fresh install has no user-created pets directory yet.
         return []
     except OSError as exc:
         _log.warning("pets folder %s is unreadable: %s", root, exc)
         return []
+    sig_parts: list[Any] = [root_mtime]
+    for folder in sorted(folders, key=lambda p: p.name):
+        sig_parts.append(
+            (folder.name, _stat_mtime_size(folder / MANIFEST_NAME), _stat_mtime_size(folder))
+        )
+    sig = tuple(sig_parts)
+    with _PET_CACHE_LOCK:
+        cached = _CUSTOM_CACHE.get(root)
+        if cached is not None and cached[0] == sig:
+            return list(cached[1])
     manifests: list[PetManifest] = []
     for folder in folders:
         try:
@@ -256,6 +297,10 @@ def list_custom(root: Path) -> list[PetManifest]:
         except PetManifestError as exc:
             _log.warning("user pet %r skipped: %s", folder.name, exc)
     manifests.sort(key=lambda m: (m.name.casefold(), m.id))
+    with _PET_CACHE_LOCK:
+        if len(_CUSTOM_CACHE) >= 16:
+            _CUSTOM_CACHE.clear()
+        _CUSTOM_CACHE[root] = (sig, tuple(manifests))
     return manifests
 
 

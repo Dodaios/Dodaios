@@ -9,6 +9,13 @@ interface RenderService {
 
 export interface SynchronizedOutput {
   reset(): void;
+  /**
+   * Hold this pane's frames for the app's own reasons until the returned
+   * release is called: a write handed to xterm in slices still has to reach
+   * the screen as one frame, the way one write always did. Independent of the
+   * agent's own 2026 marker, which can neither end this hold nor be ended by it.
+   */
+  hold(): () => void;
   dispose(): void;
 }
 
@@ -30,11 +37,13 @@ export function installSynchronizedOutput(term: Terminal): SynchronizedOutput {
   })._core?._renderService;
   if (typeof service?._renderRows !== "function") {
     // Unknown xterm internals: ordinary rendering remains available.
-    return { reset() {}, dispose() {} };
+    return { reset() {}, hold: () => () => {}, dispose() {} };
   }
 
   const original = service._renderRows;
   let holding = false;
+  /** Holds the app placed with `hold()`, still unreleased. */
+  let appHolds = 0;
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const release = () => {
@@ -42,7 +51,7 @@ export function installSynchronizedOutput(term: Terminal): SynchronizedOutput {
     timer = undefined;
     if (!holding) return;
     holding = false;
-    if (!disposed) term.refresh(0, Math.max(0, term.rows - 1));
+    if (!disposed && appHolds === 0) term.refresh(0, Math.max(0, term.rows - 1));
   };
   const begin = () => {
     if (disposed || holding) return;
@@ -52,7 +61,18 @@ export function installSynchronizedOutput(term: Terminal): SynchronizedOutput {
     timer = setTimeout(release, SYNCHRONIZED_OUTPUT_TIMEOUT_MS);
   };
   const renderRows = function (this: RenderService, start: number, end: number) {
-    if (!holding) original.call(this, start, end);
+    if (!holding && appHolds === 0) original.call(this, start, end);
+  };
+  const hold = () => {
+    if (disposed) return () => {};
+    appHolds += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      appHolds = Math.max(0, appHolds - 1);
+      if (!disposed && !holding && appHolds === 0) term.refresh(0, Math.max(0, term.rows - 1));
+    };
   };
   service._renderRows = renderRows;
 
@@ -74,9 +94,11 @@ export function installSynchronizedOutput(term: Terminal): SynchronizedOutput {
 
   return {
     reset: release,
+    hold,
     dispose() {
       if (disposed) return;
       disposed = true;
+      appHolds = 0;
       release();
       for (const handler of handlers) handler.dispose();
       if (service._renderRows === renderRows) service._renderRows = original;

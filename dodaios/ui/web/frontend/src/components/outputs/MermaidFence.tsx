@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import { useThemeValue } from "@/hooks/useTheme";
 import { renderMermaid } from "@/lib/mermaidRender";
-import { appSkin, appSurface, RenderedFence, RenderedFencePending } from "./RenderedFence";
+import { appSurface, RenderedFence, RenderedFencePending } from "./RenderedFence";
 
 type Drawn = { code: string; theme: string; svg: string | null };
 
@@ -18,7 +18,7 @@ export function MermaidFence({ code }: { code: string }) {
 
   useEffect(() => {
     let alive = true;
-    renderMermaid(code, theme === "dark", appSkin(theme), appSurface(theme))
+    renderMermaid(code, appSurface(theme))
       .then((svg) => { if (alive) setDrawn({ code, theme, svg }); })
       .catch(() => { if (alive) setDrawn({ code, theme, svg: null }); });
     return () => { alive = false; };

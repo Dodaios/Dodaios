@@ -107,3 +107,30 @@ def read(account_id: str, account_identity: str) -> str:
     if code == "ready" or code in ACCOUNT_REFUSALS:
         return str(code)
     return ""
+
+
+# Transient feedback for the most recent reasoning request in this process.
+# Only the preference is persisted. Never infer service from a latency sample.
+_last_speed: tuple[str, str, str] | None = None
+
+
+def clear_speed() -> None:
+    global _last_speed
+    _last_speed = None
+
+
+def record_speed(login: str, model: str, *, requested: bool, actual: object) -> None:
+    global _last_speed
+    status = "unconfirmed"
+    if not requested or actual in ("default", "standard", "flex"):
+        status = "not_applied"
+    elif actual in ("priority", "fast"):
+        status = "confirmed"
+    _last_speed = (login, model, status)
+
+
+def read_speed(login: str) -> dict[str, str]:
+    observation = _last_speed
+    if login and observation and observation[0] == login:
+        return {"fast_model": observation[1], "fast_status": observation[2]}
+    return {}

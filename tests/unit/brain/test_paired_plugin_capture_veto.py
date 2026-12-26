@@ -48,27 +48,27 @@ def test_veto_reason_is_in_the_closed_vocabulary() -> None:
 
 def test_disconnected_catalog_plugin_is_vetoed() -> None:
     store = _Store({})
-    assert BrainManager._paired_plugin_disconnected(_skill("spotify"), store=store) is True
-    assert BrainManager._paired_plugin_disconnected(_skill("youtube_music"), store=store) is True
+    assert BrainManager._paired_plugin_disconnected(_skill("github"), store=store) is True
+    assert BrainManager._paired_plugin_disconnected(_skill("linear"), store=store) is True
 
 
 def test_connected_plugin_is_not_vetoed() -> None:
-    store = _Store({"youtube_music": _tokens()})
-    assert BrainManager._paired_plugin_disconnected(_skill("youtube_music"), store=store) is False
+    store = _Store({"linear": _tokens()})
+    assert BrainManager._paired_plugin_disconnected(_skill("linear"), store=store) is False
 
 
 def test_reauth_flag_and_empty_access_count_as_disconnected() -> None:
-    store = _Store({"spotify": _tokens(needs_reauth=True), "gmail": _tokens(access="")})
-    assert BrainManager._paired_plugin_disconnected(_skill("spotify"), store=store) is True
-    assert BrainManager._paired_plugin_disconnected(_skill("gmail"), store=store) is True
+    store = _Store({"github": _tokens(needs_reauth=True), "gitlab": _tokens(access="")})
+    assert BrainManager._paired_plugin_disconnected(_skill("github"), store=store) is True
+    assert BrainManager._paired_plugin_disconnected(_skill("gitlab"), store=store) is True
 
 
 def test_unpaired_or_unknown_plugin_and_store_faults_never_veto() -> None:
-    store = _Store({}, raise_on="spotify")
+    store = _Store({}, raise_on="github")
     assert BrainManager._paired_plugin_disconnected(_skill(None), store=store) is False
     community = _skill("some-community-thing")
     assert BrainManager._paired_plugin_disconnected(community, store=store) is False
-    assert BrainManager._paired_plugin_disconnected(_skill("spotify"), store=store) is False
+    assert BrainManager._paired_plugin_disconnected(_skill("github"), store=store) is False
 
 
 def test_production_path_remembers_the_answer_per_plugin(monkeypatch) -> None:
@@ -86,10 +86,10 @@ def test_production_path_remembers_the_answer_per_plugin(monkeypatch) -> None:
 
     monkeypatch.setattr(token_store_mod, "TokenStore", _CountingStore)
     monkeypatch.setattr(manager_mod, "_PAIRED_CONNECTION_CACHE", {})
-    assert BrainManager._paired_plugin_disconnected(_skill("youtube_music")) is True
-    assert BrainManager._paired_plugin_disconnected(_skill("youtube_music")) is True
-    assert BrainManager._paired_plugin_disconnected(_skill("spotify")) is True
-    assert loads == ["youtube_music", "spotify"]
+    assert BrainManager._paired_plugin_disconnected(_skill("linear")) is True
+    assert BrainManager._paired_plugin_disconnected(_skill("linear")) is True
+    assert BrainManager._paired_plugin_disconnected(_skill("github")) is True
+    assert loads == ["linear", "github"]
 
 
 # -- preferred music service (2026-08-18) ---------------------------------------
@@ -129,9 +129,16 @@ def test_only_connected_service_wins_under_auto() -> None:
     assert mgr._prefer_music_service(spotify, "spiel musik", reg) is ytm
 
 
-def test_capture_rematches_before_the_disconnected_veto() -> None:
+def test_capture_rematches_before_the_disconnected_veto(monkeypatch) -> None:
     """Live 2026-08-19 17:13: plugin-spotify won, the veto aborted, YouTube
     Music never captured. Rematch first, then veto the winner."""
+    from dodaios.marketplace.catalog import PluginCatalog
+    from tests.fakes.legacy_connectors import legacy_plugin
+
+    catalog = PluginCatalog(version=1, schema_version="test", plugins=[
+        legacy_plugin("spotify"), legacy_plugin("youtube_music"),
+    ])
+    monkeypatch.setattr("dodaios.marketplace.catalog_data.load_catalog", lambda: catalog)
     spotify, ytm = _skill("spotify"), _skill("youtube_music")
     reg = _Registry({"plugin-spotify": spotify, "plugin-youtube_music": ytm})
     mgr = _manager_with("auto", {"youtube_music"})

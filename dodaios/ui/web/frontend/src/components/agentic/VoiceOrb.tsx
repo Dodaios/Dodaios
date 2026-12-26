@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { readVoiceInputLevel } from "@/lib/voiceInputLevel";
 import { useDocumentVisible } from "@/hooks/useDocumentVisible";
+import { usePrefersReducedMotion, useWindowActive } from "@/lib/windowActivity";
 import type { VoiceState } from "@/store/events";
 
 interface Motion {
@@ -146,14 +147,29 @@ const CLOUD: Rgb = [248, 248, 248];
 const TEXTURE_SIZE = 48;
 const NOISE_SIZE = 64;
 const FRAME_INTERVAL_MS = 1000 / 20;
+
 /**
- * The idle orb only breathes — a slow sine the eye cannot tell apart at 10 or
- * 20 frames a second — yet each frame repaints the whole weather texture pixel
- * by pixel. Idle is the orb's state for hours; halving its frame rate halves
- * the single largest standing cost of the renderer process (CPU diet,
- * 2026-08-22). Every live state keeps the full rate.
+ * Resting states (`idle`, `paused`, `error`) render a single cached static
+ * weather frame and stop their animation loop completely (0% CPU/GPU).
+ * Active voice states (`connecting`, `listening`, `thinking`, `speaking`) run
+ * the dynamic 20 fps loop.
  */
-const IDLE_FRAME_INTERVAL_MS = 1000 / 10;
+function isLiveVoiceState(state: VoiceState): boolean {
+  return state === "connecting" || state === "listening" || state === "thinking" || state === "speaking";
+}
+
+/** Cached static 48x48 RGBA weather buffers for resting states so returning to idle does zero math. */
+const STATIC_WEATHER_CACHE = new Map<VoiceState, Uint8ClampedArray>();
+
+function paintStaticWeather(image: ImageData, state: VoiceState, motion: Motion): void {
+  const cached = STATIC_WEATHER_CACHE.get(state);
+  if (cached && cached.length === image.data.length) {
+    image.data.set(cached);
+    return;
+  }
+  paintWeather(image, 0, 0, motion, 0);
+  STATIC_WEATHER_CACHE.set(state, new Uint8ClampedArray(image.data));
+}
 
 function mix(a: number, b: number, amount: number): number {
   return a + (b - a) * amount;
@@ -332,24 +348,33 @@ export function VoiceOrb({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const redrawStillRef = useRef<(() => void) | null>(null);
   const stateRef = useRef<VoiceState>(state);
+  const liveState = isLiveVoiceState(state);
   useEffect(() => {
     stateRef.current = state;
     redrawStillRef.current?.();
   }, [state]);
 
-  const visible = useDocumentVisible();
-  const [reducedMotion, setReducedMotion] = useState(
-    () => window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false,
-  );
+  const docVisible = useDocumentVisible();
+  const windowActive = useWindowActive();
+  const [inView, setInView] = useState(true);
+  const reducedMotion = usePrefersReducedMotion();
 
   useEffect(() => {
-    const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    if (!query) return;
-    const update = (event: MediaQueryListEvent) => setReducedMotion(event.matches);
-    setReducedMotion(query.matches);
-    query.addEventListener?.("change", update);
-    return () => query.removeEventListener?.("change", update);
+    const canvas = canvasRef.current;
+    if (!canvas || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (entry) setInView(entry.isIntersecting);
+      },
+      { threshold: 0.01 },
+    );
+    observer.observe(canvas);
+    return () => observer.disconnect();
   }, []);
+
+  const visible = docVisible && windowActive && inView;
+  const shouldAnimate = visible && !reducedMotion && liveState;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -378,11 +403,11 @@ export function VoiceOrb({
     let breathPhase = 0;
     let activityElapsed = 0;
     let activeState = stateRef.current;
-    let speakingAge = Number.POSITIVE_INFINITY;
+    let speakingAge = activeState === "speaking" ? 0 : Number.POSITIVE_INFINITY;
     let liveImpact = 0;
     let liveInput = 0;
 
-    const drawFrame = (now: number) => {
+    const drawFrame = (now: number, useStaticCache = false) => {
       const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
 
@@ -428,7 +453,11 @@ export function VoiceOrb({
         visualImpact;
       const radius = (half - 0.75 * dpr) * Math.min(1, breath);
 
-      paintWeather(weather, phaseX, phaseY, live, visualImpact);
+      if (useStaticCache) {
+        paintStaticWeather(weather, stateRef.current, target);
+      } else {
+        paintWeather(weather, phaseX, phaseY, live, visualImpact);
+      }
       textureCtx.putImageData(weather, 0, 0);
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -440,12 +469,12 @@ export function VoiceOrb({
       ctx.restore();
     };
 
-    if (reducedMotion) {
+    if (!shouldAnimate) {
       const drawStill = () => {
         Object.assign(live, MOTIONS[stateRef.current] ?? MOTIONS.idle);
         const now = performance.now();
         last = now;
-        drawFrame(now);
+        drawFrame(now, !isLiveVoiceState(stateRef.current));
       };
       redrawStillRef.current = drawStill;
       drawStill();
@@ -458,15 +487,14 @@ export function VoiceOrb({
     let lastPaint = performance.now();
     drawFrame(lastPaint);
     let raf = requestAnimationFrame(function loop(now: number) {
-      const interval = stateRef.current === "idle" ? IDLE_FRAME_INTERVAL_MS : FRAME_INTERVAL_MS;
-      if (now - lastPaint >= interval) {
+      if (now - lastPaint >= FRAME_INTERVAL_MS) {
         drawFrame(now);
         lastPaint = now;
       }
       raf = requestAnimationFrame(loop);
     });
     return () => cancelAnimationFrame(raf);
-  }, [visible, reducedMotion, size]);
+  }, [visible, shouldAnimate, size]);
 
   return (
     <canvas

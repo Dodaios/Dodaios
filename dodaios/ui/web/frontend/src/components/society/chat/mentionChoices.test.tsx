@@ -21,12 +21,12 @@ it("preserves exact skill, server and tool tags when converting them to chips", 
 });
 
 it("does not turn a teammate tag into a plugin chip when their names collide", () => {
-  const catalog = buildMentionCatalog([{ agentId: "mail-agent", name: "gmail" } as SocietyAgent], [{
-    id: "plugin:gmail", kind: "plugin", label: "Gmail", one_liner: "", risk_tier: "monitor", connected: true, tool_name: "gmail",
+  const catalog = buildMentionCatalog([{ agentId: "mail-agent", name: "gitlab" } as SocietyAgent], [{
+    id: "plugin:gitlab", kind: "plugin", label: "GitLab", one_liner: "", risk_tier: "monitor", connected: true, tool_name: "gitlab",
   }]);
   const row = mentionChoice(catalog.find((item) => item.kind === "plugin")!);
-  expect(choiceToken(row)).toBe("@plugin:gmail");
-  expect(choiceLookup([row]).has("gmail")).toBe(false);
+  expect(choiceToken(row)).toBe("@plugin:gitlab");
+  expect(choiceLookup([row]).has("gitlab")).toBe(false);
   expect(mentionsInText(choiceToken(row), catalog).agents).toEqual([]);
 });
 
@@ -42,12 +42,12 @@ vi.mock("../data", async (original) => ({
     isLoading: false,
     data: [
       {
-        id: "plugin:gmail",
+        id: "plugin:gitlab",
         kind: "plugin",
-        label: "gmail",
+        label: "gitlab",
         one_liner: "Read email",
         connected: true,
-        tool_name: "gmail",
+        tool_name: "gitlab",
         risk_tier: "ask",
       },
     ],
@@ -94,41 +94,41 @@ it("uses Add to select a real branded chip and preserves the existing pin protoc
   );
   fireEvent.click(screen.getByRole("button", { name: "society.chat.more" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "chat_tools.all" }));
-  fireEvent.click(await screen.findByRole("option", { name: /@\s*gmail/ }));
+  fireEvent.click(await screen.findByRole("option", { name: /@\s*gitlab/ }));
   const input = screen.getByRole("textbox");
-  expect(input.querySelector('[data-brand="gmail"] img')).not.toBeNull();
+  expect(input.querySelector('[data-brand="gitlab"] img')).not.toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "society.chat.send" }));
   await waitFor(() => expect(send).toHaveBeenCalledOnce());
   const text = String(send.mock.calls[0][0]);
-  expect(text).toContain("[tools: plugin:gmail]");
-  expect(text).toContain("@gmail");
-  expect(withoutChoiceTokens("Check unread mail @gmail", pinnedMessageChoices(text))).toBe(
+  expect(text).toContain("[tools: plugin:gitlab]");
+  expect(text).toContain("@gitlab");
+  expect(withoutChoiceTokens("Check unread mail @gitlab", pinnedMessageChoices(text))).toBe(
     "Check unread mail",
   );
 });
 
 it("reconstructs branded tags from an existing saved agent-card message", () => {
-  const text = "Read this @gmail\n\n[tools: plugin:gmail]";
+  const text = "Read this @gitlab\n\n[tools: plugin:gitlab]";
   render(<UserBubble item={{ type: "user", id: "m1", tsMs: 1, text, attachments: [] }} />);
   expect(screen.getByTestId("tool-choice-chips").textContent).toContain("Read this");
-  expect(screen.queryByText("@gmail")).toBeNull();
+  expect(screen.queryByText("@gitlab")).toBeNull();
   expect(
-    screen.getByTestId("tool-choice-chips").querySelector('[data-brand="gmail"]'),
+    screen.getByTestId("tool-choice-chips").querySelector('[data-brand="gitlab"]'),
   ).not.toBeNull();
 });
 
 it("sends the selected plugin ID when an agent has the same name", async () => {
   const send = vi.fn(async (_text: string) => {});
   render(<Composer agent={{ agentId: "test", name: "Test" } as SocietyAgent}
-    mentionable={[{ agentId: "mail-agent", name: "gmail", title: "Mail", palette: { primary: "#333", secondary: "#555", accent: "#777" } } as SocietyAgent]}
+    mentionable={[{ agentId: "mail-agent", name: "gitlab", title: "Mail", palette: { primary: "#333", secondary: "#555", accent: "#777" } } as SocietyAgent]}
     busy={false} sessionId="society:test" cwd="" provider="openai" surface="society"
     onSend={send} onCancel={async () => {}} />);
   fireEvent.click(screen.getByRole("button", { name: "society.chat.more" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "chat_tools.all" }));
-  fireEvent.click(await screen.findByRole("option", { name: /@plugin:gmail/ }));
+  fireEvent.click(await screen.findByRole("option", { name: /@plugin:gitlab/ }));
   fireEvent.click(screen.getByRole("button", { name: "society.chat.send" }));
   await waitFor(() => expect(send).toHaveBeenCalledOnce());
-  expect(send.mock.calls[0][0]).toContain("[tools: plugin:gmail]");
+  expect(send.mock.calls[0][0]).toContain("[tools: plugin:gitlab]");
   expect(send.mock.calls[0][0]).not.toContain("Mentioned teammates");
 });
 
@@ -139,7 +139,7 @@ it("does not send pins for a chip removed from the draft", async () => {
     onSend={send} onCancel={async () => {}} />);
   fireEvent.click(screen.getByRole("button", { name: "society.chat.more" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "chat_tools.all" }));
-  fireEvent.click(await screen.findByRole("option", { name: /@gmail/ }));
+  fireEvent.click(await screen.findByRole("option", { name: /@gitlab/ }));
   const box = screen.getByRole("textbox");
   box.textContent = "Explain this instead";
   fireEvent.input(box);
@@ -156,21 +156,21 @@ it("collapses server pins but keeps specific MCP tool selections distinct", () =
   expect(specific[0].id).toBe("mcp:github/read");
 });
 
-const gmailAgent = { agentId: "gmail-agent", name: "Gmail-Agent", tier: "specialist" } as SocietyAgent;
+const gitlabAgent = { agentId: "gitlab-agent", name: "GitLab-Agent", tier: "specialist" } as SocietyAgent;
 const teammates = [
   { agentId: "linear", name: "LinearAgent", tier: "specialist", title: "Tickets", description: "Read tickets", palette: { primary: "#333", secondary: "#555", accent: "#777" } },
   { agentId: "drive", name: "DriveAgent", tier: "specialist", title: "Files", description: "Manage files", palette: { primary: "#333", secondary: "#555", accent: "#777" } },
 ] as SocietyAgent[];
 
 async function sendDraft(text: string, surface: "society" | "jarvis" = "society") {
-  useAgentChatStore.setState({ activeSessionId: surface === "society" ? "society:gmail-agent" : "jarvis-chat" });
+  useAgentChatStore.setState({ activeSessionId: surface === "society" ? "society:gitlab-agent" : "jarvis-chat" });
   const send = vi.fn(async (_text: string) => {});
   render(
     <Composer
-      agent={surface === "society" ? gmailAgent : { ...gmailAgent, agentId: "jarvis", name: "Jarvis", tier: "lead" }}
+      agent={surface === "society" ? gitlabAgent : { ...gitlabAgent, agentId: "jarvis", name: "Jarvis", tier: "lead" }}
       mentionable={teammates}
       busy={false}
-      sessionId={surface === "society" ? "society:gmail-agent" : "jarvis-chat"}
+      sessionId={surface === "society" ? "society:gitlab-agent" : "jarvis-chat"}
       cwd=""
       provider="openai"
       surface={surface}
@@ -187,19 +187,19 @@ async function sendDraft(text: string, surface: "society" | "jarvis" = "society"
 }
 
 it("keeps a user's teammate request in the specialist chat and uses internal messaging", async () => {
-  const draft = "Ask @LinearAgent about current tickets and coordinate with @DriveAgent @gmail";
+  const draft = "Ask @LinearAgent about current tickets and coordinate with @DriveAgent @gitlab";
   const sent = await sendDraft(draft);
   expect(sent.startsWith(`${draft}\n\n`)).toBe(true);
   expect(sent).not.toContain("[to jarvis]");
   expect(sent).not.toContain("delegate-to-agent");
   expect(sent).toContain("Current sender: the user.");
-  expect(sent).toContain('Current recipient: "Gmail-Agent" (id "gmail-agent")');
+  expect(sent).toContain('Current recipient: "GitLab-Agent" (id "gitlab-agent")');
   expect(sent).toContain('"LinearAgent" (id "linear")');
   expect(sent).toContain('"DriveAgent" (id "drive")');
   expect(sent).toContain("society_message_agent");
   expect(sent).toContain("Reply to the user here.");
   expect(sent).toContain("does not deliver a message");
-  expect(sent).toContain("[tools: plugin:gmail]");
+  expect(sent).toContain("[tools: plugin:gitlab]");
   cleanup();
   render(<UserBubble item={{ type: "user", id: "new", tsMs: 1, text: sent, attachments: [] }} />);
   expect(screen.getByText(/Ask @LinearAgent about current tickets and coordinate with @DriveAgent/)).toBeTruthy();

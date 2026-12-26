@@ -160,6 +160,82 @@ describe("requestConnect", () => {
     expect(() => cancel()).not.toThrow();
   });
 
+  it("lets a caller on screen go ahead of the ones waiting behind it", () => {
+    // Six workspaces of twelve panes coming back together: without this the
+    // twelve on screen queued behind sixty nobody could see.
+    const opened: string[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      requestConnect(() => opened.push(`hidden-${i}`), 0);
+    }
+    requestConnect(() => opened.push("shown"), 0, { urgent: () => true });
+
+    vi.advanceTimersByTime(0);
+    expect(opened).toHaveLength(BURST);
+    expect(opened).not.toContain("shown");
+
+    // The next token that frees is the on-screen caller's.
+    vi.advanceTimersByTime(Math.ceil(1000 / CONNECTS_PER_SECOND));
+    expect(opened[BURST]).toBe("shown");
+  });
+
+  it("asks whether a caller is urgent at its turn, not when it joined the line", () => {
+    const opened: string[] = [];
+    let onScreen = false;
+    for (let i = 0; i < 20; i += 1) {
+      requestConnect(() => opened.push(`hidden-${i}`), 0);
+    }
+    requestConnect(() => opened.push("switched-to"), 0, { urgent: () => onScreen });
+    vi.advanceTimersByTime(0);
+
+    // The user brings its workspace to the front while it waits in line.
+    onScreen = true;
+    vi.advanceTimersByTime(Math.ceil(1000 / CONNECTS_PER_SECOND));
+
+    expect(opened[BURST]).toBe("switched-to");
+  });
+
+  it("keeps first come, first served among urgent callers and among the rest", () => {
+    const opened: string[] = [];
+    for (let i = 0; i < BURST; i += 1) requestConnect(() => undefined, 0);
+    requestConnect(() => opened.push("hidden-a"), 0);
+    requestConnect(() => opened.push("shown-a"), 0, { urgent: () => true });
+    requestConnect(() => opened.push("hidden-b"), 0);
+    requestConnect(() => opened.push("shown-b"), 0, { urgent: () => true });
+
+    vi.advanceTimersByTime(10_000);
+
+    expect(opened).toEqual(["shown-a", "shown-b", "hidden-a", "hidden-b"]);
+  });
+
+  it("does not widen the ceiling for callers on screen", () => {
+    // Going first is all urgency buys: the burst and the rate stay the cap
+    // (BUG-215 — cap the burst, never widen it).
+    const opened: number[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      requestConnect(() => opened.push(i), 0, { urgent: () => true });
+    }
+
+    vi.advanceTimersByTime(0);
+    expect(opened).toHaveLength(BURST);
+    vi.advanceTimersByTime(1000);
+    expect(opened.length).toBeLessThanOrEqual(BURST + CONNECTS_PER_SECOND + 1);
+  });
+
+  it("treats a caller whose urgency check throws as an ordinary one", () => {
+    const opened: string[] = [];
+    for (let i = 0; i < BURST; i += 1) requestConnect(() => undefined, 0);
+    requestConnect(() => opened.push("ordinary"), 0);
+    requestConnect(() => opened.push("broken"), 0, {
+      urgent: () => {
+        throw new Error("the pane is being torn down");
+      },
+    });
+
+    vi.advanceTimersByTime(10_000);
+
+    expect(opened).toEqual(["ordinary", "broken"]);
+  });
+
   it("jittered retries from one wake do not land in the same millisecond", () => {
     // The end-to-end property: twenty panes wake together, each schedules its
     // own retry through `jitteredDelay`, and the arrivals spread out.

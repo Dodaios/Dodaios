@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,18 @@ async def world(tmp_path: Path):
     finally:
         scheduler.detach()
         await store.close()
+
+
+async def test_delivery_consumer_waits_for_the_sender_without_waking_itself(world):
+    _, _, scheduler, _, _ = world
+    wake = asyncio.Event()
+    scheduler.bind_delivery_wake(wake)
+    async with scheduler._delivery_lock:
+        consumer = asyncio.create_task(scheduler.drain_deliveries())
+        await asyncio.sleep(0)
+        assert not consumer.done()
+        assert not wake.is_set()
+    await asyncio.wait_for(consumer, timeout=1)
 
 
 def _assign(frm: str, to: str, trace: str = "t1", parent: str | None = None) -> SocietyEnvelope:

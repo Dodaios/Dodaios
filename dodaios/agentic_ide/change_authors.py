@@ -54,6 +54,7 @@ _PATH_KEYS = (
     "AbsolutePath",
     "notebook_path",
     "TargetFile",
+    "Path",
 )
 
 #: A file header inside an apply_patch body (Codex and the CLIs that copied it).
@@ -102,6 +103,24 @@ def _patch_paths(value: Any) -> list[str]:
     return found
 
 
+def _call_paths(args: Any) -> list[str]:
+    """Every file one writing call names, whichever way its CLI says it."""
+    paths: list[str] = []
+    if isinstance(args, dict):
+        for key in _PATH_KEYS:
+            value = args.get(key)
+            if isinstance(value, str) and value.strip():
+                paths.append(value.strip())
+                break
+        # Codex reports one call's files as a list: [{"path": ..., "kind": ...}].
+        changes = args.get("changes")
+        for entry in changes if isinstance(changes, list) else ():
+            if isinstance(entry, dict) and str(entry.get("path") or "").strip():
+                paths.append(str(entry["path"]).strip())
+    paths.extend(_patch_paths(args))
+    return paths
+
+
 def written_paths(events: Iterable[dict[str, Any]]) -> dict[str, int]:
     """``{path as written in the call: last write ms}`` for successful writing calls."""
     return {path: last for path, (_first, last) in write_spans(events).items()}
@@ -126,15 +145,7 @@ def write_spans(events: Iterable[dict[str, Any]]) -> dict[str, tuple[int, int]]:
         name = str(payload.get("name") or "")
         if not _WRITING_TOOL.search(name):
             continue
-        args = payload.get("input")
-        paths: list[str] = []
-        if isinstance(args, dict):
-            for key in _PATH_KEYS:
-                value = args.get(key)
-                if isinstance(value, str) and value.strip():
-                    paths.append(value.strip())
-                    break
-        paths.extend(_patch_paths(args))
+        paths = _call_paths(payload.get("input"))
         if paths:
             calls[str(payload.get("call_id"))] = (paths, int(event.get("ts_ms") or 0))
     out: dict[str, tuple[int, int]] = {}

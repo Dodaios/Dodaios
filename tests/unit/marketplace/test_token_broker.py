@@ -44,14 +44,7 @@ SLACK_TOKEN_URL = "https://slack.com/api/oauth.v2.access"  # noqa: S105 - endpoi
 PLACEHOLDER = "REPLACE_WITH_JARVIS_GOOGLE_CLIENT_ID"
 EXPERT_SECRET = "expert-secret-value"  # noqa: S105 - test value
 PUBLISHER_SECRET = "publisher-secret-value"  # noqa: S105 - test value
-GOOGLE_PLUGINS = (
-    "gmail",
-    "google_drive",
-    "google_calendar",
-    "youtube_music",
-    "youtube_studio",
-    "google_cloud",
-)
+GOOGLE_PLUGINS = ("google_cloud",)
 
 
 def _secrets(monkeypatch: pytest.MonkeyPatch, values: dict[str, str]) -> None:
@@ -121,14 +114,14 @@ def test_expert_override_wins_and_talks_to_google_directly(
             "publisher_google_oauth_client_secret": PUBLISHER_SECRET,
         },
     )
-    resolved = resolve_client("gmail", PLACEHOLDER, None)
+    resolved = resolve_client("google_cloud", PLACEHOLDER, None)
     assert (resolved.client_id, resolved.client_secret, resolved.source) == (
         "own.apps.googleusercontent.com",
         EXPERT_SECRET,
         "own",
     )
     assert resolved.token_broker is None
-    assert build_pkce_config("gmail", _google_auth()).token_broker is None
+    assert build_pkce_config("google_cloud", _google_auth()).token_broker is None
 
 
 def test_publisher_secret_beats_shipped_client_without_broker(
@@ -141,14 +134,14 @@ def test_publisher_secret_beats_shipped_client_without_broker(
             "publisher_google_oauth_client_secret": PUBLISHER_SECRET,
         },
     )
-    resolved = resolve_client("gmail", PLACEHOLDER, None)
+    resolved = resolve_client("google_cloud", PLACEHOLDER, None)
     assert (resolved.client_id, resolved.client_secret, resolved.source) == (
         "pub.apps.googleusercontent.com",
         PUBLISHER_SECRET,
         "publisher",
     )
     assert resolved.token_broker is None
-    assert build_pkce_config("gmail", _google_auth()).token_broker is None
+    assert build_pkce_config("google_cloud", _google_auth()).token_broker is None
 
 
 @pytest.mark.parametrize("plugin_id", GOOGLE_PLUGINS)
@@ -187,17 +180,90 @@ def test_shipped_slack_client_uses_its_broker(monkeypatch: pytest.MonkeyPatch) -
 def test_broker_family_lookup_is_exact() -> None:
     assert broker_family_for_client(GOOGLE_ID) == "google"
     assert broker_family_for_client(SLACK_ID) == "slack"
+    assert broker_family_for_client(SHIPPED_PUBLIC_CLIENT_IDS["x"]) == "x"
     assert broker_family_for_client(SHIPPED_PUBLIC_CLIENT_IDS["microsoft"]) is None
+    assert broker_family_for_client(SHIPPED_PUBLIC_CLIENT_IDS["gitlab"]) is None
     assert broker_family_for_client("own.apps.googleusercontent.com") is None
     assert broker_family_for_client(None) is None
 
 
+def test_shipped_x_client_uses_its_broker_without_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _secrets(monkeypatch, {})
+    monkeypatch.setattr(
+        "dodaios.marketplace.connect_helpers.oauth_client_family",
+        lambda pid: "x" if pid == "x" else None,
+    )
+    placeholder = "REPLACE_WITH_YOUR_CLIENT_ID"
+    resolved = resolve_client("x", placeholder, None)
+    assert resolved.client_id == SHIPPED_PUBLIC_CLIENT_IDS["x"]
+    assert resolved.client_secret is None
+    assert resolved.source == "publisher"
+    assert resolved.token_broker == "x"
+    assert is_standard_ready("x", placeholder) is True
+
+
+@pytest.mark.asyncio
+async def test_shipped_x_exchange_and_refresh_route_through_broker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorder = _Recorder(
+        {"access_token": "x-at", "refresh_token": "x-rt", "expires_in": 7200}
+    )
+    recorder.install(monkeypatch)
+    _secrets(monkeypatch, {})
+    monkeypatch.setattr(
+        "dodaios.marketplace.connect_helpers.oauth_client_family",
+        lambda pid: "x" if pid == "x" else None,
+    )
+    x_auth = OAuthPkceLoopbackAuth(
+        mode="oauth_pkce_loopback",
+        authorization_url="https://x.com/i/oauth2/authorize",
+        token_url="https://api.x.com/2/oauth2/token",  # noqa: S106 - endpoint, not a secret
+        client_id="REPLACE_WITH_YOUR_CLIENT_ID",
+        callback_port=43891,
+        callback_path="/oauth/callback",
+        scopes=["tweet.read", "tweet.write", "users.read", "offline.access"],
+        scope_separator="space",
+    )
+    config = build_pkce_config("x", x_auth)
+    assert config.token_broker == "x"
+    assert config.client_secret is None
+
+    handler = PkceLoopbackHandler(config)
+    tokens = await handler._exchange(  # noqa: SLF001
+        _pending(config, "http://127.0.0.1:43891/oauth/callback"), code="x-code"
+    )
+    await handler.refresh(tokens)
+
+    assert len(recorder.calls) == 2
+    for call in recorder.calls:
+        assert call["url"] == SHIPPED_TOKEN_BROKERS["x"].token_url
+        assert "Authorization" not in call["headers"]
+        assert "client_secret" not in call["data"]
+    assert tokens.extra["token_broker"] == "x"
+
+
+def test_shipped_gitlab_public_client_needs_no_secret_or_broker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _secrets(monkeypatch, {})
+    placeholder = "REPLACE_WITH_JARVIS_GITLAB_CLIENT_ID"
+    resolved = resolve_client("gitlab", placeholder, None)
+    assert resolved.client_id == SHIPPED_PUBLIC_CLIENT_IDS["gitlab"]
+    assert resolved.client_secret is None
+    assert resolved.source == "publisher"
+    assert resolved.token_broker is None
+    assert is_standard_ready("gitlab", placeholder) is True
+
+
 def test_brokers_are_https_on_the_project_host() -> None:
-    for broker in SHIPPED_TOKEN_BROKERS.values():
+    for family, broker in SHIPPED_TOKEN_BROKERS.items():
         for url in filter(None, (broker.token_url, broker.redirect_uri)):
             parts = urlsplit(url)
-            assert parts.scheme == "https"
-            assert parts.hostname == "token.personaljarvis.ai"
+            assert parts.scheme == "https", family
+            assert parts.hostname == "token.dodaios.ai", family
 
 
 # ---------------------------------------------------------------------------

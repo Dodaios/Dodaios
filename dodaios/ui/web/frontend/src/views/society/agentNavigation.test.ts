@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useRoutineNavigation } from "@/components/society/chat/routineNavigation";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
+import { useHomeStore } from "@/store/home";
 import {
   findCard,
   HIGHLIGHT_MS,
@@ -22,7 +24,10 @@ function card(html: string): HTMLElement {
 
 beforeEach(() => {
   useAgentNavigation.setState({ request: null, onScreen: null });
-  useEventStore.setState({ activeSection: "chats" });
+  useEventStore.setState({ activeSection: "chats", activeKind: "text", activeThreadId: null });
+  useHomeStore.setState({ agentChatId: null, continuedVoiceId: null });
+  useRoutineNavigation.setState({ target: null });
+  localStorage.removeItem("jarvis.agentChat.leadSession.v1");
 });
 
 afterEach(() => {
@@ -46,6 +51,34 @@ describe("openAgent", () => {
     openSession.mockClear();
     openAgent("jarvis", { sessionId: "society:jarvis" });
     expect(openSession).not.toHaveBeenCalled();
+  });
+
+  it("opens a non-lead society session and clears overlays hiding the chat", () => {
+    const openSession = vi.fn();
+    useAgentChatStore.setState({ activeSessionId: "lead-1", openSession } as never);
+    useEventStore.setState({ activeSection: "agentic-ide", activeKind: "voice", activeThreadId: "v-1" });
+    useHomeStore.setState({ agentChatId: "other-agent", continuedVoiceId: "v-1" });
+    useRoutineNavigation.setState({ target: { agentId: "jarvis", sessionId: "r-1" } as never });
+
+    openAgent("viral-marketing", { sessionId: "society:viral-marketing", cardRef: "c-x", kind: "credential" });
+
+    expect(useEventStore.getState().activeSection).toBe("chats");
+    expect(useEventStore.getState().activeKind).toBe("text");
+    expect(useEventStore.getState().activeThreadId).toBeNull();
+    expect(useHomeStore.getState().agentChatId).toBeNull();
+    expect(useHomeStore.getState().continuedVoiceId).toBeNull();
+    expect(useRoutineNavigation.getState().target).toBeNull();
+    expect(openSession).toHaveBeenCalledWith("society:viral-marketing");
+  });
+
+  it("switches back to the remembered lead session when opening society:jarvis from an older chat", () => {
+    const openSession = vi.fn();
+    localStorage.setItem("jarvis.agentChat.leadSession.v1", "lead-uuid");
+    useAgentChatStore.setState({ activeSessionId: "older-chat", openSession } as never);
+
+    openAgent("jarvis", { sessionId: "society:jarvis", cardRef: "c-1", kind: "credential" });
+
+    expect(openSession).toHaveBeenCalledWith("lead-uuid");
   });
 
   it("ignores an empty agent id", () => {
@@ -99,12 +132,16 @@ describe("cards", () => {
     expect(later.dataset.attentionHighlight).toBeUndefined();
   });
 
-  it("finds a login card and a Connect card as the credential kind", () => {
+  it("finds a login card, Connect card, approval request card and browser takeover card", () => {
     for (const testId of ["login-card", "connect-card"]) {
       const host = document.createElement("div");
       host.innerHTML = `<div data-testid="${testId}" data-state="success"></div><div id="open" data-testid="${testId}" data-state="open"></div>`;
       expect(findCard(host, undefined, "credential")?.id).toBe("open");
     }
+    const approvalHost = card(`<div id="req" data-testid="approval-request-card" data-state="open"></div>`);
+    expect(findCard(approvalHost, undefined, "approval")?.id).toBe("req");
+    const browserHost = card(`<div id="bt" data-testid="browser-takeover-card" data-state="open"></div>`);
+    expect(findCard(browserHost, undefined, "browser_takeover")?.id).toBe("bt");
   });
 
   it("gives up quietly when no card shows", async () => {

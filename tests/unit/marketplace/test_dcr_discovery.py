@@ -35,6 +35,41 @@ def test_resource_scopes_do_not_request_issuer_admin_or_billing_access():
     ) == "data:read_write"
 
 
+def test_resource_scopes_append_offline_access_when_issuer_supports_refresh():
+    """Vercel advertises only ['openid'] on the resource while requiring issuer offline_access."""
+    handler = HostedMcpDcrHandler(DcrConfig("vercel", "https://mcp.vercel.com/.well-known/x"))
+    handler._resource_scopes = ["openid"]
+    meta = {
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "scopes_supported": ["openid", "email", "profile", "offline_access", "ema_issuer:manage"],
+    }
+    assert handler._scopes_from_meta(meta) == "openid offline_access"
+
+
+def test_resource_scopes_skip_offline_access_without_refresh_grant_or_when_duplicate():
+    handler = HostedMcpDcrHandler(DcrConfig("demo", "https://example.test/.well-known/x"))
+    handler._resource_scopes = ["read"]
+    assert (
+        handler._scopes_from_meta(
+            {
+                "grant_types_supported": ["authorization_code"],
+                "scopes_supported": ["read", "offline_access"],
+            }
+        )
+        == "read"
+    )
+    handler._resource_scopes = ["openid", "offline_access"]
+    assert (
+        handler._scopes_from_meta(
+            {
+                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "scopes_supported": ["openid", "offline_access"],
+            }
+        )
+        == "openid offline_access"
+    )
+
+
 def test_path_issuer_keeps_append_as_fallback():
     c = _well_known_candidates("https://access.stripe.com/mcp")
     assert (

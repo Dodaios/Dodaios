@@ -1,4 +1,8 @@
 {
+  "build": {
+    "stalled": "Im freigegebenen Plan sind Schritte offen. Der Agent hat keinen weiteren Fortschritt gemeldet. Prüfe vor dem Fortsetzen das letzte Ergebnis.",
+    "limit": "Im freigegebenen Plan sind Schritte offen. Das Limit für automatische Fortsetzungen ist erreicht. Prüfe den Stand und bitte den Agenten weiterzumachen."
+  },
   "google_voice": {
     "sign_in": "Melde dich in Antigravity erneut mit deinem persönlichen Google-Konto an und versuche es noch einmal.",
     "plan_required": "Für dieses Konto ist kein passendes persönliches Google-Abo freigeschaltet.",
@@ -9,6 +13,7 @@
     "audio_unavailable": "Antigravity benötigt ein Mikrofon und Lautsprecher auf diesem Computer.",
     "local_only": "Öffne Dodaios auf dem Computer mit Mikrofon und Lautsprechern.",
     "busy": "Ein Gespräch mit Antigravity ist bereits geöffnet.",
+    "tools_unavailable": "Die Dodaios-Tools starten noch. Warte einen Moment und versuche den Anruf erneut.",
     "greeting": "Hallo, hier ist {assistant}. Was kann ich für dich tun?"
   },
   "brain": {
@@ -278,6 +283,7 @@
     }
   },
   "realtime": {
+    "reply_missing": "Ich habe dich gehört, aber die Antwort ist ausgeblieben. Der Anruf läuft noch. Du kannst mich bitten, weiterzumachen.",
     "local_output_failure": "Ich konnte das gerade nicht abspielen. Der Lautsprecher war weg.",
     "output_language_failure": "Ich konnte gerade keine sichere Antwort auf Deutsch erzeugen.",
     "handshake_failure": {
@@ -541,7 +547,9 @@
       "unconfirmed": "Der Cloud-Dienst hat den Empfang nicht bestätigt. Prüfe den Auftrag beim Anbieter, bevor du die Nachricht erneut sendest.",
       "stopped_waiting": "Dodaios wartet nicht mehr auf die Antwort. Der Auftrag kann in der Cloud weiterlaufen.",
       "check_progress": "Das Ergebnis ist noch nicht verfügbar. Öffne den Cloud-Auftrag oder aktualisiere seinen Status.",
-      "failed": "Die Cloud-Anfrage ist fehlgeschlagen."
+      "failed": "Die Cloud-Anfrage ist fehlgeschlagen.",
+      "codex_default_model": "Codex Cloud hat diese Anfrage mit seinem eigenen Standardmodell ausgeführt, nicht mit {model}: Nur die Live-Verbindung übernimmt ein Modell, und sie war nicht verfügbar.",
+      "codex_default_model_reason": "Codex Cloud hat diese Anfrage mit seinem eigenen Standardmodell ausgeführt, nicht mit {model}: Die Live-Verbindung wurde abgelehnt ({reason})."
     },
     "capability": {
       "refusal_hints": {
@@ -564,7 +572,7 @@
       "hang_up": "Auflegen",
       "speaker_mute": "Stimme stumm",
       "speaker_unmute": "Stimme an",
-      "compose": "Neuer Chat",
+      "compose": "Chat",
       "stop_dictation": "Diktat beenden",
       "prompt_pause": "Prompt-Modus pausieren",
       "prompt_resume": "Prompt-Modus fortsetzen"

@@ -82,15 +82,45 @@ export interface BoardInsights {
   categories: BoardCategories;
 }
 
+const INSIGHTS_CACHE_KEY = "dodaios.board.insights.v1";
+
+function readCachedInsights(): BoardInsights | undefined {
+  try {
+    const raw = window.localStorage.getItem(INSIGHTS_CACHE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Partial<BoardInsights> | null;
+    if (!parsed || !Array.isArray(parsed.days) || !parsed.agents || !parsed.streak) {
+      return undefined;
+    }
+    return parsed as BoardInsights;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeCachedInsights(data: BoardInsights): void {
+  try {
+    window.localStorage.setItem(INSIGHTS_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota / private-mode errors; network remains the source of truth.
+  }
+}
+
 async function fetchInsights(): Promise<BoardInsights> {
   const res = await fetch("/api/board/insights");
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+  const data: BoardInsights = await res.json();
+  writeCachedInsights(data);
+  return data;
 }
 
 export const boardInsightsQuery = {
   queryKey: ["board", "insights"] as const,
   queryFn: fetchInsights,
+  // Show the last known picture on frame 0 and silently revalidate in the
+  // background so opening Profile never stalls on skeletons.
+  initialData: readCachedInsights,
+  initialDataUpdatedAt: 0,
   // The backend reuses one picture for 30 s; polling faster only re-reads it.
   refetchInterval: 30_000,
   staleTime: 15_000,

@@ -33,6 +33,11 @@ PNG = bytes.fromhex(
 )
 
 
+@pytest.fixture(autouse=True)
+def _approved_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [tmp_path])
+
+
 def _app(tmp_path: Path) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
@@ -83,6 +88,30 @@ def test_attach_stores_the_bytes_and_returns_what_was_read(tmp_path: Path, descr
     copies = list((tmp_path / ".jarvis" / "drops").glob("*.png"))
     assert len(copies) == 1
     assert copies[0].read_bytes() == PNG
+
+
+@pytest.mark.asyncio
+async def test_workspace_image_resolution_runs_off_the_serving_loop(
+    tmp_path: Path, described, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from dodaios.agentic_ide import drops
+
+    loop_thread = threading.get_ident()
+    original = drops.within_workspace
+    seen: list[int] = []
+
+    def observe(path: str, folder: Path) -> str | None:
+        seen.append(threading.get_ident())
+        return original(path, folder)
+
+    image = tmp_path / "existing.png"
+    image.write_bytes(PNG)
+    monkeypatch.setattr(drops, "within_workspace", observe)
+    result = await chat_attachments.ingest(str(tmp_path), paths=[str(image)])
+    assert len(result) == 1 and result[0].name == image.name
+    assert seen and loop_thread not in seen
 
 
 def test_attach_falls_back_to_the_surface_folder_when_the_cwd_is_gone(

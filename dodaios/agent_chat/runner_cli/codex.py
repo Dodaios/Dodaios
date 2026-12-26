@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 import uuid
@@ -38,10 +39,16 @@ from dodaios.agent_chat.runner_cli.base import (
 )
 from dodaios.agent_chat.runner_cli.claude_stream import subagent_status
 from dodaios.agent_chat.subagent_events import (
+    extract_spawn_meta,
     is_spawn_tool,
     make_subagent_finished,
     make_subagent_started,
     parse_launch_receipt,
+)
+from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields
+from dodaios.agent_chat.usage_telemetry import (
+    LiveUsageTracker,
+    normalize_usage,
 )
 
 
@@ -148,6 +155,25 @@ def _parse_codex_review(prompt: str) -> tuple[list[str], str] | None:
     return flags, custom
 
 
+def _codex_title_hooks(
+    env: dict[str, str], model: str, identity: Any
+) -> tuple[Any, Any]:
+    if identity is not None:
+        return None, None
+    from dodaios.agent_chat.runner_cli.codex_title import (
+        record_codex_session_name,
+        request_codex_native_title,
+    )
+
+    def _native(raw: str) -> str:
+        return request_codex_native_title(raw, env, fallback_model=model)
+
+    def _record(sid: str, named: str) -> bool:
+        return record_codex_session_name(env, sid, named)
+
+    return _native, _record
+
+
 def plan_codex(
     *,
     prompt: str,
@@ -176,12 +202,16 @@ def plan_codex(
         if review_prompt:
             argv += ["-"]
             stdin_text = review_prompt
+        env = dodaios_harness.apply_env(_rc._account_env("codex"))
+        native_title, record_title = _codex_title_hooks(env, model, identity)
         return CliPlan(
             argv,
-            dodaios_harness.apply_env(_rc._account_env("codex")),
+            env,
             stdin_text,
             "codex",
             resume,
+            native_title=native_title,
+            record_title=record_title,
         )
     # Codex reads the prompt from stdin, which has no length limit: the
     # identity rides in front of it on a fresh conversation. (Its
@@ -248,19 +278,30 @@ def plan_codex(
     argv += ["-"]  # prompt on stdin
     is_slash = prompt.lstrip().startswith("/")
     text = _PLAN_PREAMBLE + prompt if mode == "plan" and not is_slash else prompt
+    env = dodaios_harness.apply_env(_rc._account_env("codex"))
+    native_title, record_title = _codex_title_hooks(env, model, identity)
     return CliPlan(
-        argv, dodaios_harness.apply_env(_rc._account_env("codex")), text, "codex", resume
+        argv,
+        env,
+        text,
+        "codex",
+        resume,
+        native_title=native_title,
+        record_title=record_title,
     )
 
 
 @dataclass(slots=True)
 class _CodexState:
     turn_id: str
+    terminals: TerminalActivity = field(default_factory=TerminalActivity, init=False)
     vendor_session: str | None = None
     status: str = "done"
+    saw_result: bool = False
     error: str | None = None
     usage: dict[str, int] = field(default_factory=dict)
     emitted_text: bool = False
+    delivered_images: set[bytes] = field(default_factory=set)
     #: item id -> (call_id, name) for items that became tool calls
     items: dict[str, tuple[str, str]] = field(default_factory=dict)
     started_at: dict[str, float] = field(default_factory=dict)
@@ -270,6 +311,8 @@ class _CodexState:
     limit: LimitSignal = field(default_factory=LimitSignal)
     #: A sub-agent's thread id -> the ``spawn_agent`` call that started it.
     agents: dict[str, str] = field(default_factory=dict)
+    # The assignment can arrive at start and its destination only at completion.
+    pending_assignments: dict[str, str] = field(default_factory=dict)
     #: Sub-agents whose end was already told, so a later ``close_agent`` that
     #: reports them shut down does not turn a finished agent into a stopped one.
     agents_ended: set[str] = field(default_factory=set)
@@ -284,6 +327,20 @@ class _CodexState:
     #: The output of the last tool call that failed: never the turn's own
     #: words about a limit (``_Outcome.tool_error``).
     last_tool_error: str | None = None
+    #: Active model id (from thread session).
+    model: str = ""
+    #: Shared live usage/context tracker.
+    usage_tracker: LiveUsageTracker | None = None
+
+
+def _codex_tracker(st: _CodexState) -> LiveUsageTracker:
+    if st.usage_tracker is None:
+        st.usage_tracker = LiveUsageTracker(
+            turn_id=st.turn_id, runner="codex-cli", context_model=st.model
+        )
+    elif st.model and not st.usage_tracker.context_model:
+        st.usage_tracker.context_model = st.model
+    return st.usage_tracker
 
 
 def _codex_item_id(st: _CodexState, item: dict[str, Any]) -> str:
@@ -321,21 +378,30 @@ def _codex_agent_state(raw: Any) -> tuple[str, str]:
 
 
 def _codex_spawn_started(
-    item: dict[str, Any], item_id: str, prompt: str, receivers: list[str], st: _CodexState
+    item: dict[str, Any], item_id: str, prompt: str, receivers: list[str], st: _CodexState,
+    *, completed: bool,
 ) -> list[dict[str, Any]]:
     """Emit ``subagent_started`` for each newly observed receiver of a ``spawn_agent`` item."""
     out: list[dict[str, Any]] = []
+    if prompt:
+        st.pending_assignments.setdefault(item_id, prompt)
+    prompt = st.pending_assignments.get(item_id, "")
+    if completed:
+        st.pending_assignments.pop(item_id, None)
     agent_type = str(item.get("agent_role") or item.get("agent_type") or "")
     model = str(item.get("model") or "")
     for thread_id in receivers:
         if thread_id in st.agents:
             continue
-        st.agents[thread_id] = item_id
+        # Keep the original call on the first recipient. Each sibling needs
+        # its own lifecycle, even if a later phase repeats earlier recipients.
+        agent_id = item_id if item_id not in st.agents.values() else f"{item_id}:{thread_id}"
+        st.agents[thread_id] = agent_id
         payload: dict[str, Any] = {
             "turn_id": st.turn_id,
-            "agent_id": item_id,
+            "agent_id": agent_id,
             "thread_id": thread_id,
-            "description": prompt.strip().splitlines()[0][:120] if prompt else "",
+            "description": prompt.strip().splitlines()[0][:120] if prompt.strip() else "",
             "agent_type": agent_type,
             "prompt": prompt,
             "background": True,
@@ -355,6 +421,48 @@ def _codex_mcp_subagent_end(
     return make_subagent_finished(
         turn_id, item_id, is_error=is_error, summary=output, duration_ms=duration_ms
     )
+
+
+def _plan_events(item: dict[str, Any], st: _CodexState) -> list[dict[str, Any]]:
+    # Codex's plan (its ``update_plan`` tool) is ONE item: started with the
+    # first list, updated on every change, completed with the turn. Each
+    # change is told as a list call of its own; the closing repeat is not.
+    steps = plan_steps(item.get("items"))
+    if not steps or steps == st.plan:
+        return []
+    st.plan = steps
+    st.plan_calls += 1
+    run = f"{st.run}-" if st.run else ""
+    return plan_update_events(st.turn_id, f"plan-{st.turn_id}-{run}{st.plan_calls}", steps)
+
+
+def _image_events(
+    item_id: str, item: dict[str, Any], phase: str, st: _CodexState
+) -> list[dict[str, Any]]:
+    itype = item["type"]
+    out: list[dict[str, Any]] = []
+    from dodaios.agent_chat.image_activity import native_result, preview_event
+
+    viewing = itype in {"imageView", "image_view"}
+    name = "view_image" if viewing else "generate_image"
+    if item_id not in st.items:
+        st.items[item_id] = (item_id, name)
+        out.append(make_event("tool_call", {
+            "turn_id": st.turn_id, "call_id": item_id, "name": name,
+            "input": {"path": item.get("path")} if viewing else {},
+        }))
+    if phase == "updated" and not viewing:
+        frame = preview_event(st.turn_id, item_id, {"data": item.get("partial_image_b64")})
+        if frame:
+            out.append(frame)
+    if phase == "completed":
+        output, failed = native_result(item)
+        if not viewing and not failed and item.get("result"):
+            st.delivered_images.add(hashlib.sha256(str(item["result"]).encode()).digest())
+        out.append(make_event("tool_result", {
+            "turn_id": st.turn_id, "call_id": item_id, "is_error": failed, "output": output,
+        }))
+    return out
 
 
 def _codex_mcp_result(item: dict[str, Any], name: str, st: _CodexState) -> tuple[str, bool]:
@@ -383,9 +491,10 @@ def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> l
     out: list[dict[str, Any]] = []
     item_id = _codex_item_id(st, item)
     tool = str(item.get("tool") or "agent")
-    prompt = str(item.get("prompt") or "")
+    prompt = str(extract_spawn_meta(item)["prompt"])
     receivers = [str(t) for t in item.get("receiver_thread_ids") or [] if t]
-    states = item.get("agents_states") if isinstance(item.get("agents_states"), dict) else {}
+    raw_states = item.get("agents_states")
+    states: dict[str, Any] = raw_states if isinstance(raw_states, dict) else {}
     if item_id not in st.items:
         st.items[item_id] = (item_id, tool)
         st.started_at[item_id] = time.perf_counter()
@@ -406,7 +515,9 @@ def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> l
             )
         )
     if tool == "spawn_agent":
-        out.extend(_codex_spawn_started(item, item_id, prompt, receivers, st))
+        out.extend(_codex_spawn_started(
+            item, item_id, prompt, receivers, st, completed=phase == "completed"
+        ))
     for thread_id, raw in states.items():
         agent_id = st.agents.get(str(thread_id))
         status, message = _codex_agent_state(raw)
@@ -444,33 +555,74 @@ def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> l
     return out
 
 
+def _codex_agent_message_events(
+    item: dict[str, Any], item_id: str, phase: str, st: _CodexState
+) -> list[dict[str, Any]]:
+    text = str(item.get("text") or "")
+    if phase != "completed" or not text.strip():
+        return []
+    st.emitted_text = True
+    payload: dict[str, Any] = {"turn_id": st.turn_id, "message_id": item_id, "text": text}
+    if str(item.get("phase") or "").strip().lower() == "commentary":
+        payload["phase"] = "commentary"
+    out = [make_event("assistant_text", payload)]
+    usage_ev = _codex_tracker(st).note_stream_text(text)
+    if usage_ev is not None:
+        out.append(usage_ev)
+    return out
+
+
+def _codex_turn_completed_events(obj: dict[str, Any], st: _CodexState) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    usage = obj.get("usage")
+    if isinstance(usage, dict):
+        for k in (
+            "input_tokens",
+            "output_tokens",
+            "cached_input_tokens",
+            "cache_write_input_tokens",
+            "reasoning_output_tokens",
+        ):
+            val = usage.get(k)
+            if isinstance(val, int | float) and not isinstance(val, bool):
+                st.usage[k] = int(val)
+        norm = normalize_usage(usage, input_includes_cache=True)
+        tracker = _codex_tracker(st)
+        # ``turn.completed.usage`` is turn-cumulative across every tool step
+        # (often tens of millions of cached tokens); never treat it as
+        # single-step context occupancy. UsageWatch reads exact
+        # ``last_token_usage`` from the rollout.
+        delta_ev = tracker.note_cumulative_usage(norm, model=st.model)
+        if delta_ev is not None:
+            out.append(delta_ev)
+        if not tracker.prefer_watcher_context:
+            ctx_ev = tracker.finish_context_event()
+            if ctx_ev is not None:
+                out.append(ctx_ev)
+    # A completed turn wins over a retryable error seen on the way.
+    st.status = "done"
+    st.error = None
+    st.last_error = None
+    st.limit = LimitSignal()
+    return out
+
+
 def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     kind = str(obj.get("type") or "")
+    if kind == "turn.started":
+        st.saw_result = False
+        return out
     if kind == "thread.started":
         tid = obj.get("thread_id")
         if tid:
             st.vendor_session = str(tid)
         return out
     if kind == "turn.completed":
-        usage = obj.get("usage") or {}
-        if isinstance(usage, dict):
-            for k in (
-                "input_tokens",
-                "output_tokens",
-                "cached_input_tokens",
-                "cache_write_input_tokens",
-                "reasoning_output_tokens",
-            ):
-                if isinstance(usage.get(k), int | float):
-                    st.usage[k] = int(usage[k])
-        # A completed turn wins over a retryable error seen on the way.
-        st.status = "done"
-        st.error = None
-        st.last_error = None
-        st.limit = LimitSignal()
-        return out
+        st.saw_result = True
+        return _codex_turn_completed_events(obj, st)
     if kind == "turn.failed":
+        st.saw_result = True
         st.status = "error"
         err = obj.get("error")
         limit_from_codex_error(st.limit, err)
@@ -494,17 +646,10 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
     itype = str(item.get("type") or "")
     phase = kind.split(".", 1)[1]  # started | updated | completed
 
+    if itype in {"imageView", "image_view", "imageGeneration", "image_generation"}:
+        return _image_events(item_id, item, phase, st)
     if itype == "agent_message":
-        text = str(item.get("text") or "")
-        if phase == "completed" and text.strip():
-            st.emitted_text = True
-            out.append(
-                make_event(
-                    "assistant_text",
-                    {"turn_id": st.turn_id, "message_id": item_id, "text": text},
-                )
-            )
-        return out
+        return _codex_agent_message_events(item, item_id, phase, st)
     if itype == "reasoning":
         text = str(item.get("text") or "")
         if phase == "started":
@@ -527,23 +672,20 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                     },
                 )
             )
+            usage_ev = _codex_tracker(st).note_stream_text(text)
+            if usage_ev is not None:
+                out.append(usage_ev)
         return out
     if itype == "collab_tool_call":
         return _codex_collab_events(item, phase, st)
     if itype == "todo_list":
-        # Codex's plan (its ``update_plan`` tool) is ONE item: started with the
-        # first list, updated on every change, completed with the turn. Each
-        # change is told as a list call of its own; the closing repeat is not.
-        steps = plan_steps(item.get("items"))
-        if not steps or steps == st.plan:
-            return out
-        st.plan = steps
-        st.plan_calls += 1
-        run = f"{st.run}-" if st.run else ""
-        return plan_update_events(st.turn_id, f"plan-{st.turn_id}-{run}{st.plan_calls}", steps)
+        return _plan_events(item, st)
     if itype in {"command_execution", "file_change", "mcp_tool_call", "web_search"}:
+        args: dict[str, Any]
         if itype == "command_execution":
             name, args = "RunCommand", {"command": str(item.get("command") or "")}
+            if isinstance(item.get("cwd"), str) and item["cwd"]:
+                args["cwd"] = item["cwd"]
             summary = args["command"].splitlines()[0][:200] if args["command"] else ""
         elif itype == "file_change":
             changes = item.get("changes") or []
@@ -575,7 +717,17 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
             )
             if is_mcp_spawn:
                 out.append(make_subagent_started(st.turn_id, item_id, args))
+        if itype == "command_execution" and phase == "updated":
+            out.extend(
+                st.terminals.preview(
+                    st.turn_id,
+                    item_id,
+                    item.get("aggregated_output"),
+                    metadata=item,
+                )
+            )
         if phase == "completed":
+            st.terminals.clear(item_id)
             if itype == "command_execution":
                 output = str(item.get("aggregated_output") or "")
                 code = item.get("exit_code")
@@ -608,6 +760,9 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                         "output": output,
                         "is_error": is_error,
                         "duration_ms": duration_ms,
+                        **exit_fields(
+                            item.get("exit_code") if itype == "command_execution" else None
+                        ),
                     },
                 )
             )
@@ -666,7 +821,8 @@ def isolate_task_tools(argv: list[str], runner: str) -> None:
 
 
 async def _deliver_codex_images(
-    handle: TurnHandle, env: dict[str, str], thread_id: str, since: float
+    handle: TurnHandle, env: dict[str, str], thread_id: str, since: float,
+    delivered_images: set[bytes] | None = None,
 ) -> bool:
     """Recover native visual results omitted by the CLI's text event stream."""
     from dodaios.agent_chat.generated_images import collect_generated_images
@@ -680,6 +836,7 @@ async def _deliver_codex_images(
             codex_home=home,
             thread_id=thread_id,
             since=since,
+            delivered_images=delivered_images,
             outputs_root=resolve_outputs_root(repo_root()),
         )
     except (OSError, ValueError):

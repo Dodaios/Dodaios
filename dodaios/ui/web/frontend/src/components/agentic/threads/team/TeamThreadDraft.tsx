@@ -18,6 +18,7 @@ import {
   type TeamSeatPick,
   type TeamThreadMode,
 } from "@/lib/teamThreadsApi";
+import { effortLabel, modelDefaultEffort, snapEffort } from "@/lib/effortLadder";
 import { rankModels } from "@/lib/modelRanking";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
@@ -44,6 +45,13 @@ const rolesValid = (team: TeamSeatPick[]) =>
 function effortsOf(seat: TeamSeat | undefined, model: string): string[] {
   const own = (seat?.model_options ?? []).find((option) => option.id === model)?.efforts ?? [];
   return own.length ? own : seat?.efforts ?? [];
+}
+
+/** Concrete default effort for a seat + model, snapped onto its ladder; "" only for aggregators. */
+function defaultEffortOf(seat: TeamSeat | undefined, model: string, efforts: string[]): string {
+  if (efforts.length === 0) return "";
+  const candidate = modelDefaultEffort(seat, seat?.model_options ?? [], model);
+  return candidate ? snapEffort(candidate, efforts, "") : "";
 }
 
 /** A team over this size gets the note that every step waits for more members. */
@@ -123,9 +131,15 @@ export function TeamThreadDraft({ project }: { project: IdeProject }) {
     if (!canStart) return;
     setStarting(true);
     try {
+      const resolvePick = (pick: TeamSeatPick): TeamSeatPick => {
+        const seat = byId.get(pick.provider);
+        const efforts = effortsOf(seat, pick.model ?? "");
+        const resolvedEffort = pick.effort ?? defaultEffortOf(seat, pick.model ?? "", efforts);
+        return resolvedEffort ? { ...pick, effort: resolvedEffort } : pick;
+      };
       const thread = await startTeamThread(planned
-        ? { task: task.trim(), cwd: project.path, seats: cast, mode }
-        : { task: task.trim(), cwd: project.path, seats: team.map(({ role: _role, ...pick }) => pick) });
+        ? { task: task.trim(), cwd: project.path, seats: cast.map(resolvePick), mode }
+        : { task: task.trim(), cwd: project.path, seats: team.map(({ role: _role, ...pick }) => resolvePick(pick)) });
       client.setQueryData(teamThreadKey(thread.team_id), thread);
       void client.invalidateQueries({ queryKey: TEAM_THREADS_KEY });
       // Filed under the project it was started in, wherever its folder lies.
@@ -190,6 +204,12 @@ export function TeamThreadDraft({ project }: { project: IdeProject }) {
               const number = index + 1;
               const models = rankedOptions(seat);
               const efforts = effortsOf(seat, pick.model ?? "");
+              const defaultEffort = defaultEffortOf(seat, pick.model ?? "", efforts);
+              const effortValue = pick.effort ?? defaultEffort;
+              const effortOptions = [
+                ...(!defaultEffort ? [{ value: "", label: t("team_threads.draft.effort_default") }] : []),
+                ...efforts.map((level) => ({ value: level, label: effortLabel(level, t) })),
+              ];
               // One column per setting, so the rows line up whatever each seat offers.
               return <li key={index} data-testid={`team-draft-member-${index}`} className={cn(
                 "flex flex-wrap items-center gap-1.5 px-2 py-1.5 sm:grid",
@@ -212,9 +232,9 @@ export function TeamThreadDraft({ project }: { project: IdeProject }) {
                     ...models.map((option) => ({ value: option.id, label: option.label })),
                   ]} />
                 {efforts.length > 0 ? <BrandedSelect ariaLabel={fill(t("team_threads.draft.effort_of"), { number })}
-                  testId={`team-draft-effort-${index}`} value={pick.effort ?? ""} onValueChange={(value) => setEffort(index, value)}
+                  testId={`team-draft-effort-${index}`} value={effortValue} onValueChange={(value) => setEffort(index, value)}
                   className="min-w-[7.5rem] sm:min-w-0"
-                  options={[{ value: "", label: t("team_threads.draft.effort_default") }, ...efforts.map((level) => ({ value: level, label: level }))]} />
+                  options={effortOptions} />
                   : <span aria-hidden className="hidden sm:block" />}
                 {planned && <BrandedSelect ariaLabel={fill(t("team_threads.draft.role_of"), { number })}
                   testId={`team-draft-role-${index}`} value={pick.role} onValueChange={(value) => setRole(index, value as TeamRole)}

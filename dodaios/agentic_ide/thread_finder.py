@@ -20,6 +20,7 @@ Everything here reads the chat store, so call it off the event loop.
 from __future__ import annotations
 
 import re
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Final
@@ -37,8 +38,8 @@ MAX_FOUND: Final[int] = 50
 DEFAULT_FOUND: Final[int] = 12
 #: A search reads at most this many words of the request.
 _MAX_WORDS: Final[int] = 6
-#: Titles a coding CLI or the titler gave are read for the newest threads only,
-#: as the IDE's sidebar does.
+#: Native CLI titles are read for the newest threads only, as the IDE's
+#: sidebar does.
 _TITLE_SCAN: Final[int] = 200
 _CODE_RE: Final[re.Pattern[str]] = re.compile(r"[0-9a-z]+")
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W_]+(?:[-'][^\W_]+)*", re.UNICODE)
@@ -89,59 +90,74 @@ def sessions_for_code(store: Any, raw: object) -> list[Any]:
     ]
 
 
-def _titler(store: Any) -> Any | None:
-    """The titler whose book names the IDE's threads, where one is kept."""
-    path = str(getattr(store, "_path", "") or "")
-    if not path or path == ":memory:":
-        return None
-    from dodaios.sessions import chat_titles
+def cli_title_of(store: Any, session: Any, *, sync: bool = False) -> str:
+    """The native title the coding CLI gave a thread's conversation, or "".
 
-    return chat_titles.titler_in(Path(path).parent)
-
-
-def cli_title_of(store: Any, session: Any) -> str:
-    """The name the coding CLI gave a thread's conversation itself, or "".
-
-    Claude Code, Codex, Grok Build and Antigravity title their own sessions on
-    their own subscription; a thread shows that name the way a terminal pane
-    does. A title the person typed wins, so the CLI's is only offered while
-    the stored one is still the first message's.
+    Checks the CLI's record on disk first (Claude Code, GLM, Codex, OpenCode,
+    Grok Build, Antigravity, Kimi Code, Cursor, Devin) so live renames always
+    win, then falls back to any native title captured from an ACP
+    ``session_info_update`` or Claude control response and persisted on the
+    session row. Any native title discovered on disk is persisted back to the
+    session row so later list reads never hit a cold cache miss. A title the
+    person typed always wins.
     """
-    if not session.vendor_session:
+    if not store.title_is_automatic(session):
         return ""
-    from dodaios.agent_chat.catalog import provider_row
-
     from . import cli_title
 
-    row = provider_row(session.provider)
-    agent = row.agent if row is not None else ""
-    if agent not in cli_title.THREAD_AGENTS:
-        return ""
-    title = cli_title.session_title(agent, session.vendor_session, session.account_id)
-    if not title or not store.title_is_automatic(session):
-        return ""
-    return title
+    stored_cli = cli_title.clean_native_title(getattr(session, "cli_title", ""))
+    if session.vendor_session:
+        from dodaios.agent_chat.catalog import provider_row
+
+        row = provider_row(session.provider)
+        agent = row.agent if row is not None else ""
+        if agent in cli_title.THREAD_AGENTS:
+            real_reader = cli_title.session_title is cli_title._SESSION_TITLE_IMPL
+
+            def _persist(found: str) -> None:
+                if not found or found == stored_cli:
+                    return
+                set_cli = getattr(store, "set_cli_title", None)
+                if not callable(set_cli):
+                    return
+                try:
+                    set_cli(session.session_id, found)
+                except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
+                    logger.debug(
+                        "Thread finder: could not persist CLI title for {}: {}",
+                        session.session_id,
+                        exc,
+                    )
+
+            if not sync and real_reader:
+                cli_title.on_thread_title(agent, session.vendor_session, _persist)
+            disk = cli_title.clean_native_title(
+                cli_title.session_title(agent, session.vendor_session, session.account_id)
+            )
+            if not disk and sync and real_reader:
+                disk = cli_title.read_session_title_now(
+                    agent, session.vendor_session, session.account_id
+                )
+            if disk:
+                if real_reader:
+                    cli_title.clear_thread_title_listener(agent, session.vendor_session)
+                _persist(disk)
+                return disk
+    return stored_cli
 
 
 def shown_title(store: Any, session: Any) -> str:
     """The name the IDE's sidebar shows for a thread.
 
-    A title the person typed; else the one its coding CLI gave the
-    conversation; else the topic the titler wrote; else its first message.
-    Never raises: a title is a label, and the stored one is always there.
+    A title the person typed; else the native title its coding CLI gave the
+    conversation; else its stored opening message. Never raises: a title is a
+    label, and the stored one is always there.
     """
     stored = str(session.title or session.preview or "").strip()
     try:
         if stored and not store.title_is_automatic(session):
             return stored
-        named = cli_title_of(store, session)
-        if not named:
-            titler = _titler(store)
-            if titler is not None:
-                from dodaios.sessions import chat_titles
-
-                named = titler.known(chat_titles.KIND_TYPED, session.session_id)
-        return named or stored or "New thread"
+        return cli_title_of(store, session) or stored or "New thread"
     except Exception:  # noqa: BLE001 - the stored title is a fine answer
         logger.opt(exception=True).debug("Thread finder: shown title not read")
         return stored or "New thread"
@@ -191,6 +207,26 @@ def _in(folder: str, roots: list[Path]) -> bool:
         return True
     cwd = Path(folder)
     return any(cwd == root or root in cwd.parents for root in roots)
+
+
+def _search_text_words(store: Any, words: list[str], note: Any) -> None:
+    """Populate ``note`` from ``store`` using single-pass multi-word search when available."""
+    multi = getattr(store, "search_sessions_multi", None)
+    if callable(multi):
+        batch = multi(words, surface=THREAD_SURFACE, limit=1000)
+        for word in words:
+            for row in batch.get(word, ()):
+                note(
+                    row["session_id"], word, snippet=row["snippet"], matches=row["matches"],
+                    title_match=row["title_match"],
+                )
+        return
+    for word in words:
+        for row in store.search_sessions(word, surface=THREAD_SURFACE, limit=1000):
+            note(
+                row["session_id"], word, snippet=row["snippet"], matches=row["matches"],
+                title_match=row["title_match"],
+            )
 
 
 def find(
@@ -246,14 +282,9 @@ def find(
         hit["title_match"] = hit["title_match"] or bool(found.get("title_match"))
         return hit
 
-    for word in words:
-        for row in store.search_sessions(word, surface=THREAD_SURFACE, limit=1000):
-            note(
-                row["session_id"], word, snippet=row["snippet"], matches=row["matches"],
-                title_match=row["title_match"],
-            )
-    # The name the person reads may be one the CLI or the titler gave: it is
-    # in no column the search above reads.
+    _search_text_words(store, words, note)
+    # The name the person reads may be the native one the coding CLI gave: it
+    # is in no column the search above reads.
     recent = store.list_sessions(limit=_TITLE_SCAN, surface=THREAD_SURFACE)
     known = {session.session_id: session for session in recent}
     for session in recent:

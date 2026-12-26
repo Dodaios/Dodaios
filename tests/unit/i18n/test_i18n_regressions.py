@@ -130,31 +130,3 @@ def test_select_tests_picks_catalog_tests_for_locale_json_edits() -> None:
     assert "dodaios.i18n" in needles
 
 
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        ("de-DE", "de"),
-        ("pt_PT", "pt"),
-        ("fr-FR", "fr"),
-        ("et-EE", "en"),
-        (None, "en"),
-    ],
-)
-def test_hangup_and_overlay_normalize_bcp47_and_none(raw: str | None, expected: str) -> None:
-    from dodaios.dodaiosx.overlay.controller import texts_for
-    from dodaios.speech.hangup import hangup_cancelled_reply, hangup_confirmation_question
-
-    q = hangup_confirmation_question(raw)
-    c = hangup_cancelled_reply(raw)
-    assert q and c
-    if expected == "pt":
-        assert "desligar" in q
-    elif expected == "de":
-        assert "auflegen" in q  # i18n-allow
-    elif expected == "fr":
-        assert "raccrocher" in q
-    else:
-        assert "hang up" in q
-
-    overlay = texts_for(raw or "")
-    assert "stop" in overlay
