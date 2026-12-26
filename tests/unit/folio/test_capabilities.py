@@ -1366,6 +1366,14 @@ def test_equal_scores_keep_the_entry_added_first_whatever_its_area_or_its_time(
     assert [n.entry.job for n in near] == [first.job, second.job]
 
 
+#: Job sentences of other languages with an abbreviation in them.
+DE_DOTTED = "Notizen z.B. Einkaufslisten exportieren."  # i18n-allow: input vocabulary
+DE_SPACED = "Notizen z. B. als PDF exportieren."  # i18n-allow: input vocabulary
+DE_NEEDS_A_WORD = "Aufgaben bzw. Termine morgens planen."  # i18n-allow: input vocabulary
+ES_SPACED = "Exportar notas, p. ej. a PDF."  # i18n-allow: input vocabulary
+LONG_LAST_WORD = "Export an archive of the transcriptions."
+
+
 @pytest.mark.parametrize(
     ("text", "sentence"),
     [
@@ -1374,17 +1382,27 @@ def test_equal_scores_keep_the_entry_added_first_whatever_its_area_or_its_time(
             "Let a manager, e.g. the team lead, export notes to a file.",
         ),
         ("Let people (i.e. anyone) export notes", "Let people (i.e. anyone) export notes"),
-        ("Restore a deleted note etc. from the trash", "Restore a deleted note etc. from the trash"),
-        ("Notizen z.B. Einkaufslisten exportieren. Dann teilen", "Notizen z.B. Einkaufslisten exportieren."),  # i18n-allow: input vocabulary
-        ("Mr. Smith exports notes. Then shares them.", "Smith exports notes."),
+        (
+            "Restore a deleted note etc. from the trash",
+            "Restore a deleted note etc. from the trash",
+        ),
+        *((f"{one} Then share them.", one) for one in (DE_DOTTED, DE_SPACED, DE_NEEDS_A_WORD)),
+        (f"{ES_SPACED} Then share them.", ES_SPACED),
+        ("Export notes of the U.S. Office. Then share them.", "Export notes of the U.S. Office."),
+        ("Mr. Smith exports notes. Then shares them.", "Mr. Smith exports notes."),
         ("Export notes! Then share them.", "Export notes!"),
         ("Export notes e.g.\nShare them.", "Export notes e.g."),
+        ("Export notes in v2. Then share them.", "Export notes in v2."),
+        ('Export the "notes". Then share them.', 'Export the "notes".'),
+        ("Export every single note. Then share them.", "Export every single note."),
+        (f"{LONG_LAST_WORD} Then share them.", LONG_LAST_WORD),
     ],
 )
 def test_the_job_sentence_runs_on_past_an_abbreviation(text: str, sentence: str) -> None:
-    """A stop ends a sentence unless the next word starts with a small letter or the stop
-    closes a dotted abbreviation; a line break always ends one. Cut at "e.g.", the job of
-    a manager exporting notes read "Let a manager, e.g." and was near no entry."""
+    """A stop ends a sentence unless the next word starts with a small letter or the word
+    before the stop is an abbreviation: one letter, letters with stops between them, or a
+    word that always needs one after it. A line break always ends one. Cut at "e.g.", the
+    job of a manager exporting notes read "Let a manager, e.g." and was near no entry."""
     assert capabilities._job_sentence(text) == sentence
 
 
@@ -1395,6 +1413,7 @@ def test_a_job_with_an_abbreviation_in_it_finds_its_entry(
     for text, job in (
         ("Let a manager, e.g. the team lead, export notes to a file", "export notes to a file"),
         ("Turn a recorded memo, e.g. a voice note, into written text", TRANSCRIBE),
+        ("Turn a recorded memo, z. B. a voice note, into written text", TRANSCRIBE),
     ):
         assert cmap.nearest("notes", text)[0].entry.job == job, text
 

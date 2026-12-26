@@ -513,7 +513,9 @@ It is built in steps, so no call reads a whole repository:
 
 1. **Plain Python collects the surfaces a user can reach** (`reachable.py`),
    from the committed tree at one revision (`git ls-tree`, `git grep`), never
-   from the working tree. The collectors are small and generic: Markdown
+   from the working tree. Only a file a collector may read is asked for its
+   size, never every file of the tree: git reads a blob to tell its size, and
+   fetches one a partial clone lacks. The collectors are small and generic: Markdown
    headings down to the third level (not changelogs, licences or decision
    records); the shell blocks of a README; the scripts
    of `package.json` and `pyproject.toml`, `make` and `just` targets;
@@ -572,8 +574,11 @@ that are new cost a model call.
 
 **When git cannot read the tree** (a timeout, a missing object in a partial
 clone, no git), nothing is concluded from it: no entry changes, the revision is
-not noted as surveyed, and it is surveyed again. "Nothing found" is only ever
-git's own answer that nothing matched. A map step that fails for this or any
+not noted as surveyed, and it is surveyed again. That holds for one file as for
+the whole tree: a README or a guide whose blob git does not hold is never read
+as too large or as "no line matched", also when `git grep` went on with the
+other files; a blob no collector reads costs nothing. "Nothing found" is only
+ever git's own answer that nothing matched. A map step that fails for this or any
 other reason (a hostile file, a model call that broke) is logged, and the map
 of that project rests for an hour; research and the charter keep their pass.
 Only the person's own sessions taking the seat make the whole pass wait. A
@@ -597,7 +602,11 @@ step.
 names, current and stale ones, the closest first, at most 5 unless asked
 otherwise, each with its state and a score from 0 to 1. It compares a job with
 jobs: of the text it reads the first sentence or line that holds a word, cut to
-160 characters as a job is. Callers pass what names the job first, a
+160 characters as a job is. A stop ends a sentence unless the next word starts
+with a small letter ("e.g. the team lead") or the word before it is an
+abbreviation: one letter ("z. B."), letters with stops between them ("i.e.",
+"z.B."), or one of a few words that always need one after them ("bzw.", "Mr.",
+"vs."); a line break always ends one. Callers pass what names the job first, a
 proposal's title or a candidate's job sentence; the rest of a page is not
 read. A page about one job mentions many others on its way ("share it with the
 team, export it to a file"), and read whole it held every word of a dozen short
@@ -616,8 +625,9 @@ sentence holds in full is no match for that alone. Nothing scored under 0.15
 is returned: in a map of ten entries or more, a sentence and an entry of five
 words each that share one word only that entry holds are above it; sharing a
 word half of the entries hold instead, they are far below it. Equal scores keep
-the entry found first in front, so a check of a later revision never reorders
-them. It is scored in Python over the project's list rather than with SQLite
+the entry added to the map first in front, whatever its area or its time says
+(two entries of one round can carry the same millisecond, and a clock can step
+back), so a check of a later revision never reorders them. It is scored in Python over the project's list rather than with SQLite
 FTS5: the answer is the same on every SQLite build and platform, the weights
 need the whole list anyway, and FTS5's `bm25` gives no weight at all to a word
 held by half of a small map.

@@ -338,22 +338,40 @@ def _words(text: str) -> frozenset[str]:
 #: a space (:func:`_ends` tells whether it does), the same marks as Chinese and Japanese
 #: write them, or a line break.
 _SENTENCE_END = re.compile(r"[.!?]\s+|[\u3002\uff01\uff1f]|\n")
-#: The end of a word written with a stop after each letter ("e.g", "z.B"), up to its
-#: last stop: an abbreviation, whatever follows it.
-_DOTTED = re.compile(r"(?:^|\W)[^\W\d_]\.[^\W\d_]$")
+#: The word just before a stop, letters only, with the stops inside it ("e.g", "z.B"):
+#: read in the last :data:`_WORD_WINDOW` characters, so a stop costs the same however
+#: long the text before it.
+_LAST_WORD = re.compile(r"(?:^|[^\w.])((?:[^\W\d_]\.)*[^\W\d_]+)$")
+_WORD_WINDOW: Final[int] = 12
+#: Words after which a stop never ends a sentence, as people write them in the
+#: languages of :data:`_FUNCTION_WORDS`: each needs a word after it ("bzw. Termine",
+#: "Mr. Smith"). Words that often end one ("etc.", "usw.") are not among them.
+_ABBREVIATIONS: Final[frozenset[str]] = frozenset(
+    "approx cf dr esp incl mr mrs ms vs".split()
+    + "bspw bzw ca evtl ggf inkl nr sog vgl zzgl".split()  # i18n-allow: input vocabulary
+    + "aprox ej sr sra srta ex".split()  # i18n-allow: input vocabulary
+)
 
 
 def _ends(text: str, mark: re.Match[str]) -> bool:
     """Whether ``mark`` ends a sentence. A stop before a space does unless the next word
-    starts with a small letter ("e.g. the team lead", "etc. from the trash") or it closes
-    a dotted abbreviation ("z.B. Notizen"); a line break always does."""
+    starts with a small letter ("e.g. the team lead", "etc. from the trash"), or the
+    word before it is an abbreviation: one letter ("z. B. Notizen"), letters with stops
+    between them ("z.B. Notizen") or one of :data:`_ABBREVIATIONS`. A line break always
+    ends one."""
     found = mark.group()
     if found[0] not in ".!?" or "\n" in found:
         return True
     if text[mark.end() : mark.end() + 1].islower():
         return False
+    if found[0] != ".":
+        return True
     stop = mark.start()
-    return found[0] != "." or not _DOTTED.search(text[max(0, stop - 4) : stop])
+    word = _LAST_WORD.search(text[max(0, stop - _WORD_WINDOW) : stop])
+    if word is None:  # a number, a bracket or a quote before the stop
+        return True
+    letters = word.group(1)
+    return not ("." in letters or len(letters) == 1 or letters.lower() in _ABBREVIATIONS)
 
 
 def _sentences(text: str) -> Iterator[str]:

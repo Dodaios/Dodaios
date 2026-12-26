@@ -570,6 +570,8 @@ def test_a_file_too_large_to_read_declares_nothing_and_costs_nothing(tmp_path: P
         tmp_path,
         {
             "notes.md": "# a\n" * (reachable.FILE_BYTES // 4 + 1_000),
+            # one heading git counts, in a file too large to read
+            "big.md": "# Big\n" + "plain text line\n" * (reachable.FILE_BYTES // 16 + 1),
             "guide.md": "# Guide\n",
             "package.json": json.dumps(
                 {"scripts": {"big": "x"}, "pad": "x" * reachable.FILE_BYTES}
@@ -587,6 +589,7 @@ def test_a_file_too_large_to_read_declares_nothing_and_costs_nothing(tmp_path: P
     assert texts(found) == ["npm run dev", "Guide"]
     assert peak < 4 * 1024 * 1024, peak
     assert tree.has("notes.md") and not tree.readable("notes.md") and tree.readable("guide.md")
+    assert not tree.readable("big.md")
     assert reachable.declared_in(tree, ["notes.md", "package.json"]) == frozenset()
 
 
