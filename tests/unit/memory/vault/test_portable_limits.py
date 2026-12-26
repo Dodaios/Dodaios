@@ -7,7 +7,9 @@ no real vault comes near, before the archive can fill memory.
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import zipfile
 
 import pytest
@@ -53,6 +55,7 @@ def _with_extras(files: dict[str, bytes]) -> dict[str, bytes]:
         "memories.json": b'{"memories": []}',
         "readable/MEMORY.md": b"# My memory\n",
         "__MACOSX/._manifest.json": b"\x00\x05\x16\x07",
+        "items/._dodaios.memory.jsonl": b"\x00\x05\x16\x07",
         "notes/holiday.bin": b"\x00" * 4096,
     }
 
@@ -143,7 +146,7 @@ def test_a_file_larger_than_its_header_says_is_refused(
 
     def lying_open(self, name, *args, **kwargs):
         info = name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)
-        if info.filename == "entities.jsonl":
+        if info.filename == "items/dodaios.entity.jsonl":
             return io.BytesIO(b"x" * (info.file_size + 100))
         return real_open(self, name, *args, **kwargs)
 
@@ -159,11 +162,18 @@ def test_a_checksum_line_for_a_file_this_version_does_not_read_is_skipped(source
     files = bundle_files(source)
     extended = dict(files)
     extended["CHECKSUMS"] = files["CHECKSUMS"] + (b"0" * 64 + b"  attachments/photo.bin\n")
+    # The manifest of such a bundle names the file as well, and holds the hash
+    # of this CHECKSUMS.
+    manifest = json.loads(files["manifest.json"])
+    manifest["files"].append({"path": "attachments/photo.bin", "sha256": "0" * 64, "bytes": 0})
+    manifest["bundleDigest"] = hashlib.sha256(extended["CHECKSUMS"]).hexdigest()
+    extended["manifest.json"] = json.dumps(manifest).encode()
 
     assert set(read_bundle(_zip(extended))) == set(files)
 
     tampered = dict(extended)
-    tampered["entities.jsonl"] = files["entities.jsonl"] + b'{"id": "x"}\n'
+    entities = "items/dodaios.entity.jsonl"
+    tampered[entities] = files[entities] + b'{"id": "x"}\n'
     with pytest.raises(BundleError, match="checksum mismatch"):
         read_bundle(_zip(tampered))
 
@@ -172,6 +182,7 @@ def test_a_folder_import_reads_only_the_bundle_files(source, tmp_path) -> None:
     folder = export_bundle(source, tmp_path / "bundle")
     (folder / "notes.txt").write_text("not part of a bundle", encoding="utf-8")
     (folder / "items" / "README.txt").write_text("nor this", encoding="utf-8")
+    (folder / "items" / "._dodaios.memory.jsonl").write_bytes(b"\x00\x05\x16\x07")
     (folder / "extra" / "deep").mkdir(parents=True)
     (folder / "extra" / "deep" / "blob.bin").write_bytes(b"\x00" * 4096)
 

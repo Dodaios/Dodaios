@@ -776,9 +776,14 @@ class MemoryVault:
                 "SELECT id FROM memory WHERE content_hash=?", (digest,)
             ).fetchall():
                 self._purge(row["id"])
+            # A deletion another tool recorded can arrive without its content
+            # hash. It gets the hash from the first bundle that knows it;
+            # nothing else about a tombstone that is already here changes.
             self._db.execute(
-                "INSERT OR IGNORE INTO tombstone(id, content_hash, forgotten_at, reason) "
-                "VALUES (?, ?, ?, ?)",
+                "INSERT INTO tombstone(id, content_hash, forgotten_at, reason) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET content_hash=excluded.content_hash "
+                "WHERE tombstone.content_hash=''",
                 (memory_id, digest, forgotten_at, reason),
             )
             self._db.commit()
