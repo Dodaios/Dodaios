@@ -6,6 +6,7 @@ import subprocess
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -18,11 +19,12 @@ from dodaios.agent_chat.catalog import API_KEY_ACCOUNT
 from dodaios.agent_chat.permissions import ladder_key, mode_after_plan, permission_modes
 from dodaios.agent_chat.service import AgentChatService, resolve_runner
 from dodaios.agent_chat.store import AgentChatStore
-from dodaios.agentic_ide import thread_folders
-from dodaios.agentic_ide.drops import dereference
+from dodaios.agentic_ide import drops, thread_folders
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.ui.web import agentic_ide_git_routes as git_routes
 from dodaios.ui.web.agent_chat_routes import router
+
+NEW_WORKTREE = partial(git_routes.PrepareRequest, mode="new_worktree", branch="", base="")
 
 
 def git(folder: Path, *args: str) -> str:
@@ -221,10 +223,11 @@ def test_an_attached_picture_reaches_every_worktree(chat: Chat, repo: Path) -> N
     )
     assert upload.status_code == 200, upload.text
     (repo / "notes.txt").write_text("not tracked by git", encoding="utf-8")
-    files = [*upload.json()["attachments"], {"name": "notes.txt", "reference": "@notes.txt"}]
-    worktree = git_routes.prepare_checkout(
-        git_routes.PrepareRequest(folder=str(repo), mode="new_worktree", branch="", base="")
-    )["folder"]
+    files = [
+        *upload.json()["attachments"],
+        {**upload.json()["attachments"][0], "name": "notes.txt", "reference": "@notes.txt"},
+    ]
+    worktree = git_routes.prepare_checkout(NEW_WORKTREE(folder=str(repo)))["folder"]
     first = chat.first(cwd=worktree)
     message = {"text": "What is wrong here?", "attachments": files}
     assert (
@@ -233,25 +236,127 @@ def test_an_attached_picture_reaches_every_worktree(chat: Chat, repo: Path) -> N
     )
     sibling = chat.ask(first, repo, "openai-codex", attachments=files).json()
 
-    path = dereference(files[0]["reference"])
+    path = drops.dereference(files[0]["reference"])
     for folder in (Path(worktree), Path(sibling["cwd"])):
         assert (folder / path).read_bytes() == picture
         assert (folder / "notes.txt").read_text(encoding="utf-8") == "not tracked by git"
         assert git(folder, "status", "--porcelain") == "?? notes.txt"  # the drop hides itself
 
 
-@pytest.mark.parametrize("reference", ["@../secret.txt", "@link.txt", "@gone.png", ""])
-def test_only_a_file_of_the_project_is_brought_along(
-    chat: Chat, repo: Path, tmp_path: Path, reference: str
+def test_the_file_that_was_attached_is_the_one_that_arrives(chat: Chat, repo: Path) -> None:
+    """The project is a worktree itself, and the main checkout has a file of the same name."""
+    project = repo / ".worktrees" / "feature"
+    git(repo, "worktree", "add", "-q", "-b", "feature", str(project))
+    (repo / "keys.txt").write_text("main", encoding="utf-8")
+    (project / "keys.txt").write_text("feature", encoding="utf-8")
+    keys = {"name": "keys.txt", "reference": "@keys.txt"}
+    first = chat.first()
+    row = chat.ask(first, project, "openai-codex", attachments=[{**keys, "folder": str(project)}])
+    assert (Path(row.json()["cwd"]) / "keys.txt").read_text(encoding="utf-8") == "feature"
+    # Without the folder it was attached in, nothing is guessed.
+    row = chat.ask(first, project, "openai-codex", attachments=[keys])
+    assert not (Path(row.json()["cwd"]) / "keys.txt").exists()
+
+
+def test_a_copy_that_breaks_off_is_said_and_leaves_no_half_file(
+    chat: Chat, repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "secret.txt").write_text("secret", encoding="utf-8")
+    (repo / "notes.txt").write_text("a long note", encoding="utf-8")
+    worktree = Path(git_routes.prepared_checkout(NEW_WORKTREE(folder=str(repo))).folder)
+
+    def breaks_off(_source: Any, target: Any, _size: int) -> None:
+        target.write(b"a lo")
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(drops.shutil, "copyfileobj", breaks_off)
+    message = {"text": "Read it", "attachments": [{"reference": "@notes.txt", "folder": str(repo)}]}
+    first = chat.first(cwd=str(worktree))
+    answer = chat.http.post(f"/api/agent-chat/sessions/{first}/messages", json=message)
+    assert answer.status_code == 409 and "No space left" in answer.json()["detail"]
+    assert not (worktree / "notes.txt").exists() and chat.sent == []
+
+
+@pytest.fixture
+def secret(tmp_path: Path) -> Path:
+    outside = tmp_path / "private"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("secret", encoding="utf-8")
     try:
-        (repo / "link.txt").symlink_to(tmp_path / "secret.txt")
+        (tmp_path / "probe").symlink_to(outside)
     except OSError:
         pytest.skip("links need a privilege here")
-    row = chat.ask(chat.first(), repo, "openai-codex", attachments=[{"reference": reference}])
-    assert row.status_code == 201
-    assert sorted(path.name for path in Path(row.json()["cwd"]).iterdir()) == [".git", "app.py"]
+    return outside
+
+
+@pytest.mark.parametrize("reference", ["@../private/secret.txt", "@gone.png", "", "@.git/config"])
+def test_only_a_file_of_the_folder_is_brought_along(chat: Chat, repo: Path, reference: str) -> None:
+    item = {"reference": reference, "folder": str(repo)}
+    row = chat.ask(chat.first(), repo, "openai-codex", attachments=[item])
+    assert row.status_code == (409 if ".git" in reference else 201)
+    assert not chat.sent or sorted(path.name for path in Path(row.json()["cwd"]).iterdir()) == [
+        ".git",
+        "app.py",
+    ]
+
+
+@pytest.mark.parametrize("folder", ["private", "other"])
+def test_nothing_comes_from_a_folder_of_another_project(
+    chat: Chat, repo: Path, secret: Path, folder: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = secret if folder == "private" else secret.parent / "other"
+    if folder == "other":  # connected, but a repository of its own
+        source.mkdir()
+        git(source, "init", "-q")
+        (source / "secret.txt").write_text("secret", encoding="utf-8")
+        monkeypatch.setattr(thread_folders, "_known_roots", lambda: [repo, source])
+    item = {"reference": "@secret.txt", "folder": str(source)}
+    row = chat.ask(chat.first(), repo, "openai-codex", attachments=[item])
+    assert not (Path(row.json()["cwd"]) / "secret.txt").exists()
+
+
+def test_no_link_leads_a_copy_in_or_out(chat: Chat, repo: Path, secret: Path) -> None:
+    first = chat.first()
+    (repo / "out.txt").symlink_to(secret / "secret.txt")
+    reading = {"reference": "@out.txt", "folder": str(repo)}
+    assert chat.ask(first, repo, "openai-codex", attachments=[reading]).status_code == 409
+    # A branch that has the places the copies go to as links leading outside.
+    git(repo, "switch", "-q", "-c", "crafted")
+    (repo / "notes.txt").symlink_to(secret / "new.txt")
+    (repo / "deep").symlink_to(secret / "made")
+    git(repo, "add", "notes.txt", "deep")
+    git(repo, "commit", "-q", "-m", "links")
+    git(repo, "switch", "-q", "main")
+    (repo / "deep").mkdir()
+    for name in ("notes.txt", "deep/file.txt"):
+        (repo / name).write_text("mine", encoding="utf-8")
+        writing = {"reference": f"@{name}", "folder": str(repo)}
+        answer = chat.ask(first, repo, "openai-codex", base="crafted", attachments=[writing])
+        assert answer.status_code == 409
+    assert [path.name for path in secret.iterdir()] == ["secret.txt"]
+    assert git(repo, "worktree", "list").count("\n") == 0
+
+
+def test_a_failed_start_never_takes_somebody_elses_worktree(
+    chat: Chat, repo: Path, secret: Path
+) -> None:
+    """The project is a folder that the branch has as a link into another worktree."""
+    theirs = repo / ".worktrees" / "theirs"
+    (repo / "web").mkdir()
+    (repo / "web" / "page.html").write_text("page", encoding="utf-8")
+    git(repo, "add", "web")
+    git(repo, "commit", "-q", "-m", "web")
+    git(repo, "worktree", "add", "-q", "-b", "theirs", str(theirs))
+    (theirs / "web" / "unsaved.txt").write_text("their work", encoding="utf-8")
+    git(repo, "switch", "-q", "-c", "crafted")
+    git(repo, "rm", "-q", "-r", "web")
+    (repo / "web").symlink_to(Path("..") / "theirs" / "web")
+    git(repo, "add", "web")
+    git(repo, "commit", "-q", "-m", "link")
+    git(repo, "switch", "-q", "main")
+    chat.refuse = ValueError("not signed in")
+    chat.ask(chat.first(), repo / "web", "openai-codex", base="crafted")
+    assert (theirs / "web" / "unsaved.txt").read_text(encoding="utf-8") == "their work"
+    assert git(repo, "worktree", "list").count("\n") == 1
 
 
 def test_worktrees_are_made_one_at_a_time(

@@ -150,7 +150,8 @@ async def attach_files(
     except chat_attachments.AttachmentError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    return {"attachments": [item.to_dict() for item in found], "cwd": folder}
+    # Each file says where it lies: a new thread can end up in a worktree without it.
+    return {"attachments": [{**item.to_dict(), "folder": folder} for item in found], "cwd": folder}
 
 
 @router.get(

@@ -11,8 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from functools import partial
-from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from anyio import CapacityLimiter
 from anyio.lowlevel import RunVar
@@ -32,6 +31,9 @@ from dodaios.agent_chat.permissions import (
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import SiblingBody
 from dodaios.ui.web.agent_chat_routes.threads import post_message
+
+if TYPE_CHECKING:
+    from dodaios.agentic_ide.git_ops import Prepared
 
 router = APIRouter()
 
@@ -59,21 +61,26 @@ def _runner(provider: str, source: str, account: str) -> str:
     return str(_r.resolve_runner(provider, surface="agent", account_id=seat))
 
 
-async def _own_worktree(folder: str, base: str) -> str:
+async def _own_worktree(folder: str, base: str) -> Prepared:
     from dodaios.ui.web.agentic_ide_git_routes import PrepareRequest, prepared_checkout
 
     wanted = PrepareRequest(folder=folder, mode="new_worktree", branch="", base=base)
     make = partial(prepared_checkout, wanted, run_setup=False)
-    return (await run_sync(make, limiter=_turns()[0])).folder
+    return await run_sync(make, limiter=_turns()[0])
 
 
-def _drop_worktree(folder: str, cwd: str) -> None:
-    """Take back a worktree no agent has worked in, with what its setup left there."""
-    from dodaios.agentic_ide.git_ops import GitError, remove_worktree, repo_root
+def _drop_worktree(folder: str, branch: str) -> None:
+    """Take back a worktree no agent has worked in, with what its setup left there.
+
+    Found by the branch made for it, never by the thread's folder: a link in the
+    repository can lead that one into somebody else's worktree.
+    """
+    from dodaios.agentic_ide.git_ops import GitError, remove_worktree, worktree_of
 
     try:
-        # A project can be a folder inside its repository; the worktree is the whole of it.
-        remove_worktree(folder, repo_root(Path(cwd)) or cwd, force=True, delete_branch=True)
+        made = worktree_of(folder, branch)
+        if made is not None:
+            remove_worktree(folder, made, force=True, delete_branch=True)
     except GitError as exc:
         logger.warning("Sibling thread: its unused worktree stays: {}", exc)
 
@@ -136,16 +143,16 @@ async def start_sibling(session_id: str, body: SiblingBody, request: Request) ->
         _runner(source.provider, source.provider, source.account_id),
         _runner(provider, source.provider, source.account_id),
     )
-    cwd = await _own_worktree(body.folder, body.base)
+    made = await _own_worktree(body.folder, body.base)
     sibling = None
     try:
-        await run_sync(setup_worktree, cwd, limiter=_turns()[1])
+        await run_sync(setup_worktree, body.folder, made.branch, limiter=_turns()[1])
         sibling = await asyncio.to_thread(
             svc.create_session,
             provider=provider,
             model=body.model.strip(),
             effort=source.effort,
-            cwd=cwd,
+            cwd=made.folder,
             permission_mode=permission,
             build_mode=build,
             surface="agent",
@@ -155,7 +162,7 @@ async def start_sibling(session_id: str, body: SiblingBody, request: Request) ->
     except Exception:  # broad-except: whatever it was goes on up; no agent has seen the thread
         if sibling is not None:
             await asyncio.to_thread(svc.store.delete_session, sibling.session_id)
-        await asyncio.to_thread(_drop_worktree, body.folder, cwd)
+        await asyncio.to_thread(_drop_worktree, body.folder, made.branch)
         raise
     d: dict[str, Any] = sibling.to_dict()
     d["running"] = bool(sent["turn_id"])

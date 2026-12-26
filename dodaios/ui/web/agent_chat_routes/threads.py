@@ -932,7 +932,7 @@ def _bring_files_along(svc: Any, session_id: str, attachments: list[dict[str, An
     if session is None or session.surface != "agent" or session.computer_id or not session.cwd:
         return
     try:
-        bring_along(session.cwd, [str(item.get("reference") or "") for item in attachments])
+        bring_along(session.cwd, attachments)
     except DropError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

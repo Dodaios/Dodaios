@@ -752,6 +752,8 @@ export interface ChatAttachment {
   described_by: "vision" | "extraction" | "none";
   /** Why `detail` is empty or shortened. Empty on the happy path. */
   note: string;
+  /** Where it was attached; goes back with the message. */
+  folder?: string;
 }
 
 /**
