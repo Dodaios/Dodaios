@@ -137,10 +137,13 @@ def probe(host: str, port: int) -> str | None:
         answer = b""
     if answer and answer[:1] != b"\x15":  # not a TLS alert
         return ""
+    # Trusts no certificate: that the server shows one is all there is to learn.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         with (
             socket.create_connection(where, timeout=PROBE_TIMEOUT_S) as connection,
-            ssl.create_default_context().wrap_socket(connection, server_hostname="localhost"),
+            context.wrap_socket(connection, server_hostname="localhost"),
         ):
             return "https"
     except ssl.SSLCertVerificationError:  # a self-signed certificate is still a TLS server
