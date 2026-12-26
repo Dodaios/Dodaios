@@ -10,6 +10,7 @@ import { fill, useT } from "@/i18n";
 import { NOTE_SURFACE, type LearnedChange, type Measurement } from "@/lib/selfImprovementApi";
 import { relativeTime } from "../selfBuild/shared";
 import { claimWords, isPolicy, policyProof, policySentence } from "./policy";
+import { folioGuard, folioProof, folioTitle, folioValue, folioValues, isFolioRule } from "./folioRules";
 import { PolicyLines } from "./PolicyLines";
 import { LockButton, LockMark, type LockHandle } from "./LockControl";
 import { trackSentence } from "./noteTrack";
@@ -35,10 +36,18 @@ export function ChangeDetail({
   // How coding agents are steered: a sentence, measured on requests, not tasks.
   const policy = isPolicy(change) ? change : null;
   const onTrial = policy?.policy.slot === "candidate";
+  // A value of Folio's rules: measured on Folio's decisions drawn by lot, in counts.
+  const folio = isFolioRule(change);
   const title = policy
     ? policySentence(t, policy)
-    : lineSentence(t, change.target, change.after) || paramTitle(t, change.target, change.doc);
-  const about = policy ? t("self_improvement.policy.about") : paramAbout(t, change.target, change.doc);
+    : folio
+      ? folioTitle(t, change.target, change.doc)
+      : lineSentence(t, change.target, change.after) || paramTitle(t, change.target, change.doc);
+  const about = policy
+    ? t("self_improvement.policy.about")
+    : folio
+      ? t("self_improvement.folio.about")
+      : paramAbout(t, change.target, change.doc);
   const before = change.before ?? change.default;
   // A note it wrote for itself has words instead of values, and no measurement yet.
   const note = change.surface === NOTE_SURFACE;
@@ -85,6 +94,15 @@ export function ChangeDetail({
               <PolicyLines lines={policy.policy.lines} testId="si-detail-policy-lines" />
             </p>
           )
+        ) : folio ? (
+          <>
+            <p className="mt-2 text-2xl font-semibold tabular-nums text-foreground-strong" data-testid="si-detail-values">
+              {folioValues(t, before, change.after, locale)}
+            </p>
+            <p className="mt-1 text-sm tabular-nums text-muted-foreground">
+              {fill(t("self_improvement.detail.shipped"), { value: folioValue(t, change.default, locale) })}
+            </p>
+          </>
         ) : (
           <>
             <p className="mt-2 text-2xl font-semibold tabular-nums text-foreground-strong" data-testid="si-detail-values">
@@ -156,6 +174,33 @@ export function ChangeDetail({
                   </Field>
                   <Field label={t("self_improvement.detail.checked")}>
                     <Quiet>{t("self_improvement.policy.probation")}</Quiet>
+                  </Field>
+                </>
+              )}
+            </>
+          ) : folio ? (
+            <>
+              <Field label={t("self_improvement.detail.what")}>
+                <p className="text-base leading-relaxed text-foreground">{about}</p>
+              </Field>
+              {change.state === "proposed" ? (
+                <Field label={t("self_improvement.detail.measurement")}>
+                  <p className="text-base text-foreground" data-testid="si-detail-folio-waiting">
+                    {fill(t("self_improvement.folio.waiting"), { when: relativeTime(change.since_ms, locale) })}
+                  </p>
+                  <Quiet>{t("self_improvement.folio.claim")}</Quiet>
+                </Field>
+              ) : (
+                <>
+                  <Field label={t("self_improvement.detail.admitted")}>
+                    <FolioMeasurement found={change.admitted} kind="admitted" locale={locale} />
+                  </Field>
+                  <Field label={t("self_improvement.detail.checked")}>
+                    {change.last_check ? (
+                      <FolioMeasurement found={change.last_check} kind="checked" locale={locale} />
+                    ) : (
+                      <Quiet>{t(change.state === "trial" ? "self_improvement.folio.trial" : "self_improvement.detail.not_checked")}</Quiet>
+                    )}
                   </Field>
                 </>
               )}
@@ -241,6 +286,29 @@ function PolicyMeasurement({ found, locale }: { found: Measurement | null; local
       </p>
       {found.reason && (
         <p className="font-mono text-xs leading-relaxed text-muted-foreground" data-testid="si-detail-reason-admitted">
+          {found.reason}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A replay of Folio's decision log: the counts, where the range lies, the guardrail when it fell. */
+function FolioMeasurement({ found, kind, locale }: { found: Measurement | null; kind: "admitted" | "checked"; locale: string }) {
+  const t = useT();
+  if (!found) return <Quiet>{t("self_improvement.effect.none")}</Quiet>;
+  const guard = folioGuard(t, found.counts);
+  return (
+    <div className="space-y-1">
+      <p className="text-base tabular-nums text-foreground" data-testid={`si-detail-folio-${kind}`}>
+        {folioProof(t, found)}
+      </p>
+      {guard && <p className="text-sm text-destructive">{guard}</p>}
+      <p className="text-sm text-muted-foreground">
+        {fill(t("self_improvement.folio.measured_on"), { n: found.n, when: relativeTime(found.ts_ms, locale) })}
+      </p>
+      {found.reason && (
+        <p className="font-mono text-xs leading-relaxed text-muted-foreground" data-testid={`si-detail-reason-${kind}`}>
           {found.reason}
         </p>
       )}

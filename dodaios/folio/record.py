@@ -24,6 +24,10 @@ is estimated.
   proposals ends the rest. The rest is stored (``rests``), with the counts that
   began it, so the page can say since when and why.
 
+The spans and the rest are values of Folio's policy (:mod:`.policy`): the
+constants below are what the app ships with, and what is in effect is read from
+:func:`.policy.current`, the same as long as nothing was learned and kept.
+
 A run that was stopped or held is not an end: its proposal is offered again,
 so it is not counted. The person's own ideas (source ``person``) are counted
 but never rested: they always wait for the person anyway.
@@ -35,7 +39,7 @@ import statistics
 from dataclasses import dataclass
 from typing import Any, Final
 
-from . import capability
+from . import capability, policy
 from .store import FolioStore, Proposal, Rest, Run
 
 #: How a run can end for good.
@@ -50,13 +54,15 @@ DECIDED: Final[frozenset[str]] = frozenset(
 UNWANTED: Final[frozenset[str]] = frozenset({"declined", "discarded"})
 #: The sources Folio answers for itself (``person`` is the person's own idea).
 OWN_SOURCES: Final[tuple[str, ...]] = ("issue", "scout", "signal", "idea")
-REST_AFTER: Final[int] = 3
-REST_MS: Final[int] = 14 * 86_400_000
-PROGRESS_SPAN: Final[int] = 4
-MASTERED_SPAN: Final[int] = 5
-MASTERED_CLEAN: Final[int] = 4
+#: The values the rules ship with; each is declared once, with its limits, in :mod:`.policy`.
+REST_AFTER: Final[int] = int(policy.default("rest.after"))
+REST_MS: Final[int] = int(policy.default("rest.days")) * 86_400_000
+PROGRESS_SPAN: Final[int] = int(policy.default("cell.progress_span"))
+MASTERED_SPAN: Final[int] = int(policy.default("cell.mastered_span"))
+MASTERED_CLEAN: Final[int] = int(policy.default("cell.mastered_clean"))
 #: How many of a cell's last settled runs the page gets one by one, to name each
-#: and open its entry of the history: five, the span "mastered" is read from.
+#: and open its entry of the history: five, the span "mastered" is read from (more
+#: while a longer span is in effect).
 LAST_RUNS: Final[int] = MASTERED_SPAN
 #: How much of a project's history one reading takes in.
 RUNS_READ: Final[int] = 400
@@ -118,23 +124,24 @@ class Cell:
 
     @property
     def mastered(self) -> bool:
-        last = self.outcomes[:MASTERED_SPAN]
-        return len(last) >= MASTERED_SPAN and last.count("clean") >= MASTERED_CLEAN
+        """By the policy in effect (:data:`MASTERED_CLEAN` of :data:`MASTERED_SPAN` as shipped)."""
+        return policy.current().mastered(self.outcomes)
 
     def progress(self) -> dict[str, Any]:
         """The last :data:`PROGRESS_SPAN` settled runs against the ones before, in counts."""
-        needed = 2 * PROGRESS_SPAN
+        span = int(policy.current().get("cell.progress_span"))
+        needed = 2 * span
         if self.settled < needed:
             return {"verdict": "too_few", "settled": self.settled, "needed": needed}
-        recent = self.outcomes[:PROGRESS_SPAN].count("clean")
-        before = self.outcomes[PROGRESS_SPAN:needed].count("clean")
+        recent = self.outcomes[:span].count("clean")
+        before = self.outcomes[span:needed].count("clean")
         verdict = "better" if recent > before else "worse" if recent < before else "same"
         return {
             "verdict": verdict,
             "settled": self.settled,
             "needed": needed,
-            "recent": {"clean": recent, "of": PROGRESS_SPAN},
-            "before": {"clean": before, "of": PROGRESS_SPAN},
+            "recent": {"clean": recent, "of": span},
+            "before": {"clean": before, "of": span},
         }
 
     def to_json(self) -> dict[str, Any]:
@@ -147,18 +154,27 @@ class Cell:
             **counts,
             "nudges": median(list(self.nudges)),
             "mastered": self.mastered,
+            #: What "mastered" means under the policy in effect: ``clean`` of the last ``of``.
+            "mastered_at": _mastered_at(),
             "progress": self.progress(),
             "last": self.last(),
         }
 
     def last(self) -> list[dict[str, Any]]:
         """Its last :data:`LAST_RUNS` settled runs, the newest first: id, outcome, when it ended."""
+        named = max(LAST_RUNS, int(policy.current().get("cell.mastered_span")))
         return [
             {"id": run, "outcome": ended, "at_ms": at}
-            for run, ended, at in zip(
-                self.runs[:LAST_RUNS], self.outcomes, self.ended_ms, strict=False
-            )
+            for run, ended, at in zip(self.runs[:named], self.outcomes, self.ended_ms, strict=False)
         ]
+
+
+def _mastered_at() -> dict[str, int]:
+    rules = policy.current()
+    return {
+        "clean": int(rules.get("cell.mastered_clean")),
+        "of": int(rules.get("cell.mastered_span")),
+    }
 
 
 def cells(runs: list[Run], proposals: dict[str, Proposal]) -> dict[CellKey, Cell]:
@@ -202,6 +218,8 @@ def sync_rests(store: FolioStore, project: str, proposals: list[Proposal], now: 
     proposals never begin a second rest.
     """
     stored = {rest.source: rest for rest in store.rests(project)}
+    rules = policy.current()
+    after, rest_ms = int(rules.get("rest.after")), rules.rest_ms
     changed = False
     for source in OWN_SOURCES:
         row = decided(proposals, source)
@@ -211,8 +229,8 @@ def sync_rests(store: FolioStore, project: str, proposals: list[Proposal], now: 
         ):
             store.clear_rest(project, source)
             rest, changed = None, True
-        streak = row[:REST_AFTER]
-        if len(streak) < REST_AFTER or any(p.state not in UNWANTED for p in streak):
+        streak = row[:after]
+        if len(streak) < after or any(p.state not in UNWANTED for p in streak):
             continue
         if rest is not None and rest.last == streak[0].id:
             continue
@@ -222,7 +240,7 @@ def sync_rests(store: FolioStore, project: str, proposals: list[Proposal], now: 
                 project=project,
                 source=source,
                 since_ms=since,
-                until_ms=since + REST_MS,
+                until_ms=since + rest_ms,
                 declined=sum(1 for p in streak if p.state == "declined"),
                 discarded=sum(1 for p in streak if p.state == "discarded"),
                 last=streak[0].id,

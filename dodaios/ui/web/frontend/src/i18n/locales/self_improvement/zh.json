@@ -98,7 +98,7 @@
       "values": "{before} → {after}",
       "since": "自{when}起",
       "held": "在 {n} 个任务上再次确认",
-      "kinds": "改动分三类：它调整并在任务上验证过的值；它引导编码代理的方式，已在你一半的请求上验证；以及它为自己写下的笔记，笔记已经生效，但尚未测量。",
+      "kinds": "改动分四类：它调整并在任务上验证过的值；它引导编码代理的方式，已在你一半的请求上验证；Folio 选择工作所依据的规则，已在 Folio 自己抽签决定的决策上验证；以及它为自己写下的笔记，笔记已经生效，但尚未测量。",
       "note_title": "它为自己写下的笔记",
       "note_gone": "这条笔记已不在记忆中。",
       "not_measured": "尚未测量"
@@ -154,7 +154,8 @@
       "owner": "你",
       "memory-learner": "助手，在某个工具失败而之后的调用成功之后",
       "rsi-selector": "引导学习器，它每次只在你一半的编码请求上尝试一项改动",
-      "lines": "行学习器，它在练习任务上尝试去掉消息旁的某一固定行"
+      "lines": "行学习器，它在练习任务上尝试去掉消息旁的某一固定行",
+      "folio-learner": "Folio 的规则学习器，它每轮根据 Folio 自己的决策日志改动一个值"
     },
     "nights": {
       "title": "最近几轮学习",
@@ -351,6 +352,59 @@
         "v0": "原始措辞",
         "v1": "更短的查找要求",
         "v2": "不要求查找"
+      }
+    },
+    "folio": {
+      "title": "Folio 自己的规则",
+      "intro": "Folio 依据几个固定的数字选择下一项工作。学习器每轮可以根据 Folio 自己的决策日志改动其中一个。只有当一项改动在学习器从未见过的抽签决策上重放时，比固定规则更常开始按原样合并的工作，并且从不比固定规则开始更多它视为已掌握的工作，才会被采纳。它无法改动衡量它的标准。",
+      "about": "Folio 选择下一项工作所依据的规则之一。它是从 Folio 的决策日志中学到的，只有在抽签决策上比固定规则表现更好时才会保留。",
+      "measure_title": "生效的规则与固定规则对比",
+      "fixed_in_effect": "Folio 按固定规则运行：没有学到的值生效。",
+      "counts": "在 {n} 个抽签决策中有 {learned} 个按原样合并，固定规则为 {n} 个中的 {fixed} 个",
+      "too_few": "抽签决策太少，尚无法判断：{need} 个中的 {n} 个",
+      "range_better": "优于固定规则",
+      "range_worse": "不如固定规则",
+      "range_unclear": "尚不确定",
+      "guard": "在 {of} 个决策中会开始已掌握的工作 {learned} 次，固定规则为 {fixed} 次：无论得分如何都会被拒绝。",
+      "waiting": "{when}提出，等待抽签决策给出结论；在此之前不会应用",
+      "claim": "只有比固定规则更常开始按原样合并的工作时才会采纳",
+      "held": "在 {n} 个决策上再次确认",
+      "trial": "试用中：在每个新决策上与固定规则比较。一旦落后，会自动撤回。",
+      "measured_on": "在学习器从未见过的 {n} 个抽签决策上重放，{when}。",
+      "calibration_title": "目标预测得有多准",
+      "calibration_before": "学到任何东西之前，{of} 个目标中有 {hit} 个与结果相差不超过 {band}",
+      "calibration_after": "此后为 {of} 个中的 {hit} 个",
+      "calibration_none": "还没有目标得出结果",
+      "calibration_note": "仅供展示，不决定任何事。",
+      "log_title": "Folio 的决策日志",
+      "log": "{decisions} 个决策，其中 {lot} 个为抽签决定",
+      "round_last": "学习器上次查看是在{when}",
+      "round_none": "学习器还没有查看过",
+      "then": "，然后",
+      "setting": {
+        "choice_order": "哪种偏好先做决定",
+        "choice_sources": "同等工作中谁的提议先开始",
+        "cell_mastered_span": "判断一类工作是否已掌握所看的最近运行次数",
+        "cell_mastered_clean": "其中必须按原样合并的运行次数",
+        "cell_progress_span": "学习进度比较的最新运行次数",
+        "rest_after": "让一个来源暂停的连续不想要的提议数",
+        "rest_days": "暂停的来源不自行开始任何工作的天数",
+        "goal_source_look": "目标查看的某个来源的最近提议数",
+        "goal_source_open_at": "其中开启目标所需的不想要的提议数",
+        "goal_source_target": "该目标最多允许的不想要的提议数",
+        "goal_source_span": "该目标计数的后续提议数",
+        "goal_nudges_look": "统计督促次数所看的最近运行次数",
+        "goal_nudges_open_above": "督促次数中位数超过多少时开启目标",
+        "goal_nudges_target": "该目标最多允许的督促次数中位数",
+        "goal_nudges_span": "该目标计数的后续运行次数"
+      },
+      "item": {
+        "fewest": "已结束运行最少",
+        "uncertain": "最不确定",
+        "issue": "未关闭的 issue",
+        "scout": "在代码中发现",
+        "signal": "团队讨论",
+        "idea": "想法"
       }
     }
   }

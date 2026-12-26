@@ -210,7 +210,13 @@ export function CellDetail({
 }) {
   const t = useT();
   const state = cellState(cell);
-  const meaning = cell.standing ? t(`folio.record.standing.${cell.standing}`) : state === "mastered" ? t("folio.record.mastered_title") : undefined;
+  // What "mastered" means comes from Folio's rules in effect, which a learned value can move.
+  const mastered = cell.mastered_at ?? { clean: 4, of: 5 };
+  const meaning = cell.standing
+    ? t(`folio.record.standing.${cell.standing}`)
+    : state === "mastered"
+      ? fill(t("folio.record.mastered_title"), mastered)
+      : undefined;
   return (
     <article className={PANE} data-testid="folio-cell" data-kind={cell.kind} data-level={cell.level} data-source={cell.source} data-state={state}>
       <DetailHead facts={joinFacts([t("folio.record.title"), !shared && word(t, "source", cell.source)])} title={cellTitle(t, cell, shared)}>

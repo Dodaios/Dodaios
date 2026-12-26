@@ -78,6 +78,7 @@
       "check": "Check",
       "parameter": "Setting",
       "coding_policy": "Coding rule",
+      "folio_policy": "Folio rule",
       "skill": "Skill",
       "routine": "Routine",
       "agent": "Helper",
@@ -103,6 +104,7 @@
       "project": "project {project}",
       "requests": "from {n} of your requests",
       "tasks": "measured on {n} tasks",
+      "decisions": "measured on {n} decisions drawn by lot",
       "own_note": "written after a tool failed and a later call worked"
     },
     "expected": {
@@ -135,6 +137,8 @@
       "outcomes": "Accepted {accepted} of {uses}, corrected {corrected}, ignored {ignored}.",
       "held": "Held again on {n} other tasks.",
       "not_held": "Did not hold on {n} other tasks.",
+      "held_decisions": "Held again on {n} new decisions drawn by lot.",
+      "not_held_decisions": "Did not hold on {n} new decisions drawn by lot.",
       "track": "Shown in {shown} of your requests. Went through: {through} of {shown}.",
       "track_few": "Shown in {shown} of your requests. Too few to say how they went (fewer than {min})."
     },

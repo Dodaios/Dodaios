@@ -1130,13 +1130,29 @@ and +0.21), and the second round confirms it on the guard tasks. The step
 after that (4.0, +0.11) is not proven on 84 tasks and stays out: a small suite
 proves large effects only.
 
+## Folio's own rules
+
+Folio's choice of the next run, what it calls mastered and the goals it sets
+itself read their thresholds from one policy (`dodaios/folio/policy.py`). Its
+rule learner proposes one changed value a round through this registry (surface
+`folio_policy`, author `folio-learner`), and its own gate decides on Folio's
+decision log, not on the benchmark: the night's gate leaves these candidates
+alone. The page shows a section "Folio's own rules" with the rules in effect
+against the fixed rule as counts ("x of n decisions drawn by lot", "not
+certain yet" while the range includes zero), each learned value with undo and
+lock, and how well goals were predicted, which decides nothing
+(`folio_policy` in `GET /api/self-improvement`, `null` while Folio is not
+running). The gate, the guardrail and the limits are in `policy.py`, a core
+path. The details: [folio.md](folio.md), "Folio changes its own rules".
+
 ## Locks
 
 The person has three controls over what the assistant learned: stop the loop,
 undo a change, and lock. What the person locks, no learner changes.
 
 **What can be locked.** A parameter (the standing-line switches are
-parameters) and the steering of a coding cell. Nothing else. A note the
+parameters), the steering of a coding cell, and a value of Folio's own rules
+(surface `folio_policy`). Nothing else. A note the
 assistant wrote for itself (a lesson) cannot be locked: the memory changes
 notes, outside the registry, so a lock there would promise what nothing
 enforces. Skills and code have no learner that changes them by itself. A

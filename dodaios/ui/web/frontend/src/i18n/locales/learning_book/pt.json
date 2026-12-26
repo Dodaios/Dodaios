@@ -78,6 +78,7 @@
       "check": "Verificação",
       "parameter": "Definição",
       "coding_policy": "Regra de programação",
+      "folio_policy": "Regra do Folio",
       "skill": "Skill",
       "routine": "Rotina",
       "agent": "Ajudante",
@@ -103,6 +104,7 @@
       "project": "projeto {project}",
       "requests": "de {n} dos teus pedidos",
       "tasks": "medido em {n} tarefas",
+      "decisions": "medido em {n} decisões tiradas à sorte",
       "own_note": "escrita depois de uma ferramenta falhar e uma chamada posterior funcionar"
     },
     "expected": {
@@ -135,6 +137,8 @@
       "outcomes": "Aceites {accepted} de {uses}, corrigidas {corrected}, ignoradas {ignored}.",
       "held": "Manteve-se de novo em mais {n} tarefas.",
       "not_held": "Não se manteve em mais {n} tarefas.",
+      "held_decisions": "Confirmado de novo em {n} novas decisões tiradas à sorte.",
+      "not_held_decisions": "Não se confirmou em {n} novas decisões tiradas à sorte.",
       "track": "Mostrada em {shown} dos teus pedidos. Correram bem: {through} de {shown}.",
       "track_few": "Mostrada em {shown} dos teus pedidos. São poucos para dizer como correram (menos de {min})."
     },

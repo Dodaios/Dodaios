@@ -52,7 +52,7 @@ export interface BookEntry {
   id: string;
   loop: LoopName | string;
   track: Track;
-  /** memory, note, lesson, check, parameter, coding_policy, skill, routine, agent, code, … */
+  /** memory, note, lesson, check, parameter, coding_policy, folio_policy, skill, routine, agent, code, … */
   kind: string;
   /** One sentence in the loop's own words; "" when the page words it from `facts`. */
   what: string;

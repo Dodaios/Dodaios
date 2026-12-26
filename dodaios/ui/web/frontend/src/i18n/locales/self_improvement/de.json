@@ -98,7 +98,7 @@
       "values": "{before} → {after}",
       "since": "seit {when}",
       "held": "auf {n} Aufgaben erneut bestätigt",
-      "kinds": "Drei Arten von Änderungen: Werte, die er eingestellt und an Aufgaben belegt hat, wie er Coding-Agenten steuert, belegt an der Hälfte deiner Anfragen, und Notizen, die er sich selbst geschrieben hat; die sind in Kraft, aber noch nicht gemessen.",
+      "kinds": "Vier Arten von Änderungen: Werte, die er eingestellt und an Aufgaben belegt hat, wie er Coding-Agenten steuert, belegt an der Hälfte deiner Anfragen, die Regeln, nach denen Folio seine Arbeit wählt, belegt an Folios eigenen ausgelosten Entscheidungen, und Notizen, die er sich selbst geschrieben hat; die sind in Kraft, aber noch nicht gemessen.",
       "note_title": "Eine Notiz an sich selbst",
       "note_gone": "Diese Notiz ist nicht mehr im Gedächtnis.",
       "not_measured": "noch nicht gemessen"
@@ -154,7 +154,8 @@
       "owner": "Du",
       "memory-learner": "Der Assistent, nachdem ein Werkzeug versagt hat und ein späterer Aufruf geklappt hat",
       "rsi-selector": "Der Steuerungslerner, der jeweils eine Änderung bei der Hälfte deiner Coding-Anfragen ausprobiert",
-      "lines": "Der Zeilen-Lerner, der deine Nachrichten an Übungsaufgaben ohne eine ihrer festen Zeilen ausprobiert"
+      "lines": "Der Zeilen-Lerner, der deine Nachrichten an Übungsaufgaben ohne eine ihrer festen Zeilen ausprobiert",
+      "folio-learner": "Folios Regellerner, der pro Runde einen Wert aus Folios eigenem Entscheidungsprotokoll ändert"
     },
     "nights": {
       "title": "Die letzten Lernrunden",
@@ -351,6 +352,59 @@
         "v0": "wie ausgeliefert",
         "v1": "kürzeres Nachschlagen",
         "v2": "ohne Nachschlagen"
+      }
+    },
+    "folio": {
+      "title": "Folios eigene Regeln",
+      "intro": "Folio wählt seine nächste Arbeit nach ein paar festen Zahlen. Ein Lerner darf pro Runde eine davon ändern, aus Folios eigenem Entscheidungsprotokoll. Eine Änderung kommt nur hinein, wenn sie, nachgespielt auf ausgelosten Entscheidungen, die der Lerner nie gesehen hat, öfter Arbeit startet, die unverändert zusammengeführt wird, als die feste Regel, und nie mehr Arbeit startet, die die feste Regel als gemeistert zählt. Woran sie gemessen wird, kann sie nicht ändern.",
+      "about": "Eine der Regeln, nach denen Folio seine nächste Arbeit wählt. Sie wurde aus Folios Entscheidungsprotokoll gelernt und bleibt nur, solange sie auf ausgelosten Entscheidungen besser abschneidet als die feste Regel.",
+      "measure_title": "Die geltenden Regeln gegen die feste Regel",
+      "fixed_in_effect": "Folio arbeitet nach der festen Regel: kein gelernter Wert ist in Kraft.",
+      "counts": "unverändert zusammengeführt in {learned} von {n} ausgelosten Entscheidungen, die feste Regel in {fixed} von {n}",
+      "too_few": "zu wenige ausgeloste Entscheidungen, um etwas zu sagen: {n} von {need}",
+      "range_better": "besser als die feste Regel",
+      "range_worse": "schlechter als die feste Regel",
+      "range_unclear": "noch nicht sicher",
+      "guard": "Hätte in {of} Entscheidungen {learned}-mal gemeisterte Arbeit gestartet, die feste Regel {fixed}-mal: abgelehnt, egal wie sie sonst abschneidet.",
+      "waiting": "vorgeschlagen {when}, wartet auf ausgeloste Entscheidungen; bis dahin nicht angewendet",
+      "claim": "kommt nur hinein, wenn sie öfter Arbeit startet, die unverändert zusammengeführt wird, als die feste Regel",
+      "held": "auf {n} Entscheidungen erneut bestätigt",
+      "trial": "Auf Probe: bei jeder neuen Entscheidung mit der festen Regel verglichen. Fällt sie zurück, wird sie von selbst zurückgenommen.",
+      "measured_on": "Nachgespielt auf {n} ausgelosten Entscheidungen, die der Lerner nie gesehen hat, {when}.",
+      "calibration_title": "Wie gut Ziele vorhergesagt wurden",
+      "calibration_before": "in {hit} von {of} Zielen höchstens {band} neben dem Ergebnis, bevor etwas gelernt war",
+      "calibration_after": "{hit} von {of} seitdem",
+      "calibration_none": "Noch kein Ziel hat ein Ergebnis",
+      "calibration_note": "Nur gezeigt; es entscheidet nichts.",
+      "log_title": "Folios Entscheidungsprotokoll",
+      "log": "{decisions} Entscheidungen, davon {lot} ausgelost",
+      "round_last": "der Lerner hat zuletzt {when} nachgesehen",
+      "round_none": "der Lerner hat noch nicht nachgesehen",
+      "then": ", dann ",
+      "setting": {
+        "choice_order": "Welche Vorliebe zuerst entscheidet",
+        "choice_sources": "Wessen Vorschläge bei gleicher Arbeit zuerst starten",
+        "cell_mastered_span": "Letzte Läufe, über die eine Art von Arbeit als gemeistert gilt",
+        "cell_mastered_clean": "Davon Läufe, die unverändert zusammengeführt sein müssen",
+        "cell_progress_span": "Neueste Läufe, die der Lernfortschritt vergleicht",
+        "rest_after": "Unerwünschte Vorschläge in Folge, nach denen eine Quelle ruht",
+        "rest_days": "Tage, an denen eine ruhende Quelle nichts von selbst startet",
+        "goal_source_look": "Letzte Vorschläge einer Quelle, auf die ein Ziel schaut",
+        "goal_source_open_at": "Unerwünschte darunter, die ein Ziel eröffnen",
+        "goal_source_target": "Unerwünschte Vorschläge, die dieses Ziel höchstens zulässt",
+        "goal_source_span": "Nächste Vorschläge, über die dieses Ziel zählt",
+        "goal_nudges_look": "Letzte Läufe, über die Folgeaufträge gezählt werden",
+        "goal_nudges_open_above": "Median der Folgeaufträge, über dem ein Ziel eröffnet wird",
+        "goal_nudges_target": "Median der Folgeaufträge, den dieses Ziel höchstens zulässt",
+        "goal_nudges_span": "Nächste Läufe, über die dieses Ziel zählt"
+      },
+      "item": {
+        "fewest": "wenigste abgeschlossene Läufe",
+        "uncertain": "am wenigsten sicher",
+        "issue": "offene Issues",
+        "scout": "im Code gefunden",
+        "signal": "Team-Gespräch",
+        "idea": "Ideen"
       }
     }
   }

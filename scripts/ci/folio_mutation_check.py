@@ -69,6 +69,8 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_folio_decisions.py",
+    "tests/unit/folio/test_folio_policy",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -85,6 +87,13 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: The decision log's own rules where no world reaches them: the lot, the cap (#2347).
+_DECISIONS = "tests/unit/folio/test_folio_decisions.py"
+#: The scenario that replays the decision log (#2347).
+_REPLAY = f"{_SCENARIOS}::test_replaying_the_decision_log_reproduces_every_recorded_choice"
+#: Folio's policy: its limits, its gate and its learner (#2355), and the same in the world.
+_POLICY = "tests/unit/folio/test_folio_policy.py"
+_POLICY_WORLD = "tests/unit/folio/test_folio_policy_world.py"
 
 
 @dataclass(frozen=True)
@@ -92,7 +101,8 @@ class Mutant:
     """One planted fault: ``find`` (exactly once in ``file``) becomes ``replace``."""
 
     name: str
-    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge`` or ``map`` (the capability map).
+    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge``, ``policy`` (Folio's own rules
+    #: and their gate) or ``map`` (the capability map).
     area: str
     #: Relative to ``dodaios/folio/``.
     file: str
@@ -137,8 +147,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "most-settled-first",
         "choice",
         "choice.py",
-        "best = min(pool, key=Candidate.rank)",
-        "best = max(pool, key=Candidate.rank)",
+        "best = min(pool, key=lambda c: c.rank(rules))",
+        "best = max(pool, key=lambda c: c.rank(rules))",
         (f"{_HARNESS}::test_the_frozen_rule_is_the_rule_on_main",),
         "the cell with the fewest settled runs first",
     ),
@@ -146,9 +156,9 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "mastered-at-3-of-5",
         "record",
-        "record.py",
-        "MASTERED_CLEAN: Final[int] = 4",
-        "MASTERED_CLEAN: Final[int] = 3",
+        "policy.py",
+        '"cell.mastered_clean",\n        4,',
+        '"cell.mastered_clean",\n        3,',
         (f"{_PROPERTIES}::test_mastered_and_progress_over_any_outcomes",),
         "a cell is mastered once 4 of its last 5 settled runs merged unchanged",
     ),
@@ -173,9 +183,9 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "rest-after-2",
         "record",
-        "record.py",
-        "REST_AFTER: Final[int] = 3",
-        "REST_AFTER: Final[int] = 2",
+        "policy.py",
+        '"rest.after",\n        3,',
+        '"rest.after",\n        2,',
         (f"{_SCENARIOS}::test_a_resting_source_is_never_chosen",),
         "a source rests after its last 3 decided proposals were unwanted",
     ),
@@ -521,6 +531,207 @@ MUTANTS: tuple[Mutant, ...] = (
         "if check.fails + 1 >= ARCHIVE_AFTER_FAILS:",
         (f"{_SCENARIOS}::test_a_check_that_keeps_failing_is_archived",),
         "a check is archived once its failures are 3 above its passes, not after 3 failures",
+    ),
+    # ------------------------------------------------------------ the decision log (#2347)
+    Mutant(
+        "sealed-run-logged",
+        "choice",
+        "decisions.py",
+        'if choice.reason == "sealed":',
+        "if False:",
+        (_REPLAY,),
+        "a run the person sealed is not Folio's choice and leaves no decision",
+    ),
+    Mutant(
+        "decision-forgets-alternatives",
+        "choice",
+        "loop.py",
+        "among=tuple(free),",
+        "among=tuple(free[:1]),",
+        (_REPLAY,),
+        "a decision holds every proposal Folio could have started",
+    ),
+    Mutant(
+        "decision-forgets-the-project-order",
+        "choice",
+        "decisions.py",
+        "place=candidate.place,",
+        "place=0,",
+        (_REPLAY,),
+        "replaying the log with Folio's rule reproduces every recorded choice",
+    ),
+    Mutant(
+        "decision-reverses-the-record",
+        "choice",
+        "decisions.py",
+        '"outcomes": "".join(_LETTERS[name] for name in self.outcomes),',
+        '"outcomes": "".join(_LETTERS[name] for name in reversed(self.outcomes)),',
+        (_REPLAY,),
+        "a decision holds the record of each kind of work as it was, the newest run first",
+    ),
+    Mutant(
+        "decision-outcome-is-the-state",
+        "choice",
+        "decisions.py",
+        "        return record.outcome(run)\n",
+        "        return run.state\n",
+        (_REPLAY,),
+        "once its run settles, a decision holds how it ended, as the record counts it",
+    ),
+    Mutant(
+        "held-run-logged-as-failed",
+        "choice",
+        "decisions.py",
+        'return STOPPED if run.state == STOPPED else ""',
+        'return "failed" if run.state == STOPPED else ""',
+        (_REPLAY,),
+        "a stopped or held run is not an end and is never counted as one",
+    ),
+    Mutant(
+        "replay-mixes-the-lot-in",
+        "choice",
+        "decisions.py",
+        'part = parts["lot" if decision.lot else "rule"]',
+        'part = parts["rule"]',
+        (
+            f"{_DECISIONS}::test_replay_of_another_rule_counts_as_expected_with_the_drawn_runs_apart",
+        ),
+        "a replay counts the runs drawn by lot apart",
+    ),
+    Mutant(
+        "log-drops-the-newest",
+        "choice",
+        "decisions.py",
+        "(SELECT n FROM decisions WHERE project = ? ORDER BY n DESC LIMIT ?)",
+        "(SELECT n FROM decisions WHERE project = ? ORDER BY n ASC LIMIT ?)",
+        (f"{_DECISIONS}::test_the_log_keeps_a_stated_number_per_project_and_drops_the_oldest",),
+        "the log keeps the newest decisions of a project and drops the oldest",
+    ),
+    # ------------------------------------------------------------ policy (#2355)
+    Mutant(
+        "shipped-order-swapped",
+        "policy",
+        "choice.py",
+        'return self.settled if name == "fewest" else self.uncertainty',
+        'return self.uncertainty if name == "fewest" else self.settled',
+        (f"{_POLICY}::test_with_nothing_learned_the_choice_is_the_rule_as_it_stood",),
+        "with nothing learned, the choice is the rule as it stood",
+    ),
+    Mutant(
+        "guardrail-off",
+        "policy",
+        "policy.py",
+        "return self.rule_mastered > self.reference_mastered",
+        "return False",
+        (
+            f"{_POLICY}::test_a_policy_that_games_the_metric_is_refused",
+            f"{_POLICY_WORLD}::test_a_policy_that_games_the_metric_is_refused_in_the_world",
+        ),
+        "a policy that starts work the fixed rule has mastered is refused",
+    ),
+    Mutant(
+        "guardrail-by-the-candidate",
+        "policy",
+        "policy.py",
+        "return found is not None and FIXED.mastered(found.outcomes)",
+        "return found is not None and rules.mastered(found.outcomes)",
+        (
+            f"{_POLICY}::test_the_guardrail_counts_mastered_by_the_fixed_rule_whatever_the_candidate_says",
+        ),
+        "the guardrail's idea of mastered is the fixed rule's, never the candidate's",
+    ),
+    Mutant(
+        "gate-lets-in-the-unsure",
+        "policy",
+        "policy.py",
+        "if low <= 0.0:",
+        "if low < -1.0:",
+        (f"{_POLICY}::test_a_candidate_that_does_not_beat_the_fixed_rule_is_not_let_in",),
+        "a candidate is let in only when the range lies above zero",
+    ),
+    Mutant(
+        "gate-sees-the-practice-half",
+        "policy",
+        "policy.py",
+        'pool = [d for d in decisions if split_of(d.run) == "gate"]',
+        "pool = list(decisions)",
+        (f"{_POLICY}::test_only_the_gate_half_of_the_decisions_drawn_by_lot_is_counted",),
+        "the gate counts only its own half of the decisions, never the learner's",
+    ),
+    Mutant(
+        "rule-picks-counted",
+        "policy",
+        "policy.py",
+        "        if not decision.lot:\n            continue\n",
+        "",
+        (f"{_POLICY}::test_only_the_gate_half_of_the_decisions_drawn_by_lot_is_counted",),
+        "only decisions drawn by lot are counted",
+    ),
+    Mutant(
+        "goal-band-unlimited",
+        "policy",
+        "policy.py",
+        "if not target * look < opened * window:",
+        "if False:",
+        (f"{_POLICY}::test_limits_between_values_refuse_a_goal_met_by_moving_its_band",),
+        "a goal always asks for better than what opened it",
+    ),
+    Mutant(
+        "unmeasurable-setting-allowed",
+        "policy",
+        "policy.py",
+        "if not setting.replayed:",
+        "if False:",
+        (f"{_POLICY}::test_the_gate_check_refuses_what_could_name_the_yardstick",),
+        "a value the decision log cannot measure is refused",
+    ),
+    Mutant(
+        "value-may-carry-more",
+        "policy",
+        "policy.py",
+        'set(data) != {"base", "value"}',
+        '"value" not in data',
+        (f"{_POLICY}::test_the_gate_check_refuses_what_could_name_the_yardstick",),
+        "a stored value holds its value and its base, and nothing else",
+    ),
+    Mutant(
+        "trial-on-old-decisions",
+        "policy",
+        "policy.py",
+        "since = [d for d in log_ if d.n > _since(change.id, registry)]",
+        "since = list(log_)",
+        (
+            f"{_POLICY}::test_a_better_candidate_goes_on_trial_and_is_kept_on_new_decisions",
+            f"{_POLICY}::test_a_trial_that_does_not_hold_on_new_decisions_is_taken_back",
+        ),
+        "a value on trial is kept or taken back on new decisions only",
+    ),
+    Mutant(
+        "update-not-rechecked",
+        "policy",
+        "policy.py",
+        'updated = bool(last.get("app")) and last.get("app") != app',
+        "updated = False",
+        (f"{_POLICY}::test_a_value_in_effect_is_judged_again_after_an_app_update",),
+        "after an app update every value in effect is judged again",
+    ),
+    Mutant(
+        "learner-ignores-the-lock",
+        "policy",
+        "policy.py",
+        "if not setting.replayed or registry.is_locked(_surface(), setting.name):",
+        "if not setting.replayed:",
+        (f"{_POLICY}::test_the_person_can_undo_and_lock_a_value_on_trial",),
+        "the learner leaves a value the person locked alone",
+    ),
+    Mutant(
+        "learner-proposes-gaming",
+        "policy",
+        "policy.py",
+        "if tally.guard_fell or gain <= 0:",
+        "if gain <= 0:",
+        (f"{_POLICY}::test_the_learner_never_proposes_a_value_that_games_the_metric",),
+        "the learner never proposes a value that starts mastered work",
     ),
 )
 

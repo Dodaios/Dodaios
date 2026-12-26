@@ -482,7 +482,7 @@
         "same": "Keine Veränderung: {recent} der letzten {of} Läufe unverändert zusammengeführt, {before} der {of} davor."
       },
       "nudges": "Folgeaufträge pro Lauf, Median: {value}",
-      "mastered_title": "Mindestens vier der letzten fünf Läufe wurden unverändert zusammengeführt. {name} beginnt zuerst andere Arten von Arbeit.",
+      "mastered_title": "Mindestens {clean} der letzten {of} Läufe wurden unverändert zusammengeführt. {name} beginnt zuerst andere Arten von Arbeit.",
       "sources": "Woher die Vorschläge kommen",
       "source": {
         "proposed": "vorgeschlagen: {n}",
