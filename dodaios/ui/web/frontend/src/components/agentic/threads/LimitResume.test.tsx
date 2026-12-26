@@ -76,10 +76,18 @@ describe("a thread a usage limit stopped", () => {
   });
 
   it("draws a quiet line where it went on, not a message nobody typed", () => {
-    render(show([...limited(), event(4, "user_message", { text: "Continue where you stopped.", typed: "fix it", origin: "background" }),
-      event(5, "turn_started", { turn_id: "t2" })]));
+    const wentOn = [...limited(), event(4, "limit_resume", { turn_id: "t1", state: "started" }),
+      event(5, "user_message", { text: "Continue where you stopped.", typed: "fix it", origin: "background" }),
+      event(6, "turn_started", { turn_id: "t2" })];
+    const view = render(show(wentOn));
     expect(screen.getAllByTestId("thread-user-message")).toHaveLength(1);
     expect(screen.getByTestId("thread-continued").textContent).toBe("The limit has reset. Continued by itself.");
+
+    // An approved call continues in the background too, and it is not about the limit.
+    view.rerender(show([...wentOn, event(7, "turn_finished", { turn_id: "t2", status: "done" }),
+      event(8, "user_message", { text: "[The person approved it]", typed: "Send the mail", origin: "background" })]));
+    expect(screen.getAllByTestId("thread-continued")).toHaveLength(1);
+    expect(screen.getAllByTestId("thread-user-message")[1].textContent).toContain("Send the mail");
   });
 
   it("waits on the board and rests in the sidebar", () => {

@@ -1128,7 +1128,7 @@ const FailedQueuedBubble = memo(function FailedQueuedBubble({ item }: { item: No
 
 /** One item of the conversation, drawn by its kind. */
 const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisabled, revertDisabled, canForkWorktree, isEarlierTurn }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans" | "onFork" | "forkDisabled" | "revertDisabled" | "canForkWorktree" | "isEarlierTurn">) {
-  if (item.type === "user") return item.origin === "background" ? <ContinuedLine /> : <UserBubble item={item} />;
+  if (item.type === "user") return item.afterLimit ? <ContinuedLine /> : <UserBubble item={item} />;
   if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} revertDisabled={revertDisabled} canForkWorktree={canForkWorktree} isEarlierTurn={isEarlierTurn} />;
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
