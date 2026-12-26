@@ -184,6 +184,29 @@ def _inside(cwd: str, folder: str) -> bool:
     return cwd == folder or cwd.startswith(folder.rstrip(os.sep) + os.sep)
 
 
+def _apart(word: str, folder: str) -> str:
+    """A path without what it shares with ``folder``.
+
+    What a project is called says nothing about its programs: Vite in a folder
+    named ``mcp-dashboard`` is no MCP server.
+    """
+    if not os.path.isabs(word):
+        return word
+    try:
+        shared = os.path.commonpath([os.path.normcase(word), folder])
+    except ValueError:  # on another drive, so they share nothing
+        return word
+    return word[len(shared) :].lstrip("\\/")
+
+
+def _describe(
+    facts: _Facts, folder: str, signatures: Sequence[AgentSignature] = ()
+) -> tuple[str, str]:
+    """``(category, label)`` of a process, by what it runs and not by where the project lies."""
+    cmdline = [_apart(word, folder) for word in facts.cmdline]
+    return describe(facts.name, cmdline, signatures)[:2]
+
+
 class DevServers:
     """The web servers of a folder, read on request."""
 
@@ -248,7 +271,7 @@ class DevServers:
     @staticmethod
     def _stoppable(facts: _Facts, folder: str, signatures: Sequence[AgentSignature]) -> bool:
         """It works in the folder and is neither this app nor an agent or an agent's tool."""
-        kind = describe(facts.name, facts.cmdline, signatures)[0]
+        kind = _describe(facts, folder, signatures)[0]
         return (
             _inside(facts.cwd, folder)
             and kind not in _TOOLS
@@ -305,7 +328,7 @@ class DevServers:
         """What runs, never its arguments: ``vite``, else what started it (``npm run dev``)."""
         import psutil
 
-        own = describe(facts.name, facts.cmdline)[1]
+        own = _describe(facts, folder)[1]
         if own not in INTERPRETERS:
             return own
         try:
@@ -314,7 +337,7 @@ class DevServers:
                 # A terminal program or an agent started it, but is not what runs.
                 if about is None or not self._stoppable(about, folder, signatures):
                     break
-                label = describe(about.name, about.cmdline)[1]
+                label = _describe(about, folder)[1]
                 if label not in INTERPRETERS | SHELLS | LAUNCHERS:
                     return label
         except psutil.Error:  # it ended meanwhile, or its starter is not ours to read

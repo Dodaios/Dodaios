@@ -26,6 +26,7 @@ from dodaios.ui.web import agentic_ide_resources_routes as routes
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="uses a POSIX shell")
 Start = Callable[..., subprocess.Popen[bytes]]
+Web = Callable[[int], list[str]]
 
 
 def free_port() -> int:
@@ -78,12 +79,24 @@ def start() -> Iterator[Start]:
         one.wait(timeout=10)
 
 
-def web(port: int) -> list[str]:
-    return [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"]
+@pytest.fixture(scope="module")
+def web(tmp_path_factory: pytest.TempPathFactory) -> Web:
+    """The command of a web server that listens at once, which ``http.server`` does not."""
+    script = tmp_path_factory.mktemp("bin") / "page_server.py"
+    script.write_text(
+        "import sys\n"
+        f"sys.path.insert(0, {str(Path(__file__).parents[3])!r})\n"
+        "from http.server import SimpleHTTPRequestHandler\n"
+        "from tests.fakes.loopback_http import LoopbackHTTPServer\n"
+        "address = ('127.0.0.1', int(sys.argv[1]))\n"
+        "LoopbackHTTPServer(address, SimpleHTTPRequestHandler).serve_forever()\n",
+        encoding="utf-8",
+    )
+    return lambda port: [sys.executable, str(script), str(port)]
 
 
 def test_a_folders_server_is_listed_there_and_stopped_from_there(
-    start: Start, tmp_path: Path
+    start: Start, web: Web, tmp_path: Path
 ) -> None:
     inner, elsewhere = tmp_path / "shop" / "web", tmp_path / "shop-two"
     inner.mkdir(parents=True)
@@ -94,7 +107,11 @@ def test_a_folders_server_is_listed_there_and_stopped_from_there(
     servers = DevServers()
 
     (row,) = servers.list(str(tmp_path / "shop"))
-    assert (row["port"], row["url"], row["name"]) == (port, f"http://localhost:{port}", "http")
+    assert (row["port"], row["url"], row["name"]) == (
+        port,
+        f"http://localhost:{port}",
+        "page_server",
+    )
     assert abs(row["since_ms"] / 1000 - time.time()) < 60
 
     assert servers.stop(row["id"]) is True
@@ -106,7 +123,7 @@ def test_a_folders_server_is_listed_there_and_stopped_from_there(
 
 
 def test_another_folders_server_on_the_same_port_does_not_fail_a_stop(
-    start: Start, tmp_path: Path
+    start: Start, web: Web, tmp_path: Path
 ) -> None:
     ours, theirs = tmp_path / "ours", tmp_path / "theirs"
     ours.mkdir()
@@ -125,7 +142,7 @@ def test_another_folders_server_on_the_same_port_does_not_fail_a_stop(
 
 
 def test_a_worktree_inside_the_folder_keeps_its_servers_to_itself(
-    start: Start, tmp_path: Path
+    start: Start, web: Web, tmp_path: Path
 ) -> None:
     worktree, clone = tmp_path / "trees" / "fix", tmp_path / "api"
     (worktree / "web").mkdir(parents=True)
@@ -139,7 +156,9 @@ def test_a_worktree_inside_the_folder_keeps_its_servers_to_itself(
     assert [row["port"] for row in servers.list(str(worktree))] == [theirs]
 
 
-def test_only_web_servers_count_and_each_port_is_asked_once(start: Start, tmp_path: Path) -> None:
+def test_only_web_servers_count_and_each_port_is_asked_once(
+    start: Start, web: Web, tmp_path: Path
+) -> None:
     quiet, page = free_port(), free_port()
     greets = (
         f"import socket;s=socket.create_server(('127.0.0.1',{quiet}))\n"
@@ -161,7 +180,7 @@ def test_only_web_servers_count_and_each_port_is_asked_once(start: Start, tmp_pa
 
 @posix
 def test_the_command_around_a_server_goes_on_with_what_it_has_left(
-    start: Start, tmp_path: Path
+    start: Start, web: Web, tmp_path: Path
 ) -> None:
     one, two = free_port(), free_port()
     script = f"{' '.join(web(one))} & {' '.join(web(two))} & wait $!; echo done > after; exit 0"
@@ -177,15 +196,14 @@ def test_the_command_around_a_server_goes_on_with_what_it_has_left(
 
 
 def test_a_server_without_a_name_is_called_after_what_started_it(
-    start: Start, tmp_path: Path
+    start: Start, web: Web, tmp_path: Path
 ) -> None:
     port = free_port()
-    serve = (
-        f"import runpy,sys;sys.argv=['x','{port}'];"
-        "runpy.run_module('http.server',run_name='__main__')"
-    )
     (tmp_path / "devtool.py").write_text(
-        f"import subprocess,sys;subprocess.run([sys.executable,'-c',{serve!r}])\n", encoding="utf-8"
+        "import subprocess,sys\n"
+        "code = 'import runpy,sys;sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0])'\n"
+        f"subprocess.run([sys.executable, '-c', code, *{web(port)[1:]!r}])\n",
+        encoding="utf-8",
     )
     start([sys.executable, "devtool.py"], tmp_path, port)
     (row,) = DevServers().list(str(tmp_path))
@@ -233,6 +251,26 @@ def test_the_app_and_the_agents_are_never_listed(
     )
     servers._about = lambda pid: dev_servers._Facts(name, cmdline, folder, 1.0)  # type: ignore[method-assign]
     assert servers.list(folder, [AgentSignature("claude", "Claude Code", ("claude",))]) == []
+
+
+@pytest.mark.parametrize(
+    ("script", "listed"),
+    [
+        ("mcp-dashboard/node_modules/.bin/vite", ["vite"]),
+        ("mcp-dashboard/node_modules/@playwright/mcp/cli.js", []),
+    ],
+)
+def test_what_the_project_is_called_does_not_hide_its_server(
+    script: str, listed: list[str], tmp_path: Path
+) -> None:
+    root = os.path.normcase(os.path.realpath(tmp_path))
+    folder = os.path.join(root, "mcp-dashboard", "apps", "web")
+    command = ("node", os.path.join(root, *script.split("/")))
+    servers = DevServers(
+        listeners=lambda: [dev_servers.Listener(1, 4000, "127.0.0.1")], ask=lambda *_: "http"
+    )
+    servers._about = lambda pid: dev_servers._Facts("node", command, folder, 1.0)  # type: ignore[method-assign]
+    assert [row["name"] for row in servers.list(folder)] == listed
 
 
 def test_a_self_signed_https_server_is_known_by_its_scheme(tmp_path: Path) -> None:
