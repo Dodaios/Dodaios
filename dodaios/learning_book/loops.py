@@ -59,6 +59,17 @@ _MIRROR_PREFIX: Final = MIRROR_PREFIX
 #: The person's own changes are not something the assistant learned.
 _OWNER: Final = OWNER
 
+#: A note the assistant wrote for itself after a tool failed: a how-to in the
+#: memory vault (``memory.vault.lessons.HOW_TO``). The self-change registry keeps
+#: an entry for each, its ref the memory's id after this prefix
+#: (``rsi.adopt.PREFIX``), and closes that entry, as this actor
+#: (``rsi.adopt.AUTHOR``), when its sync finds the note gone from the memory.
+#: Named here, not imported, so the book adds nothing to the app's start;
+#: ``test_learning_book.py`` pins them to the loops' own.
+_HOW_TO: Final = "how_to"
+_NOTE_PREFIX: Final = "lesson:"
+_NOTE_SYNC: Final = "memory-learner"
+
 
 def _rows(value: Any) -> Iterable[Mapping[str, Any]]:
     if not isinstance(value, list | tuple):
@@ -108,24 +119,27 @@ def _notebook_versions(lines: Any) -> list[dict[str, Any]]:
 
     A line is one change of one entry (``add``, ``replace``, ``remove``), and an
     entry keeps its id across a replace; an added entry's id is its text's
-    :func:`~dodaios.society.notebook.identity`, the id the notebook gives it. Read
-    oldest first, an add opens a version, and a later replace or remove of the
-    same id ends it; a replace opens the next one. A version added before the
+    :func:`~dodaios.society.notebook.identity`, the id the notebook gives it. That
+    id is the same in every notebook, so an entry is known by its notebook and
+    its id: the same words in USER.md and MEMORY.md are two entries. Read oldest
+    first, an add opens a version, and a later replace or remove of the same
+    entry ends it; a replace opens the next one. A version added before the
     lines read is known from its end alone and dated there.
     """
     versions: list[dict[str, Any]] = []
-    current: dict[str, dict[str, Any]] = {}
+    current: dict[tuple[str, str], dict[str, Any]] = {}
     for line in reversed(list(_rows(lines))):  # the ledger is read newest first
         operation = text(line.get("operation"))
         if operation not in _NOTEBOOK_OPERATIONS:
             continue
         stamp = _stamp_ms(line.get("ts"))
         before, after = text(line.get("before")), text(line.get("after"))
+        target = text(line.get("target")) or "memory"
         if operation == "add":
-            key = identity(after)
+            key = (target, identity(after))
         else:
-            key = text(line.get("entry_id")) or identity(before)
-        common = {"key": key, "target": text(line.get("target")) or "memory"}
+            key = (target, text(line.get("entry_id")) or identity(before))
+        common = {"key": key, "target": target}
         if operation != "add":
             ended = current.pop(key, None)
             if ended is None and before:
@@ -166,13 +180,15 @@ def memory(found: Mapping[str, Any]) -> LoopRead:
             continue
         target = text(row.get("target")) or "memory"
         current = bool(row.get("current"))
+        note = text(row.get("note"))
         out.entries.append(
             entry(
                 loop=MEMORY,
                 section=section,
                 ref=ref,
                 track=LEARNED,
-                kind="memory",
+                # A how-to is a note the assistant wrote for itself after a tool failed.
+                kind="note" if note == _HOW_TO else "memory",
                 what=words,
                 at_ms=_stamp_ms(row.get("recorded_at")),
                 state=IN_EFFECT if current else ARCHIVED,
@@ -180,12 +196,18 @@ def memory(found: Mapping[str, Any]) -> LoopRead:
                 evidence=text(row.get("evidence")),
                 expected={"kind": "remembered", "target": target},
                 ended_ms=None if current else _stamp_ms(row.get("ended_at")),
-                facts={"target": target, "via": text(row.get("via")), "store": "vault"},
+                facts={
+                    "target": target,
+                    "via": text(row.get("via")),
+                    "store": "vault",
+                    "note": note,
+                },
             )
         )
     for version in _notebook_versions(found.get("ledger")):
         target, ended_ms = version["target"], version["ended_ms"]
-        digest = f"{version['key']}|{version['at_ms']}|{version['text']}"
+        notebook, entry_id = version["key"]
+        digest = f"{notebook}|{entry_id}|{version['at_ms']}|{version['text']}"
         out.entries.append(
             entry(
                 loop=MEMORY,
@@ -298,6 +320,45 @@ def _mirrored(row: Mapping[str, Any]) -> bool:
     return row.get("author") == _MIRROR_AUTHOR or str(row.get("target") or "").startswith(
         _MIRROR_PREFIX
     )
+
+
+def _noted(row: Mapping[str, Any]) -> str:
+    """The id of the memory's entry for a note the registry keeps; "" for any other change.
+
+    The registry's entry for a note the assistant wrote for itself holds no
+    words, only the memory's id (its target, ``rsi.adopt``). The note is the
+    memory's: it was written there, rides in prompts from there and ends there.
+    """
+    target = str(row.get("target") or "")
+    if text(row.get("surface")) != "lesson" or not target.startswith(_NOTE_PREFIX):
+        return ""
+    found = target[len(_NOTE_PREFIX) :]
+    return f"{MEMORY}:{found}" if found else ""
+
+
+def _note_lend(row: Mapping[str, Any], *, undo: bool) -> dict[str, Any]:
+    """What only the registry keeps about a note of the memory (``entries.lend``).
+
+    While the note is in effect: Self-improvement's Undo, and the track of the
+    requests it was shown in. Once the registry took it back: who did, when the
+    person or the gate took it back there. The registry's sync that closes the
+    entry of a note gone from the memory (``rsi.adopt.how_tos``) took nothing
+    back: it only noted, at its next round, that the note had ended, by
+    whoever ended it in the memory. The memory's own record says when.
+    """
+    if text(row.get("state")) != "reverted":
+        change_id = text(row.get("id"))
+        return {
+            "take_back": post(f"/api/self-improvement/changes/{change_id}/undo") if undo else None,
+            "observed": _observed(row),
+        }
+    actor = text(row.get("taken_back_by"))
+    if not actor or actor == _NOTE_SYNC:
+        return {}
+    return {
+        "ended_by": BY_PERSON if actor == _OWNER else BY_ASSISTANT,
+        "ended_ms": as_int(row.get("taken_back_ms")) or None,
+    }
 
 
 def _lock_action(row: Mapping[str, Any], readable: bool) -> dict[str, Any] | None:
@@ -415,7 +476,9 @@ def self_improvement(found: Mapping[str, Any]) -> LoopRead:
     (``dodaios.rsi.overview.build``): what is in effect and what is on trial.
     ``found["taken_back"]`` are the changes taken back, which the overview no
     longer lists, in the overview's own row shape with ``taken_back_ms`` and
-    ``taken_back_by`` (the registry's last move and its actor).
+    ``taken_back_by`` (the registry's last move and its actor). The registry's
+    entry for a note of the memory is not an entry here: what it keeps about the
+    note is lent to the memory's row (:func:`_note_lend`).
     """
     overview = _mapping(found.get("overview"))
     status = _mapping(overview.get("status"))
@@ -437,6 +500,9 @@ def self_improvement(found: Mapping[str, Any]) -> LoopRead:
             if text(row.get("state")) not in _CHANGE_STATES:
                 continue
             seen.add(change_id)
+            if noted := _noted(row):
+                out.lends[noted] = _note_lend(row, undo=undo)
+                continue  # listed once, as the memory's note
             out.entries.append(_in_effect(row, undo=undo, locks_readable=locks_readable))
     for row in _rows(found.get("taken_back")):
         change_id = text(row.get("id"))
@@ -445,6 +511,9 @@ def self_improvement(found: Mapping[str, Any]) -> LoopRead:
         if text(row.get("state")) != "reverted" or row.get("author") == _OWNER:
             continue
         seen.add(change_id)
+        if noted := _noted(row):
+            out.lends[noted] = _note_lend(row, undo=False)
+            continue
         out.entries.append(_reverted(row))
     return out
 
