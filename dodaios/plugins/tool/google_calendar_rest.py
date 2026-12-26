@@ -311,6 +311,13 @@ class GoogleCalendarRestTool:
 
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         action = (args.get("action") or "list_events").strip()
+        if action != "list_events":
+            from dodaios.marketplace.read_only import is_plugin_read_only, read_only_error
+
+            if is_plugin_read_only("google_calendar"):
+                return ToolResult(
+                    success=False, output=None, error=read_only_error("Google Calendar")
+                )
         try:
             if action == "list_events":
                 out = await self.list_events(

@@ -101,6 +101,8 @@ def test_expected_builtin_count() -> None:
         "cli-gcloud",
         "dodaios-doc-author",
         "agent-brief",
+        "peer-build",
+        "planner-builder",
     }
     assert base.issubset(set(BUILTIN_SKILL_NAMES)), (
         f"missing base skill(s): {base - set(BUILTIN_SKILL_NAMES)}"
@@ -210,23 +212,31 @@ def test_memory_save_specifics() -> None:
     assert fm.risk_policy.default_tier == "safe"
 
 
-def test_spotify_play_verb_plus_song_noun_triggers() -> None:
-    """Generic "play a song" must capture so music_service can swap to the
-    preferred connected connector. Live 2026-08-19: a play request that named
-    no service was taken by disconnected Spotify."""
-    skill = parse_skill(builtin_skill_path("plugin-spotify"))
-    assert skill.frontmatter is not None
-    patterns = [
-        re.compile(t.pattern, re.IGNORECASE)
-        for t in skill.frontmatter.triggers
-        if t.type == "voice" and t.pattern
-    ]
-    hits = "bitte mal ein schönes Lied abspielen?"  # i18n-allow: live utterance
-    misses = "was bedeutet das Lied"  # i18n-allow: definitional, no play verb
-    assert any(p.search(hits) for p in patterns)
-    # The brand/musik trigger still fires on "Lied" only if a play verb is
-    # next to it; a bare song-noun question must not.
-    play_noun = [
-        p for p in patterns if "lied" in (p.pattern or "") and "spotify" not in (p.pattern or "")
-    ]
-    assert play_noun and not any(p.search(misses) for p in play_noun)
+def test_retired_music_plugins_cannot_capture_an_ordinary_turn() -> None:
+    for name in ("plugin-spotify", "plugin-youtube_music"):
+        assert name not in BUILTIN_SKILL_NAMES
+        assert not builtin_skill_path(name).exists()
+
+
+@pytest.mark.parametrize(
+    ("slug", "mode_token"),
+    [
+        ("peer-build", 'mode: "peers"'),
+        ("planner-builder", 'mode: "planner_builder"'),
+    ],
+)
+def test_team_build_skills_specifics(slug: str, mode_token: str) -> None:
+    """Team build skills are user-selectable inline guides for the two team thread modes."""
+    skill = parse_skill(builtin_skill_path(slug))
+    fm = skill.frontmatter
+    assert fm is not None
+    assert skill.state == SkillLifecycleState.VALIDATED
+    assert fm.name == slug
+    assert fm.category == "meta"
+    assert fm.execution == "inline"
+    assert fm.triggers == []
+    assert fm.risk_policy.default_tier == "ask"
+    assert fm.when_to_use
+    assert mode_token in skill.body
+    assert "team_thread" in skill.body
+

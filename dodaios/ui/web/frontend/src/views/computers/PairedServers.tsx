@@ -37,6 +37,7 @@ export function PairedServers() {
       } else {
         if (action === "check") await pairedServersApi.check(id);
         else await pairedServersApi.remove(id);
+        window.dispatchEvent(new Event("computers-changed"));
         await queryClient.invalidateQueries({ queryKey: pairedServerKey });
       }
     } catch (cause) {

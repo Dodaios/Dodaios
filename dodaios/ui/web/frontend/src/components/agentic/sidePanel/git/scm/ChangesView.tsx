@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { Loader2, Sparkles } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { isMacClient } from "@/lib/embeddedDesktop";
 import { cn } from "@/lib/utils";
@@ -8,7 +9,7 @@ import { revealInExplorer } from "@/store/ideExplorer";
 import { useEventStore } from "@/store/events";
 import { fetchHeadText } from "../../../editor/editorApi";
 import { FileTypeIcon } from "../../explorer/FileTypeIcon";
-import type { ScmFile, ScmStatus } from "./scmApi";
+import { scmApi, type ScmFile, type ScmStatus } from "./scmApi";
 import {
   baseName,
   buildRows,
@@ -251,6 +252,22 @@ export function ChangesView({
   const scroller = useRef<HTMLDivElement>(null);
   const listTop = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState({ top: 0, height: 600, offset: 0 });
+  const [generatingMsg, setGeneratingMsg] = useState(false);
+
+  const onGenerateMessage = useCallback(async () => {
+    if (generatingMsg) return;
+    setGeneratingMsg(true);
+    try {
+      const res = await scmApi.generateCommitMessage(workspaceId);
+      if (res.message) {
+        onMessage(res.message);
+      }
+    } catch (err) {
+      pushToast("error", (err as Error).message);
+    } finally {
+      setGeneratingMsg(false);
+    }
+  }, [generatingMsg, workspaceId, onMessage, pushToast]);
 
   useEffect(() => setSelection(new Set()), [workspaceId]);
 
@@ -633,8 +650,22 @@ export function ChangesView({
                 }
               }}
               style={messageError ? { borderColor: "var(--scm-error-border)", outlineColor: "var(--scm-error-border)" } : undefined}
-              className="scm-input block min-h-[26px] w-full resize-none px-[6px] py-[2px] text-[13px] leading-[20px]"
+              className="scm-input block min-h-[26px] w-full resize-none py-[2px] pl-[6px] pr-[26px] text-[13px] leading-[20px]"
             />
+            {(status.staged.length > 0 || status.changes.length > 0) && (
+              <QuickTooltip content={t("ide_side_panel.git.scm.generate_message")} side="bottom" className="absolute right-[3px] top-[3px]">
+                <button
+                  type="button"
+                  data-testid="scm-generate-message"
+                  aria-label={t("ide_side_panel.git.scm.generate_message")}
+                  disabled={generatingMsg || busy !== ""}
+                  onClick={() => void onGenerateMessage()}
+                  className="scm-action inline-flex h-[20px] w-[20px] items-center justify-center rounded-sm opacity-75 hover:opacity-100 disabled:opacity-40"
+                >
+                  {generatingMsg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                </button>
+              </QuickTooltip>
+            )}
             {messageError && (
               <p
                 data-testid="scm-message-error"

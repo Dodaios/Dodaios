@@ -20,8 +20,10 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("GET", "/api/agent-chat/sessions/{session_id}/control"),
     ("POST", "/api/agent-chat/sessions/{session_id}/commands"),
     ("GET", "/api/agent-chat/catalog"),
+    ("GET", "/api/agent-chat/coding-models/ollama"),
     ("GET", "/api/agent-chat/tools"),
     ("GET", "/api/agent-chat/typeahead"),
+    ("GET", "/api/agent-chat/speeds"),
     ("GET", "/api/agent-chat/provider-health"),
     ("GET", "/api/agent-chat/sessions"),
     ("GET", "/api/agent-chat/sessions/search"),
@@ -62,6 +64,7 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("POST", "/api/agent-chat/sessions/from-terminal"),
     ("POST", "/api/agent-chat/sessions/{session_id}/fork"),
     ("POST", "/api/agent-chat/sessions/{session_id}/handover"),
+    ("GET", "/api/agent-chat/sessions/{session_id}/preload"),
     ("GET", "/api/agent-chat/sessions/{session_id}"),
     ("GET", "/api/agent-chat/sessions/{session_id}/subagents"),
     ("GET", "/api/agent-chat/sessions/{session_id}/context"),
@@ -72,6 +75,7 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("POST", "/api/agent-chat/preload"),
     ("POST", "/api/agent-chat/sessions/{session_id}/warm"),
     ("POST", "/api/agent-chat/sessions/{session_id}/cancel"),
+    ("POST", "/api/agent-chat/sessions/{session_id}/activities/stop"),
     ("GET", "/api/agent-chat/sessions/{session_id}/queue"),
     ("POST", "/api/agent-chat/sessions/{session_id}/queue/resume"),
     ("DELETE", "/api/agent-chat/sessions/{session_id}/queue/{queue_id}"),
@@ -79,6 +83,8 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("POST", "/api/agent-chat/sessions/{session_id}/queue/{queue_id}/send-now"),
     ("POST", "/api/agent-chat/sessions/{session_id}/side-threads/{side_id}/stop"),
     ("POST", "/api/agent-chat/sessions/{session_id}/side-threads/{side_id}/to-main"),
+    ("GET", "/api/agent-chat/sessions/{session_id}/loop"),
+    ("POST", "/api/agent-chat/sessions/{session_id}/loop"),
     ("POST", "/api/agent-chat/sessions/{session_id}/approvals/{approval_id}"),
     ("POST", "/api/agent-chat/sessions/{session_id}/approvals/{approval_id}/rule"),
     ("POST", "/api/agent-chat/sessions/{session_id}/questions/{question_id}"),
@@ -89,6 +95,7 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("POST", "/api/agent-chat/sessions/{session_id}/credentials/{request_id}"),
     ("POST", "/api/agent-chat/sessions/{session_id}/credentials/{request_id}/decline"),
     ("POST", "/api/agent-chat/sessions/{session_id}/plan"),
+    ("POST", "/api/agent-chat/sessions/{session_id}/drafts/{draft_id}"),
     ("POST", "/api/agent-chat/attachments"),
     ("GET", "/api/agent-chat/attachments/file"),
     ("POST", "/api/agent-chat/pick-folder"),
@@ -101,9 +108,14 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("GET", "/api/agent-chat/sessions/{session_id}/cloud/diff"),
     ("POST", "/api/agent-chat/sessions/{session_id}/cloud/apply"),
     ("POST", "/api/agent-chat/sessions/{session_id}/cloud/sync"),
+    ("GET", "/api/agent-chat/sessions/{session_id}/handoff"),
+    ("POST", "/api/agent-chat/sessions/{session_id}/handoff"),
 ]
 
-EXPECTED_WEBSOCKET = "/api/agent-chat/sessions/{session_id}/ws"
+EXPECTED_WEBSOCKETS: list[str] = [
+    "/api/agent-chat/sessions/{session_id}/ws",
+    "/api/agent-chat/factory/stream",
+]
 
 
 def _app() -> FastAPI:
@@ -134,4 +146,6 @@ def _walk(routes: list, found: list[str]) -> None:
 def test_the_live_stream_websocket_is_still_registered() -> None:
     found: list[str] = []
     _walk(list(router.routes), found)
-    assert [p.rsplit("/", 1)[-1] for p in found] == [EXPECTED_WEBSOCKET.rsplit("/", 1)[-1]]
+    assert [p.rsplit("/", 1)[-1] for p in found] == [
+        p.rsplit("/", 1)[-1] for p in EXPECTED_WEBSOCKETS
+    ]

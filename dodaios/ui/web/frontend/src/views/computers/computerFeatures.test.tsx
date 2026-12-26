@@ -15,6 +15,7 @@ import { ComputerRow } from "./ComputerRow";
 import { GithubAccess } from "./GithubAccess";
 import { KnownHosts } from "./KnownHosts";
 import { isLanHost, machineKind } from "./machineKind";
+import { KeepWorking } from "./KeepWorking";
 import { PlacementSection } from "./Placement";
 
 interface Call {
@@ -380,4 +381,14 @@ describe("GitHub for the agents", () => {
 
     expect((screen.getByTestId("computer-github-share") as HTMLButtonElement).disabled).toBe(true);
   });
+});
+
+it("reports unconfirmed workspaces from the last quit", async () => {
+  installFetch({
+    "GET /api/agentic-ide/offload-on-quit": () => ({
+      computer_id: "c_1", last_run: { moved: 1, unconfirmed: 2, at: 1_700_000_000 },
+    }),
+  });
+  withQuery(<KeepWorking computers={[computer()]} />);
+  expect((await screen.findByRole("status")).textContent).toContain("2 unconfirmed");
 });

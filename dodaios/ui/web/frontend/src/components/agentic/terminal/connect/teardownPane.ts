@@ -8,7 +8,7 @@ import type { installPaneObservers } from "./installPaneObservers";
 
 export function teardownPane(p: PanePorts, s: PaneState, a: ReturnType<typeof mountTerminal> & ReturnType<typeof installPaneOutput> & ReturnType<typeof installPaneSizing> & ReturnType<typeof installPaneObservers>) {
   const { container, termRef, fitRef, resizeRef, claimResizeRef, returnResizeRef, repaintOnReturnRef, takeOwnershipRef, heldLeadRef, visibilityRef, replayCurtainRef, replayGenerationRef, replayRevealFrameRef, settleRebuildRef } = p;
-  const { term, disposeQuerySuppression, unregisterLive, renderer, synchronizedOutput, disposeMouseSelection, disposePromptSelection, disposeBrowseExit, disposeCopyBridge, disposePasteBridge, disposeNewlineBridge, cancelHoldTimer, visibility, clearSettleTimers, settleRebuild, leadKey, leadToken, clearDeferredResize, claimResize, releasePresented, unregisterPresent, reclaimOnGesture, stopLeadWatch, disposeFontSync, reflow, clearNarrowHold, observedReflow, scheduleResize, ro, onDocumentVisible } = a;
+  const { term, disposeQuerySuppression, unregisterLive, renderer, synchronizedOutput, disposeMouseSelection, disposePromptSelection, disposeBrowseExit, disposeCopyBridge, disposePasteBridge, disposeNewlineBridge, cancelHoldTimer, cancelRendererUnpark, visibility, clearSettleTimers, settleRebuild, leadKey, leadToken, clearDeferredResize, claimResize, releasePresented, unregisterPresent, reclaimOnGesture, stopLeadWatch, disposeFontSync, reflow, clearNarrowHold, observedReflow, scheduleResize, ro, onDocumentVisible } = a;
   s.disposed = true;
   replayGenerationRef.current += 1;
   replayCurtainRef.current = false;
@@ -26,8 +26,10 @@ export function teardownPane(p: PanePorts, s: PaneState, a: ReturnType<typeof mo
     settleRebuildRef.current = null;
   }
   // Before the terminal is disposed below: a deadline flush one tick later
-  // would write into it after it is gone.
+  // would write into it after it is gone, and a renderer waiting for its
+  // turn would load an addon into it.
   cancelHoldTimer();
+  cancelRendererUnpark();
   // Same for a fit still waiting for a parse gap — it would reflow a
   // disposed terminal inside a detached element.
   clearDeferredResize();

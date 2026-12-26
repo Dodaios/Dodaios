@@ -135,7 +135,7 @@ class BrainMessage:
 #: without a knob ignore it; one that lacks a level snaps to the nearest it
 #: has (see ``dodaios.agent_chat.effort``).
 ReasoningEffort = Literal[
-    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "ultracode"
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "ultra", "ultracode"
 ]
 
 

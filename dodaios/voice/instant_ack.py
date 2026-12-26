@@ -230,28 +230,24 @@ _POOLS: dict[WorkClass, dict[str, tuple[str, ...]]] = {
     # rendered by the caller — never a hardcoded product name.
     WorkClass.MISSION: {
         "de": (  # i18n-allow: localized runtime voice output
-            "Das gebe ich einem {agent} weiter.",  # i18n-allow
-            "Ein {agent} übernimmt das, ich melde mich.",  # i18n-allow
-            "Ich setze einen {agent} darauf an.",  # i18n-allow
-            "Das läuft ab jetzt bei einem {agent}.",  # i18n-allow
+            "Einen Moment, ich bereite das für einen {agent} vor.",  # i18n-allow
+            "Einen Moment, ich prüfe den Auftrag für einen {agent}.",  # i18n-allow
+            "Kurz Geduld, ich schaue mir den Auftrag für einen {agent} an.",  # i18n-allow
         ),
         "en": (
-            "I'm handing that to a {agent}.",
-            "A {agent} will take that, I'll report back.",
-            "I'm putting a {agent} on it.",
-            "That's with a {agent} from now on.",
+            "One moment, I'm preparing that for a {agent}.",
+            "One moment, I'm checking the task for a {agent}.",
+            "Hold on, I'm looking over the task for a {agent}.",
         ),
         "es": (  # i18n-allow: localized runtime voice output
-            "Se lo paso a un {agent}.",
-            "Un {agent} se encarga, te aviso.",
-            "Pongo a un {agent} en ello.",
-            "Eso queda con un {agent} desde ahora.",
+            "Un momento, lo preparo para un {agent}.",
+            "Un momento, reviso el encargo para un {agent}.",
+            "Espera un segundo, veo el encargo para un {agent}.",
         ),
         "pt": (  # i18n-allow: localized runtime voice output
-            "Vou passar isso a um {agent}.",
-            "Um {agent} trata disso, eu depois aviso.",
-            "Vou pôr um {agent} a tratar disso.",
-            "Isso fica com um {agent} a partir de agora.",
+            "Um momento, vou preparar isso para um {agent}.",
+            "Um momento, vou verificar a tarefa para um {agent}.",
+            "Só um segundo, estou a ver a tarefa para um {agent}.",
         ),
     },
     # ACTION: deliberately empty — an action ack must reference the request.

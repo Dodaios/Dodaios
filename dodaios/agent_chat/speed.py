@@ -1,20 +1,4 @@
-"""A coding CLI's speed tier: faster answers that use more of the plan.
-
-Two coding CLIs have one, and both say per model whether it is offered:
-
-* Claude Code: fast mode, ``--fast-mode on``. Its ``initialize`` handshake
-  lists ``supportsFastMode`` per model (claude 2.1.319: Opus 5.5, Opus 5 and
-  Opus 4.8). On any other model the CLI keeps the standard speed itself.
-* Codex: a service tier, ``-c service_tier="<id>"``. ``model/list`` gives each
-  model's ``serviceTiers`` for the signed-in account (``priority`` = "Fast";
-  Ultrafast on the plans and API keys that have it). A free plan gets none,
-  and Codex drops a tier its catalog does not advertise.
-
-The other coding CLIs (Grok Build, Kimi Code, OpenCode, agy, Cursor) have no
-speed switch: their fast variants are separate models in the model picker.
-
-``""`` is always the standard speed: no flag, and the CLI's own config stands.
-"""
+"""Speed flags and model tiers. Eligibility is checked separately at launch."""
 
 from __future__ import annotations
 
@@ -25,7 +9,7 @@ from typing import Any, Final
 CLAUDE_FAST: Final[str] = "fast"
 
 #: Runners with a speed switch.
-SPEED_RUNNERS: Final[frozenset[str]] = frozenset({"claude-cli", "codex-cli"})
+SPEED_RUNNERS: Final[frozenset[str]] = frozenset({"claude-cli", "codex-cli", "grok-cli"})
 
 #: A tier id as a CLI catalog spells it; anything else is dropped, never
 #: passed to a command line.
@@ -40,11 +24,6 @@ def normalize_speed(speed: str | None) -> str:
     return value if _TIER_ID.match(value) else ""
 
 
-def claude_speeds() -> list[dict[str, str]]:
-    """The tiers a fast-mode Claude model offers, in catalog-row form."""
-    return [{"id": CLAUDE_FAST, "label": "Fast", "note": "Faster output, uses more of your plan"}]
-
-
 def codex_speeds(model: dict[str, Any]) -> list[dict[str, str]]:
     """A Codex ``model/list`` entry's ``serviceTiers``, in catalog-row form."""
     tiers = model.get("serviceTiers")
@@ -55,7 +34,7 @@ def codex_speeds(model: dict[str, Any]) -> list[dict[str, str]]:
         if not isinstance(tier, dict):
             continue
         tier_id = normalize_speed(str(tier.get("id") or ""))
-        if not tier_id or any(row["id"] == tier_id for row in rows):
+        if tier_id not in {"priority", "ultrafast"} or any(row["id"] == tier_id for row in rows):
             continue
         rows.append(
             {
@@ -74,7 +53,7 @@ def speed_args(runner: str, speed: str) -> list[str]:
         return []
     if runner == "claude-cli":
         return ["--fast-mode", "on"] if tier == CLAUDE_FAST else []
-    if runner == "codex-cli":
+    if runner == "codex-cli" and tier in {"priority", "ultrafast"}:
         return ["-c", f'service_tier="{tier}"']
     return []
 

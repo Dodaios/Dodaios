@@ -100,9 +100,29 @@ describe("synchronized terminal output", () => {
     expect(h.refresh).not.toHaveBeenCalled();
   });
 
+  it("holds frames for the app until its own release, whatever the agent's markers say", () => {
+    // A write handed to xterm in slices must reach the screen as one frame.
+    const h = harness();
+    const release = h.bridge.hold();
+    h.service._renderRows(0, 23);
+    // The agent's own frame inside the held write ends, and so does a reset.
+    h.csi.get("h")!([2026]);
+    h.csi.get("l")!([2026]);
+    h.bridge.reset();
+    h.service._renderRows(0, 23);
+    expect(h.render).not.toHaveBeenCalled();
+    expect(h.refresh).not.toHaveBeenCalled();
+    release();
+    release();
+    expect(h.refresh).toHaveBeenCalledExactlyOnceWith(0, 23);
+    h.service._renderRows(0, 23);
+    expect(h.render).toHaveBeenCalledOnce();
+    h.bridge.dispose();
+  });
+
   it("degrades to ordinary rendering when xterm's private seam is unavailable", () => {
     const bridge = installSynchronizedOutput({} as Terminal);
-    expect(() => { bridge.reset(); bridge.dispose(); }).not.toThrow();
+    expect(() => { bridge.reset(); bridge.hold()(); bridge.dispose(); }).not.toThrow();
   });
 
   it("honors Codex frame markers split across writes through the real xterm parser", async () => {

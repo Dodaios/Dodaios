@@ -61,6 +61,7 @@ export function installSelectAllScope(): () => void {
     const selection = scope && document.getSelection();
     if (!scope || !selection) return;
     event.preventDefault();
+    scope.dispatchEvent(new Event("complete-chat-history"));
     selection.selectAllChildren(scope);
   };
   window.addEventListener("pointerdown", note, { capture: true, passive: true });

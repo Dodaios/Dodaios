@@ -34,7 +34,7 @@ class BrainMessage:
 #: Reasoning levels, ascending. A provider without a knob ignores it; one that
 #: lacks a level uses the nearest it has.
 ReasoningEffort = Literal[
-    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "ultracode"
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "ultra", "ultracode"
 ]
 
 

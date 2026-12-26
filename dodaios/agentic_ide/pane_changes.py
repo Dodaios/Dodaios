@@ -133,11 +133,15 @@ def _worktree_state(root: Path, prefix: str, chunk: list[str]) -> tuple[set[str]
 
 
 def _raw_counts(
-    root: Path, base: str, chunk: list[str]
+    root: Path, base: str, chunk: list[str], after: str = ""
 ) -> tuple[dict[str, str], dict[str, tuple[int | None, int | None]]]:
-    """Status word and line counts of each file in ``chunk`` that differs from ``base``."""
+    """Status word and line counts of each file in ``chunk`` that differs from ``base``.
+
+    Compared is the file on disk, or its state in the commit or tree ``after``.
+    """
+    sides = [base, after] if after else [base]
     result = _git(
-        ["diff", "--raw", "--numstat", "-z", "--no-renames", "--relative", base, "--", *chunk],
+        ["diff", "--raw", "--numstat", "-z", "--no-renames", "--relative", *sides, "--", *chunk],
         root,
     )
     status: dict[str, str] = {}
@@ -318,7 +322,7 @@ def _command_text(args: Any) -> str:
     if isinstance(args, str):
         return args
     if isinstance(args, dict):
-        for key in ("command", "cmd", "script", "commands"):
+        for key in ("command", "cmd", "script", "commands", "CommandLine"):
             value = args.get(key)
             if isinstance(value, str):
                 return value
@@ -333,6 +337,30 @@ def _subject(message: str) -> str:
     if heredoc:
         message = heredoc.group(2)
     return next((line.strip() for line in message.splitlines() if line.strip()), "")
+
+
+def confirmed_commit_ids(events: Iterable[dict[str, Any]]) -> set[str]:
+    """Only Git's creation summaries, never subjects or hashes mentioned in passing."""
+    calls: set[tuple[str, str]] = set()
+    ids: set[str] = set()
+    for event in events:
+        payload = event.get("payload") or {}
+        if not payload.get("call_id"):
+            continue
+        key = (str(payload.get("agent_id") or ""), str(payload["call_id"]))
+        if event["kind"] == "tool_call":
+            calls.discard(key)
+            if _SHELL_TOOL.search(str(payload.get("name") or "")) and re.search(
+                r"\b(?:commit|agent_land)\b", _command_text(payload.get("input")), re.I
+            ):
+                calls.add(key)
+        elif event["kind"] == "tool_result" and key in calls:
+            output = payload.get("output")
+            if isinstance(output, dict):
+                output = output.get("stdout") or output.get("output")
+            if isinstance(output, str):
+                ids.update(_COMMIT_SUMMARY.findall(output))
+    return ids
 
 
 def agent_commit_refs(events: Iterable[dict[str, Any]]) -> CommitRefs:

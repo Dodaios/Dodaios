@@ -55,7 +55,6 @@ it("requires an explicit thinking model and sends one coherent selection", async
   expect((button as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("combobox", { name: "live.thinking_model" }));
   fireEvent.click(await screen.findByRole("option", { name: /Chosen/ }));
-  fireEvent.click(button);
   await waitFor(() => expect(requests).toHaveLength(1));
   expect(requests[0]).toMatchObject({
     path: "/api/live/profile",
@@ -72,28 +71,35 @@ it("requires an explicit thinking model and sends one coherent selection", async
   client.clear();
 });
 
-it("recognizes a newly connected key without losing the user's model choice", async () => {
+it("recognizes a newly connected key and auto-saves the user's model choice", async () => {
   let keyReady = false;
-  const fetcher = vi.fn(async (path: string) => ({
-    ok: true,
-    json: async () => path.endsWith("options") ? {
-      models: [{ id: "chosen-model", label: "Chosen" }], voices: ["gleam"], efforts: ["medium"],
-    } : {
-      key_ready: keyReady, active: false, agent_configured: true,
-      profile: { model: "gpt-live-1", voice: "gleam", backend_model: "", reasoning_effort: "medium", web_search: true, instructions: "", backend_instructions: "", configured: false },
-    },
-  }));
+  const writes: unknown[] = [];
+  const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      writes.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => ({}) };
+    }
+    return {
+      ok: true,
+      json: async () => path.endsWith("options") ? {
+        models: [{ id: "chosen-model", label: "Chosen" }], voices: ["gleam"], efforts: ["medium"],
+      } : {
+        key_ready: keyReady, active: false, agent_configured: true,
+        profile: { model: "gpt-live-1", voice: "gleam", backend_model: "", reasoning_effort: "medium", web_search: true, instructions: "", backend_instructions: "", configured: false },
+      },
+    };
+  });
   vi.stubGlobal("fetch", fetcher);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><LiveProfile /></QueryClientProvider>);
-  const button = await screen.findByRole("button", { name: "live.save" });
+  await screen.findByRole("combobox", { name: "live.thinking_model" });
   fireEvent.click(screen.getByRole("combobox", { name: "live.thinking_model" }));
   fireEvent.click(await screen.findByRole("option", { name: /Chosen/ }));
-  expect((button as HTMLButtonElement).disabled).toBe(true);
+  expect(writes).toHaveLength(0);
   keyReady = true;
   fireEvent(window, new CustomEvent("jarvis:secret-configured"));
-  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
-  expect(screen.getByRole("combobox", { name: "live.thinking_model" }).textContent).toContain("Chosen");
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({ backend_model: "chosen-model", configured: true });
   client.clear();
 });
 
@@ -127,12 +133,12 @@ it("applies a new thinking model at once when Live is already set up", async () 
   client.clear();
 });
 
-function subscriptionSetup({ accountMode = "subscription", catalogFails = false, modelEfforts, selectedAuthMode }: {
-  accountMode?: string; catalogFails?: boolean; modelEfforts?: string[]; selectedAuthMode?: LiveAuthMode;
+function subscriptionSetup({ initialModel = "", fast = false, accountMode = "subscription", catalogFails = false, modelEfforts, selectedAuthMode }: {
+  initialModel?: string; fast?: boolean; accountMode?: string; catalogFails?: boolean; modelEfforts?: string[]; selectedAuthMode?: LiveAuthMode;
 } = {}) {
   let saved: LiveProfileValue = {
     auth_mode: "api_key", model: "gpt-live-1", voice: "gleam", backend_model: "api-model",
-    reasoning_effort: "high", subscription_voice: "cove", subscription_backend_model: "",
+    reasoning_effort: "high", subscription_voice: "cove", subscription_backend_model: initialModel,
     subscription_reasoning_effort: "medium", subscription_account_id: "",
     web_search: true, instructions: "", backend_instructions: "", configured: true,
   };
@@ -150,7 +156,7 @@ function subscriptionSetup({ accountMode = "subscription", catalogFails = false,
     }] }) };
     if (path.includes("auth_mode=chatgpt_subscription")) return {
       ok: !catalogFails, status: catalogFails ? 503 : 200,
-      json: async () => ({ models: [{ id: "subscription-model", label: "Subscription model", efforts: modelEfforts }], voices: ["cove"], efforts: ["medium"] }),
+      json: async () => ({ models: [{ id: "subscription-model", label: "Subscription model", fast_available: fast, efforts: modelEfforts }], voices: ["cove"], efforts: ["medium"] }),
     };
     if (path.endsWith("options")) return { ok: true, json: async () => ({
       models: [{ id: "api-model", label: "API model" }], voices: ["gleam"], efforts: ["high"],
@@ -183,7 +189,6 @@ it("keeps hosted web search editable only for API mode and preserves its setting
   await waitFor(() => expect((screen.getByRole("combobox", { name: "live.thinking_model" }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole("combobox", { name: "live.thinking_model" }));
   fireEvent.click(await screen.findByRole("option", { name: /Subscription model/ }));
-  fireEvent.click(screen.getByRole("button", { name: "live.save" }));
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0].web_search).toBe(false);
   fireEvent.click(screen.getByRole("radio", { name: "providers_page.access_api_key" }));
@@ -214,10 +219,9 @@ it("saves subscription voice without an API key and preserves the complete API s
   fireEvent.click(screen.getByRole("combobox", { name: "live.thinking_model" }));
   expect(screen.queryByRole("option", { name: /API model/ })).toBeNull();
   fireEvent.click(await screen.findByRole("option", { name: /Subscription model/ }));
-  expect(writes).toHaveLength(0);
-  expect(onAuthModeChange).toHaveBeenLastCalledWith("chatgpt_subscription", true);
-  fireEvent.click(screen.getByRole("button", { name: "live.save" }));
   await waitFor(() => expect(writes).toHaveLength(1));
+  expect(screen.getByText("live.fast_unavailable")).toBeTruthy();
+  expect((screen.getByRole("radio", { name: "live.speed_fast" }) as HTMLButtonElement).disabled).toBe(true);
   expect(writes[0]).toMatchObject({
     auth_mode: "chatgpt_subscription", subscription_backend_model: "subscription-model",
     subscription_voice: "cove", subscription_reasoning_effort: "medium",
@@ -229,8 +233,46 @@ it("saves subscription voice without an API key and preserves the complete API s
   fireEvent.click(screen.getByRole("radio", { name: "providers_page.access_api_key" }));
   expect(screen.getByRole("combobox", { name: "live.voice" }).textContent).toContain("Gleam");
   expect(screen.getByRole("combobox", { name: "live.thinking_model" }).textContent).toContain("API model");
-  expect((screen.getByRole("button", { name: "live.save" }) as HTMLButtonElement).disabled).toBe(true);
   expect(writes).toHaveLength(1);
+  client.clear();
+});
+
+it("does not offer Fast for an unavailable automatic pairing", async () => {
+  const { client, writes } = subscriptionSetup({
+    selectedAuthMode: "chatgpt_subscription", initialModel: "auto:unlisted+subscription-model", fast: true,
+  });
+  await screen.findByText("live.subscription_connected");
+  await waitFor(() => expect((screen.getByRole("combobox", { name: "live.thinking_model" }) as HTMLButtonElement).disabled).toBe(false));
+  expect((screen.getByRole("radio", { name: "live.speed_fast" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(writes).toHaveLength(0);
+  client.clear();
+});
+
+it("saves Fast and Standard independently of model, effort and API access", async () => {
+  const { client, writes } = subscriptionSetup({ fast: true });
+  await selectSubscription();
+  await screen.findByText("live.subscription_connected");
+  await waitFor(() => expect((screen.getByRole("combobox", { name: "live.thinking_model" }) as HTMLButtonElement).disabled).toBe(false));
+  const radio = (name: string) => screen.getByRole("radio", { name });
+  expect(radio("live.speed_standard").getAttribute("aria-checked")).toBe("true");
+  expect((radio("live.speed_fast") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("combobox", { name: "live.thinking_model" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Subscription model/ }));
+  await screen.findByText("live.saved");
+  fireEvent.click(radio("live.speed_fast"));
+  await screen.findByText("live.fast_unconfirmed");
+  await waitFor(() => expect(writes[1]).toMatchObject({
+    auth_mode: "chatgpt_subscription", subscription_speed: "fast",
+    subscription_backend_model: "subscription-model", subscription_reasoning_effort: "medium",
+  }));
+  await screen.findByText("live.saved");
+  client.setQueryData(["live-profile"], {
+    active: true, profile: writes[1],
+    subscription: { account_id: "codex:default", account_connected: true, fast_status: "not_applied" },
+  });
+  await screen.findByText("live.fast_not_applied");
+  fireEvent.click(radio("live.speed_standard"));
+  await waitFor(() => expect(writes[2]?.subscription_speed).toBe("standard"));
   client.clear();
 });
 
@@ -239,7 +281,6 @@ it("does not treat a Codex API-key login as a ChatGPT subscription", async () =>
   await selectSubscription();
   await screen.findByRole("button", { name: "live.subscription_sign_in" });
   expect(screen.queryByText("live.subscription_connected")).toBeNull();
-  expect((screen.getByRole("button", { name: "live.save" }) as HTMLButtonElement).disabled).toBe(true);
   expect(fetcher.mock.calls.some(([path]) => path.includes("auth_mode=chatgpt_subscription"))).toBe(false);
   expect(writes).toHaveLength(0);
   client.clear();
@@ -251,14 +292,15 @@ it("offers only the selected subscription model's advertised reasoning levels", 
   await waitFor(() => expect((screen.getByRole("combobox", { name: "live.thinking_model" }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole("combobox", { name: "live.thinking_model" }));
   fireEvent.click(await screen.findByRole("option", { name: /Subscription model/ }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  await waitFor(() => expect((screen.getByRole("combobox", { name: "live.reasoning" }) as HTMLButtonElement).disabled).toBe(false));
   expect(screen.getByRole("combobox", { name: "live.reasoning" }).textContent).toContain("live.model_default");
   fireEvent.click(screen.getByRole("combobox", { name: "live.reasoning" }));
   expect(screen.queryByRole("option", { name: "Medium" })).toBeNull();
   expect(screen.getByRole("option", { name: "Low" })).toBeTruthy();
   fireEvent.click(screen.getByRole("option", { name: "Max" }));
-  fireEvent.click(screen.getByRole("button", { name: "live.save" }));
-  await waitFor(() => expect(writes).toHaveLength(1));
-  expect(writes[0]).toMatchObject({ subscription_reasoning_effort: "max", reasoning_effort: "high" });
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]).toMatchObject({ subscription_reasoning_effort: "max", reasoning_effort: "high" });
   await screen.findByText("live.saved");
   client.clear();
 });
@@ -268,8 +310,97 @@ it("keeps subscription selection when its catalog fails instead of using API opt
   await selectSubscription();
   await screen.findByText("live.options_failed");
   expect((screen.getByRole("combobox", { name: "live.thinking_model" }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole("button", { name: "live.save" }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByRole("radio", { name: "providers_page.access_subscription" }).getAttribute("aria-checked")).toBe("true");
   expect(writes).toHaveLength(0);
+  client.clear();
+});
+
+it("auto-activates GPT-Live when selected via the realtime model picker", async () => {
+  const writes: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        writes.push(JSON.parse(String(init.body)));
+        return { ok: true, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        json: async () => path.endsWith("options") ? {
+          models: [{ id: "chosen-model", label: "Chosen" }],
+          voices: ["gleam"], efforts: ["medium"],
+        } : {
+          key_ready: true, active: false, agent_configured: true,
+          profile: { model: "gpt-live-1", voice: "gleam", backend_model: "chosen-model", reasoning_effort: "medium", web_search: true, instructions: "", backend_instructions: "", configured: true },
+        },
+      };
+    }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><LiveProfile autoActivate /></QueryClientProvider>);
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({ backend_model: "chosen-model", configured: true });
+  client.clear();
+});
+
+it("refreshes subscription accounts and profile when jarvis:subscription-changed fires", async () => {
+  let connected = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/agent-accounts") {
+        return {
+          ok: true,
+          json: async () => ({
+            platforms: [{
+              platform: "codex",
+              active_account: "codex:default",
+              accounts: [{ id: "codex:default", label: "ChatGPT", connected, mode: connected ? "subscription" : "unknown" }],
+            }],
+          }),
+        };
+      }
+      if (path.includes("auth_mode=chatgpt_subscription")) {
+        return {
+          ok: true,
+          json: async () => ({ models: [{ id: "sub-model", label: "Sub Model" }], voices: ["cove"], efforts: ["medium"] }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          key_ready: false,
+          active: false,
+          agent_configured: true,
+          subscription: { account_id: "codex:default", account_connected: connected, voice_status: "unverified" },
+          profile: {
+            auth_mode: "chatgpt_subscription",
+            model: "gpt-live-1",
+            voice: "gleam",
+            backend_model: "",
+            reasoning_effort: "medium",
+            subscription_account_id: "codex:default",
+            subscription_voice: "cove",
+            subscription_backend_model: "sub-model",
+            subscription_reasoning_effort: "medium",
+            web_search: true,
+            instructions: "",
+            backend_instructions: "",
+            configured: true,
+          },
+        }),
+      };
+    }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><LiveProfile /></QueryClientProvider>);
+  await waitFor(() =>
+    expect(screen.getByTestId("live-profile-status").textContent).toContain("live.subscription_sign_in"),
+  );
+  connected = true;
+  fireEvent(window, new CustomEvent("jarvis:subscription-changed", { detail: { kind: "codex" } }));
+  await waitFor(() =>
+    expect((screen.getByRole("button", { name: "live.save" }) as HTMLButtonElement).disabled).toBe(false),
+  );
   client.clear();
 });

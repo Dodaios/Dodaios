@@ -23,14 +23,17 @@ land in ``tmp_path`` instead of the developer's real profile.
 from __future__ import annotations
 
 import ast
+import asyncio
 import inspect
 import textwrap
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -293,6 +296,74 @@ def test_put_settings_400s_on_a_paste_chord_it_cannot_send(
 # ----------------------------------------------------------------------
 # Status
 # ----------------------------------------------------------------------
+
+
+async def test_a_slow_status_probe_cannot_delay_a_click_or_hide_its_first_frame(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hold the provider until both Start and a capture poll have returned."""
+    pipeline = _install_pipeline(monkeypatch, _FakeSTT())
+    phase = "idle"
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    probing = asyncio.Event()
+    release = threading.Event()
+    probes: list[int] = []
+
+    def describe_target() -> Any:
+        probes.append(threading.get_ident())
+        return SimpleNamespace(can_insert=True, reason="", detail="")
+
+    def slow_engine() -> dict[str, str]:
+        probes.append(threading.get_ident())
+        loop.call_soon_threadsafe(probing.set)
+        if threading.get_ident() != loop_thread:
+            release.wait(timeout=5)
+        return {"model": "fake"}
+
+    def begin(*, target: str, source: str) -> bool:
+        nonlocal phase
+        phase = "starting"
+        return True
+
+    monkeypatch.setattr("dodaios.dictation.insert.describe_target", describe_target)
+    pipeline.start_dictation = begin
+    pipeline.dictation_available = lambda: True
+    pipeline.dictation_active = lambda: phase != "idle"
+    pipeline.dictation_capture_phase = lambda: phase
+    pipeline.dictation_engine_status = slow_engine
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        full = asyncio.create_task(client.get("/api/dictation/status"))
+        try:
+            await asyncio.wait_for(probing.wait(), timeout=5)
+            started = await client.post("/api/dictation/start", json={"target": "auto"})
+            assert started.json()["capture_phase"] == "starting"
+            phase = "recording"
+            quick = (await client.get("/api/dictation/status?quick=true")).json()
+            assert quick["active"] and quick["capture_phase"] == "recording"
+            assert "engine" not in quick and "insertion" not in quick
+            assert len(probes) == 2 and loop_thread not in probes
+            assert not full.done()
+        finally:
+            release.set()
+            result = (await full).json()
+
+    assert result["active"] and result["capture_phase"] == "recording"
+    assert result["engine"]["model"] == "fake"
+    assert result["insertion"]["can_insert"]
+
+
+def test_quick_status_on_an_older_pipeline(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipeline = _install_pipeline(monkeypatch, _FakeSTT())
+    pipeline.dictation_available = lambda: True
+    pipeline.dictation_active = lambda: True
+    assert client.get("/api/dictation/status?quick=true").json()["capture_phase"] == "recording"
+    pipeline.dictation_active = lambda: False
+    assert client.get("/api/dictation/status?quick=true").json()["capture_phase"] == "idle"
 
 
 def test_status_reports_the_hands_free_shortcut(app: FastAPI) -> None:

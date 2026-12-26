@@ -16,6 +16,8 @@ from dodaios.marketplace.auth.base import (
     now_ms,
     pkce_pair,
     random_state,
+    record_refresh_expiry,
+    refresh_expires_at,
     sanitize_provider_error,
     session_id,
 )
@@ -51,6 +53,8 @@ __all__ = [
     "now_ms",
     "pkce_pair",
     "random_state",
+    "record_refresh_expiry",
+    "refresh_expires_at",
     "sanitize_provider_error",
     "session_id",
 ]

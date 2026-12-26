@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Loader2, Square, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
@@ -9,9 +9,9 @@ import {
 } from "@/lib/appshotApi";
 import { AppshotRecordingSettings } from "./AppshotRecordingSettings";
 
-/** Start, stop, quality and the kept videos as playable tiles. Its shortcut
- *  lives with the other appshot shortcuts at the top of the page. */
-export function AppshotRecordingPanel({ settings, saving, onSaved, onSettings }: {
+/** Start, stop, quality and the kept videos as playable tiles. */
+export function AppshotRecordingPanel({ settings, saving, onSaved, onSettings, children }: {
+  children?: ReactNode;
   settings: AppshotSettings;
   saving: boolean;
   onSaved?: (id: string) => void;
@@ -74,10 +74,10 @@ export function AppshotRecordingPanel({ settings, saving, onSaved, onSettings }:
   return (
     <section aria-label={t("appshots.recording_title")} className="mt-5 rounded-xl border border-border bg-card p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <h2 className="flex items-center gap-2 text-base font-medium text-foreground">
-            <Video className="h-4 w-4" aria-hidden />{t("appshots.recording_title")}
-          </h2>
+        <div className="min-w-[min(100%,14rem)] flex-1">
+          <h1 className="flex items-center gap-2 text-xl font-semibold text-foreground-strong">
+            <Video className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />{t("appshots.recording_title")}
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">{t("appshots.recording_hint")}</p>
         </div>
         <Button type="button" variant={active ? "secondary" : "default"}
@@ -87,8 +87,6 @@ export function AppshotRecordingPanel({ settings, saving, onSaved, onSettings }:
           {active ? t(stop ? "appshots.recording_stop" : "appshots.recording_cancel") : t("appshots.recording_start")}
         </Button>
       </div>
-      {onSettings && <AppshotRecordingSettings settings={settings} recording={recording}
-        disabled={saving || busy || Boolean(active)} onSave={onSettings} onDirty={setSettingsDirty} />}
       {recording?.capability?.detail && <p className="mt-3 text-sm text-muted-foreground">{recording.capability.detail}</p>}
       {recording?.capability?.permission_required && (
         <Button type="button" variant="secondary" className="mt-2" disabled={busy} onClick={async () => {
@@ -112,9 +110,14 @@ export function AppshotRecordingPanel({ settings, saving, onSaved, onSettings }:
         {t("appshots.recording_dropped_hint")}
       </p>}
       {(error || loadError || recording?.message) && <p role="alert" className="mt-2 text-sm text-destructive">{error || loadError || recording?.message}</p>}
-      {/* A new or removed video changes the recorder's list; the tiles reload then. */}
-      <AppshotLibrary enabled={undefined} recordingsOnly
-        refreshKey={(recording?.recent ?? []).map((video) => video.id).join(",")} />
+      {children}
+      {onSettings && <AppshotRecordingSettings settings={settings} recording={recording}
+        disabled={saving || busy || Boolean(active)} onSave={onSettings} onDirty={setSettingsDirty} />}
+      {/* Wait for the first list of ids so an existing video does not trigger a second library read. */}
+      {(recording || loadError) && (
+        <AppshotLibrary enabled={undefined} recordingsOnly
+          refreshKey={(recording?.recent ?? []).map((video) => video.id).join(",")} />
+      )}
     </section>
   );
 }

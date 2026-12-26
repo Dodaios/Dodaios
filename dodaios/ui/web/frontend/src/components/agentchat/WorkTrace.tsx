@@ -1,14 +1,17 @@
+import { TurnActivities } from "./TurnActivities";
+import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { createContext, Fragment, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Brain, Check, ChevronRight, CircleAlert, CircleDashed, FilePenLine, FileText, FolderSearch, MessageCircleQuestion, ShieldQuestion, Terminal } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useT } from "@/i18n";
-import { openExternalUrl } from "@/lib/openExternal";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { PetStageContext } from "@/components/pets/petStage";
 import { PetMark } from "@/components/pets/PetMark";
 import type { PetState } from "@/lib/petStates";
 import { cn } from "@/lib/utils";
 import { ApprovalActionCard, type ApprovalDecide } from "./actionCard/ApprovalActionCard";
+import { OutboundDraftCard } from "./actionCard/OutboundDraftCard";
 import { billedPerToken, hasPersonCard, isCredentialTool, isQuestionTool, waitsInBackground, waitsOnCard, type ReasoningBlock, type TextBlock, type ToolBlock, type ToolReceipt, type TurnBlock, type TurnItem, type TurnStatus } from "./reduce";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CredentialCard } from "./CredentialCard";
@@ -367,7 +370,7 @@ function ReceiptLine({ receipt }: { receipt: ToolReceipt }) {
     <p className="[overflow-wrap:anywhere]">
       {receipt.state === "none" ? t("work_trace.receipt_none") : receipt.summary}
       {link ? <>{" "}<a href={link} className="text-primary underline"
-        onClick={(event) => { event.preventDefault(); void openExternalUrl(link); }}>{link}</a></> : null}
+        onClick={(event) => { event.preventDefault(); void openLink(link); }}>{link}</a></> : null}
     </p>
   </div>;
 }
@@ -424,6 +427,7 @@ function Detail({ label, text }: { label: string; text: string }) {
 export const TraceTool = memo(function TraceTool({ block, status, onDecide }: { block: ToolBlock; status: TurnStatus; onDecide?: Decide }) {
   if (block.question) return <QuestionCard question={block.question} />;
   if (block.credential) return <CredentialCard credential={block.credential} />;
+  if (block.draft) return <OutboundDraftCard standalone={block.draft} />;
   // An open approval is the full card: the app's logo, the action in plain
   // words, exactly what will be sent or run, and the three answers.
   if (block.approval && block.approval.decision === null) {
@@ -765,7 +769,8 @@ function WorkTraceBody({ blocks: rawBlocks, status, startedMs, durationMs, error
     // in a bubble say it, and a reply being written says it by growing. The
     // line is then only read out by assistive technology.
     // A failed turn whose reason stands above needs no "Failed" under it.
-    const resting = messenger && (working || (outcome === "done" && answered) || (failed && Boolean(visibleError)));
+    const hasCard = blocks.some((block) => block.kind === "tool" && hasPersonCard(block));
+    const resting = messenger && (working || (outcome === "done" && (answered || hasCard)) || (failed && Boolean(visibleError)));
     // Read from the turn's own blocks: a thought is not drawn here, but the
     // model thinking after a message is the assistant typing again. A turn
     // that only waits for an agent it sent out is not typing, and neither is
@@ -913,10 +918,11 @@ export function TurnTrace({ turn, ...props }: { turn: TurnItem; onDecide?: Decid
   const answered = turn.blocks.some(block => block.kind === "text" && block.text.trim());
   // Only a per-token key shows a price; a subscription's turn costs nothing extra.
   const cost = turn.costUsd !== null && turn.costUsd > 0 && billedPerToken(turn) ? turn.costUsd : null;
-  return <WorkTrace {...props} waiting={waitsInBackground(turn)} blocks={turn.blocks} status={turn.status} startedMs={turn.startedMs} durationMs={turn.durationMs} error={turnErrorText(turn.error, t)}
+  const images = useImageActivity(turn);
+  return <><WorkTrace {...props} waiting={waitsInBackground(turn)} blocks={images.visible} status={turn.status} startedMs={turn.startedMs} durationMs={turn.durationMs} error={turnErrorText(turn.error, t)}
     completionLabel={!answered ? t("agent_chat.turn_no_answer") : undefined}
     receipt={tokens !== null && tokens > 0 || cost !== null ? <>
       {tokens !== null && tokens > 0 ? <span aria-live="off" className="tabular-nums">{formatTokens(tokens)} {t("agent_chat.tokens")}</span> : null}
       {cost !== null ? <span className="tabular-nums">${cost.toFixed(4)}</span> : null}
-    </> : undefined} />;
+    </> : undefined} />{images.strip}<TurnActivities turn={turn} /></>;
 }

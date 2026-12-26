@@ -213,6 +213,9 @@ class AuditLog:
         if self._conn is None:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(str(self._path), check_same_thread=False)
+            from dodaios.core.sqlite_tuning import tune_connection
+
+            tune_connection(conn)
             conn.row_factory = sqlite3.Row
             conn.executescript(_SCHEMA)
             have = {r[1] for r in conn.execute("PRAGMA table_info(audit)")}

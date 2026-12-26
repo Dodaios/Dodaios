@@ -5,9 +5,10 @@ Three things travel when a pane moves to a VPS ("offload") or comes back:
 1. **The code.** A git folder travels as a *snapshot commit* — the working
    tree exactly as it is, uncommitted edits and new files included — built
    with a throw-away index so the user's own index, branch and stash are never
-   touched, and shipped as a git bundle over SFTP. On the server it lands
-   checked out on the same branch with the edits back as uncommitted changes.
-   Only objects the server does not have yet are sent after the first time.
+   touched, and shipped over SFTP: the first time as a pack with its index
+   (the server only moves the two files in), later as a git bundle of what
+   the server does not have yet. On the server it lands checked out on the
+   same branch with the edits back as uncommitted changes.
    A folder without git travels as a tarball (heavy build folders skipped).
    Either way, a file that looks like a secret (``.env``, private keys) or
    is over :data:`MAX_FILE_BYTES` stays here unless it is already committed
@@ -29,12 +30,12 @@ simply finds the work where it was.
 from __future__ import annotations
 
 import asyncio
-import fnmatch
 import hashlib
 import logging
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -43,9 +44,14 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import TypeVar
 
 from dodaios.computers.remote_terminal import SshPtyPool
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+from .secret_paths import SECRET_PATTERNS as SECRET_PATTERNS
+from .secret_paths import SECRET_TEMPLATES as SECRET_TEMPLATES
+from .secret_paths import is_secret_name as is_secret_name
 
 log = logging.getLogger(__name__)
 
@@ -55,33 +61,16 @@ MAX_TARBALL_BYTES = 300 * 1024 * 1024
 #: A new (uncommitted) file bigger than this stays on this machine.
 MAX_FILE_BYTES = 50 * 1024 * 1024
 _SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".cache", ".mypy_cache", ".next"}
-#: File names that hold credentials. Matched on the base name, case-insensitive.
-SECRET_PATTERNS = (
-    ".env",
-    ".env.*",
-    "*.pem",
-    "*.key",
-    "*.p12",
-    "*.pfx",
-    "*.tfvars",
-    "*credentials*.json",
-    "id_rsa*",
-    "id_dsa*",
-    "id_ecdsa*",
-    "id_ed25519*",
-    ".netrc",
-    ".pypirc",
-    ".npmrc",
-    "login data",
-    "cookies",
-)
-#: Templates that document a secret's shape without holding one.
-SECRET_TEMPLATES = (".env.example", ".env.sample", ".env.template", ".env.dist")
 _IDENTITY_ENV = {
     "GIT_AUTHOR_NAME": "Dodaios",
     "GIT_AUTHOR_EMAIL": "jarvis@localhost",
     "GIT_COMMITTER_NAME": "Dodaios",
     "GIT_COMMITTER_EMAIL": "jarvis@localhost",
+    # A fixed date makes the same files on the same HEAD the same commit. With
+    # the clock in it, every turn of a thread was a new commit that had to be
+    # bundled, sent and set up on the server although nothing had changed.
+    "GIT_AUTHOR_DATE": "1000000000 +0000",
+    "GIT_COMMITTER_DATE": "1000000000 +0000",
 }
 
 
@@ -105,6 +94,37 @@ async def _tell(progress: Progress | None, step: str, **details: str) -> None:
         log.debug("remote copy: progress listener failed at %s: %s", step, exc)
 
 
+_A = TypeVar("_A")
+_B = TypeVar("_B")
+
+
+async def _together(first: Awaitable[_A], second: Awaitable[_B]) -> tuple[_A, _B]:
+    """Both at once; the first failure is raised and the other is cancelled.
+
+    For a step on this computer and a question to the server that do not
+    need each other's answer. A step already running in a worker thread
+    finishes there; only its result is dropped.
+    """
+    one, two = asyncio.ensure_future(first), asyncio.ensure_future(second)
+    try:
+        await asyncio.wait((one, two), return_when=asyncio.FIRST_EXCEPTION)
+    except BaseException:  # broad-except: cancelled from outside: neither may outlive the copy
+        one.cancel()
+        two.cancel()
+        raise
+    # Reading every failure keeps a second one from being logged as unhandled.
+    errors = [
+        error
+        for task in (one, two)
+        if task.done() and not task.cancelled() and (error := task.exception()) is not None
+    ]
+    if errors:
+        one.cancel()
+        two.cancel()
+        raise errors[0]
+    return one.result(), two.result()
+
+
 @dataclass(frozen=True)
 class Placement:
     """Where a pane's code lives on the server, and what it left behind here."""
@@ -114,14 +134,6 @@ class Placement:
     offload_snapshot: str | None
     #: New files that were NOT sent (secrets, oversized), relative paths.
     left_behind: tuple[str, ...] = field(default=())
-
-
-def is_secret_name(path: str) -> bool:
-    """True for a file whose name says it holds credentials."""
-    name = PurePosixPath(path.replace("\\", "/")).name.casefold()
-    if name in SECRET_TEMPLATES:
-        return False
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in SECRET_PATTERNS)
 
 
 def left_behind_note(paths: tuple[str, ...] | list[str]) -> str:
@@ -202,7 +214,10 @@ def _stage_working_tree(top: Path, head: str | None, index: Path) -> tuple[str, 
     if not own_index.is_absolute():
         own_index = top / own_index
     if own_index.is_file():
-        index.write_bytes(own_index.read_bytes())
+        # Keep the index's time stamp: git re-reads an entry written in the same
+        # tick as the index ("racily clean"); a copy with a later time would hide
+        # a same-size edit made in that tick.
+        shutil.copy2(own_index, index)
         # A file the user marked "assume unchanged" would keep its old content
         # in the copy: ``add -A`` does not look at it. Clear that mark in the
         # private copy only. (Skip-worktree marks stay: a sparse checkout's
@@ -272,11 +287,39 @@ def snapshot_commit(top: Path, message: str) -> tuple[str, str, list[str]]:
     through the ref the caller gives it.
     """
     head = _head(top)
+    commit, tree, held = _commit_working_tree(top, head, message)
+    return commit, tree, held
+
+
+def _commit_working_tree(top: Path, head: str | None, message: str) -> tuple[str, str, list[str]]:
     with tempfile.TemporaryDirectory(prefix="jarvis-snap-") as tmp:
         tree, held = _stage_working_tree(top, head, Path(tmp) / "index")
     parents = ["-p", head] if head else []
     commit = _git(top, "commit-tree", tree, *parents, "-m", message, env=_IDENTITY_ENV)
     return commit, tree, held
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    """What a copy sends: the snapshot, and the commit and branch it sits on."""
+
+    commit: str
+    held: list[str]
+    head: str | None
+    branch: str | None
+
+
+def _snapshot(top: Path) -> _Snapshot:
+    """:func:`snapshot_commit` for a copy, with HEAD and its branch read once.
+
+    They used to be asked again right after the snapshot (and once more for
+    the seed): each is a git process, about 50 ms on Windows, and a commit
+    made in between would have paired one HEAD's snapshot with another HEAD.
+    """
+    head = _head(top)
+    branch = _branch(top)
+    commit, _tree, held = _commit_working_tree(top, head, "jarvis: offload snapshot")
+    return _Snapshot(commit=commit, held=held, head=head, branch=branch)
 
 
 def working_tree_id(top: Path) -> str:
@@ -312,9 +355,13 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:32] or "workspace"
 
 
-def remote_folder_for(home: str, local_folder: Path) -> str:
-    """Stable per local folder: ``~/jarvis-workspaces/<name>-<hash>``."""
+def remote_folder_for(home: str, local_folder: Path, *, thread_id: str = "") -> str:
+    """Stable per local folder and optional thread: ``~/jarvis-workspaces/<name>-<hash>``."""
     digest = hashlib.sha1(str(local_folder.resolve()).encode("utf-8")).hexdigest()[:6]  # noqa: S324
+    # A thread can outlive the SSH connection and the app. A second thread (or
+    # a pane) must never reset its live checkout, even through a subdirectory.
+    if thread_id:
+        digest += "-" + hashlib.sha256(thread_id.encode("utf-8")).hexdigest()[:20]
     return str(PurePosixPath(home) / REMOTE_ROOT / f"{_slug(local_folder.name)}-{digest}")
 
 
@@ -335,9 +382,13 @@ SYNCED_REF = "refs/jarvis/synced"
 # made every git tool treat the whole user profile as one project (a Codex
 # snapshot then ran `git add -A` over it for minutes and starved the machine).
 # The home check is the second line of defence: the copy has its own folder.
+#
+# ``SENT`` is what came over SFTP: a folder holding a pack and its index (a
+# first copy), a bundle file (what the server lacked), or nothing at all (the
+# snapshot is on the server already).
 _APPLY = r"""
 set -e
-DEST={dest}; BUNDLE={bundle}; REF={ref}; BASE={base}; BRANCH={branch}; SNAP={snap}
+DEST={dest}; SENT={bundle}; REF={ref}; BASE={base}; BRANCH={branch}; SNAP={snap}
 mkdir -p "$DEST"
 cd "$DEST"
 if [ "$(pwd -P)" = "$(cd "$HOME" && pwd -P)" ]; then
@@ -345,8 +396,25 @@ if [ "$(pwd -P)" = "$(cd "$HOME" && pwd -P)" ]; then
   exit 1
 fi
 [ -d .git ] || git init -q
-git fetch -q "$BUNDLE" "$REF:$REF"
-rm -f "$BUNDLE"
+if [ -d "$SENT" ]; then
+  # Made on the other computer together with the index git reads it by, so
+  # moving the two in is all there is to do. Fetching a bundle of the same
+  # history hashed every object here again and then walked them all: 17 of
+  # the 29 seconds a 320 MB history took.
+  P="$(git rev-parse --git-path objects/pack)"
+  mv -f "$SENT"/*.pack "$P"/
+  mv -f "$SENT"/*.idx "$P"/
+  if [ -f "$SENT/shallow" ]; then
+    cat "$SENT/shallow" >> "$(git rev-parse --git-path shallow)"
+    rm -f "$SENT/shallow"
+  fi
+  rmdir "$SENT"
+elif [ -n "$SENT" ]; then
+  git fetch -q "$SENT" "$REF:$REF"
+  rm -f "$SENT"
+fi
+# Fails unless the snapshot is here now, whichever way it came.
+git update-ref "$REF" "$SNAP"
 HEAD_NOW=$(git rev-parse -q --verify HEAD || true)
 if [ -n "$HEAD_NOW" ]; then
   # The files as they are, hashed through a copy of the folder's own index
@@ -359,11 +427,12 @@ if [ -n "$HEAD_NOW" ]; then
   rm -f "$GIT_INDEX_FILE"; unset GIT_INDEX_FILE
   ON=$(git symbolic-ref -q --short HEAD || true)
   # Already the files being sent, on the same commit and branch (a thread's
-  # next turn when nothing changed in between): the checkout, the reset and
-  # the index refresh below each walk every file and change nothing here.
+  # next turn when nothing changed in between): the read-tree and the reset
+  # below each walk every file and change nothing here.
   if [ "$HEAD_NOW" = "$BASE" ] && [ "$ON" = "$BRANCH" ] \
      && [ "$t" = "$(git rev-parse "$SNAP^{{tree}}")" ]; then
     git update-ref {synced} "$SNAP"
+    git update-ref refs/jarvis/uploaded "$SNAP"
     echo ok
     exit 0
   fi
@@ -376,13 +445,27 @@ if [ -n "$HEAD_NOW" ]; then
     git update-ref "refs/jarvis/backup/$(date +%s)" "$c"
   fi
 fi
+# HEAD names the branch at BASE without a checkout, and the files become the
+# snapshot's in one pass: the checkout wrote every file of BASE first (all of
+# them on a first copy) only for the snapshot to rewrite the edited ones. The
+# reset leaves the files alone and keeps what the index knows of every file
+# BASE and the snapshot share, so only the edited ones are read again.
+# `branch -f` refuses a branch that another worktree of this copy has out,
+# as the checkout did; only the branch already out here moves by update-ref.
 if [ -n "$BASE" ]; then
-  if [ -n "$BRANCH" ]; then git checkout -q -f -B "$BRANCH" "$BASE"
-  else git checkout -q -f --detach "$BASE"; fi
+  if [ -z "$BRANCH" ]; then
+    git update-ref --no-deref HEAD "$BASE"
+  elif [ "$(git symbolic-ref -q HEAD || true)" = "refs/heads/$BRANCH" ]; then
+    git update-ref "refs/heads/$BRANCH" "$BASE"
+  else
+    git branch -f "$BRANCH" "$BASE"
+    git symbolic-ref HEAD "refs/heads/$BRANCH"
+  fi
 fi
 git read-tree -u --reset "$SNAP"
 if [ -n "$BASE" ]; then git reset -q; fi
 git update-ref {synced} "$SNAP"
+git update-ref refs/jarvis/uploaded "$SNAP"
 echo ok
 """
 
@@ -414,7 +497,9 @@ async def preflight(pool: SshPtyPool, commands: Mapping[str, str], where: str) -
         f"{shlex.quote('missing:' + label)};"
         for label, command in commands.items()
     )
-    _code, out, _err = await pool.run(checks, timeout_s=30)
+    code, out, _err = await pool.run(checks, timeout_s=30)
+    if code != 0:
+        raise MoveError(f"{where} did not complete the readiness check. Check the connection.")
     missing = [
         line.strip()[len("missing:") :]
         for line in out.splitlines()
@@ -426,15 +511,39 @@ async def preflight(pool: SshPtyPool, commands: Mapping[str, str], where: str) -
         raise MoveError(f"{names} {verb} not installed on {where}. Open Computers, then Prepare.")
 
 
-async def _remote_known(pool: SshPtyPool, remote_folder: str) -> list[str]:
+#: A copy's first question, one round trip: is git there, and which commits
+#: does the copy hold already? It also makes the folder uploads go to, so
+#: they need not ask about each part of its path first (eight requests).
+#: The copy's own ``.git`` only: without one, ``for-each-ref`` would answer
+#: for a repository around it (a home folder kept in git) and name commits
+#: the copy never had.
+_PROBE = r"""
+command -v git >/dev/null 2>&1 || {{ echo no-git; exit 0; }}
+mkdir -p {sync} 2>/dev/null || true
+DEST={dest}
+if [ -n "$DEST" ] && cd "$DEST" 2>/dev/null && [ -e .git ]; then
+  git for-each-ref --format='%(objectname)' refs/heads refs/jarvis 2>/dev/null || true
+fi
+echo probed
+"""
+
+
+async def _probe(pool: SshPtyPool, sync_dir: str, remote_folder: str | None) -> list[str]:
+    """Check the server has git, and the commits the copy at ``remote_folder`` holds.
+
+    Each commit once: every copy adds a ref, mostly to the same few commits,
+    and each one listed used to cost a git process here.
+    """
     code, out, _err = await pool.run(
-        f"cd {shlex.quote(remote_folder)} 2>/dev/null && git for-each-ref --format='%(objectname)' "
-        "refs/heads refs/jarvis 2>/dev/null",
+        _PROBE.format(sync=shlex.quote(sync_dir), dest=shlex.quote(remote_folder or "")),
         timeout_s=30,
     )
-    return [
-        line.strip() for line in out.splitlines() if re.fullmatch(r"[0-9a-f]{40}", line.strip())
-    ]
+    if "no-git" in out.split():
+        raise MoveError("This computer needs git first. Open Computers, then Prepare.")
+    if code != 0 or "probed" not in out:
+        raise MoveError("The server did not answer before the copy. Check the connection.")
+    known = (line.strip() for line in out.splitlines())
+    return list(dict.fromkeys(sha for sha in known if re.fullmatch(r"[0-9a-f]{40}", sha)))
 
 
 #: On the server: the commit a first copy was fetched as from the repository's
@@ -500,8 +609,10 @@ def upstream_seed(top: Path) -> tuple[str, str] | None:
     The branch's upstream when it has one, else the remote's default branch.
     ``None`` when the folder has no remote, or none the server could reach.
     """
-    head = _head(top)
-    branch = _branch(top)
+    return _upstream_seed(top, _head(top), _branch(top))
+
+
+def _upstream_seed(top: Path, head: str | None, branch: str | None) -> tuple[str, str] | None:
     if head is None:
         return None
     remote = "origin"
@@ -527,7 +638,11 @@ def upstream_seed(top: Path) -> tuple[str, str] | None:
 
 
 async def _seed_from_upstream(
-    pool: SshPtyPool, top: Path, remote_top: str, progress: Progress | None = None
+    pool: SshPtyPool,
+    top: Path,
+    remote_top: str,
+    progress: Progress | None,
+    snapshot: _Snapshot,
 ) -> str | None:
     """Let the server fetch the files from the repository's own remote.
 
@@ -536,7 +651,7 @@ async def _seed_from_upstream(
     fetches one commit instead and the bundle carries only what came after.
     Returns that commit, or ``None`` when the server could not fetch it.
     """
-    seed = await asyncio.to_thread(upstream_seed, top)
+    seed = await asyncio.to_thread(_upstream_seed, top, snapshot.head, snapshot.branch)
     if seed is None:
         return None
     url, sha = seed
@@ -569,10 +684,25 @@ async def _seed_from_upstream(
 
 
 async def _upload(pool: SshPtyPool, local: Path, remote: str) -> None:
+    import asyncssh
+
     remote = await pool.sftp_path(remote)
     session = await pool.connection()
     async with session.conn.start_sftp_client() as sftp:
-        await sftp.makedirs(str(PurePosixPath(remote).parent), exist_ok=True)
+        try:
+            await sftp.put(str(local), remote)
+            return
+        except asyncssh.SFTPError as exc:
+            # Mostly the folder is there (a copy's first round trip made it):
+            # making sure up front asked about every part of its path, two
+            # requests each, on every upload.
+            log.debug("remote copy: %s needs its folder first (%s)", remote, exc)
+        parent = str(PurePosixPath(remote).parent)
+        try:
+            await sftp.mkdir(parent)
+        except asyncssh.SFTPError:
+            # More than the last part is missing, or a sibling made it meanwhile.
+            await sftp.makedirs(parent, exist_ok=True)
         await sftp.put(str(local), remote)
 
 
@@ -589,7 +719,7 @@ def _folder_in_copy(remote_top: str, local_folder: Path, top: Path) -> str:
     return str(PurePosixPath(remote_top) / relative) if relative not in ("", ".") else remote_top
 
 
-async def remote_folder_of(pool: SshPtyPool, local_folder: Path) -> str:
+async def remote_folder_of(pool: SshPtyPool, local_folder: Path, *, thread_id: str = "") -> str:
     """Where :func:`push_code` puts ``local_folder`` on the server, without sending it.
 
     The folder a CLI runs in there, so the one a conversation copied ahead of
@@ -598,68 +728,56 @@ async def remote_folder_of(pool: SshPtyPool, local_folder: Path) -> str:
     home = await pool.home()
     top = await asyncio.to_thread(git_toplevel, local_folder)
     if top is None:
-        return remote_folder_for(home, local_folder)
+        return remote_folder_for(home, local_folder, thread_id=thread_id)
     return await asyncio.to_thread(
-        _folder_in_copy, remote_folder_for(home, top), local_folder, top
+        _folder_in_copy, remote_folder_for(home, top, thread_id=thread_id), local_folder, top
     )
 
 
 async def push_code(
-    pool: SshPtyPool, local_folder: Path, *, progress: Progress | None = None
+    pool: SshPtyPool, local_folder: Path, *, progress: Progress | None = None, thread_id: str = ""
 ) -> Placement:
     """Put ``local_folder`` (as it is right now) onto the server.
 
     ``progress`` hears each step as it begins, for a reader who waits on it.
     """
     home = await pool.home()
-    code, _out, _err = await pool.run("command -v git >/dev/null")
-    if code != 0:
-        raise MoveError("This computer needs git first. Open Computers, then Prepare.")
+    sync_dir = f"{home}/{SYNC_DIR}"
     top = await asyncio.to_thread(git_toplevel, local_folder)
     if top is None:
-        remote = remote_folder_for(home, local_folder)
+        await _probe(pool, sync_dir, None)
+        remote = remote_folder_for(home, local_folder, thread_id=thread_id)
         held = await _push_tarball(pool, local_folder, remote, progress)
         return Placement(remote_folder=remote, offload_snapshot=None, left_behind=tuple(held))
 
-    remote_top = remote_folder_for(home, top)
+    remote_top = remote_folder_for(home, top, thread_id=thread_id)
     remote_folder = await asyncio.to_thread(_folder_in_copy, remote_top, local_folder, top)
     transfer = uuid.uuid4().hex[:12]
     ref = f"refs/jarvis/offload/{transfer}"
-    snap, _tree, held = await asyncio.to_thread(snapshot_commit, top, "jarvis: offload snapshot")
-    head = await asyncio.to_thread(_head, top)
-    branch = await asyncio.to_thread(_branch, top)
-    known = await _remote_known(pool, remote_top)
+    # This computer takes the snapshot while the server says what it holds:
+    # neither needs the other's answer.
+    snapshot, known = await _together(
+        asyncio.to_thread(_snapshot, top), _probe(pool, sync_dir, remote_top)
+    )
     if not known:
         # A first copy: the server fetches what is already pushed itself.
-        seeded = await _seed_from_upstream(pool, top, remote_top, progress)
+        seeded = await _seed_from_upstream(pool, top, remote_top, progress, snapshot)
         if seeded:
             known = [seeded]
     await _tell(progress, "send")
-    with tempfile.TemporaryDirectory(prefix="jarvis-bundle-") as tmp:
-        bundle = Path(tmp) / "offload.bundle"
-        await asyncio.to_thread(_git, top, "update-ref", ref, snap)
-        present = []
-        for sha in known:
-            try:
-                await asyncio.to_thread(_git, top, "cat-file", "-e", f"{sha}^{{commit}}")
-                present.append(f"^{sha}")
-            except MoveError:
-                # The target lacks this commit, so it cannot serve as a bundle base.
-                continue
-        try:
-            await asyncio.to_thread(_git, top, "bundle", "create", str(bundle), ref, *present)
-        except MoveError:
-            # Nothing new to send is reported as an error by git; send it whole.
-            await asyncio.to_thread(_git, top, "bundle", "create", str(bundle), ref)
-        remote_bundle = f"{home}/{SYNC_DIR}/{transfer}.bundle"
-        await _upload(pool, bundle, remote_bundle)
+    with tempfile.TemporaryDirectory(prefix="jarvis-send-") as tmp:
+        outgoing = await asyncio.to_thread(
+            _outgoing, top, ref, snapshot.commit, known, Path(tmp), f"{sync_dir}/{transfer}"
+        )
+        for local, remote in outgoing.files:
+            await _upload(pool, local, remote)
     script = _APPLY.format(
         dest=shlex.quote(remote_top),
-        bundle=shlex.quote(remote_bundle),
+        bundle=shlex.quote(outgoing.sent),
         ref=shlex.quote(ref),
-        base=shlex.quote(head or ""),
-        branch=shlex.quote(branch or ""),
-        snap=shlex.quote(snap),
+        base=shlex.quote(snapshot.head or ""),
+        branch=shlex.quote(snapshot.branch or ""),
+        snap=shlex.quote(snapshot.commit),
         synced=SYNCED_REF,
     )
     await _tell(progress, "unpack")
@@ -669,7 +787,107 @@ async def push_code(
         raise MoveError(
             "The code could not be set up on the server" + (f": {detail[-1]}" if detail else ".")
         )
-    return Placement(remote_folder=remote_folder, offload_snapshot=snap, left_behind=tuple(held))
+    return Placement(
+        remote_folder=remote_folder,
+        offload_snapshot=snapshot.commit,
+        left_behind=tuple(snapshot.held),
+    )
+
+
+def _commits_here(top: Path, shas: list[str]) -> tuple[list[str], list[str]]:
+    """Those of ``shas`` this repository holds as commits, and their distinct trees.
+
+    Asked in one git process: one ``cat-file -e`` each used to be a process
+    per ref the server listed, and every copy adds a ref there.
+    """
+    if not shas:
+        return [], []
+    asked = "".join(f"{sha}^{{commit}}\n{sha}^{{tree}}\n" for sha in shas).encode("ascii")
+    try:
+        answers = _git_bytes(
+            top, "cat-file", "--batch-check=%(objecttype) %(objectname)", stdin=asked
+        )
+    except MoveError as exc:
+        # Then none counts as shared: the copy carries the whole history.
+        log.info("remote copy: could not compare with the server's commits: %s", exc)
+        return [], []
+    lines = answers.decode("utf-8", "replace").splitlines()
+    commits: list[str] = []
+    trees: dict[str, None] = {}
+    for sha, commit, tree in zip(shas, lines[0::2], lines[1::2], strict=False):
+        if commit.split()[:1] == ["commit"] and tree.split()[:1] == ["tree"]:
+            commits.append(sha)
+            trees[tree.split()[1]] = None
+    return commits, list(trees)
+
+
+@dataclass(frozen=True)
+class _Outgoing:
+    """What one copy sends: ``(local file, remote path)`` pairs.
+
+    ``sent`` is what the apply script finds: the folder of a pack and its
+    index, a bundle, or ``""`` when the server holds the snapshot already.
+    """
+
+    files: list[tuple[Path, str]]
+    sent: str
+
+
+def _outgoing(
+    top: Path, ref: str, snap: str, known: list[str], folder: Path, remote_stem: str
+) -> _Outgoing:
+    """Pack what the server lacks of ``snap`` into ``folder``; ``remote_stem`` names it there."""
+    _git(top, "update-ref", ref, snap)
+    shared, trees = _commits_here(top, known)
+    if snap in shared:
+        return _Outgoing(files=[], sent="")
+    if shared or len(snap) != 40:
+        # Only what the server lacks, which ``git fetch`` checks and indexes
+        # there quickly. A SHA-256 repository also goes this way, whole: a
+        # bundle says which object format it holds, a bare pack does not.
+        bundle, remote_bundle = folder / "offload.bundle", f"{remote_stem}.bundle"
+        # Their trees too: an earlier turn's snapshot is no ancestor of this
+        # one, so git counted its files as missing and every turn sent all
+        # untracked files again (123 MB for one project, not one byte changed).
+        revs = "".join(f"{rev}\n" for rev in [ref, *(f"^{sha}" for sha in [*shared, *trees])])
+        try:
+            _git(top, "bundle", "create", str(bundle), "--stdin", stdin=revs.encode("ascii"))
+            return _Outgoing(files=[(bundle, remote_bundle)], sent=remote_bundle)
+        except MoveError as exc:
+            if len(snap) != 40:
+                raise
+            # Nothing new is an error to git. Sent whole below, as a pack.
+            log.info("remote copy: no bundle against the server's commits (%s)", exc)
+    # The server holds none of this history. A pack with its index made here
+    # costs this computer no more than the bundle did, and the server only
+    # has to move the two files in: indexing a bundle's pack meant hashing
+    # every object of the history again, on what is often the smaller machine.
+    names = _git(
+        top,
+        "pack-objects",
+        "--revs",
+        "--delta-base-offset",
+        "-q",
+        str(folder / "pack"),
+        stdin=f"{snap}\n".encode("ascii"),
+    ).split()
+    # More than one when the user's git caps the size of a pack.
+    if not names or not all(re.fullmatch(r"[0-9a-f]{40,64}", name) for name in names):
+        raise MoveError(f"git pack-objects gave no pack name: {' '.join(names)[:80]!r}")
+    files = [
+        (folder / f"pack-{name}.{kind}", f"{remote_stem}/pack-{name}.{kind}")
+        for name in names
+        for kind in ("pack", "idx")
+    ]
+    shallow = Path(_git(top, "rev-parse", "--git-path", "shallow"))
+    if not shallow.is_absolute():
+        shallow = top / shallow
+    if shallow.is_file():
+        # A shallow clone here: its history ends where the server's has to.
+        # Without the list the server reads the missing parents as damage
+        # (``fsck``, ``log``, ``gc`` fail); a bundle failed to apply at all.
+        files.append((shallow, f"{remote_stem}/shallow"))
+    return _Outgoing(files=files, sent=remote_stem)
 
 
 def _tar_plan(folder: Path) -> tuple[int, list[str]]:
@@ -694,6 +912,8 @@ def _tar_plan(folder: Path) -> tuple[int, list[str]]:
 
 def _tar_filter(held: set[str]) -> object:
     def keep(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
+        if info.issym() or info.islnk():
+            return None
         parts = PurePosixPath(info.name).parts
         if any(part in _SKIP_DIRS for part in parts):
             return None
@@ -855,13 +1075,28 @@ async def pull_code(
         await asyncio.to_thread(_git, top, "fetch", "-q", str(bundle), f"{ref}:{ref}")
     # The work is in this repository now (under ``ref``), whatever happens to
     # it next, so the server may count it as handed back.
-    await pool.run(
-        f"rm -f {shlex.quote(remote_bundle)}; cd {shlex.quote(remote_top)} && "
-        f"git update-ref {SYNCED_REF} {remote_snap}",
-        timeout_s=30,
-    )
+    # Do not advance the remote marker before the work has a durable local
+    # destination. If delivery fails the next connection can still recover it.
     if per_turn:
-        return await _apply_turn_work(top, offload_snapshot, remote_snap, computer_name)
+        outcome = await _apply_turn_work(top, offload_snapshot, remote_snap, computer_name)
+    else:
+        outcome = await _apply_workspace_work(top, offload_snapshot, remote_snap, computer_name)
+    try:
+        status, _, _ = await pool.run(
+            f"rm -f {shlex.quote(remote_bundle)}; cd {shlex.quote(remote_top)} && "
+            f"git update-ref {SYNCED_REF} {remote_snap} {shlex.quote(offload_snapshot)}",
+            timeout_s=30,
+        )
+        if status:
+            log.warning("Remote copy changed before its return could be acknowledged")
+    except Exception as exc:  # noqa: BLE001  # broad-except: delivery succeeded before the ACK
+        log.warning("Remote return acknowledgement failed: %s", exc)
+    return outcome
+
+
+async def _apply_workspace_work(
+    top: Path, offload_snapshot: str, remote_snap: str, computer_name: str
+) -> Return:
     branch = await asyncio.to_thread(_free_branch, top, f"jarvis/{_slug(computer_name)}")
     await asyncio.to_thread(_git, top, "branch", branch, remote_snap)
     offload_tree = await asyncio.to_thread(_git, top, "rev-parse", f"{offload_snapshot}^{{tree}}")
@@ -920,7 +1155,7 @@ async def _apply_turn_work(top: Path, base: str, work: str, computer_name: str) 
 
 
 async def pull_unreturned(
-    pool: SshPtyPool, local_folder: Path, computer_name: str
+    pool: SshPtyPool, local_folder: Path, computer_name: str, *, thread_id: str = ""
 ) -> Return | None:
     """Bring back work a turn left on the server without handing it over.
 
@@ -933,7 +1168,7 @@ async def pull_unreturned(
     top = await asyncio.to_thread(git_toplevel, local_folder)
     if top is None:
         return None
-    remote_top = remote_folder_for(await pool.home(), top)
+    remote_top = remote_folder_for(await pool.home(), top, thread_id=thread_id)
     code, out, _err = await pool.run(
         f"cd {shlex.quote(remote_top)} 2>/dev/null && git rev-parse -q --verify {SYNCED_REF}",
         timeout_s=30,
@@ -1048,8 +1283,14 @@ async def pull_conversation(
         relative = out.strip()
         if code != 0 or not relative:
             return False
+        if not re.fullmatch(r"sessions/\d{4}/\d{2}/\d{2}/rollout-[A-Za-z0-9._-]+\.jsonl", relative):
+            return False
+        codex_root = _codex_home(home).resolve()
+        candidate = (codex_root / relative).resolve()
+        if not candidate.is_relative_to(codex_root):
+            return False
         remote = f"{remote_home}/.codex/{relative}"
-        target = _codex_home(home) / relative
+        target = candidate
     else:
         return False
     target.parent.mkdir(parents=True, exist_ok=True)

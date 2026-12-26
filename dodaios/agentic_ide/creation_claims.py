@@ -31,10 +31,9 @@ from collections.abc import Callable, Container
 from typing import Any, NamedTuple
 from uuid import uuid4
 
-from dodaios.core.workspace_view import VIEW_CHAT
 from dodaios.live.state import LiveLedger
 
-from .chat_threads import spawn_mode
+from .chat_threads import default_spawn_mode, spawn_mode
 from .intent import canonical_agent
 
 #: The folder a creation works in, kept beside its arguments: it tells two
@@ -76,7 +75,8 @@ def _arguments(args: dict[str, Any]) -> dict[str, Any]:
         for key, value in args.items()
         if not key.startswith("_") and key not in {"action", "request_id"}
     }
-    if spawn_mode(wanted.get("mode")) == VIEW_CHAT:
+    effective_default = default_spawn_mode()
+    if spawn_mode(wanted.get("mode"), default=effective_default) == effective_default:
         wanted.pop("mode", None)
     if wanted.get("count") == 1:
         wanted.pop("count")

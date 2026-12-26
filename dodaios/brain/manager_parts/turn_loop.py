@@ -608,8 +608,8 @@ class _TurnLoopMixin(_TurnChainMixin):
         # on every turn that does not address a terminal.
         # Image-based assignments must reach workspace-orchestrate's scoped
         # selection and materialization boundary, not the text-only fast paths.
+        from dodaios.core.image_references import fresh_scope_for, scope_for
         from dodaios.core.image_references import get_store as image_reference_store
-        from dodaios.core.image_references import scope_for
 
         visual_assignment = (
             screen_context.has_image
@@ -617,7 +617,9 @@ class _TurnLoopMixin(_TurnChainMixin):
             or bool(getattr(self, "_pending_drop_images", ()))
             or "Visual reference IDs" in user_text
             or bool(image_reference_store().available(
-                scope_for(trace_id=turn_trace_id), fresh_only=True
+                scope_for(trace_id=turn_trace_id),
+                fresh_only=True,
+                fresh_scope=fresh_scope_for(trace_id=turn_trace_id),
             ))
         )
         ide_reply = None if visual_assignment else await self._run_agentic_ide_fast_path(
@@ -1044,9 +1046,8 @@ class _TurnLoopMixin(_TurnChainMixin):
             # — never read setup hints or provider names aloud (AP-11/ADR-0010).
             if self._dead_providers:
                 log.warning(
-                    "Provider chain empty (all dead/keyless) — spoken fallback. "
-                    "Diagnostic: providers without a credential this session: %s",
-                    ", ".join(str(p) for p in self._dead_providers),
+                    "Provider chain exhausted. Using spoken fallback (%d unavailable).",
+                    len(self._dead_providers),
                 )
             else:
                 log.warning("No brain providers available — spoken fallback used.")

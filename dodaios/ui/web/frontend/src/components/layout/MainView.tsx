@@ -1,6 +1,7 @@
 import {
   lazy,
   Suspense,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -10,7 +11,9 @@ import {
   type LazyExoticComponent,
   type ReactNode,
 } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
+import { CanvasActivity } from "@/hooks/useCanvasAwake";
 import { useEventStore, type SectionId } from "@/store/events";
 import { sectionPrefetch } from "@/lib/sectionPrefetch";
 import { useT } from "@/i18n";
@@ -132,6 +135,7 @@ const VisualizationView = lazyView(["visualization"], () =>
     default: m.VisualizationView,
   })),
 );
+const CodeReviewView = lazyView(["code-review"], () => import("@/views/codeReview/CodeReviewView"));
 const MarketplaceView = lazyView(["marketplace"], () =>
   import("@/views/MarketplaceView").then((m) => ({
     default: m.MarketplaceView,
@@ -304,7 +308,38 @@ const isCoding = (section: string) => (CODING_SECTION_IDS as readonly string[]).
  * output stream from the first, which is why a section family sits in one
  * tile only.
  */
+/**
+ * Lightweight sections eligible for the bounded LRU Keep-Alive pool in classic
+ * (non-tiled) mode. Heavy WebGL/iframe views (`factory`, `agents`,
+ * `visualization`) unmount on leave so they never hold GPU contexts or iframes
+ * in the background.
+ */
+const LIGHTWEIGHT_KEEP_ALIVE: ReadonlySet<string> = new Set([
+  "dictation",
+  "dictionary",
+  "voice-language",
+  "voice-api-keys",
+  "marketplace",
+  "folio",
+  "docs",
+  "memory",
+  "board",
+  "sessions",
+  "clis",
+  "cli-test-hub",
+  "learning-book",
+  "self-build",
+  "self-improvement",
+]);
+const MAX_KEEP_ALIVE_EXTRAS = 2;
+
 export function MainView() {
+  const queryClient = useContext(QueryClientContext);
+  useEffect(() => {
+    sectionPrefetch.bindQueryClient(queryClient ?? null);
+    return () => sectionPrefetch.bindQueryClient(null);
+  }, [queryClient]);
+
   const active = useEventStore((s) => s.activeSection);
   const setActive = useEventStore((s) => s.setActiveSection);
   const solo = useEventStore((s) => s.solo);
@@ -317,6 +352,7 @@ export function MainView() {
   );
   if (!isOverlaySection(active) && backgroundSection !== active) setBackgroundSection(active);
   const displayed = isOverlaySection(active) ? backgroundSection : active;
+  const pluginOpen = isPluginArea(active);
   const soloOverlay = solo && isOverlaySection(active);
 
   const placements: Placement[] = soloOverlay
@@ -331,11 +367,53 @@ export function MainView() {
       : [{ section: displayed, leafId: null, rect: FULL_RECT, focused: true }];
 
   const idePlacement = placements.find((item) => isCoding(item.section));
-  const stickyActive = !!idePlacement?.rect;
+  const stickyActive = !!idePlacement?.rect && !pluginOpen;
   const [stickyMounted, setStickyMounted] = useState(stickyActive);
   useEffect(() => {
     if (stickyActive) setStickyMounted(true);
   }, [stickyActive]);
+
+  // Bounded LRU keep-alive pool (classic single-stage mode only): keeps
+  // ChatsSurface plus up to MAX_KEEP_ALIVE_EXTRAS recent lightweight sections
+  // mounted behind `hidden` + `inert` + `aria-hidden="true"` + paused
+  // CanvasActivity so switching between them is a ~2-8 ms CSS toggle instead
+  // of a full unmount/remount. Heavy WebGL/iframe sections still unmount cleanly.
+  const [keepAlivePool, setKeepAlivePool] = useState<SectionId[]>(() =>
+    !tiled && !soloOverlay && displayed === "chats" ? ["chats"] : [],
+  );
+  useEffect(() => {
+    if (tiled || soloOverlay) {
+      setKeepAlivePool([]);
+      return;
+    }
+    const target = displayed;
+    if (target !== "chats" && !LIGHTWEIGHT_KEEP_ALIVE.has(target)) return;
+    const key = sectionWindow(target);
+    setKeepAlivePool((prev) => {
+      const hasChats = prev.includes("chats") || key === "chats";
+      const extras = prev.filter((item) => item !== "chats" && item !== key);
+      if (key !== "chats") extras.unshift(key);
+      const nextExtras = extras.slice(0, MAX_KEEP_ALIVE_EXTRAS);
+      const next: SectionId[] = hasChats ? ["chats", ...nextExtras] : nextExtras;
+      if (next.length === prev.length && next.every((v, i) => v === prev[i])) return prev;
+      return next;
+    });
+  }, [displayed, tiled, soloOverlay]);
+
+  const activeRegularPlacements = placements.filter((item) => !isCoding(item.section));
+  const activeWindowKeys = new Set(activeRegularPlacements.map((item) => sectionWindow(item.section)));
+  const hiddenKeepAlivePlacements: Placement[] =
+    !tiled && !soloOverlay
+      ? keepAlivePool
+          .filter((key) => !activeWindowKeys.has(key))
+          .map((key) => ({
+            section: key,
+            leafId: null,
+            rect: null,
+            focused: false,
+          }))
+      : [];
+  const regularPlacements = [...activeRegularPlacements, ...hiddenKeepAlivePlacements];
 
   const wallpaper = useWallpaper(tiled);
   const stage = useRef<HTMLDivElement>(null);
@@ -359,7 +437,10 @@ export function MainView() {
       style={tiled && wallpaper ? { backgroundImage: `url("${wallpaper}")` } : undefined}
       data-testid={tiled ? "tiling-stage" : undefined}
     >
-      <div className="absolute inset-0" style={tiled ? { padding: TILE_GAP / 2 } : undefined}>
+      <div
+        className="absolute inset-0"
+        style={tiled ? { padding: TILE_GAP / 2 } : undefined}
+      >
         <div className="relative h-full w-full">
           {stickyMounted && !soloOverlay && (
             <TileFrame
@@ -385,9 +466,7 @@ export function MainView() {
               </ViewErrorBoundary>
             </TileFrame>
           )}
-          {placements
-            .filter((item) => !isCoding(item.section))
-            .map((item) => (
+          {regularPlacements.map((item) => (
               <TileFrame
                 key={sectionWindow(item.section)}
                 placement={item}
@@ -399,9 +478,10 @@ export function MainView() {
                   resetKey={item.section}
                   onRecover={() => setActive("chats")}
                 >
-                  {/* Keyed on the section so switching away from a still-loading
-                      view cannot leave the previous section's fallback on screen. */}
-                  <Suspense key={item.section} fallback={<ViewLoadingFallback />}>
+                  {/* Keyed on the section window so switching between tabs of a
+                      kept-alive hub stays instant while a distinct section
+                      never leaks another section's loading fallback. */}
+                  <Suspense key={sectionWindow(item.section)} fallback={<ViewLoadingFallback />}>
                     <SwitchOnActiveSection active={item.section} />
                   </Suspense>
                 </ViewErrorBoundary>
@@ -450,9 +530,16 @@ function TileFrame({
 }) {
   const { rect, leafId, focused, section } = placement;
   const [dropTarget, setDropTarget] = useState(false);
+  const frameRef = useRef<HTMLDivElement>(null);
   const visible = rect !== null;
+  useEffect(() => {
+    const node = frameRef.current as (HTMLDivElement & { inert?: boolean }) | null;
+    if (node) node.inert = !visible;
+  }, [visible]);
   const inner = (
-    <TileSectionContext.Provider value={section}>{children}</TileSectionContext.Provider>
+    <CanvasActivity.Provider value={visible}>
+      <TileSectionContext.Provider value={section}>{children}</TileSectionContext.Provider>
+    </CanvasActivity.Provider>
   );
 
   // One element shape for both cases — outer box, optional title row, content
@@ -471,6 +558,7 @@ function TileFrame({
 
   return (
     <div
+      ref={frameRef}
       className={cn(
         tile
           ? cn(
@@ -547,6 +635,8 @@ function SwitchOnActiveSection({ active }: { active: string }) {
     // The visual stage for what a run produced. Rendered through the same
     // switch as every other section — the shell only decides what the stage
     // AROUND it looks like (see App.tsx).
+    case "code-review":
+      return <CodeReviewView />;
     case "visualization":
       return <VisualizationView />;
     // The marketplace storefront: everything the community published, in one

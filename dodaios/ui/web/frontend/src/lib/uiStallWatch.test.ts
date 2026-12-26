@@ -12,13 +12,14 @@ import { watchUiStalls } from "./uiStallWatch";
 type ObserverCallback = (list: { getEntries: () => PerformanceEntry[] }) => void;
 
 /** Stand-in for the browser's observer, driven by the test. */
-function installObserver() {
+function installObserver(withFrames = false) {
   const state: { cb: ObserverCallback | null; observed: unknown[]; disconnected: number } = {
     cb: null,
     observed: [],
     disconnected: 0,
   };
   class FakeObserver {
+    static supportedEntryTypes = withFrames ? ["longtask", "long-animation-frame"] : ["longtask"];
     constructor(cb: ObserverCallback) {
       state.cb = cb;
     }
@@ -80,18 +81,34 @@ describe("watchUiStalls", () => {
   it("sends fixed labels only, never page content", () => {
     const state = installObserver();
     const report = vi.fn();
-    watchUiStalls(report);
+    vi.stubGlobal("location", { hash: "#private-id", pathname: "/private-id" });
+    watchUiStalls(report, () => "chats/private-id");
 
     state.cb?.({
       getEntries: () => [
-        entry(2000, [{ name: "script", containerType: "iframe", containerName: "x" }]),
+        entry(2000, [{ name: "script", containerType: "iframe", containerName: "private-id" }]),
       ],
     });
 
     const payload = report.mock.calls[0][0];
-    expect(payload.detail).toBe("script/iframe/x");
+    expect(payload.detail).toBe("script/iframe");
+    expect(payload.at).toBe("unknown age=0ms visible");
+    expect(JSON.stringify(payload)).not.toContain("private-id");
     expect(typeof payload.panes).toBe("number");
     expect(payload.detail.length).toBeLessThanOrEqual(120);
+  });
+
+  it("reports the live section, buffered frame age and current visibility only for a stall", () => {
+    const state = installObserver();
+    const report = vi.fn();
+    const section = vi.fn(() => "agentic-ide");
+    watchUiStalls(report, section);
+    state.cb?.({ getEntries: () => [entry(900)] });
+    expect(section).not.toHaveBeenCalled();
+    vi.stubGlobal("document", { visibilityState: "hidden", querySelectorAll: () => [] });
+    state.cb?.({ getEntries: () => [{ ...entry(6291), startTime: 1234.6 }] });
+    expect(report.mock.calls[0][0].at).toBe("agentic-ide age=1235ms hidden");
+    expect(section).toHaveBeenCalledTimes(1);
   });
 
   it("survives an entry with no attribution", () => {
@@ -268,6 +285,17 @@ describe("watchUiStalls", () => {
       expect(report.mock.calls[0][0].blocked_ms).toBe(4000);
     });
 
+    it("keeps dynamic paths, DOM ids and unrecognized invokers out of script attribution", () => {
+      const state = installObserver();
+      const report = vi.fn();
+      watchUiStalls(report);
+      state.cb?.({ getEntries: () => [loaf(2000, { scripts: [{
+        duration: 1900, sourceFunctionName: "DIV#private-id", sourceURL: "/files/private-id",
+        invokerType: "private-id", forcedStyleAndLayoutDuration: 120,
+      }] })] });
+      expect(report.mock.calls[0][0].detail).toBe("script=anonymous 1900ms forced-layout=120ms");
+    });
+
     it("survives a frame with no scripts at all", () => {
       // A frame blocked purely by layout or GC reports no scripts.
       const state = installObserver();
@@ -278,6 +306,42 @@ describe("watchUiStalls", () => {
 
       expect(report).toHaveBeenCalledTimes(1);
       expect(typeof report.mock.calls[0][0].detail).toBe("string");
+    });
+
+    it("matches the same stall across separate callbacks without an extra report", () => {
+      vi.useFakeTimers();
+      const state = installObserver(true);
+      const report = vi.fn();
+      watchUiStalls(report, () => "chats");
+      state.cb?.({ getEntries: () => [{ ...entry(4000), startTime: 180_025 }] });
+      state.cb?.({ getEntries: () => [loaf(2200, { startTime: 12 })] });
+      expect(report).not.toHaveBeenCalled();
+      state.cb?.({ getEntries: () => [loaf(4200, { startTime: 180_000, blockingDuration: 4130 })] });
+      vi.advanceTimersByTime(1000);
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report.mock.calls[0][0]).toMatchObject({
+        at: "chats age=180000ms visible", blocked_ms: 4200, detail: "blocking=4130ms",
+      });
+    });
+
+    it("falls back to the task once, keeps the minute limit and cancels pending reports on stop", () => {
+      vi.useFakeTimers();
+      const state = installObserver(true);
+      const report = vi.fn();
+      const stop = watchUiStalls(report);
+      const block = () => state.cb?.({ getEntries: () => [entry(2000)] });
+      block();
+      block();
+      vi.advanceTimersByTime(200);
+      expect(report).toHaveBeenCalledTimes(1);
+      block();
+      vi.advanceTimersByTime(60_000);
+      expect(report).toHaveBeenCalledTimes(1);
+      block();
+      expect(vi.getTimerCount()).toBe(1);
+      stop();
+      vi.advanceTimersByTime(1000);
+      expect(report).toHaveBeenCalledTimes(1);
     });
 
     it("still watches long tasks where animation frames are unsupported", () => {

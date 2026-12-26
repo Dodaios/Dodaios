@@ -13,7 +13,7 @@
 import { useState, type ReactNode } from "react";
 import { ArrowUpRight, BookOpen, Check, ChevronRight, Eye, FlaskConical, Lightbulb, Scale, ShieldCheck, TriangleAlert } from "lucide-react";
 import { fill, useT } from "@/i18n";
-import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { openLink, showInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { openCodingThread, showCodingThreads } from "@/components/agentic/threads/openCodingThread";
 import { Button } from "@/components/ui/button";
 import type { FolioActions } from "@/hooks/useFolio";
@@ -110,10 +110,9 @@ export function runPrUrl(run: Pick<FolioRun, "pr">): string {
 
 /**
  * Open a run's GitHub pull request directly: in the desktop app, switch to
- * the Agentic IDE (opening the run's coding thread beside it when present) and
- * load the PR inside the embedded IDE browser panel. Outside the desktop app,
- * `openLinkInIdeBrowser` delegates to the external browser. Returns false when
- * the run has no pull request URL.
+ * the Agentic IDE (opening the run's coding thread beside it when present);
+ * `openLink` shows the PR in the side panel's Pull request tab. Returns false
+ * when the run has no pull request URL.
  */
 export function openRunPr(run: Pick<FolioRun, "thread" | "pr">): boolean {
   const url = runPrUrl(run);
@@ -122,7 +121,7 @@ export function openRunPr(run: Pick<FolioRun, "thread" | "pr">): boolean {
     if (run.thread) openCodingThread(run.thread);
     else showCodingThreads();
   }
-  void openLinkInIdeBrowser(url);
+  void openLink(url);
   return true;
 }
 
@@ -136,7 +135,7 @@ export function openRunThread(run: Pick<FolioRun, "thread" | "pr">): void {
   if (!run.thread) return;
   openCodingThread(run.thread);
   const url = runPrUrl(run);
-  if (url && hasEmbeddedDesktopBridge()) void openLinkInIdeBrowser(url);
+  if (url && hasEmbeddedDesktopBridge()) showInIdeBrowser(url);
 }
 
 /** The link to a run's coding thread, in a detail: nothing when the run has no thread yet. */

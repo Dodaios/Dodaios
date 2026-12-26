@@ -9,19 +9,17 @@ class _T:
 
 
 def test_apply_plugin_relevance_drops_irrelevant():
-    # github's card keywords do not match "termine" -> all its tools dropped;
-    # google_calendar's card matches ("termine"/"heute") -> kept; run-shell is
-    # native -> always kept.
+    # Only the Linear card matches the sprint keyword. Native tools remain available.
     mgr = BrainManager.__new__(BrainManager)
     tools = {
         "run-shell": _T("run-shell"),
-        "google_calendar/list_events": _T("google_calendar/list_events"),
+        "linear/list_issues": _T("linear/list_issues"),
     }
     for i in range(20):
         tools[f"github/tool_{i}"] = _T(f"github/tool_{i}")
-    out = mgr._apply_plugin_relevance("was habe ich heute für termine", tools)  # i18n-allow
+    out = mgr._apply_plugin_relevance("show the Linear backlog", tools)
     assert "run-shell" in out
-    assert "google_calendar/list_events" in out
+    assert "linear/list_issues" in out
     assert not any(n.startswith("github/") for n in out)
 
 

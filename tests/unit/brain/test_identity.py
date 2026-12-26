@@ -65,19 +65,19 @@ def test_a_wake_word_equal_to_the_app_name_is_not_contradicted() -> None:
 
 def test_no_wake_word_gives_no_invented_name() -> None:
     text = name_directive("Assistant")
-    assert "no personal name yet" in text
-    assert "YOUR NAME IS" not in text
+    assert "YOUR NAME IS DODAIOS" in text
+    assert "no personal name yet" not in text
 
 
 def test_the_block_carries_name_and_character(soul: Path) -> None:
     text = identity_block(_config("Hey George"), path=soul)
-    assert text.index("YOUR NAME IS GEORGE") < text.index("## Your character (SOUL.md)")
+    assert text.index("YOUR NAME IS DODAIOS") < text.index("## Your character (SOUL.md)")
     assert "Direct, precise, with dry humor." in text
 
 
 def test_a_missing_soul_still_states_the_name(tmp_path: Path) -> None:
     text = identity_block(_config("Hey George"), path=tmp_path / "missing.md")
-    assert text == name_directive("George")
+    assert text == name_directive("Dodaios")
 
 
 def test_an_edit_reaches_the_next_prompt(soul: Path, monkeypatch) -> None:
@@ -103,29 +103,22 @@ def test_the_gpt_live_session_states_the_identity(soul: Path) -> None:
     wire = build_session_config(
         LiveConfig(configured=True, backend_model="m"), language="de", tools=[], identity=block
     )
-    assert wire["instructions"].startswith("YOUR NAME IS GEORGE")
-    assert wire["delegation"]["responses"]["instructions"].startswith("YOUR NAME IS GEORGE")
-    assert "You are Dodaios" not in wire["instructions"]
+    assert wire["instructions"].startswith("YOUR NAME IS DODAIOS")
+    assert wire["delegation"]["responses"]["instructions"].startswith("YOUR NAME IS DODAIOS")
+    assert "You are Dodaios" in wire["instructions"]
 
 
-def test_the_gpt_live_session_without_identity_never_claims_the_app_name() -> None:
+def test_the_gpt_live_session_without_identity_defaults_to_dodaios() -> None:
     from dodaios.core.live_config import LiveConfig
 
     wire = build_session_config(
         LiveConfig(configured=True, backend_model="m"), language="de", tools=[]
     )
-    assert "You are Dodaios" not in wire["instructions"]
+    assert "You are Dodaios" in wire["instructions"]
     assert "You are Personal Jarvis" not in wire["instructions"]
-    assert "no personal name yet" in wire["instructions"]
+    assert "no personal name yet" not in wire["instructions"]
 
 
-def test_the_realtime_instructions_open_with_the_identity() -> None:
-    from dodaios.realtime.session import _session_instructions
-
-    block = name_directive("George")
-    for compact in (False, True):
-        text = _session_instructions("en", identity=block, compact=compact)
-        assert text.startswith(block)
 
 
 def test_a_gpt_live_call_carries_the_standing_instructions(tmp_path: Path, monkeypatch) -> None:
@@ -139,6 +132,6 @@ def test_a_gpt_live_call_carries_the_standing_instructions(tmp_path: Path, monke
     config = _config("Hey George")
     agent_instructions.save_agent_instructions(config, "Call me Ruben. Answer in German.")
     text = _identity(config)
-    assert text.startswith("YOUR NAME IS GEORGE")
-    assert "(from George.md;" in text
+    assert text.startswith("YOUR NAME IS DODAIOS")
+    assert "(from Dodaios.md;" in text
     assert "Call me Ruben. Answer in German." in text

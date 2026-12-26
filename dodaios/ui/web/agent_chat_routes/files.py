@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import os
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -34,6 +34,45 @@ router = APIRouter()
 
 
 # ------------------------------------------------------------------ attachments
+
+
+def _attachment_folder(
+    svc: Any, session_id: str | None, cwd: str | None, surface: str
+) -> str:
+    """Resolve the destination on the worker thread, rechecking persisted folders."""
+    if session_id:
+        session = svc.store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        if session.cwd:
+            return _r._validate_cwd(session.cwd) or _r.chat_default_folder(svc, session.surface)
+    if cwd:
+        try:
+            selected = _r._validate_cwd(cwd)
+            if selected:
+                return selected
+        except HTTPException as exc:
+            if exc.status_code != 400:
+                raise
+            # A missing subfolder within a grant can use the chat workspace.
+    return _r.chat_default_folder(svc, surface if surface in _r.SURFACE_NAMES else "agent")
+
+
+def _attachment_paths(raw: str) -> list[str]:
+    """A raw path from a client is not a user-selected upload."""
+    from dodaios.agentic_ide.thread_folders import approved_chat_roots
+    from dodaios.platform.approved_paths import approved_path
+
+    roots = approved_chat_roots()
+    paths = []
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        target = approved_path(line.strip(), roots)
+        if target is None:
+            raise HTTPException(403, "Choose an attachment in an approved folder.")
+        paths.append(str(target))
+    return paths
 
 
 @router.post("/attachments", summary="Drop, paste or pick files into a chat composer")
@@ -86,22 +125,8 @@ async def attach_files(
         if voice_session is None:
             raise HTTPException(409, "The selected voice call is no longer available.")
         session_id, cwd, surface = None, await _composer_cwd(request, voice_session), "jarvis"
-    folder = ""
-    if session_id:
-        session = svc.store.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="session not found")
-        folder = session.cwd or ""
-    if not folder:
-        try:
-            folder = _r._validate_cwd(cwd) or ""
-        except HTTPException:
-            # A composer whose remembered folder has gone (a moved checkout, a
-            # detached drive) must still be able to take a file — the surface's
-            # own directory below always exists.
-            folder = ""
-    if not folder:
-        folder = svc.default_cwd(surface if surface in _r.SURFACE_NAMES else "agent")
+    folder = await asyncio.to_thread(_attachment_folder, svc, session_id, cwd, surface)
+    checked = await asyncio.to_thread(_attachment_paths, paths) if paths else []
 
     # The spooled upload file itself, not its bytes: a screen recording streams
     # to disk instead of being read into memory whole.
@@ -110,7 +135,7 @@ async def attach_files(
     try:
         found = await chat_attachments.ingest(
             folder,
-            paths=(paths or "").splitlines(),
+            paths=checked,
             uploads=uploads,
             provider=provider,
             always_copy=bool(voice_session_id),
@@ -148,7 +173,7 @@ async def attachment_file(cwd: str, reference: str) -> Any:
     from dodaios.agent_chat.media import MEDIA_TYPES
     from dodaios.agentic_ide import drops
 
-    folder = _r._validate_cwd(cwd)
+    folder = await asyncio.to_thread(_r._validate_cwd, cwd)
     relative = drops.dereference(reference)
     if not folder or not relative:
         raise HTTPException(status_code=404, detail="attachment not found")
@@ -186,13 +211,19 @@ async def pick_folder(body: PickFolderBody, request: Request) -> dict[str, Any]:
     result = await asyncio.to_thread(native_picker.choose_folder, start=body.start)
     if result.error:
         raise HTTPException(status_code=501, detail=result.error)
+    if result.path and not result.cancelled:
+        from dodaios.agentic_ide.thread_folders import remember_picked_folder
+
+        await asyncio.to_thread(remember_picked_folder, result.path)
     return {"path": result.path, "cancelled": result.cancelled}
 
 
 def _folder_check(path: str) -> dict[str, Any]:
-    p = Path(os.path.expanduser(path.strip())) if path.strip() else None
-    ok = bool(p and p.is_dir())
-    return {"ok": ok, "path": str(p.resolve()) if ok and p else path}
+    try:
+        folder = _r._validate_cwd(path)
+    except HTTPException:
+        folder = None  # The picker shows a single unavailable state for all rejected paths.
+    return {"ok": bool(folder), "path": folder or path}
 
 
 @router.get("/check-folder")
@@ -214,11 +245,123 @@ async def _name_model(svc: Any, session_id: str) -> None:
         _r.log.warning("agent chat %s: model not read", session_id, exc_info=True)
 
 
+def _recent_frame(store: Any, session_id: str) -> str:
+    """Only show complete, top-level message pairs from the current conversation."""
+    recent = []
+    for event in store.recent_chat_events(session_id):
+        payload = event["payload"]
+        if not isinstance(payload, dict) or payload.get("voice_transcript"):
+            recent = []
+            continue
+        if event["kind"] != "assistant_text":
+            if event["kind"] != "user_message" or any(
+                payload.get(key) for key in ("origin", "author", "steered")
+            ):
+                recent = []
+                continue
+        elif not recent or any(
+            payload.get(key) for key in ("agent_id", "media_only", "fast_ack")
+        ):
+            continue
+        recent.append(event)
+    if not recent:
+        return ""
+    return json.dumps({"type": "recent", "events": recent}, ensure_ascii=False)
+
+
+async def _send_recent(ws: WebSocket, store: Any, session_id: str) -> None:
+    if ws.query_params.get("recent") == "1" and hasattr(store, "recent_chat_events"):
+        frame = await asyncio.to_thread(_recent_frame, store, session_id)
+        if frame:
+            await ws.send_text(frame)
+
+
+async def _snapshot_events(
+    ws: WebSocket, svc: Any, session: Any, after: int
+) -> tuple[list[dict[str, Any]], int] | None:
+    """Cold coding threads can fold history privately until the final snapshot.
+
+    Freeze the upper bound after subscribing. Concurrent events above it stay
+    in the live queue. Legacy clients and resumed sockets retain one frame.
+    """
+    sid = session.session_id
+    if session.surface == "agent" and after == 0 and ws.query_params.get("pages") == "1":
+        through = await asyncio.to_thread(svc.store.last_seq, sid)
+        while after < through:
+            frame, after = await asyncio.to_thread(svc.store.snapshot_page, sid, after, through)
+            if not frame:
+                # A clear or deletion invalidated our upper bound. Never let a
+                # partial conversation become a resumable snapshot.
+                return None
+            await ws.send_text(frame)
+        return [], after
+    events = await asyncio.to_thread(svc.store.list_events, sid, after_seq=after)
+    if session.surface == "jarvis":
+        events = await asyncio.to_thread(
+            mark_archived_speech, events, getattr(ws.app.state, "session_store", None)
+        )
+    last = events[-1]["seq"] if events else after
+    if after == 0 and ws.query_params.get("pages") == "1" and len(events) > 96:
+        # Voice archives need a whole-conversation pass to match legacy calls.
+        # Send the annotated result in small frames so parsing yields to input.
+        for start in range(0, len(events), 96):
+            frame = await asyncio.to_thread(
+                json.dumps, {"type": "history", "events": events[start : start + 96]},
+                separators=(",", ":"), ensure_ascii=False,
+            )
+            await ws.send_text(frame)
+        return [], last
+    return events, last
+
+
+async def _send_snapshot(ws: WebSocket, svc: Any, session: Any, after: int) -> int | None:
+    """Publish a complete replay and return the cursor for the live queue."""
+    session_id = session.session_id
+    snapshot_data = await _snapshot_events(ws, svc, session, after)
+    if snapshot_data is None:
+        await ws.close(code=1013, reason="history changed; reconnect")
+        return None
+    events, last_seq = snapshot_data
+    # Reattachment or paging can overlap a clear. Persisted session_updated
+    # events through last_seq will be skipped when we drain the live queue.
+    current = await asyncio.to_thread(svc.store.get_session, session_id)
+    if current is None:
+        await ws.close(code=4404, reason="session not found")
+        return None
+    if current.cleared_seq > last_seq:
+        await ws.close(code=1013, reason="history changed; reconnect")
+        return None
+    d = current.to_dict()
+    d["running"] = _r._reported_running(svc, session_id)
+    d["pending_approvals"] = svc.pending_approvals(session_id)
+    d["pending_questions"] = svc.pending_questions(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
+    await asyncio.to_thread(_r._decorate_session_title, svc, current, d)
+    # A long history can be many megabytes. Keep the same text frame as
+    # send_json, without serializing every tool result on the serving loop.
+    snapshot = await asyncio.to_thread(
+        json.dumps, {"type": "snapshot", "session": d, "events": events},
+        separators=(",", ":"), ensure_ascii=False,
+    )
+    await ws.send_text(snapshot)
+    # A resumed cursor can already include the launch. Deliver tails as live
+    # frames, after all pages, without advancing the durable event sequence.
+    previews = getattr(svc.store, "tool_previews", None)
+    if d["running"] and previews is not None:
+        for event in await asyncio.to_thread(previews, session_id):
+            await ws.send_json({"type": "event", "event": event})
+    return last_seq
+
+
 @router.websocket("/sessions/{session_id}/ws")
 async def session_stream(ws: WebSocket, session_id: str) -> None:
     """Snapshot + live events for one session.
 
-    First frame: ``{"type": "snapshot", "session": {...}, "events": [...]}``
+    With ?recent=1 the client can show a display-only excerpt while loading.
+    With ?pages=1 a cold conversation can receive ordered history frames
+    before the snapshot. Otherwise the first frame is
+    ``{"type": "snapshot", "session": {...}, "events": [...]}``
     with every persisted event after ``?after=<seq>`` (default 0 = all).
     Then ``{"type": "event", "event": {...}}`` per live event, and a
     ``{"type": "ping"}`` every 20 s of silence so a proxy keeps the socket.
@@ -228,7 +371,7 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
     if svc is None:
         await ws.close(code=1011, reason="agent chat not ready")
         return
-    session = svc.store.get_session(session_id)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         await ws.close(code=4404, reason="session not found")
         return
@@ -240,24 +383,18 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
     # Subscribe BEFORE reading the snapshot so nothing falls between the two.
     q = svc.subscribe(session_id)
     try:
+        if after == 0:
+            await _send_recent(ws, svc.store, session_id)
         if session.surface in ("jarvis", "society"):
             from dodaios.agent_chat.send_queue import close_orphans
 
             await close_orphans(svc, session_id)
         ensure = getattr(svc, "ensure_remote_reattach", None)
         if callable(ensure):
-            ensure(session_id)
-        events = svc.store.list_events(session_id, after_seq=after)
-        if session.surface == "jarvis":
-            events = await asyncio.to_thread(
-                mark_archived_speech, events, getattr(ws.app.state, "session_store", None)
-            )
-        d = session.to_dict()
-        d["running"] = _r._reported_running(svc, session_id)
-        d["pending_approvals"] = svc.pending_approvals(session_id)
-        d["pending_questions"] = svc.pending_questions(session_id)
-        await ws.send_json({"type": "snapshot", "session": d, "events": events})
-        last_seq = events[-1]["seq"] if events else after
+            await ensure(session_id)
+        last_seq = await _send_snapshot(ws, svc, session, after)
+        if last_seq is None:
+            return
 
         async def _reader() -> None:
             # The client sends nothing meaningful; reading detects the close.

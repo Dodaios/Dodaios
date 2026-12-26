@@ -170,6 +170,21 @@ def test_the_last_session_is_what_the_newest_stamp_says(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize("gap", [0.0, 0.0005])
+def test_distinct_saves_in_one_clock_tick_keep_the_archive_separate(tmp_path: Path, gap: float):
+    old, first, second = (str(tmp_path / name) for name in ("old", "first", "second"))
+    resume_store.save(_snapshot_of(_stamped(old, 100.0)))
+    now = 100.0 + gap
+    resume_store.save(resume_store.Snapshot(
+        saved_at=now, workspaces=[_stamped(first, now), _stamped(second, now)]
+    ))
+    saved = resume_store.load()
+    assert saved is not None
+    assert [w.folder for w in saved.workspaces] == [first, second, old]
+    assert [w.folder for w in saved.last_session()] == [first, second]
+    assert not saved.is_from_last_session(saved.workspaces[-1])
+
+
 def test_a_file_without_stamps_counts_entirely_as_the_last_session(tmp_path: Path) -> None:
     """Older files cannot be split, so nothing is silently dropped from them."""
     snapshot = resume_store.Snapshot(

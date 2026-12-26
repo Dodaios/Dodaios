@@ -141,7 +141,22 @@ class InstanceIdentity:
     @property
     def display_name(self) -> str:
         """Window title / taskbar name: ``"Dodaios"`` or ``"… Dev"``. Display text only."""
-        return PRODUCT_NAME if self.is_default else f"{PRODUCT_NAME} {self.label}"
+        name = PRODUCT_NAME if self.is_default else f"{PRODUCT_NAME} {self.label}"
+        if self.is_dev and os.environ.get("JARVIS_PREVIEW_SLOT"):
+            caption = " ".join(os.environ.get("JARVIS_PREVIEW_CAPTION", "").split())[:110]
+            if caption:
+                return f"{caption} — {name}"
+        return name
+
+    def preview_url(self, url: str) -> str:
+        """Only a managed Dev slot can choose its first app section."""
+        if self.is_dev and os.environ.get("JARVIS_PREVIEW_SLOT"):
+            section = os.environ.get("JARVIS_PREVIEW_VIEW", "")
+            if section and len(section) <= 48 and section.isascii() and all(
+                char.isalnum() or char == "-" for char in section
+            ):
+                return f"{url}/?view={section}"
+        return url
 
     @property
     def persistent_name(self) -> str:

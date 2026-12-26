@@ -81,3 +81,37 @@ def test_handoff_to_an_own_agent_is_never_blocked_as_research() -> None:
         _FakeActionTool("cli_gcloud"), "cli_gcloud", utterance, "deep",
         evidence_required_tool="",
     ) is True
+
+
+def test_coding_workspace_and_internal_orchestration_tools_never_blocked_as_research() -> None:
+    # Live 2026-12-09 (session e0931c8f): ordering a Gemini Neon coding agent to
+    # analyze the previous voice call triggered _RESEARCH_KEYWORDS ("analysiert")
+    # and denied workspace-orchestrate twice because it was missing from the
+    # agent-handoff exemption despite setting is_action_tool=True.
+    utterance = (
+        "Hallo, kannst du mir mal bitte einen Gemini Neon Agent starten, "  # i18n-allow
+        "welcher für mich bitte mal einen Deep Dive macht und die letzten "  # i18n-allow
+        "Voice Call analysiert"  # i18n-allow
+    )
+    for name in (
+        "workspace-orchestrate",
+        "workspace_orchestrate",
+        "workspace-git",
+        "delegate",
+        "team_thread",
+        "spawn_worker",
+        "multi_spawn",
+        "coding-session",
+        "society_message_agent",
+        "society_team_assign",
+        "computer",
+        "run-app-action",
+        "job_stop",
+        "watchdog_act",
+    ):
+        assert _should_block_action_as_research(
+            _FakeActionTool(name), name, utterance, None, evidence_required_tool=""
+        ) is False, f"{name} must never be blocked as external-system research"
+    assert _should_block_action_as_research(
+        _FakeActionTool("cli_gcloud"), "cli_gcloud", utterance, None, evidence_required_tool=""
+    ) is True

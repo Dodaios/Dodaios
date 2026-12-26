@@ -5,15 +5,17 @@ import { useTilingStore } from "@/store/tiling";
 /** Sections that fill the whole window instead of sitting beside the sidebar. */
 const FULLSCREEN_SECTIONS: readonly SectionId[] = ["agents", "docs", "memory", "factory"];
 
-/** Sections rendered as full-window overlays over the app sidebar below the caption. */
-const PLUGIN_OVERLAY_SECTIONS: readonly SectionId[] = ["plugins", "mcps", "skills"];
+/** Sections hosted in the Extensions surface beside the 52 px icon rail. */
+export const PLUGIN_SECTIONS: readonly SectionId[] = ["plugins", "mcps", "skills"];
+
+/** True when `section` belongs to the Plugins, MCPs & Skills surface. */
+export function isPluginSection(section: string): section is "plugins" | "mcps" | "skills" {
+  return (PLUGIN_SECTIONS as readonly string[]).includes(section);
+}
 
 /** True when a section floats as a full-window dialog covering the sidebar. */
 export function isOverlaySection(section: string): boolean {
-  return (
-    (PLUGIN_OVERLAY_SECTIONS as readonly string[]).includes(section) ||
-    (SETTINGS_HUB_IDS as readonly string[]).includes(section)
-  );
+  return (SETTINGS_HUB_IDS as readonly string[]).includes(section);
 }
 
 /**
@@ -29,7 +31,7 @@ export function useSectionFullscreen(): boolean {
 
 /**
  * Whether the section on screen hides or covers the app sidebar (either a
- * fullscreen section or a full-window overlay like Plugins or Settings).
+ * fullscreen section or a full-window overlay like Settings).
  * Used by the caption's leading button so it shows Home instead of a sidebar
  * toggle while the sidebar is not visible.
  */

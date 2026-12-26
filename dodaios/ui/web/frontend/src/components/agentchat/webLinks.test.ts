@@ -79,14 +79,24 @@ describe("helpers", () => {
     expect(siteName("heise.de")).toBe("heise.de");
   });
 
-  it("asks for a logo only for a named website", () => {
-    // The host itself, or the named site right above it: that site's logo.
+  it("resolves named websites and public apex domains, stripping arbitrary sub-domains", () => {
+    // Named sites keep their dedicated entries (including named sub-domains).
     expect(iconSite("github.com")).toBe("github.com");
     expect(iconSite("news.ycombinator.com")).toBe("news.ycombinator.com");
+    expect(iconSite("docs.google.com")).toBe("docs.google.com");
     expect(iconSite("en.wikipedia.org")).toBe("wikipedia.org");
     expect(iconSite("someone.substack.com")).toBe("substack.com");
-    // Every other host has none: nothing an answer writes into a name is sent anywhere.
-    for (const host of ["heise.de", "docs.python.org", "c2vjcmv0.collect.example.net", "github.com.example.net", "a.b.wikipedia.org", "com", ""]) {
+    // Any other public site resolves to its registrable apex domain.
+    expect(iconSite("heise.de")).toBe("heise.de");
+    expect(iconSite("docs.python.org")).toBe("python.org");
+    expect(iconSite("forums.unrealengine.com")).toBe("unrealengine.com");
+    expect(iconSite("status.epicgames.com")).toBe("epicgames.com");
+    expect(iconSite("news.bbc.co.uk")).toBe("bbc.co.uk");
+    expect(iconSite("c2vjcmv0.collect.example.net")).toBe("example.net");
+    expect(iconSite("github.com.example.net")).toBe("example.net");
+    expect(iconSite("a.b.wikipedia.org")).toBe("wikipedia.org");
+    // Local, reserved, bare public suffixes, and invalid hosts have no logo.
+    for (const host of ["localhost", "127.0.0.1", "printer.local", "app.internal", "nologo.example", "co.uk", "com", ""]) {
       expect(iconSite(host), host).toBeNull();
     }
     // A name every object carries is no website.

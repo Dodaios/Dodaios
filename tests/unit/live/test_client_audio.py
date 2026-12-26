@@ -138,6 +138,40 @@ async def test_what_was_recorded_before_the_client_listened_is_not_kept(served):
     assert await client.heard_voice() == tone(0.01, 2000)
 
 
+async def test_a_capture_callback_ready_with_the_timeout_precedes_silence(served, monkeypatch):
+    audio, _speaker, _client = served
+    queue = asyncio.Queue()
+    audio._mic = queue
+    monkeypatch.setattr(client_audio, "_MIC_GAP", 0)
+    frame = tone(0.01, 1000)
+    pending = asyncio.create_task(audio._next_microphone_frame(queue))
+    await asyncio.sleep(0)
+    asyncio.get_running_loop().call_soon(audio.feed, frame)
+    assert await pending == frame
+    assert audio._queued_bytes == 0
+    assert await audio._next_microphone_frame(queue) == bytes(3200)
+
+
+async def test_one_second_of_desktop_frames_survives_a_busy_reader(served):
+    audio, _speaker, client = served
+    await client.open_microphone()
+    await asyncio.wait_for(audio.taken.wait(), 2)
+    frames = [tone(0.01, i) for i in range(1, 101)]
+    for frame in frames:
+        audio.feed(frame)
+    assert await client.heard(32_000) == b"".join(frames)
+
+
+async def test_catch_up_frames_are_bounded_by_duration(served):
+    audio, _speaker, client = served
+    await client.open_microphone()
+    await asyncio.wait_for(audio.taken.wait(), 2)
+    frames = [tone(0.04, i) for i in range(1, 61)]
+    for frame in frames:
+        audio.feed(frame)
+    assert await client.heard(64_000) == b"".join(frames[-50:])
+
+
 async def test_a_reader_that_falls_behind_loses_the_oldest_audio(served, monkeypatch):
     monkeypatch.setattr(client_audio, "_MIC_QUEUE", 2)
     audio, _speaker, client = served
@@ -187,6 +221,50 @@ async def test_talking_over_the_answer_drops_the_rest_of_it(served):
     # Nothing is left to finish once the answer was dropped.
     await asyncio.sleep(0.3)
     assert [event[0] for event in speaker.events] == ["play", "clear"]
+
+
+async def test_barge_in_clear_is_not_blocked_while_previous_answer_drains(monkeypatch):
+    """A ``C`` frame arriving while ``finish`` drains the speaker must run at once."""
+    monkeypatch.setattr(client_audio, "_HELLO_WAIT", 0.05)
+    monkeypatch.setattr(client_audio, "_ANSWER_GAP", 0.08)
+    finish_started = asyncio.Event()
+    release_finish = asyncio.Event()
+    clear_seen = asyncio.Event()
+    events: list[str] = []
+
+    async def play(_pcm: bytes, _rate: int) -> None:
+        events.append("play")
+
+    async def finish() -> None:
+        events.append("finish:start")
+        finish_started.set()
+        await release_finish.wait()
+        events.append("finish:end")
+
+    async def clear() -> None:
+        events.append("clear")
+        clear_seen.set()
+        release_finish.set()
+
+    audio = ClientAudio(play, finish, clear)
+    client = FakeCallClient(await audio.start())
+    try:
+        assert await client.open_speaker() == ACCEPTED
+        await client.say(b"\x01\x00" * 40)
+        await asyncio.wait_for(finish_started.wait(), 2)
+        await client.clear()
+        await asyncio.wait_for(clear_seen.wait(), 1)
+        assert "clear" in events
+        assert events.index("clear") > events.index("finish:start")
+    finally:
+        release_finish.set()
+        await client.close()
+        await audio.close()
+
+
+def test_default_answer_gap_tolerates_brief_mid_sentence_pauses() -> None:
+    """Natural phrasing pauses (< 1 s) must not prematurely end an answer."""
+    assert client_audio._ANSWER_GAP >= 1.0
 
 
 async def test_frames_of_a_kind_the_app_does_not_know_are_skipped(served):

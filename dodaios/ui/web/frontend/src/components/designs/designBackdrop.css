@@ -20,7 +20,6 @@
 .design-backdrop > span {
   position: absolute;
   display: block;
-  will-change: transform;
 }
 
 /* --- glow: four soft lights drifting on their own paths ----------------- */
@@ -131,7 +130,6 @@
   width: 1px;
   height: 1px;
   border-radius: 50%;
-  will-change: opacity;
   animation-name: design-twinkle;
   animation-timing-function: ease-in-out;
   animation-iteration-count: infinite;
@@ -211,8 +209,10 @@
   100% { transform: translate3d(0, var(--snow-tile), 0); }
 }
 
-.design-backdrop[data-still="true"] > span {
-  animation-play-state: paused;
+.design-backdrop[data-still="true"] > span,
+html[data-window-paused="true"] .design-backdrop > span {
+  animation-play-state: paused !important;
+  will-change: auto;
 }
 
 @media (prefers-reduced-motion: reduce) {

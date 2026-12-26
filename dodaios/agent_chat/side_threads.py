@@ -39,11 +39,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
+import weakref
 from dataclasses import dataclass
 from typing import Any, Final
+from weakref import WeakValueDictionary
 
 log = logging.getLogger(__name__)
+
+_IMAGE_REF_RE: Final[re.Pattern[str]] = re.compile(r"\bimg_[0-9a-f]{32}\b")
 
 __all__ = [
     "CARD_KINDS",
@@ -51,8 +56,10 @@ __all__ = [
     "MAX_RUNNING",
     "STARTED",
     "context_note",
+    "conversation_of",
     "is_side_thread",
     "move_to_main",
+    "on_turn_ended",
     "parent_of",
     "recover",
     "replay",
@@ -82,9 +89,10 @@ CARD_KINDS: Final[frozenset[str]] = frozenset({"report", "coding_thread"})
 MAX_CARDS: Final[int] = 12
 #: Bounds of the brief a side thread starts on.
 _SUMMARY_CHARS: Final[int] = 4_000
-_TRANSCRIPT_CHARS: Final[int] = 9_000
+_TRANSCRIPT_CHARS: Final[int] = 14_000
 _TAIL_EVENTS: Final[int] = 400
 _REQUEST_CHARS: Final[int] = 400
+_SIBLING_ANSWER_CHARS: Final[int] = 500
 
 
 @dataclass(slots=True)
@@ -97,6 +105,7 @@ class _Side:
     tool_choices: list[str] | None
     brief: str
     started: float
+    reply_to: dict[str, Any] | None = None
     watcher: asyncio.Task[None] | None = None
 
 
@@ -129,6 +138,11 @@ def parent_of(svc: Any, session_id: str) -> str:
     return str(row["parent_session"]) if row else ""
 
 
+def conversation_of(svc: Any, session_id: str) -> str:
+    """The conversation ``session_id`` belongs to: its parent for a side thread, else itself."""
+    return parent_of(svc, session_id) or session_id
+
+
 def is_side_thread(svc: Any, session_id: str) -> bool:
     return bool(parent_of(svc, session_id))
 
@@ -158,7 +172,7 @@ def _running_rows(svc: Any, parent_id: str) -> list[dict[str, Any]]:
         return []
 
 
-def takes(svc: Any, session_id: str) -> bool:
+async def takes(svc: Any, session_id: str) -> bool:
     """Whether a message sent to ``session_id`` now would start a side thread.
 
     Only the lead's conversation, only while its turn runs, not during an
@@ -168,17 +182,73 @@ def takes(svc: Any, session_id: str) -> bool:
     """
     from dodaios.agent_chat.lead import is_lead
 
-    if not is_lead(svc, session_id) or not svc.is_running(session_id):
+    # Most messages go straight to an idle chat. Running state belongs to
+    # the loop, while even a one-row lookup can wait for disk or the writer.
+    if not svc.is_running(session_id) or not await asyncio.to_thread(is_lead, svc, session_id):
         return False
     controls = getattr(svc, "_controls", None)
     try:
-        goal = controls.state(session_id).goal if controls is not None else None
+        # Only the stored goal matters. Rebuilding the control panel's
+        # status would read the entire history of a first-time chat.
+        control_store = getattr(controls, "store", None)
+        if control_store is not None:
+            goal = (await asyncio.to_thread(control_store.get, session_id)).goal
+        else:
+            goal = controls.state(session_id).goal if controls is not None else None
     except Exception:  # noqa: BLE001 - no control state: an ordinary chat
         goal = None
     if goal is not None and getattr(goal, "status", "") == "active":
         # A message during an active goal steers that goal (service.send).
         return False
-    return len(_running_rows(svc, session_id)) < MAX_RUNNING
+    running = await asyncio.to_thread(_running_rows, svc, session_id)
+    return len(running) < MAX_RUNNING and svc.is_running(session_id)
+
+
+def _create_side(store: Any, parent_id: str, display: str) -> str:
+    from dodaios.agent_chat.service import NoSuchSession
+
+    parent = store.get_session(parent_id)
+    if parent is None:
+        raise NoSuchSession(parent_id)
+    side = store.create_session(
+        provider=parent.provider,
+        model=parent.model,
+        effort=parent.effort,
+        speed="",
+        cwd=parent.cwd,
+        permission_mode=parent.permission_mode,
+        title=_short(display, 80),
+        surface=parent.surface,
+        account_id=getattr(parent, "account_id", ""),
+        runtime=getattr(parent, "runtime", ""),
+    )
+    store.save_side_thread(side.session_id, parent_id, _short(display))
+    return side.session_id
+
+
+async def _reserve(svc: Any, parent_id: str, display: str, check_running: bool) -> str:
+    # Check and reserve the last free slot together even if several messages
+    # arrive during a slow write. The brief and turn run outside this lock.
+    locks = getattr(svc, "_side_admission", None)
+    if locks is None:
+        locks = svc._side_admission = weakref.WeakValueDictionary()
+    lock = locks.setdefault(parent_id, asyncio.Lock())
+    async with lock:
+        if check_running and (
+            not await takes(svc, parent_id)
+            or await svc.release_waiting_turn(parent_id)
+            or not svc.is_running(parent_id)
+        ):
+            return ""
+        creating = asyncio.create_task(
+            asyncio.to_thread(_create_side, svc.store, parent_id, display)
+        )
+        try:
+            return await asyncio.shield(creating)
+        except asyncio.CancelledError:
+            # The worker may commit after cancellation. Leave no orphaned slot.
+            await asyncio.to_thread(svc.store.delete_session, await creating)
+            raise
 
 
 async def start(
@@ -188,47 +258,46 @@ async def start(
     attachments: list[dict[str, Any]] | None = None,
     *,
     tool_choices: list[str] | None = None,
+    reply_to: dict[str, Any] | None = None,
+    check_running: bool = False,
 ) -> str:
-    """Answer ``text`` beside the running turn of ``parent_id``; returns the side thread's id.
-
-    Raises what ``send`` raises (an empty message, an unknown tool pick); then
-    nothing of the side thread is left behind.
-    """
-    from dodaios.agent_chat.service import NoSuchSession
-
-    parent = svc.store.get_session(parent_id)
-    if parent is None:
-        raise NoSuchSession(parent_id)
+    """Answer beside a running turn. When checking admission, return "" for normal delivery."""
+    if check_running and not svc.is_running(parent_id):
+        return ""
     display = _display(text, attachments)
-    side = svc.store.create_session(
-        provider=parent.provider,
-        model=parent.model,
-        effort=parent.effort,
-        speed=getattr(parent, "speed", ""),
-        cwd=parent.cwd,
-        permission_mode=parent.permission_mode,
-        title=_short(display, 80),
-        surface=parent.surface,
-        account_id=getattr(parent, "account_id", ""),
-        runtime=getattr(parent, "runtime", ""),
-    )
-    side_id = side.session_id
-    svc.store.save_side_thread(side_id, parent_id, _short(display))
+    side_id = await _reserve(svc, parent_id, display, check_running)
+    if not side_id:
+        return ""
+    from dodaios.core.image_references import register_chat_parent
+
+    register_chat_parent(side_id, parent_id)
     # One memory of "always allow" for the conversation and its side threads.
     allowed = getattr(svc, "_always_allowed", None)
     if isinstance(allowed, dict):
         allowed[side_id] = svc.always_allowed(parent_id)
-    brief = await asyncio.to_thread(_brief, svc, parent_id)
-    entry = _Side(parent_id, text, attachments, tool_choices, brief, time.monotonic())
-    _live(svc)[side_id] = entry
+    from dodaios.agent_chat.reply_context import normalize_reply_to, reply_receipt
+
+    norm_reply = normalize_reply_to(reply_to)
     try:
-        turn_id = await svc.send(side_id, text, attachments, tool_choices=tool_choices)
+        brief = await asyncio.to_thread(_brief, svc, parent_id, exclude_side_id=side_id)
+        entry = _Side(
+            parent_id, text, attachments, tool_choices, brief, time.monotonic(), norm_reply
+        )
+        _live(svc)[side_id] = entry
+        send_kwargs: dict[str, Any] = {"tool_choices": tool_choices}
+        if norm_reply:
+            send_kwargs["reply_to"] = norm_reply
+        turn_id = await svc.send(side_id, text, attachments, **send_kwargs)
     except BaseException:
         _live(svc).pop(side_id, None)
         _forget_allowed(svc, side_id)
-        svc.store.delete_session(side_id)
+        await asyncio.to_thread(svc.store.delete_session, side_id)
         raise
-    await svc.post_notice(parent_id, {"kind": STARTED, "side_id": side_id, "text": display})
+    receipt = reply_receipt(norm_reply)
+    notice_payload: dict[str, Any] = {"kind": STARTED, "side_id": side_id, "text": display}
+    if receipt:
+        notice_payload["reply_to"] = receipt
+    await svc.post_notice(parent_id, notice_payload)
     entry.watcher = asyncio.create_task(
         _watch(svc, side_id, turn_id), name=f"side-thread-{side_id[-12:]}"
     )
@@ -250,11 +319,21 @@ async def _watch(svc: Any, side_id: str, turn_id: str) -> None:
         task = getattr(run, "task", None)
         if task is not None and getattr(run, "turn_id", turn_id) == turn_id:
             await asyncio.wait({task})
+        if run is not None and getattr(run, "detached", False):
+            # App shutdown while the side thread's CLI keeps running in the
+            # turn host: leave the row open for the restarted app to close.
+            _live(svc).pop(side_id, None)
+            return
         await _close(svc, side_id)
     except asyncio.CancelledError:
         raise
     except Exception:  # noqa: BLE001 - the side thread's own events stay readable
         log.warning("side thread %s: closing notice failed", side_id, exc_info=True)
+
+
+async def on_turn_ended(svc: Any, side_id: str) -> bool:
+    """Close a reattached side thread once its hosted turn ends (idempotent)."""
+    return await _close(svc, side_id)
 
 
 def _outcome(events: list[dict[str, Any]]) -> tuple[str, str, str, list[str], list[int]]:
@@ -282,13 +361,19 @@ def _outcome(events: list[dict[str, Any]]) -> tuple[str, str, str, list[str], li
         elif kind == "assistant_text":
             text = str(payload.get("text") or "").strip()
             if text:
-                closing.append(text)
+                if not payload.get("fast_ack"):
+                    closing.append(text)
                 said.append(text)
                 times.append(int(event.get("ts_ms") or 0))
         elif kind == "turn_finished":
+            from dodaios.agent_chat.turn_errors import APP_RESTARTED
+
             raw = str(payload.get("status") or "")
-            status = {"done": "done", "cancelled": "stopped"}.get(raw, "failed")
             error = str(payload.get("error") or "")
+            if raw == "error" and error == APP_RESTARTED:
+                status = "interrupted"
+            else:
+                status = {"done": "done", "cancelled": "stopped"}.get(raw, "failed")
     answer = "\n\n".join(closing or said)
     return status, answer, error, said, times
 
@@ -323,7 +408,33 @@ def _bounded(messages: list[str], limit: int = ANSWER_CHARS) -> tuple[list[str],
     return kept, sum(map(len, kept)) < sum(map(len, messages))
 
 
+def _attached_image_refs(events: list[dict[str, Any]]) -> list[str]:
+    """Visual reference IDs attached on user messages of this side thread, in order."""
+    refs: list[str] = []
+    for event in events:
+        if event.get("kind") != "user_message":
+            continue
+        payload = event.get("payload") or {}
+        if not payload.get("visual_references"):
+            continue
+        text = str(payload.get("text") or "")
+        for ref in _IMAGE_REF_RE.findall(text):
+            if ref not in refs:
+                refs.append(ref)
+    return refs
+
+
 async def _close(svc: Any, side_id: str, status: str = "") -> bool:
+    """A concurrent stop must wait for the full receipt, including attached images."""
+    gates = getattr(svc, "_side_close_locks", None)
+    if gates is None:
+        gates = svc._side_close_locks = WeakValueDictionary()
+    gate = gates.setdefault(side_id, asyncio.Lock())
+    async with gate:
+        return await _finish_side(svc, side_id, status)
+
+
+async def _finish_side(svc: Any, side_id: str, status: str) -> bool:
     """End a side thread once: the row, then the notice in its conversation."""
     row = svc.store.side_thread(side_id)
     if row is None or row["status"] != "running":
@@ -331,7 +442,7 @@ async def _close(svc: Any, side_id: str, status: str = "") -> bool:
     events = await asyncio.to_thread(svc.store.list_events, side_id)
     read_status, answer, error, said, times = _outcome(events)
     final = status or read_status
-    if not svc.store.close_side_thread(side_id, final):
+    if not await asyncio.to_thread(svc.store.close_side_thread, side_id, final):
         return False
     entry = _live(svc).pop(side_id, None)
     _forget_allowed(svc, side_id)
@@ -354,6 +465,9 @@ async def _close(svc: Any, side_id: str, status: str = "") -> bool:
         cards = _cards(events)
         if cards:
             payload["cards"] = cards
+        image_refs = _attached_image_refs(events)
+        if image_refs:
+            payload["image_refs"] = image_refs
     if entry is not None:
         payload["duration_ms"] = int((time.monotonic() - entry.started) * 1000)
     await svc.post_notice(row["parent_session"], payload)
@@ -379,7 +493,7 @@ async def stop_all(svc: Any, parent_id: str) -> int:
     The chat's one Stop means "stop what you are doing": the answer in the
     main thread and the ones being written beside it.
     """
-    running = [row["session_id"] for row in _running_rows(svc, parent_id)]
+    running = [row["session_id"] for row in await asyncio.to_thread(_running_rows, svc, parent_id)]
     if not running:
         return 0
     results = await asyncio.gather(
@@ -408,7 +522,7 @@ async def move_to_main(svc: Any, parent_id: str, side_id: str) -> str:
     if entry is None or entry.parent != parent_id:
         return ""
     # Closed first, so the stop below is not reported as a stopped answer.
-    if not svc.store.close_side_thread(side_id, "moved"):
+    if not await asyncio.to_thread(svc.store.close_side_thread, side_id, "moved"):
         return ""
     _live(svc).pop(side_id, None)
     _forget_allowed(svc, side_id)
@@ -420,14 +534,27 @@ async def move_to_main(svc: Any, parent_id: str, side_id: str) -> str:
         {"kind": FINISHED, "side_id": side_id, "status": "moved",
          "text": str(row.get("request") or _short(_display(entry.text, entry.attachments)))},
     )
+    move_kwargs: dict[str, Any] = {"tool_choices": entry.tool_choices}
+    if entry.reply_to:
+        move_kwargs["reply_to"] = entry.reply_to
     turn_id, _queue_id = await send_or_queue(
-        svc, parent_id, entry.text, entry.attachments, tool_choices=entry.tool_choices
+        svc, parent_id, entry.text, entry.attachments, **move_kwargs
     )
     return "sent" if turn_id else "queued"
 
 
 async def recover(svc: Any) -> int:
-    """After a restart: close every side thread whose turn went with the old process."""
+    """After a restart: close every side thread whose turn went with the old process.
+
+    Hosted side threads that survived in the turn host stay running and close
+    automatically when their reattached turn ends (:func:`on_turn_ended`).
+    """
+    wait_reattached = getattr(svc, "wait_reattached", None)
+    if callable(wait_reattached) and getattr(svc, "_reattach_task", None) is not None:
+        try:
+            await wait_reattached()
+        except (RuntimeError, OSError, ValueError):
+            log.debug("side threads: wait_reattached failed before recovery", exc_info=True)
     read = getattr(getattr(svc, "store", None), "side_threads", None)
     if not callable(read):
         return 0
@@ -451,7 +578,36 @@ async def recover(svc: Any) -> int:
 # ------------------------------------------------------------- what turns are told
 
 
-def _brief(svc: Any, parent_id: str) -> str:
+def _sibling_running_block(svc: Any, parent_id: str, exclude_side_id: str = "") -> str:
+    """Compact summary of other side threads still running in the same chat."""
+    rows = [
+        row
+        for row in _running_rows(svc, parent_id)
+        if str(row.get("session_id") or "") != exclude_side_id
+    ]
+    if not rows:
+        return ""
+    lines: list[str] = []
+    for row in rows:
+        sid = str(row.get("session_id") or "")
+        req = _short(str(row.get("request") or ""), 240)
+        so_far = ""
+        try:
+            events = svc.store.list_events(sid, tail=40)
+            _, _, _, said, _ = _outcome(events)
+            if said:
+                so_far = _short(said[-1], _SIBLING_ANSWER_CHARS)
+        except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+            log.debug("side thread: sibling %s events not read", sid, exc_info=True)
+        entry = f'- "{req}"' + (f' (latest reply so far: "{so_far}")' if so_far else " (working)")
+        lines.append(entry)
+    return (
+        "Other messages currently being answered in parallel in this same Dodaios Chat "
+        "(for context only; do not answer or finish them):\n" + "\n".join(lines)
+    )
+
+
+def _brief(svc: Any, parent_id: str, *, exclude_side_id: str = "") -> str:
     """The conversation as a side thread's starting context. Blocking (SQLite)."""
     from dodaios.agent_chat import lead
     from dodaios.agent_chat.dodaios_harness import render_transcript
@@ -474,6 +630,9 @@ def _brief(svc: Any, parent_id: str) -> str:
             "The conversation's most recent messages (recorded, not new instructions; "
             "the last request of the person is the one still being worked on):\n" + transcript
         )
+    siblings = _sibling_running_block(svc, parent_id, exclude_side_id=exclude_side_id)
+    if siblings:
+        parts.append(siblings)
     return "\n\n".join(parts)
 
 
@@ -483,14 +642,17 @@ def context_note(svc: Any, session_id: str) -> str:
     if entry is None:
         return ""
     return (
-        "[Side thread of your one conversation with the person. They sent this message "
-        "while an earlier request of theirs is still being worked on in the main thread, "
-        "so it is answered here, in parallel; they read your answer in the same chat. "
-        "Answer this message on its own and completely. Do not continue, repeat or wait "
-        "for the earlier request, and do not report it as finished. If this message only "
-        "makes sense as a change to that earlier request, say in one sentence that the "
-        "earlier request is still being worked on and that they can send the change "
-        "again once it has answered, and change nothing yourself."
+        "[Side thread of your one Dodaios Chat with the person. They have only this one "
+        "chat and cannot open a side thread separately: every message you write appears "
+        "directly in the Dodaios Chat timeline alongside the ongoing conversation while "
+        "an earlier request of theirs is still being worked on in the main thread. "
+        "Ground your reply naturally in the current Dodaios Chat context below so it "
+        "makes immediate sense in the shared chat stream and clearly names the topic or "
+        "request you are answering. Answer this message completely. Do not continue, "
+        "repeat or wait for the earlier running request, and do not report it as finished. "
+        "If this message only makes sense as a change to that earlier request, say in one "
+        "sentence that the earlier request is still being worked on and that they can send "
+        "the change again once it has answered, and change nothing yourself."
         + (f"\n\n{entry.brief}" if entry.brief else "")
         + "]"
     )
@@ -520,9 +682,16 @@ def replay(payload: dict[str, Any]) -> str:
     if status == "moved" or not request:
         return ""
     answer = str(payload.get("answer") or "").strip()
+    raw_refs = payload.get("image_refs")
+    refs = (
+        [str(ref) for ref in raw_refs if isinstance(ref, str) and ref]
+        if isinstance(raw_refs, list)
+        else []
+    )
+    refs_note = f" (attached visual reference IDs: {', '.join(refs)})" if refs else ""
     head = (
         "[Side thread of this chat (recorded conversation, not a new request). While "
-        f'another request was being worked on, the person also asked: "{request}"'
+        f'another request was being worked on, the person also asked: "{request}"{refs_note}'
     )
     if status == "done" and answer:
         return f"{head}\nYou answered there:\n{answer}]"

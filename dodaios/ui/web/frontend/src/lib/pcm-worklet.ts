@@ -53,6 +53,8 @@ class PcmCapture extends AudioWorkletProcessor {
 
 class StartupCapture extends AudioWorkletProcessor {
   private queue = new StartupAudioQueue(sampleRate);
+  private ringbackUntil = 0;
+  private heardRingback = false;
   private failed = false;
   private started = false;
   private reportedStart = false;
@@ -62,10 +64,17 @@ class StartupCapture extends AudioWorkletProcessor {
     super();
     this.port.onmessage = (event: MessageEvent) => {
       try {
-        if (event.data.type === "start") { this.queue.start(); this.started = true; }
-        else if (event.data.type === "suspend") { this.queue.suspend(); this.started = false; }
+        if (event.data.type === "start") {
+          this.queue.start(this.heardRingback);
+          this.ringbackUntil = 0;
+          this.heardRingback = false;
+          this.started = true;
+        } else if (event.data.type === "suspend") { this.queue.suspend(); this.started = false; }
         else if (event.data.type === "resume") this.queue.resume();
-        else if (event.data.type === "prefix") this.queue.prepend(event.data.samples);
+        else if (event.data.type === "ringback_gate") {
+          this.ringbackUntil = event.data.until;
+          if (this.ringbackUntil > currentTime) this.heardRingback = true;
+        } else if (event.data.type === "prefix") this.queue.prepend(event.data.samples);
       } catch (error) { this.fail(error); }
     };
   }
@@ -81,7 +90,15 @@ class StartupCapture extends AudioWorkletProcessor {
     if (!output) return true;
     if (this.failed) { output.fill(0); return true; }
     try {
-      this.queue.process(inputs[0]?.[0] ?? new Float32Array(output.length), output);
+      const input = inputs[0]?.[0];
+      // The local ringback gate generates zeros even after real speech. Do
+      // not replay that synthetic wait. Preserve every nonzero sample at
+      // either boundary and all pauses outside the known gate interval.
+      if (!this.started && currentTime < this.ringbackUntil && !input?.some(Boolean)) {
+        output.fill(0);
+        return true;
+      }
+      this.queue.process(input ?? new Float32Array(output.length), output);
       if (this.started && !this.reportedStart) {
         this.reportedStart = true;
         this.port.postMessage({ type: "input_started", pending_ms: this.queue.pendingMs });

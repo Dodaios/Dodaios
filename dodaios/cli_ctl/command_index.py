@@ -113,7 +113,6 @@ COMMAND_INDEX: dict[str, tuple[str, ...]] = {
     ),
     "commands": ("list", "show <id>"),
     "computer-use": ("start", "list", "show <id>", "cancel <id>", "cancel-all"),
-    "conductor": ("list", "show <id>", "add", "run <id>", "toggle <id>", "delete <id>"),
     "friends": (
         "list",
         "show <name>",

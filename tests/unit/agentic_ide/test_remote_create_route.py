@@ -2,12 +2,20 @@
 
 ``POST /terminals`` must tell "omitted" (run where the neighbours run) from an
 explicit ``null`` (this machine): collapsing the two sent a new pane of a
-remote workspace to the wrong place. A server that cannot take the panes
-answers 502 with the reason, and nothing is left behind.
+remote workspace to the wrong place.
+
+The folder is copied to the computer AFTER the answer: a request that waited
+for it held the new-workspace dialog on "Copying the folder..." for minutes.
+How the copy ended arrives on the bus instead — ``placed`` with what stayed
+here, or ``place_failed`` with the reason, and then nothing is left behind.
 """
 
 from __future__ import annotations
 
+import asyncio
+import threading
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -50,10 +58,30 @@ def far(monkeypatch: pytest.MonkeyPatch) -> RemotePool:
     return pool
 
 
+class Bus:
+    """Records what the routes announce."""
+
+    def __init__(self) -> None:
+        self.events: list[Any] = []
+
+    async def publish(self, event: Any) -> None:
+        self.events.append(event)
+
+    def said(self, reason: str, timeout_s: float = 5.0) -> Any:
+        """The first announcement for ``reason``, waiting for the background copy."""
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            for event in self.events:
+                if event.reason == reason:
+                    return event
+            time.sleep(0.01)
+        raise AssertionError(f"nothing announced {reason!r}: {[e.reason for e in self.events]}")
+
+
 @pytest.fixture
 def client(
     far: RemotePool, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
-) -> tuple[TestClient, Registry]:
+) -> Iterator[tuple[TestClient, Registry, Bus]]:
     from dodaios.agentic_ide import recents
     from dodaios.ui.web import agentic_ide_routes
 
@@ -65,7 +93,12 @@ def client(
     monkeypatch.setattr(agentic_ide_routes, "get_registry", lambda: registry)
     app = FastAPI()
     app.include_router(agentic_ide_routes.router)
-    return TestClient(app), registry
+    bus = Bus()
+    app.state.bus = bus
+    # One event loop for the whole test, so the copy that runs after an answer
+    # keeps running instead of dying with a per-request loop.
+    with TestClient(app) as http:
+        yield http, registry, bus
 
 
 def _open(client: TestClient, folder: Path, **extra: Any) -> Any:
@@ -75,24 +108,39 @@ def _open(client: TestClient, folder: Path, **extra: Any) -> Any:
     )
 
 
-def test_a_workspace_on_a_computer_reports_what_stayed_here(
-    client: tuple[TestClient, Registry], tmp_path: Path
+def test_a_workspace_on_a_computer_answers_before_the_copy_and_says_what_stayed_here(
+    client: tuple[TestClient, Registry, Bus], far: RemotePool, tmp_path: Path, monkeypatch: Any
 ) -> None:
-    http, registry = client
+    http, registry, bus = client
+    gate = threading.Event()
 
+    async def slow_push(_pool: object, folder: Path) -> remote.Placement:
+        # Held until the answer is in: a route that waits for the copy never answers.
+        await asyncio.to_thread(gate.wait, 10)
+        return remote.Placement("/home/u/jarvis-workspaces/app-1", "f" * 40, (".env",))
+
+    monkeypatch.setattr(remote, "push_code", slow_push)
     response = _open(http, tmp_path, computer_id="c_1")
+    copied_before_the_answer = gate.is_set()
+    gate.set()
 
     assert response.status_code == 200, response.text
-    assert ".env" in response.json()["message"]
+    assert not copied_before_the_answer
     [workspace] = registry.sessions
     assert workspace.terminals[0].computer_id == "c_1"
+    placed = bus.said("placed")
+    assert placed.session_id == workspace.id
+    assert ".env" in placed.message
+    assert workspace.terminals[0].remote_folder == "/home/u/jarvis-workspaces/app-1"
+    assert workspace.terminals[0].placing == ""
 
 
 def test_omitted_follows_the_workspace_and_null_means_this_machine(
-    client: tuple[TestClient, Registry], tmp_path: Path
+    client: tuple[TestClient, Registry, Bus], tmp_path: Path
 ) -> None:
-    http, registry = client
+    http, _registry, bus = client
     workspace_id = _open(http, tmp_path, computer_id="c_1").json()["session"]["id"]
+    bus.said("placed")
 
     followed = http.post("/api/agentic-ide/terminals", json={"workspace_id": workspace_id})
     here = http.post(
@@ -104,14 +152,32 @@ def test_omitted_follows_the_workspace_and_null_means_this_machine(
     assert here.json()["terminal"]["computer_id"] == ""
 
 
-def test_a_server_that_cannot_take_the_panes_answers_502_and_keeps_nothing(
-    client: tuple[TestClient, Registry], far: RemotePool, tmp_path: Path
+def test_a_server_that_cannot_take_the_panes_says_why_and_keeps_nothing(
+    client: tuple[TestClient, Registry, Bus], far: RemotePool, tmp_path: Path
 ) -> None:
-    http, registry = client
+    http, registry, bus = client
     far.missing = "missing:Claude Code\n"
 
     response = _open(http, tmp_path, computer_id="c_1")
 
-    assert response.status_code == 502
-    assert "not installed" in response.json()["detail"]
+    assert response.status_code == 200, response.text
+    failed = bus.said("place_failed")
+    assert "not installed" in failed.message
     assert registry.sessions == []
+
+
+def test_a_pane_added_on_a_computer_that_cannot_take_it_goes_again(
+    client: tuple[TestClient, Registry, Bus], far: RemotePool, tmp_path: Path
+) -> None:
+    http, registry, bus = client
+    workspace_id = _open(http, tmp_path).json()["session"]["id"]
+    far.missing = "missing:Claude Code\n"
+
+    added = http.post(
+        "/api/agentic-ide/terminals", json={"workspace_id": workspace_id, "computer_id": "c_1"}
+    )
+
+    assert added.status_code == 200, added.text
+    assert "not installed" in bus.said("place_failed").message
+    [workspace] = registry.sessions
+    assert len(workspace.terminals) == 1, "the pane that could never start is gone"

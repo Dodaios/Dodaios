@@ -299,9 +299,31 @@ class SessionRecorder:
         Defensive: swallow every exception — the bus does catch itself,
         but we definitely don't want error-log spam per voice turn.
         """
+        # During a call the wildcard bus also carries terminal output, meters
+        # and other high-rate events. Do not put no-op work ahead of captions.
+        # Polished transcripts update the turn without their own raw row.
+        if (type(event).__name__ not in _RAW_EVENT_KINDS
+                and not isinstance(event, TranscriptPolished)):
+            return
+        # Fast-path skip when idle: avoid acquiring the lock and hopping onto
+        # the worker thread pool for every non-voice bus event (TerminalOutput,
+        # IDE pane updates, etc.). Guarded by `not self._dispatch_lock.locked()`
+        # so an in-flight VoiceSessionStarted on the worker thread cannot race.
+        if (
+            self._state is None
+            and not self._dispatch_lock.locked()
+            and not isinstance(event, (VoiceSessionStarted, VoiceSessionEnded))
+            and not (isinstance(event, SpeechSpoken) and self._afterglow is not None)
+        ):
+            return
         try:
             async with self._dispatch_lock:
-                await asyncio.to_thread(self._dispatch_serialized, event)
+                if isinstance(event, (VoiceSessionStarted, VoiceTurnStarted)):
+                    from dodaios.core.voice_startup import run_startup_io
+
+                    await run_startup_io(self._dispatch_serialized, event)
+                else:
+                    await asyncio.to_thread(self._dispatch_serialized, event)
         except Exception as exc:  # noqa: BLE001
             log.warning(
                 "SessionRecorder dispatch failed",
@@ -524,6 +546,12 @@ class SessionRecorder:
             session_id=self._state.record_id,
             voice_mode=VOICE_MODE_REALTIME,
         )
+        lang = str(getattr(event, "language", "") or "").strip()
+        if lang:
+            self._store.update_session_language(
+                session_id=self._state.record_id,
+                language=lang,
+            )
 
     def _on_session_ended(self, event: VoiceSessionEnded) -> None:
         if self._state is None:
@@ -1082,7 +1110,8 @@ class SessionRecorder:
     def _maybe_append_raw(self, event: Event, kind: str) -> None:
         if self._state is None:
             return
-        if kind == "VoiceTranscriptUpdated" and getattr(event, "session_id", "") != self._state.session_id:
+        if (kind == "VoiceTranscriptUpdated"
+                and getattr(event, "session_id", "") != self._state.session_id):
             return
         if kind not in _RAW_EVENT_KINDS:
             return

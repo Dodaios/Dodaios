@@ -142,7 +142,7 @@ async def test_a_turn_that_ends_with_no_app_attached_is_spooled_for_the_next_sta
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(turn_host, "_IDLE_POLL_S", 0.05)
-    host, task, port = await _start_host(tmp_path, idle_exit_s=0.2)
+    host, task, port = await _start_host(tmp_path)
     client = await _client(port)
     await client.spawn(
         [sys.executable, "-c", "print('a', flush=True)"],
@@ -152,6 +152,8 @@ async def test_a_turn_that_ends_with_no_app_attached_is_spooled_for_the_next_sta
         keep_stdin=False,
         meta={"turn_id": "t2"},
     )
+    # Only shorten the idle window once startup and the handshake have finished.
+    monkeypatch.setattr(host, "_idle_exit_s", 0.2)
     client.detach()
     await asyncio.wait_for(task, timeout=15)  # idle: spools and exits on its own
     del host
@@ -282,7 +284,12 @@ async def test_a_restarted_app_carries_on_the_thread_turn_the_host_kept(
     monkeypatch.setattr(turn_host_client, "spool_dir", lambda: tmp_path / "spool")
     monkeypatch.setattr(turn_host_client, "_host_alive", lambda state: False)
 
+    # A worker can schedule reattachment before run_sync returns to the
+    # caller. Observe the reservation while the host lookup is still pending.
+    host_reply = asyncio.Event()
+
     async def no_live_host(*, start: bool = True) -> None:
+        await host_reply.wait()
         return None
 
     monkeypatch.setattr(turn_host_client, "get_client", no_live_host)
@@ -309,7 +316,10 @@ async def test_a_restarted_app_carries_on_the_thread_turn_the_host_kept(
 
         svc = await anyio.to_thread.run_sync(lambda: AgentChatService(AgentChatStore(db)))
     # Held as running until the host was asked: no second CLI on the conversation.
-    assert svc.is_running(kept.session_id) and svc.is_running(lost.session_id)
+    try:
+        assert svc.is_running(kept.session_id) and svc.is_running(lost.session_id)
+    finally:
+        host_reply.set()
     await svc.wait_reattached()
     run = svc._running.get(kept.session_id)
     if run is not None and run.task is not None:
@@ -387,7 +397,9 @@ async def test_a_restarted_app_asks_again_on_the_card_already_on_screen(
     ]
     record = _spool_record(tmp_path, session_id=sid, turn_id="t1", acked=2)
     record["stdout"] = [json.dumps(line) for line in lines]
-    Path(record["spool_path"]).write_text(json.dumps(record), encoding="utf-8")
+    await asyncio.to_thread(
+        Path(record["spool_path"]).write_text, json.dumps(record), encoding="utf-8"
+    )
 
     svc = AgentChatService(AgentChatStore(db))
     await svc.wait_reattached()
@@ -791,6 +803,19 @@ async def test_an_app_attaching_after_the_host_closed_stdin_is_told_so(
         await _stop(host, task)
 
 
+def test_proxy_only_update_changes_host_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "turn_host.py"
+    source.write_bytes(b"host")
+    proxy = tmp_path / "turn_host_mcp_proxy.py"
+    proxy.write_bytes(b"old")
+    monkeypatch.setattr(turn_host, "__file__", str(source))
+    before = turn_host._build_id()
+    proxy.write_bytes(b"new")
+    assert turn_host._build_id() != before
+
+
 async def test_a_host_of_another_build_is_replaced_only_while_it_holds_no_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -825,6 +850,10 @@ async def test_a_host_of_another_build_is_replaced_only_while_it_holds_no_turn(
 
         monkeypatch.setattr(turn_host_client, "_open", reopen)
         monkeypatch.setattr(turn_host_client, "_client", old)
+        monkeypatch.setattr(turn_host_client, "host_available", lambda: True)
+        assert old.mcp_proxy_base_url()
+        assert await turn_host_client.ensure_mcp_proxy("http://127.0.0.1:47821") is None
+        assert old.connected and not old.holds_nothing()
         assert await turn_host_client._renew_outdated(old) is old  # a turn runs: it stays
         assert opened == []
 
@@ -877,7 +906,9 @@ def test_concurrent_first_requests_build_only_one_chat_service() -> None:
     assert all(svc is state.agent_chat for svc in services)
 
 
-async def test_reattaching_twice_hands_over_the_old_reader_without_killing_the_cli(tmp_path, monkeypatch):
+async def test_reattaching_twice_hands_over_the_old_reader_without_killing_the_cli(
+    tmp_path, monkeypatch
+):
     host, task, port = await _start_host(tmp_path)
     client = await _client(port)
     attach = host._attach
@@ -1570,6 +1601,105 @@ async def test_a_restarted_app_closes_the_question_cards_only_the_old_process_wa
     assert events[-1]["payload"]["status"] == "done"
 
 
+async def test_clock_sync_during_restart_keeps_parallel_threads_and_their_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app_host_mode: Any
+) -> None:
+    import psutil
+
+    from dodaios.terminal import pty_host_client
+
+    host, task, port = await _start_host(tmp_path)
+    state = tmp_path / "state.json"
+    monkeypatch.setattr(turn_host_client, "_state_path", lambda: state)
+    monkeypatch.setattr(turn_host_client, "spool_dir", lambda: tmp_path / "spool")
+    monkeypatch.setattr(turn_host_client, "_client", None)
+    # This test's process serves the real host protocol.
+    argv = ["python", "-m", turn_host_client.MODULE]
+    monkeypatch.setattr(psutil.Process, "cmdline", lambda self: argv)
+    recorded = json.loads(state.read_text(encoding="utf-8"))
+    assert recorded["create_time"] == psutil.Process().create_time()
+    shifted = recorded["boot_time"] - 6.516
+    monkeypatch.setattr(pty_host_client, "_current_boot_time", lambda: shifted)
+    store = AgentChatStore(tmp_path / "threads.db")
+    first = await _client(port)
+    threads = {}
+    child = (
+        "import json, sys\n"
+        "def item(kind, text):\n"
+        " print(json.dumps({'type':'item.completed','item':"
+        "{'id':text,'type':kind,'text':text}}), flush=True)\n"
+        "item('reasoning', 'missed')\n"
+        "sys.stdin.readline()\n"
+        "item('reasoning', 'live')\n"
+        "item('agent_message', 'finished')\n"
+        "print(json.dumps({'type':'turn.completed','usage':{}}), flush=True)\n"
+    )
+    try:
+        for i in range(2):
+            session = store.create_session(
+                provider="openai-codex", model="m", effort="", cwd=str(tmp_path), surface="agent"
+            )
+            sid = session.session_id
+            meta = {
+                "turn_id": f"t{i}",
+                "session_id": sid,
+                "runner": "codex-cli",
+                "shape": "codex",
+                "keep_stdin": True,
+                "started_at": time.time(),
+            }
+            store.append_event(sid, {"kind": "turn_started", "ts_ms": 1000, "payload": meta})
+            cli = await first.spawn(
+                [sys.executable, "-c", child],
+                cwd=str(tmp_path),
+                env=None,
+                stdin="",
+                keep_stdin=True,
+                meta=meta,
+            )
+            threads[sid] = cli.pid
+            # The old app read this line but detached before acknowledging it.
+            assert b"missed" in await asyncio.wait_for(cli.stdout.readline(), 10)
+        first.detach()
+        svc = AgentChatService(store)
+        streams = {sid: svc.subscribe(sid) for sid in threads}
+        assert all(svc.reports_running(sid) for sid in threads)
+        await asyncio.wait_for(svc.wait_reattached(), 10)
+
+        async def next_progress(sid: str) -> str:
+            async with asyncio.timeout(10):
+                while True:
+                    event = await streams[sid].get()
+                    assert event["kind"] != "turn_finished"
+                    if event["kind"] == "reasoning":
+                        return str(event["payload"]["text"])
+
+        for sid in threads:
+            assert await next_progress(sid) == "missed"
+        assert all(svc.reports_running(sid) for sid in threads)
+        assert svc.turns_a_restart_would_end() == []
+        client = await turn_host_client.get_client(start=False)
+        assert client is not None
+        assert {c.meta["session_id"]: c.pid for c in client.live()} == threads
+        for proc in client.live():
+            assert proc.stdin is not None
+            proc.stdin.write(b"go\n")
+        for sid in threads:
+            assert await next_progress(sid) == "live"
+            await _carried_on(svc, sid)
+            events = store.list_events(sid)
+            progress = [e["payload"]["text"] for e in events if e["kind"] == "reasoning"]
+            finishes = [e["payload"]["status"] for e in events if e["kind"] == "turn_finished"]
+            assert progress == ["missed", "live"]
+            assert finishes == ["done"]
+            assert not svc.reports_running(sid)
+    finally:
+        first.detach()
+        turn_host_client.detach_all()
+        await _stop(host, task)
+        store.close()
+
+
 async def test_a_transient_socket_drop_reconnects_and_keeps_the_turn_alive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1617,6 +1747,35 @@ async def test_a_transient_socket_drop_reconnects_and_keeps_the_turn_alive(
         turn_host_client.detach_all()
     finally:
         turn_host_client.detach_all()
+        await _stop(host, task)
+
+
+async def test_stop_during_session_cleanup_prevents_host_spawn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host, task, port = await _start_host(tmp_path)
+    cancel = asyncio.Event()
+    try:
+        client = await _client(port)
+
+        async def stop_during_cleanup(session_id: str) -> None:
+            cancel.set()
+
+        monkeypatch.setattr(client, "_kill_unattached_session_turns", stop_during_cleanup)
+        with pytest.raises(turn_host_client._SpawnCancelled):
+            await client.spawn(
+                [sys.executable, "-c", "pass"],
+                cwd=str(tmp_path),
+                env=None,
+                stdin=None,
+                keep_stdin=False,
+                meta={"session_id": "stopped"},
+                cancel=cancel,
+            )
+        assert not host._turns
+        assert client.holds_nothing()
+        client.detach()
+    finally:
         await _stop(host, task)
 
 
@@ -1723,7 +1882,7 @@ def test_non_host_process_does_not_seal_turns_owned_by_live_app(
 def test_non_host_process_preserves_agent_turns_when_recorded_turn_host_is_alive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """After an app crash while turn_host still runs, a non-host process leaves agent turns open."""
+    """After a crash while turn_host still runs, a non-host process leaves hosted turns open."""
     from dodaios.agent_chat.service_parts import restore as restore_mod
 
     db = tmp_path / "agent_chat.db"
@@ -1735,16 +1894,35 @@ def test_non_host_process_preserves_agent_turns_when_recorded_turn_host_is_alive
         cwd=str(tmp_path),
         surface="agent",
     )
-    jarvis_chat = store.create_session(
-        provider="claude-api", model="m", effort="medium", cwd=str(tmp_path), surface="jarvis"
+    jarvis_cli_chat = store.create_session(
+        provider="antigravity",
+        model="gemini-4-neon",
+        effort="medium",
+        cwd=str(tmp_path),
+        surface="jarvis",
+    )
+    jarvis_brain_chat = store.create_session(
+        provider="openai", model="gpt-4o", effort="medium", cwd=str(tmp_path), surface="jarvis"
     )
     store.append_event(
         agent_chat.session_id,
         {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-agent"}},
     )
     store.append_event(
-        jarvis_chat.session_id,
-        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-jarvis"}},
+        jarvis_cli_chat.session_id,
+        {
+            "kind": "turn_started",
+            "ts_ms": 1_000,
+            "payload": {"turn_id": "t-jarvis-cli", "runner": "agy-cli"},
+        },
+    )
+    store.append_event(
+        jarvis_brain_chat.session_id,
+        {
+            "kind": "turn_started",
+            "ts_ms": 1_000,
+            "payload": {"turn_id": "t-jarvis-brain", "runner": "brain"},
+        },
     )
     state_file = tmp_path / "turn_host.json"
     state_file.write_text(json.dumps({"pid": 4242, "port": 55555}), encoding="utf-8")
@@ -1768,11 +1946,12 @@ def test_non_host_process_preserves_agent_turns_when_recorded_turn_host_is_alive
     svc = AgentChatService(AgentChatStore(db))
     try:
         open_ids = {turn_id for _sid, turn_id, _s, _l in store.open_turns()}
-        # Hosted agent turn stays open for the next real app start; jarvis turn is sealed.
-        assert open_ids == {"t-agent"}
-        jarvis_end = store.list_events(jarvis_chat.session_id)[-1]
-        assert jarvis_end["kind"] == "turn_finished"
-        assert jarvis_end["payload"]["status"] == "error"
+        # Hosted agent and lead-CLI turns stay open for the next real app start;
+        # an in-process brain lead turn cannot be hosted and is sealed.
+        assert open_ids == {"t-agent", "t-jarvis-cli"}
+        brain_end = store.list_events(jarvis_brain_chat.session_id)[-1]
+        assert brain_end["kind"] == "turn_finished"
+        assert brain_end["payload"]["status"] == "error"
     finally:
         svc.store.close()
         store.close()

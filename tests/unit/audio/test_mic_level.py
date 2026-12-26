@@ -118,6 +118,13 @@ def test_quiet_laptop_mic_speech_is_clearly_visible():
     mic_level.reset_for_tests()
 
 
+def test_immediate_speech_on_fresh_normalizer_is_visible():
+    """Speaking immediately after clicking dictate (~0.006 RMS) must move the
+    bars on the first frames instead of waiting seconds for silence."""
+    meter = LevelNormalizer()
+    assert _push_frames(meter, 0.006, 4) > 0.20
+
+
 def test_meter_preserves_quiet_normal_and_loud_differences():
     """The display must follow volume instead of auto-gaining every new peak.
 
