@@ -9,7 +9,7 @@ Three guarantees keep work moving and asking rare:
 
 * When nobody answers for five minutes, the open questions take their
   recommendations, and the agent is told so. Closing the card does the same.
-* At most four questions per call and two calls per turn; beyond that the
+* At most six questions per call and two calls per turn; beyond that the
   agent gets its own recommendations back instead of another card.
 * A gate decides before any card (``agent_chat/ask_gate.py``): memory answers
   what it holds, a confident reversible action goes ahead, and every question

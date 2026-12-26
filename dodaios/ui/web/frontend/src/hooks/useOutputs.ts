@@ -109,8 +109,10 @@ export function useOutputsList() {
   return useQuery<OutputSummary[]>({
     queryKey: ["outputs"],
     queryFn: fetchOutputsList,
-    staleTime: 5_000,
-    refetchInterval: 3_000,
+    staleTime: 10_000,
+    refetchInterval: (query) =>
+      query.state.data?.some((run) => run.status === "running") ? 3_000 : 15_000,
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -239,6 +241,7 @@ export interface ArtifactsResponse {
 }
 
 export function useArtifactsForOutput(slug: string | null) {
+  const qc = useQueryClient();
   return useQuery<ArtifactsResponse>({
     queryKey: ["output-artifacts", slug],
     queryFn: async () => {
@@ -248,7 +251,12 @@ export function useArtifactsForOutput(slug: string | null) {
     },
     enabled: !!slug,
     staleTime: 3_000,
-    refetchInterval: 5_000,
+    refetchInterval: () => {
+      const runs = qc.getQueryData<OutputSummary[]>(["outputs"]);
+      const status = runs?.find((r) => r.slug === slug)?.status;
+      return status === "running" ? 5_000 : false;
+    },
+    refetchIntervalInBackground: false,
   });
 }
 

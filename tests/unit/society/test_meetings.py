@@ -206,7 +206,7 @@ def test_the_meeting_view_uses_the_same_member_cap():
     assert match is not None and int(match.group(1)) == MAX_MEMBERS
 
 
-async def test_the_lead_takes_part_under_the_wake_word_name(tmp_path):
+async def test_the_lead_uses_the_fixed_name_in_meetings(tmp_path):
     svc = MeetingChatFake(AgentChatStore(tmp_path / "chat.db"))
     cfg = SimpleNamespace(
         memory=SimpleNamespace(data_dir=str(tmp_path)),
@@ -221,8 +221,8 @@ async def test_the_lead_takes_part_under_the_wake_word_name(tmp_path):
         await rt.meetings.start("team", "Plan the week")
         await asyncio.gather(*rt.meetings._tasks.values())
         assert len(svc.sent) == 2
-        assert "these agents: Athena, Scout" in svc.sent[0][1]
-        assert "Athena: Contribution from society:jarvis" in svc.sent[1][1]
+        assert "these agents: Dodaios, Scout" in svc.sent[0][1]
+        assert "Dodaios: Contribution from society:jarvis" in svc.sent[1][1]
     finally:
         await rt.close()
         svc.store.close()

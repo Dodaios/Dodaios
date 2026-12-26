@@ -183,8 +183,10 @@ def test_the_instruction_carries_no_worked_example() -> None:
     assert system.count("<prompt>") == 1
 
 
-def test_the_prompt_version_names_the_v8_revision() -> None:
-    assert prompt_mode.PROMPT_MODE_PROMPT_VERSION == 8
+def test_the_prompt_version_names_the_v9_revision() -> None:
+    assert prompt_mode.PROMPT_MODE_PROMPT_VERSION == 9
+    assert "established terms" in build_prompt_mode_prompt()
+    assert "without adding scope" in build_prompt_mode_prompt()
 
 
 # --------------------------------------------------------------------------- #

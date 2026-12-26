@@ -7,6 +7,7 @@ import { DocsSearchModal } from "@/components/docs/DocsSearchModal";
 import { useDocDetail } from "@/hooks/useDocs";
 import { useRecentDocs } from "@/hooks/useRecentDocs";
 import { useT } from "@/i18n";
+import { useNavState } from "@/store/viewHistory";
 
 /**
  * Top-level view for the docs section. The navigation rail stays put on the
@@ -26,7 +27,7 @@ import { useT } from "@/i18n";
  */
 export function DocsView() {
   const t = useT();
-  const [selectedSlug, setSelectedSlug] = useState<string | null>(() => {
+  const [selectedSlug, setSelectedSlug] = useNavState<string | null>("docs", "docs-page", () => {
     return new URLSearchParams(window.location.search).get("doc");
   });
   const [searchOpen, setSearchOpen] = useState(false);
@@ -60,21 +61,23 @@ export function DocsView() {
 
   const selectDoc = useCallback((slug: string) => {
     setSelectedSlug(slug);
-    const url = new URL(window.location.href);
-    url.searchParams.set("doc", slug);
-    url.hash = "";
-    window.history.replaceState(null, "", url);
     contentRef.current?.scrollTo({ top: 0 });
   }, []);
 
   const showOverview = useCallback(() => {
     setSelectedSlug(null);
-    const url = new URL(window.location.href);
-    url.searchParams.delete("doc");
-    url.hash = "";
-    window.history.replaceState(null, "", url);
     contentRef.current?.scrollTo({ top: 0 });
   }, []);
+
+  // The address names the open page, however it was opened (Back included).
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("doc") === selectedSlug) return;
+    if (selectedSlug) url.searchParams.set("doc", selectedSlug);
+    else url.searchParams.delete("doc");
+    url.hash = "";
+    window.history.replaceState(null, "", url);
+  }, [selectedSlug]);
 
   // Ctrl+K / Cmd+K opens the search modal.
   useEffect(() => {

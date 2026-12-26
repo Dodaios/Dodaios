@@ -43,7 +43,7 @@ export interface GitActions {
   switchTo: (branch: string) => void;
   update: (branch: string) => void;
   remove: (row: BranchRow) => void;
-  createPullRequest: (branch?: string) => void;
+  createPullRequest: (branch?: string, options?: { title?: string; body?: string; draft?: boolean }) => void;
 }
 
 /**
@@ -178,9 +178,14 @@ export function useGitActions(workspaceId: string, folder: string, branch: strin
           remoteOption: onRemote(row),
           run: ({ remote }) => removeNow(row, false, remote),
         }),
-      createPullRequest: (target = "") => {
+      createPullRequest: (target = "", options: { title?: string; body?: string; draft?: boolean } = {}) => {
         void run(`pr:${target}`, async () => {
-          const { url } = await openBranchPullRequest(workspaceId, { branch: target });
+          const { url } = await openBranchPullRequest(workspaceId, {
+            branch: target,
+            title: options.title,
+            body: options.body,
+            draft: options.draft,
+          });
           if (url) void openExternalUrl(url);
           return t("ide_side_panel.git.done.pr_opened");
         });

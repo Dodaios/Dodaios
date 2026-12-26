@@ -258,3 +258,50 @@ describe("ApiKeyForm shared-key delete confirmation", () => {
     );
   });
 });
+
+describe("ApiKeyForm external credential sync", () => {
+  it("collapses an empty input once the key becomes configured externally", () => {
+    const { rerender } = render(
+      <ApiKeyForm
+        secretKey="realtime_gemini_api_key"
+        dashboardUrl={null}
+        configured={false}
+        effectiveConfigured={false}
+      />,
+    );
+    expect(screen.getByLabelText(/enter realtime_gemini_api_key/i)).toBeTruthy();
+
+    rerender(
+      <ApiKeyForm
+        secretKey="realtime_gemini_api_key"
+        dashboardUrl={null}
+        configured={false}
+        effectiveConfigured={true}
+      />,
+    );
+    expect(screen.queryByLabelText(/enter realtime_gemini_api_key/i)).toBeNull();
+  });
+
+  it("does not discard a key the user is actively typing when configured changes", () => {
+    const { rerender } = render(
+      <ApiKeyForm
+        secretKey="realtime_gemini_api_key"
+        dashboardUrl={null}
+        configured={false}
+        effectiveConfigured={false}
+      />,
+    );
+    const input = screen.getByLabelText(/enter realtime_gemini_api_key/i);
+    fireEvent.change(input, { target: { value: "AIza-typing" } });
+
+    rerender(
+      <ApiKeyForm
+        secretKey="realtime_gemini_api_key"
+        dashboardUrl={null}
+        configured={false}
+        effectiveConfigured={true}
+      />,
+    );
+    expect((screen.getByLabelText(/enter realtime_gemini_api_key/i) as HTMLInputElement).value).toBe("AIza-typing");
+  });
+});

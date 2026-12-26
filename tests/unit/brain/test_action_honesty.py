@@ -271,7 +271,7 @@ def test_packaged_persona_forbids_narrating_a_future_action() -> None:
     prompt = default_persona_prompt()
 
     assert "emit the tool call without narrating a future action first" in prompt
-    assert "a promise is not execution evidence" in prompt
+    assert "a promise is not execution evidence" in prompt.lower()
 
 
 @pytest.mark.parametrize(

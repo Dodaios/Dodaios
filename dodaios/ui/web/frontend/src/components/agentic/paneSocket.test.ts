@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openPaneSocket } from "./paneSocket";
 import { MIN_BACKOFF_MS, resetConnectBudgetForTests } from "../../lib/connectBudget";
+import { rememberHandshakeNeedsTicket } from "@/lib/ws";
 
 /** Minimal WebSocket stand-in, mirroring the one in __tests__/ws.test.ts. */
 class MockWebSocket {
@@ -87,6 +88,9 @@ describe("openPaneSocket", () => {
     // "every half minute" assertions below mean by half a minute.
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     resetConnectBudgetForTests();
+    // What the engine was found to need is remembered for the page; each test
+    // starts on an engine that has not been found out yet.
+    rememberHandshakeNeedsTicket(false);
   });
 
   afterEach(() => {
@@ -446,6 +450,9 @@ describe("openPaneSocket delivery receipts", () => {
     // "every half minute" assertions below mean by half a minute.
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     resetConnectBudgetForTests();
+    // What the engine was found to need is remembered for the page; each test
+    // starts on an engine that has not been found out yet.
+    rememberHandshakeNeedsTicket(false);
   });
 
   afterEach(() => {
@@ -619,6 +626,9 @@ describe("openPaneSocket geometry reconciliation", () => {
     // "every half minute" assertions below mean by half a minute.
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     resetConnectBudgetForTests();
+    // What the engine was found to need is remembered for the page; each test
+    // starts on an engine that has not been found out yet.
+    rememberHandshakeNeedsTicket(false);
   });
 
   afterEach(() => {

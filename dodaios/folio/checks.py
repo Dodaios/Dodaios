@@ -50,7 +50,7 @@ MAX_HARVEST: Final[int] = 4
 ARCHIVE_AFTER_FAILS: Final[int] = 3
 
 _CHECK_LINE: Final[re.Pattern[str]] = re.compile(r"(?m)^\s*(?:[-*]\s*)?CHECK:\s*`?([^`\n]+?)`?\s*$")
-_SHELL: Final[re.Pattern[str]] = re.compile(r"[;&|<>`$\n\r]|\.\.[\\/]")
+_SHELL: Final[re.Pattern[str]] = re.compile(r"[;&|<>`$\n\r%!^()]|\.\.[\\/]")
 #: The line :func:`run_command` writes for a command that passed.
 _PASSED: Final[re.Pattern[str]] = re.compile(r"^`(?P<command>.+)` passed in \d+ s$")
 _HEADS: Final[frozenset[str]] = frozenset(
@@ -79,6 +79,9 @@ _HEADS: Final[frozenset[str]] = frozenset(
         "rake",
     }
 )
+_SAFE_PYTHON_MODULES: Final[frozenset[str]] = frozenset(
+    {"pytest", "unittest", "ruff", "mypy", "py_compile", "compileall"}
+)
 _FORBIDDEN_ARGS: Final[frozenset[str]] = frozenset(
     {"-c", "-e", "--eval", "exec", "publish", "deploy", "install", "add", "push", "login"}
 )
@@ -105,9 +108,17 @@ def safe(command: str) -> bool:
     # somebody's own binary, not the runner the name stands for.
     if any(mark in argv[0] for mark in ("/", "\\", ":")):
         return False
-    if argv[0].lower().removesuffix(".exe").removesuffix(".cmd") not in _HEADS:
+    head = argv[0].lower().removesuffix(".exe").removesuffix(".cmd")
+    if head not in _HEADS:
         return False
-    return not any(arg.lower() in _FORBIDDEN_ARGS for arg in argv[1:])
+    if any(arg.lower() in _FORBIDDEN_ARGS for arg in argv[1:]):
+        return False
+    if head in _PYTHONS:
+        # Only allow `-m <approved_test_or_lint_module> ...` so an untrusted
+        # CHECK line cannot run arbitrary scripts or modules via `python`.
+        if len(argv) < 3 or argv[1] != "-m" or argv[2].lower() not in _SAFE_PYTHON_MODULES:
+            return False
+    return True
 
 
 def harvest(summary: str) -> list[str]:
@@ -146,12 +157,8 @@ def applies(check: Check, changed: list[str]) -> bool:
 
 
 def _python(worktree: Path) -> str:
-    """The interpreter a ``python ...`` command runs on: the project's venv, else ours."""
-    for name in _VENVS:
-        for sub in ("Scripts/python.exe", "bin/python"):
-            candidate = worktree / name / sub
-            if candidate.is_file():
-                return str(candidate)
+    """Return the trusted host interpreter; never execute an agent-writable worktree venv."""
+    _ = worktree
     return sys.executable
 
 

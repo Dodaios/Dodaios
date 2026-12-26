@@ -19,6 +19,7 @@ name: App zoom input
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened]
     paths:
       - "dodaios/ui/electron_shell/**"
       - "dodaios/ui/web/frontend/src/hooks/useAppZoom.ts"

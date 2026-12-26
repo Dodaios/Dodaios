@@ -1,0 +1,11 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "Fjord Landscape Authoring",
+  "Category": "Editor",
+  "CanContainContent": false,
+  "Modules": [
+    { "Name": "FjordLandscapeEditor", "Type": "Editor", "LoadingPhase": "Default" }
+  ]
+}

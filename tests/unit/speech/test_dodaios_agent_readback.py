@@ -63,7 +63,7 @@ class FakePlayer:
 def _make_pipeline(
     tts: FakeTTS, bus: EventBus, player: FakePlayer | None = None
 ) -> SpeechPipeline:
-    pipeline = SpeechPipeline(tts=tts, bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=tts, bus=bus)
     if player is not None:
         pipeline._player = player  # type: ignore[assignment]
     _open_classic_session(pipeline)
@@ -114,7 +114,7 @@ async def test_subagent_announcement_stays_silent_without_a_session() -> None:
     bus = EventBus()
     tts = FakeTTS()
     player = FakePlayer()
-    pipeline = SpeechPipeline(tts=tts, bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=tts, bus=bus)
     pipeline._player = player  # type: ignore[assignment]
 
     await bus.publish(

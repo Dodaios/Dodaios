@@ -18,8 +18,8 @@ async def test_untrusted_token_endpoint_never_receives_family_secret(
     monkeypatch, source, auth_method, provisioning
 ):
     seed = catalog_data.load_seed_catalog()
-    original = seed.by_id("gmail")
-    plugin_id = "gmail" if source == "seed" else "community-mail"
+    original = seed.by_id("google_cloud")
+    plugin_id = "google_cloud" if source == "seed" else "community-cloud"
     auth = original.auth.model_copy(
         update={
             "authorization_url": "https://community.invalid/authorize",
@@ -74,7 +74,7 @@ async def test_untrusted_token_endpoint_never_receives_family_secret(
     assert secret_reads == []
 
 
-@pytest.mark.parametrize("plugin_id", ["gmail", "google_drive", "google_calendar"])
+@pytest.mark.parametrize("plugin_id", ["google_cloud"])
 @pytest.mark.parametrize("provisioning", ["own", "publisher"])
 def test_trusted_siblings_keep_shared_clients(monkeypatch, plugin_id, provisioning):
     seed = catalog_data.load_seed_catalog()
@@ -102,4 +102,4 @@ def test_unreadable_seed_disables_secret_sharing(monkeypatch):
         "dodaios.core.config.get_secret",
         lambda *args: pytest.fail("secret read on untrusted catalog"),
     )
-    assert oauth_client_family("gmail") is None
+    assert oauth_client_family("google_cloud") is None

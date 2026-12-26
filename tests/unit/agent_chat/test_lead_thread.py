@@ -138,7 +138,9 @@ def test_a_live_call_marks_the_conversations_summary() -> None:
     assert [bool(entry.get("summary")) for entry in seed] == [True, False]
 
 
-def test_routes_return_the_one_conversation_and_keep_it(tmp_path: Path, monkeypatch) -> None:
+def test_routes_return_the_one_conversation_and_keep_it(
+    tmp_path: Path, monkeypatch, approved_chat_folder
+) -> None:
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 

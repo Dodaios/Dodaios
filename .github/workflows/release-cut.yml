@@ -258,7 +258,7 @@ jobs:
         run: |
           git config user.name "jarvis-release[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add pyproject.toml dodaios/__init__.py uv.lock CHANGELOG.md
+          git add pyproject.toml dodaios/__init__.py uv.lock CHANGELOG.md external-licenses/inventory.json
           git commit -m "chore(release): publish v$V"
           sha="$(git rev-parse HEAD)"
           candidate="release-cut/v${V}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -491,6 +491,9 @@ jobs:
           fi
           if ! git diff --cached --quiet; then
             python3 scripts/ci/check_dist_consistency.py --staged --prune
+            python3 -m scripts.packaging.bundle_inventory
+            git add -f -- "$DIST/BUNDLE_SHA256.json"
+            python3 scripts/external_licenses.py --check
             python3 scripts/ci/check_dist_consistency.py --staged
             git diff --cached --shortstat
             git commit -q -m "chore(release): frontend bundle for v$V"

@@ -123,6 +123,41 @@ def test_worktree_keeps_the_sub_folder(repo: Path) -> None:
     assert Path(made.folder) == repo / ".worktrees" / "agent-web" / "web"
 
 
+def test_new_worktree_cuts_from_origin_main_when_local_main_holds_active_previews(
+    repo: Path, tmp_path: Path
+) -> None:
+    import json
+
+    remote = tmp_path / "origin.git"
+    _git(tmp_path, "init", "--bare", "-b", "main", str(remote))
+    _git(repo, "remote", "add", "origin", str(remote))
+    _git(repo, "push", "-u", "origin", "main")
+    base_sha = _git(repo, "rev-parse", "origin/main")
+
+    # Simulate chat 1's unapproved preview commit merged into managed local main.
+    (repo / "preview_a.txt").write_text("unapproved chat 1\n", encoding="utf-8")
+    _git(repo, "add", "preview_a.txt")
+    _git(repo, "commit", "-m", "local-preview: merge agent/chat-1")
+    managed_tip = _git(repo, "rev-parse", "main")
+
+    common_dir = Path(_git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    (common_dir / "dodaios-local-main.json").write_text(
+        json.dumps(
+            {
+                "base_sha": base_sha,
+                "managed_tip": managed_tip,
+                "branches": ["agent/chat-1"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    made = git_ops.prepare(repo, "new_worktree", branch="agent/chat-2", base="main")
+    chat2_dir = Path(made.folder)
+    assert _git(chat2_dir, "rev-parse", "HEAD") == base_sha
+    assert not (chat2_dir / "preview_a.txt").exists()
+
+
 def test_unborn_repository_cannot_branch(tmp_path: Path) -> None:
     _git(tmp_path, "init")
     with pytest.raises(GitError) as exc:
@@ -246,11 +281,12 @@ async def test_workspace_may_open_in_a_worktree_of_its_project(
     assert opened.project_id == project.id
 
 
-def test_routes_report_git_errors_with_a_code(repo: Path) -> None:
+def test_routes_report_git_errors_with_a_code(repo: Path, monkeypatch) -> None:
     from fastapi import HTTPException
 
     from dodaios.ui.web import agentic_ide_git_routes as routes
 
+    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [repo])
     made = routes.prepare_checkout(
         routes.PrepareRequest(folder=str(repo), mode="new_worktree", branch="agent/api")
     )
@@ -261,3 +297,26 @@ def test_routes_report_git_errors_with_a_code(repo: Path) -> None:
         routes.push_branch(routes.FolderRequest(folder=str(repo)))
     assert exc.value.status_code == 422
     assert exc.value.detail["code"] == "no_remote"
+
+
+def test_new_worktree_rejects_an_unrelated_destination(repo: Path, tmp_path: Path, monkeypatch):
+    elsewhere = tmp_path / "unrelated"
+    monkeypatch.setattr(git_ops, "worktree_path", lambda root, branch: elsewhere)
+    with pytest.raises(GitError, match="Invalid worktree directory"):
+        git_ops.prepare(repo, "new_worktree", branch="agent/review")
+    assert not elsewhere.exists()
+
+
+def test_preview_registry_is_local_to_git_metadata(
+    repo: Path, tmp_path: Path, link_test_file
+) -> None:
+    import json
+
+    external = tmp_path / "other.json"
+    external.write_text(
+        json.dumps({"managed_tip": _git(repo, "rev-parse", "main"), "branches": ["testing"]}),
+        encoding="utf-8",
+    )
+    link = repo / ".git" / "dodaios-local-main.json"
+    link_test_file(link, external)
+    assert git_ops._read_active_preview_registry(repo) is None

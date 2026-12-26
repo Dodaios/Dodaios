@@ -129,6 +129,56 @@ A few well-separated portions of NousResearch/hermes-agent (MIT, Copyright (c)
 its upstream file and commit in a header comment; the license text and the list
 of adapted files live in [`third_party/hermes-agent/`](../third_party/hermes-agent/).
 
+## Maintaining the external license inventory
+
+Read the [distribution audit](../external-licenses/AUDIT.md) and
+[review policy and manual sources](../external-licenses/config.json).
+The [inventory](../external-licenses/inventory.json) is machine-readable.
+Its document hashes point into the consolidated
+[notices](../external-licenses/THIRD_PARTY_NOTICES.txt). Both generated
+files ship in the wheel license directory and the desktop layout.
+
+From the repository root with Python 3.11 or newer and Git, use these commands.
+
+```sh
+python scripts/external_licenses.py --check
+python scripts/external_licenses.py --sync
+python scripts/external_licenses.py --check --strict
+python scripts/external_licenses.py --installed
+python scripts/ci/run_gates.py --only external-licenses
+```
+
+- The regular gate is offline. It recomputes the tracked input hashes,
+  package identities and scopes, validates integrity constraints and notice
+  references, and rejects drift and unrecorded findings. It reads tracked
+  paths from Git and their contents from disk. Stage new assets and source
+  documents before syncing. The strict check also fails for outstanding
+  reviews. A regular pass says the record is current, not that redistribution
+  is approved.
+- Sync downloads registry metadata and a representative archive per version
+  without executing package code. Allow several GB of temporary space.
+  Pass `--cache <private-directory>` outside the checkout for repeat runs.
+  Omit the cache to refresh registry metadata. npm uses locked SRI. Python
+  intersects available lock hashes, preferring universal or Windows x64
+  wheels and recording the exact selected archive. For a pin without hashes
+  the first digest comes from PyPI. Review it against the release source.
+  Registry changes and new platform artifacts can change the selection.
+- Review every diff. Add omitted notices under `external-licenses/sources/`
+  with version-scoped supplements and upstream URLs. Keep the existing web
+  source manifest for Vite exceptions. Only identify an unlabelled package
+  from its actual text. Record unresolved conditions in the risks and review
+  sections with the exact identity and declaration. The sync writes candidate
+  files before returning failure for new findings. Do not copy the finding
+  list into the policy without investigating it. Update manual credits,
+  model hashes, source ledgers and modified-file headers as applicable.
+  Rerun sync and check, then commit both generated files with the inputs.
+- `--installed` emits JSON lines for the active interpreter. Pass a
+  site-packages directory or extracted runtime root as its argument to
+  inspect another layout. Compare against the actual frozen graph and
+  verify native binaries independently. Metadata can be incomplete. Run
+  the frontend build and inspect the shipped web notices after changes
+  to frontend packages, fonts, copied code or artwork.
+
 ## External distribution metadata
 
 Package-manager listings and release descriptions should identify the license

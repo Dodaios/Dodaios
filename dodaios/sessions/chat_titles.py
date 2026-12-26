@@ -337,6 +337,9 @@ class TitleBook:
         if self._path != ":memory:":
             Path(self._path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(self._path, check_same_thread=False)
+        from dodaios.core.sqlite_tuning import tune_connection
+
+        tune_connection(self._conn)
         self._lock = threading.Lock()
         with self._lock:
             self._conn.execute(

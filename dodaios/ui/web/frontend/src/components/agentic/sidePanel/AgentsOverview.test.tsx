@@ -56,7 +56,7 @@ vi.mock("./sim/AgentSimulation", () => ({
 }));
 
 vi.mock("./browser/ideBrowserLinks", () => ({
-  openLinkInIdeBrowser: async (url: string) => { opened.urls.push(url); return true; },
+  openLink: async (url: string) => { opened.urls.push(url); return true; },
 }));
 
 function pane(name: string, workspaceId: string, overrides: Partial<WorkspacePaneRow> = {}): WorkspacePaneRow {

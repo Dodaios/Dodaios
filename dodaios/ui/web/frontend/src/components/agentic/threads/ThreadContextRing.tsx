@@ -21,6 +21,7 @@ export interface ContextBreakdown {
 
 export interface ContextAnswer {
   supported: boolean;
+  breakdown_supported?: boolean;
   reading: ContextReading | null;
   breakdown: ContextBreakdown | null;
 }
@@ -94,18 +95,24 @@ export function ContextRingIcon({ fraction, size = 16 }: { fraction: number; siz
  * reads its last answer from the CLI's own session file. Nothing is drawn
  * while the window size is unknown.
  */
-export function ThreadContextRing({ sessionId, live, running, className }: {
+export function ThreadContextRing({ sessionId, live, running, breakdownSupported = true, className }: {
   /** The thread; "" for a draft, which has no context yet. */
   sessionId: string;
   /** The newest reading the thread's events carried. */
   live: ContextReading | undefined;
   /** The agent is working: the breakdown is read again once it stops. */
   running: boolean;
+  /** False when the runner reports total usage/window without category breakdown. */
+  breakdownSupported?: boolean;
   className: string;
 }) {
   const t = useT();
   const locale = useI18nStore((state) => state.ui);
-  const [recorded, setRecorded] = useState<ContextReading | null>(null);
+  // Instance-scoped SWR cache keeps the context ring painted immediately when
+  // revisiting a thread instead of disappearing until the fetch completes.
+  const recordedCache = useRef<Map<string, ContextReading | null>>(new Map());
+  const [recordedState, setRecordedState] = useState<{ sessionId: string; reading: ContextReading | null }>({ sessionId: "", reading: null });
+  const [serverBreakdownSupported, setServerBreakdownSupported] = useState<boolean>(true);
   const [breakdown, setBreakdown] = useState<ContextBreakdown | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -114,44 +121,66 @@ export function ThreadContextRing({ sessionId, live, running, className }: {
   const anchor = useRef<HTMLButtonElement | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const open = hover || pinned;
+  const canBreakdown = breakdownSupported && serverBreakdownSupported;
 
-  // A thread without a live reading: its last answer, from the CLI's record.
-  const needsRecord = Boolean(sessionId) && !live?.window;
+  // Reject clearly corrupted live readings (e.g. legacy multi-step turn sums
+  // stored before cumulative usage was separated from context occupancy) so
+  // the ring refreshes from the CLI's authoritative local session record.
+  const livePlausible = Boolean(live?.window) && Boolean(live && live.used > 0 && live.used <= live.window! * 1.15);
+  // A thread without a plausible live reading: its last answer, from the CLI's record.
+  const needsRecord = Boolean(sessionId) && !livePlausible;
   useEffect(() => {
-    setRecorded(null);
     setBreakdown(null);
+    setServerBreakdownSupported(true);
     if (!needsRecord) return;
     const controller = new AbortController();
     fetchContextWindow(sessionId, false, controller.signal)
-      .then((answer) => { if (!controller.signal.aborted) setRecorded(answer?.reading ?? null); })
+      .then((answer) => {
+        if (controller.signal.aborted) return;
+        if (answer && answer.breakdown_supported === false) setServerBreakdownSupported(false);
+        const next = answer?.reading ?? null;
+        recordedCache.current.set(sessionId, next);
+        setRecordedState({ sessionId, reading: next });
+      })
       .catch((error) => { if (!controller.signal.aborted) console.debug("context reading unavailable", error); });
     return () => controller.abort();
   }, [sessionId, needsRecord]);
 
   // What fills the window: asked each time the panel opens, and again when a turn ends.
   useEffect(() => {
-    if (!open || !sessionId || running) return;
+    if (!open || !sessionId || running || !canBreakdown) return;
     const controller = new AbortController();
     setLoading(true);
     setFailed(false);
     fetchContextWindow(sessionId, true, controller.signal)
       .then((answer) => {
         if (controller.signal.aborted) return;
-        setBreakdown(answer?.breakdown ?? null);
-        setFailed(!answer?.breakdown);
-        if (answer?.reading && !live) setRecorded(answer.reading);
+        if (answer && answer.breakdown_supported === false) {
+          setServerBreakdownSupported(false);
+          setBreakdown(null);
+          setFailed(false);
+        } else {
+          setBreakdown(answer?.breakdown ?? null);
+          setFailed(!answer?.breakdown);
+        }
+        if (answer?.reading && !livePlausible) {
+          recordedCache.current.set(sessionId, answer.reading);
+          setRecordedState({ sessionId, reading: answer.reading });
+        }
       })
       .catch((error) => { if (!controller.signal.aborted) { setFailed(true); console.debug("context breakdown unavailable", error); } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
     // Not on `live`: it changes with every message, the panel reads once per opening.
-  }, [open, sessionId, running]);
+  }, [open, sessionId, running, canBreakdown]);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const windowSize = live?.window || recorded?.window || breakdown?.window || 0;
-  const used = live?.used ?? recorded?.used ?? breakdown?.used ?? 0;
-  if (!sessionId || !windowSize || used <= 0) return null;
+  const recorded = !sessionId ? null : recordedState.sessionId === sessionId ? recordedState.reading : (recordedCache.current.get(sessionId) ?? null);
+
+  const windowSize = (livePlausible ? live?.window : 0) || recorded?.window || breakdown?.window || 0;
+  const used = (livePlausible ? live?.used : undefined) ?? recorded?.used ?? breakdown?.used ?? 0;
+  if (!sessionId || !windowSize || used <= 0 || used > windowSize * 1.15) return null;
 
   const fraction = Math.min(1, Math.max(0, used / windowSize));
   const percent = formatPercent(fraction);
@@ -209,13 +238,13 @@ export function ThreadContextRing({ sessionId, live, running, className }: {
           </li>)}
         </ul>}
 
-        {loading && parts.length === 0 && <p className="flex items-center gap-1.5 px-2 pb-2 text-xs text-muted-foreground">
+        {canBreakdown && loading && parts.length === 0 && <p className="flex items-center gap-1.5 px-2 pb-2 text-xs text-muted-foreground">
           <Loader2 aria-hidden className="h-3 w-3 animate-spin" />{t("ide_threads.context.loading")}
         </p>}
-        {!loading && failed && parts.length === 0 && <p className="px-2 pb-2 text-xs text-muted-foreground">
+        {canBreakdown && !loading && failed && parts.length === 0 && <p className="px-2 pb-2 text-xs text-muted-foreground">
           {running ? t("ide_threads.context.after_turn") : t("ide_threads.context.unavailable")}
         </p>}
-        {running && parts.length === 0 && !failed && !loading && <p className="px-2 pb-2 text-xs text-muted-foreground">{t("ide_threads.context.after_turn")}</p>}
+        {canBreakdown && running && parts.length === 0 && !failed && !loading && <p className="px-2 pb-2 text-xs text-muted-foreground">{t("ide_threads.context.after_turn")}</p>}
         {compactAt && <p className="border-t border-border px-2 pb-1 pt-2 text-[11px] leading-snug text-muted-foreground">
           {fill(t("ide_threads.context.compact_at"), { percent: compactAt })}
         </p>}

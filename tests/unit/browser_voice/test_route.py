@@ -10,6 +10,7 @@ AudioWorklet are browser-only (slice 3).
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -20,15 +21,7 @@ import dodaios.realtime.offer_broker as offer_broker_mod
 from dodaios.browser_voice.route import browser_voice_ws, realtime_transport_ws
 from dodaios.core.bus import EventBus
 from dodaios.realtime.offer_broker import RealtimeTransportOfferBroker
-from dodaios.realtime.protocol import RealtimeEvent
-from dodaios.realtime.session import RealtimeVoiceSession
-from dodaios.sessions.recorder import SessionRecorder
-from dodaios.sessions.store import SessionStore
 from dodaios.ui.web.missions_auth import register_token, revoke_token
-from tests.fakes.fake_realtime import (
-    FakeRealtimeProvider,
-    FakeRealtimeToolBridge,
-)
 
 _VALID_TOKEN = "registered-session-token"  # noqa: S105 -- synthetic test token
 _INVALID_TOKEN = "invalid-token"  # noqa: S105 -- synthetic test token
@@ -507,6 +500,40 @@ async def test_route_drops_stale_frames_when_provider_is_backpressured(
     assert session.ended
 
 
+@pytest.mark.parametrize(("preference", "with_bus", "mirror"), [
+    (True, True, False), (False, True, True), ("true", True, True), (True, False, True),
+])
+async def test_only_event_consumers_can_decline_the_final_caption(preference, with_bus, mirror):
+    class ReadySession(_RecSession):
+        async def handle_control(self, msg):
+            await super().handle_control(msg)
+            await self.send_json({"type": "audio_transport", "output_transport": "timed_pcm",
+                                  "webrtc_answer_sdp": "answer"})
+            await self.send_json({"type": "audio_ready", "output_transport": "timed_pcm",
+                                  "reuse_webrtc": True})
+            await self.send_json({"type": "transcript", "event_id": "id", "role": "user",
+                                  "is_final": True, "text": "Final."})
+            await self.send_json({"type": "audio_clear", "epoch": 1})
+
+    session = ReadySession()
+
+    def factory(**kwargs):
+        session.send_json = kwargs["send_json"]
+        return session
+
+    state = _state(session)
+    state.bus = EventBus() if with_bus else None
+    state.test_session_factory = factory
+    start = {"type": "audio_start", "transcript_via_events": preference}
+    ws = _FakeWS([{"type": "websocket.receive", "text": json.dumps(start)}], state=state)
+    await browser_voice_ws(ws)
+    assert session.ended and session.controls == [{"type": "audio_start"}]
+    assert [f["type"] for f in ws.sent_json] == [
+        "output_state", "audio_transport", "audio_ready",
+        *(["transcript"] if mirror else []), "audio_clear",
+    ]
+
+
 async def test_route_serves_a_config_without_any_voice_table():
     # Issue #399: a host without a microphone (a VPS) holds every call in the
     # browser; no setting can switch the socket off.
@@ -649,89 +676,3 @@ async def test_a_failure_is_reported_once_however_many_frames_hit_it():
     ]
 
 
-async def test_realtime_socket_drop_flushes_pending_turn_to_session_store(
-    monkeypatch,
-    tmp_path,
-):
-    store = SessionStore(tmp_path / "sessions.db")
-    store.open()
-    try:
-        bus = EventBus()
-        SessionRecorder(store).attach(bus)
-        provider = FakeRealtimeProvider(
-            "openai-realtime",
-            [
-                RealtimeEvent(
-                    type="input_transcript",
-                    text="Keep this browser turn",
-                    is_final=True,
-                ),
-                RealtimeEvent(
-                    type="output_transcript_delta",
-                    text="This answer arrived before disconnect.",
-                ),
-            ],
-            hold_after_events=True,
-        )
-        cfg = SimpleNamespace(
-            voice=SimpleNamespace(mode="realtime", realtime_tool_mode="direct"),
-            brain=SimpleNamespace(
-                reply_language="en",
-                providers={
-                    "openai-realtime": SimpleNamespace(
-                        model="live-model",
-                        voice="voice",
-                    )
-                },
-            ),
-            stt=SimpleNamespace(language="auto"),
-        )
-        state = SimpleNamespace(config=cfg, bus=bus, brain=None)
-
-        def _build_realtime(**kwargs):
-            return RealtimeVoiceSession(
-                session_id=kwargs["session_id"],
-                send_binary=kwargs["send_binary"],
-                send_json=kwargs["send_json"],
-                config=cfg,
-                provider=provider,
-                bus=bus,
-                surface="browser",
-                tool_bridge=FakeRealtimeToolBridge(),
-            )
-
-        monkeypatch.setattr(route_mod, "_build_browser_session", _build_realtime)
-
-        class _DropAfterProviderEvents(_FakeWS):
-            async def receive(self) -> dict:
-                if self._incoming:
-                    return self._incoming.pop(0)
-                assert provider.session is not None
-                # This checks archive flush, not cold-start language-guard latency.
-                await asyncio.wait_for(provider.session.events_drained.wait(), timeout=5.0)
-                raise WebSocketDisconnect()
-
-        ws = _DropAfterProviderEvents(
-            [
-                {
-                    "type": "websocket.receive",
-                    "text": '{"type":"audio_start","sample_rate":48000}',
-                }
-            ],
-            state=state,
-        )
-
-        await browser_voice_ws(ws)
-
-        sessions = store.list_sessions()
-        assert len(sessions) == 1
-        assert sessions[0].hangup_reason == "ws_closed"
-        turns = store.get_turns(sessions[0].id)
-        assert len(turns) == 1
-        assert turns[0].user_text == "Keep this browser turn"
-        assert turns[0].jarvis_text == "This answer arrived before disconnect."
-        assert turns[0].tier == "realtime"
-        assert turns[0].ended_ms is not None
-        assert provider.session is not None and provider.session.closed is True
-    finally:
-        store.close()

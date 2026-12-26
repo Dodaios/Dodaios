@@ -10,7 +10,7 @@ shortcut simply did nothing with no way to learn why.
 Pinned here:
 
 * ``DictationStarted`` is published before any audio is captured.
-* ``DictationTranscribing`` is published when the microphone lease closes.
+* ``DictationTranscribing`` is published at stop, before the microphone lease closes.
 * ``DictationCompleted`` is published on EVERY end path, including a task
   killed mid-flight — otherwise a surface stays open on a dictation that is
   not running.
@@ -192,7 +192,7 @@ async def test_releasing_the_key_announces_the_transcribing_phase(monkeypatch) -
     await _drain_bus()
 
     assert len(seen.transcribing) == 1, (
-        "the transcribing phase is announced exactly once, when the microphone lease closes"
+        "transcribing is announced once at stop, before the microphone lease closes"
     )
     assert len(seen.completed) == 1
     # Ordering is the whole point: listening → transcribing → done.
@@ -436,6 +436,12 @@ async def test_an_early_start_taken_back_by_a_shortcut_leaves_no_trace(
     pipe._dictate_early_pending = False
     pipe._dictation_target = "auto"
     monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", _FakeMic)
+
+    if immediate:
+        async def unexpected_claim():
+            pytest.fail("A retracted shortcut must not take over the wake microphone")
+
+        monkeypatch.setattr(pipe, "_claim_wake_capture_for_dictation", unexpected_claim)
 
     pipe._dispatch_hotkey_event("dictate_early")
     if not immediate:

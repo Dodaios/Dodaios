@@ -1,15 +1,20 @@
-import { useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
 import { cn } from "@/lib/utils";
 import { createAgentChatStore } from "@/store/agentChat";
 import { MAX_THREAD_COLUMNS, threadColumns, useIdeThreadsStore, type SplitThread, type ThreadColumn } from "@/store/ideThreads";
-import { PaneColumn } from "./PaneColumn";
 import { ThreadView } from "./ThreadView";
 import {
   THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, ThreadChatContext, draggedThread, setDraggedThread, threadTitle, useThreadChatStore,
 } from "./threadModel";
+
+// Loaded only when the user opens a terminal agent over the thread column so
+// xterm.js and its Canvas/WebGL addons stay out of threads-mode initial load.
+const PaneColumn = lazy(() =>
+  import("./PaneColumn").then((module) => ({ default: module.PaneColumn })),
+);
 
 /** Where a dragged thread would land: over which column, and on which side of it. */
 interface DropSpot {
@@ -108,7 +113,13 @@ export function ThreadColumns({ onScreen, covered = false, appearance }: {
       <div className="relative min-h-0 flex-1">
         {column ? <SideColumn thread={column} onScreen={onScreen} />
         : <div className={cn("h-full", pane && "invisible")}><ThreadView onScreen={onScreen && !pane} /></div>}
-        {!column && pane && <div className="absolute inset-0 z-20"><PaneColumn pane={pane} onScreen={onScreen && !covered} appearance={appearance} /></div>}
+        {!column && pane && (
+          <div className="absolute inset-0 z-20">
+            <Suspense fallback={null}>
+              <PaneColumn pane={pane} onScreen={onScreen && !covered} appearance={appearance} />
+            </Suspense>
+          </div>
+        )}
       </div>
       {spot?.cell === index && <div aria-hidden className={cn(
         "pointer-events-none absolute inset-y-1 z-30 flex items-center justify-center rounded-lg border-2 border-primary/60 bg-primary/10",

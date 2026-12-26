@@ -45,6 +45,17 @@
  * Nothing here is a queue you can starve: a caller that waits for a token
  * keeps its place and fires as soon as one frees. The budget delays
  * connections, it never drops them.
+ *
+ * The one exception to first come, first served is a caller the user is
+ * looking at right now (`urgent`): a terminal on screen, as opposed to one in a
+ * workspace kept warm behind it. Without it, the grid on screen waited behind
+ * every hidden pane — 6 workspaces of 12 panes coming back after a reconnect
+ * left the twelve the user was looking at "connecting" for up to ten seconds
+ * while panes nobody could see took the tokens. An urgent caller goes to the
+ * front of the line and nothing more: it gets no token anyone else would not
+ * get, so the ceiling is exactly what it was (the rule is to cap the burst,
+ * never to widen it — docs/os-parity.md, P-42). Urgent callers are few by
+ * nature (one screenful), so the line behind them still moves.
  */
 
 /**
@@ -109,7 +120,7 @@ export function spreadDelay(delayMs: number, random: () => number = Math.random)
   return Math.floor(delayMs / 2 + random() * delayMs);
 }
 
-type Waiter = { readonly run: () => void; cancelled: boolean };
+type Waiter = { readonly run: () => void; cancelled: boolean; readonly urgent: () => boolean };
 
 /**
  * The token bucket, module-scoped so every importer shares one.
@@ -144,23 +155,45 @@ function msUntilToken(): number {
   return Math.ceil(((1 - tokens) / CONNECTS_PER_SECOND) * 1000);
 }
 
+/**
+ * Whether the user is waiting on this caller — asked at its turn, not when it
+ * joined the line, because a pane can come on screen while it waits.
+ */
+function isUrgent(waiter: Waiter): boolean {
+  try {
+    return waiter.urgent();
+  } catch {
+    // A caller that cannot say is an ordinary caller; it keeps its turn.
+    return false;
+  }
+}
+
+/** Index of whoever goes next: the first urgent waiter, else the first one. */
+function nextInLine(): number {
+  for (let i = 0; i < waiting.length; i += 1) {
+    if (isUrgent(waiting[i])) return i;
+  }
+  return 0;
+}
+
 function drain(): void {
   drainTimer = null;
-  while (waiting.length > 0) {
-    const head = waiting[0];
-    if (head.cancelled) {
-      waiting.shift();
-      continue;
+  for (;;) {
+    // Cancelled waiters leave the line wherever they stand in it: the next in
+    // line is not always at the front any more (see `nextInLine`).
+    for (let i = waiting.length - 1; i >= 0; i -= 1) {
+      if (waiting[i].cancelled) waiting.splice(i, 1);
     }
+    if (waiting.length === 0) return;
     const wait = msUntilToken();
     if (wait > 0) {
       drainTimer = setTimeout(drain, wait);
       return;
     }
-    waiting.shift();
+    const [turn] = waiting.splice(nextInLine(), 1);
     tokens -= 1;
     try {
-      head.run();
+      turn.run();
     } catch {
       // A caller that throws on connect must not stall everyone behind it. The
       // client owns its own error reporting; the budget only owes it a turn.
@@ -168,17 +201,34 @@ function drain(): void {
   }
 }
 
+export interface ConnectOptions {
+  /**
+   * Whether the user is waiting on this connection right now — a terminal on
+   * screen, not one in a workspace kept warm behind it. Asked when the turn
+   * comes rather than when the request is made: a pane can come on screen
+   * while it waits.
+   */
+  urgent?: () => boolean;
+}
+
+const NEVER_URGENT = () => false;
+
 /**
  * Ask to connect after `delayMs`, then as soon as the shared budget allows.
  *
  * @param open What to run when the turn comes. Should start ONE connection.
  * @param delayMs How long to wait first — pass {@link jitteredDelay} for a
  *   retry, or 0 for a first attempt (which the burst allowance absorbs).
+ * @param options See {@link ConnectOptions}.
  * @returns A cancel function. Safe to call more than once, and safe to call
  *   after `open` has already run.
  */
-export function requestConnect(open: () => void, delayMs = 0): () => void {
-  const waiter: Waiter = { run: open, cancelled: false };
+export function requestConnect(
+  open: () => void,
+  delayMs = 0,
+  options: ConnectOptions = {},
+): () => void {
+  const waiter: Waiter = { run: open, cancelled: false, urgent: options.urgent ?? NEVER_URGENT };
   let timer: ReturnType<typeof setTimeout> | null = setTimeout(
     () => {
       timer = null;

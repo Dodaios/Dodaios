@@ -14,11 +14,13 @@ timeout → ``unknown``, never an exception to the caller.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import re
 import shutil
+import time
 from asyncio.subprocess import DEVNULL, PIPE
 from typing import Literal
 
@@ -62,6 +64,109 @@ PROBE_CONCURRENCY = 6
 # and holding the pipes, so the wait timed out and the transport was collected
 # after the loop closed ("Event loop is closed", #534).
 _OWN_GROUP = os.name != "nt"
+
+# Stat-keyed probe caches: eliminates repeated version/auth subprocess storms on
+# unchanged binaries (e.g. ``dodaiosctl version`` and the 22-CLI catalog sweep).
+# Keys include ``id(asyncio.create_subprocess_exec)`` so unit-test monkeypatches
+# never collide with cached entries.
+BINARY_CACHE_TTL_S = 600.0
+MISSING_BINARY_TTL_S = 15.0
+AUTH_CONNECTED_TTL_S = 60.0
+AUTH_SWEEP_TTL_S = 30.0
+_MAX_CACHE_ENTRIES = 256
+
+_binary_cache: dict[tuple[object, ...], tuple[float, tuple[bool, str | None, str | None]]] = {}
+_missing_binary_cache: dict[tuple[object, ...], float] = {}
+_auth_cache: dict[
+    tuple[object, ...],
+    tuple[float, Literal["connected", "expired", "not_connected", "unknown"]],
+] = {}
+
+
+def clear_probe_cache() -> None:
+    """Drop all cached CLI version and auth probe results."""
+    _binary_cache.clear()
+    _missing_binary_cache.clear()
+    _auth_cache.clear()
+
+
+def _stat_signature(path: str) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+        return (int(st.st_mtime_ns), int(st.st_size))
+    except OSError as exc:
+        log.debug("probe: stat unavailable for %s (%s)", path, exc)
+        return None
+
+
+def _binary_cache_key(
+    spec: CliSpec, path: str, sig: tuple[int, int]
+) -> tuple[object, ...]:
+    return (
+        spec.name,
+        path,
+        sig[0],
+        sig[1],
+        tuple(spec.check_command),
+        spec.version_parse_regex,
+        id(asyncio.create_subprocess_exec),
+    )
+
+
+def _lookup_binary_cache(
+    spec: CliSpec,
+) -> tuple[bool, tuple[bool, str | None, str | None] | None, str | None, tuple[object, ...] | None]:
+    """Return ``(hit, result, resolved_path, cache_key)`` for ``_probe_binary``."""
+    now = time.monotonic()
+    missing_key = (
+        spec.binary_name,
+        os.environ.get("PATH", ""),
+        id(shutil.which),
+        id(asyncio.create_subprocess_exec),
+    )
+    missing_ts = _missing_binary_cache.get(missing_key)
+    if missing_ts is not None and now - missing_ts < MISSING_BINARY_TTL_S:
+        return True, (False, None, None), None, None
+    path = shutil.which(spec.binary_name)
+    if not path:
+        if len(_missing_binary_cache) >= _MAX_CACHE_ENTRIES:
+            _missing_binary_cache.clear()
+        _missing_binary_cache[missing_key] = now
+        return True, (False, None, None), None, None
+    _missing_binary_cache.pop(missing_key, None)
+    sig = _stat_signature(path)
+    if sig is None:
+        return False, None, path, None
+    cache_key = _binary_cache_key(spec, path, sig)
+    cached = _binary_cache.get(cache_key)
+    if cached is not None and now - cached[0] < BINARY_CACHE_TTL_S:
+        return True, cached[1], path, cache_key
+    return False, None, path, cache_key
+
+
+def _store_binary_cache(
+    cache_key: tuple[object, ...] | None,
+    result: tuple[bool, str | None, str | None],
+    returncode: int | None,
+) -> None:
+    if cache_key is None:
+        return
+    if result[1] is None and (returncode or 0) != 0:
+        return
+    if len(_binary_cache) >= _MAX_CACHE_ENTRIES:
+        _binary_cache.clear()
+    _binary_cache[cache_key] = (time.monotonic(), result)
+
+
+def _auth_env_fingerprint(spec: CliSpec) -> str:
+    env_vars = getattr(spec.auth, "env_vars", None) or ()
+    if not env_vars:
+        return ""
+    h = hashlib.sha256()
+    for name in env_vars:
+        val = os.environ.get(name)
+        h.update(f"{name}={'<unset>' if val is None else val}\0".encode("utf-8", "replace"))
+    return h.hexdigest()[:16]
 
 
 def _kill_probe(proc: asyncio.subprocess.Process) -> None:
@@ -125,7 +230,9 @@ async def _stop_probe_process(proc: asyncio.subprocess.Process, name: str) -> No
 
 
 class CliStatusProber:
-    async def probe(self, spec: CliSpec) -> CliStatus:
+    async def probe(
+        self, spec: CliSpec, *, allow_cached_auth_miss: bool = False
+    ) -> CliStatus:
         installed, version, binary_path = await self._probe_binary(spec)
         if not installed:
             return CliStatus(
@@ -134,7 +241,9 @@ class CliStatusProber:
                 binary_path=None,
                 auth_status="unknown",
             )
-        auth_status = await self._probe_auth(spec)
+        auth_status = await self._probe_auth(
+            spec, allow_cached_miss=allow_cached_auth_miss
+        )
         return CliStatus(
             installed=True,
             version=version,
@@ -163,6 +272,8 @@ class CliStatusProber:
 
         async def _gated(spec: CliSpec) -> CliStatus:
             async with lanes:
+                if type(self).probe is CliStatusProber.probe:
+                    return await self.probe(spec, allow_cached_auth_miss=True)
                 return await self.probe(spec)
 
         tasks = [asyncio.ensure_future(_gated(spec)) for spec in specs]
@@ -201,7 +312,9 @@ class CliStatusProber:
         return out
 
     async def _probe_binary(self, spec: CliSpec) -> tuple[bool, str | None, str | None]:
-        path = shutil.which(spec.binary_name)
+        hit, cached_result, path, cache_key = _lookup_binary_cache(spec)
+        if hit and cached_result is not None:
+            return cached_result
         if not path:
             return False, None, None
         # On Windows the binary may be a .cmd/.bat/.ps1 shim (gcloud, npm, ...).
@@ -239,19 +352,39 @@ class CliStatusProber:
             m = re.search(spec.version_parse_regex, text)
             if m and m.groups():
                 version = m.group(1)
-        return True, version, path
+        result = (True, version, path)
+        _store_binary_cache(cache_key, result, proc.returncode)
+        return result
 
     async def _probe_auth(
-        self, spec: CliSpec
+        self, spec: CliSpec, *, allow_cached_miss: bool = False
     ) -> Literal["connected", "expired", "not_connected", "unknown"]:
         if spec.auth.type == "none" or not spec.auth.status_command:
             return "connected"
         # Resolve argv[0] to the full path so .cmd/.bat shims (gcloud auth list)
         # are exec'able on Windows.
-        status_argv = (
-            resolve_executable(spec.auth.status_command[0]),
-            *spec.auth.status_command[1:],
-        )
+        resolved_exe = resolve_executable(spec.auth.status_command[0])
+        status_argv = (resolved_exe, *spec.auth.status_command[1:])
+        sig = _stat_signature(resolved_exe)
+        auth_key: tuple[object, ...] | None = None
+        if sig is not None:
+            auth_key = (
+                spec.name,
+                resolved_exe,
+                sig[0],
+                sig[1],
+                tuple(spec.auth.status_command),
+                spec.auth.status_parse,
+                _auth_env_fingerprint(spec),
+                id(asyncio.create_subprocess_exec),
+            )
+            cached = _auth_cache.get(auth_key)
+            if cached is not None:
+                age = time.monotonic() - cached[0]
+                if cached[1] == "connected" and age < AUTH_CONNECTED_TTL_S:
+                    return cached[1]
+                if allow_cached_miss and cached[1] != "unknown" and age < AUTH_SWEEP_TTL_S:
+                    return cached[1]
         try:
             # Status checks must never start an interactive login. In particular,
             # Neon opens a browser from `me` when credentials are missing unless
@@ -280,7 +413,12 @@ class CliStatusProber:
             return "unknown"
         stdout = (out_b or b"").decode("utf-8", errors="replace")
         stderr = (err_b or b"").decode("utf-8", errors="replace")
-        return _apply_parse_strategy(spec.auth.status_parse, stdout, stderr, exit_code)
+        parsed = _apply_parse_strategy(spec.auth.status_parse, stdout, stderr, exit_code)
+        if auth_key is not None and parsed != "unknown":
+            if len(_auth_cache) >= _MAX_CACHE_ENTRIES:
+                _auth_cache.clear()
+            _auth_cache[auth_key] = (time.monotonic(), parsed)
+        return parsed
 
 
 def _apply_parse_strategy(

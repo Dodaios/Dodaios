@@ -33,6 +33,8 @@ Kinds (``payload`` keys in brackets):
                         the context window (``context_window.py``), ``window`` null
                         when the CLI named no size
 ``tool_call``          [turn_id, call_id, name, input]
+``tool_output``        [turn_id, call_id, output, pid?, cwd?, progress?]
+                        bounded, recoverable tail while a call is still running.
 ``tool_result``        [turn_id, call_id, output, is_error, duration_ms]
 ``tool_summary``       [turn_id, summary, call_ids]    — the CLI's short title for
                                                          the tool calls it just made
@@ -56,8 +58,18 @@ Kinds (``payload`` keys in brackets):
                         needs (credential_requests.py); the value never appears in any event
 ``credential_resolved`` [turn_id, request_id, env, status]   status: saved | declined |
                         timeout | cancelled | superseded (a later turn shows it again)
+``prompt_suggestion``  [text, turn_id?]                — the coding agent's own guess at
+                        the person's next message, shown greyed in the empty composer
+                        until the next message or turn. Sent by a runner whose CLI
+                        predicts one (:func:`prompt_suggestion_event`); it may arrive
+                        after ``turn_finished``, and a runner that never sends it shows none
 ``plan_ready``         [turn_id, build_mode]           — a coding agent's plan card
 ``plan_resolved``      [turn_id, decision]             decision: build | keep
+``draft_required``     [turn_id, draft_id, kind, channel, tool_name, input, summary,
+                        preview, hard_limit?, checks?, copy_only?] — a standalone draft card
+                        (draft_cards.py) from a ``jarvis-draft`` fence
+``draft_resolved``     [turn_id, draft_id, decision, edited?, url?, note?]
+                        decision: send | save_draft | discard | superseded
 ``subagent_started``   [turn_id, agent_id, description, agent_type, prompt, background,
                         task_id?, thread_id?] — a coding agent spawned a sub-agent;
                         ``agent_id`` is the spawning tool call's id
@@ -72,12 +84,11 @@ Kinds (``payload`` keys in brackets):
                         it when they finish; ``tasks`` names them, [] = no longer
                         waiting. A turn held open for its delegates says the same
                         (delegation_wait.py): ``tasks`` names the agents it waits for
-``background_tasks``   [turn_id, tasks] — what runs beside the agent right now, also
+``background_tasks``   [turn_id, tasks, ended?] — what runs beside the agent right now, also
                         while it still writes: ``tasks`` is [{id, text, kind,
-                        agent_id?}] with ``kind`` shell | agent | task (``agent_id``:
-                        a background agent's spawning call); [] = nothing left. Sent by the
-                        runners whose CLI names its background work (Claude Code,
-                        Grok Build); a runner that never sends it has none to show
+                        agent_id?, call_id?, pid?, can_stop?}] with kind shell,
+                        monitor, agent or task. The optional ended list carries
+                        terminal outcomes and known exit codes for removed IDs.
 ``setup_step``         [turn_id, step, where?, host?, cli?] — a thread placed on another
                         computer: which setup step began (connect | fetch | send | unpack |
                         start), shown until the agent's first output
@@ -87,11 +98,17 @@ Kinds (``payload`` keys in brackets):
                         auto | manual; one ``call_id`` per compaction
 ``turn_finished``      [turn_id, status, duration_ms, usage, error, cost_usd]
                         status: done | cancelled | error
+``turn_files``         [turn_id, files, undone, partial] — the files the finished turn
+                        changed, read from Git just after ``turn_finished``
+                        (turn_file_report.py); none when it changed nothing. ``files`` is
+                        [{path, folder, status, added, removed, base, after, pending}]
 ``turn_resumed``       [turn_id] — live only: a remote/cloud turn whose earlier
                         restart record was superseded resumed streaming live
 ``session_updated``    [title?, provider?, model?, effort?, cwd?, permission_mode?,
                         build_mode?, reported?] — ``reported``: the CLI named the model it
                         already runs on (``thread_model.py``); the thread did not switch
+``runner_switched``    [from_runner, to_runner, from_model, to_model, carried_messages] —
+                        in-place mid-thread runner/model switch (``mid_thread_switch.py``)
 ``conversation_cleared`` []                            — ``/clear`` in a coding thread: the
                         conversation starts over here. The events before it stay stored,
                         but no reader gets them any more (``store.list_events``), and the
@@ -123,11 +140,16 @@ from typing import Any, Final
 
 TRANSIENT_KINDS: Final[frozenset[str]] = frozenset(
     {
+        # A partial raster for one open tool call. No database or replay entry.
+        "image_preview",
+        # Checkpointed separately while open, never appended to conversation history.
+        "tool_output",
         "text_delta",
         "reasoning_delta",
         "reasoning_started",
         "usage_delta",
         "subagent_progress",
+        "network_probe",
         "turn_resumed",
     }
 )
@@ -144,6 +166,28 @@ def now_ms() -> int:
 def make_event(kind: str, payload: dict[str, Any] | None = None, *, seq: int = 0) -> dict[str, Any]:
     """Build one event dict. ``seq`` is assigned by the store on persist."""
     return {"seq": seq, "ts_ms": now_ms(), "kind": kind, "payload": dict(payload or {})}
+
+
+#: The longest suggested next message a composer shows; a longer one is no
+#: short next step any more and is dropped, never cut mid-sentence.
+PROMPT_SUGGESTION_MAX: Final[int] = 400
+
+
+def prompt_suggestion_event(text: Any, turn_id: str | None = None) -> dict[str, Any] | None:
+    """The agent's predicted next message as an event, or None when it named none.
+
+    One shape for every runner: a CLI stream line, an ACP update and a line
+    read after the turn ended all go through here.
+    """
+    if not isinstance(text, str):
+        return None
+    cleaned = " ".join(text.split())
+    if not cleaned or len(cleaned) > PROMPT_SUGGESTION_MAX:
+        return None
+    payload: dict[str, Any] = {"text": cleaned}
+    if turn_id:
+        payload["turn_id"] = turn_id
+    return make_event("prompt_suggestion", payload)
 
 
 #: The tool a runtime's own to-do list is filed under when the runtime reports

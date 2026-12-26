@@ -46,9 +46,13 @@ def coding_cli(spoken: str) -> str | None:
 
 
 def default_cli() -> str | None:
-    """The first installed coding CLI, for a request that names none."""
+    """The best healthy installed coding CLI, for a request that names none."""
+    from .default_selection import select_default_coding_agent
     from .session import accepts_prompts, agent_argv
 
+    picked = select_default_coding_agent(chat_only=False)
+    if picked is not None and accepts_prompts(picked.cli) and agent_argv(picked.cli) is not None:
+        return picked.cli
     for info in workspace_agents.coding_agents():
         if accepts_prompts(info.name) and agent_argv(info.name) is not None:
             return info.name
@@ -163,6 +167,50 @@ def unknown_cli(spoken: str) -> dict[str, Any]:
     }
 
 
+def resolve_spoken_cli(spoken: str, model: str) -> tuple[str | None, dict[str, Any] | None]:
+    """Resolve ``spoken`` to a coding CLI, allowing model-family aliases when ``model`` fits."""
+    from dodaios.agent_chat.launch_models import cli_names_model_family
+
+    cli = coding_cli(spoken) if spoken else None
+    if spoken and cli is None and not cli_names_model_family(spoken, model):
+        return None, unknown_cli(spoken)
+    return cli, None
+
+
+def first_unknown_cli(
+    entries: Sequence[dict[str, Any]], args: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Return an ``unknown_cli`` refusal if any launch entry has an unresolvable CLI."""
+    for entry in entries:
+        spoken = str(entry.get("cli") or args.get("cli") or "").strip()
+        model = str(entry.get("model") or args.get("model") or "").strip()
+        _, refusal = resolve_spoken_cli(spoken, model)
+        if refusal is not None:
+            return refusal
+    return None
+
+
+def _default_pane_model(
+    cli: str, folder: str, live: ModelCatalogs | None, *, remote: bool
+) -> str:
+    """Smart default model for an auto-selected pane CLI, validated against its catalog."""
+    from .chat_threads import chat_provider
+    from .default_selection import select_default_model
+    from .session import SessionError
+
+    row = chat_provider(cli)
+    if row is None:
+        return ""
+    candidate = select_default_model(row, live=live, folder=folder)
+    if not candidate:
+        return ""
+    try:
+        pane_model(cli, candidate, Path(folder), remote=remote)
+        return candidate
+    except SessionError:  # keep the CLI's own default if the pane rejects the hint
+        return ""
+
+
 def _pick(
     entry: dict[str, Any],
     args: dict[str, Any],
@@ -182,9 +230,9 @@ def _pick(
     spoken, model, effort = (
         str(entry.get(key) or args.get(key) or "").strip() for key in ("cli", "model", "effort")
     )
-    cli = coding_cli(spoken)
-    if spoken and cli is None:
-        return unknown_cli(spoken)
+    cli, refusal = resolve_spoken_cli(spoken, model)
+    if refusal is not None:
+        return refusal
     if model:
         row = chat_provider(cli)
         if cli and row is None:
@@ -207,6 +255,7 @@ def _pick(
                 "success": False,
                 "reason": "Install a coding runner before opening a terminal.",
             }
+        model = _default_pane_model(cli, folder, live, remote=remote)
     if cli and launcher(cli) is None:
         return {
             "status": "not_accepted",
@@ -242,6 +291,8 @@ async def groups(
             "A launch speed can only be selected for chat threads. Choose Chat mode for "
             "this speed tier or omit the launch speed for a terminal pane."
         ).receipt()
+    if refusal := first_unknown_cli(entries, args):
+        return refusal
     launcher = remote_agent_argv if remote else agent_argv
     installed = {}
     live = None

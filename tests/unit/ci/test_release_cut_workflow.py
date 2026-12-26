@@ -387,7 +387,10 @@ def test_tag_carries_a_bundle_commit_on_the_admitted_commit(tmp_path):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     prune = "python3 scripts/ci/check_dist_consistency.py --staged --prune"
-    assert commands.index(_ADD) < commands.index(prune) < commands.index(_COMMIT)
+    manifest = "python3 -m scripts.packaging.bundle_inventory"
+    check = "python3 scripts/external_licenses.py --check"
+    assert commands.index(_ADD) < commands.index(prune) < commands.index(manifest)
+    assert commands.index(manifest) < commands.index(check) < commands.index(_COMMIT)
     assert commands.index(_COMMIT) < commands.index("git tag -a v1.2.3 -m v1.2.3")
     assert commands[-1] == "git push origin v1.2.3"
 

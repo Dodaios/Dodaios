@@ -1,9 +1,10 @@
 import { Fragment, useState, type CSSProperties } from "react";
-import { X } from "lucide-react";
+import { Reply, X } from "lucide-react";
 import { NodeRequestChip, splitNodeRequest } from "@/components/nodes/NodeRequestChip";
 import { useT } from "@/i18n";
 import type { ToolChoice } from "./toolChoices";
 import { splitMessageChips } from "./composerChips";
+import { replyPreviewText, splitReplyQuote } from "./replyQuote";
 import { toolIdentity, toolIdentityStyle } from "./toolIdentity";
 import "./toolIdentity.css";
 
@@ -93,11 +94,22 @@ export function ToolChoiceChips({
  * type chip, drawn on a line of its own above the words.
  */
 export function MessageWithChips({ text, choices }: { text: string; choices: ToolChoice[] }) {
-  const nodeAsk = splitNodeRequest(text);
-  const parts = splitMessageChips(nodeAsk ? nodeAsk.text : text, choices);
-  if (!parts.length && !nodeAsk) return null;
+  const replyQuote = splitReplyQuote(text);
+  const body = replyQuote ? replyQuote.text : text;
+  const nodeAsk = splitNodeRequest(body);
+  const parts = splitMessageChips(nodeAsk ? nodeAsk.text : body, choices);
+  if (!parts.length && !nodeAsk && !replyQuote) return null;
   return (
     <span data-testid="tool-choice-chips" data-editable="false" className="whitespace-pre-wrap">
+      {replyQuote && (
+        <span
+          data-testid="user-reply-quote"
+          className="mb-1.5 flex items-start gap-1.5 rounded-lg border-l-2 border-current/45 bg-current/[0.08] px-2.5 py-1 text-xs leading-snug opacity-85"
+        >
+          <Reply className="mt-0.5 h-3 w-3 shrink-0 opacity-75" strokeWidth={1.85} aria-hidden />
+          <span className="line-clamp-2 min-w-0">{replyPreviewText(replyQuote.quote, 180)}</span>
+        </span>
+      )}
       {nodeAsk && (
         <span className="mb-1.5 flex">
           <NodeRequestChip type={nodeAsk.type} />

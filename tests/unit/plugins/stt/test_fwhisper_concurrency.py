@@ -25,7 +25,8 @@ from types import SimpleNamespace
 
 from dodaios.plugins.stt.fwhisper import FasterWhisperProvider, TranscribeBusy
 
-PCM_1S = b"\x00\x00" * 16_000
+# Non-silent input must reach the native engine to exercise its lock.
+PCM_1S = b"\x00\x08\x00\xf8" * 8_000
 
 
 class _ConcurrencyProbeModel:

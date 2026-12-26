@@ -52,19 +52,27 @@ BASH32_IMAGE = "bash:3.2"
 
 
 def _run(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
     return subprocess.run(  # noqa: S603 - fixed argv, no shell
-        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **kw
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+        **kw,
     )
 
 
 def tracked_shell_scripts() -> list[str]:
     """Repo-relative POSIX paths of every git-tracked *.sh file."""
-    out = _run(["git", "-C", str(REPO_ROOT), "ls-files", "*.sh"])
+    out = _run(["git", "-C", str(REPO_ROOT), "ls-files", "-z", "*.sh"])
     if out.returncode != 0:
         print(f"ERROR: could not list tracked files: {out.stderr.strip()}", file=sys.stderr)
         raise SystemExit(2)
     return sorted(
-        line.strip().replace("\\", "/") for line in out.stdout.splitlines() if line.strip()
+        entry.replace("\\", "/") for entry in out.stdout.split("\0") if entry
     )
 
 
@@ -94,13 +102,33 @@ def parse_with_local(bash: str, scripts: list[str]) -> dict[str, str]:
 
 def parse_with_docker(scripts: list[str]) -> dict[str, str]:
     """One container for all scripts; `bash -n` parses, never executes."""
-    # Marker-delimited output so a per-file verdict survives the shared stderr.
-    script = "\n".join(
-        f'printf "@@ {rel}\\n"; bash -n "/w/{rel}" 2>&1 || printf "@@FAIL {rel}\\n"'
-        for rel in scripts
+    # Pass filenames strictly as positional arguments (BusyBox ash safe, zero
+    # shell interpolation of repository filenames).
+    script = (
+        'for rel in "$@"; do '
+        'printf "@@ %s\\n" "$rel"; '
+        'bash -n "/w/$rel" 2>&1 || printf "@@FAIL %s\\n" "$rel"; '
+        "done"
     )
     mount = f"{REPO_ROOT.as_posix()}:/w:ro"
-    got = _run(["docker", "run", "--rm", "-v", mount, BASH32_IMAGE, "sh", "-c", script])
+    got = _run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network=none",
+            "--cap-drop=ALL",
+            "--read-only",
+            "-v",
+            mount,
+            BASH32_IMAGE,
+            "sh",
+            "-c",
+            script,
+            "--",
+            *scripts,
+        ]
+    )
     if got.returncode != 0 and not got.stdout:
         print(f"ERROR: bash 3.2 container failed to start: {got.stderr.strip()}", file=sys.stderr)
         raise SystemExit(2)
