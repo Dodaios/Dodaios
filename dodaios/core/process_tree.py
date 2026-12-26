@@ -47,6 +47,7 @@ import os
 import signal
 import sys
 import threading
+from collections.abc import Sequence
 from ctypes import wintypes
 from typing import Any, Protocol
 
@@ -352,6 +353,35 @@ def kill_with_descendants(proc: Any) -> None:
         proc.kill()
     except (ProcessLookupError, OSError) as exc:
         logger.debug("Killing pid {} failed: {}", pid, exc)
+
+
+def end_trees(roots: Sequence[Any], *, grace_s: float = 1.5) -> int:
+    """Ask each ``psutil`` process and everything below it to end; kill what does not.
+
+    Blocking for up to ``grace_s``. Returns how many processes were running.
+    """
+    import psutil
+
+    from dodaios.core.process_utils import wait_procs
+
+    victims: dict[int, Any] = {}
+    for root in roots:
+        try:
+            victims.update({one.pid: one for one in [*root.children(recursive=True), root]})
+        except psutil.Error:  # it ended by itself, which is what was asked for
+            continue
+    for process in victims.values():
+        try:
+            process.terminate()
+        except psutil.Error:  # already gone, or not ours to end; the count says how many were
+            continue
+    _gone, alive = wait_procs(list(victims.values()), timeout=grace_s)
+    for process in alive:
+        try:
+            process.kill()
+        except psutil.Error:  # it ended between the wait and the kill
+            continue
+    return len(victims)
 
 
 #: Environment variable a tracked process and all its descendants inherit; a

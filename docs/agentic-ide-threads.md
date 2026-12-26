@@ -174,7 +174,9 @@ marks the pull request ready or merges it.
   into the side panel or the terminal: **Changes** with the folder's
   uncommitted files and their lines, **Files** with the folder's name,
   **Terminal** with how many the folder has open, **Git** with the branch.
-  Below them, each only when the thread has it: the **background tasks**
+  Below them, each only when the thread has it: the **dev servers** running out
+  of the thread's folder, each with its address, what runs and for how long, and
+  a button that stops it; the **background tasks**
   running beside the agent right now (a shell it sent to the background, a
   background agent, a monitor), each with how long it has run; its **pull
   requests** with how each stands (checks running or failed, awaiting review,
@@ -188,6 +190,22 @@ marks the pull request ready or merges it.
   beside the conversation with what the agent changed in it, a background
   agent's conversation (a background shell has nothing to open). Longer lists
   fold after three pull requests and four files, tasks or links.
+
+  A dev server is a web server whose process works in the thread's folder,
+  whoever started it: the agent, the terminal drawer or a terminal outside the
+  app. It is still listed after the turn has ended and after a restart of
+  Dodaios. Threads that share a checkout share its servers; a worktree inside
+  the folder keeps its own. Only what answers HTTP counts, so a database does
+  not, and never this app, a coding CLI, an MCP server or a browser. A server
+  inside a container or a virtual machine works in no folder of this computer
+  and is not found. Stop ends the server and everything below it, and what
+  restarts it by itself (a reloader); the command around it goes on or ends as
+  if the server had quit. It takes only a handle the last reading gave out, for
+  the process that was measured. The list is read when the card shows, after a
+  step of the thread and every ten seconds, never while card or window is
+  hidden. A thread on another computer has none, and a person looking at the
+  app from another device sees what runs but cannot open or stop it
+  (`dodaios/agentic_ide/dev_servers.py`, `threads/ThreadServers.tsx`).
 
   Background tasks come from the `background_tasks` event, which the runner
   sends whenever the list changes, also while the agent still writes; a turn
