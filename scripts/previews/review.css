@@ -1,0 +1,222 @@
+/* The review list belongs to Code Review. Keep the desktop's conversation unobstructed. */
+:root {
+  color-scheme: dark;
+  --bg: #161719;
+  --panel: #1a1b1e;
+  --surface: #1f2125;
+  --raised: #2a2d33;
+  --line: #292c32;
+  --line-strong: #383b43;
+  --text: #edf0f2;
+  --muted: #aeb2b9;
+  --faint: #868b94;
+  --accent: #3d8bff;
+  --ok: #5fcf9a;
+  --warn: #e2b45c;
+  --bad: #ff8f88;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html, body { height: 100% }
+body {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  color: var(--text);
+  background: var(--bg);
+  font: 13px/1.5 "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, p { margin: 0; overflow-wrap: anywhere }
+code { font: 12px "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace }
+button, select, a, textarea { font: inherit; color: inherit }
+button, select { border: 0; background: none; padding: 0; cursor: pointer; text-align: inherit }
+button:disabled { opacity: .5; cursor: default }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 5px }
+svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+.spacer { flex: 1 }
+.muted { color: var(--muted) }
+
+/* Top bar and the person's running test */
+#top { display: flex; align-items: center; gap: 12px; flex: none; height: 44px; padding: 0 16px; border-bottom: 1px solid var(--line) }
+h1 { font-size: 13px; font-weight: 600 }
+#stats, #lang { color: var(--muted); font-size: 12px }
+#lang option { background: var(--surface); color: var(--text) }
+#error:not(:empty) { flex: none; padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--bad); font-size: 12px }
+.error { color: var(--bad); font-size: 12px }
+#personal:not(:empty) {
+  display: flex;
+  align-items: center;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+#personal .main { flex: 1; min-width: min(240px, 100%) }
+#personal strong { font-weight: 500 }
+#personal p { color: var(--muted); font-size: 12px }
+
+/* Buttons */
+.primary, .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.primary { color: var(--bg); background: var(--text); font-weight: 600 }
+.primary:hover:enabled { background: #fff }
+.btn { border-color: var(--line-strong); background: var(--surface) }
+.btn:hover:enabled, a.btn:hover { background: var(--raised) }
+.btn.danger { border-color: transparent; background: none; color: var(--muted) }
+.btn.danger:hover:enabled, .btn.destructive { color: var(--bad) }
+.btn.icon { width: 30px; padding: 0 }
+.tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
+
+/* Two panes: every review on the left, the chosen one on the right */
+#shell { display: grid; grid-template-columns: minmax(270px, 340px) minmax(0, 1fr); flex: 1; min-height: 0 }
+#side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--panel) }
+#list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 16px }
+.group { display: flex; align-items: center; gap: 8px; padding: 14px 8px 6px; color: var(--muted); font-size: 12px; font-weight: 500 }
+.group .count { color: var(--faint); font-variant-numeric: tabular-nums }
+.fold { display: inline-flex; align-items: center; gap: 4px; color: inherit; font-weight: inherit }
+.fold:hover { color: var(--text) }
+.fold svg { width: 12px; height: 12px; transition: transform .12s }
+.fold[aria-expanded=true] svg { transform: rotate(90deg) }
+.row { position: relative; display: flex; align-items: center; border-radius: 7px }
+.row:hover { background: var(--surface) }
+.row.on { background: var(--raised) }
+.row.on::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--accent) }
+.open { display: grid; gap: 2px; flex: 1; min-width: 0; padding: 8px 6px 8px 12px }
+.open .name { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap }
+.row.done .name { color: var(--muted); font-weight: 400 }
+.sub { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap }
+.sub .by { overflow: hidden; text-overflow: ellipsis }
+.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent) }
+.row input { flex: none; width: 14px; height: 14px; margin: 0 10px 0 4px; accent-color: var(--accent); cursor: pointer; opacity: .5 }
+.row input:hover, .row input:checked, .row input:focus-visible { opacity: 1 }
+#pick { flex: none; display: grid; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--surface) }
+#count { color: var(--muted); font-size: 12px }
+
+/* Stage colours, shared by the list dot and the chip */
+.ready, .merged { --tone: var(--ok) }
+.requested, .verified, .blocked { --tone: var(--warn) }
+.failed { --tone: var(--bad) }
+.closed, .stale { --tone: var(--faint) }
+.dot { background: var(--tone, var(--accent)) }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 2px 9px 2px 8px;
+  border-radius: 999px;
+  color: var(--tone, var(--accent));
+  background: color-mix(in srgb, var(--tone, var(--accent)) 13%, transparent);
+  font-size: 12px;
+  font-weight: 500;
+}
+.chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor }
+
+/* The chosen review */
+#detail { min-height: 0; overflow-y: auto; padding: 24px 32px 64px }
+#detail > * { max-width: 920px }
+.empty { padding-top: 15vh; color: var(--muted); text-align: center }
+.back { display: none; align-items: center; gap: 4px; margin-bottom: 14px; color: var(--muted); font-size: 12px }
+.back:hover { color: var(--text) }
+.head { display: grid; gap: 10px; padding-bottom: 20px }
+h2 { font-size: 19px; line-height: 1.3; font-weight: 600; letter-spacing: -.01em }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: var(--muted); font-size: 12px }
+.meta code { color: var(--muted) }
+.meta .add { color: var(--ok) }
+.meta .del { color: var(--bad) }
+.link { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); text-decoration: none }
+.link:hover { color: var(--text) }
+.link svg { width: 12px; height: 12px }
+.head .tools { padding-top: 6px }
+.part { padding: 18px 0; border-top: 1px solid var(--line) }
+h3 { margin-bottom: 12px; color: var(--muted); font-size: 12px; font-weight: 500 }
+.agent { display: flex; align-items: center; gap: 12px }
+.agent + .agent { margin-top: 12px }
+.badge {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 600;
+}
+.agent .text { flex: 1; min-width: 0 }
+.agent strong { font-weight: 500 }
+.agent .model { margin-left: 8px; color: var(--muted); font-size: 12px }
+.agent p { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap }
+.frame { display: block; width: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: #0f1012; cursor: zoom-in }
+.frame:hover { border-color: var(--line-strong) }
+.frame img { display: block; width: 100%; height: min(56vh, 520px); object-fit: contain }
+.caption { display: flex; align-items: center; gap: 10px; min-height: 30px; margin-top: 10px }
+.caption .n { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap }
+.caption .text { flex: 1; min-width: 0 }
+.strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px }
+.thumb { overflow: hidden; border: 1px solid var(--line); border-radius: 6px; opacity: .6 }
+.thumb:hover, .thumb.on { opacity: 1 }
+.thumb.on { border-color: var(--text) }
+.thumb img { display: block; width: 92px; height: 58px; object-fit: cover; object-position: top left }
+.prose { max-width: 74ch; color: var(--text); line-height: 1.6; white-space: pre-wrap }
+.prose.note { padding-left: 12px; border-left: 2px solid var(--warn) }
+
+dialog {
+  margin: auto;
+  width: min(440px, 94vw);
+  padding: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+}
+dialog::backdrop { background: #000a }
+#dialog h2 { font-size: 14px }
+#dialog p { margin-top: 6px; color: var(--muted) }
+#subject { font-size: 12px }
+textarea {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  resize: vertical;
+}
+#dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px }
+
+/* Full-window picture viewer */
+#viewer { width: 100vw; max-width: none; height: 100vh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: #0c0d0ef2 }
+#viewer[open] { display: flex; flex-direction: column }
+#viewer header { display: flex; align-items: center; gap: 8px; flex: none; padding: 10px 14px; border-bottom: 1px solid var(--line) }
+#bigcap { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#canvas { display: grid; flex: 1; min-height: 0; overflow: auto; padding: 16px; place-items: center }
+#big { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in }
+#viewer.full #canvas { place-items: start center }
+#viewer.full #big { max-width: none; max-height: none; cursor: zoom-out }
+
+@media (max-width: 860px) {
+  #shell { grid-template-columns: minmax(0, 1fr) }
+  #side { border-right: 0 }
+  #detail, .reading #side { display: none }
+  .reading #detail { display: block; padding: 16px 16px 64px }
+  .back { display: inline-flex }
+}

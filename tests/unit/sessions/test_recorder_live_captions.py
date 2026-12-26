@@ -12,6 +12,8 @@ import pytest
 
 from dodaios.core.bus import EventBus
 from dodaios.core.events import (
+    TerminalOutput,
+    TranscriptPolished,
     VoiceSessionEnded,
     VoiceSessionStarted,
     VoiceTranscriptUpdated,
@@ -22,15 +24,37 @@ from dodaios.sessions.recorder import SessionRecorder
 from dodaios.sessions.store import SessionStore
 
 
-async def _start_call(bus: EventBus, session_id: str, turn_id: str) -> None:
+@pytest.mark.asyncio
+async def test_live_recorder_skips_terminal_traffic_before_entering_worker(tmp_path, monkeypatch):
+    store = SessionStore(tmp_path / "sessions.db")
+    store.open()
+    try:
+        bus = EventBus()
+        recorder = SessionRecorder(store)
+        recorder.attach(bus)
+        await _start_call(bus, "call", "turn")
+        handled = []
+        monkeypatch.setattr(recorder, "_dispatch_serialized", handled.append)
+        await bus.publish(TerminalOutput(data="progress"))
+        polished = TranscriptPolished(text="Correction.")
+        await bus.publish(polished)
+        assert handled == [polished]
+    finally:
+        store.close()
+
+
+async def _start_call(
+    bus: EventBus, session_id: str, turn_id: str, *, timestamp_ns: int | None = None
+) -> None:
+    timing = {} if timestamp_ns is None else {"timestamp_ns": timestamp_ns}
     await bus.publish(
         VoiceSessionStarted(
-            source_layer="speech.pipeline", session_id=session_id, language="de"
+            source_layer="speech.pipeline", session_id=session_id, language="de", **timing
         )
     )
     await bus.publish(
         VoiceTurnStarted(
-            source_layer="live.session", session_id=session_id, turn_id=turn_id
+            source_layer="live.session", session_id=session_id, turn_id=turn_id, **timing
         )
     )
 
@@ -58,7 +82,9 @@ async def test_running_call_is_the_latest_turn_not_the_previous_call(tmp_path) -
         bus = EventBus()
         SessionRecorder(store).attach(bus)
 
-        await _start_call(bus, "old-call", "old-turn")
+        # Both sessions start within the same persisted millisecond on a coarse clock.
+        start = 1_800_000_000_000_000_000
+        await _start_call(bus, "old-call", "old-turn", timestamp_ns=start)
         await bus.publish(
             VoiceTurnCompleted(
                 source_layer="live.session",
@@ -70,7 +96,7 @@ async def test_running_call_is_the_latest_turn_not_the_previous_call(tmp_path) -
         )
         await bus.publish(VoiceSessionEnded(source_layer="test", session_id="old-call"))
 
-        await _start_call(bus, "new-call", "new-turn")
+        await _start_call(bus, "new-call", "new-turn", timestamp_ns=start + 1)
         await bus.publish(_caption("new-call", "u1", "user", " Create a", 100))
         await bus.publish(
             _caption("new-call", "u1", "user", " Create a Trendfinder agent", 100, 2)

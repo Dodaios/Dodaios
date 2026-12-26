@@ -44,6 +44,10 @@ scripts/ci/german-allowlist.txt
 tests/unit/ci/test_check_no_new_german.py
 
 # --- i18n / locale source files (German IS the point here) ---
+# Canopy player, in-world workstation and setup translation catalogs.
+canopy/Portal/locale.js
+canopy/Portal/words.json
+canopy/Tools/Setup/messages.json
 */i18n/*
 */locales/*
 *.de.json
@@ -514,3 +518,13 @@ tests/snapshots/model_texts/lead_tool_schemas.txt
 # --- Node yardstick (2026-12-03): requests the way a person asks the assistant for a node,
 #     half of them German on purpose (the builds are judged in the language asked) ---
 tests/fixtures/node_quality/requests.json
+
+# Upstream author names in the generated distribution notices.
+external-licenses/THIRD_PARTY_NOTICES.txt
+
+# --- Field-of-work terms (dodaios/briefs/field_terms.py): the everyday phrases
+#     people use for a term in every supported language are speech input
+#     vocabulary, matching data and not prose; the cases that pin them ---
+dodaios/briefs/field_data/*
+tests/fixtures/field_terms/*
+tests/fixtures/field_terms_heldout/*

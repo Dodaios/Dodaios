@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
 
@@ -21,6 +22,7 @@ from dodaios.dictation.local_final import (
     LocalEngineUnavailable,
     LocalFinalSTT,
 )
+from dodaios.dictation.recognition_io import run_delivery_io, run_recognizer_setup
 from dodaios.speech.stt_failure import classify_stt_failure, is_crossable_failure
 
 #: The slice of faster-whisper's accepted codes these tests speak.
@@ -350,6 +352,68 @@ def test_a_press_during_a_cold_spawn_crosses_instead_of_waiting_it_out(
     assert len(spawns) == 1
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("previous_press", [False, True])
+async def test_stop_during_warmup_keeps_the_recording_or_uses_a_stand_in(
+    _local_ok: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+    speech_by_loudness: None, fallback: bool, previous_press: bool,
+) -> None:
+    from dodaios.dictation import local_preview
+    from dodaios.dictation.take import Recognizer, Take
+
+    started = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    worker = _FakeWorker()
+    spawns = []
+
+    def spawn(model_name: str, *, compute: str | None = None) -> _FakeWorker:
+        spawns.append(model_name)
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        return worker
+
+    class StandIn:
+        async def transcribe_pcm(self, pcm: bytes, **kwargs: Any) -> Any:
+            return SimpleNamespace(text="backup", language="en")
+
+    monkeypatch.setattr(local_preview, "_spawn_worker_model", spawn)
+    local = LocalFinalSTT()
+    chain = [Recognizer("local", local, on_device=True)]
+    if fallback:
+        chain.append(Recognizer("backup", StandIn()))
+    take = Take(chain, on_partial=lambda *_: None)
+    previous = None
+    if previous_press:
+        previous = asyncio.create_task(asyncio.to_thread(local.warm_up))
+        await asyncio.wait_for(started.wait(), 2)
+    take.warm()
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        take.feed(_pcm(0.4))
+        final = asyncio.create_task(take.finish())
+        if fallback:
+            result = await asyncio.wait_for(final, 2)
+            assert result.text == "backup"
+        else:
+            # Keep the loader blocked past the ordinary half-second retry.
+            done, _ = await asyncio.wait({final}, timeout=0.8)
+            assert not done
+            release.set()
+            result = await asyncio.wait_for(final, 2)
+            assert result.text == "Hallo Welt."  # i18n-allow: scripted worker output
+            assert result.calls == 1
+            assert result.lost_audio_s == 0
+        assert len(spawns) == 1
+    finally:
+        release.set()
+        take.cancel()
+        if previous is not None:
+            await previous
+        await asyncio.to_thread(local.close)
+
+
 def test_is_loading_is_false_when_nothing_is_starting(_local_ok: dict[str, Any]) -> None:
     """The dictation lane reads this to tell a slow first load from a hang; it
     must not claim a load that is not happening."""
@@ -619,3 +683,215 @@ def test_without_a_cloud_behind_a_busy_card_still_decodes_locally(
 
     assert transcript.text == "Hallo Welt."
     assert len(worker.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_recognition_and_delivery_bypass_busy_desktop_queues(_local_ok, monkeypatch):
+    from anyio.to_thread import current_default_thread_limiter
+
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    busy = asyncio.Event()
+    release = threading.Event()
+    stt = LocalFinalSTT(idle_release_s=0.0)
+
+    def occupy():
+        loop.call_soon_threadsafe(busy.set)
+        release.wait(5)
+
+    def deliver(*, text):
+        assert threading.get_ident() != loop_thread
+        return text
+
+    with ThreadPoolExecutor(max_workers=1) as pool, monkeypatch.context() as patch:
+        patch.setattr(loop, "_default_executor", pool)
+        blocked = loop.run_in_executor(None, occupy)
+        try:
+            await asyncio.wait_for(busy.wait(), 2)
+            limit = current_default_thread_limiter()
+            patch.setattr(limit, "total_tokens", 1)
+            async with asyncio.timeout(3), limit:
+                await run_recognizer_setup(stt.warm_up)
+                result = await stt.transcribe_pcm(_pcm())
+                assert await run_delivery_io(deliver, text=result.text) == "Hallo Welt."
+            assert not blocked.done()
+            assert len(_local_ok["args"]) == 1
+        finally:
+            release.set()
+            await blocked
+            stt.close()
+
+
+@pytest.mark.asyncio
+async def test_warm_decode_dispatches_before_the_next_ui_loop_turn(_local_ok):
+    entered = threading.Event()
+    threads = []
+
+    class Observed(_FakeWorker):
+        def transcribe(self, *args, **kwargs):
+            threads.append(threading.current_thread())
+            entered.set()
+            return super().transcribe(*args, **kwargs)
+
+    _local_ok["next"] = Observed()
+    stt = LocalFinalSTT(idle_release_s=0.0)
+    await run_recognizer_setup(stt.warm_up)
+    try:
+        for _ in range(2):
+            entered.clear()
+            task = asyncio.create_task(stt.transcribe_pcm(_pcm()))
+            await asyncio.sleep(0)
+            # Deliberately hold the loop. A queued coroutine would never
+            # start the decoder while the desktop is busy on this turn.
+            assert entered.wait(1.0)
+            await task
+        assert threads[0] is threads[1] and threads[0].daemon
+        assert threads[0] is not threading.current_thread()
+    finally:
+        stt.close()
+    assert stt._reader is None
+    await asyncio.to_thread(threads[0].join, 1)
+    assert not threads[0].is_alive()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_warmups_keep_their_slots_without_starving_delivery_or_decode(_local_ok):
+    from dodaios.dictation.recognition_io import _limit
+
+    loop = asyncio.get_running_loop()
+    entered = [asyncio.Event(), asyncio.Event()]
+    release = threading.Event()
+    unwanted = threading.Event()
+    stt = LocalFinalSTT(idle_release_s=0.0)
+    stt.warm_up()
+
+    def hold(index):
+        loop.call_soon_threadsafe(entered[index].set)
+        release.wait(5)
+
+    tasks = [asyncio.create_task(run_recognizer_setup(hold, i)) for i in range(2)]
+    try:
+        async with asyncio.timeout(3):
+            for started in entered:
+                await started.wait()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            assert _limit("setup").borrowed_tokens == 2
+            queued = asyncio.create_task(run_recognizer_setup(unwanted.set))
+            await asyncio.sleep(0)
+            queued.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await queued
+            assert await run_delivery_io(str, 12) == "12"
+            assert (await stt.transcribe_pcm(_pcm())).text == "Hallo Welt."
+    finally:
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        stt.close()
+    # Wait until a subsequent setup has passed the cancelled request in the queue.
+    await asyncio.wait_for(run_recognizer_setup(lambda: None), 3)
+    assert not unwanted.is_set()
+
+
+@pytest.mark.asyncio
+async def test_stalled_reads_can_always_be_retired_and_queued_cancellation_frees_the_guard(
+    _local_ok,
+):
+    loop = asyncio.get_running_loop()
+
+    class HeldWorker(_FakeWorker):
+        def __init__(self):
+            super().__init__()
+            self.entered = asyncio.Event()
+            self.release = threading.Event()
+
+        def transcribe(self, *args, **kwargs):
+            loop.call_soon_threadsafe(self.entered.set)
+            assert self.release.wait(5)
+            return super().transcribe(*args, **kwargs)
+
+        def close(self):
+            self.release.set()
+            super().close()
+
+    workers = [HeldWorker(), HeldWorker()]
+    readers = [LocalFinalSTT(idle_release_s=0.0) for _ in workers]
+    for reader, worker in zip(readers, workers, strict=True):
+        reader._worker = worker
+    tasks = [asyncio.create_task(reader.transcribe_pcm(_pcm())) for reader in readers]
+    queued = LocalFinalSTT(idle_release_s=0.0)
+    try:
+        async with asyncio.timeout(3):
+            for worker in workers:
+                await worker.entered.wait()
+            waiter = asyncio.create_task(queued.transcribe_pcm(_pcm()))
+            await asyncio.sleep(0)
+            assert queued._call_lock.locked()
+            waiter.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+            assert not queued._call_lock.locked()
+            tasks[0].cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await tasks[0]
+            assert workers[0].closed and not workers[1].closed
+            assert (await queued.transcribe_pcm(_pcm())).text == "Hallo Welt."
+            assert queued._worker.calls == [{"n": 16000, "language": None, "beam": FINAL_BEAM_SIZE}]
+    finally:
+        for obj in workers:
+            obj.release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        for instance in [*readers, queued]:
+            instance.close()
+
+
+@pytest.mark.asyncio
+async def test_idle_reference_swap_allows_the_event_loop_to_keep_running(_local_ok):
+    stt = LocalFinalSTT(idle_release_s=0.0)
+    stt.warm_up()
+    stt._releasing = True
+    assert stt._call_lock.acquire(blocking=False)
+
+    def finish_swap():
+        stt._releasing = False
+        stt._call_lock.release()
+
+    asyncio.get_running_loop().call_soon(finish_swap)
+    try:
+        assert (await stt.transcribe_pcm(_pcm())).text == "Hallo Welt."
+    finally:
+        stt.close()
+
+
+@pytest.mark.asyncio
+async def test_repeated_warmup_never_waits_behind_the_same_cold_build(_local_ok, monkeypatch):
+    from dodaios.dictation import local_preview
+
+    loop = asyncio.get_running_loop()
+    building = asyncio.Event()
+    release = threading.Event()
+    calls = []
+
+    def slow_spawn(model_name, *, compute=None):
+        calls.append(model_name)
+        loop.call_soon_threadsafe(building.set)
+        assert release.wait(5)
+        return _FakeWorker()
+
+    monkeypatch.setattr(local_preview, "_spawn_worker_model", slow_spawn)
+    stt = LocalFinalSTT(idle_release_s=0.0)
+    warm = asyncio.create_task(run_recognizer_setup(stt.warm_up))
+    try:
+        async with asyncio.timeout(3):
+            await building.wait()
+            await run_recognizer_setup(stt.warm_up)
+            assert stt.is_loading and not warm.done()
+            assert await run_recognizer_setup(str, 12) == "12"
+            with pytest.raises(LocalEngineUnavailable, match="still starting"):
+                await stt.transcribe_pcm(_pcm())
+    finally:
+        release.set()
+        await warm
+        stt.close()
+    assert len(calls) == 1

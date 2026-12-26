@@ -23,11 +23,14 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import logging
 import threading
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timezone
 from typing import Any, Final
+from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dodaios.proactive.collectors import ConnectorCollector
@@ -49,6 +52,7 @@ from dodaios.proactive.models import (
 )
 from dodaios.proactive.scoring import GateContext, select_cycle_decisions
 from dodaios.proactive.store import ProactiveStore
+from dodaios.proactive.synthesizer import prepare_insight_draft, synthesize_candidates
 
 log = logging.getLogger(__name__)
 
@@ -180,12 +184,27 @@ class ProactiveEngine:
         collector: ConnectorCollector | None = None,
         writer: Writer | None = None,
         use_default_writer: bool = True,
+        synthesizer_writer: Writer | None = None,
+        enable_synthesis: bool = True,
     ) -> None:
         self._store: ProactiveStore | None = store
         self._store_lock = threading.Lock()
         self._collector: ConnectorCollector | None = collector
         self._writer = writer
         self._use_default_writer = use_default_writer
+        self._synthesizer_writer = synthesizer_writer
+        self._enable_synthesis = enable_synthesis
+
+    def _synthesis_writer_config(self) -> tuple[Writer | None, bool]:
+        if not self._enable_synthesis:
+            return None, False
+        if self._synthesizer_writer is not None:
+            return self._synthesizer_writer, False
+        # When a test injects a framing-only writer without a synthesizer_writer,
+        # keep synthesis off so framing mocks never receive synthesis prompts.
+        if self._writer is not None:
+            return None, False
+        return None, self._use_default_writer
 
     @property
     def store(self) -> ProactiveStore:
@@ -230,6 +249,46 @@ class ProactiveEngine:
             last_open_day != local_day
         )
         return not due_open_day
+
+    async def _augment_with_synthesis(
+        self,
+        candidates: list[InsightCandidate],
+        *,
+        snapshot: Any,
+        store: ProactiveStore,
+        now: datetime,
+        lang: str,
+        topics: tuple[str, ...],
+    ) -> list[InsightCandidate]:
+        synth_writer, synth_use_default = self._synthesis_writer_config()
+        if synth_writer is None and not synth_use_default:
+            return candidates
+        muted_cats = await asyncio.to_thread(store.muted_categories)
+        recent_rows = await asyncio.to_thread(store.list_recent, limit=15)
+        recent_dismissals = [
+            str(r.get("title") or "")
+            for r in recent_rows
+            if str(r.get("outcome") or "") in ("dismissed", "not_useful", "less_like_this")
+            and str(r.get("title") or "").strip()
+        ]
+        synthesized = await synthesize_candidates(
+            snapshot,
+            now_utc=now,
+            lang=lang,
+            enabled_topics=topics,
+            existing_candidates=candidates,
+            muted_categories=muted_cats,
+            recent_dismissals=recent_dismissals,
+            writer=synth_writer,
+            use_default_writer=synth_use_default,
+        )
+        seen_fps = {cand.fingerprint for cand in candidates}
+        merged = list(candidates)
+        for cand in synthesized:
+            if cand.fingerprint not in seen_fps:
+                merged.append(cand)
+                seen_fps.add(cand.fingerprint)
+        return merged
 
     async def run_cycle(
         self,
@@ -283,8 +342,19 @@ class ProactiveEngine:
             )
 
         await asyncio.to_thread(store.pop_ready_deferred, now_ms)
-        candidates = run_detectors(
-            snapshot, now_utc=now, enabled_topics=topics, from_hour=from_hour, to_hour=to_hour
+        base_candidates = list(
+            run_detectors(
+                snapshot, now_utc=now, enabled_topics=topics, from_hour=from_hour, to_hour=to_hour
+            )
+        )
+        resolved_lang = resolve_user_language(explicit_lang=lang)
+        candidates = await self._augment_with_synthesis(
+            base_candidates,
+            snapshot=snapshot,
+            store=store,
+            now=now,
+            lang=resolved_lang,
+            topics=topics,
         )
         quiet_start, quiet_end = _resolve_quiet_hours(quiet_hours_active, local_now)
         ctx = GateContext(
@@ -303,10 +373,14 @@ class ProactiveEngine:
         ranked = select_cycle_decisions(
             candidates, store, ctx, max_emit_per_cycle=_MAX_EMIT_PER_CYCLE
         )
-        resolved_lang = resolve_user_language(explicit_lang=lang)
         emitted, deferred, digest_queued, suppressed, prepared = await self._apply_decisions(
-            ranked, store=store, now_ms=now_ms, local_day=local_day,
-            lang=resolved_lang, emit_fn=emit_fn,
+            ranked,
+            store=store,
+            now_ms=now_ms,
+            local_day=local_day,
+            lang=resolved_lang,
+            emit_fn=emit_fn,
+            snapshot=snapshot,
         )
 
         await asyncio.to_thread(store.set_meta, _META_LAST_EPOCH, epoch, now_ms=now_ms)
@@ -334,12 +408,14 @@ class ProactiveEngine:
         local_day: str,
         lang: str,
         emit_fn: EmitFn | None,
+        snapshot: Any | None = None,
     ) -> tuple[list[ProactiveInsight], int, int, int, int]:
         emitted: list[ProactiveInsight] = []
         deferred = 0
         digest_queued = 0
         suppressed = 0
         prepared = 0
+        synth_writer, synth_use_default = self._synthesis_writer_config()
 
         for candidate, decision in ranked:
             mode = decision.mode
@@ -352,6 +428,20 @@ class ProactiveEngine:
                     writer=self._writer,
                     use_default_writer=self._use_default_writer,
                 )
+                if (
+                    insight.draft is None
+                    and snapshot is not None
+                    and (synth_writer is not None or synth_use_default)
+                ):
+                    prepared_draft = await prepare_insight_draft(
+                        candidate,
+                        snapshot,
+                        lang=lang,
+                        writer=synth_writer,
+                        use_default_writer=synth_use_default,
+                    )
+                    if prepared_draft is not None:
+                        insight = replace(insight, draft=prepared_draft)
                 recorded = await asyncio.to_thread(
                     store.record_emission, insight, now_ms, local_day
                 )
@@ -559,6 +649,8 @@ def _build_service_emitter(service: Any) -> EmitFn | None:
             log.debug("proactive engine: no lead session available to post insight")
             return
         await service.post_notice(sid, payload)
+        if payload.get("kind") == PROACTIVE_INSIGHT_KIND and isinstance(payload.get("draft"), dict):
+            await _emit_proactive_draft(service, sid, payload)
         if payload.get("kind") == PROACTIVE_INSIGHT_KIND and payload.get("push"):
             try:
                 from dodaios.notify.notifier import current_notifier
@@ -572,6 +664,60 @@ def _build_service_emitter(service: Any) -> EmitFn | None:
                 log.debug("proactive engine: desktop notification failed", exc_info=True)
 
     return _emit
+
+
+async def _emit_proactive_draft(service: Any, sid: str, payload: dict[str, Any]) -> None:
+    """Emit a pre-prepared outbound draft card inline in the lead chat right below the insight."""
+    raw_draft = payload.get("draft")
+    if not isinstance(raw_draft, dict):
+        return
+    emit = getattr(service, "_emit", None)
+    if not callable(emit):
+        return
+    try:
+        from dodaios.agent_chat.draft_cards import parse_draft_block
+        from dodaios.agent_chat.events import make_event
+
+        fenced = f"```jarvis-draft\n{json.dumps(raw_draft, ensure_ascii=False)}\n```"
+        spec = parse_draft_block(fenced)
+        if spec is None:
+            return
+        turn_id = f"proactive-draft-{uuid4().hex[:10]}"
+        draft_id = f"draft-{uuid4().hex[:10]}"
+        await emit(
+            sid,
+            make_event(
+                "turn_started",
+                {
+                    "turn_id": turn_id,
+                    "provider": "",
+                    "model": "",
+                    "effort": "",
+                    "runner": "proactive",
+                    "surface": "jarvis",
+                },
+            ),
+        )
+        draft_payload = spec.to_event_payload(turn_id, draft_id)
+        insight_id = str(payload.get("insight_id") or "")
+        if insight_id:
+            draft_payload["insight_id"] = insight_id
+        await emit(sid, make_event("draft_required", draft_payload))
+        await emit(
+            sid,
+            make_event(
+                "turn_finished",
+                {
+                    "turn_id": turn_id,
+                    "status": "done",
+                    "duration_ms": 0,
+                    "usage": {},
+                    "error": None,
+                },
+            ),
+        )
+    except Exception:  # broad-except: inline draft card fault never blocks proactive notice
+        log.warning("proactive engine: failed to emit inline draft card", exc_info=True)
 
 
 async def run_scan_now(

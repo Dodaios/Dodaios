@@ -34,6 +34,42 @@ log = logging.getLogger(__name__)
 RULE_KINDS: Final[tuple[str, ...]] = ("tool", "action", "folder", "command")
 
 
+_FIXED_HUMAN_TOOLS: Final[frozenset[str]] = frozenset(
+    {
+        "manage-mcp-server",
+        "manage_mcp_server",
+        "dispatch-to-admin",
+        "dispatch_to_admin",
+        "marketplace-install",
+        "marketplace_install",
+        "switch-provider",
+        "switch_provider",
+        "reveal-key-preview",
+        "reveal_key_preview",
+    }
+)
+
+
+def _rule_tool_key(tool: str) -> str:
+    """Preserve third-party MCP server identity while canonicalizing Dodaios's own gateway."""
+    from dodaios.core.mcp_names import own_cli_tool
+
+    raw = (tool or "").strip()
+    if not raw:
+        return ""
+    own = own_cli_tool(raw)
+    if own is not None:
+        return bare_tool(own)
+    if raw.startswith("mcp__") or "/" in raw:
+        return raw
+    return bare_tool(raw)
+
+
+def _is_fixed_human_tool(tool: str) -> bool:
+    bare = bare_tool(tool).lower()
+    return bare in _FIXED_HUMAN_TOOLS or bare.replace("_", "-") in _FIXED_HUMAN_TOOLS
+
+
 class TrustRules:
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -93,26 +129,30 @@ class TrustRules:
         """Add a rule (or return the identical one already stored)."""
         if kind not in RULE_KINDS:
             raise ValueError(f"kind must be one of {RULE_KINDS}")
-        bare = bare_tool(tool)
-        if not bare:
+        key = _rule_tool_key(tool)
+        if not key:
             raise ValueError("a rule needs a tool")
+        if _is_fixed_human_tool(tool):
+            raise ValueError(
+                f"Tool '{key}' requires explicit human approval and cannot have a standing rule."
+            )
         if kind != "tool" and not target:
             raise ValueError(f"a {kind} rule needs a target")
         with self._lock:
             self._load()
             for rule in self._rules:
                 if (
-                    rule.get("tool", "").lower() == bare.lower()
+                    rule.get("tool", "").lower() == key.lower()
                     and rule.get("kind") == kind
                     and _same_target(kind, str(rule.get("target") or ""), target)
                 ):
                     return dict(rule)
             rule = {
                 "id": uuid.uuid4().hex[:12],
-                "tool": bare,
+                "tool": key,
                 "kind": kind,
                 "target": target if kind != "tool" else "",
-                "label": label or target or bare,
+                "label": label or target or key,
                 "app": app,
                 "source": source,
                 "created_ms": int(time.time() * 1000),
@@ -136,15 +176,15 @@ class TrustRules:
     ) -> dict[str, Any] | None:
         """The rule that lets this call run without a card, or ``None``.
 
-        A hard limit wins over every rule: the call asks.
+        A hard limit or fixed-human tool wins over every rule: the call asks.
         """
         args = args if isinstance(args, dict) else {}
-        if hard_limit_for(tool, args) is not None:
+        if _is_fixed_human_tool(tool) or hard_limit_for(tool, args) is not None:
             return None
-        bare = bare_tool(tool)
+        key = _rule_tool_key(tool)
         with self._lock:
             self._load()
-            rules = [dict(r) for r in self._rules if r.get("tool", "").lower() == bare.lower()]
+            rules = [dict(r) for r in self._rules if r.get("tool", "").lower() == key.lower()]
         if not rules:
             return None
         from dodaios.agent_chat.approval_card import narrow_matches
@@ -159,7 +199,7 @@ class TrustRules:
             if kind in ("folder", "command"):
                 try:
                     if narrow_matches(
-                        {"tool": bare, "kind": kind, "value": str(rule.get("target") or "")},
+                        {"tool": key, "kind": kind, "value": str(rule.get("target") or "")},
                         tool,
                         args,
                         cwd,

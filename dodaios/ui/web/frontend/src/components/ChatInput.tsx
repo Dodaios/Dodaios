@@ -6,7 +6,7 @@ import { useEventStore } from "@/store/events";
 import { prettyProviderName } from "@/lib/prettyProviderName";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
-import { DictationButton } from "@/components/agentchat/DictationButton";
+import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
 import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 
@@ -40,7 +40,7 @@ export function ChatInput() {
   const setChatThinking = useEventStore((s) => s.setChatThinking);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Microphone dictation: the text is appended to the box when it arrives.
-  const dictation = useComposerDictation(setValue, () => void send());
+  const dictation = useComposerDictation(setValue, () => void send(), { ref: textareaRef, value });
 
   useEffect(() => {
     return () => {
@@ -139,28 +139,42 @@ export function ChatInput() {
         className="max-h-[50vh] w-full resize-none bg-transparent px-1 py-1 text-reading text-foreground scrollbar-jarvis placeholder:text-faint-foreground focus-visible:outline-none disabled:opacity-50"
       />
       <div className="flex items-center gap-row">
-        <DictationButton
-          dictating={dictation.dictating}
-          transcribing={dictation.finishing}
-          sendQueued={dictation.sendQueued}
-          onToggle={dictation.toggle}
-          disabled={!connected || dictation.micHeld}
-          startLabel={t("chats_view.dictation_start")}
-          stopLabel={t("chats_view.dictation_stop")}
-        />
-        <span className="flex-1" />
-        <button
-          type="button"
-          onClick={() => setActiveSection("apikeys")}
-          title={t("home.model_hint")}
-          data-testid="composer-model"
-          className="inline-flex h-8 max-w-[280px] items-center gap-1.5 rounded-md px-2 text-meta text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-        >
-          <span className="truncate font-medium text-foreground">{prettyProviderName(brainProvider)}</span>
-          {brainModel && (
-            <span className="truncate font-mono text-micro text-muted-foreground">{brainModel}</span>
-          )}
-        </button>
+        {dictation.dictating || dictation.finishing ? (
+          <DictationBar
+            dictating={dictation.dictating}
+            transcribing={dictation.finishing}
+            sendQueued={dictation.sendQueued}
+            onStop={dictation.stop}
+            onCancel={dictation.cancel}
+            stopLabel={t("chats_view.dictation_stop")}
+          />
+        ) : (
+          <>
+            <DictationButton
+              dictating={dictation.dictating}
+              transcribing={dictation.finishing}
+              sendQueued={dictation.sendQueued}
+              onToggle={dictation.toggle}
+              onCancel={dictation.cancel}
+              disabled={!connected || dictation.micHeld}
+              startLabel={t("chats_view.dictation_start")}
+              stopLabel={t("chats_view.dictation_stop")}
+            />
+            <span className="flex-1" />
+            <button
+              type="button"
+              onClick={() => setActiveSection("apikeys")}
+              title={t("home.model_hint")}
+              data-testid="composer-model"
+              className="inline-flex h-8 max-w-[280px] items-center gap-1.5 rounded-md px-2 text-meta text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <span className="truncate font-medium text-foreground">{prettyProviderName(brainProvider)}</span>
+              {brainModel && (
+                <span className="truncate font-mono text-micro text-muted-foreground">{brainModel}</span>
+              )}
+            </button>
+          </>
+        )}
         <button
           type="button"
           onClick={send}

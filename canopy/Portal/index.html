@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#111511" />
+    <title>Canopy · Dodaios</title>
+    <link rel="icon" href="data:," />
+    <link rel="preload" as="image" href="/redwood.jpg" fetchpriority="high" />
+    <link rel="stylesheet" href="/canopy.css" />
+    <script type="module" src="/canopy.js"></script>
+  </head>
+  <body>
+    <main id="stage" tabindex="-1">
+      <div id="frame">
+        <video id="screen" autoplay muted playsinline disablepictureinpicture></video>
+        <svg id="connections" aria-hidden="true" focusable="false"><path id="teamLinks"></path></svg>
+        <div id="pins"></div>
+        <div id="reticle" hidden></div>
+      </div>
+      <div id="hud" hidden>
+        <section id="flight" hidden></section>
+        <header id="north">
+          <div class="strip air">
+            <button
+              type="button"
+              class="location"
+              id="location"
+              data-drawer="maps"
+              aria-expanded="false"
+            >
+              <i data-icon="canopy"></i>
+              <span class="place"><small>CANOPY</small><span id="region"></span></span>
+              <i data-icon="down"></i>
+            </button>
+            <div class="vline"></div>
+            <button type="button" id="people" data-drawer="crew" aria-expanded="false">
+              <b id="signal" class="signal"></b><span id="active"></span><i data-icon="down"></i>
+            </button>
+          </div>
+          <div class="strip air" id="tools">
+            <button type="button" id="audio" data-action="audio" data-tip="music">
+              <i data-icon="muted"></i>
+            </button>
+            <button type="button" data-drawer="sun" data-tip="light">
+              <i data-icon="sun"></i><span id="clock"></span>
+            </button>
+            <button type="button" data-drawer="config" data-tip="controls">
+              <i data-icon="controls"></i>
+            </button>
+            <div class="vline"></div>
+            <button type="button" data-action="photo" data-tip="photo">
+              <i data-icon="photo"></i>
+            </button>
+            <button type="button" data-action="hide" data-tip="hide"><i data-icon="hide"></i></button>
+            <button type="button" data-action="expand" data-tip="full"><i data-icon="full"></i></button>
+          </div>
+        </header>
+        <aside class="card air" id="panel" hidden>
+          <header>
+            <h2 id="panelTitle"></h2>
+            <button type="button" data-action="dismiss" data-tip="close">
+              <i data-icon="close"></i>
+            </button>
+          </header>
+          <div class="scroll" id="contents"></div>
+        </aside>
+        <footer id="south">
+          <div class="strip air" id="scenes">
+            <button type="button" data-view="home" data-tip="home"><i data-icon="home"></i></button>
+            <button type="button" data-action="prev" data-tip="prev"><i data-icon="prev"></i></button>
+            <button type="button" id="shot" data-drawer="views">
+              <span id="shottext"></span><i data-icon="up"></i>
+            </button>
+            <button type="button" data-action="next" data-tip="next"><i data-icon="next"></i></button>
+          </div>
+          <div class="strip air" id="transport">
+            <button type="button" id="pause" data-action="pause" data-tip="pause">
+              <i data-icon="pause"></i>
+            </button>
+            <button type="button" id="helmView" data-action="helmView" data-tip="helmView" hidden>
+              <i data-icon="tour"></i>
+            </button>
+            <button type="button" id="speed" data-action="speed" data-tip="speed">1×</button>
+            <div class="vline"></div>
+            <button type="button" id="glide" data-action="drift" data-tip="drift">
+              <i data-icon="orbit"></i>
+            </button>
+            <button type="button" id="roam" data-action="tour" data-tip="tour">
+              <i data-icon="tour"></i>
+            </button>
+          </div>
+          <div class="strip air" id="selection" hidden>
+            <button type="button" data-focus="seat" data-tip="desk">
+              <i data-icon="desk"></i><span id="actor"></span>
+            </button>
+            <button type="button" data-focus="face" data-tip="face"><i data-icon="face"></i></button>
+            <button type="button" data-focus="hands" data-tip="hands"><i data-icon="hands"></i></button>
+            <button type="button" data-focus="trio" data-tip="trio"><i data-icon="trio"></i></button>
+            <button type="button" data-focus="code" data-tip="codeview">
+              <i data-icon="code"></i>
+            </button>
+            <button type="button" data-drawer="agent" data-tip="detail">
+              <i data-icon="more"></i>
+            </button>
+          </div>
+          <div class="strip air" id="produce">
+            <button type="button" data-drawer="studio" data-tip="studio">
+              <i data-icon="cube"></i><span data-i="studio"></span>
+              <b id="working" hidden></b>
+            </button>
+          </div>
+        </footer>
+        <div class="air" id="inspect" hidden></div>
+        <div id="tip" role="tooltip" hidden></div>
+        <div id="hint" hidden></div>
+      </div>
+      <div id="return" hidden>
+        <button type="button" class="air" data-action="hide" data-tip="show">
+          <i data-icon="show"></i>
+        </button>
+      </div>
+      <section id="entrance" aria-labelledby="name" class="preparing">
+        <div id="vista" aria-hidden="true"></div>
+        <div class="gate-top">
+          <div class="lockup"><i data-icon="canopy"></i> DODAIOS</div>
+          <div class="gate-actions">
+            <button type="button" id="language" data-action="language">EN</button>
+            <button type="button" id="music" data-action="audio" data-tip="music">
+              <i data-icon="muted"></i>
+            </button>
+            <button type="button" data-action="expand" data-tip="full"><i data-icon="full"></i></button>
+          </div>
+        </div>
+        <div class="gate-copy">
+          <div class="chapter">
+            <span class="shortline"></span><span id="chapter" data-i="edition"></span>
+          </div>
+          <h1 id="name">Canopy</h1>
+          <p id="subtitle" data-i="intro"></p>
+          <div id="call" hidden>
+            <button type="button" class="primary" data-action="start" id="start" disabled>
+              <span id="startText"></span><i data-icon="arrow"></i>
+            </button>
+            <div id="renderSettings">
+              <button type="button" id="options" data-action="quality" class="quiet" hidden>
+                <i data-icon="display"></i><span></span>
+              </button>
+              <select id="gateProfile" hidden></select>
+            </div>
+          </div>
+          <p id="explain" aria-live="polite"></p>
+          <div id="quitPanel" role="group" aria-labelledby="quitMessage" hidden>
+            <p id="quitMessage" role="status"></p>
+            <div id="quitActions">
+              <button
+                type="button"
+                class="primary"
+                id="cancelQuit"
+                data-action="cancelQuit"
+                data-i="cancel"
+              ></button>
+              <button
+                type="button"
+                class="quiet"
+                id="confirmQuit"
+                data-action="confirmQuit"
+                data-i="quit"
+              ></button>
+              <button
+                type="button"
+                class="quiet"
+                id="reconnect"
+                data-action="reconnect"
+                data-i="reconnect"
+                hidden
+              ></button>
+            </div>
+          </div>
+          <div id="startLinks">
+            <button type="button" id="setupLink" data-action="download" hidden>
+              <i data-icon="download"></i><span data-i="download"></span>
+            </button>
+            <button type="button" id="remove" data-action="remove" data-i="remove" hidden></button>
+            <button type="button" id="quit" data-action="quit" data-i="quit" hidden></button>
+          </div>
+        </div>
+        <nav id="sites" aria-label="Canopy" hidden></nav>
+        <div id="loading">
+          <div class="caption">
+            <span class="beacon" aria-hidden="true"></span>
+            <span id="step" role="status"></span>
+            <span id="done"></span>
+          </div>
+          <div class="track busy" role="progressbar" aria-labelledby="step">
+            <span id="progress"></span>
+          </div>
+        </div>
+        <div id="stamp"></div>
+      </section>
+      <div id="transfer" hidden>
+        <div class="air"><span class="spinner"></span><span id="transit"></span></div>
+      </div>
+      <div id="notice" role="status" hidden></div>
+      <input id="webDraft" type="file" accept=".html,.htm" hidden />
+      <input id="upload" type="file" accept=".glb,.obj,.stl" multiple hidden />
+      <input id="pictures" type="file" accept=".png,.jpg,.jpeg,.webp" multiple hidden />
+    </main>
+  </body>
+</html>

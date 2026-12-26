@@ -1,17 +1,4 @@
-"""End-to-end tests for the self-mod pipeline (Phase 7.6).
-
-Plan-§7.6's four plan acceptance criteria (test_setting_mutation,
-test_skill_authoring, test_pre_validation_reject,
-test_rollback_on_reload_failure) plus prompt extensions T1..T9.
-
-Pattern: all LLM calls are mocked; jarvis.toml lives in tmp_path.
-The brain-manager mock returns PendingMutation output, the voice-layer
-mock returns confirm/veto/timeout answers.
-
-Marker: all tests carry `@pytest.mark.e2e` — they don't run in CI by
-default (Plan-§7.6: "E2E tests don't run in CI"). Manual trigger via
-`pytest -m e2e tests/e2e/`.
-"""
+"""Exercise configuration changes, approvals, audit and rollback in an isolated store."""
 from __future__ import annotations
 
 import asyncio
@@ -47,10 +34,6 @@ from dodaios.skills.authoring.schema import SkillDraft
 from dodaios.skills.registry import SkillRegistry
 from dodaios.skills.schema import SkillLifecycleState
 from dodaios.ui.web.self_mod_routes import router as self_mod_router
-from dodaios.voice import (
-    FlowState,
-    SelfModFlowController,
-)
 
 pytestmark = pytest.mark.e2e
 
@@ -100,21 +83,8 @@ def writer(
 
 
 @pytest.fixture
-def pending_store(writer: AtomicConfigWriter) -> PendingMutationStore:
-    return PendingMutationStore(writer=writer, auto_confirm_safe=True)
-
-
-@pytest.fixture
-def controller(
-    pending_store: PendingMutationStore,
-    audit: SelfModAudit,
-) -> SelfModFlowController:
-    return SelfModFlowController(
-        pending_store=pending_store,
-        audit=audit,
-        timeout_seconds=30.0,
-        default_language="de",
-    )
+def pending_store(writer: AtomicConfigWriter, audit: SelfModAudit) -> PendingMutationStore:
+    return PendingMutationStore(writer=writer, auto_confirm_safe=True, audit=audit)
 
 
 @pytest.fixture
@@ -153,18 +123,11 @@ class TestT1VoiceConfirm:
     def test_confirm_persists_with_audit_chain(
         self,
         tools: dict[str, Any],
-        controller: SelfModFlowController,
+        pending_store: PendingMutationStore,
         fixture_path: Path,
         audit: SelfModAudit,
     ) -> None:
-        """Plan-§EK-1: a voice command changes the TTS provider, persists it,
-        the audit trail documents the operation.
-
-        Main-Jarvis calls the set_config_value tool, the voice layer takes
-        over, the user confirms — in the end jarvis.toml is mutated + audit
-        has both trails (voice_confirmed pre + write success).
-        """
-        # 1. Hauptjarvis-Tool-Call
+        """Confirm a proposed change and verify exactly one audited write."""
         tool_result = asyncio.run(
             tools["set_config_value"].execute(
                 {
@@ -178,21 +141,16 @@ class TestT1VoiceConfirm:
         assert tool_result.success is True
         pending = PendingMutation.model_validate(tool_result.output)
         # 2. Voice-Layer
-        session = controller.begin(pending)
-        assert session.state == FlowState.CONFIRMING
-        final = controller.receive_answer(session, "ja", confidence=0.94)
-        assert final.state == FlowState.APPLIED
+        assert pending.needs_confirmation and not pending.applied
+        assert pending_store.get(pending.id) == pending
+        assert pending_store.confirm(pending.id).ok
+        with pytest.raises(KeyError):
+            pending_store.confirm(pending.id)
         # 3. File mutiert
         assert _isolated_loader(fixture_path).tts.provider == "elevenlabs"
         # 4. Audit-Chain: voice_confirmed + write success
         entries = _read_audit(audit)
-        voice_pre = [e for e in entries if "voice_confirmation" in e]
-        write_post = [
-            e for e in entries
-            if e.get("ok") is True and "voice_confirmation" not in e
-        ]
-        assert len(voice_pre) == 1
-        assert len(write_post) == 1
+        assert len([e for e in entries if e.get("ok") and e.get("path") == pending.path]) == 1
 
 
 # ----------------------------------------------------------------------
@@ -204,7 +162,7 @@ class TestT2VoiceVeto:
     def test_veto_no_mutation_audit_voice_vetoed(
         self,
         tools: dict[str, Any],
-        controller: SelfModFlowController,
+        pending_store: PendingMutationStore,
         fixture_path: Path,
         tmp_path: Path,
         audit: SelfModAudit,
@@ -221,9 +179,8 @@ class TestT2VoiceVeto:
             )
         )
         pending = PendingMutation.model_validate(tool_result.output)
-        session = controller.begin(pending)
-        final = controller.receive_answer(session, "nein, doch nicht")  # i18n-allow: simulated German voice-veto utterance, matched by the flow controller
-        assert final.state == FlowState.VETOED
+        pending_store.reject(pending.id, reason="voice_vetoed", source=AuditSource.VOICE)
+        assert pending_store.get(pending.id) is None
         # File unchanged
         assert fixture_path.read_bytes() == original_bytes
         # Audit "voice_vetoed"
@@ -436,7 +393,7 @@ class TestT7AuditIntegrity:
     def test_100_mixed_operations_yield_valid_log(
         self,
         tools: dict[str, Any],
-        controller: SelfModFlowController,
+        pending_store: PendingMutationStore,
         audit: SelfModAudit,
     ) -> None:
         # Plan-§7.6 robustness: 100 randomisierte ops → Audit ist valide.
@@ -479,8 +436,7 @@ class TestT7AuditIntegrity:
                     )
                 )
                 pending = PendingMutation.model_validate(tool_result.output)
-                session = controller.begin(pending)
-                controller.receive_answer(session, "ja")
+                assert pending_store.confirm(pending.id).ok
             elif op == "ask_veto":
                 tool_result = asyncio.run(
                     tools["set_config_value"].execute(
@@ -493,8 +449,7 @@ class TestT7AuditIntegrity:
                     )
                 )
                 pending = PendingMutation.model_validate(tool_result.output)
-                session = controller.begin(pending)
-                controller.receive_answer(session, "nein")
+                pending_store.reject(pending.id, reason="voice_vetoed", source=AuditSource.VOICE)
 
         # Audit log is valid: every line is parsable JSON, has ts/audit_id.
         # The count depends on the operations (denied + ask_veto produce fewer
@@ -564,15 +519,10 @@ class TestT9CorrelationId:
     def test_correlation_id_threads_through_voice_flow(
         self,
         tools: dict[str, Any],
-        controller: SelfModFlowController,
+        pending_store: PendingMutationStore,
         audit: SelfModAudit,
     ) -> None:
-        """A `correlation_id` threads through tool → voice → mutate-audit.
-
-        Currently the `correlation_id` isn't present as a field everywhere
-        in the audit — we check via the `audit_id` of the first and last
-        audit line that both point to the same path (logical correlation).
-        """
+        """The confirmed write retains the tool request ID and its audited path."""
         tool_result = asyncio.run(
             tools["set_config_value"].execute(
                 {
@@ -587,14 +537,10 @@ class TestT9CorrelationId:
         correlation_id = pending.id
         UUID(str(correlation_id))  # validate uuid
 
-        session = controller.begin(pending)
-        final = controller.receive_answer(session, "ja")
-        assert final.state == FlowState.APPLIED
-
+        final = pending_store.confirm(pending.id)
+        assert final.ok and final.request.correlation_id == correlation_id
         entries = _read_audit(audit)
-        path_entries = [e for e in entries if e.get("path") == "tts.provider"]
-        # At least two entries with the same path (voice_confirmed pre + write success)
-        assert len(path_entries) >= 2
+        assert [e["path"] for e in entries if e.get("ok")] == [pending.path]
 
 
 # ----------------------------------------------------------------------
@@ -631,7 +577,6 @@ class TestRestApi:
         self,
         api_app: FastAPI,
         tools: dict[str, Any],
-        controller: SelfModFlowController,
     ) -> None:
         # First, create an audit entry
         tool_result = asyncio.run(

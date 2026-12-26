@@ -77,7 +77,7 @@ def browser_call_pipeline() -> tuple[SpeechPipeline, _FakeTTS, _FakePlayer]:
     'transitioning', LISTENING for the whole call."""
     tts = _FakeTTS()
     player = _FakePlayer()
-    pipe = SpeechPipeline(tts=tts, enable_whisper_wake=False)
+    pipe = SpeechPipeline(tts=tts)
     pipe._player = player  # type: ignore[assignment]
     pipe._active_voice_mode = "realtime"
     pipe._active_realtime_handle = None

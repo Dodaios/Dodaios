@@ -1,3 +1,4 @@
+import { ComposerSpeed } from "./ComposerSpeed";
 import { ChatCommandPanel, useChatCommands } from "./ChatCommands";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -22,19 +23,21 @@ import { useAgentChat, useAgentChatApi } from "@/components/agentchat/AgentChatS
 import { planReturnMode, type ProviderOption } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { folderLeaf } from "@/lib/folderPath";
-import { effortLadder, snapEffort } from "@/lib/effortLadder";
 import { rankModels } from "@/lib/modelRanking";
 import { isApiRunner, pickAgentChatFolder, preloadLocalModel, type CuratedModel } from "@/lib/agentChatApi";
 import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { runningTurn, sideThreadOf } from "@/components/agentchat/reduce";
 import { permissionModeIcon } from "@/components/agentchat/permissionIcons";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
+import { useComposerEffort } from "@/components/agentchat/useComposerEffort";
 import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
+import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
+import { usePullRequestTextDrop } from "@/components/agentic/threads/prMentions";
 import { usePasteRescue } from "@/components/agentchat/usePasteRescue";
 import { useComposerTypeahead } from "@/components/agentchat/useComposerTypeahead";
 import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
-import { DictationButton } from "@/components/agentchat/DictationButton";
+import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
 import { ComposerAddMenu } from "@/components/agentchat/ComposerAddMenu";
 import { ComposerChipField, type ComposerChipFieldHandle } from "@/components/agentchat/ComposerChipField";
 import {
@@ -45,18 +48,31 @@ import {
 import type { ToolChoice } from "@/components/agentchat/toolChoices";
 import { NodeRequestChip, nodeRequestMessage } from "@/components/nodes/NodeRequestChip";
 import type { NodeType } from "@/components/nodes/nodeModel";
-import { captureComposerDraftTarget, readComposerDraft, useComposerDraft, writeComposerDraft, type MessageDraft } from "./composerDrafts";
+import { ComposerReplyBanner } from "./ComposerReplyBanner";
+import {
+  captureComposerDraftTarget,
+  onComposerFocusRequest,
+  readComposerDraft,
+  setComposerReplyTo,
+  useComposerDraft,
+  writeComposerDraft,
+  type MessageDraft,
+} from "./composerDrafts";
+import { composeReplyMessage } from "./replyQuote";
 import { useAppshotClaim } from "@/components/agentchat/useAppshotClaim";
 import { PetMark } from "@/components/pets/PetMark";
 import { ComposerModelDisplay } from "./ComposerModelDisplay";
 import { useVoiceModeSwitch } from "@/components/home/assistantStatus";
+import { effortLabel } from "@/lib/effortLadder";
 import { fill, useT } from "@/i18n";
 import { attachFilePasteBridge } from "@/lib/editActions";
 import { cn } from "@/lib/utils";
 import { warmVoiceCall } from "@/lib/voiceApi";
-import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
+import { brainValue, shortModelLabel, splitBrainValue } from "./brainValue";
 import { ComposerPick as Pick } from "./ComposerPick";
 import "./composerPill.css";
+
+export { brainValue, shortModelLabel, splitBrainValue };
 
 /**
  * The composer — the front page's one control for talking to Jarvis by
@@ -64,12 +80,7 @@ import "./composerPill.css";
  * reaches; the picks under the text box decide what Jarvis runs on for this
  * chat.
  *
- * One card (maintainer sketch, 2026-08-23): the text box on top and, under
- * it, the four picks that decide who answers and how —
- *
- *   Provider · Model · Reasoning effort │ Permission mode · Build | Plan
- *
- * — then dictation and Send on the right. The picks are the backend's
+ * Model, speed, effort and permission controls follow the backend's
  * catalog for this surface, never a list typed here: the provider column is
  * what that surface may be seated on (connected ones pickable, the rest
  * greyed with a "connect" hint), the model column is the provider's own list
@@ -117,9 +128,14 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   const store = useAgentChatApi();
   const activeSessionId = useAgentChat((s) => s.activeSessionId);
   const messageDraft = useComposerDraft(store, activeSessionId);
-  const { text: value, choices: selectedTools, nodeType } = messageDraft;
+  const { text: value, choices: selectedTools, nodeType, replyTo } = messageDraft;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fieldRef = useRef<ComposerChipFieldHandle>(null);
+  useEffect(() => onComposerFocusRequest(store, () => fieldRef.current?.focus()), [store]);
+  const clearReplyTo = useCallback(() => {
+    setComposerReplyTo(store, activeSessionId, undefined);
+    fieldRef.current?.focus();
+  }, [store, activeSessionId]);
   const setSelectedTools = useCallback((choices: ToolChoice[]) => {
     writeComposerDraft(store, activeSessionId, { ...readComposerDraft(store, activeSessionId), choices });
   }, [store, activeSessionId]);
@@ -225,12 +241,13 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     micHeld,
     sendQueued: dictationSendQueued,
     stop: stopDictation,
+    cancel: cancelDictation,
     toggle: toggleDictation,
     stopAndSend: stopDictationAndSend,
-  } = useComposerDictation(setValue, () => void onSend());
+  } = useComposerDictation(setValue, () => void onSend(), { ref: fieldRef, value });
 
-  // A local model loads while the message is typed or dictated, not after send.
-  const composing = dictating || value.trim().length > 0;
+  // Keep chat model preparation off the microphone path.
+  const composing = !awaitingDictation && value.trim().length > 0;
   useEffect(() => {
     if (composing) preloadLocalModel(draft.provider, draft.model);
   }, [composing, draft.provider, draft.model]);
@@ -245,15 +262,12 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     },
     [t],
   );
+  const { carryingPr, onDropPullRequest } = usePullRequestTextDrop({
+    fieldRef, inputRef: textareaRef, getText: () => readComposerDraft(store, activeSessionId).text, setText: setValue,
+  });
   const files = useChatAttachments(
-    {
-      sessionId: activeSessionId,
-      cwd: draft.cwd,
-      provider: draft.provider,
-      surface,
-    },
-    onAttachProblem,
-    { owner: store, key: activeSessionId ?? "" },
+    { sessionId: activeSessionId, cwd: draft.cwd, provider: draft.provider, surface },
+    onAttachProblem, { owner: store, key: activeSessionId ?? "" }, onDropPullRequest,
   );
   // A shortcut appshot parked for "the next message" joins this one.
   useAppshotClaim(files.attachFiles, surface === "jarvis", activeSessionId ?? "new");
@@ -297,7 +311,9 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     const submitted = fieldRef.current?.getDraft() ?? readComposerDraft(store, sessionAtSend);
     const content = submitted.text.trim();
     // A node asked for from the chat needs the words that say what it is about.
-    const askedType = readComposerDraft(store, sessionAtSend).nodeType;
+    const currentDraft = readComposerDraft(store, sessionAtSend);
+    const askedType = currentDraft.nodeType;
+    const pinnedReply = currentDraft.replyTo;
     if (askedType && !content) return;
     // A message may be files alone: dropping a screenshot and pressing Enter
     // is a complete gesture, and refusing it would be the composer insisting
@@ -308,12 +324,14 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     const selected = submitted.choices;
     const held = files.take();
     if (!content && held.attachments.length === 0) return;
+    rememberSentPreviews(held.attachments, held.previews);
     const draftTarget = captureComposerDraftTarget(store, sessionAtSend);
     writeComposerDraft(store, sessionAtSend, { text: "", choices: [] });
     fieldRef.current?.clear();
     setAttachError("");
     // The chip goes out as the message's first line; the bubble draws it again.
-    const message = askedType ? nodeRequestMessage(askedType, content) : content;
+    const baseMessage = askedType ? nodeRequestMessage(askedType, content) : content;
+    const message = pinnedReply ? composeReplyMessage(pinnedReply, baseMessage) : baseMessage;
     const result = selected.length ? await send(
         message,
         held.attachments,
@@ -331,7 +349,12 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         choices: [...selected, ...current.choices.filter((row) => !selected.some((sent) => sent.id === row.id))],
       };
       const chip = askedType ?? current.nodeType;
-      writeComposerDraft(store, draftTarget.sessionId, chip ? { ...restored, nodeType: chip } : restored);
+      const restoredReply = pinnedReply ?? current.replyTo;
+      writeComposerDraft(store, draftTarget.sessionId, {
+        ...restored,
+        ...(chip ? { nodeType: chip } : {}),
+        ...(restoredReply ? { replyTo: restoredReply } : {}),
+      });
       restoreHeldFiles(store, draftTarget.sessionId ?? "", held);
     } else {
       releaseHeldFiles(held);
@@ -562,37 +585,15 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   // The effort ladder is the provider's, narrowed to the chosen model's own
   // levels when the catalog knows them (agy's Pro: low/high; its Claude
   // models: none at all, so the pick disappears).
-  const effortLevels = useMemo<string[]>(
-    () => effortLadder(provider, modelList, draft.model),
-    [provider, modelList, draft.model],
-  );
-
-  useEffect(() => {
-    // A model change can leave the picked effort off that model's ladder;
-    // fold it the way the backend does, so the label is the level that runs.
-    if (!provider || !effortLevels.some(Boolean)) return;
-    const next = snapEffort(draft.effort, effortLevels, provider.default_effort);
-    if (next !== draft.effort) void setDraft({ effort: next });
-  }, [provider, effortLevels, draft.effort, setDraft]);
-
-  const showEffort = Boolean(provider) && effortLevels.length > 1;
-
-  // The front page's effort menu: a heading over the ladder, and the
-  // provider's own default marked so a person can find their way back.
-  const effortMenuGroups = useMemo<ComboboxGroup[]>(
-    () => [
-      {
-        id: "effort",
-        label: t("agent_chat.effort_heading"),
-        options: effortLevels.map((lvl) => ({
-          value: lvl,
-          label: effortLabel(lvl, t),
-          badge: lvl === provider?.default_effort ? t("agent_chat.default_badge") : undefined,
-        })),
-      },
-    ],
-    [effortLevels, provider, t],
-  );
+  const { effortLevels, showEffort, effortMenuGroups } = useComposerEffort({
+    provider,
+    modelList,
+    draftModel: draft.model,
+    draftEffort: draft.effort,
+    setDraft,
+    formatLabel: effortLabel,
+    t,
+  });
 
   const effortGroups = useMemo<ComboboxGroup[]>(
     () => [
@@ -698,12 +699,18 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
       ? t("voice_state.booting")
       : t("voice_state.offline");
 
-  const hasAttachments = files.attachments.length > 0 || files.analyzing > 0;
+  // The agent's own guess at the next message, while it is this box's turn:
+  // nothing runs, and no node chip or dictation owns the box.
+  const suggestion = connected && !live && !dictating && !nodeType ? timeline.promptSuggestion : undefined;
+
+  const hasAttachments = files.attachments.length > 0 || files.pending.length > 0 || files.analyzing > 0;
 
   const field = (
     <ComposerChipField
       ref={fieldRef}
       placeholder={placeholder}
+      suggestion={suggestion}
+      suggestionHint={t("agent_chat.suggestion_hint")}
       disabled={!connected && !commands.enabled}
       autoFocus={autoFocus}
       onSubmit={() => (awaitingDictation ? stopDictationAndSend() : void onSend())}
@@ -724,6 +731,11 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         if (commands.onKeyDown(ev)) return true;
         pasteRescue.onKeyDown(ev);
         if (typeahead.onKeyDown(ev)) return true;
+        if (replyTo && ev.key === "Escape") {
+          ev.preventDefault();
+          clearReplyTo();
+          return true;
+        }
         return false;
       }}
       onPasteFiles={(e) => {
@@ -831,10 +843,9 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         minimal
           ? "composer-pill"
           : "gap-2 rounded-2xl border border-border-strong bg-card p-3 shadow-rim focus-within:border-primary/40",
-        files.dragging && "border-primary/60",
+        files.dragging && "border-primary/60", carryingPr && "border-accent ring-2 ring-accent/25", files.prDragging && "ring-accent/50",
       )}
     >
-      <WinterComposerHat />
       {files.dragging && (
         <div
           data-testid="composer-drop-overlay"
@@ -845,11 +856,14 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         </div>
       )}
       <ChatCommandPanel control={commands} anchorRef={cardRef} />
+      {!minimal && replyTo && <ComposerReplyBanner replyTo={replyTo} onClear={clearReplyTo} />}
       {!minimal && (
         <ChatAttachmentStrip
           attachments={files.attachments}
+          pending={files.pending}
           analyzing={files.analyzing}
           onRemove={files.remove}
+          onRemovePending={files.removePending}
           previews={files.previews}
           // The picture alone, as in the thread composer: a card with the file
           // name and a "not described" receipt crowded a strip whose only job
@@ -875,12 +889,19 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         // "+" and the model/effort pickers on the left, and the labelled
         // permission stance, dictation and round voice/send action on the right.
         <div className="composer-chat-card">
+          {replyTo && (
+            <div className="composer-chat-reply">
+              <ComposerReplyBanner replyTo={replyTo} onClear={clearReplyTo} />
+            </div>
+          )}
           {hasAttachments && (
             <div className="composer-chat-attachments">
               <ChatAttachmentStrip
                 attachments={files.attachments}
+                pending={files.pending}
                 analyzing={files.analyzing}
                 onRemove={files.remove}
+                onRemovePending={files.removePending}
                 previews={files.previews}
                 look="thumbnail"
               />
@@ -890,6 +911,17 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
             {fieldWithChip}
           </div>
           <div className="composer-chat-bar" data-testid="composer-row">
+            {dictating || transcribingDictation ? (
+              <DictationBar
+                dictating={dictating}
+                transcribing={transcribingDictation}
+                sendQueued={dictationSendQueued}
+                onStop={stopDictation}
+                onCancel={cancelDictation}
+                stopLabel={t("chats_view.dictation_stop")}
+              />
+            ) : (
+            <>
             <div className="composer-chat-lead">
               <ComposerAddMenu
                 key={activeSessionId ?? "new"}
@@ -1006,6 +1038,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                   transcribing={transcribingDictation}
                   sendQueued={dictationSendQueued}
                   onToggle={toggleDictation}
+                  onCancel={cancelDictation}
                   disabled={!connected || micHeld}
                   startLabel={t("chats_view.dictation_start")}
                   stopLabel={t("chats_view.dictation_stop")}
@@ -1013,45 +1046,43 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                   idleClassName="h-8 w-8 [&>svg]:h-4 [&>svg]:w-4"
                 />
               )}
-              {/* One round action, last in the row: Send while there is a draft,
-                  Start Call when idle. While a call runs, the docked call card
-                  directly above the composer carries the call controls so nothing
-                  is duplicated here. */}
-              {hasDraft ? (
-                <button
-                  type="button"
-                  onClick={() => (awaitingDictation ? stopDictationAndSend() : void onSend())}
-                  disabled={!canSend && !canFinishDictation}
-                  aria-label={t("agent_chat.send")}
-                  title={t("agent_chat.send")}
-                  data-testid="composer-send"
-                  className={cn(
-                    ROUND_ACTION_CLASS,
-                    canSend || canFinishDictation
-                      ? "bg-foreground text-background hover:bg-foreground/85"
-                      : "bg-secondary text-faint-foreground",
-                  )}
-                >
-                  <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
-                </button>
-              ) : !voiceMode.live ? (
-                <button
-                  type="button"
-                  onClick={voiceMode.enter}
-                  // The pointer on its way to the button is the earliest moment
-                  // to warm the call (imports, transport, TTS/STT); issue #154.
-                  onPointerEnter={() => warmVoiceCall()}
-                  onFocus={() => warmVoiceCall()}
-                  disabled={voiceMode.busy}
-                  aria-label={t("assistant_chat.voice_enter")}
-                  title={fill(t("assistant_chat.voice_enter_hint"), { agent: assistantName })}
-                  data-testid="composer-voice-mode"
-                  className={cn(ROUND_ACTION_CLASS, "bg-foreground text-background hover:bg-foreground/85 disabled:opacity-60")}
-                >
-                  <AudioLines className="h-4 w-4" />
-                </button>
-              ) : null}
             </div>
+            </>
+            )}
+            {/* One round action, last in the row: Send while there is a draft,
+                Start Call when idle. */}
+            {hasDraft ? (
+              <button
+                type="button"
+                onClick={() => (awaitingDictation ? stopDictationAndSend() : void onSend())}
+                disabled={!canSend && !canFinishDictation}
+                aria-label={t("agent_chat.send")}
+                title={t("agent_chat.send")}
+                data-testid="composer-send"
+                className={cn(
+                  ROUND_ACTION_CLASS,
+                  canSend || canFinishDictation
+                    ? "bg-accent text-accent-foreground hover:bg-accent/90"
+                    : "bg-secondary text-faint-foreground",
+                )}
+              >
+                <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
+              </button>
+            ) : !voiceMode.live ? (
+              <button
+                type="button"
+                onClick={voiceMode.enter}
+                onPointerEnter={() => warmVoiceCall()}
+                onFocus={() => warmVoiceCall()}
+                disabled={voiceMode.busy}
+                aria-label={t("assistant_chat.voice_enter")}
+                title={fill(t("assistant_chat.voice_enter_hint"), { agent: assistantName })}
+                data-testid="composer-voice-mode"
+                className={cn(ROUND_ACTION_CLASS, "bg-foreground text-background hover:bg-foreground/85 disabled:opacity-60")}
+              >
+                <AudioLines className="h-4 w-4" />
+              </button>
+            ) : null}
           </div>
           {hasNotices && <div className="flex flex-col gap-1 px-3 pb-2.5">{notices}</div>}
         </div>
@@ -1137,6 +1168,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
           title={locks?.model}
           className="max-w-[220px]"
         />
+        <ComposerSpeed />
         {provider && effortLevels.length > 1 && (
           <Pick
             testId="composer-effort"
@@ -1251,6 +1283,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
           transcribing={transcribingDictation}
           sendQueued={dictationSendQueued}
           onToggle={toggleDictation}
+          onCancel={cancelDictation}
           disabled={!connected || micHeld}
           startLabel={t("chats_view.dictation_start")}
           stopLabel={t("chats_view.dictation_stop")}
@@ -1354,57 +1387,8 @@ function liveHealthFor(
   return live;
 }
 
-/**
- * A model's name without its family's word when the provider's mark already
- * says it: "Claude Opus 5.5" from "Claude Code" reads "Opus 5.5". A name left
- * empty, or not led by that word, or by only a version ("Gemini 3.1 Pro"), stays.
- */
-export function shortModelLabel(label: string, providerLabel: string): string {
-  const family = providerLabel.trim().split(/\s+/)[0] ?? "";
-  if (!family || !label.toLowerCase().startsWith(`${family.toLowerCase()} `)) return label;
-  const rest = label.slice(family.length).trim();
-  return rest && !/^\d/.test(rest) ? rest : label;
-}
-
 /** The front page's one round action — voice mode or Send. */
 const ROUND_ACTION_CLASS =
   "ml-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors";
 
-const BRAIN_SEP ="\u0001";
-
-/** One value for a provider + model pair in the front page's brain pick. */
-export function brainValue(provider: string, model: string): string {
-  return `${provider}${BRAIN_SEP}${model}`;
-}
-
-export function splitBrainValue(value: string): [string, string] {
-  const at = value.indexOf(BRAIN_SEP);
-  return at < 0 ? [value, ""] : [value.slice(0, at), value.slice(at + 1)];
-}
-
-export function effortLabel(level: string, t: (key: string) => string): string {
-  switch (level) {
-    case "":
-      return t("agent_chat.effort_default");
-    case "none":
-      return t("agent_chat.effort_none");
-    case "minimal":
-      return t("agent_chat.effort_minimal");
-    case "low":
-      return t("agent_chat.effort_low");
-    case "medium":
-      return t("agent_chat.effort_medium");
-    case "high":
-      return t("agent_chat.effort_high");
-    case "xhigh":
-      return t("agent_chat.effort_xhigh");
-    case "max":
-      return t("agent_chat.effort_max");
-    case "ultra":
-      return t("agent_chat.effort_ultra");
-    case "ultracode":
-      return t("agent_chat.effort_ultracode");
-    default:
-      return level;
-  }
-}
+export { effortLabel };

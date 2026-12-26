@@ -64,11 +64,23 @@ describe("retained workspace terminals", () => {
     expect(document.querySelectorAll("input")).toHaveLength(3);
   });
 
-  it("bounds retained panes while always allowing the active workspace", () => {
-    const view = render(<RetainedWorkspaceGrid {...props} session={session("first", 6)} />);
-    view.rerender(<RetainedWorkspaceGrid {...props} session={session("second", 6)} />);
+  it("keeps three full sixteen-pane workspaces warm, so going back never rebuilds them", () => {
+    // The old bound of twelve panes let go of every workspace of eight panes
+    // or more on the first switch: going back to it rebuilt every terminal
+    // and replayed every scrollback.
+    const view = render(<RetainedWorkspaceGrid {...props} session={session("first", 16)} />);
+    view.rerender(<RetainedWorkspaceGrid {...props} session={session("second", 16)} />);
+    view.rerender(<RetainedWorkspaceGrid {...props} session={session("third", 16)} />);
+    view.rerender(<RetainedWorkspaceGrid {...props} session={session("first", 16)} />);
     expect(lifecycle.unmount).not.toHaveBeenCalled();
-    view.rerender(<RetainedWorkspaceGrid {...props} session={session("large", 16)} />);
+    expect(lifecycle.mount).toHaveBeenCalledTimes(3);
+  });
+
+  it("bounds retained panes while always allowing the active workspace", () => {
+    const view = render(<RetainedWorkspaceGrid {...props} session={session("first", 16)} />);
+    view.rerender(<RetainedWorkspaceGrid {...props} session={session("second", 16)} />);
+    expect(lifecycle.unmount).not.toHaveBeenCalled();
+    view.rerender(<RetainedWorkspaceGrid {...props} session={session("large", 40)} />);
     expect(screen.queryByLabelText("first")).toBeNull();
     expect(screen.queryByLabelText("second")).toBeNull();
     expect(screen.getByLabelText("large")).toBeTruthy();
@@ -84,10 +96,24 @@ describe("retained workspace terminals", () => {
     expect(screen.getByLabelText("third")).toBeTruthy();
   });
 
+  it("keeps DOM sibling order stable across workspace switches without reparenting", () => {
+    const first = session("first");
+    const second = session("second");
+    const view = render(<RetainedWorkspaceGrid {...props} session={first} />);
+    view.rerender(<RetainedWorkspaceGrid {...props} session={second} />);
+    const orderOnSecond = Array.from(document.querySelectorAll<HTMLElement>("[data-workspace-terminal-view]"))
+      .map((node) => node.dataset.workspaceTerminalView);
+    expect(orderOnSecond).toEqual(["first", "second"]);
+    view.rerender(<RetainedWorkspaceGrid {...props} session={first} />);
+    const orderOnFirst = Array.from(document.querySelectorAll<HTMLElement>("[data-workspace-terminal-view]"))
+      .map((node) => node.dataset.workspaceTerminalView);
+    expect(orderOnFirst).toEqual(["first", "second"]);
+  });
+
   it("releases all retained views on unmount", () => {
     const view = render(<RetainedWorkspaceGrid {...props} session={session("first")} />);
     view.rerender(<RetainedWorkspaceGrid {...props} session={session("second")} />);
     view.unmount();
-    expect(lifecycle.unmount.mock.calls).toEqual([["second"], ["first"]]);
+    expect(lifecycle.unmount.mock.calls).toEqual([["first"], ["second"]]);
   });
 });

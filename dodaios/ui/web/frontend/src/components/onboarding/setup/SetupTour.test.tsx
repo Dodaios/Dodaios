@@ -24,7 +24,7 @@ const openai = {
 };
 
 let providers = [openai];
-let wakeWord = { phrase: "", enabled: false, engine: "auto" };
+let wakeWord = { phrase: "", enabled: false, engine: "dodaios" };
 let cliStatus: Record<string, object> = {};
 let loginReplies: Record<string, { status: number; body: unknown }> = {};
 let calls: Array<{ url: string; method: string; body?: string }> = [];
@@ -44,7 +44,7 @@ function stubFetch() {
       if (url === "/api/settings/wake-word" && method === "PUT") {
         const sent = JSON.parse(String(init?.body)) as { phrase: string };
         wakeWord = { ...wakeWord, phrase: sent.phrase };
-        return reply({ ok: true, phrase: sent.phrase, engine: "auto", resolved_engine: "auto", degraded: false });
+        return reply({ ok: true, phrase: sent.phrase, engine: "dodaios", resolved_engine: "dodaios", degraded: false });
       }
       if (url === "/api/settings/wake-word") return reply(wakeWord);
       if (url === "/api/settings/keybinds" && method === "PUT") {
@@ -94,7 +94,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   providers = [{ ...openai, secrets_set: {} }];
-  wakeWord = { phrase: "", enabled: false, engine: "auto" };
+  wakeWord = { phrase: "", enabled: false, engine: "dodaios" };
   cliStatus = {};
   loginReplies = {};
   _resetProvidersCacheForTests();
@@ -111,37 +111,20 @@ afterEach(() => {
 
 it("opens the setup window on the name, with three step pills", async () => {
   render(<SetupTour onb={fakeOnb()} preview={false} onFinished={vi.fn()} />);
-  await screen.findByTestId("setup-name-input");
+  await screen.findByTestId("onboarding-primary");
   expect(step()).toBe("name");
   const pills = within(screen.getByTestId("setup-steps")).getAllByRole("button");
   expect(pills).toHaveLength(3);
   expect(screen.getByTestId("setup-pill-name").getAttribute("aria-current")).toBe("step");
 });
 
-it("asks for a name, saves it as the wake word and moves on to connecting", async () => {
+it("introduces Dodaios and proceeds without writing a custom wake phrase", async () => {
   const onb = fakeOnb();
   render(<SetupTour onb={onb} preview={false} onFinished={vi.fn()} />);
-  const input = (await screen.findByTestId("setup-name-input")) as HTMLInputElement;
-  const go = screen.getByTestId("onboarding-primary") as HTMLButtonElement;
-  expect(go.disabled).toBe(true);
-  fireEvent.change(input, { target: { value: "Nova" } });
-  await act(async () => {
-    fireEvent.click(go);
-  });
+  expect(screen.queryByTestId("setup-name-input")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByTestId("onboarding-primary")); });
   await waitFor(() => expect(step()).toBe("connect"));
-  const put = calls.find((c) => c.url === "/api/settings/wake-word" && c.method === "PUT");
-  expect(JSON.parse(put!.body!)).toMatchObject({ phrase: "Nova", persist: true });
   expect(onb.saveStep).toHaveBeenCalledWith("connect", []);
-});
-
-it("keeps a name that did not change without saving it again", async () => {
-  wakeWord = { phrase: "Atlas", enabled: true, engine: "auto" };
-  render(<SetupTour onb={fakeOnb()} preview={false} onFinished={vi.fn()} />);
-  await waitFor(() => expect((screen.getByTestId("setup-name-input") as HTMLInputElement).value).toBe("Atlas"));
-  await act(async () => {
-    fireEvent.click(screen.getByTestId("onboarding-primary"));
-  });
-  await waitFor(() => expect(step()).toBe("connect"));
   expect(calls.some((c) => c.url === "/api/settings/wake-word" && c.method === "PUT")).toBe(false);
 });
 
@@ -206,11 +189,11 @@ it("takes an API key right in the provider's row", async () => {
 });
 
 it("ends the window on the voice step and walks the app, then finishes", async () => {
-  wakeWord = { phrase: "Nova", enabled: false, engine: "auto" };
+  wakeWord = { phrase: "Dodaios", enabled: false, engine: "dodaios" };
   const onb = fakeOnb({ current_step: "voice" });
   const onFinished = vi.fn();
   render(<SetupTour onb={onb} preview={false} onFinished={onFinished} />);
-  await waitFor(() => expect(screen.getByTestId("setup-voice-wake").textContent).toContain("Hey Nova"));
+  await waitFor(() => expect(screen.getByTestId("setup-voice-wake").textContent).toContain("Dodaios"));
   await screen.findByTestId("onboarding-autostart");
   expect(screen.getByTestId("setup-voice-keys").textContent).toBe("CtrlAltJ");
   await act(async () => {
@@ -275,11 +258,11 @@ it("goes back to a finished step from its pill", async () => {
 });
 
 it("never writes the onboarding state in a replay", async () => {
-  wakeWord = { phrase: "Nova", enabled: true, engine: "auto" };
+  wakeWord = { phrase: "Dodaios", enabled: true, engine: "dodaios" };
   const onb = fakeOnb({ completed: true, current_step: "tour" });
   render(<SetupTour onb={onb} preview onFinished={vi.fn()} />);
   // A replay starts at the beginning, not at the saved step.
-  await waitFor(() => expect((screen.getByTestId("setup-name-input") as HTMLInputElement).value).toBe("Nova"));
+  await screen.findByTestId("onboarding-primary");
   await act(async () => {
     fireEvent.click(screen.getByTestId("onboarding-primary"));
   });

@@ -112,6 +112,16 @@ async def test_question_opener_with_trailing_command_runs_the_command() -> None:
         "Warum laeuft der Dienst nicht, starte ihn neu",  # i18n-allow: German command turn
         "Why is Spotify closed? Open it.",
         "Warum ist der Ton weg, stell die Lautstaerke hoch",  # i18n-allow: German command turn
+        (
+            "Warum hat der letzte Voice Call gebuggt? "  # i18n-allow
+            "Kannst du einen Gemini Neon Agent starten, der das analysiert?"  # i18n-allow
+        ),
+        (
+            "Warum hat der Fallback gegriffen? "  # i18n-allow
+            "Spawne bitte einen Agenten der das untersucht."  # i18n-allow
+        ),
+        "Warum ist Spotify nicht offen? Kannst du es bitte oeffnen?",  # i18n-allow
+        "Why did the last call fail? Please spawn a coding agent to analyze it.",
     ],
 )
 def test_command_after_the_question_stands_the_guard_down(utterance: str) -> None:
@@ -129,6 +139,7 @@ def test_command_after_the_question_stands_the_guard_down(utterance: str) -> Non
         "How do I open Spotify?",
         "Why is this failing and how do I restart it?",
         "Was ist ein Container?",  # i18n-allow: definition question
+        "Warum ist das langsam und was ist ein Agent?",  # i18n-allow: definition
     ],
 )
 def test_pure_how_to_question_still_blocks(utterance: str) -> None:

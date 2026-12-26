@@ -436,6 +436,23 @@ async def test_the_opening_message_goes_in_as_one_paste_before_voice_starts():
     assert harness.events == ["configure", "admit", "revoke"]
 
 
+@pytest.mark.parametrize("fresh", [True, False])
+async def test_opening_requires_new_activity_even_with_a_coarse_clock(monkeypatch, fresh):
+    from types import SimpleNamespace
+
+    now = 100.0
+    monkeypatch.setattr(handoff, "time", SimpleNamespace(monotonic=lambda: now))
+    screen = handoff._Screen()
+    await screen.output(TID, "\u28fe")
+    waiting = asyncio.create_task(handoff._answered(screen))
+    await asyncio.sleep(0)
+    if fresh:
+        # A reply can arrive in the same Windows clock tick as the opening.
+        await screen.output(TID, "\u28ff")
+    now += handoff._LINE_TIMEOUT + 1
+    assert await asyncio.wait_for(waiting, timeout=2) is fresh
+
+
 async def _prepared(monkeypatch, fake, harness):
     """A client started and told who it is, before anybody calls."""
     monkeypatch.setattr(handoff, "_ANSWERED_QUIET", 0.1)
@@ -965,6 +982,41 @@ def test_wrapped_user_caption_keeps_its_speaker():
                  "  First part of the answer.\r\n")
     assert screen.exchange() == ("First part of the question?", "First part of the answer.")
 
+
+def test_exchange_ignores_old_prompts_and_stops_at_the_current_call():
+    screen = handoff._Screen()
+    screen.reply("> stale prompt\r\n  stale reply\r\n" * 150 + "Started voice chat\r\n")
+    assert screen.exchange() == ("", "")
+    screen.reply("> new prompt\r\n  new reply\r\n> \r\n")
+    assert screen.exchange() == ("new prompt", "new reply")
+
+
+async def test_quiet_heartbeat_does_not_reparse_terminal_history(monkeypatch):
+    screen = handoff._Screen()
+    reads = []
+    original = screen.exchange
+
+    def exchange():
+        reads.append(1)
+        return original()
+
+    async def words(*_args):
+        return None
+
+    monkeypatch.setattr(screen, "exchange", exchange)
+    follow = asyncio.create_task(handoff._follow(screen, None, words=words))
+    try:
+        await wait_for(lambda: reads)
+        await asyncio.sleep(.24)
+        assert len(reads) == 1
+        screen.active = True
+        screen.reply(row("You: fresh"))
+        await screen.output("", "fresh")
+        await wait_for(lambda: len(reads) == 2)
+    finally:
+        await screen.closed("", 0)
+        await follow
+
 async def test_partial_words_follow_the_listening_status_on_the_same_row():
     screen = handoff._Screen()
     screen.active = True
@@ -972,3 +1024,28 @@ async def test_partial_words_follow_the_listening_status_on_the_same_row():
     screen.reply(frame)
     await screen.output("", frame)
     assert (screen.phase(), screen.heard) == ("listening", "How many")
+
+
+def test_exchange_deduplicates_thinking_and_voice_duplicate_paragraphs():
+    """The thinking model prints a reply and the voice then streams the same
+    text again; exchange() must not duplicate it in the live caption."""
+    screen = handoff._Screen()
+    screen.reply(
+        "> Start a Gemini Neon agent.\r\n"
+        "  Starting your request now.\r\n"
+        "\r\n"
+        "  I do not have agent tools in this call, so I cannot spawn it.\r\n"
+        "\r\n"
+        "  I do not have\r\n"
+    )
+    assert screen.exchange() == (
+        "Start a Gemini Neon agent.",
+        "Starting your request now. I do not have agent tools in this call, so I cannot spawn it.",
+    )
+    screen.reply(
+        "  agent tools in this call, so I cannot spawn it.\r\n"
+    )
+    assert screen.exchange() == (
+        "Start a Gemini Neon agent.",
+        "Starting your request now. I do not have agent tools in this call, so I cannot spawn it.",
+    )

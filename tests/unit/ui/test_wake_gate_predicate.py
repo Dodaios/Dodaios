@@ -20,7 +20,7 @@ from dodaios.ui.desktop_app import detector_gates_the_backend
 
 
 def _pipeline(detector: Any, *, enabled: bool = True) -> SimpleNamespace:
-    return SimpleNamespace(_wake=detector, _openwakeword_enabled=enabled)
+    return SimpleNamespace(_wake=detector, _wake_enabled=enabled)
 
 
 def test_a_detector_that_reports_warmth_gates_the_backend() -> None:
@@ -37,7 +37,7 @@ def test_a_detector_without_a_warm_signal_does_not_gate() -> None:
 
 
 def test_a_detector_that_will_not_be_started_does_not_gate() -> None:
-    """A second instance lowers ``_openwakeword_enabled``; it must never tax the
+    """A second instance lowers ``_wake_enabled``; it must never tax the
     primary instance's boot with a wait for a detector nobody starts."""
     pipeline = _pipeline(SimpleNamespace(is_warm=False), enabled=False)
 
@@ -48,7 +48,7 @@ def test_a_detector_that_will_not_be_started_does_not_gate() -> None:
     "pipeline",
     [
         SimpleNamespace(),  # no detector attribute at all
-        SimpleNamespace(_wake=None, _openwakeword_enabled=True),  # voice off
+        SimpleNamespace(_wake=None, _wake_enabled=True),  # voice off
         SimpleNamespace(_wake=SimpleNamespace(is_warm=False)),  # no enabled flag
     ],
 )

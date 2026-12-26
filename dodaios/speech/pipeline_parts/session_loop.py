@@ -52,6 +52,33 @@ class SessionLoopMixin(_HostBase):
         self._current_voice_session_id = session_id
         self._outgoing_voice_session_id = session_id if explicit else None
 
+    async def _announce_capture(
+        self, session_id: str, wake_keyword: str, explicit_call: bool
+    ) -> bool:
+        # Capture is armed. An outgoing browser call still has to
+        # negotiate media before the bar can signal readiness.
+        connecting = explicit_call and bool(
+            getattr(self, "_session_browser_audio", False)
+        )
+        await self._publish_event(
+            _pl.VoiceSessionStarted(
+                connecting=connecting,
+                source_layer="speech.pipeline",
+                session_id=session_id,
+                wake_keyword=wake_keyword,
+                language=_pl.DEFAULT_LOCALE,
+            )
+        )
+        return connecting
+
+    async def _show_start_phase(self, connecting: bool) -> None:
+        if connecting:
+            # Capture owns the opening words. Only the browser's
+            # ready edge may announce that the call is usable.
+            await self._transition(_pl._REALTIME_CONNECTING_STATE)
+        else:
+            await self._set_turn_state(_pl.TurnTakingState.LISTENING)
+
     async def _state_loop(self) -> None:
         while True:
             explicit_call = await self._next_call_request()
@@ -137,16 +164,8 @@ class SessionLoopMixin(_HostBase):
                 # handoff never owns two native streams at once and retains all
                 # frames heard after the visible wake candidate.
                 async with self._capture_first_session_input() as input_buffer:
-                    # This event is the UI's authoritative "being listened to
-                    # now" signal. Capture is already armed before any
-                    # subscriber can reveal the listening bar.
-                    await self._publish_event(
-                        _pl.VoiceSessionStarted(
-                            source_layer="speech.pipeline",
-                            session_id=session_id,
-                            wake_keyword=wake_keyword,
-                            language=_pl.DEFAULT_LOCALE,
-                        )
+                    connecting = await self._announce_capture(
+                        session_id, wake_keyword, explicit_call
                     )
                     # A close accepted while a slow start subscriber runs must
                     # release the borrowed capture without entering a provider.
@@ -159,7 +178,7 @@ class SessionLoopMixin(_HostBase):
                         _pl.log.info("Voice session cancelled during startup.")
                     else:
                         _pl.log.info("Voice session accepted.")
-                        await self._set_turn_state(_pl.TurnTakingState.LISTENING)
+                        await self._show_start_phase(connecting)
                         # The selected engine confirms readiness with a brief
                         # non-speech cue. Never play the legacy spoken ACK or
                         # pause capture: the opening words are already buffered.
@@ -255,7 +274,8 @@ class SessionLoopMixin(_HostBase):
         return bool(getattr(ui, "sound_effects", True))
 
     async def _play_earcon(
-        self, pcm: bytes, *, sample_rate: int = _pl.CHIME_SAMPLE_RATE
+        self, pcm: bytes, *, sample_rate: int = _pl.CHIME_SAMPLE_RATE,
+        dictation_at: float | None = None,
     ) -> None:
         """Play a synthesized earcon unless the global "Sound effects" switch
         is off. Never raises — an earcon failure must not crash a turn (AD-OE6).
@@ -264,6 +284,11 @@ class SessionLoopMixin(_HostBase):
         if not self._earcons_enabled():
             return
         try:
+            if dictation_at is not None:
+                play_cue = getattr(self._player, "play_dictation_cue", None)
+                if play_cue is not None:
+                    await play_cue(pcm, sample_rate=sample_rate, observed=dictation_at)
+                    return
             await self._player.play_pcm(pcm, sample_rate=sample_rate)
         except Exception as exc:  # noqa: BLE001
             _pl.log.debug("Earcon playback skipped (%s).", exc)

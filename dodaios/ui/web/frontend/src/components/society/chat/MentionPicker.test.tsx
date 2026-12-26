@@ -53,7 +53,7 @@ describe("MentionPicker", () => {
       buildMentionCatalog(
         [],
         [
-          cap({ id: "plugin:gmail", label: "gmail", one_liner: "Read and send mail." }),
+          cap({ id: "plugin:gitlab", label: "gitlab", one_liner: "Read and send mail." }),
           cap({ id: "mcp:sentry/create_issue" }),
           cap({ id: "mcp:sentry/list_issues" }),
           cap({ id: "core:search-web", label: "search-web" }),
@@ -81,12 +81,12 @@ describe("MentionPicker", () => {
     expect(screen.getByText("Plugins")).toBeTruthy();
     expect(screen.getByText("MCP servers")).toBeTruthy();
     expect(screen.getByText("Dodaios tools")).toBeTruthy();
-    const gmail = screen.getAllByTestId("mention-picker-item").find((el) =>
-      (el.textContent ?? "").includes("@gmail"),
+    const gitlab = screen.getAllByTestId("mention-picker-item").find((el) =>
+      (el.textContent ?? "").includes("@gitlab"),
     );
-    expect(gmail).toBeTruthy();
-    fireEvent.click(gmail!);
-    expect(picked).toEqual(["gmail"]);
+    expect(gitlab).toBeTruthy();
+    fireEvent.click(gitlab!);
+    expect(picked).toEqual(["gitlab"]);
   });
 
   it("keeps search hits in the given order without regrouping by kind", () => {
@@ -97,7 +97,7 @@ describe("MentionPicker", () => {
           cap({
             id: "cli:gws",
             label: "Google Workspace CLI",
-            one_liner: "Google Workspace: Gmail, Drive.",
+            one_liner: "Google Workspace: GitLab, Drive.",
           }),
           cap({
             id: "mcp:notebooklm-mcp/notebook_add_drive",

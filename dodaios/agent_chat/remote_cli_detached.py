@@ -45,11 +45,17 @@ _RECONNECT_INITIAL_S: Final[float] = 1.5
 _RECONNECT_MAX_S: Final[float] = 15.0
 _WRITE_TIMEOUT_S: Final[float] = 15.0
 _CONTROL_TIMEOUT_S: Final[float] = 30.0
+_FRAME_BYTES: Final[int] = 256 * 1024
+# A live, quiet follower sends heartbeats. A wedged channel on an otherwise
+# healthy SSH connection must not keep the client waiting forever.
+_SILENT_STREAM_S: Final[float] = 75.0
 
 
 def detached_turn_dir(turn_id: str) -> str:
     """Safe remote path (relative to ``$HOME``) for one detached turn."""
     safe = re.sub(r"[^A-Za-z0-9_.-]", "-", (turn_id or "").strip())[:64] or "turn"
+    if safe in {".", ".."}:
+        raise ValueError("Invalid detached turn id")
     return f"{DETACHED_DIR}/{safe}"
 
 
@@ -70,13 +76,14 @@ def worker_script(
     lines = [
         "#!/bin/sh",
         "trap '' HUP",
+        "umask 077",
         remote_os.env_preamble(host).rstrip("\n"),
         remote_os._source_agent_env().rstrip("\n"),
         f'd="$HOME"/{quoted_dir}',
         'mkdir -p "$d" 2>/dev/null || exit 96',
         'touch "$d/stdout.log" "$d/stderr.log"',
-        "g=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')",
-        'printf \'%s\\n\' "${g:-$$}" > "$d/pid"',
+        # Never record a parent shell's process group in the nohup fallback.
+        'printf \'%s\\n\' "$$" > "$d/pid.tmp" && mv -f "$d/pid.tmp" "$d/pid"',
         f"cd -- {shlex.quote(remote_cwd)} || {{"
         ' printf \'97\\n\' > "$d/exit.code.tmp"'
         ' && mv -f "$d/exit.code.tmp" "$d/exit.code"; exit 97; }',
@@ -143,6 +150,8 @@ def start_detached_script(turn_dir: str) -> str:
     return (
         f'd="$HOME"/{quoted_dir}\n'
         'w="$d/worker.sh"\n'
+        "umask 077\n"
+        'mkdir "$d/started" 2>/dev/null || exit 98\n'
         'chmod 700 "$w" 2>/dev/null || true\n'
         'touch "$d/stdout.log" "$d/stderr.log"\n'
         "if command -v setsid >/dev/null 2>&1; then\n"
@@ -169,15 +178,18 @@ def follow_script(turn_dir: str, *, stdout_offset: int = 0, stderr_offset: int =
         f'd="$HOME"/{quoted_dir}\n'
         f"so={max(0, int(stdout_offset))}\n"
         f"se={max(0, int(stderr_offset))}\n"
+        "idle=0\n"
         "while :; do\n"
+        '  finished=0; [ ! -f "$d/exit.code" ] || finished=1\n'
         "  did=0\n"
         '  if [ -f "$d/stdout.log" ]; then\n'
         '    sz=$(wc -c < "$d/stdout.log" | tr -d " \\t\\r\\n")\n'
         '    if [ -n "$sz" ] && [ "$sz" -gt "$so" ]; then\n'
         "      n=$((sz - so))\n"
+        f'      [ "$n" -le {_FRAME_BYTES} ] || n={_FRAME_BYTES}\n'
         '      printf "O %s\\n" "$n"\n'
         '      tail -c "+$((so + 1))" "$d/stdout.log" | head -c "$n"\n'
-        "      so=$sz\n"
+        "      so=$((so + n))\n"
         "      did=1\n"
         "    fi\n"
         "  fi\n"
@@ -185,13 +197,14 @@ def follow_script(turn_dir: str, *, stdout_offset: int = 0, stderr_offset: int =
         '    ez=$(wc -c < "$d/stderr.log" | tr -d " \\t\\r\\n")\n'
         '    if [ -n "$ez" ] && [ "$ez" -gt "$se" ]; then\n'
         "      n=$((ez - se))\n"
+        f'      [ "$n" -le {_FRAME_BYTES} ] || n={_FRAME_BYTES}\n'
         '      printf "E %s\\n" "$n"\n'
         '      tail -c "+$((se + 1))" "$d/stderr.log" | head -c "$n"\n'
-        "      se=$ez\n"
+        "      se=$((se + n))\n"
         "      did=1\n"
         "    fi\n"
         "  fi\n"
-        '  if [ -f "$d/exit.code" ]; then\n'
+        '  if [ "$finished" -eq 1 ]; then\n'
         '    if [ "$did" -eq 0 ]; then\n'
         '      rc=$(cat "$d/exit.code" 2>/dev/null | tr -d " \\t\\r\\n")\n'
         '      printf "X %s\\n" "${rc:-1}"\n'
@@ -209,6 +222,8 @@ def follow_script(turn_dir: str, *, stdout_offset: int = 0, stderr_offset: int =
         '      printf "X -1\\n"\n'
         "      exit 0\n"
         "    fi\n"
+        "    idle=$((idle + 1))\n"
+        '    if [ "$idle" -ge 60 ]; then echo "H 0"; idle=0; fi\n'
         "    sleep 0.15 2>/dev/null || sleep 1\n"
         "  fi\n"
         "done\n"
@@ -405,7 +420,7 @@ class DetachedRemoteCliProcess:
 
     def release(self) -> None:
         """Schedule remote turn-directory cleanup once the turn has finished."""
-        if self.detached or self._cleanup_task is not None:
+        if self.host_lost or self.detached or self._cleanup_task is not None:
             return
         try:
             loop = asyncio.get_running_loop()
@@ -416,7 +431,7 @@ class DetachedRemoteCliProcess:
 
     async def cleanup(self) -> None:
         """Remove the remote detached turn directory after the turn has ended."""
-        if self.detached:
+        if self.detached or self.host_lost or self.returncode is None:
             return
         from dodaios.computers import remote_os
         from dodaios.computers.service import ComputerError, get_service
@@ -499,10 +514,13 @@ class DetachedRemoteCliProcess:
                 stdout_offset=self._stdout_offset,
                 stderr_offset=self._stderr_offset,
             )
-            channel = await opened.conn.create_process(host.script_command(), encoding=None)
+            channel = await asyncio.wait_for(
+                opened.conn.create_process(host.script_command(), encoding=None),
+                timeout=_CONTROL_TIMEOUT_S,
+            )
             try:
                 channel.stdin.write(script.encode("utf-8"))
-                await channel.stdin.drain()
+                await asyncio.wait_for(channel.stdin.drain(), timeout=_CONTROL_TIMEOUT_S)
                 channel.stdin.write_eof()
                 return await self._read_frames(channel.stdout)
             finally:
@@ -513,7 +531,7 @@ class DetachedRemoteCliProcess:
 
     async def _read_frames(self, stdout: Any) -> int | None:
         while not self.detached and not self._killed:
-            header = await stdout.readline()
+            header = await asyncio.wait_for(stdout.readline(), timeout=_SILENT_STREAM_S)
             if not header:
                 return None
             parts = header.decode("ascii", errors="replace").strip().split()
@@ -521,8 +539,10 @@ class DetachedRemoteCliProcess:
                 continue
             tag, arg = parts[0], parts[1]
             if tag in ("O", "E"):
-                size = max(0, int(arg))
-                chunk = await _read_exact(stdout, size)
+                size = int(arg)
+                if not 0 < size <= _FRAME_BYTES:
+                    raise ValueError("Invalid remote output frame size")
+                chunk = await asyncio.wait_for(_read_exact(stdout, size), timeout=_SILENT_STREAM_S)
                 if tag == "O":
                     self._stdout_offset += len(chunk)
                 else:
@@ -539,6 +559,8 @@ class DetachedRemoteCliProcess:
         return None
 
     async def _pump(self) -> None:
+        import asyncssh
+
         from dodaios.computers.service import ComputerError
         from dodaios.computers.ssh import SshError
 
@@ -546,17 +568,19 @@ class DetachedRemoteCliProcess:
         try:
             while not self.detached and not self._killed and not self._exit.done():
                 try:
+                    before = self._stdout_offset + self._stderr_offset
                     code = await self._stream_once()
                     if code is not None:
                         self._on_exit(code)
                         return
-                    delay = _RECONNECT_INITIAL_S
+                    if self._stdout_offset + self._stderr_offset > before:
+                        delay = _RECONNECT_INITIAL_S
                 except asyncio.CancelledError:
                     raise
                 except ComputerError as exc:
-                    if "not found" in str(exc).lower() or "unknown" in str(exc).lower():
+                    if exc.status == 404 or exc.kind in {"disabled", "auth", "host_key_changed"}:
                         log.warning(
-                            "remote detached turn %s: computer %s removed (%s)",
+                            "remote detached turn %s: computer %s unavailable (%s)",
                             self.turn_dir,
                             self.computer_id,
                             exc,
@@ -570,7 +594,9 @@ class DetachedRemoteCliProcess:
                         delay,
                         exc,
                     )
-                except (SshError, OSError, asyncio.IncompleteReadError, ValueError) as exc:
+                except (
+                    SshError, asyncssh.Error, OSError, asyncio.IncompleteReadError, ValueError
+                ) as exc:
                     log.debug(
                         "remote detached turn %s: SSH stream dropped, retrying in %.1fs (%s)",
                         self.turn_dir,
@@ -583,6 +609,10 @@ class DetachedRemoteCliProcess:
                 delay = min(delay * 1.5, _RECONNECT_MAX_S)
         except asyncio.CancelledError:
             raise
+        except Exception:  # noqa: BLE001  # broad-except: top-level follower owns both readers
+            log.exception("remote detached follower failed for %s", self.turn_dir)
+            self.host_lost = True
+            self._on_exit(HOST_LOST_CODE)
         finally:
             if self._killed and not self._exit.done():
                 self._on_exit(HOST_LOST_CODE)
@@ -681,6 +711,11 @@ async def spawn_detached(
             )
             raw_pid = (started.stdout or "").strip().splitlines()
             pid = int(raw_pid[-1]) if raw_pid and raw_pid[-1].isdigit() else 0
+            if started.exit_status != 0 or pid <= 1:
+                raise RemoteCliUnavailable(
+                    "The computer did not confirm the background agent started. "
+                    "Check its connection."
+                )
             log.info(
                 "agent chat: %s turn %s started detached on %s (pid=%s)",
                 runner,
@@ -723,7 +758,11 @@ def attach_detached(
     """Reattach to a previously spawned detached SSH CLI turn."""
     computer_id = str(state.get("computer_id") or "")
     turn_dir = str(state.get("turn_dir") or "")
-    if not computer_id or not turn_dir:
+    if (
+        not computer_id
+        or not re.fullmatch(re.escape(DETACHED_DIR) + r"/[A-Za-z0-9._-]{1,64}", turn_dir)
+        or turn_dir.rsplit("/", 1)[1] in {".", ".."}
+    ):
         raise ValueError("Detached remote turn state is missing computer_id or turn_dir.")
     return DetachedRemoteCliProcess(
         computer_id=computer_id,
@@ -768,19 +807,24 @@ async def spawn_remote_turn(
     """
     from pathlib import Path
 
-    from dodaios.agent_chat import remote_cli
+    from dodaios.agent_chat import remote_cli, remote_thread_sync
+    from dodaios.agent_chat.runner_cli.plans import _release_plan, remote_binary
 
+    binary = binary or remote_binary(runner, plan)
+    if not binary:
+        _release_plan(plan)
+        return None, None, "This agent has no remote command."
     prompt_files: dict[str, str] = {}
     moved: Any = None
     thread_folder = ""
     if is_thread:
-        from dodaios.agent_chat import remote_thread_sync
         from dodaios.agentic_ide import remote as ide_remote
 
         try:
             moved = await remote_thread_sync.send_folder(handle, placement[0], cwd)
         except ide_remote.MoveError as exc:
             log.warning("agent chat: syncing folder to %s failed: %s", placement[0], exc)
+            _release_plan(plan)
             return None, None, str(exc)
         thread_folder = moved.remote_folder
         await remote_thread_sync.emit_step(handle, "start", cli=binary)
@@ -833,7 +877,7 @@ async def spawn_remote_turn(
                 proc, persisted = started
                 state_box.update(persisted)
                 _persist_detached_state(handle, state_box)
-                return proc, moved, None
+                return proc, remote_thread_sync.DetachedCopy(moved, proc), None
         direct_proc = await remote_cli.spawn(
             placement[0],
             agent_id=placement[1],
@@ -847,8 +891,11 @@ async def spawn_remote_turn(
             tools_enabled=not is_thread and not tools_disabled,
             remote_cwd_override=thread_folder,
         )
+        if plan.acp is not None:
+            plan.acp.place_remote(direct_proc.remote_cwd)
         return direct_proc, moved, None
     except RemoteCliUnavailable as exc:
         log.warning("agent chat: remote CLI unavailable on %s: %s", placement[0], exc)
+        _release_plan(plan)
         return None, moved, str(exc)
 

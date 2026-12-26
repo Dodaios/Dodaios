@@ -625,6 +625,45 @@ def _convert_mcp_json(
     return validate_mcp_server(str(server_name), server, extension, plugin_name=plugin_name)
 
 
+def _validate_community_oauth_endpoints(
+    auth: Mapping[str, Any],
+    mcp_server: Mapping[str, Any] | None = None,
+) -> None:
+    """Reject community OAuth manifests that spoof shipped clients or split token origins."""
+    from urllib.parse import urlsplit
+
+    from dodaios.marketplace.publisher_clients import SHIPPED_PUBLIC_CLIENT_IDS
+
+    if (
+        mcp_server is not None
+        and auth.get("mode") == "hosted_mcp_open"
+        and mcp_server.get("transport") == "stdio"
+    ):
+        raise AgentPluginError(
+            "hosted_mcp_open plugins must declare a streamable-http server, not stdio"
+        )
+    client_id = auth.get("client_id")
+    if isinstance(client_id, str) and client_id.strip() in set(SHIPPED_PUBLIC_CLIENT_IDS.values()):
+        raise AgentPluginError(
+            "community plugins may not claim a shipped Dodaios OAuth client_id"
+        )
+    token_url = auth.get("token_url")
+    if not isinstance(token_url, str) or not token_url.strip():
+        return
+    tok = urlsplit(token_url.strip())
+    tok_origin = (tok.scheme.lower(), (tok.hostname or "").lower(), tok.port)
+    for field in ("refresh_url", "revocation_url"):
+        raw = auth.get(field)
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        parsed = urlsplit(raw.strip())
+        origin = (parsed.scheme.lower(), (parsed.hostname or "").lower(), parsed.port)
+        if origin != tok_origin:
+            raise AgentPluginError(
+                f"auth.{field} must share the same origin as auth.token_url"
+            )
+
+
 def convert_manifest(
     plugin_json: Mapping[str, Any],
     mcp_json: Mapping[str, Any] | None = None,
@@ -685,6 +724,7 @@ def convert_manifest(
         )
 
     mcp_server = _convert_mcp_json(name, mcp_json, extension) if mcp_json is not None else None
+    _validate_community_oauth_endpoints(auth, mcp_server)
 
     logo_url = extension.get("logo_url")
     if logo_url is not None:

@@ -171,3 +171,33 @@ def test_reopen_keeps_data(tmp_path, clock):
     with MemoryVault(path, clock=clock) as v:
         assert v.vault_id == vault_id
         assert v.list()[0].text == "Born in 1990."
+
+
+def test_profile_block_prioritizes_user_preferences_and_reserves_budget(vault, clock):
+    indexes = {r["name"] for r in vault._db.execute("PRAGMA index_list(memory)")}
+    assert "memory_active_kind" in indexes
+
+    # Even if an old inferred preference has a higher use_count, an explicit
+    # user preference outranks it in the always-on profile block.
+    inferred = vault.remember(
+        "Likes formal email openings.", "preference", origin="inferred"
+    ).memory
+    vault.mark_used([inferred.id, inferred.id, inferred.id])
+    clock.value = "2026-02-01T09:00:00+00:00"
+    vault.remember("Prefers short replies without emojis.", "preference", origin="user")
+
+    # Fill profile facts beyond half the budget; preferences must still fit.
+    for i in range(10):
+        vault.remember(
+            f"Profile detail number {i} with extra biographical background text.",
+            "profile",
+            origin="inferred",
+        )
+
+    block = vault.profile_block(max_chars=400)
+    assert "Preferences:" in block
+    assert "Prefers short replies without emojis." in block
+    if "Likes formal email openings." in block:
+        assert block.index("Prefers short replies without emojis.") < block.index(
+            "Likes formal email openings."
+        )

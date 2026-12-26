@@ -1,4 +1,8 @@
 {
+  "build": {
+    "stalled": "Ainda há passos pendentes no plano aprovado. O agente não indicou mais avanços. Revê o último resultado antes de continuar.",
+    "limit": "Ainda há passos pendentes no plano aprovado. Foi atingido o limite de continuações automáticas. Revê o progresso e pede ao agente que continue."
+  },
   "google_voice": {
     "sign_in": "Entre novamente com sua conta pessoal do Google no Antigravity e tente de novo.",
     "plan_required": "Esta conta não tem uma assinatura pessoal do Google AI compatível.",
@@ -9,6 +13,7 @@
     "audio_unavailable": "O Antigravity precisa de um microfone e de alto-falantes neste computador.",
     "local_only": "Abra o Dodaios no computador que tem o microfone e os alto-falantes.",
     "busy": "Já existe uma chamada com o Antigravity aberta.",
+    "tools_unavailable": "As ferramentas do Dodaios ainda estão a iniciar. Aguarda um momento e tenta ligar novamente.",
     "greeting": "Olá, fala {assistant}. Em que posso ajudar?"
   },
   "brain": {
@@ -278,6 +283,7 @@
     }
   },
   "realtime": {
+    "reply_missing": "Ouvi-te, mas a resposta ainda não começou. A chamada continua ativa. Podes pedir-me para continuar.",
     "local_output_failure": "Não consegui reproduzir isso agora. O altifalante desapareceu.",
     "output_language_failure": "Não consegui gerar uma resposta segura em português agora.",
     "handshake_failure": {
@@ -541,7 +547,9 @@
       "unconfirmed": "O serviço na nuvem não confirmou a entrega. Verifica a tarefa no portal do fornecedor antes de voltares a enviar a mensagem.",
       "stopped_waiting": "O Dodaios deixou de esperar. A tarefa pode continuar na nuvem.",
       "check_progress": "O resultado ainda não está disponível. Abre a tarefa na nuvem ou atualiza o seu estado.",
-      "failed": "O turno na nuvem falhou."
+      "failed": "O turno na nuvem falhou.",
+      "codex_default_model": "O Codex Cloud executou este turno com o seu próprio modelo predefinido, não com {model}: só a ligação em direto aceita um modelo, e essa ligação não estava disponível.",
+      "codex_default_model_reason": "O Codex Cloud executou este turno com o seu próprio modelo predefinido, não com {model}: a ligação em direto foi recusada ({reason})."
     },
     "capability": {
       "refusal_hints": {
@@ -564,7 +572,7 @@
       "hang_up": "Desligar",
       "speaker_mute": "Silenciar voz",
       "speaker_unmute": "Ativar voz",
-      "compose": "Novo chat",
+      "compose": "Chat",
       "stop_dictation": "Parar ditado",
       "prompt_pause": "Pausar modo prompt",
       "prompt_resume": "Retomar modo prompt"
@@ -689,7 +697,8 @@
       "failed": "A execução falhou: {reason}",
       "held": "A execução foi adiada: {reason}",
       "declined": "O agente não alterou nada e explicou porquê: {reason}",
-      "declined_silent": "O agente não alterou nada e não deu nenhum motivo."
+      "declined_silent": "O agente não alterou nada e não deu nenhum motivo.",
+      "prototype_kept": "O protótipo fica no branch {branch}. Nunca é integrado."
     },
     "choice": {
       "sealed": "Iniciada porque a aprovaste.",
@@ -709,6 +718,16 @@
     "note": {
       "refused": "Ainda não integrado. O motivo está escrito no diário desta execução.",
       "waits_for_checks": "Aprovado. Será integrado assim que as verificações passarem."
+    },
+    "bet": {
+      "prototype_title": "Protótipo: {title}",
+      "prototype_why": "Uma aposta que aprovaste no seu caso. É construída num branch próprio e nunca é integrada.",
+      "trial_title": "Teste: {title}",
+      "trial_why": "Uma aposta que levaste a teste. É integrada atrás do interruptor {switch}, desligado para todos menos para ti.",
+      "removal_title": "Remover: {title}",
+      "removal_why": "O teste alcançou {count} de {at_least} em {days} dias, então a remoção que ela traz desde o caso é executada agora.",
+      "restore_title": "Restaurar: {title}",
+      "restore_why": "Desfizeste a remoção desta aposta."
     }
   },
   "proactive": {

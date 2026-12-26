@@ -4,15 +4,16 @@
 Every coding CLI's Stop hook calls this script (Claude Code, Codex, Kimi CLI,
 OpenCode; see ``docs/agent-done-gate.md``). It answers with one verdict:
 
-    DONE   the work landed: PR merged, CI green on main, local main has it
+    DONE   green PR awaiting approval, or verified merge on main
     NONE   this session has no branch work to land (research, chat)
     HOLD   the PR is a draft / opted out, or the user put the branch on hold
-    WAIT   CI is running, the PR is queued, or a merge freeze holds main
-    FIX    something only the agent can fix: red checks, conflicts, unpushed
-           commits, missing auto-merge, red CI on main for the merge commit
+    WAIT   PR CI is running, queued, merge freeze, or main CI running
+    FIX    something only the agent can fix: uncommitted tracked changes,
+           unpushed commits, missing Dev evidence,
+           red checks, conflicts, missing auto-merge, red main CI
     STUCK  WAIT or FIX did not move within the budget; stop and report
 
-DONE means all of:
+After approval, DONE means all of:
     D1 no uncommitted tracked changes in the branch's worktree
     D2 every local commit of the branch is on the remote
     D3 the branch's pull request is merged into main
@@ -138,7 +139,8 @@ if __name__ == "__main__" and sys.version_info < MIN_PYTHON:
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.ci import merge_freeze  # noqa: E402
+from scripts import merge_consent  # noqa: E402
+from scripts.ci import merge_freeze, pr_checks  # noqa: E402
 
 #: ``run(cmd, cwd)`` or ``run(cmd, cwd, timeout=seconds)``.
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -156,6 +158,8 @@ EXIT_STOP, EXIT_CONTINUE = 0, 3
 SEVERITY = {"FIX": 5, "WAIT": 4, "STUCK": 3, "HOLD": 2, "DONE": 1, "NONE": 0}
 
 OPT_OUT_LABELS = {"no-auto-merge", "do-not-merge", "wip", "needs-human"}
+AUTO_MERGE_LABEL = "auto-merge"
+AWAITING_APPROVAL_LABEL = "awaiting-approval"
 CONFIG_PATH = ".github/agent-done-gate.json"
 DEFAULT_CONFIG: dict[str, object] = {
     "base": "main",
@@ -170,6 +174,13 @@ DEFAULT_CONFIG: dict[str, object] = {
 STATE_DIR = "agent-done-gate"
 LAND_HINT = "python scripts/agent_land.py"
 GATE_HINT = "python scripts/agent_done_gate.py"
+LOCAL_ONLY_KEY = "dodaios.localOnly"
+
+
+def is_local_only(ctx: Ctx) -> bool:
+    """True when the repository is in local-only mode (GitHub paused)."""
+    return (ctx.git_out("config", "--bool", LOCAL_ONLY_KEY) or "").lower() == "true"
+
 
 _FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"}
 _PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -418,14 +429,22 @@ def classify_checks(rollup: list[dict], required: list[str]) -> tuple[list[str],
     failed: list[str] = []
     pending: list[str] = []
     seen: dict[str, str] = {}
+    analyzing = any(
+        str(job.get("name", "")).startswith("Analyze (")
+        and job.get("status") in {"QUEUED", "IN_PROGRESS", "PENDING"}
+        for job in rollup or []
+    )
     for check in rollup or []:
         name = str(check.get("name") or check.get("context") or "?")
         state = str(check.get("conclusion") or check.get("state") or "").upper()
         status = str(check.get("status") or "").upper()
-        if status and status != "COMPLETED" and state not in _FAILED | _PASSED:
+        if name == "CodeQL" and state == "NEUTRAL" and analyzing:
             pending.append(name)
             seen[name] = "pending"
-        elif state in _FAILED:
+        elif status and status != "COMPLETED" and state not in _FAILED | _PASSED:
+            pending.append(name)
+            seen[name] = "pending"
+        elif state in _FAILED or (name in required and state in {"NEUTRAL", "SKIPPED"}):
             failed.append(name)
             seen[name] = "failed"
         elif state in _PASSED:
@@ -434,7 +453,7 @@ def classify_checks(rollup: list[dict], required: list[str]) -> tuple[list[str],
             pending.append(name)
             seen[name] = "pending"
     if required:
-        green = all(seen.get(name) == "passed" for name in required)
+        green = all(seen.get(name) == "passed" and name not in pending for name in required)
     else:
         green = bool(seen) and not failed and not pending
     return failed, pending, green
@@ -570,7 +589,7 @@ def index_lock(checkout: Path) -> Path | None:
 
 
 def sync_local_main(ctx: Ctx, sha: str) -> tuple[bool, str]:
-    """D5: make the local main contain ``sha``. Never stashes, never resets."""
+    """Fast-forward after merge. Never replay a preview registry."""
     base = ctx.base
     trees = worktrees(ctx)
     if (
@@ -580,11 +599,15 @@ def sync_local_main(ctx: Ctx, sha: str) -> tuple[bool, str]:
         return True, f"no local {base} branch"
     if is_ancestor(ctx, sha, f"refs/heads/{base}"):
         return True, ""
-    ctx.git("fetch", "--quiet", "origin", base)
+    if ctx.git("fetch", "--quiet", "origin", base).returncode:
+        return False, f"Could not fetch origin/{base}; local checkout untouched"
     checkout = trees.get(base)
     if checkout is None:
         ctx.git("fetch", "--quiet", "origin", f"{base}:{base}")
     else:
+        status = ctx.git("status", "--porcelain", cwd=checkout)
+        if status.returncode or status.stdout.strip():
+            return False, f"Local {base} has changes or cannot be inspected; left untouched"
         lock = index_lock(checkout)
         if lock is not None and lock.exists():
             # Another git command (the app following main, a person's pull) is
@@ -683,7 +706,30 @@ def _list_branch_prs(ctx: Ctx, branch: str) -> object:
         raise
 
 
-def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
+def _is_approved_pr(ctx: Ctx, pr: dict, labels: set[str], number: int) -> bool:
+    """True once ready and approved for merge (``auto-merge``, autoMergeRequest, or queued)."""
+    if pr.get("isDraft"):
+        return False
+    if AUTO_MERGE_LABEL in labels or pr.get("autoMergeRequest") is not None:
+        return True
+    return in_merge_queue(ctx, number)
+
+
+def _dev_evidence_error(ctx: Ctx, head: str, body: str) -> str:
+    paths = ctx.git_out("diff", "--name-only", f"origin/{ctx.base}...{head}", "--", "dodaios/ui/")
+    if paths is None:
+        return "Cannot identify UI changes. Fetch the base branch and retry."
+    if paths and not re.search(rf"^Dev-UI: {re.escape(head)} \S.*$", body, re.MULTILINE):
+        return (
+            f"Test in a browser or requested Dev app and record "
+            f"'Dev-UI: {head} <steps and observed result>'."
+        )
+    return ""
+
+
+def evaluate_branch(
+    ctx: Ctx, branch: str, worktree: Path | None, *, local_only: bool = False
+) -> Verdict:
     base = ctx.base
     held = read_hold(ctx, branch)
     if held:
@@ -711,6 +757,46 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
         dirty = "\n".join(tracked)
     where = f" in {worktree}" if worktree else ""
     place = str(worktree) if worktree else "its worktree"
+    loose = ""
+    if untracked:
+        more = " ..." if len(untracked) > 5 else ""
+        loose = f"untracked files{where} are in no commit: {', '.join(untracked[:5])}{more}"
+    if local_only:
+        checks = {"D1": not dirty}
+        if dirty:
+            return Verdict(
+                "FIX",
+                f"uncommitted changes{where} (local-only mode)",
+                next=(
+                    f"Commit your own paths and land locally onto {base}: "
+                    f"run `{LAND_HINT}` in {place}."
+                ),
+                branch=branch,
+                checks=checks,
+            )
+        ahead_local = int(
+            ctx.git_out("rev-list", "--count", f"refs/heads/{base}..refs/heads/{branch}") or 0
+        )
+        if ahead_local > 0:
+            return Verdict(
+                "FIX",
+                f"branch {branch}{where} has {ahead_local} commit(s) not landed on local {base}",
+                next=f"Land locally onto {base}: run `{LAND_HINT}` in {place}.",
+                branch=branch,
+                checks=checks,
+            )
+        checks["D5"] = True
+        done = Verdict(
+            "HOLD",
+            f"branch {branch} landed locally on {base}; GitHub verification outstanding",
+            branch=branch,
+            sha=local,
+            checks=checks,
+            forget=False,
+        )
+        if loose:
+            done.notes.append(loose)
+        return done
     ahead = int(ctx.git_out("rev-list", "--count", f"origin/{base}..refs/heads/{branch}") or 0)
     listed = _list_branch_prs(ctx, branch)
     # A fork's PR can share the branch name; only this repository's own count.
@@ -719,10 +805,6 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
     prs = sorted(own, key=lambda p: -int(p.get("number", 0)))
     pr = prs[0] if prs else None
     checks = {"D1": not dirty}
-    loose = ""
-    if untracked:
-        more = " ..." if len(untracked) > 5 else ""
-        loose = f"untracked files{where} are in no commit: {', '.join(untracked[:5])}{more}"
 
     if pr is None:
         if ahead == 0 and not dirty:
@@ -789,10 +871,13 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
 
     if state == "OPEN":
         checks["D3"] = False
-        if pr.get("isDraft") or labels & OPT_OUT_LABELS:
+        consent = merge_consent.lookup(ctx.common_dir, ctx.repo, number, branch, head)
+        repair_hint = LAND_HINT + (' --repair "same-scope fix and reason"' if consent else "")
+        explicit_draft = bool(pr.get("isDraft")) and AWAITING_APPROVAL_LABEL not in labels
+        if explicit_draft or labels & OPT_OUT_LABELS:
             why = (
                 "a draft"
-                if pr.get("isDraft")
+                if explicit_draft
                 else "labelled " + ", ".join(sorted(labels & OPT_OUT_LABELS))
             )
             return Verdict(
@@ -819,16 +904,16 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
         if merge_state == "DIRTY":
             verdict.verdict, verdict.reason = "FIX", f"PR #{number} conflicts with {base}"
             verdict.next = (
-                f"Run `{LAND_HINT}` in {place}: it rebases onto {base} and "
+                f"Run `{LAND_HINT}` in {place}: it updates against {base} and "
                 "resolves generated files; resolve the rest yourself."
             )
             return verdict
-        if required and any(name in failed for name in required) or (not required and failed):
+        if failed and (green or not required or set(required).intersection(failed)):
             verdict.verdict = "FIX"
             verdict.reason = f"PR #{number} has failing checks: {', '.join(failed)}"
             verdict.next = (
                 f"Read the failures (`gh pr checks {number}`), fix them on {branch}, "
-                f"push with `{LAND_HINT}`."
+                f"push with `{repair_hint}`."
             )
             return verdict
         if not green:
@@ -846,6 +931,60 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
                 " You can start fixing the failed jobs now." if failed else ""
             )
             return verdict
+        if "CodeQL" in required:
+            proof = pr_checks.inspect_pr(
+                ctx.gh_json_soft, ctx.repo, number, head, required=required
+            )
+            if proof.state != "green":
+                verdict.verdict = "FIX" if proof.state == "failed" else "WAIT"
+                verdict.reason = f"PR #{number}: {proof.reason}"
+                verdict.next = (
+                    f"Inspect failures and push a fix on {branch} with {repair_hint}."
+                    if proof.state == "failed"
+                    else f"Recheck with `{GATE_HINT} --wait`."
+                )
+                return verdict
+        evidence = _dev_evidence_error(ctx, head, str(pr.get("body") or ""))
+        if evidence:
+            verdict.verdict, verdict.reason = "FIX", f"PR #{number} needs UI verification"
+            verdict.next = evidence
+            return verdict
+        if not _is_approved_pr(ctx, pr, labels, number):
+            if consent and local == head:
+                verdict.verdict = "FIX"
+                verdict.reason = (
+                    f"PR #{number} already has merge consent. Verify this head for the queue."
+                )
+                verdict.next = f"Run {LAND_HINT} --resume in {place}. No new approval for a repair."
+                return verdict
+            if "CodeQL" in required:
+                from scripts.previews import center
+                from scripts.previews.pool import identity
+
+                try:
+                    key = identity(number, head)
+                    row = center.request(dict(action="status", key=key))["row"]
+                except (OSError, RuntimeError, ValueError, KeyError):
+                    row = {}  # Missing proof is never an approval.
+                if row.get("stage") != "ready" or (row.get("ui") and not row.get("evidence")):
+                    verdict.verdict = "FIX"
+                    verdict.reason = f"PR #{number} needs the agent walkthrough or feedback review"
+                    verdict.next = (
+                        f"Inspect the review center. Run `{LAND_HINT} --resume` in {place}."
+                    )
+                    return verdict
+                verdict.notes.append(f"Personal test link: {center.URL}/#{key}")
+            return Verdict(
+                "DONE",
+                f"PR #{number} has green CI and is awaiting approval",
+                next=f"Only after explicit approval: `{LAND_HINT} --approve`.",
+                branch=branch,
+                pr=number,
+                sha=local,
+                checks=checks,
+                notes=verdict.notes + ([loose] if loose else []),
+                forget=False,
+            )
         if freeze is not None:
             verdict.reason = f"PR #{number} is green; {merge_freeze.describe(freeze)}"
             verdict.next = f"Do not request auto-merge yet. Wait: `{GATE_HINT} --wait`."
@@ -853,7 +992,11 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
         if pr.get("autoMergeRequest") is None and not in_merge_queue(ctx, number):
             verdict.verdict = "FIX"
             verdict.reason = f"PR #{number} is green but neither queued nor set to auto-merge"
-            verdict.next = f"Request it: `gh pr merge {number} --auto --squash`."
+            verdict.next = (
+                f"Recheck and request it: `{LAND_HINT} --resume`."
+                if consent
+                else f"`gh pr merge {number} --auto --squash --match-head-commit {head}`."
+            )
             return verdict
         verdict.reason = f"PR #{number} is green and on its way into the merge queue"
         verdict.next = f"Wait for the merge: `{GATE_HINT} --wait`."
@@ -961,11 +1104,15 @@ def evaluate(ctx: Ctx, transcript: Path | None = None, state: dict | None = None
     branches = session_branches(ctx, transcript, state)
     if not branches:
         return Verdict("NONE", "no branch work in this session")
-    if not ctx.repo:
-        return Verdict("NONE", "origin is not a GitHub repository; nothing to check")
-    ctx.git("fetch", "--quiet", "origin", ctx.base)
+    local_only = is_local_only(ctx)
+    if not local_only:
+        if not ctx.repo:
+            return Verdict("NONE", "origin is not a GitHub repository; nothing to check")
+        ctx.git("fetch", "--quiet", "origin", ctx.base)
     trees = worktrees(ctx)
-    results = [evaluate_branch(ctx, name, trees.get(name)) for name in branches]
+    results = [
+        evaluate_branch(ctx, name, trees.get(name), local_only=local_only) for name in branches
+    ]
     # Landed, deleted or closed branches are forgotten; an empty new branch is
     # kept, since its commits may arrive by a push the transcript never shows.
     state["branches"] = [r.branch for r in results if not r.forget]

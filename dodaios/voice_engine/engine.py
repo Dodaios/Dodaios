@@ -179,6 +179,10 @@ class ConversationSession:
         self._last_voiced_at = 0.0
         self._decision: asyncio.Task[None] | None = None
         self._speculative: asyncio.Task[tuple[str, float]] | None = None
+        self._prefix: asyncio.Task[tuple[str, float]] | None = None
+        self._decodes: set[asyncio.Task[tuple[str, float]]] = set()
+        self._decode_lock = asyncio.Lock()
+        self._queued: asyncio.Task[tuple[str, float]] | None = None
         self._decision_epoch = 0
         self._awaiting_request = False
         self._pending_user_text = ""
@@ -264,6 +268,8 @@ class ConversationSession:
         self._cancel_response(self_initiated=True)
         if self._decision is not None:
             self._decision.cancel()
+        for task in self._decodes:
+            task.cancel()
         for waiter in self._tool_waiters.values():
             if not waiter.done():
                 waiter.cancel()
@@ -285,8 +291,11 @@ class ConversationSession:
         self._barge.reset()
         if probability >= self._endpointer.on_threshold:
             self._last_voiced_at = now
-            # Speech resumed inside a short pause: an early transcript is stale.
-            self._speculative = None
+            if self._speculative is not None:
+                # Speech resumed inside a short pause. Retire queued work
+                # before it competes with the next complete utterance.
+                self._discard_queued()
+                self._speculative = None
         event = self._endpointer.feed(probability)
         if event is not None and event.kind == "speech_start":
             # The frames that proved speech are in the pre-roll; the utterance
@@ -297,19 +306,21 @@ class ConversationSession:
         else:
             self._preroll.append(frame)
         if event is None:
-            too_long = self._utterance_seconds() > self._config.max_utterance_s
-            if self._endpointer.in_speech and too_long:
-                self._start_decision(force=True)
+            if self._needs_window(probability):
+                self._roll_window()
             return
         if event.kind == "silence_early":
-            self._speculative = self._loop.create_task(self._transcribe(self._utterance_audio()))
+            self._speculative = self._decode(self._utterance_audio())
         elif event.kind == "silence_start":
-            self._start_decision(force=False)
+            self._start_decision()
         elif event.kind == "silence_end":
             # The user resumed before the turn was taken: the pending decision
             # describes a sentence that is still growing.
             self._decision_epoch += 1
+            self._discard_queued()
             self._speculative = None
+            if self._decision is not None:
+                self._decision.cancel()
 
     def _begin_utterance(self, now: float, *, carry_preroll: bool) -> None:
         if self._awaiting_request:
@@ -324,81 +335,148 @@ class ConversationSession:
         self._turn_metrics = {"speech_start": now}
         self._emit.json({"type": p.SPEECH_STARTED, "session": self.session_id})
 
-    def _utterance_seconds(self) -> float:
-        return sum(f.size for f in self._utterance) / INPUT_RATE
+    def _needs_window(self, probability: float) -> bool:
+        # A pause already being scored owns the tail. In the VAD's hysteresis
+        # band a sustained signal must still respect the window limit.
+        return (
+            self._endpointer.in_speech
+            and not self._endpointer.in_silence
+            and self._speculative is None
+            and probability >= self._endpointer.off_threshold
+            and len(self._utterance) * FRAME_SAMPLES > self._config.max_utterance_s * INPUT_RATE
+        )
 
     def _utterance_audio(self) -> np.ndarray:
         if not self._utterance:
             return np.zeros(0, dtype=np.float32)
         return np.concatenate(self._utterance)
 
-    async def _transcribe(self, audio: np.ndarray) -> tuple[str, float]:
-        return await asyncio.to_thread(
-            self._locked, "stt", self._models.stt.transcribe, _with_noise_tail(audio)
-        )
+    def _roll_window(self) -> None:
+        """Bound each decode without turning a continuous sentence into a request."""
+        # Split near a quiet frame in the last second. Keep recording the
+        # suffix while the completed window is decoded. Each frame belongs
+        # to exactly one window, even if recognition takes several seconds.
+        n = len(self._utterance)
+        if n < 2:
+            return
+        start = n - min(1000 // FRAME_MS, max(1, n // 4))
+        cut = min(range(start, n), key=lambda i: float(np.mean(self._utterance[i] ** 2)))
+        self._prefix = self._decode(np.concatenate(self._utterance[:cut]), stable=True)
+        self._utterance = self._utterance[cut:]
 
-    def _start_decision(self, *, force: bool) -> None:
+    def _discard_queued(self) -> None:
+        # A waiting window still owns an audio buffer. Release it promptly
+        # even if the native decoder is slow. Never cancel a rolling prefix.
+        if self._queued is not None:
+            self._queued.cancel()
+            self._queued = None
+
+    def _decode(
+        self, audio: np.ndarray, *, stable: bool = False,
+    ) -> asyncio.Task[tuple[str, float]]:
+        prior = self._prefix
+
+        async def run() -> tuple[str, float]:
+            prefix, elapsed = await asyncio.shield(prior) if prior is not None else ("", 0.0)
+            # One running native call may finish. Obsolete windows must never
+            # queue in the thread pool or contend for the shared model lock.
+            async with self._decode_lock:
+                if not stable:
+                    self._queued = None
+                text, ms = await asyncio.to_thread(
+                    self._locked, "stt", self._models.stt.transcribe, _with_noise_tail(audio)
+                )
+            joined = " ".join(part for part in (prefix, text.strip()) if part)
+            if stable and joined and not self._closed:
+                preview = " ".join(part for part in (self._merge_prefix, joined) if part)
+                self._emit.json({"type": p.TRANSCRIPT_INPUT, "session": self.session_id,
+                                 "text": preview, "final": False})
+            return joined, elapsed + ms
+
+        task = self._loop.create_task(run())
+        if not stable:
+            self._queued = task
+        self._decodes.add(task)
+        task.add_done_callback(self._decoded)
+        return task
+
+    def _decoded(self, task: asyncio.Task[tuple[str, float]]) -> None:
+        self._decodes.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            # A resumed utterance may have abandoned this speculative task.
+            log.warning("Local speech decode failed (%s)", type(error).__name__)
+
+    def _start_decision(self) -> None:
         self._decision_epoch += 1
         epoch = self._decision_epoch
         audio = self._utterance_audio()
-        stt = self._speculative or self._loop.create_task(self._transcribe(audio))
+        stt = self._speculative or self._decode(audio)
         self._speculative = None
         speech_end = self._last_voiced_at
         if self._decision is not None and not self._decision.done():
             self._decision.cancel()
         self._decision = self._loop.create_task(
-            self._decide(epoch, audio, speech_end, force, stt)
+            self._decide(epoch, audio, speech_end, stt)
         )
 
-    async def _decide(self, epoch: int, audio: np.ndarray, speech_end: float, force: bool,
+    async def _decide(self, epoch: int, audio: np.ndarray, speech_end: float,
                       stt: asyncio.Task[tuple[str, float]]) -> None:
         started = time.monotonic()
-        turn_job = (
-            asyncio.to_thread(self._locked, "turn", self._models.turn.probability, audio)
-            if not force
-            else _ready(1.0)
-        )
         try:
-            (text, stt_ms), (probability, turn_ms) = await asyncio.gather(stt, turn_job)
+            # The incomplete-turn grace period runs concurrently with STT.
+            # Cancelling the decision cannot cancel a native decode already
+            # running in its thread, so keep its async lock until it returns.
+            (text, stt_ms), turn = await asyncio.gather(
+                asyncio.shield(stt), self._score_pause(epoch, audio)
+            )
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("transcription or turn decision failed")
+            # Do not let a failed prefix poison subsequent turns or submit
+            # the unrecognized suffix as a complete command.
+            if epoch != self._decision_epoch or self._closed:
+                return
+            self._reset_utterance()
             self._emit.json({"type": p.ERROR, "session": self.session_id, "code": "stt_failed",
                              "message": "Speech recognition failed for this turn.",
                              "recoverable": True})
             return
         if epoch != self._decision_epoch:
             return
+        probability, turn_ms, waited, last = turn
         self._turn_metrics.update({
             "speech_end": speech_end, "stt_ms": round(stt_ms, 1), "turn_ms": round(turn_ms, 1),
             "p_complete": round(float(probability), 3),
             "decision_ms": round((time.monotonic() - started) * 1000.0, 1),
         })
-        waited = 0
-        while (not force and probability < self._config.turn_threshold
+        if waited:
+            self._turn_metrics["waited_incomplete_ms"] = waited
+            self._turn_metrics["p_complete_final"] = round(float(last), 3)
+        self._finalize(text)
+
+    async def _score_pause(
+        self, epoch: int, audio: np.ndarray,
+    ) -> tuple[float, float, int, float]:
+        initial, turn_ms = await asyncio.to_thread(
+            self._locked, "turn", self._models.turn.probability, audio
+        )
+        probability, waited = initial, 0
+        while (epoch == self._decision_epoch and probability < self._config.turn_threshold
                and waited < self._config.incomplete_wait_ms):
             step = min(self._config.reevaluate_ms, self._config.incomplete_wait_ms - waited)
             await asyncio.sleep(step / 1000.0)
             waited += step
             if epoch != self._decision_epoch:
-                return
+                break
             probability, _ms = await asyncio.to_thread(
                 self._locked, "turn", self._models.turn.probability, self._utterance_audio()
             )
-            if epoch != self._decision_epoch:
-                return
-        if waited:
-            self._turn_metrics["waited_incomplete_ms"] = waited
-            self._turn_metrics["p_complete_final"] = round(float(probability), 3)
-        self._finalize(text)
+        return initial, turn_ms, waited, probability
 
     def _finalize(self, text: str) -> None:
         text = " ".join(part for part in (self._merge_prefix, text.strip()) if part).strip()
-        self._merge_prefix = ""
-        self._utterance = []
-        self._endpointer.reset()
-        self._vad.reset()
+        self._reset_utterance()
         if not text:
             return
         self._turn_index += 1
@@ -409,6 +487,15 @@ class ConversationSession:
         self._awaiting_request = True
         self._emit.json({"type": p.TRANSCRIPT_INPUT, "session": self.session_id, "text": text,
                          "final": True, "voiced_ms": max(0, voiced_ms)})
+
+    def _reset_utterance(self) -> None:
+        self._decision_epoch += 1
+        self._merge_prefix = ""
+        self._prefix = None
+        self._discard_queued()
+        self._utterance = []
+        self._endpointer.reset()
+        self._vad.reset()
 
     # ── answering ──────────────────────────────────────────────────────────
 
@@ -659,10 +746,6 @@ class ConversationSession:
                         "audio_ms": round(response.audio_ms)})
         self._turn_metrics = {}
         self._emit.json({"type": p.METRICS, "session": self.session_id, "turn": metrics})
-
-
-async def _ready(value: float) -> tuple[float, float]:
-    return value, 0.0
 
 
 _NOISE = np.random.default_rng(7)

@@ -143,7 +143,7 @@ def test_all_lines_are_normalized_for_transcript_matching():
     assert normalize_ack_line("Ich suche das gerade online.") in lines  # i18n-allow: voice output
     assert normalize_ack_line("Ich Suche Das Gerade ONLINE") in lines  # i18n-allow: voice output
     assert (
-        normalize_ack_line("Das gebe ich einem Athena-Agent weiter.") in lines
+        normalize_ack_line("Einen Moment, ich bereite das für einen Athena-Agent vor.") in lines
     )  # i18n-allow: voice output
 
 

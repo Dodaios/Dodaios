@@ -12,7 +12,6 @@ import pytest
 from dodaios.memory.user_profile import MAX_PROMPT_CHARS, UserProfile
 from dodaios.memory.workspace import Workspace
 
-
 # ======================================================================
 # Setter/Getter auf Frontmatter-Clusters
 # ======================================================================
@@ -207,7 +206,7 @@ class TestAppendObservation:
         profile.append_observation(
             field_label="communication.humor_types",
             value="dry",
-            evidence="User: 'bitte nicht zu albern'",  # i18n-allow: simulated German user evidence quote, content under test
+            evidence="User: 'bitte nicht zu albern'",  # i18n-allow: test quote
         )
         profile.save()
         text = profile.path.read_text(encoding="utf-8")
@@ -298,7 +297,11 @@ class TestRenderForPrompt:
 
 class TestWorkspaceIntegration:
     def test_load_from_workspace(self, tmp_path: Path) -> None:
+        from dodaios.memory.templates import render_user_md
+
         ws = Workspace.ensure(tmp_path / "ws2")
+        assert ws.dodaios_doc_path.exists()
+        ws.user_path.write_text(render_user_md(), encoding="utf-8")
         profile = UserProfile.load(ws.user_path)
-        # Template hat name=null
+        # Template has name=null
         assert profile.get("identity", "name") is None

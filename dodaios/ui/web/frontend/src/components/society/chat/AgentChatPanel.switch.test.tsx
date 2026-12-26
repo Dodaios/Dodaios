@@ -129,6 +129,7 @@ const visual = agent({ agentId: "visual-qa", name: "Visual QA" });
 const gmail = agent({ agentId: "gmail-agent", name: "Gmail Agent" });
 
 beforeEach(() => {
+  useSocietyChatStore.setState({ outbox: [] });
   attachmentState.current = [];
   attachmentState.clear.mockClear();
   attachmentState.restore.mockClear();

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent, type PointerEvent, type SVGProps } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent, type PointerEvent, type SVGProps } from "react";
 import { createPortal } from "react-dom";
 import { Check, FileDiff, FolderGit2, FolderInput, GitBranch, Maximize2, Minimize2, MoreHorizontal, Plus, Server, X } from "lucide-react";
 import { fill, loadLocaleChunk, useT } from "@/i18n";
@@ -80,7 +80,7 @@ const SPLIT_ITEMS: { direction: PaneSplitDirection; labelKey: string; Icon: Menu
 const ACTION_CLASS = "flex h-7 w-7 shrink-0 items-center justify-center rounded text-[color:var(--pane-ink-muted)] hover:bg-[color:var(--pane-chip)] hover:text-[color:var(--pane-ink)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--pane-ink)] disabled:opacity-35";
 
 /** Quiet workspace chrome; terminal rendering and connection state stay in AgenticTerminal. */
-export function WorkspaceTerminalHeader({
+export const WorkspaceTerminalHeader = memo(function WorkspaceTerminalHeader({
   contextMenuRequest, onSwapWithFocused, sendRightClicks = false, onToggleSendRightClicks,
   name, workspaceId, promptCount = 0, agent, agentLogoUrl, displayName, status, appearance, arranging = false,
   maximized = false, addDisabled = false, onArrangeStart, onActivate, onToggleMaximize,
@@ -104,6 +104,11 @@ export function WorkspaceTerminalHeader({
   const [renameError, setRenameError] = useState("");
   const stopped = status === "exited" || status === "error";
   const menuOpen = menuPosition !== null;
+  // Lazy-mount the portalled overflow menu on first open so retained panes do
+  // not attach unused menus and dialogs to `document.body` during grid switches,
+  // while keeping `PromptHistoryButton`'s dialog alive after it closes the menu.
+  const menuMountedRef = useRef(false);
+  if (menuOpen) menuMountedRef.current = true;
   // A pointer resting on the title bar is a pointer about to use it: the
   // review is read ahead so it opens already painted. A pass across the bar
   // on the way somewhere else is too short to start a read.
@@ -196,7 +201,7 @@ export function WorkspaceTerminalHeader({
     <button type="button" aria-label={t("workspace_bar.rename_cancel")} disabled={saving} onClick={() => { setDraft(null); setRenameError(""); }} className={action}><X className="h-3.5 w-3.5" /></button>
   </form>;
 
-  const menu = createPortal(<div ref={menuRef} id={menuId} role="menu" hidden={!menuOpen} aria-label={fill(t("ide_panes.header.actions_for"), { pane: name })}
+  const menu = !menuMountedRef.current ? null : createPortal(<div ref={menuRef} id={menuId} role="menu" hidden={!menuOpen} aria-label={fill(t("ide_panes.header.actions_for"), { pane: name })}
       className={`fixed z-[90] w-[260px] max-w-[calc(100vw-16px)] border p-1 shadow-lg ${tile ? "rounded-none" : "rounded-lg"}`}
       style={{ ...variables, ...(menuPosition ?? { left: 0, top: 0 }), borderColor: chrome.border, background: chrome.float }}
       onPointerDown={(event) => event.stopPropagation()}
@@ -323,4 +328,4 @@ export function WorkspaceTerminalHeader({
     {renameError && <p role="alert" className="px-2 py-1 text-xs" style={{ color: theme.red }}>{renameError}</p>}
     {menu}
   </>;
-}
+});

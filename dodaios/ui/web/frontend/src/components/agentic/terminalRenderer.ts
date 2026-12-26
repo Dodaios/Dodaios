@@ -21,7 +21,10 @@
  * - too many contexts — a page may only hold so many live WebGL contexts
  *   before the browser silently kills the oldest, and a 3D scene elsewhere in
  *   the app needs its own. Past {@link MAX_WEBGL_PANES} a new pane takes
- *   canvas instead of evicting someone else's context;
+ *   canvas instead of evicting a context a pane ON SCREEN is drawing with. A
+ *   PARKED pane's context is fair game (see {@link AttachedRenderer.park}): the
+ *   IDE keeps recently visited workspaces mounted, and their hidden panes must
+ *   not push the grid the reader is looking at onto the slow path;
  * - context LOST later (a GPU reset, a driver update, VRAM exhausted by a
  *   local model) — the addon is disposed and canvas takes over in place.
  *   Lost is terminal for that pane's WebGL: it does not try again, because a
@@ -54,14 +57,17 @@
 import { CanvasAddon } from "@xterm/addon-canvas";
 import { WebglAddon } from "@xterm/addon-webgl";
 import type { ITerminalAddon, Terminal } from "@xterm/xterm";
+import { releaseWebglContext } from "@/hooks/useWebglSurface";
 
 /**
  * How many panes may draw with WebGL at once.
  *
  * Chromium keeps 16 live WebGL contexts per page and evicts the oldest past
  * that. Twelve leaves room for the app's own 3D views without either side
- * losing a context to the other; a workspace holds at most eight panes, so
- * this only bites when several workspaces keep their panes mounted.
+ * losing a context to the other. The IDE keeps up to three workspaces mounted
+ * (./RetainedWorkspaceGrid), so the panes on screen take their slots from the
+ * hidden ones first (see `park`); only a single grid of more than twelve panes
+ * draws the rest with canvas.
  */
 export const MAX_WEBGL_PANES = 12;
 
@@ -86,6 +92,41 @@ const realDeps: RendererDeps = {
 
 let webglPanes = 0;
 
+/**
+ * A renderer holding one of the WebGL slots, and since when it has been
+ * parked (`null` while its pane is on screen).
+ *
+ * The park order is a counter, not a clock: two panes parked in the same
+ * millisecond (a whole workspace leaving the screen at once) still have an
+ * order, and the oldest is the one given up first.
+ */
+interface SlotHolder {
+  parkedAt: number | null;
+  evict: () => void;
+}
+const slotHolders = new Set<SlotHolder>();
+let parkSequence = 0;
+
+/**
+ * Make room for one more WebGL pane if the cap allows it — by taking the slot
+ * of the pane that has been parked the longest, never one on screen.
+ *
+ * The evicted pane falls back to xterm's DOM renderer, which draws nothing
+ * while its screen is hidden (xterm pauses rendering for an element that does
+ * not intersect the viewport), and asks for WebGL again when it is shown.
+ */
+function freeWebglSlot(): boolean {
+  if (webglPanes < MAX_WEBGL_PANES) return true;
+  let oldest: SlotHolder | null = null;
+  for (const holder of slotHolders) {
+    if (holder.parkedAt === null) continue;
+    if (oldest === null || holder.parkedAt < (oldest.parkedAt ?? Infinity)) oldest = holder;
+  }
+  if (oldest === null) return false;
+  oldest.evict();
+  return webglPanes < MAX_WEBGL_PANES;
+}
+
 /** One repaint per frame after an atlas merge, however many panes report it. */
 let repaintScheduled = false;
 
@@ -97,6 +138,8 @@ export function resetWebglPaneCount(): void {
   webglPanes = 0;
   repaintScheduled = false;
   webglTerminals.clear();
+  slotHolders.clear();
+  parkSequence = 0;
 }
 
 /**
@@ -206,8 +249,23 @@ function handleAtlasMerge(): void {
 }
 
 export interface AttachedRenderer {
-  /** What is drawing right now — changes from "webgl" to "canvas" on a loss. */
+  /**
+   * What is drawing right now — changes from "webgl" to "canvas" on a loss,
+   * and to "dom" while a parked pane has given its context to one on screen.
+   */
   readonly kind: TerminalRendererKind;
+  /**
+   * The pane left the screen. It keeps its context — showing it again costs
+   * nothing — until a pane on screen needs the slot and this is the pane that
+   * has been parked the longest.
+   */
+  park(): void;
+  /**
+   * The pane is on screen again. A pane that gave its context away takes one
+   * back (from the longest-parked pane if the cap is reached), or draws with
+   * canvas when every slot belongs to a pane on screen.
+   */
+  unpark(): void;
   /** Release the renderer's slot. The terminal's own dispose frees the addon. */
   dispose(): void;
 }
@@ -227,17 +285,66 @@ export function attachTerminalRenderer(
   let kind: TerminalRendererKind = "dom";
   let counted = false;
   let released = false;
+  let contextLost = false;
+  /** WebGL would not load for this pane at all; asking again cannot help. */
+  let webglRefused = false;
+  let activeWebgl: WebglLike | null = null;
+  let activeLossSub: { dispose(): void } | null = null;
+  let activeMergeSub: { dispose(): void } | null = null;
+  let activeCanvas: ITerminalAddon | null = null;
 
-  const release = () => {
+  const holder: SlotHolder = {
+    parkedAt: null,
+    // Back to xterm's own DOM renderer, which a hidden screen keeps paused.
+    // Not canvas: its surfaces would be built for a pane nobody is looking
+    // at, and `unpark` decides what it draws with once somebody is.
+    evict: () => {
+      disposeWebglAddon(true);
+      kind = "dom";
+    },
+  };
+
+  const releaseWebglSlot = () => {
     if (!counted) return;
     counted = false;
     webglPanes = Math.max(0, webglPanes - 1);
     webglTerminals.delete(term);
+    slotHolders.delete(holder);
+  };
+
+  const releaseTermWebglContext = () => {
+    const gl = (term as unknown as WebglRendererInternals)._core?._renderService?._renderer
+      ?.value?._gl;
+    const canvas = gl?.canvas;
+    if (canvas instanceof HTMLCanvasElement) {
+      releaseWebglContext(canvas);
+    }
+  };
+
+  const disposeWebglAddon = (loseContext: boolean) => {
+    activeLossSub?.dispose();
+    activeLossSub = null;
+    activeMergeSub?.dispose();
+    activeMergeSub = null;
+    if (loseContext) releaseTermWebglContext();
+    const addon = activeWebgl;
+    activeWebgl = null;
+    if (addon) {
+      try {
+        addon.dispose();
+      } catch {
+        /* the context is already gone; dispose only tidies listeners */
+      }
+    }
+    releaseWebglSlot();
   };
 
   const loadCanvas = (): TerminalRendererKind => {
+    if (activeCanvas) return "canvas";
     try {
-      term.loadAddon(deps.createCanvas());
+      const addon = deps.createCanvas();
+      term.loadAddon(addon);
+      activeCanvas = addon;
       return "canvas";
     } catch {
       // No 2D canvas either: xterm keeps its DOM renderer, which draws
@@ -246,7 +353,20 @@ export function attachTerminalRenderer(
     }
   };
 
-  if (webglPanes < MAX_WEBGL_PANES) {
+  const disposeCanvasAddon = () => {
+    const addon = activeCanvas;
+    activeCanvas = null;
+    if (addon) {
+      try {
+        addon.dispose();
+      } catch {
+        /* already torn down with the terminal */
+      }
+    }
+  };
+
+  const attachWebgl = (): boolean => {
+    if (contextLost || webglRefused || !freeWebglSlot()) return false;
     let webgl: WebglLike | null = null;
     try {
       webgl = deps.createWebgl();
@@ -254,44 +374,61 @@ export function attachTerminalRenderer(
       clearEveryFrame(term);
       webglPanes += 1;
       webglTerminals.add(term);
+      slotHolders.add(holder);
       counted = true;
+      activeWebgl = webgl;
       kind = "webgl";
     } catch {
       // No usable WebGL here — canvas is the answer, and that is not an error.
+      webglRefused = true;
       try {
         webgl?.dispose();
       } catch {
         /* a half-activated addon has nothing left worth releasing */
       }
-      webgl = null;
+      return false;
     }
-    if (webgl) {
-      const mergeSubscription = webgl.onRemoveTextureAtlasCanvas?.(handleAtlasMerge);
-      const lossSubscription = webgl.onContextLoss(() => {
-        lossSubscription.dispose();
-        mergeSubscription?.dispose();
-        release();
-        try {
-          webgl?.dispose();
-        } catch {
-          /* the context is already gone; dispose only tidies listeners */
-        }
-        webgl = null;
-        if (released) return;
-        kind = loadCanvas();
-        onFallback?.();
-      });
-    }
-  }
-  if (kind === "dom") kind = loadCanvas();
+    activeMergeSub = webgl.onRemoveTextureAtlasCanvas?.(handleAtlasMerge) ?? null;
+    activeLossSub = webgl.onContextLoss(() => {
+      contextLost = true;
+      disposeWebglAddon(false);
+      if (released) return;
+      kind = loadCanvas();
+      onFallback?.();
+    });
+    return true;
+  };
+
+  if (!attachWebgl()) kind = loadCanvas();
 
   return {
     get kind() {
       return kind;
     },
+    park() {
+      if (released) return;
+      parkSequence += 1;
+      holder.parkedAt = parkSequence;
+    },
+    unpark() {
+      if (released) return;
+      holder.parkedAt = null;
+      if (kind === "webgl") return;
+      // A lost context stays lost (see the module comment), a page that
+      // refused WebGL refuses it again — rebuilding the canvas renderer on
+      // every show to find that out is pure cost — and a pane on canvas with
+      // no slot to be had is already drawing as well as it can.
+      if (contextLost || webglRefused || (kind === "canvas" && !freeWebglSlot())) return;
+      // Canvas first: its dispose hands xterm back the DOM renderer, which
+      // would replace a WebGL renderer loaded before it.
+      disposeCanvasAddon();
+      if (attachWebgl()) onFallback?.();
+      else kind = loadCanvas();
+    },
     dispose() {
       released = true;
-      release();
+      disposeWebglAddon(true);
+      disposeCanvasAddon();
     },
   };
 }

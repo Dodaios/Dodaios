@@ -83,3 +83,12 @@ def test_shared_checkout_still_refuses_main(repo):
     _git(repo, "config", check_commit_branch.SHARED_CHECKOUT_KEY, "true")
 
     assert check_commit_branch.main(["--quiet"]) == check_commit_branch.EXIT_PROTECTED
+
+
+def test_local_only_mode_hints_local_main_instead_of_origin(repo, capsys):
+    _git(repo, "config", check_commit_branch.LOCAL_ONLY_KEY, "true")
+
+    assert check_commit_branch.main(["--quiet"]) == check_commit_branch.EXIT_PROTECTED
+    err = capsys.readouterr().err
+    assert "git worktree add -b <agent>/<topic> <path> main" in err
+    assert "origin/main" not in err

@@ -112,12 +112,23 @@ def _windows_pipe_reader(source: BinaryIO) -> Callable[[], bytes] | None:
         return None  # not a pipe (a file or console): plain reads are safe
 
     def read() -> bytes:
+        # Adaptive idle backoff: stay at 5 ms while traffic is flowing for zero
+        # added active-call latency, and relax up to 30 ms during quiet periods
+        # (~6x fewer idle wakeups/sec) while resetting to 5 ms on the first byte.
+        idle_polls = 0
         while True:
             if not peek(handle, None, 0, None, ctypes.byref(available), None):
                 return b""  # the writer closed the pipe: end of input
             if available.value:
                 return os.read(source.fileno(), min(available.value, 65536))
-            time.sleep(0.005)
+            idle_polls += 1
+            if idle_polls < 10:
+                delay = 0.005
+            elif idle_polls < 20:
+                delay = 0.015
+            else:
+                delay = 0.030
+            time.sleep(delay)
 
     return read
 

@@ -31,8 +31,8 @@ hosted surface, the parent runs the intake (the brain lives there), and the
 verdict comes back down as the ``drop_result`` command so the surface can
 confirm it visually.
 
-The host works on every OS (the parent simply only uses it where in-process
-hosting is impossible). ``JARVIS_BAR_HOST_FAKE=1`` swaps the Tk bar for an
+The Windows bar owns its own interpreter so a busy desktop cannot starve
+the Tk event loop. JARVIS_BAR_HOST_FAKE=1 swaps the real surface for an
 echo double so the full cross-process pipeline is testable without a display.
 """
 
@@ -83,6 +83,24 @@ def _call(surface: Any, name: str, *args: Any, **kwargs: Any) -> None:
     method(*args, **kwargs)
 
 
+def _deliver_level(surface: Any, msg: dict[str, Any]) -> None:
+    if "dictation_at" in msg:
+        from dodaios.ui.dodaiosbar import shortcut_feedback
+
+        shortcut_feedback.level(surface, float(msg["dictation_at"]), float(msg["level"]))
+        return
+    if "playing" in msg:
+        # The output device belongs to the parent. Expire this hint if
+        # samples stop, and clear it immediately when speech is interrupted.
+        from dodaios.audio import level_tap
+
+        if msg["playing"]:
+            level_tap.note_playing(0.35)
+        elif level_tap.playback_active():
+            level_tap.reset_playing()
+    _call(surface, "set_level", float(msg.get("level", 0.0)))
+
+
 def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
     """Apply one parent command to the surface. Returns ``False`` for ``stop``.
 
@@ -99,10 +117,14 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
         # no change here. The surface re-validates against the one canonical
         # tuple (``dodaios.ui.dodaiosbar.modes.MODES``).
         _call(surface, "show", str(msg.get("mode", "listen")))
-    elif op == "hide":
-        _call(surface, "hide")
+    elif op in ("hide", "release_startup_gate", "reassert_z_order", "hide_comment"):
+        _call(surface, op)
+    elif op == "shortcut":
+        _call(surface, "note_shortcut", str(msg.get("edge", "")), float(msg["observed"]))
+    elif op == "chat_expanded":
+        _call(surface, "set_chat_expanded", bool(msg.get("expanded")))
     elif op == "set_level":
-        _call(surface, "set_level", float(msg.get("level", 0.0)))
+        _deliver_level(surface, msg)
     elif op == "set_muted":
         _call(surface, "set_muted", bool(msg.get("muted", False)))
     elif op == "set_language":
@@ -122,10 +144,6 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
         # Live flag flip — the same plain attribute write the in-process
         # set_bar_persistent path performs (no Tk marshal needed).
         surface._persistent = bool(msg.get("enabled", True))  # noqa: SLF001
-    elif op == "release_startup_gate":
-        _call(surface, "release_startup_gate")
-    elif op == "reassert_z_order":
-        _call(surface, "reassert_z_order")
     elif op == "play_animation":
         _call(
             surface,
@@ -142,8 +160,6 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
             str(msg.get("text", "")),
             int(msg.get("duration_ms", 30000)),
         )
-    elif op == "hide_comment":
-        _call(surface, "hide_comment")
     elif op == "set_style":
         # The orb window keeps the voice orb whatever style is named. The bar
         # has no styles, so there the op degrades to the no-op _call() logs.
@@ -390,6 +406,8 @@ def _wire_surface_events(surface: Any) -> None:
     # setters. Wiring both is safe because each surface invokes only the
     # callback contract it implements.
     _call(surface, "set_on_voice_action", _emit_voice_action)
+    if hasattr(type(surface), "set_position_sink"):
+        surface.set_position_sink(lambda x, y, rel: emit("position", x=x, y=y, rel=rel))
     _call(surface, "set_on_talk", lambda: emit("talk"))
     _call(surface, "set_on_hangup", lambda: emit("hangup"))
     # The close-X while DICTATING: the recording is ended in the parent, where
@@ -409,9 +427,13 @@ def _wire_surface_events(surface: Any) -> None:
         lambda kind, payload: emit("feedback", kind=kind, payload=payload),
     )
     _call(surface, "set_on_show_window", lambda: emit("show_window"))
-    # The bar's pen: raising the window (and the new chat) happens in the
-    # parent, where the bus and the window live.
-    _call(surface, "set_on_compose", lambda: emit("compose"))
+
+    # The parent owns the chat window and the event bus.
+    def compose() -> None:
+        anchor = getattr(surface, "chat_anchor", None)
+        emit("compose", anchor=anchor() if callable(anchor) else None)
+
+    _call(surface, "set_on_compose", compose)
     _wire_drop_forwarding()
 
 

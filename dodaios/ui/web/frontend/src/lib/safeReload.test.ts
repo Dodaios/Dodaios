@@ -245,4 +245,30 @@ describe("browser recovery requests", () => {
     expect(browserSafeReloadDeps({ held })).not.toBe(browserSafeReloadDeps());
     expect(browserSafeReloadDeps({ held }).held?.()).toBe(true);
   });
+
+  test("hides native Electron browser surfaces before reloading the main window", async () => {
+    const hideAll = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("dodaiosBrowser", {
+      ensureSurface: vi.fn(),
+      setVisible: vi.fn().mockResolvedValue({ ok: true }),
+      hideAll,
+    });
+    const reloadSpy = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...originalLocation, search: "", reload: reloadSpy },
+    });
+    try {
+      browserSafeReloadDeps().reload();
+      expect(hideAll).toHaveBeenCalledTimes(1);
+      await settle();
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
+  });
 });

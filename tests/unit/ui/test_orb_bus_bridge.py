@@ -5,6 +5,18 @@ from pathlib import Path
 
 import pytest
 
+from dodaios.core.events import (
+    AudioOutFirst,
+    JarvisAgentBackgroundCompleted,
+    ResponseGenerated,
+    SystemStateChanged,
+    TranscriptionUpdate,
+    VoiceBootStatus,
+    VoiceSessionEnded,
+    VoiceSessionStarted,
+    WakeWordDetected,
+)
+
 # Repo root in sys.path so the top-level module `ui.orb.*` is importable.
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) in sys.path:
@@ -28,19 +40,6 @@ except ModuleNotFoundError:  # pragma: no cover
         "when the repo root is manually placed on PYTHONPATH.",
         allow_module_level=True,
     )
-
-from dodaios.core.events import (
-    AudioOutFirst,
-    JarvisAgentBackgroundCompleted,
-    ResponseGenerated,
-    SystemStateChanged,
-    TranscriptionUpdate,
-    WakeWordDetected,
-    VoiceBootStatus,
-    VoiceSessionEnded,
-    VoiceSessionStarted,
-)
-
 
 class _FakeBus:
     def subscribe(self, *_args, **_kwargs) -> None:
@@ -1017,6 +1016,17 @@ async def test_session_start_drives_mic_equalizer_immediately() -> None:
 
     bridge._on_mic_level(0.5)  # noqa: SLF001
     assert ("set_level", 0.5) in orb.calls
+
+
+async def test_outgoing_browser_call_shows_one_connection_until_ready() -> None:
+    orb = _FakeOrb()
+    bridge = OrbBusBridge(bus=_FakeBus(), orb=orb, idle_animations_enabled=False)
+    await bridge._on_session_started(VoiceSessionStarted(session_id="test", connecting=True))
+    for previous in ("IDLE", "CONNECTING"):
+        await bridge._on_state(SystemStateChanged(previous=previous, new_state="CONNECTING"))
+    assert [call for call in orb.calls if call[0] == "show"] == [("show", "connect")]
+    await bridge._on_state(SystemStateChanged(previous="CONNECTING", new_state="LISTENING"))
+    assert orb.calls.count(("show", "listen")) == 1
 
 
 async def test_session_start_then_real_listening_does_not_double_show() -> None:

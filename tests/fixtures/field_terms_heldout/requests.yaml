@@ -1,0 +1,393 @@
+# Held-out requests for the field-of-work terms (tests/eval/test_field_terms_heldout.py).
+#
+# Written by people who did not write the lexicon, in three rounds; the third
+# round was written after the last change to the matcher and never used to tune
+# it. These are not cases to make pass one by one: the test holds the lexicon
+# to its measured precision and reach over all of them, so a change that makes
+# the reading worse for requests nobody tuned it on shows up.
+#
+# domain: a request and the fields that are a right first reading.
+# everyday: ordinary coding requests that belong to no field.
+domain:
+- said: wenn ich im schnittprogramm den clip lösche bleibt da so ein leeres loch in der timeline
+  fields:
+  - video_editing
+- said: the voice gets super quiet whenever the music kicks in, can you fix the mix
+  fields:
+  - audio_production
+- said: es knackst und knistert beim abspielen der audiospur in unserer app
+  fields:
+  - audio_production
+- said: the walls flicker where two surfaces overlap in the 3d scene
+  fields:
+  - graphics_3d
+- said: das logo hat so einen weißen rand wenn ich es auf dunklen hintergrund lege
+  fields:
+  - image_design
+- said: the character moves faster on my 144hz monitor than on the laptop
+  fields:
+  - game_development
+- said: bei schnellen kugeln gehen die einfach durch die wand durch im spiel
+  fields:
+  - game_development
+- said: when the page loads the whole text jumps down because the banner image appears late
+  fields:
+  - web_frontend
+- said: das dropdown menü ist hinter dem anderen kasten versteckt
+  fields:
+  - web_frontend
+- said: screen reader users can't tell what the icon buttons do
+  fields:
+  - ux_accessibility
+- said: auf dem iphone verdeckt die notch oben den header
+  fields:
+  - mobile_apps
+- said: the app gets slower and slower the longer it stays open until it crashes
+  fields:
+  - performance
+- said: die tests laufen manchmal durch und manchmal nicht, ohne dass ich was ändere
+  fields:
+  - devops_ci
+  - testing
+- said: if two admins edit the same product at the same time one change just disappears
+  fields:
+  - concurrency
+  - databases
+- said: nach einer stunde fliege ich immer aus dem dashboard raus und muss mich neu anmelden
+  fields:
+  - security_auth
+- said: the list endpoint returns everything at once and times out with 50k rows
+  fields:
+  - backend_api
+  - databases
+  - performance
+- said: the deploy worked locally but in docker it says the API_KEY env var is missing
+  fields:
+  - devops_ci
+- said: die rechnung ist immer um einen cent daneben wenn mehrere positionen drauf sind
+  fields:
+  - finance_accounting
+- said: we sold more units than we had in stock during the flash sale
+  fields:
+  - payments_ecommerce
+- said: the chatbot just makes up facts that aren't in our documents
+  fields:
+  - machine_learning
+- said: the pins on the map show up in the middle of the ocean
+  fields:
+  - maps_geo
+- said: der taster am arduino zählt manchmal doppelt wenn man einmal drückt
+  fields:
+  - embedded_iot
+- said: seit der zeitumstellung sind alle termine eine stunde verschoben
+  fields:
+  - time_scheduling
+- said: in arabic the whole layout should be mirrored but it isn't
+  fields:
+  - localization
+- said: unsere newsletter landen bei gmail immer im spam ordner
+  fields:
+  - email_messaging
+- said: when i copy text out of the generated pdf it comes out as garbage characters
+  fields:
+  - documents_ocr
+- said: la animación salta de golpe entre los dos puntos del video
+  fields:
+  - motion_animation
+  - video_editing
+- said: o app fecha sozinho quando fica em segundo plano e perde tudo que o usuário digitou
+  fields:
+  - mobile_apps
+- said: el total de la factura sale con un céntimo de diferencia
+  fields:
+  - finance_accounting
+- said: os testes às vezes passam e às vezes falham sem mudar nada
+  fields:
+  - devops_ci
+  - testing
+- said: beim export wird das video total verpixelt obwohl das original scharf ist
+  fields:
+  - video_editing
+- said: the subtitles show up a second too late compared to what people say
+  fields:
+  - video_editing
+- said: the drums sound like they are fighting with the bass, everything is muddy
+  fields:
+  - audio_production
+- said: wenn ich in die kamera gehe sehe ich die rückseite der objekte nicht, die sind unsichtbar
+  fields:
+  - graphics_3d
+- said: the gradient in the hero image has ugly visible stripes
+  fields:
+  - image_design
+- said: the characters arm bends like a twisted candy wrapper at the elbow
+  fields:
+  - graphics_3d
+  - motion_animation
+- said: other players teleport around on my screen when the connection is bad
+  fields:
+  - game_development
+  - networking
+- said: the modal does not trap the tab key, you tab out into the page behind it
+  fields:
+  - ux_accessibility
+  - web_frontend
+- said: long product names overflow the card and break the layout
+  fields:
+  - web_frontend
+- said: the search box fires a request on every single keystroke
+  fields:
+  - performance
+  - web_frontend
+- said: am handy schiebt die tastatur das eingabefeld aus dem bild
+  fields:
+  - mobile_apps
+- said: first load of the dashboard takes 9 seconds because it downloads one giant javascript file
+  fields:
+  - performance
+  - web_frontend
+- said: the tests pass alone but fail when i run the whole suite together
+  fields:
+  - testing
+- said: die liste der bestellungen lädt ewig weil für jede bestellung extra eine abfrage an die datenbank geht
+  fields:
+  - databases
+  - performance
+- said: two background jobs sometimes write the same file at the same time and it gets corrupted
+  fields:
+  - concurrency
+- said: i can open other customers invoices by changing the number in the url
+  fields:
+  - security_auth
+- said: the server goes down every night because the logs fill up the disk
+  fields:
+  - devops_ci
+- said: the app can't reach the api from the office network but works from home
+  fields:
+  - networking
+- said: the balance sheet doesn't add up, debit and credit differ by a few euros
+  fields:
+  - finance_accounting
+- said: customers used two discount codes at once and got the product for free
+  fields:
+  - payments_ecommerce
+- said: our model scores 99 percent in training but is useless on real data
+  fields:
+  - machine_learning
+- said: the monthly report counts every customer twice after we joined the orders table
+  fields:
+  - data_analysis
+  - databases
+- said: the delivery radius check says the address is outside even though it's 2 km away
+  fields:
+  - maps_geo
+- said: the sensor values jump around like crazy even when nothing changes
+  fields:
+  - embedded_iot
+- said: das meeting um 9 wird bei den kollegen in new york falsch angezeigt
+  fields:
+  - time_scheduling
+- said: in german the button text is cut off because the words are longer
+  fields:
+  - localization
+  - web_frontend
+- said: password reset emails take 20 minutes to arrive or never arrive
+  fields:
+  - email_messaging
+- said: the scanned contracts come out crooked and the text recognition is garbage
+  fields:
+  - documents_ocr
+- said: el sonido del video va adelantado respecto a la imagen
+  fields:
+  - video_editing
+- said: quando dois usuários salvam ao mesmo tempo, a alteração de um some
+  fields:
+  - concurrency
+  - databases
+- said: la app se cierra cuando la mando al fondo y pierdo lo que escribí
+  fields:
+  - mobile_apps
+- said: o total do pedido fica com um centavo a mais
+  fields:
+  - finance_accounting
+  - payments_ecommerce
+- said: ey also beim rendern von meinem clip sind die farben total blass im vergleich zur vorschau
+  fields:
+  - image_design
+  - video_editing
+- said: the export has these weird horizontal lines on fast motion, like combs
+  fields:
+  - video_editing
+- said: when two clips meet there's a little click sound right at the cut
+  fields:
+  - audio_production
+  - video_editing
+- said: the podcast episodes are all at different volumes, some way too loud
+  fields:
+  - audio_production
+- said: die schatten im 3d level haben so streifen auf dem boden
+  fields:
+  - graphics_3d
+- said: far away trees suddenly pop into more detail when you walk closer
+  fields:
+  - game_development
+  - graphics_3d
+- said: text in the poster looks cramped, the letters are too close to each other
+  fields:
+  - image_design
+- said: the bounce animation of the ball looks stiff and robotic
+  fields:
+  - motion_animation
+- said: the player can jump through the floor if the game lags for a moment
+  fields:
+  - game_development
+- said: the header covers the content when scrolling on safari, it should stay on top though
+  fields:
+  - web_frontend
+- said: you can't use the menu without a mouse at all
+  fields:
+  - ux_accessibility
+- said: the android app asks for location permission and crashes if you say no
+  fields:
+  - mobile_apps
+- said: memory goes up by 50 mb every time i open and close the editor panel
+  fields:
+  - performance
+- said: we mock so much in the tests that they pass but production breaks
+  fields:
+  - testing
+- said: the api sometimes returns 429 and then our sync just gives up
+  fields:
+  - backend_api
+- said: die migration hat bei den alten datensätzen leere felder hinterlassen
+  fields:
+  - databases
+- said: everything freezes for a few seconds while the big import runs because it's all on one thread
+  fields:
+  - concurrency
+  - performance
+- said: anyone can just call the admin endpoint without being logged in
+  fields:
+  - security_auth
+- said: after the last release we need to go back to the previous version quickly
+  fields:
+  - devops_ci
+- said: the live chat disconnects after exactly one minute of silence
+  fields:
+  - email_messaging
+  - networking
+- said: the vat on the invoice is calculated on the discounted price instead of the full one
+  fields:
+  - finance_accounting
+  - payments_ecommerce
+- said: people pay but the order stays on pending because the confirmation from the payment service never comes
+  fields:
+  - backend_api
+  - payments_ecommerce
+- said: the ai answers get cut off in the middle when the conversation gets long
+  fields:
+  - machine_learning
+- said: the average looks wrong because a few huge orders mess it up
+  fields:
+  - data_analysis
+- said: the route on the map goes straight through the lake
+  fields:
+  - maps_geo
+- said: the device restarts randomly when the motor starts
+  fields:
+  - embedded_iot
+- said: the weekly meeting series skips a week every time in march
+  fields:
+  - time_scheduling
+- said: in polish it says 5 file instead of 5 files, the plural is wrong
+  fields:
+  - localization
+- said: our order confirmation emails show raw html tags in outlook
+  fields:
+  - email_messaging
+- said: tables from the pdf come out as one long line of text when we extract them
+  fields:
+  - documents_ocr
+- said: die bilder vom handy stehen nach dem hochladen auf dem kopf
+  fields:
+  - image_design
+  - mobile_apps
+- said: el inventario dice que hay stock pero el producto ya se vendió
+  fields:
+  - payments_ecommerce
+everyday:
+- rename the function get_user to fetch_user everywhere
+- add type hints to the utils module
+- write a docstring for the main class
+- bitte mach die README kürzer und klarer
+- update the changelog for the new release
+- refactor this file into smaller modules
+- add a settings toggle to hide the sidebar
+- fix the typo in the welcome message
+- can you explain what this function does
+- erstelle einen neuen ordner für die helper
+- move the constants into a config file
+- make the button text bold
+- add logging when the import starts and ends
+- sort the list alphabetically
+- remove the unused imports
+- upgrade the dependency to the latest version
+- add a CLI flag --verbose
+- the login button should be blue instead of green
+- please review my last commit
+- schreib einen test für die parse funktion
+- add a dark mode
+- convert this script from javascript to typescript
+- add a search box to the notes page
+- split the long function into two
+- lösche den alten code für den export
+- add pagination arrows to the gallery
+- crea una función para validar el correo
+- adiciona um botão para salvar o rascunho
+- explícame cómo funciona este módulo
+- renomeia a variável x para contador
+- add a new column 'notes' to the user settings form
+- write release notes for version 2.3
+- bitte füge eine fortschrittsanzeige beim hochladen hinzu
+- make the footer links open in a new tab
+- can you add comments to the hard parts of this file
+- rename the repo folder structure to match the docs
+- change the default language of the app to french
+- add a keyboard shortcut to open the command palette
+- delete the old migration script we no longer use
+- add a contributing guide
+- make the error message friendlier when the file is missing
+- baue eine kleine statistik seite mit drei zahlen
+- agrega un botón para descargar el informe
+- coloca o logotipo no canto superior esquerdo
+- list all TODO comments in the project
+- update the copyright year in the footer
+- add an about page with the team photos
+- use async functions in the file reader
+- add a confirmation dialog before deleting a project
+- make the table sortable by date
+- add a tooltip to the save icon
+- the variable naming in this file is inconsistent, clean it up
+- write a bash script that backs up the notes folder
+- update the readme with the new install steps
+- make the sidebar collapsible
+- füge einen export als csv hinzu
+- add unit tests for the date helpers
+- move the api client into its own package
+- add a loading spinner while the page fetches
+- replace the hardcoded strings with constants
+- add an option to change the theme color
+- show the user's avatar in the top bar
+- cria uma página de configurações simples
+- agrega validación al formulario de registro
+- split the settings into tabs
+- add type annotations to the server routes
+- let me drag and drop files into the upload area
+- print the version number on startup
+- clean up the console warnings
+- add a link to the docs in the help menu
+- group the notifications by day
+- rename the 'misc' folder to 'shared'
+- add a button to copy the link
+- write a migration guide from v1 to v2
+- make the cards in the grid the same height

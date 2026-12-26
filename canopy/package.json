@@ -1,0 +1,15 @@
+{
+  "name": "dodaios-canopy",
+  "version": "0.6.3",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test Tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@roamhq/wrtc": "^0.10.0",
+    "jsdom": "25.0.1",
+    "node-web-audio-api": "^2.3.0",
+    "prettier": "^3.10.2"
+  }
+}

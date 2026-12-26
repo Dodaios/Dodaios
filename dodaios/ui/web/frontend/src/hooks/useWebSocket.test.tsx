@@ -5,11 +5,13 @@
  * useWebSocket → WSClient → store path (via a MockWebSocket) and asserts that a
  * VoiceBootStatus frame flips `voiceReady` in the store.
  */
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useWebSocket } from "@/hooks/useWebSocket";
+import { ChatInput } from "@/components/ChatInput";
+import { readDictationLevel } from "@/lib/dictationLevel";
 import { useI18nStore } from "@/i18n";
 import {
   setBrowserVoiceInputOwnership,
@@ -251,6 +253,32 @@ describe("useWebSocket VoiceBootStatus handling", () => {
     expect(toasts[2].message).toContain("never showed it arriving");
   });
 
+  it("says how a copy to another computer ended, which no request is waiting to hear", async () => {
+    render(<Harness />);
+    await Promise.resolve();
+    const changed: unknown[] = [];
+    const onChanged = (event: Event) => changed.push((event as CustomEvent).detail);
+    window.addEventListener("jarvis:agentic-ide-changed", onChanged);
+    try {
+      const announce = (reason: string, message: string) =>
+        MockWebSocket.last!.deliver(
+          envelope("AgenticIdeWorkspaceChanged", { session_id: "ide_1", reason, message }),
+        );
+      announce("place_failed", "Claude Code is not installed on vps. Open Computers, then Prepare.");
+      announce("placed", "Not copied (secrets or over 50 MB): .env.");
+      announce("activated", "");
+    } finally {
+      window.removeEventListener("jarvis:agentic-ide-changed", onChanged);
+    }
+
+    const toasts = useEventStore.getState().toasts;
+    expect(toasts.map((toast) => toast.kind)).toEqual(["error", "info"]);
+    expect(toasts[0].message).toContain("not installed on vps");
+    expect(toasts[1].message).toContain(".env");
+    // Every one of them still tells the grid to re-read, which is what wakes its panes.
+    expect(changed).toHaveLength(3);
+  });
+
   it("hands a pane's activity change to the window, payload intact and without a toast", async () => {
     render(<Harness />);
     await Promise.resolve();
@@ -302,6 +330,168 @@ describe("useWebSocket VoiceBootStatus handling", () => {
       }),
     );
     expect(voiceInputLevelRef.current).toBe(0);
+  });
+
+  it("shows capture only on the first frame and paints native bursts during a held call", async () => {
+    let paint: FrameRequestCallback | undefined;
+    const heights: number[] = [];
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      save() {}, restore() {}, scale() {}, clearRect() {}, beginPath() {}, fill() {},
+      roundRect(x: number, _y: number, _w: number, height: number) {
+        if (x > 153) heights.push(height); // newest sample, in the last seven pixels
+      },
+    } as unknown as CanvasRenderingContext2D);
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      paint = cb;
+      return 1;
+    });
+    try {
+      useEventStore.setState({ connected: true });
+      render(<QueryClientProvider client={queryClient}><WebSocketHarness /><ChatInput /></QueryClientProvider>);
+      await Promise.resolve();
+      const ws = MockWebSocket.last!;
+      const emit = (name: string, payload = {}) => act(() => ws.deliver(envelope(name, payload)));
+      const level = (input: number) => ws.deliver({ type: "audio.level", input, output: 0 });
+      const draw = (time: number) => {
+        heights.length = 0;
+        paint?.(time);
+        return Math.max(...heights);
+      };
+      setBrowserVoiceInputOwnership(true);
+      const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+      fireEvent.change(box, { target: { value: "draft" } });
+      expect(ws.send).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId("dictation-button"));
+      expect(JSON.parse(ws.send.mock.calls[0]![0])).toMatchObject({
+        action: "stt_dictate", payload: { mode: "start" },
+      });
+      expect(screen.getByTestId("dictation-starting")).toBeTruthy();
+      emit("DictationStarted", { target: "chat", capture_pending: true });
+      level(0.9); // an unrelated call frame cannot announce capture
+      expect(screen.queryByTestId("dictation-waveform")).toBeNull();
+      emit("DictationCaptureReady");
+      expect(screen.getByTestId("dictation-waveform")).toBeTruthy();
+      const now = performance.now();
+      expect(draw(now)).toBe(2);
+      level(0.7);
+      level(0);
+      expect(draw(now + 32)).toBeGreaterThan(8);
+      expect(voiceInputLevelRef.current).toBe(0);
+      for (let ms = 64; ms < 500; ms += 32) draw(now + ms);
+      expect(draw(now + 512)).toBe(2);
+      // Three seconds without a paint or socket delivery. A whole measured
+      // burst, including its end, must survive in the first recovered frame.
+      const calls = context.mock.results[0]!.value as unknown as CanvasRenderingContext2D;
+      const bar = vi.spyOn(calls, "roundRect");
+      const history = [...Array(80).fill(160), ...Array(12).fill(0)];
+      const clock = vi.spyOn(performance, "now").mockReturnValue(now + 3500);
+      try {
+        ws.deliver({ type: "audio.level", input: 0, dictation_levels: history });
+        expect(draw(now + 3500)).toBe(2);
+        expect(bar.mock.calls.filter(([, , , h]) => h > 8).length).toBeGreaterThan(15);
+      } finally {
+        clock.mockRestore();
+      }
+      emit("DictationTranscript", { is_final: false, text: "first" });
+      expect(box.value).toBe("draft first");
+      fireEvent.click(screen.getByTestId("dictation-stop"));
+      emit("DictationTranscribing");
+      expect(readDictationLevel(performance.now())).toBe(0);
+      emit("DictationTranscript", { is_final: true, text: "first word" });
+      emit("DictationCompleted", { outcome: "chat" });
+      expect(box.value).toBe("draft first word");
+      expect(screen.queryByTestId("dictation-waveform")).toBeNull();
+    } finally {
+      setBrowserVoiceInputOwnership(false);
+      context.mockRestore();
+      raf.mockRestore();
+    }
+  });
+
+  it("ignores delayed lifecycle and transcript frames across two dictations", async () => {
+    render(<Harness />);
+    await Promise.resolve();
+    const ws = MockWebSocket.last!;
+    const stamp = (event: string, timestamp_ns: number, payload = {}) =>
+      ws.deliver({ ...envelope(event, payload), timestamp_ns });
+    const read = useEventStore.getState;
+    read().beginDictation("first");
+    stamp("DictationStarted", 10);
+    stamp("DictationCompleted", 60, { outcome: "cancelled" });
+    stamp("DictationStarted", 10);
+    stamp("DictationCaptureReady", 15);
+    expect(read().dictationCapture).toBe("idle");
+
+    read().beginDictation("second");
+    const before = read().dictationResult.seq;
+    stamp("DictationStarted", 70, { capture_pending: true });
+    stamp("DictationCaptureReady", 20);
+    expect(read().dictationCapture).toBe("starting");
+    stamp("DictationCaptureReady", 71);
+    stamp("DictationTranscript", 75, { text: "current", is_final: false });
+    stamp("DictationTranscript", 74, { text: "older revision", is_final: false });
+    stamp("DictationTranscript", 30, { text: "previous", is_final: false });
+    stamp("DictationTranscribing", 40);
+    stamp("DictationTranscript", 50, { text: "old final", is_final: true });
+    stamp("DictationCompleted", 60, { outcome: "cancelled" });
+    stamp("DictationRefused", 65, { reason: "no_stt" });
+    stamp("ErrorOccurred", 66, { layer: "ui.web.dictation" });
+    expect(read().dictationResult.seq).toBe(before);
+    expect(read().dictationLive.interim).toBe("current");
+    expect(read().dictationOwner).toBe("second");
+    expect(read().dictationPhase).toBe("recording");
+    expect(read().dictationCapture).toBe("recording");
+
+    // Independent controls and harmless refusals cannot move the recording's clock.
+    stamp("VoiceBootStatus", 200, { ready: true });
+    stamp("DictationRefused", 250, { reason: "already_running" });
+    expect(read().voiceReady).toBe(true);
+    stamp("DictationTranscribing", 75);
+    expect(read().dictationPhase).toBe("transcribing");
+    stamp("DictationTranscript", 75, { text: "complete", is_final: true });
+    stamp("DictationCompleted", 75, { outcome: "chat" });
+    expect(read().dictationResult).toEqual({ owner: "second", text: "complete", outcome: "text", seq: before + 1 });
+    expect(read().dictationCapture).toBe("idle");
+  });
+
+  it("allows a backwards wall clock correction and forgets stamps on reconnect", async () => {
+    render(<Harness />);
+    await Promise.resolve();
+    const ws = MockWebSocket.last!;
+    const read = useEventStore.getState;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(500);
+    try {
+      read().beginDictation("clock");
+      ws.deliver({ ...envelope("DictationStarted", {}), timestamp_ns: 500_000_000 });
+      clock.mockReturnValue(100);
+      ws.deliver({ ...envelope("DictationCompleted", { outcome: "cancelled" }), timestamp_ns: 90_000_000 });
+      expect(read().dictationPhase).toBe("idle");
+      expect(read().dictationResult.outcome).toBe("cancelled");
+      ws.deliver({ type: "welcome", session_id: "replacement" });
+      read().beginDictation("next");
+      ws.deliver({ ...envelope("DictationRefused", { reason: "no_stt" }), timestamp_ns: 1 });
+      expect(read().dictationResult).toMatchObject({ owner: "next", outcome: "failed" });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("accepts legacy unstamped dictation while keeping unrelated frame validation strict", async () => {
+    render(<Harness />);
+    await Promise.resolve();
+    const ws = MockWebSocket.last!;
+    const unstamped = (name: string, payload = {}) =>
+      ws.deliver({ ...envelope(name, payload), timestamp_ns: undefined });
+    useEventStore.getState().beginDictation("legacy");
+    ws.deliver(envelope("DictationStarted", {}));
+    unstamped("DictationTranscript", { text: "live", is_final: false });
+    expect(useEventStore.getState().dictationLive.interim).toBe("live");
+    unstamped("VoiceBootStatus", { ready: true });
+    expect(useEventStore.getState().voiceReady).toBe(false);
+    ws.deliver({ ...envelope("DictationCompleted", { outcome: "empty" }), timestamp_ns: "bad" });
+    expect(useEventStore.getState().dictationPhase).toBe("recording");
+    unstamped("DictationTranscript", { text: "finished", is_final: true });
+    expect(useEventStore.getState().dictationResult).toMatchObject({ owner: "legacy", text: "finished" });
   });
 
   it("hands a composer's own dictation back to that composer", async () => {
@@ -799,6 +989,15 @@ describe("useWebSocket VoiceBootStatus handling", () => {
       invalidate.mockRestore();
     },
   );
+
+  it("leaves the workspace alone when the bar opens quick chat", async () => {
+    useEventStore.setState({ solo: false, activeSection: "settings", activeThreadId: "old-thread" });
+    render(<Harness />);
+    await Promise.resolve();
+    MockWebSocket.last!.deliver(envelope("ComposeRequested", { source: "jarvis_bar" }));
+    expect(useEventStore.getState().activeSection).toBe("settings");
+    expect(useEventStore.getState().activeThreadId).toBe("old-thread");
+  });
 
   it("opens an empty typed chat when a new chat is requested from outside the window", async () => {
     useEventStore.setState({

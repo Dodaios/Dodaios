@@ -38,6 +38,11 @@ EXIT_OK = 0
 EXIT_PROTECTED = 1
 
 SHARED_CHECKOUT_KEY = "dodaios.sharedCheckout"
+LOCAL_ONLY_KEY = "dodaios.localOnly"
+
+
+def _is_local_only() -> bool:
+    return (_git_out("config", "--bool", LOCAL_ONLY_KEY) or "").lower() == "true"
 
 
 def _current_branch() -> str | None:
@@ -101,10 +106,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"check_commit_branch: commits are allowed on {branch or 'a detached HEAD'}.")
         return EXIT_OK
 
+    base_ref = branch if _is_local_only() else f"origin/{branch}"
     sys.stderr.write(
-        f"check_commit_branch: '{branch}' mirrors origin/{branch} and takes no local commits.\n"
+        f"check_commit_branch: '{branch}' takes no direct local commits.\n"
         "Put the change on a feature branch in a worktree of your own:\n"
-        f"  git worktree add -b <agent>/<topic> <path> origin/{branch}\n"
+        f"  git worktree add -b <agent>/<topic> <path> {base_ref}\n"
         "Your uncommitted edits stay where they are; carry your own paths over with\n"
         "  git diff HEAD -- <paths> | git -C <path> apply --3way\n"
         "and land the branch with: python scripts/agent_land.py\n"

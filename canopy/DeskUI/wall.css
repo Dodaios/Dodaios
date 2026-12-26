@@ -1,0 +1,53 @@
+/* This atlas is already in physical pixels. Each triple uses a 2 px guard
+   on all sides, so the sampler never crosses into a neighboring seat. */
+#desk:has([data-wall]) {
+  position: relative;
+  display: block;
+  width: 3968px;
+  height: 1152px;
+  transform: none;
+}
+
+#desk [data-wall] {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  contain: strict;
+}
+
+#desk [data-wall-seat] {
+  position: absolute;
+  width: 558px;
+  height: 162px;
+  overflow: hidden;
+  contain: layout paint style;
+}
+
+#desk [data-wall] .wall-screens {
+  width: 2480px;
+  height: 720px;
+  display: grid;
+  grid-template-columns: 600px 1280px 600px;
+  grid-template-rows: 720px;
+  transform-origin: top left;
+  transform: scale(0.225);
+  contain: layout paint style;
+}
+
+/* An idle room must not produce continuous CEF invalidations. Keep the
+   original static type, including text normally painted as an animated mask. */
+#desk [data-wall],
+#desk [data-wall] *,
+#desk [data-wall] *::before,
+#desk [data-wall] *::after {
+  transition: none !important;
+  animation: none !important;
+  caret-color: transparent !important;
+}
+
+#desk [data-wall] .live-tool-shine {
+  color: hsl(var(--muted-foreground)) !important;
+  background-image: none !important;
+  -webkit-text-fill-color: currentColor;
+}

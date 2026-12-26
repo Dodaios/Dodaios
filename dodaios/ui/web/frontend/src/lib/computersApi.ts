@@ -419,8 +419,8 @@ export const computersApi = {
   placement: () => request<PlacementSettings>("/placement"),
   setPlacement: (patch: Partial<PlacementSettings>) =>
     request<PlacementSettings>("/placement", { method: "PUT", body: JSON.stringify(patch) }),
-  pickPlacement: () =>
-    request<{ computer_id: string | null }>("/placement/pick", post()).then((r) => r.computer_id),
+  pickPlacement: (options?: { agents?: string[]; provider?: string }) =>
+    request<{ computer_id: string | null }>("/placement/pick", post(options)).then((r) => r.computer_id),
   shareGithub: (id: string) => request<Computer>(`/${encodeURIComponent(id)}/github`, post()),
   unshareGithub: (id: string) =>
     request<Computer>(`/${encodeURIComponent(id)}/github`, { method: "DELETE" }),

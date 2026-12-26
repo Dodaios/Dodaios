@@ -491,6 +491,7 @@ def resolve_subscription_brain(
     *,
     bus: EventBus | None = None,
     cli_timeout_s: float | None = None,
+    only_provider: str = "",
 ) -> Brain | None:
     """A Brain billed against a connected subscription, or None.
 
@@ -518,6 +519,8 @@ def resolve_subscription_brain(
     _ensure_bus_subscription(bus)
     try:
         candidates = _subscription_candidates(config)
+        if only_provider:
+            candidates = [p for p in candidates if p == only_provider]
     except Exception:  # noqa: BLE001 - a spec problem must not kill the caller
         log.info("resolve_subscription_brain: candidates unavailable", exc_info=True)
         return None

@@ -171,7 +171,11 @@ export const useLooksStore = create<LooksStore>((set, get) => ({
 
 /** The look to show now, or `null` for the orb. */
 export function useActiveLook(): Look | null {
-  const { loaded, active, looks, failed, load } = useLooksStore();
+  const loaded = useLooksStore((s) => s.loaded);
+  const active = useLooksStore((s) => s.active);
+  const looks = useLooksStore((s) => s.looks);
+  const failed = useLooksStore((s) => s.failed);
+  const load = useLooksStore((s) => s.load);
   useEffect(() => {
     if (!loaded) void load();
   }, [loaded, load]);
