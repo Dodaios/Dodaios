@@ -410,6 +410,13 @@ class EventsMixin(_HostBase):
             # The raw error, before it is made readable: seat health reads its words.
             _s.seat_outcomes.observe_turn_finished(self, session_id, event, loop=loop)
             event = _s.token_efficiency.annotate_turn_finished(self.store, session_id, event)
+            payload = event["payload"]
+            if payload.get("status") == "error" and "usage_limit" not in payload:
+                # A runner without a limit signal of its own: its words decide.
+                from dodaios.agent_chat.limit_resume import usage_limit
+
+                if limit := usage_limit(payload.get("error")):
+                    event = {**event, "payload": {**payload, "usage_limit": limit}}
         if event.get("kind") in {"turn_finished", "error"}:
             event = self._readable_error(session_id, event)
         stored = self.store.append_event(session_id, event)

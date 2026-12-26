@@ -332,6 +332,17 @@ marks the pull request ready or merges it.
   answers it at once; the wait for the tasks goes on. Every other coding
   agent, and a message with tool picks, queues it as the next turn; after
   Stop the queue waits.
+- **Earlier messages:** Arrow Up in the empty composer brings back what the
+  person sent in this thread, one message per press; Arrow Down goes forward
+  again to the empty box. A changed message is a new draft, and the arrows
+  move the caret again. Quotes and files are not brought back
+  (`threads/usePromptRecall.ts`).
+- **Find in conversation:** Ctrl+F (Cmd+F on a Mac) searches the whole thread
+  for words in the person's messages and the agent's answers, also in messages
+  the page has not drawn yet. It starts at the newest one; Enter goes to the
+  one before, Shift+Enter to the one after, Escape closes. Work folded behind
+  "Worked for" is not searched. In a terminal, in an editor and in the side
+  panel the keys keep their own meaning (`threads/ThreadFind.tsx`).
 - **Side questions (`/btw`):** on Claude Code and GLM, `/btw <question>`
   asks the agent something without stopping or steering its work, at any
   time. Print mode has no `/btw`, so Dodaios answers it
@@ -401,7 +412,7 @@ marks the pull request ready or merges it.
   | Column | What stands there |
   |--------|-------------------|
   | Building | the agent works |
-  | Waiting | the agent waits for its background tasks or sits out one long command, or it is done and its pull request still runs checks, waits for a review or merges by itself |
+  | Waiting | the agent waits for its background tasks, for a usage limit to reset, or sits out one long command, or it is done and its pull request still runs checks, waits for a review or merges by itself |
   | Needs you | the agent asks a question, wants an approval, shows a plan, needs a secret or failed, or it is done and its pull request has failed checks, a merge conflict or requested changes |
   | Ready | the agent is done |
 
@@ -837,6 +848,37 @@ one thread (`dodaios/agent_chat/model_fallback.py`, called from
 Only coding threads switch. The lead's own chat and society agents keep the
 model the person picked. A turn that the turn host carried over an app
 restart ends with the limit error. The next message switches.
+
+## Going on after a usage limit
+
+When no other model, subscription or provider can carry a thread past a usage
+limit, the turn ends in red. If the provider named the reset time, the failed
+turn offers **Continue at 15:02**. One click, and the thread goes on by itself
+at that time; the line under the turn says so and has **Don't continue**. Once
+the reset has passed, the button reads **Continue now**.
+
+- **For every thread:** the switch "Continue after a limit resets" in the
+  Subscriptions bar, or `[agentic_ide] resume_after_limit = true` (off by
+  default). It covers threads that the person or Dodaios wrote to last. A team
+  thread, a Folio run and any other agent decide about their own threads.
+- **What is sent:** an agent that had begun is told to continue where it
+  stopped. A message the provider refused outright goes to it again. Either
+  way the thread shows one quiet line and no bubble, since nobody typed it.
+- **Only where the limit left it:** a newer message, a waiting message, a
+  running turn or `/clear` ends the wait. So does a reset more than a day ago.
+- **Refused again:** the thread waits for the new reset time. If the provider
+  names none, it is tried again after 2, 5 and 15 minutes and then left to the
+  person.
+- **Restarts:** the wait is a one-shot task of the task scheduler, listed with
+  the other tasks. It survives a restart; one that came due while the app was
+  closed runs at the next start.
+- **Everywhere the same:** the runner reports the limit as `usage_limit` on
+  `turn_finished` (its own signal, else the words of the error), and each step
+  is a `limit_resume` event in the thread. On the Agents board such a thread
+  stands under Waiting, not under Needs you.
+
+The code is `dodaios/agent_chat/limit_resume.py`,
+`components/agentic/threads/LimitResume.tsx` and `components/agentchat/turnLimit.ts`.
 
 ## Scrolling back in a grid pane
 

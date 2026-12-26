@@ -222,12 +222,13 @@ export function threadStatus(
  * `access`: a running turn waits for a sign-in or a key. `waiting`: it waits
  * for background tasks or one long command. `plan`: a plan waits for a
  * decision. `failed`: the last turn ended in an error. `reply`: the last
- * message ended in a question written in words.
+ * message ended in a question written in words. `resumes`: a usage limit
+ * stopped it, and it goes on by itself at the reset.
  */
-export type ThreadActivity = ThreadStatus | "access" | "waiting" | "plan" | "failed" | "reply";
+export type ThreadActivity = ThreadStatus | "access" | "waiting" | "plan" | "failed" | "reply" | "resumes";
 
 type ActivitySession = Pick<AgentChatSession,
-  "session_id" | "running" | "pending_approvals" | "pending_questions" | "needs" | "waiting_on" | "updated_ms">;
+  "session_id" | "running" | "pending_approvals" | "pending_questions" | "needs" | "waiting_on" | "resumes_ms" | "updated_ms">;
 
 export function threadActivity(
   session: ActivitySession,
@@ -241,7 +242,7 @@ export function threadActivity(
     return session.waiting_on && session.waiting_on.length > 0 ? "waiting" : "running";
   }
   if (session.needs === "reply" || session.needs === "plan" || session.needs === "failed") return session.needs;
-  return status;
+  return session.resumes_ms ? "resumes" : status;
 }
 
 /** What a sidebar row shows: a word only where the thread waits for the person, else the spinner, the news dot or nothing. */
@@ -262,7 +263,7 @@ export function threadRowState(
 ): ThreadRowState {
   const activity = threadActivity(session, seen, openSessionId);
   if (activity === "waiting") return "running";
-  if (activity === "failed" || activity === "reply") return threadStatus(session, seen, openSessionId);
+  if (activity === "failed" || activity === "reply" || activity === "resumes") return threadStatus(session, seen, openSessionId);
   return activity;
 }
 
