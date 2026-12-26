@@ -386,6 +386,34 @@ def test_merge_queue_runs_the_whole_suite_and_is_never_cancelled():
     assert ci["jobs"]["gate"]["if"] == "${{ !cancelled() }}"
 
 
+def test_draft_pull_requests_run_ci_without_duplicate_ready_runs():
+    pr_workflows = (
+        ("ci.yml", ("detect", "gate")),
+        ("app-zoom-input.yml", ("zoom",)),
+        ("appshot-cross-os.yml", ("linux", "linux-base-install", "macos", "windows")),
+        ("native-crypto-wheels.yml", ("build",)),
+    )
+    all_workflows = workflows()
+    for name, guarded_jobs in pr_workflows:
+        wf = all_workflows[name]
+        triggers = wf.get("on", wf.get(True))
+        pr_types = triggers["pull_request"]["types"]
+        assert {"opened", "synchronize", "reopened"} == set(pr_types), name
+        for job_name in guarded_jobs:
+            assert "pull_request.draft" not in str(wf["jobs"][job_name].get("if", "")), (
+                f"{name}:{job_name}"
+            )
+
+    ci_jobs = all_workflows["ci.yml"]["jobs"]
+    for job_name, job in ci_jobs.items():
+        if job_name in ("detect", "gate"):
+            continue
+        needs = job.get("needs")
+        needed = [needs] if isinstance(needs, str) else list(needs or [])
+        assert "detect" in needed, f"ci.yml:{job_name} must wait on detect for change detection"
+        assert "always()" not in str(job.get("if", "")), f"ci.yml:{job_name} bypasses cancellation"
+
+
 # --------------------------------------------------------------------------- tiers
 
 
@@ -1721,6 +1749,23 @@ def test_bundle_commit_that_touches_code_is_refused(monkeypatch, tmp_path):
 def _merge_train_job(name: str) -> list[dict]:
     path = ROOT / ".github" / "workflows" / "merge-train.yml"
     return yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"][name]["steps"]
+
+
+def test_merge_train_installs_hashed_tools_from_main_before_running_generators():
+    steps = _merge_train_job("integrate")
+    setup = next(
+        step for step in steps if step.get("name", "").startswith("Regenerator dependencies")
+    )
+    commands = setup["run"].strip().splitlines()
+    install = "python -m pip install --require-hashes --only-binary=:all: -r"
+    tools = '"$RUNNER_TEMP/merge-tools.txt"'
+    assert commands == [
+        f"{install} scripts/ci/requirements-desktop-uv.txt",
+        "python -m uv export --locked --only-group merge-train --no-emit-project "
+        f"--quiet --output-file {tools}",
+        f"{install} {tools}",
+    ]
+    assert steps.index(setup) < next(i for i, step in enumerate(steps) if step.get("id") == "merge")
 
 
 def test_the_apply_job_unpacks_the_integrate_jobs_files_apart_from_the_plan():

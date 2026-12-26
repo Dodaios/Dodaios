@@ -26,6 +26,48 @@ from dodaios.core.protocols import AudioChunk, Transcript
 log = logging.getLogger(__name__)
 
 
+def _only_background(samples: np.ndarray) -> bool:
+    """Reject digital silence and sustained low, stationary broadband hiss.
+
+    The decoder can confidently invent a sentence even for all-zero PCM.
+    Never gate by volume alone. Even one 20 ms window with a different
+    envelope or correlated (voiced) samples keeps the entire utterance.
+    """
+    if not samples.any():
+        return True
+    if samples.size < 16_000 or np.max(np.abs(samples)) > 0.04:
+        return False
+    width = 320
+    frames = samples[: samples.size // width * width].reshape(-1, width)
+    if samples.size % width:
+        frames = np.vstack((frames, samples[-width:]))
+    power = np.mean(frames * frames, axis=1)
+    if power.max() > 0.01**2 or power.max() > 2 * power.min():
+        return False
+    correlation = np.mean(frames[:, 1:] * frames[:, :-1], axis=1)
+    return bool(np.all(np.abs(correlation) < 0.25 * power))
+
+
+def _speech_window(
+    samples: np.ndarray, beam_size: int | None, *, timed: bool,
+) -> tuple[np.ndarray, int, float, bool]:
+    """Prepare a bounded voice window without waiting for more microphone audio.
+
+    The encoder already pads to 30 seconds. A small amount of room before
+    the first phoneme helps avoid clipped beginnings. Preserve the full
+    segmentation path for long recordings, timed integrations and explicit
+    search settings. The input is already checked for silence.
+    """
+    if timed or not 16_000 <= samples.size <= 20 * 16_000:
+        return samples, 5 if beam_size is None else beam_size, 0.0, False
+    # Text-only voice snapshots fit in one window. Timestamp prediction can
+    # split them into several autoregressive passes during a natural pause.
+    single = beam_size is None
+    lead = 0.32 if single else 0.25
+    beam = 3 if beam_size is None else beam_size
+    return np.pad(samples, (int(lead * 16_000), 0)), beam, lead, single
+
+
 class TranscribeBusy(Exception):
     """Raised when a transcription is skipped because another is already in
     flight on the SAME (shared) model. ctranslate2 is not thread-safe for
@@ -75,7 +117,7 @@ def inference_only_import_shield() -> Iterator[None]:
 def _bound_ct2_threads(default: int = 2) -> None:
     """Bound the ctranslate2/OpenMP CPU thread pool BEFORE ctranslate2 is imported.
 
-    Defensive hardening for the CPU stt_match wake path (AP-24/AP-25/BUG-036):
+    Defensive hardening for the CPU transcription path (AP-24/AP-25/BUG-036):
     ctranslate2's auto thread-pool can deadlock against another OpenMP consumer
     sharing the process (see ``_new_whisper_model`` / ``cpu_threads``). Setting
     ``OMP_NUM_THREADS`` caps that pool at the environment level, one layer below
@@ -84,8 +126,8 @@ def _bound_ct2_threads(default: int = 2) -> None:
     Uses ``os.environ.setdefault`` so an operator's own explicit setting is
     NEVER clobbered. This is DEFENSIVE ONLY: it does not claim to cure the
     constellation-specific ctranslate2<->OpenMP deadlock documented in AP-25
-    — it only narrows the CPU thread-pool's blast radius. The real fix is the
-    vosk_kws engine bypassing this ctranslate2 path entirely.
+    — it only narrows the CPU thread-pool's blast radius. The wake detector
+    does not depend on this transcription engine.
 
     Must be called before ctranslate2's first import on a given path (its
     thread pool reads these env vars at that point), and NEVER at module
@@ -407,6 +449,61 @@ def ensure_cuda_libraries_findable() -> None:
         return
 
 
+def _single_window_model(base: Any) -> Any:
+    """Reuse the language detector's encoder output for the same audio window.
+
+    Some faster-whisper versions encode the first 30 s twice in auto mode.
+    Compare the actual padded features before reuse. No assumption about
+    padding, clipping, VAD, or the number of detection windows is needed.
+    """
+    if not isinstance(base, type) or not callable(getattr(base, "encode", None)):
+        return base
+
+    class WindowModel(base):
+        _first_encoding: tuple[np.ndarray, Any] | None = None
+        _capture_encoding = False
+
+        def detect_language(self, *args: Any, **kwargs: Any) -> Any:
+            features = kwargs.get("features")
+            if (self._capture_encoding and isinstance(features, np.ndarray)
+                    and features.ndim == 2 and features.shape[1] > 1):
+                # The decoder counts the last spectrogram column as the
+                # endpoint. Give detection that same span. All audio and
+                # the original features still go to the transcription pass.
+                kwargs["features"] = features[:, :-1]
+            return super().detect_language(*args, **kwargs)
+
+        def encode(self, features: np.ndarray, *args: Any, **kwargs: Any) -> Any:
+            cached, self._first_encoding = self._first_encoding, None
+            capture, self._capture_encoding = self._capture_encoding, False
+            if args or kwargs or not isinstance(features, np.ndarray):
+                return super().encode(features, *args, **kwargs)
+            if cached is not None:
+                previous, encoded = cached
+                if previous.dtype == features.dtype and np.array_equal(previous, features):
+                    return encoded
+            result = super().encode(features)
+            if capture:
+                self._first_encoding = (features.copy(), result)
+            return result
+
+    return WindowModel
+
+
+@contextlib.contextmanager
+def reuse_first_window(model: Any, detect: bool) -> Iterator[None]:
+    """Keep the optimization strictly inside one locked, lazy decode."""
+    if not detect or not hasattr(model, "_capture_encoding"):
+        yield
+        return
+    model._capture_encoding = True
+    try:
+        yield
+    finally:
+        model._capture_encoding = False
+        model._first_encoding = None
+
+
 def _new_whisper_model(
     model_name: str, device: str, compute_type: str, cpu_threads: int = 0
 ) -> Any:
@@ -435,6 +532,7 @@ def _new_whisper_model(
     with inference_only_import_shield():
         from faster_whisper import WhisperModel
 
+    model_class = _single_window_model(WhisperModel)
     # Preserve the requested precision. Relative int8/float16 performance and
     # memory use vary across GPUs; one host's benchmark is not a safe default.
     kwargs: dict[str, Any] = {"device": device, "compute_type": compute_type}
@@ -447,7 +545,7 @@ def _new_whisper_model(
     # the machine boots faster than its network comes up. Only a genuine cache
     # miss goes online.
     try:
-        return WhisperModel(model_name, local_files_only=True, **kwargs)
+        return model_class(model_name, local_files_only=True, **kwargs)
     except OSError as exc:
         # huggingface_hub raises LocalEntryNotFoundError (a FileNotFoundError)
         # on a cache miss; engine/CUDA build failures are RuntimeError and
@@ -457,7 +555,7 @@ def _new_whisper_model(
             model_name,
             exc.__class__.__name__,
         )
-    return WhisperModel(model_name, **kwargs)
+    return model_class(model_name, **kwargs)
 
 
 # --- Boot-time wake-model prefetch (TTU iteration 10) -----------------------
@@ -550,7 +648,7 @@ class FasterWhisperProvider:
         device: str = "cpu",
         compute_type: str = "int8_float16",
         language: str | None = None,  # None = auto-detect (bilingual DE+EN)
-        beam_size: int = 5,
+        beam_size: int | None = None,
         vad_filter: bool = False,  # we have an external Silero VAD in front of this
         # No initial prompt in the hot path: fixed example sentences were
         # hallucinated as the transcript on quiet audio and sent to the brain.
@@ -913,6 +1011,8 @@ class FasterWhisperProvider:
     ) -> Transcript:
         # faster-whisper is synchronous → ship it off to a thread
         import asyncio
+        if sample_rate == 16_000 and _only_background(audio_np):
+            return Transcript(text="", raw_text="", language="unknown", confidence=0.0)
         return await asyncio.to_thread(
             self._transcribe_sync, audio_np, sample_rate, language,
             ignore_initial_prompt,
@@ -979,23 +1079,25 @@ class FasterWhisperProvider:
             decode_opts: dict[str, Any] = {}
             if self._temperature is not None:
                 decode_opts["temperature"] = self._temperature
-            segments_iter, info = model.transcribe(
-                audio_np,
-                language=effective_lang,
-                beam_size=self._beam_size,
-                vad_filter=self._vad_filter,
-                condition_on_previous_text=False,
-                **decode_opts,
-                # Echo-confirm support: the caller may run one UNPRIMED pass
-                # over the same audio to tell a genuine wake from the prompt
-                # echoing back on noise (2026-07-02 ghost activations).
-                initial_prompt=(
-                    None if ignore_initial_prompt else self._initial_prompt
-                ),
-                no_speech_threshold=self._no_speech_threshold,
+            samples, beam, lead, single = _speech_window(
+                audio_np, self._beam_size,
+                timed=self._vad_filter or self._temperature is not None or ignore_initial_prompt,
             )
-            # segments_iter is a generator — iterating over it materializes it
-            segments = list(segments_iter)
+            if single:
+                decode_opts["without_timestamps"] = True
+            with reuse_first_window(model, effective_lang is None):
+                segments_iter, info = model.transcribe(
+                    samples,
+                    language=effective_lang,
+                    beam_size=beam,
+                    vad_filter=self._vad_filter,
+                    condition_on_previous_text=False,
+                    **decode_opts,
+                    # Echo confirmation compares an unprimed decode on the same audio.
+                    initial_prompt=None if ignore_initial_prompt else self._initial_prompt,
+                    no_speech_threshold=self._no_speech_threshold,
+                )
+                segments = list(segments_iter)
         finally:
             lock.release()
         text = "".join(s.text for s in segments).strip()
@@ -1003,8 +1105,8 @@ class FasterWhisperProvider:
         # Segment tuples as metadata for debugging/flight-recorder
         seg_dicts = tuple(
             {
-                "start": s.start,
-                "end": s.end,
+                "start": max(0.0, s.start - lead),
+                "end": max(0.0, s.end - lead),
                 "text": s.text,
                 "avg_logprob": s.avg_logprob,
                 "no_speech_prob": getattr(s, "no_speech_prob", None),

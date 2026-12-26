@@ -46,7 +46,7 @@ export function readDraft(key: string): ComposerDraft {
     const raw = window.localStorage.getItem(key);
     if (!raw) return empty;
     const parsed = JSON.parse(raw) as Partial<ComposerDraft>;
-    return { ...empty, ...parsed };
+    return { ...empty, ...parsed, speed: "" };
   } catch {
     return empty;
   }
@@ -54,7 +54,7 @@ export function readDraft(key: string): ComposerDraft {
 
 export function writeDraft(key: string, draft: ComposerDraft): void {
   try {
-    window.localStorage.setItem(key, JSON.stringify(draft));
+    window.localStorage.setItem(key, JSON.stringify({ ...draft, speed: undefined }));
   } catch {
     /* storage blocked — the draft just does not survive a reload */
   }
@@ -92,4 +92,10 @@ export function cloudFieldsForCreate(d: ComposerDraft): { computer_id?: string; 
 export function clearUnsupportedCloud(draft: ComposerDraft, hasCloud: boolean): Partial<ComposerDraft> {
   const wasCloud = Boolean(draft.computerId && (draft.computerId === "cloud" || draft.computerId.startsWith("cloud:")));
   return wasCloud && !hasCloud ? { computerId: "" } : {};
+}
+
+export function resetSpeedOnChange(draft: ComposerDraft, patch: Partial<ComposerDraft>) {
+  const changed = (["model", "accountId", "computerId", "provider"] as const)
+    .some((key) => patch[key] !== undefined && patch[key] !== draft[key]);
+  return changed ? { ...patch, speed: "" } : patch;
 }

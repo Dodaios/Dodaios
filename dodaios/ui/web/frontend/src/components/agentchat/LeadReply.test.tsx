@@ -94,7 +94,11 @@ describe("the front page's conversation look", () => {
     // no failed step, no number of steps, no time and no usage.
     expect(within(turn).queryByTestId("trace-failed-count")).toBeNull();
     expect(within(turn).getByRole("status").className).toBe("sr-only");
-    expect(within(turn).queryByRole("button")).toBeNull();
+    expect(
+      within(turn)
+        .queryAllByRole("button")
+        .filter((btn) => !btn.closest('[data-testid="message-hover-actions"]')),
+    ).toEqual([]);
     expect(turn.textContent).not.toMatch(/did not work|1m 33s|5k|\dsteps?/);
   });
 
@@ -190,6 +194,70 @@ describe("the front page's conversation look", () => {
     // The labelled document look never shows it.
     rerender(<AgentTimeline items={sent} assistantName="Dodaios" providerLabel={(id) => id} onDecide={() => undefined} awaiting />);
     expect(screen.queryByTestId("typing-indicator")).toBeNull();
+  });
+
+  it("draws visual fences (mermaid, svg, html) on a full-width note card", () => {
+    const diagram = "Architecture:\n\n```mermaid\nflowchart LR\n  Voice --> Chat\n```";
+    expect(splitReply(diagram)).toEqual([{ text: diagram, note: true }]);
+    const svg = "```svg\n<svg viewBox=\"0 0 10 10\"></svg>\n```";
+    expect(splitReply(svg)).toEqual([{ text: svg, note: true }]);
+  });
+
+  it("renders a card-only voice Connect turn cleanly and hides Done once settled", () => {
+    const open = [
+      ev("turn_started", { turn_id: "voice-card:1", provider: "openai", model: "", effort: "", runner: "voice" }),
+      ev("credential_required", {
+        turn_id: "voice-card:1",
+        request_id: "req-1",
+        asker: "Dodaios",
+        kind: "plugin",
+        env: "gmail",
+        label: "Gmail",
+        description: "Check your mail",
+        placeholder: "",
+        replace: false,
+        timeout_s: 0,
+        expires_ms: 0,
+      }),
+      ev("turn_finished", { turn_id: "voice-card:1", status: "done", duration_ms: 0, usage: {} }),
+    ];
+    const { unmount } = draw(open);
+    expect(within(screen.getByTestId("agent-turn")).getByTestId("connect-card")).toBeTruthy();
+    unmount();
+    draw([...open, ev("credential_resolved", { turn_id: "voice-card:1", request_id: "req-1", env: "gmail", status: "saved" })]);
+    const settled = screen.getByTestId("agent-turn");
+    expect(within(settled).getByTestId("connect-card")).toBeTruthy();
+    expect(within(settled).getByRole("status").className).toBe("sr-only");
+  });
+
+  it("renders a voice-sent standalone outbound draft card without a visible Done line", () => {
+    draw([
+      ev("turn_started", { turn_id: "voice-draft:1", provider: "openai", model: "", effort: "", runner: "voice" }),
+      ev("draft_required", {
+        turn_id: "voice-draft:1",
+        draft_id: "d-voice-1",
+        kind: "mail",
+        channel: "gmail",
+        tool_name: "gmail",
+        input: { action: "send_message", to: "max@example.com", subject: "Hi", body: "Hello Max" },
+        summary: "Hi",
+        preview: {
+          class: "mail",
+          irreversible: true,
+          compact: "To: max@example.com — Hi",
+          draft: { is_draft: true, channel: "gmail", can_save_draft: true },
+          fields: [
+            { key: "to", arg: "to", kind: "people", items: [{ text: "max@example.com", new: false }], editable: true },
+            { key: "subject", arg: "subject", kind: "text", value: "Hi", editable: true },
+            { key: "body", arg: "body", kind: "multiline", value: "Hello Max", editable: true },
+          ],
+        },
+      }),
+      ev("turn_finished", { turn_id: "voice-draft:1", status: "done", duration_ms: 0, usage: {} }),
+    ]);
+    const turn = screen.getByTestId("agent-turn");
+    expect(within(turn).getByTestId("outbound-draft-card")).toBeTruthy();
+    expect(within(turn).getByRole("status").className).toBe("sr-only");
   });
 
   it("keeps the labelled document look where the conversation look is not asked for", () => {

@@ -61,14 +61,10 @@ _native_streams: dict[int, Any] = {}
 _captures_lock = threading.Lock()
 _captures: weakref.WeakSet[Any] = weakref.WeakSet()
 
-# Steady-state cadence. Each probe spawns a full Python + PortAudio subprocess,
-# so the former 5 s poll cost 12 interpreter cold starts per MINUTE for the
-# entire life of the app — ~4-6 % of a core on the fastest supported machine and
-# 20-50 % of one core on the hardware the project actually targets (an
-# Intel-2019 Mac, a dual-core VPS), competing directly with wake inference.
-# Hot-plug reaction does not suffer: ``request_topology_probe`` fires an
-# immediate probe from the signals that really mean "a device vanished".
-DEFAULT_POLL_S = 30.0
+# Steady-state cadence. Each probe spawns a full Python + PortAudio subprocess;
+# 180 s reduces idle child interpreter spawns 6x (20/hr vs 120/hr) while
+# ``request_topology_probe`` still fires immediately on device-loss / mic-stall.
+DEFAULT_POLL_S = 180.0
 # One burst of CoreAudio/WASAPI events accompanies a single physical plug;
 # wait this long after the first divergent signature so the refresh runs once
 # against the settled topology instead of once per event.

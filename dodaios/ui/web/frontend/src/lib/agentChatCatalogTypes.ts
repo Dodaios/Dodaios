@@ -15,6 +15,19 @@ export interface ContextHandoverCapability {
   max_tokens: number;
 }
 
+export interface ContextWindowCapability {
+  supported: boolean;
+  breakdown: boolean;
+  source: "stream_and_record" | "stream" | "none";
+}
+
+export interface ThreadForkCapability {
+  supported: boolean;
+  mode: "replay" | "transcript";
+  native: boolean;
+  at_turn: boolean;
+}
+
 export interface AgentChatProvider {
   id: string;
   label: string;
@@ -27,6 +40,7 @@ export interface AgentChatProvider {
    * (dodaios/agent_chat/runner_cli.py).
    */
   runner: string;
+  speed_picker?: boolean;
   models_source: "live" | "curated";
   curated_models: CuratedModel[];
   /** "" = the runner's own default. */
@@ -52,6 +66,10 @@ export interface AgentChatProvider {
    * picker and the IDE's pane picker draw one CLI the same way.
    */
   agent?: string;
+  harness?: string;
+  harness_agent?: string;
+  default_harness?: boolean;
+  model_source_id?: string;
   /** The provider id of the product this CLI was merged into; "" or absent = still current. */
   successor?: string;
   /**
@@ -69,6 +87,10 @@ export interface AgentChatProvider {
   cloud?: CloudCapability | null;
   /** Portable context-handover capability for this runner. */
   context_handover?: ContextHandoverCapability;
+  /** Context-window telemetry capability for this runner (live/record + optional breakdown). */
+  context_window?: ContextWindowCapability;
+  /** Thread forking capability for this runner (role messages or a quoted transcript). */
+  thread_fork?: ThreadForkCapability | null;
   /**
    * The agents' surface only (`surface=society`): whether the API Keys page
    * has this provider on for the agents. Absent elsewhere and on an older

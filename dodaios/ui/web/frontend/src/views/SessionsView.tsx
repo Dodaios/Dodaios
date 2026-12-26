@@ -8,13 +8,14 @@ import type { SessionListItem } from "@/components/sessions/types";
 import { TranscriptReader, TranscriptState } from "@/components/transcription/TranscriptReader";
 import { elapsedTime } from "@/components/transcription/transcript";
 import "@/components/transcription/transcription.css";
+import { useNavState } from "@/store/viewHistory";
 
 /** A conversation index opens into a full reading page at every window size. */
 export function SessionsView() {
   const t = useT();
   const locale = useUiLanguage();
   const sessions = useSessions();
-  const [selected, setSelected] = useState<SessionListItem | null>(null);
+  const [selected, setSelected] = useNavState<SessionListItem | null>("sessions", "sessions-open", null);
   const [search, setSearch] = useState("");
   const lastOpened = useRef<HTMLButtonElement | null>(null);
   const setSection = useEventStore((state) => state.setActiveSection);

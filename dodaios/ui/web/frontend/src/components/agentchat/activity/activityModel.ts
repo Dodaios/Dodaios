@@ -82,11 +82,31 @@ export type NameOf = (idOrName: string) => string;
 
 const identity: NameOf = (value) => value;
 
+function parseArgsObject(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        /* ignore non-JSON argument strings */
+      }
+    }
+  }
+  return {};
+}
+
 function record(value: unknown): Record<string, unknown> {
   const out = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-  // A runtime's permission request nests the tool's own arguments ({ tool, arguments: { path } }).
-  const nested = out.arguments;
-  return nested && typeof nested === "object" && !Array.isArray(nested) ? { ...(nested as Record<string, unknown>), ...out } : out;
+  // A runtime's permission request or MCP wrapper nests arguments under `arguments` / `Arguments`.
+  const nested = parseArgsObject(out.arguments ?? out.Arguments);
+  return Object.keys(nested).length ? { ...nested, ...out } : out;
 }
 
 function firstString(input: Record<string, unknown>, keys: string[]): string {
@@ -94,7 +114,32 @@ function firstString(input: Record<string, unknown>, keys: string[]): string {
     const value = input[key];
     if (typeof value === "string" && value.trim()) return value.trim();
   }
+  const lowerKeys = new Set(keys.map((k) => k.toLowerCase()));
+  for (const [key, value] of Object.entries(input)) {
+    if (lowerKeys.has(key.toLowerCase()) && typeof value === "string" && value.trim()) {
+      return value.trim();
+    }
+  }
   return "";
+}
+
+function unwrapMcpWrapper(rawName: string, input: Record<string, unknown>): string {
+  const norm = rawName.trim().toLowerCase().replace(/[-\s]+/g, "_");
+  if (norm === "call_mcp_tool" || norm === "mcp_call" || norm === "use_mcp_tool") {
+    const tool = firstString(input, ["ToolName", "tool_name", "tool"]);
+    const server = firstString(input, ["ServerName", "server_name", "server"]);
+    if (tool) return server ? `${server}/${tool}` : tool;
+  }
+  return rawName;
+}
+
+function stripToolHashSuffix(name: string): string {
+  return name.replace(/_[0-9a-f]{8,}$/i, "");
+}
+
+function isOwnMcpServer(server: string): boolean {
+  const low = server.toLowerCase();
+  return low === "dodaios" || low === "jarvis" || low.startsWith("jarvis-hands") || low.startsWith("jarvis_hands");
 }
 
 function hostOf(url: string): string {
@@ -125,9 +170,11 @@ const MEMORY_READ = /(recall|memory_?(read|search|get)|^memory$|wiki_?(recall|re
 const BROWSER = /(^browser|browser_|^navigate|^click|screenshot|^computer|^society_browser$)/;
 const WEB_SEARCH = /(web_?search|search_?web|websearch|^google_search|^brave_search)/;
 const WEB_FETCH = /^(web_?fetch|fetch_?url|fetch|read_?url|open_?url)$/;
-const SHELL = /^(bash|powershell|shell|run_?shell(_command)?|exec(_command)?|run_?command|terminal|society_shell|society_sandbox)$/;
+const SHELL = /^(bash|powershell|shell|run_?shell(_command)?|exec(_command)?|run_?command|run_?terminal_?command|terminal|society_shell|society_sandbox)$/;
 const SETUP = /(credential|routine|install|connect|plugin|connector|configure|setup|propose_change)/;
 const MESSAGE = /^(society_message_agent|send_?message_?to_?agent|message_agent)$/;
+const ORCHESTRATE = /^(workspace[-_]?orchestrate|job_?status|agents_?list|agent_?get|work_?board|society_?agent_?catalog|follow_?thread|ecosystem_?status)$/;
+const DELEGATE_TOOL = /^(delegate|spawn_?worker|spawn_?subagents?|invoke_?subagent|multi_?spawn)$/;
 
 /**
  * The family and phrase of one tool call. `nameOf` turns a teammate's id
@@ -141,15 +188,29 @@ export function toolActivity(block: ToolBlock, nameOf: NameOf = identity): Activ
     const title = block.subagent?.description || firstString(input, ["description", "title", "name"]);
     return title ? make("delegating", "delegate", episode, { target: title }) : make("delegating", "delegate_any", episode);
   }
-  const traced = traceToolName(block.name);
-  const own = ownServerTool(traced);
+  const effectiveName = unwrapMcpWrapper(block.name, input);
+  const traced = traceToolName(effectiveName);
+  const slashIdx = traced.indexOf("/");
+  const serverPart = slashIdx > 0 ? traced.slice(0, slashIdx) : "";
+  const own = ownServerTool(traced) ?? (serverPart && isOwnMcpServer(serverPart) ? traced.slice(slashIdx + 1) : null);
   // The app's own MCP server is the road, not the destination.
-  const name = (own ?? traced).toLowerCase();
-  const bare = name.split("/").pop() ?? name;
+  const name = stripToolHashSuffix((own ?? traced).toLowerCase());
+  const bare = stripToolHashSuffix(name.split("/").pop() ?? name);
 
   if (MESSAGE.test(bare)) {
     const peer = firstString(input, ["target", "to", "agent", "recipient", "agent_id"]);
     return peer ? make("messaging", "message", episode, { target: nameOf(peer), peer }) : make("messaging", "message_any", episode);
+  }
+  if (DELEGATE_TOOL.test(bare)) {
+    const title = firstString(input, ["description", "title", "role", "name"]);
+    return title ? make("delegating", "delegate", episode, { target: title }) : make("delegating", "delegate_any", episode);
+  }
+  if (ORCHESTRATE.test(bare)) {
+    const act = firstString(input, ["action"]).toLowerCase();
+    if (/^(?:send|spawn|start|create|reply)$/.test(act)) {
+      return make("delegating", "delegate_any", episode);
+    }
+    return make("searching", "search_files", episode);
   }
   if (MEMORY_WRITE.test(bare)) return make("noting", "note", episode);
   if (MEMORY_READ.test(bare)) return make("recalling", "recall", episode);
@@ -173,18 +234,18 @@ export function toolActivity(block: ToolBlock, nameOf: NameOf = identity): Activ
     return binary ? make("running", "run_cmd", episode, { target: binary }) : make("running", "run_any", episode);
   }
   if (action === "edit" || action === "write") {
-    const path = firstString(input, ["file_path", "path", "notebook_path", "filename"]);
+    const path = firstString(input, ["file_path", "path", "Path", "AbsolutePath", "notebook_path", "filename"]);
     const file = path ? fileName(path) : "";
     if (!file) return make("writing", "write_any", episode);
     return make("writing", action === "edit" ? "edit_file" : "write_file", episode, { target: file });
   }
   if (action === "read") {
-    const path = firstString(input, ["file_path", "path", "notebook_path", "filename"]);
+    const path = firstString(input, ["file_path", "path", "Path", "AbsolutePath", "notebook_path", "filename"]);
     if (/\.(png|jpe?g|gif|webp|bmp|svg|heic|avif)$/i.test(path)) return make("reading", "view_image", episode);
     return path ? make("reading", "read_file", episode, { target: fileName(path) }) : make("reading", "read_any", episode);
   }
   if (action === "list") {
-    const path = firstString(input, ["path", "directory", "dir"]);
+    const path = firstString(input, ["path", "Path", "directory", "DirectoryPath", "dir"]);
     return path ? make("reading", "list_folder", episode, { target: shortPath(path) }) : make("reading", "read_any", episode);
   }
   if (action === "search") {

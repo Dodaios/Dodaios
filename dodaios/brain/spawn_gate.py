@@ -182,6 +182,11 @@ def _is_decline_or_feature_talk(text: str) -> bool:
     return _is_spawn_decline(text) or _is_spawn_feature_reference(text)
 
 
+def is_spawn_decline_or_feature_talk(text: str) -> bool:
+    """True when the user declines a spawn or talks ABOUT the auto-spawn feature."""
+    return _is_decline_or_feature_talk(text)
+
+
 def _confirm_verdicts(text: str) -> set[str]:
     """Language-agnostic yes/no verdicts for a short answer turn.
 
@@ -760,6 +765,7 @@ __all__ = [
     "SPAWN_BLOCKED_ADDRESSED_PANE_FEEDBACK",
     "SPAWN_BLOCKED_MODEL_FEEDBACK",
     "SPAWN_VEHICLE_TOOL_NAMES",
+    "is_spawn_decline_or_feature_talk",
     "is_spawn_vehicle_call",
     "DelegationOfferWindow",
     "active_force_spawn_mode",

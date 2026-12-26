@@ -107,7 +107,10 @@ describe("AppSettingsGroup", () => {
       expect(sw.hasAttribute("disabled")).toBe(true);
     });
     expect(
-      screen.getByText(/not available on this host/i),
+      screen.getByText(/autostart-at-login is not available on this host/i),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/keep awake is not available on this host/i),
     ).toBeTruthy();
   });
 
@@ -194,5 +197,58 @@ describe("AppSettingsGroup", () => {
     expect(screen.queryByTestId("look-picker")).toBeNull();
     expect(screen.queryByTestId("settings-replay-tour")).toBeNull();
     expect(screen.queryByRole("switch", { name: "Independent agent server" })).toBeNull();
+  });
+
+  it("renders the Keep computer awake toggle and PUTs /api/settings/keep-awake", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === "/api/settings/keep-awake" && opts?.method === "PUT") {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            persisted: true,
+            enabled: true,
+            supported: true,
+            active: false,
+            active_leases: 0,
+            platform: "win32",
+            mechanism: "set_thread_execution_state",
+          }),
+        };
+      }
+      if (url === "/api/settings/keep-awake") {
+        return {
+          ok: true,
+          json: async () => ({
+            enabled: false,
+            supported: true,
+            active: false,
+            active_leases: 0,
+            platform: "win32",
+            mechanism: "set_thread_execution_state",
+          }),
+        };
+      }
+      return { ok: true, json: async () => SUPPORTED_ON };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AppSettingsGroup />);
+
+    const sw = await waitFor(() =>
+      screen.getByRole("switch", { name: "Keep computer awake during runs" }),
+    );
+    await waitFor(() => expect(sw.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(sw);
+
+    await waitFor(() => {
+      const putCall = fetchMock.mock.calls.find(
+        ([u, opts]) => u === "/api/settings/keep-awake" && opts?.method === "PUT",
+      );
+      expect(putCall).toBeTruthy();
+      expect(JSON.parse(putCall?.[1]?.body as string)).toMatchObject({
+        enabled: true,
+        persist: true,
+      });
+    });
   });
 });

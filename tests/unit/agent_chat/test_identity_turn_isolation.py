@@ -149,6 +149,14 @@ def test_the_seats_without_a_flag_for_it_plan_no_unknown_options(
         without = _plan(getattr(runner_cli, planner), tmp_path, None)
         assert runner_cli.identity_turn_flags(runner, _identity(tmp_path, "lead-1")) == []
         known_mcp_flags = {
+            # Local agy coding threads run over ``agy acp``; identity turns stay on
+            # print-mode stream-json with the workspace plugin.
+            "agy-cli": [
+                "--output-format",
+                "--print-timeout",
+                "--dangerously-skip-permissions",
+                "--mode",
+            ],
             "kimi-cli": ["--mcp-config-file"],
             "cursor-cli": ["--approve-mcps"],
         }

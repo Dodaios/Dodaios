@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
 import type { SubagentRow } from "@/store/threadSubagents";
 import { SubagentMark } from "./ThreadSubagents";
+import { useSubagentIntent } from "./useSubagentDiscovery";
 
 /**
  * The open thread's sub-agents in the sidebar, listed under the thread as
@@ -43,6 +44,7 @@ export function ThreadTreeSubagents({ rows, openId, threadTitle, onOpen }: {
 }) {
   const t = useT();
   const [all, setAll] = useState(false);
+  const warm = useSubagentIntent(rows[0]?.prepare);
   if (rows.length === 0) return null;
   const shown = visibleSubagentRows(rows, openId, all);
   const hidden = rows.length - shown.length;
@@ -53,7 +55,7 @@ export function ThreadTreeSubagents({ rows, openId, threadTitle, onOpen }: {
       const depth = Math.min(row.depth, MAX_DEPTH);
       const running = row.status === "running";
       return <button key={row.id} type="button" aria-current={selected ? "page" : undefined}
-        onClick={() => onOpen(row.id)} title={[row.title, row.agentType, row.model].filter(Boolean).join(" · ")}
+        {...warm(row.threadId)} onClick={() => onOpen(row.id)} title={[row.title, row.agentType, row.model].filter(Boolean).join(" · ")}
         data-testid="thread-tree-subagent" data-status={row.status}
         style={{ paddingLeft: 32 + depth * INDENT }}
         className={cn(

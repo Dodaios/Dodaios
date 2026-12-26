@@ -501,3 +501,73 @@ async def test_a_society_that_is_not_started_yet_adds_nothing_and_logs_nothing(
 
     assert [item.ref_id for item in items] == ["a"]
     assert "society items unavailable" not in caplog.text
+
+
+class _Roster:
+    def __init__(self, agents: list[Any]) -> None:
+        self._agents = agents
+
+    def snapshot(self) -> list[Any]:
+        return list(self._agents)
+
+
+class _RetiredSociety(_Society):
+    """A runtime whose roster only holds the active lead (named agents retired)."""
+
+    def __init__(self, rows: list[_Row] | None = None) -> None:
+        super().__init__(rows)
+        from dodaios.society.events import AgentState
+
+        self.roster = _Roster(
+            [SimpleNamespace(agent_id="jarvis", name="Jarvis", state=AgentState.ACTIVE)]
+        )
+        self._agents["archived-one"] = SimpleNamespace(
+            agent_id="archived-one", name="Old", tier="specialist", state=AgentState.ARCHIVED
+        )
+
+
+async def test_archived_and_retired_agents_are_excluded_from_attention() -> None:
+    svc = _service()
+    svc.store.create_session(
+        provider="claude-api", model="m", effort="", cwd=".",
+        surface="society", session_id="society:viral-marketing",
+    )
+    svc.store.create_session(
+        provider="claude-api", model="m", effort="", cwd=".",
+        surface="society", session_id="society:archived-one",
+    )
+    lead = svc.store.create_session(
+        provider="claude-api", model="m", effort="", cwd=".", surface="jarvis",
+    )
+    rows = [
+        _Row("q-old", "viral-marketing", "plugin:x:post", "Post to X", 10, 99),
+        _Row("q-lead", "jarvis", "plugin:gmail:send", "Send digest", 20, 99),
+    ]
+    published: list[Any] = []
+
+    async def publish(event: Any) -> None:
+        published.append(event)
+
+    attention = install(svc, publish=publish, society=lambda: _RetiredSociety(rows))
+    await svc._emit(
+        "society:viral-marketing",
+        _ev("credential_required", request_id="c-x", label="X"),
+    )
+    await svc._emit(
+        "society:archived-one",
+        _ev("credential_required", request_id="c-old", label="Hacker News"),
+    )
+    await svc._emit(
+        lead.session_id,
+        _ev("credential_required", request_id="c-lead", label="GitHub"),
+    )
+    await _settle(attention)
+
+    items = await attention.items()
+    assert [(i.agent_id, i.ref_id) for i in items] == [
+        ("jarvis", "q-lead"),
+        ("jarvis", "c-lead"),
+    ]
+    # Retired agents never emit a needs_input notification transition either.
+    assert [e.agent_id for e in published if e.transition] == ["jarvis"]
+

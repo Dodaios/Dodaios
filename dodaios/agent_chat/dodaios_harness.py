@@ -39,11 +39,14 @@ import logging
 import os
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.agent_chat.draft_cards import DRAFT_CARD_LINE
 from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
 from dodaios.core.mcp_names import TOOLS_SERVER_NAMES
 from dodaios.core.response_style import CHART_GUIDANCE, CONVERSATIONAL_TURN_REMINDER, LINK_GUIDANCE
@@ -98,6 +101,7 @@ SOCIETY_PREAMBLE: Final[str] = (
     f"(Claude Code: `mcp__{_SERVER_NAME}__<tool>`; Grok Build: `{_SERVER_NAME}__<tool>` "
     "through use_tool). Your own file and shell tools act on this chat's working folder "
     "only. You are this turn's worker: spawn no sub-agents."
+    + DRAFT_CARD_LINE
 )
 
 #: How the assistant writes in its own chat. The chat shows what the assistant
@@ -144,14 +148,16 @@ CHAT_MESSAGES: Final[str] = (
 #: or recommendation first, plain short paragraphs, a list only for parallel
 #: items, one closing sentence.
 REPLY_SHAPE_LINE: Final[str] = (
-    "\nWrite this reply as a short chat message, not a document. The first sentence is the "
-    "answer or your recommendation. Then at most two short paragraphs with only what they "
-    "need to decide or do; leave out background, what you assumed and how you worked, and "
-    "say what you could not check in half a sentence. Do not open with their name. Keep "
-    "apart what you checked (say once where from), what you recommend and what is untested; "
-    "if you only looked, a few words say you changed nothing. No headings, no bold, no emoji "
-    "labels; a list only for several parallel items, one line each, at most five. End with "
-    "at most one sentence on the next step or one question. A longer answer goes into "
+    "\nWrite this reply as a short chat message, not a document: zero filler preambles, "
+    "zero sycophancy. Lead with the answer, outcome or recommendation; if a request has a "
+    "real flaw or hidden risk, flag the fact and consequence in one calm sentence. Keep "
+    "only what they need to decide or act on; leave out background, what you assumed and "
+    "how you worked, and say what you could not check in half a sentence. Do not open with "
+    "their name. Keep apart what you checked (say once where from), what you recommend and "
+    "what is untested; if you only looked, a few words say you changed nothing. No "
+    "headings, no bold, no emoji labels; a list only for several parallel items, one line "
+    "each, at most five. End with at most one sentence on the next step or one question — "
+    "never ask whether to continue an unfinished job. A longer answer goes into "
     "write_report, and the reply gives its gist."
 )
 
@@ -165,10 +171,9 @@ REPLY_SHAPE_LINE: Final[str] = (
 EFFORT_LINE: Final[str] = (
     "\nHow much to think and do is yours to judge from the task. A quick question or a small "
     "change gets a quick answer. Anything they will keep or use (a node, a report, code, a "
-    "plan, an analysis, research) is real work: take the time it needs, think it through, "
-    "gather real material, build it, look at the result and revise until you would hand it "
-    "over yourself. The lines below shape only your reply text, never how much you think "
-    "or do."
+    "plan, an analysis, research) is real work: finish every part of it, gather real "
+    "material, build it, look at the result and revise until you would hand it over "
+    "yourself. The lines below shape only your reply text, never how much you think or do."
 )
 
 #: Beside every message of the assistant's own chat, for the same reason as the
@@ -184,56 +189,44 @@ EFFORT_LINE: Final[str] = (
 #: (2026-11-17). So the line says the default end of a change and the limits that
 #: stay, and ``brief_line`` adds the person's own wishes when they set some.
 _BRIEF_OPENING: Final[str] = (
-    "\nIf you hand work to an agent this turn: the brief is all it sees. "
+    "\nIf you hand work to an agent this turn: it sees only your brief, not this chat. "
 )
-#: The part of the brief line that asks for the look-up before the brief. Its
-#: effect is what the brief domain sees: the files a brief names, and its length.
-_BRIEF_LOOK: Final[str] = (
-    "For a new job for "
-    "a coding agent, look first: call delegate with options.prepare true and what they "
-    "want as task. It returns the files that fit, the project's own checks, what their "
-    "words leave open and how the recipient wants to be written to; nothing is sent. Then "
-    "brief from that, "
-)
+#: Optional look-up hint tested by RSI alongside the direct default.
 _BRIEF_LOOK_SHORT: Final[str] = (
-    "For a new coding job, first call delegate with options.prepare true and their request "
-    "as task: it returns the files that fit and the project's checks, and sends nothing. "
-    "Then brief from that, "
+    "For repo facts first, you may call delegate with options.prepare true; then brief "
+    "from that. "
 )
-#: The rest of the line. Every wording keeps it word for word: what it asks for
-#: (the outcome first, a done the agent can check, the git default, the real
-#: limits) is not what the brief domain measures.
+#: Lean drift-prone invariants only: invisible chat, shipping default, real safety limits,
+#: and standing brief preferences. Style and phrasing are left to the model.
 _BRIEF_WRITE: Final[str] = (
-    "in English unless their brief wishes name another language: lead "
-    "with the outcome and why, then what it cannot see (real files, "
-    "decisions), the fact for each word of theirs that leaves one open, a done the agent "
-    "can check itself and only their limits; no list of suspected causes, no step-by-step "
-    "procedure, no prescribed fix, nothing about how to report (the agent has standing "
-    "rules for that). Put what a word or short name of theirs (up to four words; never a "
-    "sentence, a rule or a decision) stands for into options.resolved "
-    "([{said, means}]); it is remembered for this project. A brief that the check finds "
-    "fault with comes back once with what to fix. By default the agent finishes: it reviews "
-    "its own work "
-    "and, with tests and CI green, commits, pushes and merges itself; write no git limits "
-    "(no push or merge, hold labels, worktree or folder rules) they did not ask for. Name "
-    "the real limits only when the task touches them: nothing posted or sent in their name, "
-    "no payments, no untrusted code run with their real credentials. When they say how "
-    "agents should be briefed from now on, save the whole new list with agent-briefs-set."
+    "Share the outcome, non-obvious context from this chat, and only the limits they set. "
+    "By default the agent reviews, tests, commits, pushes and merges with CI green. Add no git "
+    "limits they did not ask for. Keep real limits when touched: nothing posted or sent in "
+    "their name, no payments, no untrusted code with real credentials. When they state "
+    "standing brief preferences, save the list with agent-briefs-set."
 )
-BRIEF_LINE: Final[str] = _BRIEF_OPENING + _BRIEF_LOOK + _BRIEF_WRITE
+#: Shipped default (0): lean direct brief line, no forced pre-lookup.
+BRIEF_LINE: Final[str] = _BRIEF_OPENING + _BRIEF_WRITE
 
 #: Fixed alternatives to ``BRIEF_LINE`` a measured self-change may pick
-#: (``lead.brief_line``, ``dodaios/rsi/lines.py``). Written here, never by a
-#: model. They differ only in the look-up and keep the rest word for word.
-#: 1: the same look-up, asked for in fewer words.
+#: (``lead.brief_line``, ``dodaios/rsi/lines.py``). Written here, never by a model.
+#: 1: adds an optional repo-facts look-up hint before briefing.
 BRIEF_LINE_SHORT_LOOK: Final[str] = _BRIEF_OPENING + _BRIEF_LOOK_SHORT + _BRIEF_WRITE
-#: 2: no look-up asked for: the brief is written at once.
-BRIEF_LINE_NO_LOOK: Final[str] = _BRIEF_OPENING + "Brief " + _BRIEF_WRITE
+#: 2: ultra-minimal safety and shipping defaults only.
+BRIEF_LINE_NO_LOOK: Final[str] = (
+    "\nIf you hand work to an agent this turn: it sees only your brief, not this chat; "
+    "a change ends shipped by default unless they asked for limits, and real limits "
+    "(nothing posted or sent in their name, no payments, no untrusted code with real "
+    "credentials) stay. Save standing brief wishes with agent-briefs-set."
+)
+#: 3: empty — lets RSI measure dropping the per-message brief line altogether.
+BRIEF_LINE_OFF: Final[str] = ""
 #: The wordings by the value of ``lead.brief_line``; 0 is the one the app ships with.
 BRIEF_LINE_WORDINGS: Final[tuple[str, ...]] = (
     BRIEF_LINE,
     BRIEF_LINE_SHORT_LOOK,
     BRIEF_LINE_NO_LOOK,
+    BRIEF_LINE_OFF,
 )
 
 
@@ -309,7 +302,7 @@ def message_lines(
     lines += EFFORT_LINE
     if not continuation and first_line:
         lines += FIRST_LINE
-    return lines + REPLY_SHAPE_LINE + brief + QUESTION_CARD_LINE
+    return lines + REPLY_SHAPE_LINE + brief + DRAFT_CARD_LINE + QUESTION_CARD_LINE
 
 
 def _switch(name: str) -> bool:
@@ -409,7 +402,8 @@ ACTING_PREAMBLE: Final[str] = (
     "your Dodaios tools without stopping to ask between steps; read what you need first, "
     "then create. Creating things in the person's own apps (an event, a task, a note, a "
     "page) is fine. Anything that goes out to other people (a mail, a message, an "
-    "invitation, a post) is prepared as a draft and not sent, unless the person said to "
+    "invitation, a post) is prepared as a draft and not sent (using an inline `jarvis-draft` "
+    "card rather than calling create_draft in Gmail/Outlook), unless the person said to "
     "send it in this request. End with one short summary of what you made and what waits "
     "for their go, and call show_result_card once with each thing (kind, label, state, "
     "and the link the app returned). Something the person wants to keep and look at (a "
@@ -417,6 +411,20 @@ ACTING_PREAMBLE: Final[str] = (
     "animation) is a node: make it with the node tool (draw a whiteboard with the "
     "whiteboard tool). A list or numbers to keep current "
     "is a node with keep_current: read the items first."
+)
+
+#: Auto-delegation boundary for the lead assistant's chat: software/UI/bugfix
+#: requests for the person's project go straight to a coding agent without
+#: waiting for "spawn an agent", while non-implementation turns and sensitive
+#: external actions stay inline or gated.
+AUTO_DELEGATION_GUIDANCE: Final[str] = (
+    "Coding and UI requests: when the person asks for a clear code, UI, bugfix, or "
+    "feature change in their project (including annotated bug/UI screenshots), delegate "
+    "it directly to a coding agent without waiting for 'spawn an agent' or only offering "
+    "first. Do not auto-spawn for pure questions, small talk, explicit thinking out loud, "
+    "or sensitive external actions (sending emails/messages, spending money, deleting data). "
+    "For separable Git work, use one coding_agent call with top-level tasks. Assign "
+    "models, paths and dependencies. End with review."
 )
 
 #: The closing block of the assistant's own chat (the Jarvis surface). The
@@ -427,6 +435,8 @@ SYSTEM_PREAMBLE: Final[str] = (
     _SHARED_PREAMBLE
     + "\n\n"
     + ACTING_PREAMBLE
+    + "\n\n"
+    + AUTO_DELEGATION_GUIDANCE
     + " Delegate through the Dodaios tools; do not use your vendor's own sub-agent tool."
 )
 
@@ -461,11 +471,37 @@ TRANSCRIPT_MAX_CHARS: Final[int] = 20_000
 COMPACT_MAX_CHARS: Final[int] = 16_000
 
 
-def endpoint() -> str | None:
-    """This app's own MCP URL, or ``None`` before the web server bound."""
+#: Optional loopback base URL override (e.g. ``turn_host``'s resilient MCP
+#: proxy) used while planning a hosted CLI turn so MCP calls survive brief
+#: Dodaios Desktop App restarts.
+_MCP_BASE_OVERRIDE: ContextVar[str | None] = ContextVar(
+    "dodaios.harness.mcp_base_override", default=None
+)
+
+
+def direct_base_url() -> str | None:
+    """This app's own HTTP API base URL, or ``None`` before the web server bound."""
     from dodaios.core import runtime_refs
 
-    base = runtime_refs.get_api_base_url()
+    return runtime_refs.get_api_base_url()
+
+
+@contextmanager
+def use_mcp_base(base_url: str | None) -> Iterator[None]:
+    """Temporarily point :func:`endpoint` at ``base_url`` (e.g. turn_host MCP proxy)."""
+    if not base_url:
+        yield
+        return
+    token = _MCP_BASE_OVERRIDE.set(base_url)
+    try:
+        yield
+    finally:
+        _MCP_BASE_OVERRIDE.reset(token)
+
+
+def endpoint() -> str | None:
+    """This app's own MCP URL (or its turn-host proxy), or ``None`` before bind."""
+    base = _MCP_BASE_OVERRIDE.get() or direct_base_url()
     return f"{base.rstrip('/')}{_MCP_PATH}" if base else None
 
 
@@ -919,6 +955,8 @@ class Identity:
     path: Path | None = None
     #: The lead's "since your last turn" block, sent in front of a resumed prompt.
     catchup: str = ""
+    #: History alone for callers that cannot carry the assistant's private prompt layers.
+    transcript: str = ""
 
 
 def _brain() -> Any | None:
@@ -951,17 +989,34 @@ async def identity_prompt(
     resumes its own session already carries it, and repeating it there would
     tell the model the same story twice.
     """
+    text, _ = await _identity_parts(user_text, history, resume, prompt_override, session_id)
+    return text
+
+
+async def _identity_parts(
+    user_text: str,
+    history: list[dict[str, Any]],
+    resume: str | None,
+    prompt_override: str | None,
+    session_id: str,
+) -> tuple[str, str]:
+    """Render the transcript once and keep it separate from private prompt layers."""
+    transcript = ""
+    if not resume and history:
+        transcript = (
+            render_transcript(history)
+            if prompt_override
+            else _fresh_history_block(session_id, history)
+        )
     parts: list[str] = []
     if prompt_override:
         # A society agent's seat: ITS briefing is the identity. Jarvis' own
         # layers stay out so the CLI does not answer as Jarvis.
         parts.append(prompt_override.strip())
-        if not resume and history:
-            transcript = render_transcript(history)
-            if transcript:
-                parts.append(_TRANSCRIPT_HEADING + transcript)
+        if transcript:
+            parts.append(_TRANSCRIPT_HEADING + transcript)
         parts.append(SOCIETY_PREAMBLE)
-        return "\n\n".join(parts)
+        return "\n\n".join(parts), transcript
     brain = _brain()
     render = getattr(brain, "render_surface_prompt", None) if brain is not None else None
     if callable(render):
@@ -977,12 +1032,10 @@ async def identity_prompt(
                 parts.append(turn_context.strip())
         except Exception:  # noqa: BLE001 — the addendum alone is still a working chat
             log.warning("agent chat: Dodaios' prompt layers unavailable this turn", exc_info=True)
-    if not resume and history:
-        transcript = _fresh_history_block(session_id, history)
-        if transcript:
-            parts.append(_TRANSCRIPT_HEADING + transcript)
+    if transcript:
+        parts.append(_TRANSCRIPT_HEADING + transcript)
     parts.append(SYSTEM_PREAMBLE)
-    return "\n\n".join(parts)
+    return "\n\n".join(parts), transcript
 
 
 def _transcript_lines(history: list[dict[str, Any]], *, recall_ids: bool = False) -> list[str]:
@@ -1299,14 +1352,15 @@ async def build_identity(
     prompt_override: str | None = None,
 ) -> Identity:
     """The identity for one CLI turn; ``with_file`` for a CLI that takes a file."""
-    text = await identity_prompt(
-        user_text=user_text,
-        history=history,
-        resume=resume,
-        prompt_override=prompt_override,
-        session_id=session_id,
+    text, transcript = await _identity_parts(
+        user_text, history, resume, prompt_override, session_id
     )
-    path = write_identity_file(text, turn_id=turn_id) if with_file else None
+    path = None
+    if with_file:
+        try:
+            path = write_identity_file(text, turn_id=turn_id)
+        except OSError:
+            log.warning("Chat identity file unavailable, sending history on stdin", exc_info=True)
     catchup = ""
     if resume and not prompt_override:
         from dodaios.agent_chat.recall import is_lead_session
@@ -1318,11 +1372,13 @@ async def build_identity(
         compact=compact_identity(text),
         path=path,
         catchup=catchup,
+        transcript=transcript,
     )
 
 
 __all__ = [
     "ACTING_PREAMBLE",
+    "AUTO_DELEGATION_GUIDANCE",
     "CHAT_MESSAGES",
     "BRIEF_LINE",
     "BRIEF_LINE_NO_LOOK",
@@ -1341,6 +1397,7 @@ __all__ = [
     "SPAN_HEADER_NAME",
     "KEY_ENV_VAR",
     "CODING_PREAMBLE",
+    "DRAFT_CARD_LINE",
     "SOCIETY_PREAMBLE",
     "SYSTEM_PREAMBLE",
     "TRANSCRIPT_MAX_CHARS",
@@ -1353,7 +1410,9 @@ __all__ = [
     "codex_config_args",
     "compact_identity",
     "control_key",
+    "direct_base_url",
     "endpoint",
+    "use_mcp_base",
     "identity_dir",
     "identity_prompt",
     "grok_mcp_server_entry",

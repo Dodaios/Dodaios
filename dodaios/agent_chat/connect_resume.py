@@ -74,7 +74,9 @@ class ConnectResume:
         self._service = service
         self._tasks: set[asyncio.Task[None]] = set()
 
-    def connected(self, session_id: str, turn_id: str, label: str) -> None:
+    def connected(
+        self, session_id: str, turn_id: str, label: str, *, request_override: str = ""
+    ) -> None:
         """The card of ``turn_id`` reported its connection; continues in the background."""
         from dodaios.society.roster import PAIR_SESSION_MARKER
         from dodaios.society.routine_runner import is_routine_session
@@ -82,18 +84,24 @@ class ConnectResume:
         # A routine's run and a talk between two agents have no person in them.
         if is_routine_session(session_id) or PAIR_SESSION_MARKER in session_id:
             return
-        task = asyncio.ensure_future(self._continue(session_id, turn_id, label))
+        task = asyncio.ensure_future(
+            self._continue(session_id, turn_id, label, request_override=request_override)
+        )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _continue(self, session_id: str, turn_id: str, label: str) -> None:
+    async def _continue(
+        self, session_id: str, turn_id: str, label: str, *, request_override: str = ""
+    ) -> None:
         from .send_queue import has_waiting
         from .service import NoSuchSession, SessionBusy
 
         svc = self._service
         try:
             events = await asyncio.to_thread(svc.store.list_events, session_id, tail=400)
-            request = _request_of(events, turn_id)
+            request = " ".join(request_override.split())[:_REQUEST_CHARS] or _request_of(
+                events, turn_id
+            )
             prompt = resume_prompt(label, request)
             deadline = time.monotonic() + _WAIT_S
             while time.monotonic() < deadline:

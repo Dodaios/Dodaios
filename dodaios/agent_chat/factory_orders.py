@@ -105,8 +105,9 @@ _MEMORY_TOOL: Final = re.compile(
 )
 _DIFF_TOOL: Final = re.compile(
     r"^(edit|multi_?edit|write|create_?file|write_?file|apply_?patch|"
-    r"str_replace(_based_edit_tool)?|notebook_?edit|update_?file|patch_?file|"
-    r"edit_?file|write_?to_?file|(multi_?)?replace_?file_?content|search_?replace)$",
+    r"str_?replace(_?file|_based_edit_tool)?|notebook_?edit|update_?file|patch_?file|"
+    r"edit_?file|write_?to_?file|(multi_?)?replace_?file_?content|search_?replace|"
+    r"file_?edit|fs_?(edit|write))$",
     re.I,
 )
 _PATCH_START: Final = re.compile(r"^\s*(\*\*\* |--- |diff --git|@@)", re.M)
@@ -120,9 +121,12 @@ _PATH_KEYS: Final[tuple[str, ...]] = (
 )
 #: Where an editing call carries the change itself; without one it names only the file.
 _CHANGE_KEYS: Final[tuple[str, ...]] = (
-    *_PATCH_KEYS, "edits", "old_string", "new_string", "old_str", "new_str", "old_source",
-    "new_source", "old_text", "new_text", "oldString", "newString", "content", "file_text",
-    "text", "source",
+    *_PATCH_KEYS, "edit", "edits", "Edits", "replacement_chunks", "ReplacementChunks",
+    "old_string", "new_string", "old_str", "new_str", "old_source", "new_source",
+    "old_text", "new_text", "oldString", "newString", "oldText", "newText",
+    "Target", "Replacement", "TargetContent", "ReplacementContent",
+    "target_content", "replacement_content",
+    "content", "Content", "CodeContent", "code_content", "file_text", "text", "source",
 )
 
 

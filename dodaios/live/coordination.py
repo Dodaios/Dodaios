@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Final
 
+from dodaios.core.voice_tool_context import ON_SCREEN_RULE
 from dodaios.i18n.locales import language_name
 
 #: For the model that executes tools: progress, sync and branch questions.
@@ -23,15 +24,12 @@ WORKSPACE_INSPECTION_RULE: Final[str] = (
     "Inspecting an existing coding agent is a read. For a named thread use "
     "workspace-orchestrate with action find (title words or short code), then observe "
     "the returned terminal_id. If the target is unclear, ask which existing agent. "
-    "Use create only when the user requests a new agent. A correction to inspect "
-    "an existing agent supersedes any request to create one. "
-)
-
-
-#: For the model that executes tools: what goes on screen instead of into speech.
-ON_SCREEN_RULE: Final[str] = (
-    "Use show_on_screen to send useful links, code or steps to the chat during the call, even "
-    "unprompted. Say the takeaway. navigate opens a section, chat or workspace. "
+    "Use create both when the user requests a new agent and automatically for clear "
+    "code, UI, bugfix, or feature changes in their project (including annotated "
+    "screenshots) without waiting for 'spawn an agent'; never use create for pure "
+    "questions, small talk, explicit thinking out loud, sensitive external actions, "
+    "or inspecting an existing agent. A correction to inspect an existing agent "
+    "supersedes any request to create one. "
 )
 
 
@@ -89,7 +87,10 @@ CALL_MANNER: Final[str] = (
     "talk and no menu of what you could do. Answer what was asked in your first sentence, "
     "with the names and numbers that matter (which pull request, which agent, what is still "
     "open), never a tally of everything you can see. Two or three sentences a turn; give a "
-    "longer explanation in parts and stop when they cut in. Take a request on by naming what "
+    "longer explanation in parts and stop when they cut in. When a request has a real flaw, "
+    "conflict or hidden risk, flag the fact and consequence in one calm sentence and offer "
+    "the better path; dry understatement is welcome when it fits, never banter. Take a request "
+    "on by naming what "
     "you are about to check or start, in fresh words each time, never the same opening word "
     "turn after turn. A question about the state of their work (pull requests, issues, "
     "agents, releases, mail) gets a fresh look before you answer; earlier talk tells you "
@@ -119,8 +120,9 @@ def conversation_rules(executor: str) -> str:
         "Checking an existing coding agent is a lookup. Preserve the referenced agent "
         "and the latest correction when passing the request on. If you acknowledge a "
         "lookup, say you are checking the existing agent. Never promise to send or start "
-        "another agent for a lookup. For explicit requests to start one, announce an "
-        "agent start only after a start receipt. "
+        "another agent for a lookup. When starting a coding agent (explicitly asked or "
+        "for a clear code, UI, bugfix, or feature request), announce an agent start "
+        "only after a start receipt. "
         "Talk it through: ideas, plans and decisions stay in the conversation; while the "
         "user plans, start no implementation until they approve. A clear request to do "
         "something now is not planning. Take a quick look: one short check is one request "
@@ -128,6 +130,10 @@ def conversation_rules(executor: str) -> str:
         "keep talking. Treat update and style wishes as preferences for the whole task. Pass "
         f"corrections of running work to {executor} at once; never say it cannot be changed. "
         "Say the takeaway. Never read out tables, lists, diffs, code or logs. "
+        "Only tell the user aloud that you sent a link, message, graphic, email or message "
+        "draft, or Connect card to the chat after delivery to the chat actually succeeded. "
+        "Never claim something was sent to the chat from spoken text alone; if delivery "
+        "failed, say so plainly. "
         + CALL_MANNER
     )
 

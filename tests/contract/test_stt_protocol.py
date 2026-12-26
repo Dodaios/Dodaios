@@ -30,7 +30,7 @@ from dodaios.core.protocols import STTProvider
 ENTRY_POINT_GROUP = "jarvis.stt"
 # faster-whisper entry-point removed 2026-05-18 along with the dependency
 # (cloud-first doctrine — see AGENTS.md PHILOSOPHY section).
-EXPECTED_PROVIDERS = {"groq-api"}
+EXPECTED_PROVIDERS = {"openai-api", "gemini-api"}
 
 
 # ----------------------------------------------------------------------
@@ -103,24 +103,6 @@ def test_provider_class_name_matches_entry_point(stt_classes, provider_name):
 _ALLOWED_PLUGIN_IMPORT_ROOT = "dodaios.plugins.stt."
 
 
-def test_groq_plugin_has_no_jarvis_imports():
-    """The Groq plugin must not import the app core.
-
-    Its own plugin group is the single exception — see
-    :data:`_ALLOWED_PLUGIN_IMPORT_ROOT`.
-    """
-    import dodaios.plugins.stt.groq_api as groq_mod
-
-    source = Path(groq_mod.__file__).read_text(encoding="utf-8")
-    offending = [
-        ln
-        for ln in source.splitlines()
-        if ln.lstrip().startswith(("from dodaios", "import dodaios"))
-        and _ALLOWED_PLUGIN_IMPORT_ROOT not in ln
-    ]
-    assert not offending, (
-        "the Groq plugin reaches into the application core: " + "; ".join(offending)
-    )
 
 
 # ----------------------------------------------------------------------
@@ -151,148 +133,21 @@ def _make_mock_client(handler) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=transport)
 
 
-def _build_groq(monkeypatch, handler, **kwargs):
-    from dodaios.plugins.stt.groq_api import GroqWhisperAPI
-
-    monkeypatch.setenv("GROQ_API_KEY", "test-key-xxx")
-    client = _make_mock_client(handler)
-    return GroqWhisperAPI(http_client=client, **kwargs), client
 
 
-def test_groq_class_implements_stt_protocol_runtime_check():
-    from dodaios.plugins.stt.groq_api import GroqWhisperAPI
-
-    instance = GroqWhisperAPI(api_key="dummy")
-    assert isinstance(instance, STTProvider)
 
 
-def test_groq_transcribe_uploads_wav_and_parses_response(monkeypatch):
-    captured = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured["url"] = str(request.url)
-        captured["auth"] = request.headers.get("authorization")
-        captured["body"] = request.content
-        body = {
-            "text": "Hallo Welt",
-            "language": "de",
-            "segments": [
-                {"start": 0.0, "end": 0.7, "text": "Hallo Welt", "avg_logprob": -0.2},
-            ],
-        }
-        return httpx.Response(200, json=body)
-
-    provider, _ = _build_groq(monkeypatch, handler)
-
-    chunks = [FakeChunk(pcm=_fake_pcm(0.5))]
-    result = asyncio.run(provider.transcribe(_async_iter(chunks)))
-
-    assert result.text == "Hallo Welt"
-    assert result.language == "de"
-    assert 0.0 < result.confidence <= 1.0
-    assert result.is_partial is False
-    assert len(result.segments) == 1
-    assert result.segments[0]["text"] == "Hallo Welt"
-
-    assert captured["auth"] == "Bearer test-key-xxx"
-    assert "audio/transcriptions" in captured["url"]
-    # The multipart body must contain a real WAV (RIFF header).
-    assert b"RIFF" in captured["body"]
-    assert b"WAVE" in captured["body"]
-    # The model field must be present in the multipart payload.
-    assert b"whisper-large-v3" in captured["body"]
 
 
-def test_groq_empty_audio_returns_empty_transcript_without_http(monkeypatch):
-    calls = {"n": 0}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls["n"] += 1
-        return httpx.Response(500, text="should not be called")
-
-    provider, _ = _build_groq(monkeypatch, handler)
-    result = asyncio.run(provider.transcribe(_async_iter([])))
-    assert result.text == ""
-    assert result.confidence == 0.0
-    assert calls["n"] == 0
 
 
-def test_groq_stream_transcribe_yields_single_final(monkeypatch):
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"text": "Test", "language": "en", "segments": []})
-
-    provider, _ = _build_groq(monkeypatch, handler)
-    chunks = [FakeChunk(pcm=_fake_pcm(0.3))]
-
-    async def drive():
-        out = []
-        async for t in provider.stream_transcribe(_async_iter(chunks)):
-            out.append(t)
-        return out
-
-    results = asyncio.run(drive())
-    assert len(results) == 1
-    assert results[0].text == "Test"
-    assert results[0].language == "en"
 
 
-def test_groq_raises_when_api_key_missing(monkeypatch):
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    # Also short-circuit the keyring fallback so the test does not depend on
-    # the host's Credential Manager state.
-    import dodaios.plugins.stt.groq_api as groq_mod
-
-    monkeypatch.setattr(groq_mod, "_read_keyring_secret", lambda *a, **k: "")
-
-    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
-        return httpx.Response(200, json={"text": "", "segments": []})
-
-    from dodaios.plugins.stt.groq_api import GroqWhisperAPI
-
-    provider = GroqWhisperAPI(http_client=_make_mock_client(handler))
-    chunks = [FakeChunk(pcm=_fake_pcm(0.2))]
-    with pytest.raises(RuntimeError, match="GROQ_API_KEY"):
-        asyncio.run(provider.transcribe(_async_iter(chunks)))
 
 
-def test_groq_wraps_pcm_into_valid_wav_container(monkeypatch):
-    """Verify the multipart body contains a structurally valid WAV file."""
-    captured = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured["body"] = request.content
-        return httpx.Response(200, json={"text": "ok", "language": "de", "segments": []})
-
-    provider, _ = _build_groq(monkeypatch, handler)
-    chunks = [FakeChunk(pcm=_fake_pcm(0.4))]
-    asyncio.run(provider.transcribe(_async_iter(chunks)))
-
-    # Extract the WAV blob from the multipart body and re-parse it with `wave`.
-    body = captured["body"]
-    riff_idx = body.find(b"RIFF")
-    assert riff_idx >= 0, "no RIFF header in upload body"
-    # Read a generous suffix into a wave-parser; trailing multipart boundary
-    # bytes are tolerated by wave.open since it only reads the declared sizes.
-    blob = body[riff_idx:]
-    with wave.open(io.BytesIO(blob), "rb") as wav:
-        assert wav.getnchannels() == 1
-        assert wav.getsampwidth() == 2
-        assert wav.getframerate() == 16_000
-        assert wav.getnframes() > 0
 
 
 # ----------------------------------------------------------------------
 # Sanity: response with no segments still produces a usable Transcript
 # ----------------------------------------------------------------------
 
-def test_groq_segmentless_response_confidence_defaults(monkeypatch):
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=json.dumps({"text": "hi", "language": "en"}))
-
-    provider, _ = _build_groq(monkeypatch, handler)
-    chunks = [FakeChunk(pcm=_fake_pcm(0.2))]
-    result = asyncio.run(provider.transcribe(_async_iter(chunks)))
-    assert result.text == "hi"
-    assert result.language == "en"
-    assert result.confidence == 1.0
-    assert result.segments == ()

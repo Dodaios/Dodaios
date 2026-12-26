@@ -8,12 +8,13 @@ import json
 import logging
 import re
 import sys
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES
 from dodaios.control.cancel import CancelToken
 from dodaios.core.protocols import SupervisorToolGateway, SupervisorToolRequest, ToolResult
+from dodaios.core.tool_budget import VOICE_TOOL_BUDGET_S
 from dodaios.core.voice_handoff import (
     InflightVoiceWork,
     record_post_hangup_result,
@@ -176,6 +177,14 @@ def _numbers_from_text(args: dict, schema: Any) -> dict:
     return fixed
 
 
+class _Approval(NamedTuple):
+    trace: UUID
+    tool: str
+    args: dict
+    revision: int
+    segment: str
+
+
 class LiveTools:
     """Single execution owner, including when both RTC and sideband see events.
 
@@ -203,13 +212,12 @@ class LiveTools:
         self.spoken_language = language
         self.backend_model = backend_model
         # Recent user caption segments, newest last (see ``user_text``).
-        self._recent_user: list[str] = []
-        self._caption_segment_id = ""
+        self._recent_user: list[tuple[str, str]] = []
+        self._caption_final = True
         self._remembered_segments: set[str] = set()
         self._hangup_confirmation = HangupConfirmation()
         self.ask_hangup: Any = None
         self.model_selection = model_selection
-        self.user_text = ""
         self._revision = 0
         self._revision_waiters: list[asyncio.Future] = []
         self.cancel_token = CancelToken()
@@ -221,7 +229,10 @@ class LiveTools:
         # left their turn while still running (see the approval gate in
         # ``_execute``).
         self._releasable: set[str] = set()
-        self._released: set[str] = set()
+        self._released: dict[str, BackgroundTask] = {}
+        self._shell_commands: dict[str, tuple[str, str]] = {}
+        self._last_approval_segment = ""
+        self._last_approval_revision = -1
         # Approvals whose effect is being carried out right now.
         self._confirming: set[str] = set()
         self.tasks = TaskBoard()
@@ -230,7 +241,7 @@ class LiveTools:
         self.on_task_finished: Any = None
         # The session's connection generation, stamped on every task.
         self.wire_epoch: Any = lambda: 0
-        self._pending: dict[str, tuple[UUID, str, dict, int]] = {}
+        self._pending: dict[str, _Approval] = {}
         self._names: dict[str, str] = {}
         self._defer_catalog = False
         self.end_requested = False
@@ -334,15 +345,10 @@ class LiveTools:
             *self._ritual_tool(),
             function(
                 "task_status",
-                "One board of everything running for the user: this call's background "
-                "tasks (actions that kept running while the user moved on, each with its "
-                "request, state and result), every open coding agent with its workspace's "
-                "git state, the missions that have not ended, and the agent team. "
-                "needs_you names what is waiting for the user. Use it when the user asks "
-                "what is running, how far something is, what came out of it or who needs "
-                "them. Leave scope out for that; scope call is only for a question about "
-                "this call's own tasks and leaves the rest out. Pass cancel with a "
-                "task_id only when the user asks to stop that task.",
+                "Progress, results and needs_you for call tasks, coding agents, git, missions "
+                "and the team. For this call use scope call and match task_id. Explain prior "
+                "results from receipts. Never rerun work for status. Pass cancel with a "
+                "task_id only when asked to stop it.",
                 {
                     "cancel": {"type": "string"},
                     "scope": {"type": "string", "enum": ["all", "call"]},
@@ -350,10 +356,15 @@ class LiveTools:
                 [],
             ),
         ]
-        # Screen rounds and memory requests need their own declarations even
-        # when the rest of the catalog is deferred.
-        for descriptor in self.catalog():
-            if descriptor.name not in _DIRECT_TOOLS:
+        # One snapshot per declaration set. Execution checks the live grant again.
+        # Screen rounds, memory requests, and deferred chat delivery need their
+        # own declarations even when the rest of the catalog is deferred.
+        catalog = tuple(self.catalog())
+        direct = (
+            _DIRECT_TOOLS | {"run_shell", "show_on_screen"} if defer_catalog else _DIRECT_TOOLS
+        )
+        for descriptor in catalog:
+            if descriptor.name not in direct:
                 continue
             alias = (
                 self._alias(descriptor.name) if descriptor.name == "memory-search"
@@ -379,7 +390,7 @@ class LiveTools:
             # A names-only index lets the same model choose an exact capability
             # without asking lexical search to infer the user's intent.
             definitions[1]["description"] += " Available tool names: " + ", ".join(
-                sorted(descriptor.name for descriptor in self.catalog())
+                sorted(descriptor.name for descriptor in catalog)
             )
             definitions[1]["parameters"]["properties"]["offset"] = {"type": "integer", "minimum": 0}
             return definitions
@@ -388,7 +399,9 @@ class LiveTools:
         # The tools that steer the app itself go first: sorted by name alone,
         # workspace-orchestrate fell past the budget and voice could not open
         # or brief a coding agent (live 2026-10-01).
-        ordered = sorted(self.catalog(), key=lambda d: (d.name not in _PRIORITY_TOOLS, d.name))
+        ordered = sorted(
+            catalog, key=lambda d: (d.name not in _PRIORITY_TOOLS, d.name != "run_shell", d.name)
+        )
         for descriptor in ordered:
             if descriptor.name in _DIRECT_TOOLS:
                 continue
@@ -458,21 +471,24 @@ class LiveTools:
         request = self.request_text
         # Resolved now: an approval is taken off the list once its effect runs.
         call = self._effect_of(name, args)
-        if self._is_background_action(name, args):
+        # Native providers already set their own deadline. A delegated local
+        # check must also release the speaker while the gateway keeps working.
+        if deadline_s is None and call[0] in {"run_shell", "workspace-git", "search_web"}:
+            deadline_s = VOICE_TOOL_BUDGET_S
+        action = self._is_background_action(name, args)
+        if action:
             self._releasable.add(call_id)
         work = asyncio.ensure_future(
             self.execute(call_id, name, args, revision, replay_result=replay_result)
         )
         work.add_done_callback(lambda _done: self._releasable.discard(call_id))
         try:
-            released = await self._outlives_its_turn(work, name, args, revision, deadline_s)
+            released = await self._outlives_its_turn(work, action, revision, deadline_s)
         except asyncio.CancelledError:
             work.cancel()  # cancelling the call still cancels its tool
             raise
         if not released:
             return work.result()
-        self._released.add(call_id)
-        work.add_done_callback(lambda _done: self._released.discard(call_id))
         task = self.tasks.add(
             tool=call[0],
             arguments=call[1],
@@ -482,8 +498,10 @@ class LiveTools:
             epoch=int(self.wire_epoch()),
             work=work,
             cancel_token=token,
-            obsolete_on_new_request=not self._is_background_action(name, args),
+            obsolete_on_new_request=not action,
         )
+        self._released[call_id] = task
+        work.add_done_callback(lambda _done: self._released.pop(call_id, None))
         work.add_done_callback(lambda done: self._task_settled(task, done))
         track_inflight_work(
             self.session_id,
@@ -504,6 +522,9 @@ class LiveTools:
         )
         if callable(self.on_task_released):
             self.on_task_released(task)
+        return self._pending_receipt(task)
+
+    def _pending_receipt(self, task: BackgroundTask) -> dict:
         return {
             "success": False,
             "pending": True,
@@ -521,13 +542,11 @@ class LiveTools:
         }
 
     async def _outlives_its_turn(
-        self, work: asyncio.Future, name: str, args: dict, revision: int,
-        deadline_s: float | None,
+        self, work: asyncio.Future, action: bool, revision: int, deadline_s: float | None,
     ) -> bool:
         """Wait for ``work``; True once it has to continue without its caller."""
         loop = asyncio.get_running_loop()
         deadline = None if deadline_s is None else loop.time() + deadline_s
-        action = self._is_background_action(name, args)
         while not work.done():
             if action and revision != self.revision:
                 await asyncio.wait({work}, timeout=MOVE_ON_GRACE_S)
@@ -558,7 +577,7 @@ class LiveTools:
             if pending is None and len(self._pending) == 1:
                 pending = next(iter(self._pending.values()))
             if pending is not None:
-                return pending[1], dict(pending[2])
+                return pending.tool, dict(pending.args)
         return call
 
     def _is_background_action(self, name: str, args: dict) -> bool:
@@ -581,6 +600,8 @@ class LiveTools:
             except Exception:
                 log.warning("Live task summary failed for %s", tool, exc_info=True)
             else:
+                if not detail:
+                    return tool
                 parts = [str(detail.get(key) or "") for key in ("agent", "workspace", "task")]
                 text = " · ".join(part for part in parts if part)
                 if text:
@@ -590,8 +611,10 @@ class LiveTools:
     def approval_presented(self, approval_id: str) -> None:
         """A background task's approval question has now reached the user."""
         pending = self._pending.get(str(approval_id or ""))
-        if pending is not None and pending[3] == sys.maxsize:
-            self._pending[str(approval_id)] = (*pending[:3], self.revision)
+        if pending is not None and pending.revision == sys.maxsize:
+            self._pending[str(approval_id)] = pending._replace(
+                revision=self.revision, segment=self._caption_segment_id,
+            )
 
     async def _task_status(self, args: dict) -> dict:
         wanted = str(args.get("cancel") or "").strip()
@@ -671,6 +694,10 @@ class LiveTools:
             "Live background %s (%s) ended %s after %.0f s",
             task.task_id, task.tool, task.status, task.finished_at - task.started_at,
         )
+        # A late read remains available through task_status and its durable
+        # receipt. Do not inject it as fresh evidence into a newer request.
+        if task.obsolete_on_new_request and task.revision != self.revision and task.result:
+            return
         if callable(self.on_task_finished):
             self.on_task_finished(task)
 
@@ -733,6 +760,7 @@ class LiveTools:
                     with voice_tool_scope(self.session_id, request=self.request_text):
                         result = await self._execute(name, args, revision, call_id=call_id)
                 finally:
+                    self._shell_commands.pop(call_id, None)
                     current_voice_request.reset(guard)
         except asyncio.CancelledError:
             # Leave the claim uncertain: a cancelled request may already have acted.
@@ -824,49 +852,7 @@ class LiveTools:
 
             return await said.live_start(str(args.get("phrase", "")), language=self.language)
         if name == "confirm_action":
-            approval_id = str(args.get("approval_id", ""))
-            if approval_id not in self._pending and len(self._pending) == 1:
-                # One open question, so the yes can only mean it; a voice
-                # model that mistypes the 36-character id must not void it.
-                approval_id = next(iter(self._pending))
-            pending = self._pending.get(approval_id)
-            if pending is None and approval_id in self._confirming:
-                # The same yes delivered twice: the first call is carrying it out.
-                return {
-                    "success": False,
-                    "executed": False,
-                    "status": "already_running",
-                    "error": "This approved action is already being carried out.",
-                }
-            if pending is None or self.revision <= pending[3] or not self._user_approved():
-                # Say why, or the model asks the same question again and again.
-                return {
-                    "success": False,
-                    "executed": False,
-                    "error": "This action has not been explicitly approved.",
-                    "reason": "no pending approval"
-                    if pending is None
-                    else "the user's latest words are not a plain yes",
-                    "approval_ids": list(self._pending),
-                    "next_step": "Ask for a plain yes or no, then call confirm_action again.",
-                }
-            trace, _, _, _ = self._pending.pop(approval_id)
-            from dodaios.core.model_selection import ModelSelection, use_operation_model
-
-            self._confirming.add(approval_id)
-            try:
-                if self.backend_model:
-                    with use_operation_model(
-                        self.model_selection or ModelSelection("openai", self.backend_model)
-                    ):
-                        result = await self.gateway.execute_confirmed(
-                            trace, self._request(trace)
-                        )
-                else:
-                    result = await self.gateway.execute_confirmed(trace, self._request(trace))
-            finally:
-                self._confirming.discard(approval_id)
-            return self._result(result)
+            return await self._confirm_action(call_id, str(args.get("approval_id", "")))
         canonical = self._names.get(name, name)
         if name == "call_tool":
             canonical = str(args.get("name", ""))
@@ -910,6 +896,76 @@ class LiveTools:
             }
         return await self._execute_catalog_tool(canonical, args, revision, call_id, operation_token)
 
+    def _claim_shell(self, call_id: str, tool: str, args: dict) -> dict | None:
+        """Only one in-flight execution of a command in the same working directory."""
+        if tool != "run_shell":
+            return None
+        # The gateway trims the command. A timeout changes how long to wait,
+        # not what to run. Use the same key for aliases and approved effects.
+        key = (str(args.get("command", "")).strip(), str(args.get("cwd") or ""))
+        for owner, command in self._shell_commands.items():
+            if key != command:
+                continue
+            task = self._released.get(owner)
+            if task is not None:
+                return {**self._pending_receipt(task), "executed": False, "reused_receipt": True}
+            return {
+                "success": False, "executed": False, "status": "already_running",
+                "error": "The original request is still being processed. Wait for its result.",
+            }
+        self._shell_commands[call_id] = key
+        return None
+
+    async def _confirm_action(self, call_id: str, approval_id: str) -> dict:
+        if (approval_id not in self._pending and approval_id not in self._confirming
+                and len(self._pending) == 1):
+            # One open question, so the yes can only mean it; a voice
+            # model that mistypes the 36-character id must not void it.
+            approval_id = next(iter(self._pending))
+        pending = self._pending.get(approval_id)
+        if pending is None and approval_id in self._confirming:
+            # The same yes delivered twice: the first call is carrying it out.
+            return {
+                "success": False,
+                "executed": False,
+                "status": "already_running",
+                "error": "This approved action is already being carried out.",
+            }
+        if pending is None or not self._user_approved(pending):
+            # Say why, or the model asks the same question again and again.
+            return {
+                "success": False,
+                "executed": False,
+                "error": "This action has not been explicitly approved.",
+                "reason": "no pending approval"
+                if pending is None
+                else "the user's latest words are not a plain yes",
+                "approval_ids": list(self._pending),
+                "next_step": "Ask for a plain yes or no, then call confirm_action again.",
+            }
+        duplicate = self._claim_shell(call_id, pending.tool, pending.args)
+        if duplicate is not None:
+            return duplicate
+        self._last_approval_segment = self._caption_segment_id
+        self._last_approval_revision = self.revision
+        trace = self._pending.pop(approval_id).trace
+        from dodaios.core.model_selection import ModelSelection, use_operation_model
+
+        self._confirming.add(approval_id)
+        try:
+            if self.backend_model:
+                with use_operation_model(
+                    self.model_selection or ModelSelection("openai", self.backend_model)
+                ):
+                    result = await self.gateway.execute_confirmed(
+                        trace, self._request(trace)
+                    )
+            else:
+                result = await self.gateway.execute_confirmed(trace, self._request(trace))
+        finally:
+            self._confirming.discard(approval_id)
+        return self._result(result)
+
     async def _execute_catalog_tool(
         self, canonical: str, args: dict, revision: int, call_id: str, operation_token: CancelToken,
     ) -> dict:
@@ -932,6 +988,9 @@ class LiveTools:
                     "Use workspace-orchestrate find and observe. No agent was started "
                     "or assigned work by this call.",
                 }
+        duplicate = self._claim_shell(call_id, canonical, args)
+        if duplicate is not None:
+            return duplicate
         trace = uuid4()
         result = await self._execute_gateway_tool(canonical, args, trace)
         if result.error == VOICE_CONFIRM_SENTINEL:
@@ -950,16 +1009,31 @@ class LiveTools:
             # that already left its turn has not asked yet: its approval is
             # unanswerable until its report was told (``approval_presented``).
             asked_at = sys.maxsize if call_id in self._released else self.revision
-            self._pending[approval_id] = (trace, canonical, dict(args), asked_at)
-            return {
+            self._pending[approval_id] = _Approval(
+                trace, canonical, dict(args), asked_at, self._caption_segment_id,
+            )
+            out = result.output if isinstance(result.output, dict) else {}
+            draft_in_chat = bool(out.get("draft_in_chat"))
+            spoken_hint = str(out.get("spoken_hint") or "").strip()
+            next_step = (
+                f"{spoken_hint} {_APPROVAL_NEXT_STEP}"
+                if spoken_hint
+                else _APPROVAL_NEXT_STEP
+            )
+            payload: dict[str, Any] = {
                 "success": False,
                 "confirmation_required": True,
                 "approval_id": approval_id,
                 "tool": canonical,
                 "arguments": args,
                 "impact": result.output,
-                "next_step": _APPROVAL_NEXT_STEP,
+                "next_step": next_step,
             }
+            if draft_in_chat:
+                payload["draft_in_chat"] = True
+                if out.get("draft_id"):
+                    payload["draft_id"] = str(out["draft_id"])
+            return payload
         return self._result(result)
 
     async def _execute_gateway_tool(self, name: str, args: dict, trace: UUID) -> ToolResult:
@@ -1026,33 +1100,38 @@ class LiveTools:
     def reset_hangup(self) -> None:
         self._hangup_confirmation.reset()
 
-    def _record_user_text(self, text: str) -> None:
-        last = self._recent_user[-1] if self._recent_user else None
-        if last is not None and (text.startswith(last) or last.startswith(text)):
-            self._recent_user[-1] = text  # the same segment, transcribed further
-        elif text.strip():
-            self._recent_user = [*self._recent_user[-(_RECENT_SEGMENTS - 1) :], text]
-        elif last is None:
-            self._recent_user = [text]
+    @property
+    def _caption_segment_id(self) -> str:
+        return self._recent_user[-1][0] if self._recent_user else ""
 
     @property
     def user_text(self) -> str:
-        """The user's latest caption segment: what answers a question just asked."""
-        return self._recent_user[-1] if self._recent_user else ""
+        """The latest segment alone answers a question just asked."""
+        return self._recent_user[-1][1] if self._recent_user else ""
 
     @user_text.setter
     def user_text(self, text: str) -> None:
-        self._caption_segment_id = ""
+        # Older callers supply growing snapshots without segment identifiers.
         text = text or ""
-        if (self._hangup_confirmation.is_pending
-                and text.strip() and not confirms_hangup(text)
-                and not user_asked_to_hang_up(text)):
-            self._hangup_confirmation.reset()
-        self._record_user_text(text)
+        if self._recent_user and not self._caption_segment_id and (
+            text.startswith(self.user_text) or self.user_text.startswith(text)
+        ):
+            self._recent_user.pop()
+        self.note_user_caption(text, "", is_final=True)
 
     def note_user_caption(self, text: str, segment_id: str, *, is_final: bool = False) -> None:
-        """Record a streaming or finalized caption without breaking pending hang-up mid-delta."""
+        """Update a snapshot in place. Only the provider decides when work starts."""
         text = text or ""
+        for index, (previous, _) in enumerate(self._recent_user):
+            if segment_id and previous == segment_id:
+                self._recent_user[index] = (segment_id, text)
+                if index != len(self._recent_user) - 1:
+                    return  # A late correction cannot take the floor or answer a question.
+                break
+        else:
+            self._recent_user.append((segment_id, text))
+            del self._recent_user[:-_RECENT_SEGMENTS]
+        self._caption_final = is_final
         if (
             is_final
             and self._hangup_confirmation.is_pending
@@ -1062,8 +1141,6 @@ class LiveTools:
             and not user_asked_to_hang_up(text)
         ):
             self._hangup_confirmation.reset()
-        self._record_user_text(text)
-        self._caption_segment_id = segment_id
 
     def remembered(self, segment_id: str) -> bool:
         """Whether this caption already has a successful remember receipt."""
@@ -1078,7 +1155,7 @@ class LiveTools:
         sees nothing of the order and, in spawn_worker's bleed guard, even
         replaced the task with "Ja, los".
         """
-        return " ".join(part.strip() for part in self._recent_user if part.strip())[
+        return " ".join(part.strip() for _, part in self._recent_user if part.strip())[
             -_REQUEST_TEXT_CHARS:
         ]
 
@@ -1101,7 +1178,7 @@ class LiveTools:
         describe = getattr(descriptor, "describe_args", None)
         if callable(describe):
             try:
-                return describe(args).get("level") == "read"
+                return (describe(args) or {}).get("level") == "read"
             except Exception:
                 log.warning("Live tool impact inspection failed for %s", canonical, exc_info=True)
                 return False
@@ -1152,9 +1229,9 @@ class LiveTools:
         pending = self._pending.get(str(call[1].get("approval_id", "")))
         if pending is None and len(self._pending) == 1:
             pending = next(iter(self._pending.values()))
-        return self.steering_replay_key(pending[1], pending[2]) if pending else None
+        return self.steering_replay_key(pending.tool, pending.args) if pending else None
 
-    def _user_approved(self) -> bool:
+    def _user_approved(self, pending: _Approval) -> bool:
         """True when the latest user text is a short, unvetoed yes in any locale.
 
         The session language cannot pick the locale ("auto" resolves to English
@@ -1165,6 +1242,15 @@ class LiveTools:
         """
         from dodaios.voice.echo_confirmation import classify_response
 
+        # A delegation may arrive ahead of its final transcript. Neither an
+        # interim yes nor a correction to the order itself answers the question.
+        if not self._caption_final or self.revision <= max(
+            pending.revision, self._last_approval_revision,
+        ):
+            return False
+        segment = self._caption_segment_id
+        if segment and segment in (pending.segment, self._last_approval_segment):
+            return False
         text = self.user_text
         words = re.sub(r"[^\w\s]", " ", text.casefold()).split()
         if not words or any(word not in _GO_AHEAD_WORDS for word in words):
@@ -1211,21 +1297,21 @@ class LiveTools:
 
         get_store().clear_scope("live:" + self.session_id)
         self.accepting = False
-        for approval_id, (_trace, pending_name, pending_args, _rev) in tuple(self._pending.items()):
+        for approval_id, pending in tuple(self._pending.items()):
             record_post_hangup_result(
                 self.session_id,
                 InflightVoiceWork(
                     work_id=f"approval:{approval_id}",
-                    tool=pending_name,
-                    summary=self._task_summary(pending_name, pending_args),
+                    tool=pending.tool,
+                    summary=self._task_summary(pending.tool, pending.args),
                     request_text=self.request_text,
                     language=self.language,
                     settled=True,
                     status="needs_approval",
                     result={
                         "confirmation_required": True,
-                        "tool": pending_name,
-                        "arguments": pending_args,
+                        "tool": pending.tool,
+                        "arguments": pending.args,
                     },
                     requires_followup=True,
                 ),
@@ -1235,5 +1321,5 @@ class LiveTools:
     async def _cancel_confirmations(self, reason: str) -> None:
         pending = tuple(self._pending.values())
         self._pending.clear()
-        for trace, _, _, _ in pending:
-            await self.gateway.cancel_pending(trace, reason=reason)
+        for approval in pending:
+            await self.gateway.cancel_pending(approval.trace, reason=reason)

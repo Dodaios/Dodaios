@@ -25,8 +25,10 @@ VAULT_FILENAME = "vault.db"
 
 _HEADER = (
     "## What you know about the user (long-term memory)\n"
-    "Use it when it helps; never recite it. Search it with memory-search for "
-    "anything not listed here."
+    "Follow stored preferences and standing instructions consistently across "
+    "conversations unless the user explicitly overrides or revokes them; use "
+    "other facts when helpful and never recite them unprompted. Search with "
+    "memory-search for anything not listed here."
 )
 
 _active: MemoryVault | None = None
@@ -132,11 +134,15 @@ def prompt_block(*, compact: bool = False, vault: MemoryVault | None = None) -> 
 # Words that hint at a kind, in the shipped input languages.
 _WORDS = {
     "procedural": (
-        "always never don't stop immer nie niemals siempre nunca"  # i18n-allow
+        "always never don't stop avoid reply answer format "
+        "immer nie niemals künftig zukünftig antworte vermeide duze sieze "  # i18n-allow
+        "siempre nunca"  # i18n-allow
     ),
     "preference": (
-        "like love hate prefer favorite favourite "
-        "mag liebe hasse lieber bevorzuge prefiero gusta"  # i18n-allow
+        "like love hate prefer prefers preferred favorite favourite concise brief detailed "
+        "emojis smalltalk "
+        "mag liebe hasse lieber bevorzuge bevorzugt kurz ausführlich direkt "  # i18n-allow
+        "prefiero gusta"  # i18n-allow
     ),
     "relationship": (
         "wife husband partner girlfriend boyfriend mother father mom dad sister brother "
@@ -341,12 +347,15 @@ def remember_explicitly(
     source: str = "remember tool",
     kind: str | None = None,
     anchor: dict[str, Any] | None = None,
+    replaces_id: str | None = None,
 ) -> WriteResult:
     """Save an explicit "remember that ..." in the user's own words.
 
     ``anchor`` says where it was said (``session_id``, ``turn_id``,
     ``message_seq``); without one, the chat turn running right now is used,
-    so the memory links back to the message. Raises ``LookupError`` while no
+    so the memory links back to the message. When ``replaces_id`` names a
+    current memory, it is superseded in place so history stays intact and
+    conflicting preferences do not accumulate. Raises ``LookupError`` while no
     vault runs.
     """
     vault = _active
@@ -354,13 +363,28 @@ def remember_explicitly(
         raise LookupError("the memory vault is not running")
     where = dict(anchor) if anchor else _running_turn_anchor()
     where.pop("user", None)
-    result = vault.remember(
-        content,
-        kind or guess_kind(content),
-        origin="user",
-        source={**where, "via": source, "evidence": evidence[:500]},
-    )
-    if result.action == "added":
+    src = {**where, "via": source, "evidence": evidence[:500]}
+    resolved_kind = kind or guess_kind(content)
+    target_id = (replaces_id or "").strip()
+    result: WriteResult | None = None
+    if target_id:
+        existing = vault.get(target_id)
+        if existing is not None and existing.is_current(vault.now()):
+            result = vault.supersede(
+                target_id,
+                content,
+                kind=kind or None,
+                origin="user",
+                source=src,
+            )
+    if result is None:
+        result = vault.remember(
+            content,
+            resolved_kind,
+            origin="user",
+            source=src,
+        )
+    if result.action in ("added", "superseded") or result.pinned_changed:
         changed()
     return result
 

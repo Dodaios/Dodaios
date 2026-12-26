@@ -26,6 +26,13 @@ that nudge, for a person who opted in (``[agentic_ide] follow_main``):
   lost: no mission running, no live voice call, no speech session. Coding agent
   panes live in their own terminal host and survive it. Until then the status
   says a restart is pending.
+* Restarts are spaced. On a day with many merges every one that touched Python
+  restarted the app, nine to sixteen times (counted 2026-12-15), and each
+  restart is a minute or more of a window that is loading. The app therefore
+  runs for at least ``[agentic_ide] follow_main_restart_gap_minutes`` before it
+  restarts itself for new code; merges that land meanwhile are fetched and
+  their frontend built as before, and one restart then loads them all. 0
+  restarts at once.
 * The checkout also moves without the follower: a coding agent's done gate
   fast-forwards it after its own merge, a person pulls. The follower notices
   that ``HEAD`` is no longer the commit it last handled and does the same
@@ -67,11 +74,13 @@ _GIT_TIMEOUT_S = 120.0
 GIT_WRITE_TIMEOUT_S = 30 * 60.0
 _BUILD_TIMEOUT_S = 20 * 60.0
 _INSTALL_TIMEOUT_S = 15 * 60.0
+_COMPILE_TIMEOUT_S = 5 * 60.0
 
 #: The package folder this module lives in, as git names it ("jarvis" or a later name).
 PACKAGE = Path(__file__).resolve().parents[1].name
 DIST = f"{PACKAGE}/ui/web/dist"
 FRONTEND = f"{PACKAGE}/ui/web/frontend"
+ELECTRON_SHELL = f"{PACKAGE}/ui/electron_shell"
 #: Python outside these folders is never loaded by the running app.
 _NOT_APP_CODE = ("tests/", "scripts/", "docs/", "tools/")
 _NPM_INPUTS = {f"{FRONTEND}/package.json", f"{FRONTEND}/package-lock.json"}
@@ -103,6 +112,8 @@ class FollowStatus:
     #: Updating, building or installing right now.
     busy: str = ""
     restart_pending: bool = False
+    #: A pending restart is held until then (epoch s) so restarts are spaced; 0 = not held.
+    restart_not_before: float = 0.0
     #: Local edits that stop the fast-forward.
     blocked_by: list[str] = field(default_factory=list)
     #: When a git lock that blocks the update was last written (epoch s); 0 = none.
@@ -306,8 +317,15 @@ class MainFollower:
         npm: str | None = None,
         python: str | None = None,
         processes: Callable[[], Iterable[GitProcess] | None] = list_git_processes,
+        restart_gap_s: Callable[[], float] = lambda: 0.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.root = root
+        self._restart_gap_s = restart_gap_s
+        self._clock = clock
+        #: When this app started, on ``clock``: a restart for new code waits
+        #: until the app has run for the gap.
+        self._running_since = clock()
         self._processes = processes
         self._enabled = enabled
         self._idle = idle
@@ -391,7 +409,7 @@ class MainFollower:
             status.eligible = self._eligible()
             if not status.eligible:
                 return status
-            if status.restart_pending and self._idle():
+            if self._restart_due():
                 self._try_restart()
                 return status
             status.last_check = time.time()
@@ -411,7 +429,7 @@ class MainFollower:
             if not status.head or status.head == status.remote:
                 status.blocked_by = []
                 self._note("")
-                if moved_outside and status.restart_pending and self._idle():
+                if moved_outside and self._restart_due():
                     self._try_restart()
                 return status
             if (
@@ -421,7 +439,7 @@ class MainFollower:
                 self._note("Local main has commits that origin/main does not; it is left as it is.")
                 return status
             self._update(status)
-            if status.restart_pending and self._idle():
+            if self._restart_due():
                 self._try_restart()
             return status
 
@@ -519,8 +537,12 @@ class MainFollower:
     def _apply(self, status: FollowStatus, changed: list[str]) -> bool:
         """Install, rebuild and plan the restart the changed files call for."""
         frontend = any(path.startswith((f"{FRONTEND}/", f"{DIST}/")) for path in changed)
+        # A frontend refresh cannot replace the running window manager or
+        # its preload bridge. Adopt shell changes together at the idle boundary.
         backend = any(
-            (path.endswith(".py") and not path.startswith(_NOT_APP_CODE)) or path in _PIP_INPUTS
+            (path.endswith(".py") and not path.startswith(_NOT_APP_CODE))
+            or path in _PIP_INPUTS
+            or (path.endswith(".js") and path.rpartition("/")[0] == ELECTRON_SHELL)
             for path in changed
         )
         if any(path in _PIP_INPUTS for path in changed) and not self._install_python(
@@ -530,8 +552,34 @@ class MainFollower:
         if frontend and not self._build(npm_install=any(path in _NPM_INPUTS for path in changed)):
             return False
         if backend:
+            self._compile(changed)
             status.restart_pending = True
         return True
+
+    def _compile(self, changed: list[str]) -> None:
+        """Compile the changed modules now, so the restart that loads them does not.
+
+        In another process: compiling holds this interpreter's lock, and the
+        app is in use while the update comes in. A failure changes nothing,
+        the modules then compile at import as they always did.
+        """
+        from dodaios.core.bytecode import compile_commands
+
+        files = [
+            path
+            for path in changed
+            if path.endswith(".py")
+            and not path.startswith(_NOT_APP_CODE)
+            and (self.root / path).is_file()
+        ]
+        for command in compile_commands(self._python, files):
+            compiled = _run(command, self.root, timeout=_COMPILE_TIMEOUT_S)
+            if compiled.returncode != 0:
+                logger.debug(
+                    "Follow main: {} changed module(s) not compiled ahead: {}",
+                    len(command) - 4,
+                    _last_line(compiled),
+                )
 
     def _update(self, status: FollowStatus) -> None:
         if self._locked(status):
@@ -713,6 +761,26 @@ class MainFollower:
                 return False
         return True
 
+    def _restart_due(self) -> bool:
+        """A restart is pending, nothing would be lost, and the app has run long enough."""
+        status = self.status
+        if not status.restart_pending:
+            status.restart_not_before = 0.0
+            return False
+        try:
+            gap = max(0.0, float(self._restart_gap_s()))
+        except (OSError, ValueError, TypeError) as exc:
+            # An unreadable setting must not hold new code back.
+            logger.debug("Follow main: the restart gap could not be read: {}", exc)
+            gap = 0.0
+        wait = self._running_since + gap - self._clock()
+        if wait > 0:
+            # Epoch seconds, for the status a window shows.
+            status.restart_not_before = time.time() + wait
+            return False
+        status.restart_not_before = 0.0
+        return bool(self._idle())
+
     def _try_restart(self) -> None:
         if self._restart():
             logger.info("Follow main: restarting to load the new code.")
@@ -731,7 +799,11 @@ def get_follower() -> MainFollower | None:
 
 
 def start_follower(
-    *, enabled: Callable[[], bool], idle: Callable[[], bool], restart: Callable[[], bool]
+    *,
+    enabled: Callable[[], bool],
+    idle: Callable[[], bool],
+    restart: Callable[[], bool],
+    restart_gap_s: Callable[[], float] = lambda: 0.0,
 ) -> MainFollower | None:
     """Start the app's follower once; only the instance that owns the ambient duties follows."""
     global _follower
@@ -741,6 +813,8 @@ def start_follower(
 
     if not current_instance().owns_ambient_duties:
         return None
-    _follower = MainFollower(package_root(), enabled=enabled, idle=idle, restart=restart)
+    _follower = MainFollower(
+        package_root(), enabled=enabled, idle=idle, restart=restart, restart_gap_s=restart_gap_s
+    )
     _follower.start()
     return _follower

@@ -66,10 +66,16 @@ export async function removeAddedPlugin(pluginId: string): Promise<void> {
  * the composer's Add menu uses it so "Connect" lands on that plugin's page
  * instead of the top of a long list.
  */
+/** Fired when another surface asks the Plugins view to open a specific plugin. */
+export const PLUGIN_FOCUS_EVENT = "jarvis:plugin-focus";
+
 let pendingFocus: string | null = null;
 
 export function requestPluginFocus(pluginId: string): void {
   pendingFocus = pluginId;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<string>(PLUGIN_FOCUS_EVENT, { detail: pluginId }));
+  }
 }
 
 export function takePluginFocus(): string | null {

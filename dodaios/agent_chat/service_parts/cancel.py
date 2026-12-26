@@ -16,6 +16,17 @@ else:
 class CancelMixin(_HostBase):
     """Cancelling turns and waiting for them to end."""
 
+    async def stop_activity(self, session_id: str, turn_id: str, task_id: str) -> bool:
+        """Stop one live activity. Never fall back to cancelling the turn."""
+        run = self._running.get(session_id)
+        if (
+            not turn_id or not task_id or run is None or run.turn_id != turn_id
+            or run.finished or run.detached or run.cancel.is_set()
+            or run.task is None or run.task.done() or run.activity_stop is None
+        ):
+            return False
+        return await run.activity_stop(task_id)
+
     def signal_cancel(self, session_id: str, *, expected_turn_id: str | None = None) -> bool:
         """Stop planning synchronously before releasing an in-flight tool reply."""
         run = self._running.get(session_id) or getattr(self, "_preparing", {}).get(session_id)
@@ -80,8 +91,11 @@ class CancelMixin(_HostBase):
         """
         if hasattr(self, "_controls"):
             await self._controls.close()
-        from dodaios.agent_chat import turn_host_client
+        from dodaios.agent_chat import send_queue, turn_host_client
 
+        # Stop queue drain tasks without dropping persisted waiting messages:
+        # they resume in order after the restart (behind any reattached turn).
+        await send_queue.detach_all(self)
         await self._stop_reattach()
         hosted = turn_host_client.live_turn_ids()
         detached: list[asyncio.Task[None]] = []
@@ -99,6 +113,11 @@ class CancelMixin(_HostBase):
             )
         turn_host_client.detach_all()
         for sid in list(dict.fromkeys([*self._running, *self._preparing])):
+            if sid in self._held_for_reattach:
+                continue
+            run = self._running.get(sid)
+            if run is not None and getattr(run, "detached", False):
+                continue
             await self.cancel(sid)
 
     async def _stop_reattach(self) -> None:

@@ -18,10 +18,12 @@ from typing import Any
 from dodaios.brain.loop_control import ToolRecord
 from dodaios.core.mcp_names import TOOLS_SERVER_NAMES
 
-from .events import make_event
+from .events import PLAN_TOOL, make_event, plan_steps
+from .progress_caption import GUIDE, ProgressCaption
 from .questions import CANCELLED, MAX_ASKS_PER_TURN, for_agent
 from .secret_requests import asks_for_secret, claims_stored_secret
 from .task_recovery import ToolRecovery, blocks_automatic_recovery
+from .turn_prompts import split_next_message
 
 log = logging.getLogger(__name__)
 
@@ -83,7 +85,11 @@ def _canonical_tool_name(raw: Any) -> str:
 
 
 def offer_instead_of_action(request: str, response: str) -> bool:
-    """Conservative guard; explanations, plans, examples and real results pass."""
+    """Conservative guard; explanations, plans, examples, draft cards and real results pass."""
+    from .draft_cards import parse_draft_block
+
+    if parse_draft_block(response) is not None:
+        return False
     if not _REQUEST.search(request) or _ADVICE.search(request):
         return False
     answer = response.strip().lstrip("* ")
@@ -119,6 +125,37 @@ _OFFER_CORRECTION = (
     "Do not repeat completed actions or invent success.\nOriginal request:\n"
 )
 
+_PARTIAL_STOP_END = re.compile(
+    r"(?:"
+    r"would you like me to (?:continue|proceed|finish|complete|keep going|"
+    r"do the rest|write the rest)"
+    r"|shall i (?:continue|proceed|finish|complete|go ahead and finish|do the rest)"
+    r"|want me to (?:continue|proceed|finish|keep going|do the rest)"
+    r"|let me know if you(?:'d| would)? (?:want|like) me to "
+    r"(?:continue|proceed|finish|do the rest|write the rest)"
+    r"|soll ich (?:weitermachen|fortfahren|"  # i18n-allow
+    r"den rest (?:erledigen|machen|schreiben)|fertigstellen)"  # i18n-allow
+    r"|m[oö]chtest du, dass ich (?:weitermache|fortfahre|den rest)"  # i18n-allow
+    r"|sag(?: mir)? bescheid, wenn ich (?:weitermachen|fortfahren|den rest)"  # i18n-allow
+    r")[^.!?\n]{0,60}[.?!]?\s*$",
+    re.I,
+)
+
+_PARTIAL_STOP_CORRECTION = (
+    "The previous answer did only part of the requested work and stopped to ask whether "
+    "to continue. Finish the remaining work now within your existing permissions without "
+    "asking permission to proceed. Preserve what is already done and deliver the complete, "
+    "verified result.\nOriginal request:\n"
+)
+
+
+def partial_stop_instead_of_finishing(request: str, response: str) -> bool:
+    """Catch replies that did partial work and paused with 'shall I continue?'."""
+    if not _REQUEST.search(request) or _ADVICE.search(request):
+        return False
+    tail = (response or "").strip()[-260:]
+    return bool(tail and _PARTIAL_STOP_END.search(tail))
+
 
 class TurnCompletion:
     def __init__(
@@ -130,17 +167,25 @@ class TurnCompletion:
         allow_correction: bool,
         context: str | None = None,
         lead: bool = False,
+        approved_plan: bool = False,
     ) -> None:
         self.service = service
         self.handle = handle
         self.request = request
         self.context = context or request
         self.allow_correction = allow_correction
+        self.approved_plan = approved_plan
+        self.plan: list[dict[str, str]] = []
+        self.last_completed = 0
+        self.plan_attempts = 0
         # The lead's turn contract: the same post-turn checks on every seat (the
         # offer guard, the claim check against the tool log, the reply language),
         # without the society-only guards (credential field, background promises,
         # question cards).
         self.lead = lead
+        self._progress = ProgressCaption(handle.output_language) if lead else None
+        if lead:
+            handle.progress_guide = GUIDE
         self.tool_log: list[ToolRecord] = []
         self.claim_corrected = False
         self.language_corrected = False
@@ -163,24 +208,33 @@ class TurnCompletion:
         self.background_unregistered = False
         self.background_tasks: set[str] = set()
 
+    def _record_finish(self, event: dict[str, Any], payload: dict[str, Any]) -> None:
+        self.finish_event = event
+        for key, value in (payload.get("usage") or {}).items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                self.usage[key] = self.usage.get(key, 0) + value
+            else:
+                self.usage[key] = value
+        if isinstance(payload.get("cost_usd"), (int, float)):
+            self.cost = (self.cost or 0) + payload["cost_usd"]
+
     async def emit(self, event: dict[str, Any]) -> None:
+        if self._progress is not None:
+            public = self._progress.filter_event(event)
+            if public is None:
+                return
+            event = public
         payload = event.get("payload") or {}
         kind = event.get("kind")
         if kind == "turn_finished":
-            self.finish_event = event
-            for key, value in (payload.get("usage") or {}).items():
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    self.usage[key] = self.usage.get(key, 0) + value
-                else:
-                    self.usage[key] = value
-            if isinstance(payload.get("cost_usd"), (int, float)):
-                self.cost = (self.cost or 0) + payload["cost_usd"]
+            self._record_finish(event, payload)
             return  # The service publishes one final event when work actually stops.
         self.receipts.observe(event)
         if kind == "assistant_text":
-            self.last_text = str(payload.get("text") or "")
+            # The guess at the person's next message is not part of the answer judged here.
+            self.last_text = split_next_message(str(payload.get("text") or ""))[0]
             self.texts.append(self.last_text)
-            if self.lead:
+            if self.lead or self.approved_plan:
                 await self.handle.emit(event)
                 return
             from .background_work import has_scheduled_work, promises_background_work
@@ -205,29 +259,37 @@ class TurnCompletion:
             if name in (CREDENTIAL_TOOL, LOGIN_TOOL):
                 self.credential_asked = True
         elif kind == "tool_result":
-            name, _ = self.calls.pop(str(payload.get("call_id") or ""), ("", {}))
-            if self.lead and name:
-                text = payload.get("output")
-                text = text if isinstance(text, str) else json.dumps(text, default=str)
-                self.tool_log.append(
-                    ToolRecord(
-                        name=name,
-                        ok=not payload.get("is_error"),
-                        blocked=blocks_automatic_recovery(text[:8000]),
-                    )
-                )
-            if name == "society_propose_change" and not payload.get("is_error"):
-                output = payload.get("output")
-                if isinstance(output, str):
-                    try:
-                        output = json.loads(output)
-                    except ValueError:
-                        output = None  # Non-JSON output cannot certify a stored task.
-                if isinstance(output, dict) and output.get("applied") and output.get("task_id"):
-                    self.background_tasks.add(str(output["task_id"]))
-            if name and name not in _READS and not payload.get("is_error"):
-                self.did_work = True
+            self._record_tool_result(payload)
         await self.handle.emit(event)
+
+    def _record_tool_result(self, payload: dict[str, Any]) -> None:
+        name, args = self.calls.pop(str(payload.get("call_id") or ""), ("", {}))
+        if (
+            self.approved_plan and name in {PLAN_TOOL, "todowrite", "todo_write"}
+            and isinstance(args, dict) and not payload.get("is_error")
+        ):
+            self.plan = plan_steps(args.get("plan", args.get("todos")))
+        if self.lead and name:
+            text = payload.get("output")
+            text = text if isinstance(text, str) else json.dumps(text, default=str)
+            self.tool_log.append(
+                ToolRecord(
+                    name=name,
+                    ok=not payload.get("is_error"),
+                    blocked=blocks_automatic_recovery(text[:8000]),
+                )
+            )
+        if name == "society_propose_change" and not payload.get("is_error"):
+            output = payload.get("output")
+            if isinstance(output, str):
+                try:
+                    output = json.loads(output)
+                except ValueError:
+                    output = None  # Non-JSON output cannot certify a stored task.
+            if isinstance(output, dict) and output.get("applied") and output.get("task_id"):
+                self.background_tasks.add(str(output["task_id"]))
+        if name and name not in _READS and not payload.get("is_error"):
+            self.did_work = True
 
     async def ask(self, *args: Any) -> str:
         decision = await self.handle.request_approval(*args)
@@ -241,6 +303,8 @@ class TurnCompletion:
         if not self.finish_event or self.finish_event["payload"].get("status") != "done":
             return None
         sid = self.handle.session.session_id
+        if self.approved_plan:
+            return self._continue_plan(sid, self.finish_event["payload"])
         if self.lead:
             return await self._lead_correction(sid)
         cards = set(self.service.undelivered_questions(sid, self.handle.turn_id)) - self.answered
@@ -304,17 +368,57 @@ class TurnCompletion:
                 error="Future work was not registered; no later execution is confirmed",
             )
             return None
+        return self._offer_or_partial_correction(sid)
+
+    def _continue_plan(self, sid: str, finish: dict[str, Any]) -> str | None:
+        """Only a person's Build action owns this loop. A checklist cannot grant access."""
+        from dodaios.core.turn_language import resolve_output_language
+        from dodaios.i18n import t
+
+        completed = sum(step["status"] == "completed" for step in self.plan)
         if (
-            self.allow_correction
-            and not self.corrected
-            and not self.did_work
-            and not self.receipts.declined
-            and not self.receipts.blocked
-            and not self.service.pending_approvals(sid)
-            and offer_instead_of_action(self.request, self.last_text)
+            not self.allow_correction
+            or not completed
+            or completed == len(self.plan)
+            or self.receipts.declined
+            or self.receipts.blocked
+            or self.receipts.unresolved
+            or self.service.pending_approvals(sid)
+            or self.last_text.rstrip().endswith(("?", "？"))
+            or "```jarvis-" in self.last_text
         ):
+            return None
+        if completed <= self.last_completed or self.plan_attempts >= MAX_ASKS_PER_TURN + 1:
+            language = resolve_output_language(self.handle.output_language, "", self.last_text)
+            key = "build.stalled" if completed <= self.last_completed else "build.limit"
+            finish.update(status="error", error=t(key, language))
+            return None
+        self.last_completed = completed
+        self.plan_attempts += 1
+        self.last_text = ""
+        return (
+            "The checklist still shows unfinished steps. Check it against the approved plan "
+            "and actual results. Continue the next authorized step within existing permissions. "
+            "Never repeat completed actions. Update the checklist as you go. If blocked, explain "
+            "what is missing and ask for any required decision. Original request:\n" + self.context
+        )
+
+    def _offer_or_partial_correction(self, sid: str) -> str | None:
+        """One follow-up when the agent offered instead of acting, or paused mid-task."""
+        if (
+            not self.allow_correction
+            or self.corrected
+            or self.receipts.declined
+            or self.receipts.blocked
+            or self.service.pending_approvals(sid)
+        ):
+            return None
+        if not self.did_work and offer_instead_of_action(self.request, self.last_text):
             self.corrected = True
             return _OFFER_CORRECTION + self.context
+        if self.did_work and partial_stop_instead_of_finishing(self.request, self.last_text):
+            self.corrected = True
+            return _PARTIAL_STOP_CORRECTION + self.context
         return None
 
     async def _lead_correction(self, sid: str) -> str | None:
@@ -325,6 +429,7 @@ class TurnCompletion:
         still unproven after its follow-up is not left standing silently: one
         notice says so.
         """
+        from .draft_cards import strip_draft_blocks
         from .lead_turn_contract import language_correction, unbacked_claim_instruction
 
         if (
@@ -333,7 +438,8 @@ class TurnCompletion:
             or self.service.pending_approvals(sid)
         ):
             return None
-        unbacked = unbacked_claim_instruction(self.last_text, tuple(self.tool_log))
+        prose = strip_draft_blocks(self.last_text)
+        unbacked = unbacked_claim_instruction(prose, tuple(self.tool_log)) if prose else None
         if unbacked is not None:
             instruction, detail = unbacked
             if not self.claim_corrected:
@@ -352,16 +458,19 @@ class TurnCompletion:
                 )
             )
             return None
-        if (
-            not self.corrected
-            and not self.did_work
-            and not self.receipts.blocked
-            and offer_instead_of_action(self.request, self.last_text)
-        ):
-            self.corrected = True
-            return _OFFER_CORRECTION + self.context
+        if not self.corrected and not self.receipts.blocked:
+            if not self.did_work and offer_instead_of_action(self.request, self.last_text):
+                self.corrected = True
+                return _OFFER_CORRECTION + self.context
+            if self.did_work and partial_stop_instead_of_finishing(self.request, self.last_text):
+                self.corrected = True
+                return _PARTIAL_STOP_CORRECTION + self.context
         language = getattr(self.handle, "output_language", "")
-        wrong = None if self.language_corrected else language_correction(self.last_text, language)
+        wrong = (
+            None
+            if self.language_corrected or not prose
+            else language_correction(prose, language)
+        )
         if wrong is not None:
             self.language_corrected = True
             return wrong

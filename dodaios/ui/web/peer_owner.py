@@ -252,6 +252,80 @@ _TOKEN_USER_CLASS = 1
 _WIN_LOCAL_SYSTEM_SID = 22
 _SYSTEM_PID = 4
 
+_WIN32_LOCK = threading.Lock()
+_WIN32_CACHE: dict[str, Any] | None = None
+
+
+def _win32_api() -> dict[str, Any]:
+    """Lazily load and configure Win32 DLL handles and current-process SID once."""
+    global _WIN32_CACHE
+    if _WIN32_CACHE is not None:
+        return _WIN32_CACHE
+    with _WIN32_LOCK:
+        if _WIN32_CACHE is not None:
+            return _WIN32_CACHE
+        import ctypes
+        from ctypes import wintypes
+
+        iphlpapi = ctypes.WinDLL("iphlpapi")  # type: ignore[attr-defined]
+        get_table = iphlpapi.GetExtendedTcpTable
+        get_table.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.BOOL,
+            wintypes.ULONG,
+            ctypes.c_int,
+            wintypes.ULONG,
+        ]
+        get_table.restype = wintypes.DWORD
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        advapi32.OpenProcessToken.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.HANDLE),
+        ]
+        advapi32.OpenProcessToken.restype = wintypes.BOOL
+        advapi32.GetTokenInformation.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        advapi32.GetTokenInformation.restype = wintypes.BOOL
+        advapi32.EqualSid.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        advapi32.EqualSid.restype = wintypes.BOOL
+        advapi32.IsWellKnownSid.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        advapi32.IsWellKnownSid.restype = wintypes.BOOL
+
+        own_buf: Any | None = None
+        own_sid = 0
+        token = wintypes.HANDLE()
+        if advapi32.OpenProcessToken(
+            kernel32.GetCurrentProcess(), _TOKEN_QUERY, ctypes.byref(token)
+        ):
+            try:
+                own_buf = _windows_token_user(kernel32, advapi32, token)
+                if own_buf is not None:
+                    own_sid = int(ctypes.cast(own_buf, ctypes.POINTER(ctypes.c_void_p))[0] or 0)
+            finally:
+                kernel32.CloseHandle(token)
+
+        _WIN32_CACHE = {
+            "get_table": get_table,
+            "kernel32": kernel32,
+            "advapi32": advapi32,
+            "own_buf": own_buf,
+            "own_sid": own_sid,
+        }
+        return _WIN32_CACHE
+
 
 def _windows_pid(
     client_host: str, client_port: int, server_host: str, server_port: int
@@ -270,18 +344,7 @@ def _windows_pid(
         return None
     family = _AF_INET if client_ip.version == 4 else _AF_INET6
 
-    iphlpapi = ctypes.WinDLL("iphlpapi")  # type: ignore[attr-defined]
-    get_table = iphlpapi.GetExtendedTcpTable
-    get_table.argtypes = [
-        ctypes.c_void_p,
-        ctypes.POINTER(wintypes.DWORD),
-        wintypes.BOOL,
-        wintypes.ULONG,
-        ctypes.c_int,
-        wintypes.ULONG,
-    ]
-    get_table.restype = wintypes.DWORD
-
+    get_table = _win32_api()["get_table"]
     size = wintypes.DWORD(0)
     get_table(None, ctypes.byref(size), False, family, _TCP_TABLE_OWNER_PID_CONNECTIONS, 0)
     buf = ctypes.create_string_buffer(0)
@@ -367,30 +430,12 @@ def _windows_owner(
     if pid == os.getpid():
         return "same"
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
-    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    advapi32.OpenProcessToken.argtypes = [
-        wintypes.HANDLE,
-        wintypes.DWORD,
-        ctypes.POINTER(wintypes.HANDLE),
-    ]
-    advapi32.OpenProcessToken.restype = wintypes.BOOL
-    advapi32.GetTokenInformation.argtypes = [
-        wintypes.HANDLE,
-        ctypes.c_int,
-        ctypes.c_void_p,
-        wintypes.DWORD,
-        ctypes.POINTER(wintypes.DWORD),
-    ]
-    advapi32.GetTokenInformation.restype = wintypes.BOOL
-    advapi32.EqualSid.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-    advapi32.EqualSid.restype = wintypes.BOOL
-    advapi32.IsWellKnownSid.argtypes = [ctypes.c_void_p, ctypes.c_int]
-    advapi32.IsWellKnownSid.restype = wintypes.BOOL
+    api = _win32_api()
+    kernel32 = api["kernel32"]
+    advapi32 = api["advapi32"]
+    own_sid = api["own_sid"]
+    if not own_sid:
+        return "unknown"
 
     def token_user(process: Any) -> Any | None:
         token = wintypes.HANDLE()
@@ -404,10 +449,6 @@ def _windows_owner(
     def sid_of(buf: Any) -> int:
         return int(ctypes.cast(buf, ctypes.POINTER(ctypes.c_void_p))[0] or 0)
 
-    own = token_user(kernel32.GetCurrentProcess())
-    if own is None:
-        return "unknown"
-
     process = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not process:
         # A process of this user can always be opened for a limited query, so
@@ -417,9 +458,10 @@ def _windows_owner(
         peer = token_user(process)
         if peer is None:
             return "other" if ctypes.get_last_error() == _ERROR_ACCESS_DENIED else "unknown"
-        if advapi32.EqualSid(sid_of(peer), sid_of(own)):
+        peer_sid = sid_of(peer)
+        if advapi32.EqualSid(peer_sid, own_sid):
             return "same"
-        if advapi32.IsWellKnownSid(sid_of(peer), _WIN_LOCAL_SYSTEM_SID):
+        if advapi32.IsWellKnownSid(peer_sid, _WIN_LOCAL_SYSTEM_SID):
             return "system"
         return "other"
     finally:

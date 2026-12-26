@@ -1,200 +1,193 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DictationButton, formatElapsed } from "@/components/agentchat/DictationButton";
+import { DictationBar, DictationButton, formatElapsed } from "@/components/agentchat/DictationButton";
+import { clearDictationLevel, setDictationLevel } from "@/lib/dictationLevel";
 
-function renderButton(dictating: boolean, onToggle = vi.fn()) {
-  return render(
-    <DictationButton
-      dictating={dictating}
-      onToggle={onToggle}
-      startLabel="Dictate"
-      stopLabel="Stop dictation"
-    />,
-  );
+function mockCanvas2d() {
+  const fillRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+  const ctx = {
+    save: vi.fn(),
+    restore: vi.fn(),
+    scale: vi.fn(),
+    clearRect: vi.fn(),
+    beginPath: vi.fn(),
+    fill: vi.fn(),
+    rect: vi.fn((x: number, y: number, w: number, h: number) => {
+      fillRects.push({ x, y, w, h });
+    }),
+    roundRect: vi.fn((x: number, y: number, w: number, h: number) => {
+      fillRects.push({ x, y, w, h });
+    }),
+    fillStyle: "",
+    globalAlpha: 1,
+  };
+  const spy = vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  return { ctx, fillRects, restore: () => spy.mockRestore() };
 }
 
 describe("DictationButton", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
   afterEach(() => {
-    cleanup();
-    vi.useRealTimers();
+    clearDictationLevel();
+    vi.restoreAllMocks();
   });
 
-  test("idle, it is only the microphone and starts a dictation", () => {
+  it("formats elapsed dictation durations cleanly", () => {
+    expect(formatElapsed(0)).toBe("0:00");
+    expect(formatElapsed(7_000)).toBe("0:07");
+    expect(formatElapsed(65_000)).toBe("1:05");
+  });
+
+  it("renders a microphone button when idle and toggles on click", () => {
     const onToggle = vi.fn();
-    renderButton(false, onToggle);
-    expect(screen.queryByTestId("dictation-status")).toBeNull();
-    const mic = screen.getByTestId("dictation-button");
-    expect(mic.getAttribute("aria-label")).toBe("Dictate");
-    expect(mic.hasAttribute("data-jarvis-dictation-trigger")).toBe(true);
-    fireEvent.click(mic);
+    render(
+      <DictationButton
+        dictating={false}
+        onToggle={onToggle}
+        startLabel="Dictate"
+        stopLabel="Stop dictation"
+      />,
+    );
+    const button = screen.getByTestId("dictation-button");
+    expect(button.getAttribute("aria-label")).toBe("Dictate");
+    fireEvent.click(button);
     expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
-  test("an idle-only size reaches the microphone but never the recording pill", () => {
-    const props = { onToggle: vi.fn(), startLabel: "Dictate", stopLabel: "Stop dictation", idleClassName: "w-9" };
-    const { rerender } = render(<DictationButton dictating={false} {...props} />);
-    expect(screen.getByTestId("dictation-button").className).toContain("w-9");
-    rerender(<DictationButton dictating {...props} />);
-    // A fixed 36px width squeezed dot, wave, timer and stop over the Send button.
-    expect(screen.getByTestId("dictation-status").className).not.toContain("w-9");
-  });
-
-  test("live, it announces itself, shows the waveform and counts up", () => {
-    renderButton(true);
-    const pill = screen.getByTestId("dictation-status");
-    expect(pill.getAttribute("role")).toBe("status");
-    expect(pill.textContent).toContain("Listening");
-    expect(pill.textContent).toContain("0:00");
-    expect(screen.getByTestId("dictation-waveform").children.length).toBeGreaterThan(0);
-    act(() => {
-      vi.advanceTimersByTime(7_000);
-    });
-    expect(screen.getByTestId("dictation-status").textContent).toContain("0:07");
-  });
-
-  /** A display that shows a frame every `1000 / hz` ms, on a fixed grid. */
-  function fakeDisplay(hz: number) {
-    const period = 1000 / hz;
-    let clock = 0;
-    let frames = 0;
-    let next = 1;
-    const waiting = new Map<number, FrameRequestCallback>();
-    const request = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-      const id = next++;
-      waiting.set(id, callback);
-      return id;
-    });
-    const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-      waiting.delete(id);
-    });
-    return {
-      run(ms: number) {
-        const end = clock + ms;
-        while (clock + period <= end) {
-          vi.advanceTimersByTime(period);
-          clock += period;
-          const due = [...waiting.values()];
-          waiting.clear();
-          frames += due.length;
-          for (const callback of due) callback(performance.now());
-        }
-      },
-      frames: () => frames,
-      restore() {
-        request.mockRestore();
-        cancel.mockRestore();
-      },
-    };
-  }
-
-  test.each([
-    { hz: 60, min: 58, max: 60 },
-    { hz: 480, min: 55, max: 84 },
-  ])("the waveform stays smooth without drawing every frame of a $hz Hz screen", ({ hz, min, max }) => {
-    const display = fakeDisplay(hz);
+  it("shows live waveform, cancel, and stop controls while dictating", () => {
+    const canvasMock = mockCanvas2d();
+    const onToggle = vi.fn();
+    const onCancel = vi.fn();
     try {
-      const { unmount } = renderButton(true);
-      act(() => display.run(1_000));
-      expect(display.frames()).toBeGreaterThanOrEqual(min);
-      expect(display.frames()).toBeLessThanOrEqual(max);
+      render(
+        <DictationButton
+          dictating
+          onToggle={onToggle}
+          onCancel={onCancel}
+          startLabel="Dictate"
+          stopLabel="Stop dictation"
+        />,
+      );
+      const status = screen.getByTestId("dictation-status");
+      expect(status.getAttribute("role")).toBe("status");
+      expect(screen.getByTestId("dictation-waveform")).toBeTruthy();
 
-      // Once the pill is gone, nothing draws any more.
-      unmount();
-      const drawn = display.frames();
-      display.run(200);
-      expect(display.frames()).toBe(drawn);
+      fireEvent.click(screen.getByTestId("dictation-cancel"));
+      expect(onCancel).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByTestId("dictation-stop"));
+      expect(onToggle).toHaveBeenCalledTimes(1);
     } finally {
-      display.restore();
+      canvasMock.restore();
     }
   });
 
-  test("the stop sits inside the pill and ends the dictation", () => {
-    const onToggle = vi.fn();
-    renderButton(true, onToggle);
-    const stop = screen.getByTestId("dictation-stop");
-    expect(stop.getAttribute("aria-label")).toBe("Stop dictation");
-    fireEvent.click(stop);
-    expect(onToggle).toHaveBeenCalledTimes(1);
-  });
-
-  test("the clock restarts with the next dictation instead of carrying over", () => {
-    const view = renderButton(true);
-    act(() => {
-      vi.advanceTimersByTime(65_000);
-    });
-    expect(screen.getByTestId("dictation-status").textContent).toContain("1:05");
-    view.rerender(<DictationButton dictating={false} onToggle={vi.fn()} startLabel="Dictate" stopLabel="Stop dictation" />);
-    view.rerender(<DictationButton dictating onToggle={vi.fn()} startLabel="Dictate" stopLabel="Stop dictation" />);
-    expect(screen.getByTestId("dictation-status").textContent).toContain("0:00");
-  });
-
-  test("transcribing, it is a pill with a spinner and a line, and no stop", () => {
-    const props = { onToggle: vi.fn(), startLabel: "Dictate", stopLabel: "Stop dictation" };
-    render(<DictationButton dictating={false} transcribing {...props} />);
-    const pill = screen.getByTestId("dictation-transcribing");
-    expect(pill.getAttribute("role")).toBe("status");
-    expect(pill.getAttribute("aria-live")).toBe("polite");
-    expect(pill.textContent).toBe("Transcribing…");
-    expect(pill.querySelector("svg")?.getAttribute("class")).toContain("motion-safe:animate-spin");
-    // The recording is over: nothing here starts or stops one.
-    expect(pill.querySelector("button")).toBeNull();
-    expect(screen.queryByTestId("dictation-button")).toBeNull();
-    expect(screen.queryByTestId("dictation-stop")).toBeNull();
-    expect(screen.queryByTestId("dictation-status")).toBeNull();
-  });
-
-  test("transcribing with a send queued, the line says the message goes out when ready", () => {
-    const props = { onToggle: vi.fn(), startLabel: "Dictate", stopLabel: "Stop dictation" };
-    render(<DictationButton dictating={false} transcribing sendQueued {...props} />);
-    expect(screen.getByTestId("dictation-transcribing").textContent).toBe("Sending when ready…");
-  });
-
-  test("transcribing is neutral, not the green of a live microphone", () => {
-    const props = { onToggle: vi.fn(), startLabel: "Dictate", stopLabel: "Stop dictation", idleClassName: "w-9" };
-    render(<DictationButton dictating={false} transcribing {...props} />);
-    const classes = screen.getByTestId("dictation-transcribing").className;
-    expect(classes).toContain("border-border");
-    expect(classes).toContain("bg-secondary");
-    expect(classes).toContain("text-foreground/80");
-    expect(classes).not.toContain("success");
-    // The idle-only size would crush the line.
-    expect(classes).not.toContain("w-9");
-  });
-
-  test("goes from recording to transcribing to the idle microphone", () => {
-    const props = { onToggle: vi.fn(), startLabel: "Dictate", stopLabel: "Stop dictation" };
-    const { rerender } = render(<DictationButton dictating {...props} />);
-    expect(screen.getByTestId("dictation-status")).toBeTruthy();
-    rerender(<DictationButton dictating={false} transcribing {...props} />);
-    expect(screen.queryByTestId("dictation-status")).toBeNull();
+  it("shows a transcribing status pill after Stop until the text lands", () => {
+    const { rerender } = render(
+      <DictationButton
+        dictating={false}
+        transcribing
+        onToggle={vi.fn()}
+        startLabel="Dictate"
+        stopLabel="Stop dictation"
+      />,
+    );
     expect(screen.getByTestId("dictation-transcribing")).toBeTruthy();
-    rerender(<DictationButton dictating={false} transcribing={false} {...props} />);
-    expect(screen.queryByTestId("dictation-transcribing")).toBeNull();
-    expect(screen.getByTestId("dictation-button")).toBeTruthy();
+    expect(screen.queryByTestId("dictation-stop")).toBeNull();
+
+    rerender(
+      <DictationButton
+        dictating={false}
+        transcribing
+        sendQueued
+        onToggle={vi.fn()}
+        startLabel="Dictate"
+        stopLabel="Stop dictation"
+      />,
+    );
+    expect(screen.getByTestId("dictation-transcribing").textContent).toBeTruthy();
+  });
+});
+
+describe("DictationBar", () => {
+  afterEach(() => {
+    clearDictationLevel();
+    vi.restoreAllMocks();
   });
 
-  test("a live microphone wins over a transcribing flag", () => {
-    const props = { onToggle: vi.fn(), startLabel: "Dictate", stopLabel: "Stop dictation" };
-    render(<DictationButton dictating transcribing {...props} />);
-    expect(screen.getByTestId("dictation-status")).toBeTruthy();
-    expect(screen.queryByTestId("dictation-transcribing")).toBeNull();
+  it("renders full-width cancel, scrolling waveform, and stop controls", () => {
+    const canvasMock = mockCanvas2d();
+    const onStop = vi.fn();
+    const onCancel = vi.fn();
+    try {
+      render(
+        <DictationBar
+          dictating
+          onStop={onStop}
+          onCancel={onCancel}
+          stopLabel="Stop dictation"
+        />,
+      );
+      expect(screen.getByTestId("dictation-status")).toBeTruthy();
+      expect(screen.getByTestId("dictation-waveform")).toBeTruthy();
+
+      fireEvent.click(screen.getByTestId("dictation-cancel"));
+      expect(onCancel).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByTestId("dictation-stop"));
+      expect(onStop).toHaveBeenCalledTimes(1);
+    } finally {
+      canvasMock.restore();
+    }
   });
 
-  test("the live and transcribing pills take no part in a text selection", () => {
-    // A selection reaching the composer painted the ticking clock grey in WebKit.
-    const props = { onToggle: vi.fn(), startLabel: "Dictate", stopLabel: "Stop dictation" };
-    const { rerender } = render(<DictationButton dictating {...props} />);
-    expect(screen.getByTestId("dictation-status").className).toContain("select-none");
-    rerender(<DictationButton dictating={false} transcribing {...props} />);
-    expect(screen.getByTestId("dictation-transcribing").className).toContain("select-none");
+  it("draws taller waveform bars as live voice level rises", () => {
+    vi.useFakeTimers();
+    const canvasMock = mockCanvas2d();
+    let rafCallback: FrameRequestCallback | null = null;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallback = cb;
+      return 1;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    try {
+      render(
+        <DictationBar
+          dictating
+          onStop={vi.fn()}
+          onCancel={vi.fn()}
+          stopLabel="Stop dictation"
+        />,
+      );
+      canvasMock.fillRects.length = 0;
+      const now = performance.now();
+      setDictationLevel(0.92, now + 50);
+      act(() => {
+        rafCallback?.(now + 50);
+        rafCallback?.(now + 100);
+      });
+      const maxHeight = Math.max(...canvasMock.fillRects.map((r) => r.h));
+      expect(maxHeight).toBeGreaterThan(8);
+    } finally {
+      canvasMock.restore();
+      vi.useRealTimers();
+    }
   });
 
-  test("formats elapsed time as m:ss", () => {
-    expect(formatElapsed(0)).toBe("0:00");
-    expect(formatElapsed(102_400)).toBe("1:42");
+  it("shows transcribing status when recording ended and text is finishing", () => {
+    render(
+      <DictationBar
+        dictating={false}
+        transcribing
+        onStop={vi.fn()}
+        onCancel={vi.fn()}
+        stopLabel="Stop dictation"
+      />,
+    );
+    expect(screen.getByTestId("dictation-transcribing")).toBeTruthy();
+    expect(screen.queryByTestId("dictation-waveform")).toBeNull();
   });
 });

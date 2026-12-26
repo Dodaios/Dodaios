@@ -20,7 +20,6 @@
  * Strings live in the `trust` locale chunk; the view waits for it so no key
  * ever paints.
  */
-import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { TabBar } from "@/components/layout/SectionTabBar";
@@ -31,13 +30,14 @@ import { PrivacyOverview } from "@/components/trust/PrivacyOverview";
 import { SelfChanges } from "@/components/trust/SelfChanges";
 import { TrustRules } from "@/components/trust/TrustRules";
 import { useLocaleChunk, useT } from "@/i18n";
+import { useNavState } from "@/store/viewHistory";
 
 type Tab = "rules" | "privacy" | "credentials" | "changes" | "audit";
 
 export function TrustView({ initialTab = "rules" }: { initialTab?: Tab }) {
   const ready = useLocaleChunk("trust");
   const t = useT();
-  const [tab, setTab] = useState<Tab>(initialTab);
+  const [tab, setTab] = useNavState<Tab>("settings", "trust-tab", initialTab);
   if (!ready) return <div className="px-6 py-8 text-sm text-muted-foreground" data-testid="trust-loading" />;
   return (
     <div className="flex h-full min-h-0 flex-col px-6" data-testid="trust-view">

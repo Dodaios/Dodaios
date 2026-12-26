@@ -66,6 +66,48 @@ async def test_a_free_chat_sends_at_once():
     assert chat.notices == []
 
 
+async def test_an_order_already_being_delivered_cannot_be_steered_a_second_time():
+    chat = BusyChat("agent")
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def deliver() -> str:
+        chat.busy.add("t1")
+        started.set()
+        await release.wait()
+        return "t2"
+
+    chat.steer = lambda *_a, **_kw: pytest.fail("the runner already received the order")
+    queue_id = await send_queue.enqueue_delivery(chat, "t1", "task", deliver=deliver)
+    await asyncio.wait_for(started.wait(), timeout=2)
+    try:
+        assert not await send_queue.steer_waiting(chat, "t1", queue_id)
+        assert not await send_queue.send_waiting_now(chat, "t1", queue_id)
+        assert not await send_queue.edit_waiting(chat, "t1", queue_id, "stale")
+        assert not await send_queue.discard(chat, "t1", queue_id)
+    finally:
+        release.set()
+    await _until(lambda: len(chat.notices) == 2)
+    assert chat.notices[-1][1]["turn_id"] == "t2"
+
+
+async def test_declined_steer_keeps_the_order_if_the_turn_ends_while_steering():
+    chat = BusyChat("agent")
+    chat.busy.add("t1")
+    _, queue_id = await send_or_queue(chat, "t1", "the task")
+
+    async def decline(*_args):
+        chat.busy.clear()
+        # A poll while the steer request is outstanding must keep the queue alive.
+        await asyncio.sleep(send_queue._POLL_S * 4)
+        assert send_queue.queue_state(chat, "t1")["items"] == []
+        return False
+
+    chat.steer = decline
+    assert not await send_queue.steer_waiting(chat, "t1", queue_id)
+    await _until(lambda: chat.sent)
+    assert chat.sent == [("t1", "the task")]
+
+
 async def test_a_busy_agent_chat_queues_and_runs_the_message_next():
     chat = BusyChat()
     chat.busy.add("society:scout")
@@ -516,6 +558,49 @@ async def test_send_now_stops_a_turn_that_cannot_take_it_and_starts_the_message_
     assert not send_queue.queue_state(chat, "t1")["paused"]
 
 
+async def test_send_now_starts_on_release_even_while_the_old_checkpoint_is_pending(
+    monkeypatch, tmp_path
+):
+    from tests.unit.agent_chat.send_rig import Rig
+
+    rig = Rig(monkeypatch, tmp_path)
+    sid = rig.session().session_id
+    ready = asyncio.Event()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def run(call):
+        if call.prompt == "first":
+            ready.set()
+            await call.handle.cancel.wait()
+        else:
+            started.set()
+
+    async def checkpoint(state, cwd):
+        if state.run.cancel.is_set():
+            await release.wait()
+
+    rig.on_run = run
+    monkeypatch.setattr(rig.svc, "_capture_turn_checkpoint", checkpoint)
+    monkeypatch.setattr(send_queue, "_POLL_S", 60)
+    try:
+        await rig.svc.send(sid, "first")
+        await asyncio.wait_for(ready.wait(), 2)
+        _, qid = await send_or_queue(rig.svc, sid, "second")
+        drain = rig.svc._society_send_queues[sid].drain
+        sending = asyncio.create_task(send_queue.send_waiting_now(rig.svc, sid, qid))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+        finally:
+            release.set()
+            assert await sending == "next"
+            await asyncio.wait_for(drain, 2)
+            await rig.svc.wait_turn(sid)
+        assert [call["prompt"] for call in rig.calls] == ["first", "second"]
+    finally:
+        rig.close()
+
+
 async def test_send_now_steers_when_the_cli_takes_it():
     chat = BusyChat(surface="agent")
     chat.busy.add("t1")
@@ -688,3 +773,241 @@ async def test_an_edited_waiting_message_survives_a_restart_with_its_new_words()
     _, queue_id = await send_or_queue(chat, "thread-1", "before")
     await send_queue.edit_waiting(chat, "thread-1", queue_id, "after")
     assert saved[queue_id]["text"] == "after"
+async def test_queued_notice_carries_attachment_receipts_and_keeps_them_on_edit():
+    chat = BusyChat("agent")
+    chat.busy.add("thread-1")
+    attachments = [
+        {
+            "name": "shot.png",
+            "reference": "@.jarvis/drops/shot.png",
+            "kind": "image",
+            "detail": "huge extracted body that should not bloat the notice",
+            "described_by": "vision",
+            "note": "",
+        }
+    ]
+    _, queue_id = await send_or_queue(chat, "thread-1", "check the red box", attachments)
+    notice = chat.notices[-1][1]
+    assert notice["kind"] == "message_queued"
+    assert notice["queue_id"] == queue_id
+    assert notice["text"] == "check the red box"
+    assert notice["typed"] == "check the red box"
+    assert notice["attachments"] == [
+        {
+            "name": "shot.png",
+            "reference": "@.jarvis/drops/shot.png",
+            "kind": "image",
+            "described_by": "vision",
+            "note": "",
+        }
+    ]
+
+    # Editing text — including clearing it while an attachment stays — preserves receipts.
+    assert await send_queue.edit_waiting(chat, "thread-1", queue_id, "")
+    edited = chat.notices[-1][1]
+    assert edited["edited"] is True
+    assert edited["text"] == "shot.png"
+    assert edited["typed"] == ""
+    assert edited["attachments"] == notice["attachments"]
+
+
+async def test_clear_drops_waiting_deliveries_and_stops_drain():
+    chat = BusyChat("agent")
+    chat.busy.add("thread-1")
+    dropped: list[str] = []
+
+    async def deliver() -> str:
+        return "turn-never"
+
+    queue_id = await send_queue.enqueue_delivery(
+        chat,
+        "thread-1",
+        "queued followup",
+        deliver=deliver,
+        on_drop=dropped.append,
+    )
+    assert queue_id
+    assert await send_queue.clear(chat, "thread-1", reason="interrupted") == 1
+    assert dropped == ["interrupted"]
+    assert send_queue.queue_state(chat, "thread-1")["items"] == []
+    assert not getattr(chat, "_society_send_queues", {})
+    assert chat.notices[-1][1] == {
+        "kind": "message_dequeued",
+        "queue_id": queue_id,
+        "status": "removed",
+    }
+
+
+async def test_deleted_session_drains_and_drops_even_when_paused():
+    chat = BusyChat("agent")
+    chat.busy.add("thread-1")
+    dropped: list[str] = []
+
+    async def deliver() -> str:
+        return "turn-never"
+
+    await send_queue.enqueue_delivery(
+        chat,
+        "thread-1",
+        "paused followup",
+        deliver=deliver,
+        on_drop=dropped.append,
+    )
+    send_queue.pause(chat, "thread-1")
+    # Simulate session deletion while paused and busy.
+    chat.store.get_session = lambda _sid: None
+    await _until(lambda: dropped == ["closed"] and not getattr(chat, "_society_send_queues", {}))
+    assert dropped == ["closed"]
+
+
+async def test_enqueue_delivery_persists_supports_edit_and_steer_and_survives_orphan_check():
+    import time
+
+    chat = BusyChat("agent")
+    chat.busy.add("thread-1")
+    saved: dict[str, dict] = {}
+    chat.store.save_queued_message = lambda qid, _sid, payload: saved.__setitem__(
+        qid, {**payload, "queued_ms": int(time.time() * 1000)}
+    )
+    chat.store.delete_queued_message = lambda qid: saved.pop(qid, None)
+    chat.store.queued_message = lambda qid: saved.get(qid)
+    steered_texts: list[str] = []
+    edited_texts: list[str] = []
+    steered_callbacks: list[str] = []
+
+    async def fake_steer(sid: str, text: str, attachments=None) -> bool:
+        steered_texts.append(text)
+        return True
+
+    chat.steer = fake_steer  # type: ignore[attr-defined]
+
+    async def deliver() -> str:
+        return "turn-never"
+
+    queue_id = await send_queue.enqueue_delivery(
+        chat,
+        "thread-1",
+        "Initial Dodaios follow-up",
+        deliver=deliver,
+        on_edit=edited_texts.append,
+        on_steer=lambda: steered_callbacks.append("steered"),
+    )
+    # Persisted by default so a reload/reconnect recovers it instead of marking it failed.
+    assert chat.store.queued_message(queue_id) is not None
+
+    # User can edit a Dodaios-queued prompt in the queue tray just like their own.
+    assert await send_queue.edit_waiting(chat, "thread-1", queue_id, "Edited Dodaios follow-up")
+    assert edited_texts == ["Edited Dodaios follow-up"]
+    assert chat.store.queued_message(queue_id)["text"] == "Edited Dodaios follow-up"
+
+    # User can click "Send now" on a Dodaios-queued prompt to steer it mid-turn.
+    assert await send_queue.steer_waiting(chat, "thread-1", queue_id) is True
+    assert steered_texts == ["Edited Dodaios follow-up"]
+    assert steered_callbacks == ["steered"]
+    assert chat.store.queued_message(queue_id) is None
+    assert chat.notices[-1][1] == {
+        "kind": "message_dequeued",
+        "queue_id": queue_id,
+        "status": "steered",
+    }
+
+    # A second persisted delivery survives detach_all + close_orphans without turning into failed.
+    queue_id_2 = await send_queue.enqueue_delivery(
+        chat,
+        "thread-1",
+        "Survives restart",
+        deliver=deliver,
+    )
+    assert await send_queue.detach_all(chat) == 1
+    closed, restored = await send_queue._close_orphans_locked(chat, "thread-1")
+    assert closed == 0
+    assert restored == 1
+    assert send_queue.queue_state(chat, "thread-1")["items"] == [
+        {"queue_id": queue_id_2, "text": "Survives restart"}
+    ]
+    await send_queue.clear(chat, "thread-1")
+
+
+async def test_shutdown_owns_the_queue_when_the_wake_wins(monkeypatch):
+    chat = BusyChat()
+    chat.busy.add("society:scout")
+    polling = asyncio.Event()
+
+    async def finish_on_wake(pending):
+        polling.set()
+        try:
+            await pending.wake.wait()
+        except asyncio.CancelledError:
+            # Model a completed wait racing shutdown on older event loops.
+            if not pending.detaching:
+                raise
+        chat.busy.clear()
+
+    monkeypatch.setattr(send_queue, "_wait_poll", finish_on_wake)
+    await send_or_queue(chat, "society:scout", "keep for later")
+    await asyncio.wait_for(polling.wait(), timeout=2)
+    await asyncio.wait_for(send_queue.detach_all(chat), timeout=2)
+    assert chat.sent == []
+    assert not chat._society_send_queues
+
+
+async def test_send_now_seals_stopped_turn_even_when_runner_already_exited():
+    chat = BusyChat(surface="agent")
+    chat.busy.add("t1")
+    sealed: list[str] = []
+
+    async def seal_stopped_turn(session_id: str) -> bool:
+        sealed.append(session_id)
+        return True
+
+    chat.seal_stopped_turn = seal_stopped_turn  # type: ignore[attr-defined]
+    _, waiting = await send_or_queue(chat, "t1", "continue after stale turn")
+    send_queue.pause(chat, "t1")
+    chat.busy.discard("t1")  # runner exited without closing the transcript turn
+    assert await send_queue.send_waiting_now(chat, "t1", waiting) == "next"
+    assert sealed == ["t1"]
+    await _until(lambda: chat.sent == [("t1", "continue after stale turn")])
+
+
+async def test_queue_actions_recover_persisted_entry_and_discard_orphan_notice():
+    import time
+
+    chat = BusyChat(surface="agent")
+    chat.busy.add("t1")
+    saved: dict[str, dict] = {}
+    chat.store.save_queued_message = lambda qid, _sid, payload: saved.__setitem__(
+        qid, {**payload, "queued_ms": int(time.time() * 1000)}
+    )
+    chat.store.delete_queued_message = lambda qid: saved.pop(qid, None)
+    chat.store.queued_message = lambda qid: saved.get(qid)
+
+    _, qid = await send_or_queue(chat, "t1", "original follow-up")
+    assert await send_queue.detach_all(chat) == 1
+    assert send_queue.queue_state(chat, "t1")["items"] == []
+
+    # Editing before explicit recovery restores the saved item and updates it.
+    assert await send_queue.edit_waiting(chat, "t1", qid, "updated follow-up") is True
+    assert saved[qid]["text"] == "updated follow-up"
+
+    # Send now after detach recovers the saved item, cancels the turn, and sends it.
+    assert await send_queue.detach_all(chat) == 1
+
+    async def cancel(session_id: str) -> bool:
+        chat.busy.discard(session_id)
+        return True
+
+    chat.cancel = cancel  # type: ignore[attr-defined]
+    assert await send_queue.send_waiting_now(chat, "t1", qid) == "next"
+    await _until(lambda: chat.sent == [("t1", "updated follow-up")])
+
+    # An orphaned message_queued notice with no saved row can still be removed cleanly.
+    await chat.post_notice(
+        "t1", {"kind": "message_queued", "queue_id": "orphan-1", "text": "stale"}
+    )
+    assert await send_queue.discard(chat, "t1", "orphan-1") is True
+    assert chat.notices[-1][1] == {
+        "kind": "message_dequeued",
+        "queue_id": "orphan-1",
+        "status": "removed",
+    }
+    assert await send_queue.discard(chat, "t1", "orphan-1") is False

@@ -19,7 +19,8 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { serializeFrontmatter, SkillsView } from "@/views/SkillsView";
+import { SkillsView } from "@/views/SkillsView";
+import { serializeFrontmatter } from "@/lib/skillMdText";
 import { setUiLanguage } from "@/i18n";
 
 interface RouteResult {

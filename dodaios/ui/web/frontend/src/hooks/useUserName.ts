@@ -6,14 +6,16 @@ interface ProfileUser {
 
 /**
  * The person's own name, as the Profile section knows it or the memory has
- * learned it — for the front page greeting and the sidebar footer. Same query key as the Profile view, so the two share one
- * fetch and one cache. Null while loading, on a headless host, or when the
- * profile simply has no name yet; the greeting then drops the name rather
- * than inventing one.
+ * learned it — for the front page greeting and the sidebar footer. Uses its
+ * own query key so its boot-time retry loop never leaves ProfileView's
+ * `["profile"]` query stuck in a loading skeleton when the profile subsystem
+ * returns 503. Null while loading, on a headless host, or when the profile
+ * simply has no name yet; the greeting then drops the name rather than
+ * inventing one.
  */
 export function useUserName(): string | null {
   const { data } = useQuery({
-    queryKey: ["profile"],
+    queryKey: ["profile", "user-name"],
     queryFn: async (): Promise<ProfileUser> => {
       const res = await fetch("/api/profile");
       if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });

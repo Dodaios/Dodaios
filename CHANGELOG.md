@@ -9,7 +9,171 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [7.3.1] — 2026-12-21
+
+This release carries every change of 7.3.0 below, which was tagged but not published.
+
+### Fixed
+
+- Send an edit made in the same second as the last commit to another computer: the copy for a thread there kept the committed version of a file whose size did not change (#2674)
+- Keep the spinners of running chats in the sidebar moving while the window is visible but not focused (#2666)
+
+---
+
+## [7.3.0] — 2026-12-21
+
 ### Added
+
+- Open a GitHub pull request link in its own Pull request tab of the IDE side panel and take it up to the merge there: checks, reviews and line comments, conflicts, ready for review, auto-merge and the merge queue. The tab opens fast, and a server that is older than the app asks for a restart instead of failing (#2658, #2664)
+- Undo and redo chosen edits of a coding chat with a time machine: each reversal is reviewed against the current files, and a conflict needs a decision before anything is written (#2662)
+- Show the whole file with its changes in place in the Changes review (#2661)
+- Choose a project source before connecting a folder in the IDE (#2654)
+- Show installed Ollama models with their tool support, and let agents pick a visible model and a default worker model (#2647)
+- Pick a provider's model on the Agents page and see the exact model ID and upstream error (#2651)
+
+### Changed
+
+- Send only what changed for each turn of a thread on another computer: an unchanged turn sends nothing instead of the whole folder again (#2660)
+- Check a coding session handed over to another provider against a reviewed brief and its files before the new provider takes over (#2656)
+- Harden security across the local API, configuration, git and system calls, trust rules and marketplace plugins (#2640)
+
+### Fixed
+
+- Refuse a connected computer that is really this computer, so a thread never runs here while the app names another computer (#2663)
+- Show the cloud mark, with the computer's name, for every thread that runs on another computer (#2659)
+- Show images an agent inspected with their work group and fold them with the trace (#2657)
+- Read answers aloud in the Agentic IDE with Grok Voice again, and show playback errors (#2655)
+- Keep loading spinners moving in a visible desktop window (#2652)
+- Keep pinned provider and chat models, and show which gateway model a provider Test used (#2651)
+- Close the desktop window on macOS and Linux when the app behind it stops, even without a clean shutdown (#2643)
+- Size API key fields to the settings pane (#2647)
+- Keep a coding agent stopped when Stop is pressed during a provider failover (#2641)
+
+---
+
+## [7.2.1] — 2026-12-17
+
+### Changed
+
+- Maintenance release.
+
+---
+
+## [7.2.0] — 2026-12-17
+
+### Added
+
+- Open the Canopy campus in its own resizable desktop window from the tree button, on a second display when there is one; a repeat click brings the running campus to the front. The base app still starts without an engine or art tools (#2542)
+- Choose where a web link clicked in the desktop app opens: in the app's own browser beside the chat, or in the default browser (#2620)
+- Mark numbered regions on a chat or IDE image and attach comments to the original pixels (#2618)
+- Pick a coding harness for local and cloud Ollama models (#2612)
+- Switch a coding agent to another provider automatically when its provider keeps failing, with a threshold per provider (#2587)
+- Fork an earlier turn of a coding thread into its own checkpoint worktree while newer turns keep running (#2577)
+- Review a thread's edits and working changes beside the conversation (#2576)
+- Merge a ready pull request with one button on the rebuilt Feature reviews page, with links to the agent threads and sync with GitHub (#2572)
+- Browse a coding session's commits by date, with searchable file trees, inline diffs and colors by change status (#2592)
+- Answer up to six coding thread questions in one go: move between them, dictate answers and review them before sending (#2590)
+- See the whole voice call in the call card, with the call's state on its rim (#2571)
+- Copy the edited fields of a draft in a coding chat (#2567)
+
+### Changed
+
+- Keep the app responsive with about twenty coding agents at work: background work now follows what changed instead of the number of agents, and readers that held the interpreter run in a worker process or only when their files change (ADR-0049) (#2599, #2585, #2595, #2603, #2608, #2600, #2568)
+- Show a usable window sooner: the backend starts beside the window, first clicks stay off the serving loop, and long chats mount on demand (#2581)
+- Load the first screen from 15 script files instead of 133 (#2622)
+- Show the list of coding-agent CLIs at once after a restart (#2607)
+- Keep large tool output out of the chat database, in compressed files that read back transparently (#2606)
+- Open a file named in a thread's trace, and the first file after a start, at once with its changes (#2591, #2601)
+- Open the chat image viewer at once from cached previews, and show long or wide pictures readable instead of as a thin strip (#2597, #2574)
+- Open sub-agent chats without waiting for their siblings' history, and show their status accurately on Windows (#2569)
+- Keep Windows dictation responsive while the desktop stalls: a hold ends on the first key lifted, only the captured speech is processed, and the final words are prepared at pauses (#2570, #2582, #2586)
+- Keep the call card visible and open the microphone at pickup, so the first words of a voice call are heard (#2575)
+- Count a coding session's commits from its own agents and their sub-agents, without the history a fork inherited (#2621)
+- Ground agent prompts in domain terminology and measurable outcomes (#2593)
+- Leave new, uncommitted files on this computer when a thread moves elsewhere (#2589)
+- Run one frontend build at a time on a computer (#2610)
+- Remove the cloud bar above the thread composer (#2605)
+
+### Fixed
+
+- Keep both attachments when two dropped images share a file name (#2629)
+- Stop the thinking pet when only delegated work remains, and show how many agents are still at work (#2617)
+- Finish a confirmed turn while its CLI shuts down instead of holding the composer open (#2619)
+- Start "Send now" for a queued message as soon as the agent acknowledges the prompt (#2625)
+- Recover queued actions, close stopped turns and show busy states on the queue buttons (#2588)
+- Fork a coding chat from the selected answer with its history frozen there (#2627)
+- Keep inline visualization controls from covering thread questions (#2626)
+- Show new coding projects under the home folder in the sidebar (#2609)
+- Keep the open coding chat and the sidebar in step when the execution target changes (#2594)
+- Make Continue in Cloud work for large projects and agent worktrees (#2573)
+- Build the frontend on Windows and macOS again, where two call file names differed only in case (#2578)
+
+---
+
+## [7.1.0] — 2026-12-14
+
+### Added
+
+- Jump between your own messages in a coding thread with the prompt rail: one line per message at the conversation's edge, a preview of the message and its answer on hover, and a click or arrow keys to scroll there. It works the same for every coding-agent runner (#2523)
+- See the coding agent's suggested next message greyed in an empty thread composer and take it with the Right Arrow key; it is never sent by itself. It appears for every runner whose CLI reports a suggestion (#2533)
+- Choose the Fast tier for subscription voice reasoning in the OpenAI Live voice settings, and see which tier the provider actually used (#2524)
+
+### Changed
+
+- Keep the native dictation bar responsive: shortcuts reach it at once, microphone and recognition work no longer waits behind other desktop work, live text keeps moving after a slow local preview, and the latest dictated line stays in view in prompt fields (#2528)
+- Document how to coordinate coding agents and review their work in the IDE (#2512)
+- Run pull request checks on drafts too and keep agent previews apart from the local main checkout (#2518)
+- Restore the selected chat at startup without waiting for the terminal grid, and read less from disk while the sidebar and coding view load (#2534)
+
+### Fixed
+
+- Open the app when a click on its icon finds it already running, instead of showing nothing or waiting a minute (#2530)
+- Start the desktop app again when a newer version saved a Live model choice in the settings (#2531)
+- Land at the newest message when you switch to a coding thread, and return to where you were when you had scrolled up (#2526)
+- Start Live voice sessions on supported WebSocket clients and behind WSS, SOCKS or system proxies (#2507)
+- Resolve nested chat file links for the Explorer, editors, Copy path and a scoped Select all (#2502)
+- During a Live voice call, say that a coding-agent link was sent to the chat only after it actually appears there (#2525)
+
+---
+
+## [7.0.2] — 2026-12-14
+
+### Added
+
+- Sharpen persistent user preferences, reconciliation, and opt-out handling (#2485)
+
+### Fixed
+
+- Install the merge train tools from hash-verified wheels in the project lock (#2498)
+- Verify the uv bootstrap wheel by hash for every desktop installer (#2494)
+- Exercise the shipped fixed identity and wake activation API in frozen installers (#2491)
+
+---
+
+## [7.0.1] — 2026-12-13
+
+### Fixed
+
+- Reduce recognition backlog and preserve long spoken turns (#2480)
+
+---
+
+## [7.0.0] — 2026-12-13
+
+### Upgrade notes
+
+- The assistant now uses the name Dodaios in chat, calls and exports. If wake listening is enabled, the offline detector responds to "Dodaios". Changing versions does not turn listening on.
+- Chat file links, local attachments and Git actions now require a connected project, an open workspace or a folder you selected in the native folder picker. Picker access lasts until the app exits. Connect an external worktree separately. Chats without a folder use the private chat workspace. Desktop, Documents and Downloads are no longer searched automatically.
+- The built-in marketplace now focuses on developer tools. Older built-in marketing, music and productivity entries no longer appear in the default catalog. Custom local and community entries are preserved.
+- Voice calls use the current live sessions. If you previously used the retired realtime engine, select a supported live provider in voice settings.
+
+### Added
+
+- Review pull requests, inspect local commits and schedule recurring prompts from the coding workspace.
+- Run Aurora Harbor from the source checkout as a separate viewer. See [the setup guide](Harbor/Harbor.md) for the required Unreal Engine editor and build tools.
+- Review editable message drafts in chat and navigate local image attachments in a gallery.
 
 - Move a coding thread between this computer and SSH computers while it works, and keep the agent's own conversation instead of starting over from a summary (#2393)
 - Add the learning book: one page for everything the assistant learned and changed across its four learning loops, filtered by loop and paged without loss (#2369, #2387)

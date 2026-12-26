@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 import threading
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
@@ -132,6 +132,9 @@ class ThreadState:
     #: ``done``, ``error``, ``cancelled`` or "" (no finished turn).
     outcome: str = ""
 
+    # Optional display data, never part of the status or the replay cursor.
+    preview: tuple[dict[str, Any], ...] = field(default=(), compare=False, repr=False)
+
     def to_dict(self) -> dict[str, Any]:
         return {"waiting_on": self.waiting_on, "needs": self.needs, "outcome": self.outcome}
 
@@ -149,6 +152,9 @@ class _Fold:
         self._commands = OpenCommands()
         self._background: list[str] = []
         self._question = ""
+        self._message: dict[str, Any] | None = None
+        self._card: dict[str, Any] | None = None
+        self._progress: dict[str, Any] | None = None
         self._plan = False
         self._credentials: dict[str, int] = {}
         self._said = ""
@@ -159,7 +165,24 @@ class _Fold:
         payload = event["payload"]
         if payload.get("agent_id"):
             return  # a sub-agent's own events say nothing about the main agent
-        step = _STEPS.get(event["kind"])
+        kind = event["kind"]
+        if kind == "assistant_text" and payload.get("text"):
+            text = str(payload["text"])
+            self._message = {
+                **event,
+                "payload": {
+                    "turn_id": payload.get("turn_id"),
+                    "text": text if len(text) <= 8192 else "..." + text[-8192:],
+                },
+            }
+        elif kind == "question_required":
+            self._card, self._progress = event, None
+        elif self._card and payload.get("question_id") == self._card["payload"].get("question_id"):
+            if kind == "question_progress":
+                self._progress = event
+            elif kind == "question_resolved":
+                self._card, self._progress = None, None
+        step = _STEPS.get(kind)
         if step is not None:
             step(self, payload, int(event["ts_ms"]))
 
@@ -219,12 +242,24 @@ class _Fold:
         self._background = []
         self._commands = OpenCommands()
 
+    def preview(self) -> tuple[dict[str, Any], ...]:
+        if not self._card:
+            return ()
+        events = [self._card]
+        if self._progress:
+            events.append(self._progress)
+        turn_id = self._card["payload"].get("turn_id")
+        if self._message and self._message["payload"].get("turn_id") == turn_id:
+            events.insert(0, self._message)
+        return tuple(sorted(events, key=lambda event: event["seq"]))
+
     def state(self, *, running: bool, now: int) -> ThreadState:
         if running:
             if any(not expires or expires > now for expires in self._credentials.values()):
-                return ThreadState(needs="credential")
-            return ThreadState(waiting_on=self._background or self._commands.waiting_on(now))
-        return ThreadState(needs=self._needs(), outcome=self._outcome)
+                return ThreadState(needs="credential", preview=self.preview())
+            waiting = self._background or self._commands.waiting_on(now)
+            return ThreadState(waiting_on=waiting, preview=self.preview())
+        return ThreadState(needs=self._needs(), outcome=self._outcome, preview=self.preview())
 
     def _needs(self) -> str:
         if self._question:
@@ -256,7 +291,14 @@ _STEPS: Final[dict[str, Callable[[_Fold, dict[str, Any], int], None]]] = {
 }
 
 #: The events the state is read from.
-STATE_KINDS: Final[tuple[str, ...]] = tuple(_STEPS)
+STATE_KINDS: Final[tuple[str, ...]] = (*_STEPS, "question_progress")
+
+# A resting thread reports only outcome, deferred cards and a final question.
+# Exclude tool bodies at the SQL predicate, before SQLite parses any JSON.
+_REST_KINDS: Final = (
+    "turn_started", CLEARED_KIND, "turn_finished", "assistant_text",
+    "question_required", "question_progress", "question_resolved", "plan_ready", "plan_resolved",
+)
 
 
 @dataclass(slots=True)
@@ -274,6 +316,43 @@ class ThreadStates:
         self._lock = threading.Lock()
         self._entries: OrderedDict[str, _Entry] = OrderedDict()
 
+    def _resolve_locked(
+        self,
+        store: AgentChatStore,
+        session: AgentChatSession,
+        last: int,
+        running: bool,
+        now_val: int,
+    ) -> ThreadState:
+        session_id = session.session_id
+        entry = self._entries.get(session_id)
+        if entry is not None and (
+            entry.created_ms != session.created_ms
+            or entry.cleared_seq != session.cleared_seq
+            or last < entry.fold.seq
+        ):
+            entry = None
+        if entry is None:
+            entry = self._opened(session, max(0, last - _REST_TAIL))
+        if running:
+            self._feed(store, session_id, entry.fold, last)
+        elif last > entry.fold.seq:
+            self._feed(store, session_id, entry.fold, last, _REST_KINDS)
+            # A reattached turn needs the commands and credentials we skipped.
+            entry.fold.whole = False
+        if running and not entry.fold.whole:
+            # A turn longer than the tail: its open calls and its wait can
+            # lie anywhere in it.
+            floor, _ = store.latest_turn_window(session_id)
+            entry = self._opened(session, floor)
+            entry.fold.whole = True
+            self._feed(store, session_id, entry.fold, last)
+        self._entries[session_id] = entry
+        self._entries.move_to_end(session_id)
+        while len(self._entries) > self._limit:
+            self._entries.popitem(last=False)
+        return entry.fold.state(running=running, now=now_val)
+
     def read(
         self,
         store: AgentChatStore,
@@ -282,41 +361,52 @@ class ThreadStates:
         running: bool,
         now: int | None = None,
     ) -> ThreadState:
-        session_id = session.session_id
         with self._lock:
-            last = store.last_seq(session_id)
-            entry = self._entries.get(session_id)
-            if entry is not None and (
-                entry.created_ms != session.created_ms
-                or entry.cleared_seq != session.cleared_seq
-                or last < entry.fold.seq
-            ):
-                entry = None
-            if entry is None:
-                entry = self._opened(session, max(0, last - _REST_TAIL))
-            self._feed(store, session_id, entry.fold, last)
-            if running and not entry.fold.whole:
-                # A turn longer than the tail: its open calls and its wait can
-                # lie anywhere in it.
-                floor, _ = store.latest_turn_window(session_id)
-                entry = self._opened(session, floor)
-                entry.fold.whole = True
-                self._feed(store, session_id, entry.fold, last)
-            self._entries[session_id] = entry
-            self._entries.move_to_end(session_id)
-            while len(self._entries) > self._limit:
-                self._entries.popitem(last=False)
-            return entry.fold.state(running=running, now=now_ms() if now is None else now)
+            last = store.last_seq(session.session_id)
+            return self._resolve_locked(
+                store, session, last, running, now_ms() if now is None else now
+            )
+
+    def read_many(
+        self,
+        store: AgentChatStore,
+        sessions: Sequence[AgentChatSession],
+        running_ids: Collection[str],
+        now: int | None = None,
+    ) -> dict[str, ThreadState]:
+        """Batch-read states for many threads with ONE ``last_seqs`` query."""
+        if not sessions:
+            return {}
+        ids = [s.session_id for s in sessions]
+        batch_fn = getattr(store, "last_seqs", None)
+        lasts = (
+            batch_fn(ids)
+            if callable(batch_fn)
+            else {sid: store.last_seq(sid) for sid in ids}
+        )
+        running_set = set(running_ids)
+        now_val = now_ms() if now is None else now
+        out: dict[str, ThreadState] = {}
+        with self._lock:
+            for session in sessions:
+                sid = session.session_id
+                out[sid] = self._resolve_locked(
+                    store, session, int(lasts.get(sid, 0)), sid in running_set, now_val
+                )
+        return out
 
     @staticmethod
     def _opened(session: AgentChatSession, floor: int) -> _Entry:
         return _Entry(_Fold(floor), session.created_ms, session.cleared_seq)
 
     @staticmethod
-    def _feed(store: AgentChatStore, session_id: str, fold: _Fold, last: int) -> None:
+    def _feed(
+        store: AgentChatStore, session_id: str, fold: _Fold, last: int,
+        kinds: tuple[str, ...] = STATE_KINDS,
+    ) -> None:
         if last <= fold.seq:
             return
-        for event in store.list_events_of(session_id, STATE_KINDS, after_seq=fold.seq):
+        for event in store.list_events_of(session_id, kinds, after_seq=fold.seq):
             fold.feed(event)
         # Events of other kinds are read past, so they are not scanned again.
         fold.seq = max(fold.seq, last)

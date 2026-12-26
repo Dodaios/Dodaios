@@ -172,3 +172,35 @@ async def test_a_missing_bus_costs_the_narration_never_the_brief(
 
     assert response.status_code == 200
     assert response.json()["sent"] == "## Task\nDo the thing."
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("compose", [True, False])
+async def test_oversized_order_is_refused_in_full(
+    client: TestClient, registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    compose: bool, dry_run: bool,
+) -> None:
+    from dodaios.agentic_ide import prompt_blueprint
+
+    name = await _live_pane(registry, tmp_path)
+    order = "x" * session_mod.MAX_PROMPT_CHARS + "\nNever overwrite the original."
+
+    async def oversized(*args, **kwargs):
+        return ComposedPrompt(text=order, composed_by="llm")
+
+    monkeypatch.setattr(prompt_composer, "compose", oversized)
+    monkeypatch.setattr(prompt_blueprint, "render_fallback", lambda *_args: order)
+    response = client.post(
+        f"/api/agentic-ide/terminals/{name}/prompt",
+        json={
+            "prompt": "make a copy", "compose": compose, "dry_run": dry_run,
+            "attachments": [{
+                "name": "art.png", "reference": "@art.png", "kind": "image",
+                "detail": "original", "described_by": "vision", "note": "",
+            }],
+        },
+    )
+    assert response.status_code == 422
+    assert "Nothing was sent" in response.json()["detail"]
+    assert registry.session is not None
+    assert registry.session.terminals[0].prompts_sent == 0

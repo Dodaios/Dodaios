@@ -108,22 +108,22 @@ describe("buildMentionCatalog", () => {
 
   it("allocates distinct tags even when both preferred tags are already taken", () => {
     const items = buildMentionCatalog([
-      agent({ agentId: "one", name: "gmail" }),
-      agent({ agentId: "two", name: "plugin:gmail" }),
+      agent({ agentId: "one", name: "gitlab" }),
+      agent({ agentId: "two", name: "plugin:gitlab" }),
       agent({ agentId: "three", name: "Research Assistant" }),
-    ], [cap({ id: "plugin:gmail" })]);
+    ], [cap({ id: "plugin:gitlab" })]);
     expect(new Set(items.map((item) => item.value.toLowerCase())).size).toBe(items.length);
     expect(items.every((item) => !/\s/.test(item.value))).toBe(true);
   });
-  it("tags a plugin as @gmail, not @plugin:gmail", () => {
-    const items = buildMentionCatalog([], [cap({ id: "plugin:gmail", label: "gmail" })]);
+  it("tags a plugin as @gitlab, not @plugin:gitlab", () => {
+    const items = buildMentionCatalog([], [cap({ id: "plugin:gitlab", label: "gitlab" })]);
     expect(items).toEqual([
       expect.objectContaining({
-        value: "gmail",
-        label: "Gmail",
+        value: "gitlab",
+        label: "GitLab",
         kind: "plugin",
         group: "plugins",
-        pinIds: ["plugin:gmail"],
+        pinIds: ["plugin:gitlab"],
         detail: false,
       }),
     ]);
@@ -174,41 +174,41 @@ describe("buildMentionCatalog", () => {
     ]);
   });
 
-  it("shows YouTube Music once, with its skill folded in", () => {
+  it("shows Google Cloud once, with its skill folded in", () => {
     const items = buildMentionCatalog(
       [],
       [
         cap({
-          id: "plugin:youtube_music",
-          label: "youtube_music",
+          id: "plugin:google_cloud",
+          label: "google_cloud",
           one_liner: "Play a song.",
         }),
         cap({
-          id: "skill:plugin-youtube_music",
+          id: "skill:plugin-google_cloud",
           kind: "skill",
-          label: "plugin-youtube_music",
-          one_liner: "Control YouTube Music.",
+          label: "plugin-google_cloud",
+          one_liner: "Control Google Cloud.",
         }),
       ],
     );
     expect(items).toEqual([
       expect.objectContaining({
-        key: "plugin:youtube_music",
-        value: "youtube-music",
-        label: "YouTube Music",
+        key: "plugin:google_cloud",
+        value: "google-cloud",
+        label: "Google Cloud",
         group: "plugins",
-        pinIds: ["plugin:youtube_music", "skill:plugin-youtube_music"],
+        pinIds: ["plugin:google_cloud", "skill:plugin-google_cloud"],
       }),
     ]);
   });
 
   it("keeps an agent's name even when a plugin would want the same tag", () => {
     const items = buildMentionCatalog(
-      [agent({ agentId: "mail-bot", name: "gmail", title: "Inbox" })],
-      [cap({ id: "plugin:gmail", label: "gmail" })],
+      [agent({ agentId: "mail-bot", name: "gitlab", title: "Inbox" })],
+      [cap({ id: "plugin:gitlab", label: "gitlab" })],
     );
-    expect(items.find((i) => i.kind === "agent")?.value).toBe("gmail");
-    expect(items.find((i) => i.kind === "plugin")?.value).toBe("plugin:gmail");
+    expect(items.find((i) => i.kind === "agent")?.value).toBe("gitlab");
+    expect(items.find((i) => i.kind === "plugin")?.value).toBe("plugin:gitlab");
   });
 });
 
@@ -228,7 +228,7 @@ describe("filterMentions", () => {
   const items = buildMentionCatalog(
     [agent({ agentId: "scout", name: "Scout", title: "Research" })],
     [
-      cap({ id: "plugin:gmail", label: "gmail", one_liner: "Read and send mail.", aliases: ["mail"] }),
+      cap({ id: "plugin:gitlab", label: "gitlab", one_liner: "Read and send mail.", aliases: ["mail"] }),
       cap({ id: "plugin:notion", label: "notion", connected: false }),
       cap({ id: "mcp:github/create_issue", label: "create_issue" }),
       cap({ id: "mcp:github/list_issues", label: "list_issues" }),
@@ -241,16 +241,16 @@ describe("filterMentions", () => {
 
   it("on a bare @ lists connected browse rows, not disconnected plugins or MCP tools", () => {
     const values = filterMentions(items, "").map((i) => i.value);
-    expect(values).toEqual(["Scout", "gmail", "github", "sentry", "gh", "search-web"]);
+    expect(values).toEqual(["Scout", "gitlab", "github", "sentry", "gh", "search-web"]);
     expect(values).not.toContain("notion");
     expect(values).not.toContain("github/create_issue");
     expect(values).not.toContain("sentry/create_issue");
   });
 
-  it("finds Gmail by @gmail, @mail and the catalog id", () => {
-    expect(filterMentions(items, "gmail").map((i) => i.value)).toEqual(["gmail"]);
-    expect(filterMentions(items, "mail").map((i) => i.value)).toEqual(["gmail"]);
-    expect(filterMentions(items, "plugin:gmail").map((i) => i.value)).toEqual(["gmail"]);
+  it("finds GitLab by @gitlab, @mail and the catalog id", () => {
+    expect(filterMentions(items, "gitlab").map((i) => i.value)).toEqual(["gitlab"]);
+    expect(filterMentions(items, "mail").map((i) => i.value)).toEqual(["gitlab"]);
+    expect(filterMentions(items, "plugin:gitlab").map((i) => i.value)).toEqual(["gitlab"]);
   });
 
   it("finds a folded plugin by a tool name, and unfolds leftover MCP tools", () => {
@@ -272,7 +272,7 @@ describe("filterMentions", () => {
         cap({
           id: "cli:gws",
           label: "Google Workspace CLI",
-          one_liner: "Google Workspace: Gmail, Drive, Docs, Sheets, Calendar, Tasks, Chat, Slides.",
+          one_liner: "Google Workspace: GitLab, Drive, Docs, Sheets, Calendar, Tasks, Chat, Slides.",
         }),
         cap({
           id: "mcp:notebooklm-mcp/notebook_add_drive",
@@ -302,7 +302,7 @@ describe("filterMentions", () => {
         cap({
           id: "cli:gws",
           label: "gws",
-          one_liner: "Google Workspace CLI — Google Workspace: Gmail, Drive, Docs.",
+          one_liner: "Google Workspace CLI — Google Workspace: GitLab, Drive, Docs.",
         }),
         cap({
           id: "mcp:notebooklm-mcp/notebook_add_drive",
@@ -324,8 +324,8 @@ describe("filterMentions", () => {
     const catalog = buildMentionCatalog(
       [agent({ agentId: "nala", name: "Nala", title: "X-Marketing Lead & Growth Specialist" })],
       [
-        cap({ id: "plugin:x", label: "X (Twitter)", one_liner: "Read posts and mentions" }),
-        cap({ id: "plugin:dropbox", label: "Dropbox", one_liner: "Find files" }),
+        cap({ id: "plugin:figma", label: "Figma", one_liner: "Read posts and mentions" }),
+        cap({ id: "plugin:discord", label: "Discord", one_liner: "Find files" }),
       ],
       [
         { name: "codex", display_name: "Codex", installed: true, version: null, install_command: null },
@@ -336,9 +336,9 @@ describe("filterMentions", () => {
         },
       ],
     );
-    expect(filterMentions(catalog, "x").map((i) => i.value)).toEqual(["x"]);
+    expect(filterMentions(catalog, "f").map((i) => i.value)).toEqual(["figma"]);
     expect(filterMentions(catalog, "g").map((i) => i.value)).toEqual(["grok-build"]);
-    expect(filterMentions(catalog, "d").map((i) => i.value)).toEqual(["dropbox"]);
+    expect(filterMentions(catalog, "d").map((i) => i.value)).toEqual(["discord"]);
   });
 });
 
@@ -346,7 +346,7 @@ describe("groupMentions / mentionsInText / mentionToken", () => {
   const items = buildMentionCatalog(
     [agent({ agentId: "scout", name: "Scout", title: "Research" })],
     [
-      cap({ id: "plugin:gmail", label: "gmail" }),
+      cap({ id: "plugin:gitlab", label: "gitlab" }),
       cap({ id: "mcp:github/create_issue" }),
       cap({ id: "mcp:github/list_issues" }),
     ],
@@ -359,10 +359,10 @@ describe("groupMentions / mentionsInText / mentionToken", () => {
     ]);
   });
 
-  it("pins @gmail to the plugin id and @github to every GitHub capability", () => {
-    const named = mentionsInText("please check @gmail and ping @github", items);
+  it("pins @gitlab to the plugin id and @github to every GitHub capability", () => {
+    const named = mentionsInText("please check @gitlab and ping @github", items);
     expect(named.pinIds).toEqual([
-      "plugin:gmail",
+      "plugin:gitlab",
       "mcp:github/create_issue",
       "mcp:github/list_issues",
     ]);

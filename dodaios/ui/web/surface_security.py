@@ -275,17 +275,45 @@ def _iter_values(value: str | Iterable[str] | None) -> tuple[str, ...]:
     return tuple(str(item) for item in value)
 
 
-def _headers(scope: Scope, name: str) -> list[str]:
-    wanted = name.lower().encode("latin-1")
-    values: list[str] = []
-    for raw_name, raw_value in scope.get("headers", ()):
-        if bytes(raw_name).lower() != wanted:
+_HEADER_INDEX_CACHE = threading.local()
+
+
+def _header_index(scope: Scope) -> dict[bytes, list[str]]:
+    """Build a single-pass header map per ASGI request without mutating ``scope``."""
+    raw_headers = scope.get("headers", ())
+    cached = getattr(_HEADER_INDEX_CACHE, "entry", None)
+    try:
+        raw_len = len(raw_headers)
+    except TypeError:  # non-sized header iterable skips single-pass cache
+        raw_len = -1
+    if cached is not None and cached[0] is raw_headers and cached[1] == raw_len:
+        return cached[2]
+
+    index: dict[bytes, list[str]] = {}
+    bad: set[bytes] = set()
+    for raw_name, raw_value in raw_headers:
+        key = bytes(raw_name).lower()
+        if key in bad:
             continue
         try:
-            values.append(bytes(raw_value).decode("latin-1").strip())
+            val = bytes(raw_value).decode("latin-1").strip()
         except (AttributeError, UnicodeDecodeError):
-            return []
-    return values
+            bad.add(key)
+            index.pop(key, None)
+            continue
+        bucket = index.get(key)
+        if bucket is None:
+            index[key] = [val]
+        else:
+            bucket.append(val)
+    if raw_len >= 0:
+        _HEADER_INDEX_CACHE.entry = (raw_headers, raw_len, index)
+    return index
+
+
+def _headers(scope: Scope, name: str) -> list[str]:
+    values = _header_index(scope).get(name.lower().encode("latin-1"))
+    return list(values) if values else []
 
 
 def _single_header(scope: Scope, name: str) -> str | None:
@@ -563,13 +591,11 @@ _RELAY_INDICATOR_HEADERS = (
     "true-client-ip",
     "fly-client-ip",
 )
+_RELAY_INDICATOR_BYTES = frozenset(name.encode("latin-1") for name in _RELAY_INDICATOR_HEADERS)
 
 
 def _relay_indicator_present(scope: Scope) -> bool:
-    for name in _RELAY_INDICATOR_HEADERS:
-        if _headers(scope, name):
-            return True
-    return False
+    return not _RELAY_INDICATOR_BYTES.isdisjoint(_header_index(scope))
 
 
 def foreign_site_initiated(scope: Scope) -> bool:
@@ -1087,6 +1113,8 @@ class SurfaceSecurity:
         best-effort sync lets its route-local WebSocket guards recognize tokens
         issued while only the dependency-light holding app existed.
         """
+        if not self._local_session_tokens:
+            return
         module = sys.modules.get("dodaios.ui.web.missions_auth")
         register = getattr(module, "register_token", None) if module is not None else None
         if not callable(register):

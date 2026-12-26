@@ -1,4 +1,4 @@
-import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentRailPreferences } from "@/components/agentchat/agentRailPreferences";
 import type { CuratedModel } from "@/lib/agentChatApi";
@@ -8,13 +8,22 @@ import { AgentModelPicker } from "./ThreadPickers";
 
 vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
 
+/** jsdom has no PointerEvent; without it a fired pointer event loses its coordinates and button. */
+class PointerEventStub extends MouseEvent {
+  pointerId: number;
+  constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 1; }
+}
+
 beforeEach(() => {
+  vi.stubGlobal("PointerEvent", PointerEventStub);
   window.localStorage.clear();
   HTMLElement.prototype.scrollIntoView = vi.fn();
 });
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   useAgentRailPreferences.setState({ favoritesOnly: false, favorites: [], hidden: [] });
   window.localStorage.clear();
 });
@@ -48,22 +57,31 @@ const row = (name: string) => rows().find((entry) => entry.textContent?.includes
 const star = (name: string) => fireEvent.click(within(row(name)).getByTestId("composer-model-star"));
 const rail = (id: string) => screen.getByTestId(`composer-model-rail-${id}`);
 
-/** Drags one row onto the upper or lower half of another, as a mouse would. */
-function drag(name: string, target: string, half: "upper" | "lower") {
-  const types: string[] = [];
-  const dataTransfer = { types, setData: (type: string) => types.push(type), getData: () => "", effectAllowed: "", dropEffect: "" };
-  const onto = row(target);
-  vi.spyOn(onto, "getBoundingClientRect").mockReturnValue({ top: 100, height: 40 } as DOMRect);
-  const at = (kind: "dragOver" | "drop") => {
-    const event = createEvent[kind](onto, { dataTransfer });
-    Object.defineProperty(event, "clientY", { value: half === "upper" ? 105 : 135 });
-    fireEvent(onto, event);
-  };
-  fireEvent.dragStart(row(name), { dataTransfer });
-  at("dragOver");
-  expect(screen.getByTestId("thread-model-picker-drop")).toBeDefined();
-  at("drop");
-  expect(screen.queryByTestId("thread-model-picker-drop")).toBeNull();
+const LEFT = 0;
+const RIGHT = 2;
+
+/** Holds `item` and moves the pointer onto `target`, both 40 px tall in one column. */
+function hold(item: HTMLElement, target: HTMLElement, button = LEFT) {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const top = Array.from(this.parentElement?.children ?? []).indexOf(this) * 40;
+    return { top, bottom: top + 40, height: 40, left: 0, right: 300, width: 300 } as DOMRect;
+  });
+  const middle = (element: HTMLElement) => element.getBoundingClientRect().top + 20;
+  const buttons = button === RIGHT ? 2 : 1;
+  fireEvent.pointerDown(item, { button, buttons, clientY: middle(item) });
+  fireEvent.pointerMove(item, { button: -1, buttons, clientY: middle(target) });
+}
+
+/** Lets go: a left release also clicks, a right one asks for the menu. */
+function letGo(item: HTMLElement, button = LEFT) {
+  fireEvent.pointerUp(item, { button, buttons: 0 });
+  if (button === RIGHT) fireEvent.contextMenu(item);
+  else fireEvent.click(item);
+}
+
+function drag(item: HTMLElement, target: HTMLElement, button = LEFT) {
+  hold(item, target, button);
+  letGo(item, button);
 }
 
 describe("IDE model list", () => {
@@ -105,9 +123,9 @@ describe("IDE model list", () => {
 
   it("keeps the order rows are dragged into, and puts a new model in its ranked place", () => {
     open([NEON, HYDROGEN, OPUS]);
-    drag("Opus", "Neon", "upper");
+    drag(row("Opus"), row("Neon"));
     expect(names()).toEqual(["Claude Opus 5.5", "Gemini 4 Neon", "Gemini 4 Hydrogen"]);
-    drag("Neon", "Hydrogen", "lower");
+    drag(row("Neon"), row("Hydrogen"));
     expect(names()).toEqual(["Claude Opus 5.5", "Gemini 4 Hydrogen", "Gemini 4 Neon"]);
     cleanup();
     // The next time, the CLI also lists Carbon, its new strongest model.
@@ -120,10 +138,60 @@ describe("IDE model list", () => {
     star("Carbon");
     star("Opus");
     fireEvent.click(rail("favorites"));
-    drag("Opus", "Carbon", "upper");
+    drag(row("Opus"), row("Carbon"));
     expect(names()).toEqual(["Claude Opus 5.5", "Gemini 4 Carbon"]);
     fireEvent.click(rail("favorites"));
     expect(names()).toEqual(["Claude Opus 5.5", "Gemini 4 Neon", "Gemini 4 Hydrogen", "Gemini 4 Carbon"]);
+  });
+
+  it("drags with the right button too, without picking a model or opening a menu", () => {
+    const { onPick } = open([NEON, HYDROGEN, OPUS]);
+    const menu = vi.fn();
+    document.addEventListener("contextmenu", menu);
+    drag(row("Neon"), row("Hydrogen"), RIGHT);
+    expect(names()).toEqual(["Gemini 4 Hydrogen", "Gemini 4 Neon", "Claude Opus 5.5"]);
+    drag(row("Neon"), row("Hydrogen"));
+    expect(names()).toEqual(["Gemini 4 Neon", "Gemini 4 Hydrogen", "Claude Opus 5.5"]);
+    document.removeEventListener("contextmenu", menu);
+    expect(menu).not.toHaveBeenCalled();
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it("puts the held row back on Escape and keeps the list open", () => {
+    open([NEON, HYDROGEN, OPUS]);
+    const held = row("Neon");
+    hold(held, row("Opus"), RIGHT);
+    expect(held.style.transform).toBe("translateY(80px)");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(held.style.transform).toBe("");
+    letGo(held, RIGHT);
+    expect(names()).toEqual(["Gemini 4 Neon", "Gemini 4 Hydrogen", "Claude Opus 5.5"]);
+  });
+
+  it("reorders the agents, also while the star filter hides some", () => {
+    const agents = () => within(screen.getByTestId("composer-model-rail")).getAllByRole("button")
+      .map((mark) => mark.dataset.sortId).filter(Boolean);
+    const providers = [...providersWith([NEON]), { id: "kimi", family: "kimi", label: "Kimi", cli_installed: true, connected: true, curated_models: [{ id: "k3", label: "K3" }] }] as ProviderOption[];
+    useAgentRailPreferences.setState({ favoritesOnly: true, favorites: [modelAccessFamily("antigravity"), modelAccessFamily("kimi")] });
+    render(<AgentModelPicker providers={providers} liveModels={{}} onPick={vi.fn()}
+      draft={{ provider: "antigravity", model: "gemini-4-neon" } as ComposerDraft} lockedProvider={null} />);
+    fireEvent.click(screen.getByTestId("thread-model-picker"));
+    expect(agents()).toEqual(["antigravity", "kimi"]);
+    drag(rail("kimi"), rail("antigravity"), RIGHT);
+    expect(agents()).toEqual(["kimi", "antigravity"]);
+    fireEvent.click(rail("favorites"));
+    expect(agents()).toEqual(["kimi", "codex", "antigravity"]);
+  });
+
+  it("opens an agent's menu on the release where the system asks for it on the press", () => {
+    open();
+    const mark = rail("antigravity");
+    const menu = () => screen.queryByRole("group", { name: "Antigravity" });
+    fireEvent.pointerDown(mark, { button: RIGHT, buttons: 2 });
+    fireEvent.contextMenu(mark, { button: RIGHT });
+    expect(menu()).toBeNull();
+    fireEvent.pointerUp(mark, { button: RIGHT, buttons: 0 });
+    expect(menu()).not.toBeNull();
   });
 
   it("moves a row with Alt+Arrow and puts the ranking back from the agent's menu", () => {

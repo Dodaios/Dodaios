@@ -31,6 +31,8 @@ export interface ScmStatus {
   detached: boolean;
   unborn: boolean;
   upstream: string;
+  local_only?: boolean;
+  push_remote?: string;
   ahead: number;
   behind: number;
   operation: "" | "merge" | "rebase" | "cherry-pick" | "revert" | "bisect";
@@ -138,7 +140,8 @@ export interface Stash {
   date: number;
 }
 
-const BASE = "/api/agentic-ide/git/scm";
+const GIT = "/api/agentic-ide/git";
+const BASE = GIT + "/scm";
 
 async function failure(res: Response): Promise<GitApiError> {
   if (res.status === 404) {
@@ -166,11 +169,18 @@ async function failure(res: Response): Promise<GitApiError> {
   return new GitApiError(fill(translate("shell_errors.git_request_failed"), { status: res.status }), "failed");
 }
 
-async function get<T>(path: string, params: Record<string, string | number>, signal?: AbortSignal): Promise<T> {
+async function get<T>(path: string, params: Record<string, string | number>, signal?: AbortSignal, base = BASE): Promise<T> {
   const query = new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])).toString();
-  const res = await fetch(`${BASE}${path}?${query}`, { signal });
+  const res = await fetch(`${base}${path}?${query}`, { signal });
   if (!res.ok) throw await failure(res);
   return (await res.json()) as T;
+}
+
+const historyEvents = new EventTarget();
+
+export function onHistoryChange(listener: () => void) {
+  historyEvents.addEventListener("change", listener);
+  return () => historyEvents.removeEventListener("change", listener);
 }
 
 async function post<T = { ok: true }>(path: string, body: object): Promise<T> {
@@ -180,10 +190,49 @@ async function post<T = { ok: true }>(path: string, body: object): Promise<T> {
     body: JSON.stringify(body),
   });
   if (!res.ok) throw await failure(res);
+  if (["/commit", "/undo-commit", "/checkout", "/merge", "/pull", "/sync", "/rebase", "/cherry-pick", "/revert", "/operation"].includes(path)) {
+    historyEvents.dispatchEvent(new Event("change"));
+  }
   return (await res.json()) as T;
 }
 
+// A desktop window can receive newer JavaScript while its server is still running.
+// Locate the last page by offset instead of transferring every commit. On the next
+// read start at the previous end, so an unchanged or growing history takes one page.
+const previousCounts = new Map<string, number>();
+
+async function commitCount(workspace_id: string, signal?: AbortSignal): Promise<{ count: number }> {
+  try {
+    return await get<{ count: number }>("/commit-count", { workspace_id }, signal);
+  } catch (error) {
+    if (!(error instanceof GitApiError) || error.code !== "unavailable") throw error;
+  }
+
+  const size = 200;
+  let low = 0;
+  let high: number | undefined;
+  let offset = Math.max(0, (previousCounts.get(workspace_id) ?? 0) - 1);
+  let head: string | undefined;
+  for (let probe = 0; probe < 40; probe++) {
+    const page = await get<GraphPage>("/graph", { workspace_id, scope: "current", skip: offset, limit: size }, signal);
+    if ((head !== undefined && page.head !== head) || (page.more && !page.commits.length)) break;
+    head = page.head;
+    if (!page.more && (page.commits.length || offset === 0)) {
+      const count = offset + page.commits.length;
+      previousCounts.set(workspace_id, count);
+      return { count };
+    }
+    if (page.more) low = offset + page.commits.length;
+    else high = offset;
+    offset = high === undefined ? low * 2 : low + Math.floor((high - low) / (size * 2)) * size;
+  }
+  throw new GitApiError(translate("common.request_failed"), "changed");
+}
+
 export const scmApi = {
+  commitCount,
+  threadCommits: (session_id: string, signal?: AbortSignal) =>
+    get<GraphCommit[]>("/thread-commits", { session_id }, signal, GIT),
   status: (workspace_id: string, signal?: AbortSignal) => get<ScmStatus>("/status", { workspace_id }, signal),
   refs: (workspace_id: string) => get<{ current: string; refs: ScmRef[] }>("/refs", { workspace_id }),
   graph: (workspace_id: string, scope: GraphScope, skip: number, limit: number, signal?: AbortSignal) =>
@@ -211,13 +260,18 @@ export const scmApi = {
     options: { amend?: boolean; all_changes?: boolean; include_untracked?: boolean; signoff?: boolean; no_verify?: boolean; allow_empty?: boolean } = {},
   ) => post<{ ok: true; commit: string }>("/commit", { workspace_id, message, ...options }),
   undoCommit: (workspace_id: string) => post<{ ok: true; message: string }>("/undo-commit", { workspace_id }),
+  generateCommitMessage: (workspace_id: string) =>
+    post<{ ok: true; message: string; used_ai: boolean; files_considered: number }>(
+      "/generate-commit-message",
+      { workspace_id },
+    ),
   operation: (workspace_id: string, action: "continue" | "abort") => post("/operation", { workspace_id, action }),
 
   fetch: (workspace_id: string, options: { remote?: string; prune?: boolean; all_remotes?: boolean } = {}) =>
     post("/fetch", { workspace_id, ...options }),
   pull: (workspace_id: string, options: { rebase?: boolean; remote?: string; branch?: string } = {}) =>
     post("/pull", { workspace_id, ...options }),
-  push: (workspace_id: string, options: { remote?: string; force?: boolean; tags?: boolean } = {}) =>
+  push: (workspace_id: string, options: { remote?: string; force?: boolean; tags?: boolean; reviewed_branch?: string } = {}) =>
     post<{ ok: true; upstream: string }>("/push", { workspace_id, ...options }),
   pushTags: (workspace_id: string, remote = "") => post("/push-tags", { workspace_id, remote }),
   sync: (workspace_id: string, rebase = false) => post("/sync", { workspace_id, rebase }),

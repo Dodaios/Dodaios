@@ -65,7 +65,7 @@ pages:
     file: docs/product/start-here/first-run-setup.md
     title: Complete First-Run Setup
     diataxis: tutorial
-    summary: Your pet explains the app, then you add one key, connect a subscription, pick a wake word and try ten first steps.
+    summary: Your pet explains the app, then you add one key, connect a subscription, choose voice activation and try ten first steps.
     authoritative_sources:
       - dodaios/ui/web/frontend/src/components/onboarding/setup/SetupTour.tsx
       - dodaios/ui/web/frontend/src/components/onboarding/setup/setupSteps.ts
@@ -130,7 +130,8 @@ pages:
     summary: Start a voice conversation, follow each listening and reply state, and end the call safely on desktop or in the browser.
     authoritative_sources:
       - dodaios/speech/pipeline.py
-      - dodaios/realtime/session.py
+      - dodaios/live/session.py
+      - dodaios/live/native.py
       - dodaios/ui/web/voice_runtime.py
     related:
       - voice-conversations
@@ -171,7 +172,8 @@ pages:
     summary: Understand how a realtime voice call handles spoken questions, actions, privacy, interruptions, and failures.
     authoritative_sources:
       - dodaios/speech/pipeline.py
-      - dodaios/realtime/session.py
+      - dodaios/live/session.py
+      - dodaios/live/native.py
       - dodaios/realtime/factory.py
       - dodaios/core/turn_language.py
     related:
@@ -345,12 +347,12 @@ pages:
     file: docs/product/personalize-and-connect/audio-and-wake-word.md
     title: Audio Devices and Wake Word
     diataxis: howto
-    summary: Choose a microphone and speaker, set a wake phrase, and tune reliable hands-free listening.
+    summary: Choose a microphone and speaker, enable offline detection of Dodaios and check the microphone level.
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/settings/AudioDevicesGroup.tsx
       - dodaios/ui/web/frontend/src/views/SettingsView.tsx
       - dodaios/speech/wake_phrase.py
-      - dodaios/plugins/wake/openwakeword_provider.py
+      - dodaios/plugins/wake/dodaios_provider.py
       - docs/local-wakeword/USER-GUIDE-WAKE-WORD.md
     related:
       - voice-conversations
@@ -372,7 +374,6 @@ pages:
       - dodaios/ui/web/frontend/src/views/settings/LanguagesGroup.tsx
       - dodaios/ui/web/frontend/src/views/ApiKeysView.tsx
       - dodaios/core/turn_language.py
-      - dodaios/plugins/tts/grok_voice_tts.py
       - dodaios/realtime/factory.py
     related:
       - voice-conversations
@@ -460,7 +461,6 @@ pages:
       - dodaios/speech/local_install.py
       - dodaios/plugins/brain/ollama.py
       - dodaios/plugins/brain/local_openai.py
-      - dodaios/plugins/stt/nemotron_local.py
       - dodaios/plugins/tts/piper_local.py
     related:
       - providers-and-api-keys
@@ -767,7 +767,7 @@ pages:
       - dodaios/ui/web/frontend/src/views/PluginsView.tsx
       - dodaios/ui/web/marketplace_routes.py
       - dodaios/marketplace/seed_catalog.json
-      - dodaios/marketplace/usage_cards/home_assistant.md
+      - dodaios/marketplace/usage_cards/github.md
       - dodaios/plugins/tool/home_assistant_rest.py
     related:
       - plugins

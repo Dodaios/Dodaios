@@ -32,7 +32,9 @@ vi.mock("@/components/layout/Sidebar", () => ({
   // App.tsx remembers the sidebar width under this key, so the mock has to
   // carry it too or the shell throws before it renders anything.
   SIDEBAR_WIDTH_STORAGE_KEY: "jarvis.sidebar.width.v3",
-  Sidebar: () => <aside data-testid="sidebar" />,
+  Sidebar: ({ railOnly = false }: { railOnly?: boolean }) => (
+    <aside data-testid="sidebar" data-rail-only={railOnly ? "true" : "false"} />
+  ),
 }));
 vi.mock("@/components/layout/PaneResizer", () => ({
   PaneResizer: () => <div data-testid="sidebar-resizer" />,
@@ -85,6 +87,19 @@ describe("App shell", () => {
     act(() => useEventStore.setState({ activeSection: "profile" }));
     expect(screen.getByTestId("sidebar")).toBeTruthy();
   });
+
+  it.each(["plugins", "mcps", "skills"] as const)(
+    "keeps the unified sidebar visible while %s floats over the app",
+    (section) => {
+      render(<App />);
+      expect(screen.getByTestId("sidebar")).toBeTruthy();
+      expect(screen.getByTestId("sidebar-resizer")).toBeTruthy();
+
+      act(() => useEventStore.setState({ activeSection: section }));
+      expect(screen.getByTestId("sidebar")).toBeTruthy();
+      expect(screen.getByTestId("sidebar-resizer")).toBeTruthy();
+    },
+  );
 
   it("offers the same sidebar and the same drag seam on every page", () => {
     render(<App />);

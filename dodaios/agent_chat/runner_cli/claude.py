@@ -55,7 +55,7 @@ def warm_claude_capabilities() -> None:
     claude_cli_supports_allow_bypass(prefix)
 
 
-def claude_control_init() -> str:
+def claude_control_init(*, prompt_suggestions: bool = False) -> str:
     """The handshake that turns Claude Code's control protocol on.
 
     Without it, ``--permission-prompt-tool stdio`` is a flag the CLI accepts
@@ -68,18 +68,112 @@ def claude_control_init() -> str:
 
     ``hooks: null`` says this client registers none of its own — the CLI's
     configured hooks still run.
+
+    ``promptSuggestions`` asks the CLI for its predicted next message after a
+    turn (a ``prompt_suggestion`` line, ``claude_stream.py``). It is a field
+    of the handshake, not a flag: a CLI from before the feature ignores it.
     """
+    request: dict[str, Any] = {"subtype": "initialize", "hooks": None}
+    if prompt_suggestions:
+        request["promptSuggestions"] = True
     return (
         json.dumps(
             {
                 "type": "control_request",
                 "request_id": "jarvis-init",
-                "request": {"subtype": "initialize", "hooks": None},
+                "request": request,
             },
             ensure_ascii=False,
         )
         + "\n"
     )
+
+
+#: Request id prefix for Claude Code's native ``generate_session_title`` control call.
+CLAUDE_TITLE_REQUEST_PREFIX: Final[str] = "jarvis-title-"
+
+#: Leading harness XML blocks that must never be fed as a session's topic text.
+_HARNESS_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:<jarvis_[a-z0-9_]+>.*?</jarvis_[a-z0-9_]+>\s*)+",
+    re.IGNORECASE | re.DOTALL,
+)
+
+#: Max characters sent as ``description`` to ``generate_session_title``.
+_CLAUDE_TITLE_DESC_MAX: Final[int] = 2000
+
+
+def clean_claude_title_description(text: str) -> str:
+    """Extract clean user intent for Claude Code's ``generate_session_title`` control request.
+
+    Strips leading Dodaios harness XML blocks and ``/goal`` command prefix while
+    skipping bare single-word slash commands (``/compact``, ``/clear``) that
+    carry no topic to title.
+    """
+    cleaned = _HARNESS_BLOCK_RE.sub("", text or "").strip()
+    if not cleaned:
+        return ""
+    if opens_with_command(cleaned):
+        parts = cleaned.split(None, 1)
+        if len(parts) < 2 or not parts[1].strip():
+            return ""
+        cleaned = parts[1].strip()
+    collapsed = " ".join(cleaned.split())
+    return collapsed[:_CLAUDE_TITLE_DESC_MAX]
+
+
+def claude_title_request(request_id: str, description: str, *, persist: bool = True) -> str:
+    """Build a ``generate_session_title`` control request for Claude Code's stdio protocol.
+
+    In headless ``--print --input-format stream-json --output-format stream-json``
+    mode, Claude Code skips its interactive TUI auto-titler unless the host asks
+    over the control channel. With ``persist=True`` Claude Code calls its own
+    native title generator on the user's account, writes an ``ai-title`` record
+    to the transcript JSONL, and returns ``{"title": "..."}`` in the matching
+    ``control_response``.
+    """
+    return (
+        json.dumps(
+            {
+                "type": "control_request",
+                "request_id": request_id,
+                "request": {
+                    "subtype": "generate_session_title",
+                    "description": description,
+                    "persist": persist,
+                },
+            },
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
+
+
+def claude_reported_title(obj: dict[str, Any], request_id: str = "") -> tuple[bool, str]:
+    """Extract ``(matched, title)`` from a ``control_response`` to ``generate_session_title``.
+
+    Returns ``(True, title)`` when ``obj`` answers our title request (with
+    ``title == ""`` on error or ``null`` so the caller stops waiting cleanly),
+    and ``(False, "")`` for any other control response (such as ``jarvis-init``).
+    """
+    if obj.get("type") != "control_response":
+        return False, ""
+    inner = obj.get("response")
+    if not isinstance(inner, dict):
+        return False, ""
+    rid = str(inner.get("request_id") or "")
+    if request_id:
+        if rid != request_id:
+            return False, ""
+    elif not rid.startswith(CLAUDE_TITLE_REQUEST_PREFIX):
+        return False, ""
+    if inner.get("subtype") != "success":
+        return True, ""
+    body = inner.get("response")
+    if not isinstance(body, dict):
+        return True, ""
+    from dodaios.core.native_title import clean_native_title
+
+    return True, clean_native_title(body.get("title"))
 
 
 #: How long Claude Code gets to answer the handshake of a command-list probe.
@@ -217,46 +311,98 @@ _CLAUDE_SHELL_TOOLS: Final[frozenset[str]] = frozenset({"Bash", "PowerShell"})
 _SHELL_CHAINING: Final[tuple[str, ...]] = (";", "&", "|", "<", ">", "`", "$(", "\n", "\r")
 
 
-def claude_rules_cover(rules: Iterable[dict[str, Any]], tool_name: str, tool_input: Any) -> bool:
+def _edit_target_within_cwd(tool_input: Any, cwd: str | Path | None) -> bool:
+    """True when no cwd check applies or an edit tool target resolves inside ``cwd``."""
+    if cwd is None or not isinstance(tool_input, dict):
+        return True
+    raw_target = tool_input.get("file_path") or tool_input.get("path")
+    if not isinstance(raw_target, str) or not raw_target.strip():
+        return False
+    base = Path(cwd).expanduser().resolve()
+    target = Path(raw_target.strip()).expanduser()
+    if not target.is_absolute():
+        target = base / target
+    try:
+        return target.resolve().is_relative_to(base)
+    except (OSError, ValueError) as exc:
+        log.debug("claude_rules_cover: could not resolve edit target %s: %s", raw_target, exc)
+        return False
+
+
+def _rule_entry_matches(entry: Any, tool_name: str, command: str) -> bool:
+    """Return True when one allow-rule entry matches ``tool_name`` / ``command``."""
+    from fnmatch import fnmatchcase
+
+    if not isinstance(entry, dict) or entry.get("toolName") != tool_name:
+        return False
+    content = str(entry.get("ruleContent") or "").strip()
+    if not content:
+        return True
+    if tool_name not in _CLAUDE_SHELL_TOOLS or not command:
+        return False
+    if any(mark in command for mark in _SHELL_CHAINING):
+        return False
+    pattern = content[:-2] + " *" if content.endswith(":*") else content
+    return command == content or command == pattern.removesuffix(" *") or fnmatchcase(
+        command, pattern
+    )
+
+
+_CLAUDE_PLAN_READ_TOOLS: Final[frozenset[str]] = frozenset(
+    {"Read", "Glob", "Grep", "LS", "Ls", "NotebookRead", "WebSearch", "ToolSearch"}
+)
+
+
+def _mode_blocks_auto_allow(permission_mode: str | None, tool_name: str) -> bool:
+    """True when ``permission_mode`` forbids auto-allowing ``tool_name``."""
+    mode_norm = (permission_mode or "").strip().lower()
+    if mode_norm in {"always_ask", "always-ask"}:
+        return True
+    if mode_norm in {"plan", "read-only", "readonly"}:
+        return tool_name not in _CLAUDE_PLAN_READ_TOOLS
+    return False
+
+
+def claude_rules_cover(
+    rules: Iterable[dict[str, Any]],
+    tool_name: str,
+    tool_input: Any,
+    *,
+    permission_mode: str | None = "",
+    cwd: str | Path | None = None,
+) -> bool:
     """Whether a rule from an earlier "Always allow" in this session covers a call.
 
     Every turn is a new CLI process that has not heard of the session rule an
     earlier card handed its predecessor, so the runner answers the repeat
     itself. Only what the rule clearly covers
     is answered: the whole tool, a shell command prefix, or the edit tools of
-    an "accept edits" mode. Anything else asks again (the safe side).
+    an "accept edits" mode (contained inside ``cwd`` when provided). Anything
+    else asks again (the safe side). Never auto-approves mutating/shell tools
+    in ``plan`` or ``read-only`` modes, and never auto-approves anything in
+    ``always_ask`` mode.
     """
-    from fnmatch import fnmatchcase
+    if _mode_blocks_auto_allow(permission_mode, tool_name):
+        return False
 
-    command = ""
-    if isinstance(tool_input, dict):
-        command = str(tool_input.get("command") or "").strip()
+    command = str(tool_input.get("command") or "").strip() if isinstance(tool_input, dict) else ""
     for rule in rules:
         if not isinstance(rule, dict):
             continue
         kind = rule.get("type")
         if kind == "setMode":
             # Only "accept edits" is a mode a card may grant (``_CARD_SESSION_MODES``).
-            mode = rule.get("mode")
-            if mode == "acceptEdits" and tool_name in _CLAUDE_EDIT_TOOLS:
+            if (
+                rule.get("mode") == "acceptEdits"
+                and tool_name in _CLAUDE_EDIT_TOOLS
+                and _edit_target_within_cwd(tool_input, cwd)
+            ):
                 return True
             continue
         if kind not in ("addRules", "replaceRules") or rule.get("behavior") != "allow":
             continue
-        for entry in rule.get("rules") or ():
-            if not isinstance(entry, dict) or entry.get("toolName") != tool_name:
-                continue
-            content = str(entry.get("ruleContent") or "").strip()
-            if not content:
-                return True
-            if tool_name in _CLAUDE_SHELL_TOOLS and command:
-                if any(mark in command for mark in _SHELL_CHAINING):
-                    continue
-                pattern = content[:-2] + " *" if content.endswith(":*") else content
-                if command == content or command == pattern.removesuffix(" *"):
-                    return True
-                if fnmatchcase(command, pattern):
-                    return True
+        if any(_rule_entry_matches(entry, tool_name, command) for entry in rule.get("rules") or ()):
+            return True
     return False
 
 
@@ -516,6 +662,9 @@ def plan_claude(
         env=dodaios_harness.apply_env(_rc._account_env("claude")),
         thinking_summaries=True,
         tool_summaries=True,
+        # A coding thread's composer offers the agent's guess at the next
+        # message. An assistant's chat is a conversation, not a list of steps.
+        prompt_suggestions=identity is None,
     )
 
 
@@ -597,6 +746,7 @@ def _plan_claude_code(
     env: dict[str, str],
     thinking_summaries: bool = False,
     tool_summaries: bool = False,
+    prompt_suggestions: bool = False,
     ladder: str = "claude-cli",
 ) -> CliPlan:
     # GLM runs this binary with its own ladder (acceptEdits, no Auto).
@@ -655,11 +805,8 @@ def _plan_claude_code(
 
     if thinking_summaries and claude_cli_thinking_display_known(prefix):
         argv += ["--thinking-display", "summarized"]
-    # Jarvis' own tools, and the identity that says when to use them. Both are
-    # skipped when the app cannot offer them (no control key, server not bound
-    # yet) — the session then behaves exactly as it did before. On the Jarvis
-    # surface the identity is Jarvis' whole head, in a FILE: argv cannot carry
-    # it on Windows (32 767 characters for the whole command line).
+    # Mount the assistant's identity file only with its tools. When the server
+    # is still starting, the conversation can travel separately over stdin.
     mcp_config = dodaios_harness.mcp_config_json(identity.session_id if identity else None)
     if mcp_config:
         argv += ["--mcp-config", _json_flag_value(prefix, mcp_config)]
@@ -674,9 +821,8 @@ def _plan_claude_code(
             argv += ["--append-system-prompt", dodaios_harness.CODING_PREAMBLE]
     from dodaios.agent_chat.thread_sessions import split_fork
 
-    # The lead's resumed conversation: what landed in the chat outside this CLI
-    # session goes in front of the message; the identity travels in the file.
-    prompt = _identity_message(ladder, prompt, identity, resume)
+    # The planner and replay use the same choice of transcript transport.
+    prompt = _identity_message(ladder, prompt, identity, resume, tools=bool(mcp_config))
     from dodaios.agent_chat.thread_moves import teleport_session
 
     teleport = teleport_session(resume)
@@ -706,5 +852,5 @@ def _plan_claude_code(
         "claude",
         sid,
         keep_stdin=True,
-        control_init=claude_control_init(),
+        control_init=claude_control_init(prompt_suggestions=prompt_suggestions),
     )
