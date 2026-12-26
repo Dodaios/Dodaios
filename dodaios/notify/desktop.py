@@ -169,7 +169,10 @@ def _windows_toast_library(title: str, body: str, on_click: ClickFn | None) -> s
 
 
 def _ps_quote(text: str) -> str:
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "''")
+    from dodaios.core.powershell_utils import ps_single_quote
+
+    escaped_xml = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return ps_single_quote(escaped_xml)
 
 
 def powershell_toast_script(title: str, body: str) -> str:
@@ -187,12 +190,33 @@ def powershell_toast_script(title: str, body: str) -> str:
     )
 
 
+_TOAST_ENV_SCRIPT: Final[str] = (
+    "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
+    "ContentType = WindowsRuntime] | Out-Null; "
+    "$t = [System.Security.SecurityElement]::Escape([string]$env:DODAIOS_TOAST_TITLE); "
+    "$b = [System.Security.SecurityElement]::Escape([string]$env:DODAIOS_TOAST_BODY); "
+    "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
+    '$xml.LoadXml("<toast><visual><binding template=`"ToastGeneric`">'
+    '<text>$t</text><text>$b</text></binding></visual><audio silent=`"true`"/></toast>"); '
+    "$toast = New-Object Windows.UI.Notifications.ToastNotification $xml; "
+    "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("
+    "'Dodaios').Show($toast)"
+)
+
+
 def _windows_powershell(title: str, body: str) -> str:
-    exe = shutil.which("powershell") or shutil.which("pwsh")
+    import os
+
+    from dodaios.core.powershell_utils import system_powershell_exe
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    exe = system_powershell_exe()
     if not exe:
         return UNSUPPORTED
-    creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    subprocess.Popen(  # noqa: S603 — fixed executable, text passed as one argument
+    env = os.environ.copy()
+    env["DODAIOS_TOAST_TITLE"] = title
+    env["DODAIOS_TOAST_BODY"] = body
+    subprocess.Popen(  # noqa: S603 — constant script, untrusted text passed via env vars only
         [
             exe,
             "-NoProfile",
@@ -200,12 +224,13 @@ def _windows_powershell(title: str, body: str) -> str:
             "-WindowStyle",
             "Hidden",
             "-Command",
-            powershell_toast_script(title, body),
+            _TOAST_ENV_SCRIPT,
         ],
+        env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        creationflags=creation,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
     )
     return SHOWN_NO_CLICK
 

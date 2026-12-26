@@ -1,26 +1,32 @@
 """prefetch_all: resolves the same models the runtime uses; degrades cleanly."""
+
+import pytest
+
 from dodaios.setup import prefetch
+
+
+@pytest.fixture(autouse=True)
+def _no_real_compile(monkeypatch) -> None:
+    """Compiling the package starts worker processes; these tests only read the report."""
+    monkeypatch.setattr(prefetch, "_compile_app_modules", lambda: True)
 
 
 def test_reports_bundled_wakeword(monkeypatch) -> None:
     lines: list[str] = []
     monkeypatch.setattr(prefetch, "_wakeword_bundle_present", lambda: True)
     monkeypatch.setattr(prefetch, "_faster_whisper_available", lambda: False)
-    # Hermetic: the vosk wake-model seam must not touch the real config or network.
-    monkeypatch.setattr(prefetch, "_ensure_vosk", lambda *_a, **_kw: object(), raising=False)
     rc = prefetch.prefetch_all(echo=lines.append)
     assert rc == 0
-    assert any("wake-word models" in line for line in lines)
+    assert any("Dodaios wake model" in line for line in lines)
     assert any("skipped" in line.lower() for line in lines)  # whisper skipped
 
 
-def test_downloads_wake_model_when_faster_whisper_present(monkeypatch) -> None:
+def test_downloads_only_configured_transcription(monkeypatch) -> None:
     downloaded: list[str] = []
     monkeypatch.setattr(prefetch, "_wakeword_bundle_present", lambda: True)
     monkeypatch.setattr(prefetch, "_faster_whisper_available", lambda: True)
     monkeypatch.setattr(prefetch, "_download_whisper_model", downloaded.append)
     monkeypatch.setattr(prefetch, "_whisper_models_needed", lambda: ["base"])
-    monkeypatch.setattr(prefetch, "_ensure_vosk", lambda *_a, **_kw: object(), raising=False)
     rc = prefetch.prefetch_all(echo=lambda _line: None)
     assert rc == 0
     assert downloaded == ["base"]
@@ -34,56 +40,48 @@ def test_download_failure_is_nonfatal(monkeypatch) -> None:
     monkeypatch.setattr(prefetch, "_faster_whisper_available", lambda: True)
     monkeypatch.setattr(prefetch, "_download_whisper_model", _boom)
     monkeypatch.setattr(prefetch, "_whisper_models_needed", lambda: ["base"])
-    monkeypatch.setattr(prefetch, "_ensure_vosk", lambda *_a, **_kw: object(), raising=False)
     lines: list[str] = []
     rc = prefetch.prefetch_all(echo=lines.append)
     assert rc == 1
     assert any("first launch" in line for line in lines)  # honest fallback note
 
 
-def test_broken_config_still_prefetches_packaged_wake_model(monkeypatch) -> None:
-    downloaded: list[str] = []
-    monkeypatch.setattr(prefetch, "_wakeword_bundle_present", lambda: True)
+def test_no_language_or_whisper_download_for_wake(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    cfg = SimpleNamespace(stt=SimpleNamespace(provider="cloud", model="large"))
+    monkeypatch.setattr(prefetch, "_load_config", lambda: cfg)
     monkeypatch.setattr(prefetch, "_faster_whisper_available", lambda: True)
+    downloaded = []
     monkeypatch.setattr(prefetch, "_download_whisper_model", downloaded.append)
-    monkeypatch.setattr(
-        prefetch,
-        "_whisper_models_needed",
-        lambda: (_ for _ in ()).throw(RuntimeError("config unreadable")),
-    )
-    monkeypatch.setattr(prefetch, "_ensure_vosk", lambda *_a, **_kw: object())
-    lines: list[str] = []
-
-    rc = prefetch.prefetch_all(echo=lines.append)
-
-    assert rc == 1
-    assert downloaded == ["base"]
-    assert any("packaged 'base'" in line for line in lines)
+    assert prefetch.prefetch_all() == 0
+    assert downloaded == []
+    cfg.stt.provider = "faster-whisper"
+    assert prefetch.prefetch_all() == 0
+    assert downloaded == ["large"]
 
 
-def test_whisper_models_needed_includes_utterance_model_for_local_provider(
+def test_broken_config_or_missing_asset_never_downloads_a_fallback(monkeypatch) -> None:
+    monkeypatch.setattr(prefetch, "_load_config", lambda: None)
+    monkeypatch.setattr(prefetch, "_faster_whisper_available", lambda: True)
+    monkeypatch.setattr(prefetch, "_wakeword_bundle_present", lambda: False)
+    downloaded = []
+    monkeypatch.setattr(prefetch, "_download_whisper_model", downloaded.append)
+    assert prefetch.prefetch_all() == 1
+    assert not downloaded
+
+
+def test_app_modules_are_compiled_first_and_a_failure_is_not_an_install_failure(
     monkeypatch,
 ) -> None:
-    class _Stt:
-        wake_model = "base"
-        provider = "faster-whisper"
-        model = "large-v3-turbo"
+    monkeypatch.setattr(prefetch, "_wakeword_bundle_present", lambda: True)
+    monkeypatch.setattr(prefetch, "_faster_whisper_available", lambda: False)
 
-    class _Cfg:
-        stt = _Stt()
+    lines: list[str] = []
+    assert prefetch.prefetch_all(echo=lines.append) == 0
+    assert lines[0] == "app modules: compiled for a fast first start"
 
-    monkeypatch.setattr(prefetch, "_load_config", lambda: _Cfg())
-    assert prefetch._whisper_models_needed() == ["base", "large-v3-turbo"]
-
-
-def test_whisper_models_needed_wake_only_for_cloud_provider(monkeypatch) -> None:
-    class _Stt:
-        wake_model = "base"
-        provider = "groq-api"
-        model = "large-v3-turbo"
-
-    class _Cfg:
-        stt = _Stt()
-
-    monkeypatch.setattr(prefetch, "_load_config", lambda: _Cfg())
-    assert prefetch._whisper_models_needed() == ["base"]
+    monkeypatch.setattr(prefetch, "_compile_app_modules", lambda: False)
+    lines.clear()
+    assert prefetch.prefetch_all(echo=lines.append) == 0
+    assert "first start compiles them instead" in lines[0]

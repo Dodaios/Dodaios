@@ -1,6 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
+import { isWindowPaused, resetWindowActivityForTests, type WindowActivityPayload } from "@/lib/windowActivity";
+import { computersApi } from "@/lib/computersApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
@@ -39,6 +41,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const flagMenu = (id: string) => {
@@ -99,6 +102,23 @@ it("marks a thread that runs in its provider's cloud at the right of its row, an
   expect(screen.queryByTestId("thread-cloud-s3")).toBeNull();
 });
 
+it("marks a thread on another connected computer with the cloud mark and names that computer", async () => {
+  vi.spyOn(computersApi, "list").mockResolvedValue([{ id: "c_srv", name: "Build server" }] as never);
+  useThreadChatStore.setState({ sessions: [
+    { ...session("s1", "Fix login"), computer_id: "c_srv" },
+    { ...session("s2", "Ship docs"), computer_id: "c_gone" },
+    { ...session("s3", "Local work"), computer_id: "" },
+  ] });
+  render(<ThreadTree />);
+  // Not a link: the session has no web page to open, the row itself opens it.
+  const mark = screen.getByTestId("thread-cloud-s1");
+  expect(mark.tagName).toBe("SPAN");
+  await waitFor(() => expect(mark.getAttribute("title")).toBe("Runs on Build server"));
+  // A computer the list no longer knows still gets the mark.
+  expect(screen.getByTestId("thread-cloud-s2").getAttribute("title")).toBe("Runs on another computer");
+  expect(screen.queryByTestId("thread-cloud-s3")).toBeNull();
+});
+
 it("links the cloud mark to the session's page in its cloud's web app", () => {
   useThreadChatStore.setState({
     catalog: { providers: [
@@ -120,4 +140,72 @@ it("links the cloud mark to the session's page in its cloud's web app", () => {
   expect(screen.getByTestId("thread-cloud-s3").getAttribute("href")).toBe("https://claude.ai/code");
   // The link stands outside the row's button: a click there never opens the thread.
   expect(screen.getByTestId("thread-cloud-s1").closest("button")).toBeNull();
+});
+
+it("marks forked threads on their agent logo in the sidebar and under Pinned", () => {
+  useIdeThreadsStore.setState({ pinned: { s3: 1 } });
+  useThreadChatStore.setState({ sessions: [
+    session("s1", "Fix login"),
+    { ...session("s2", "Fix login"), forked_from: "s1" },
+    { ...session("s3", "Deleted source branch"), forked_from: "gone" },
+  ] });
+  render(<ThreadTree />);
+  expect(screen.queryByTestId("thread-forked-s1")).toBeNull();
+  const badge = screen.getByTestId("thread-forked-s2");
+  expect(badge.getAttribute("title")).toBe("Forked from Fix login");
+  expect(badge.getAttribute("aria-label")).toBe("Forked from Fix login");
+  const pinnedBadge = screen.getByTestId("thread-pinned-forked-s3");
+  expect(pinnedBadge.getAttribute("title")).toBe("Forked chat");
+});
+
+it("keeps visible progress moving and reconciles finished rows after focus loss", () => {
+  vi.useFakeTimers();
+  resetWindowActivityForTests();
+  let send!: (payload: WindowActivityPayload) => void;
+  vi.stubGlobal("dodaiosDesktop", {
+    onWindowActivity(listener: typeof send) { send = listener; return () => {}; },
+  });
+  try {
+    isWindowPaused();
+    const rows = [session("s1", "Build"), session("s2", "Test")];
+    const busy = rows.map((row) => ({ ...row, running: true, cli_title: row.title }));
+    const loadSessions = vi.fn().mockResolvedValue(undefined);
+    useThreadChatStore.setState({ sessions: busy, loadSessions });
+    render(<ThreadTree />);
+    const list = screen.getByTestId("sidebar-chat-list");
+    expect(list.classList.contains("sidebar-chat-list")).toBe(true);
+    const spinners = () => list.querySelectorAll('.animate-spin[data-status="running"]');
+    const visible = () => document.documentElement.hasAttribute("data-window-visible");
+    const blur = { visible: true, focused: false };
+    send(blur);
+    act(() => vi.advanceTimersByTime(2500));
+    expect(isWindowPaused()).toBe(true);
+    expect(visible()).toBe(true);
+    expect(spinners()).toHaveLength(2);
+
+    loadSessions.mockClear();
+    send({ ...blur, minimized: true });
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(visible()).toBe(false);
+    expect(loadSessions).not.toHaveBeenCalled();
+
+    send(blur);
+    expect(visible()).toBe(true);
+    expect(spinners()).toHaveLength(2);
+    loadSessions.mockImplementationOnce(async () => {
+      useThreadChatStore.setState({ sessions: [rows[0], busy[1]] });
+    });
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(loadSessions).toHaveBeenCalled();
+    expect(spinners()).toHaveLength(1);
+    act(() => useThreadChatStore.setState({ sessions: rows }));
+    expect(spinners()).toHaveLength(0);
+    loadSessions.mockClear();
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(loadSessions).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    resetWindowActivityForTests();
+    vi.useRealTimers();
+  }
 });

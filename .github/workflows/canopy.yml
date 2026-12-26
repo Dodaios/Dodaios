@@ -1,0 +1,111 @@
+name: Canopy
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "canopy/**"
+      - "dodaios/ui/web/canopy_*.py"
+      - "dodaios/ui/web/downloads_routes.py"
+      - "tests/integration/test_canopy_download.py"
+      - "dodaios/ui/electron_shell/**"
+      - "dodaios/ui/desktop_app.py"
+      - "dodaios/ui/section_windows.py"
+      - "dodaios/ui/web/frontend/src/main.tsx"
+      - "dodaios/ui/web/frontend/src/lib/canopy*.ts"
+      - "dodaios/ui/web/frontend/src/views/canopy*.ts"
+      - "dodaios/ui/web/frontend/src/views/*Canopy*"
+      - "dodaios/ui/web/frontend/src/components/layout/SidebarHead.tsx"
+      - ".github/workflows/canopy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canopy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: Canopy station, motion and browser (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: canopy
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Linux display and audio libraries
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: bash scripts/ci/apt_install.sh --no-install-recommends binutils xvfb xauth libpipewire-0.3-0t64 libasound2t64
+      - name: Install test dependencies
+        run: |
+          python -m pip install --only-binary=:all: -r requirements-qa.txt playwright==1.62.0
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test the station, renderer arguments and native package lifecycle
+        env:
+          CANOPY_FREEZE_TEST: "1"
+        run: python -m unittest discover -s Tests -q
+      - name: Test player controls, rendering contracts and audio
+        run: npm test
+      - name: Check the C++20 motion curves, print paths and press movement
+        shell: bash
+        run: |
+          set -euo pipefail
+          build="$RUNNER_TEMP/canopy-motion"
+          cmake -S Tools/ci -B "$build" -DCMAKE_BUILD_TYPE=Debug
+          cmake --build "$build" --config Debug --parallel 2
+          ctest --test-dir "$build" -C Debug --output-on-failure --timeout 120
+      - name: Install headless Chromium
+        run: python -m playwright install --only-shell chromium
+      - name: Exercise the actual player and loopback station without a game or GPU
+        run: python -m Tools.ci_browser
+      - name: Check desktop startup and player handoff on this OS
+        working-directory: dodaios/ui/web/frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm test -- src/views/CanopyDialog.test.tsx src/views/CanopyWindow.test.tsx src/lib/canopyWindow.test.ts src/views/canopyLink.test.ts
+      - name: Open, refocus and reopen the native campus window
+        working-directory: dodaios/ui/electron_shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          node node_modules/electron/install.js
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # Ubuntu restricts the user namespaces Chromium uses for its sandbox.
+            # Give only this runner's Electron binary a temporary matching rule.
+            if grep -qx 1 /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
+              executable="$(realpath node_modules/electron/dist/electron)"
+              test -x "$executable"
+              test "$executable" = "$GITHUB_WORKSPACE/dodaios/ui/electron_shell/node_modules/electron/dist/electron"
+              [[ "$executable" =~ ^/[A-Za-z0-9._/-]+$ ]]
+              profile() {
+                printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
+                  "profile dodaios-canopy-ci $executable flags=(unconfined) {" '  userns,' '}'
+              }
+              profile | sudo /sbin/apparmor_parser -a
+              trap 'profile | sudo /sbin/apparmor_parser -R' EXIT
+            fi
+            xvfb-run -a -s "-screen 0 1600x1000x24" node ../../../canopy/Tools/ci_window.cjs
+          else
+            node ../../../canopy/Tools/ci_window.cjs
+          fi

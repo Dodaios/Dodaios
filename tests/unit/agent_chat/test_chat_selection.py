@@ -15,7 +15,7 @@ from dodaios.ui.web.society_routes import router as society_router
 
 
 @pytest.fixture
-def app(tmp_path, monkeypatch):
+def app(tmp_path, monkeypatch, approved_chat_folder):
     async def no_live_models():
         return {}
 

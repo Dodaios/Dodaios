@@ -60,15 +60,23 @@ def notice_payload(
     }
 
 
-def observe_turn_finished(service: Any, session_id: str, event: dict[str, Any]) -> None:
+def observe_turn_finished(
+    service: Any,
+    session_id: str,
+    event: dict[str, Any],
+    *,
+    loop: asyncio.AbstractEventLoop | None = None,
+) -> None:
     """Report one finished turn. Never raises into the chat."""
     try:
-        _observe(service, session_id, event)
+        _observe(service, session_id, event, loop)
     except Exception:  # noqa: BLE001 — a health record must never cost the turn it describes
         log.debug("seat outcomes: could not record %s", session_id, exc_info=True)
 
 
-def _observe(service: Any, session_id: str, event: dict[str, Any]) -> None:
+def _observe(
+    service: Any, session_id: str, event: dict[str, Any], loop: asyncio.AbstractEventLoop | None
+) -> None:
     payload = event.get("payload") or {}
     if str(payload.get("status") or "") == "cancelled":
         return
@@ -84,6 +92,11 @@ def _observe(service: Any, session_id: str, event: dict[str, Any]) -> None:
         session.provider, session.account_id, error, model=session.model
     )
     if failure.notify and session_id.startswith("society:"):
+        if loop is not None:
+            loop.call_soon_threadsafe(
+                lambda: asyncio.create_task(_post_notice(session_id, session.provider, failure))
+            )
+            return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:  # no running loop (sync caller): the record holds the facts

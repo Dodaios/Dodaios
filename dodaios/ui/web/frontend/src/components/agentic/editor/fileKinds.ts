@@ -10,7 +10,7 @@ const KINDS: Record<ViewKind, ReadonlySet<string>> = {
   image: new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif"]),
   pdf: new Set(["pdf"]),
   audio: new Set(["mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "weba", "opus"]),
-  video: new Set(["mp4", "m4v", "webm", "ogv", "mov"]),
+  video: new Set(["mp4", "m4v", "webm", "ogv", "mov", "mkv"]),
   // Office and e-book formats: the server extracts their text for reading.
   document: new Set(["docx", "doc", "odt", "rtf", "xlsx", "xls", "ods", "pptx", "ppt", "odp", "epub"]),
 };

@@ -35,7 +35,7 @@ export function SettingsSection({
           className="flex min-h-7 min-w-0 items-center gap-2 text-sm font-normal text-foreground/70"
         >
           {icon}
-          <span className="truncate">{title}</span>
+          <span className="[overflow-wrap:anywhere]">{title}</span>
         </h2>
         {headerAction ? <div className="flex min-w-7 shrink-0 items-center justify-end gap-1">{headerAction}</div> : null}
       </div>
@@ -81,8 +81,8 @@ export function SettingsRow({
 }) {
   return (
     <div {...props} data-slot="settings-row" className={cn("px-4 py-3", className)}>
-      <div className="flex flex-col gap-3 sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(10rem,auto)] sm:items-center sm:gap-8">
-        <div className="min-w-0 space-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="min-w-0 flex-[1_1_10rem] space-y-1 [overflow-wrap:anywhere]">
           <h3 className="flex min-h-5 items-center gap-1.5 text-sm font-medium text-foreground">{title}</h3>
           {description ? (
             <p className="max-w-xl text-xs leading-normal text-muted-foreground/80">{description}</p>
@@ -90,7 +90,7 @@ export function SettingsRow({
           {status ? <div className="pt-0.5 text-xs text-muted-foreground">{status}</div> : null}
         </div>
         {control ? (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             {control}
           </div>
         ) : null}
@@ -108,23 +108,27 @@ export function SettingsRow({
 export function MasterDetail({
   list,
   detail,
+  detailKey,
   testId,
 }: {
   list: ReactNode;
   detail: ReactNode;
+  detailKey?: string | null;
   testId?: string;
 }) {
   return (
     <SettingsGroup
       divided={false}
       data-testid={testId}
-      className="md:grid md:h-[calc(100dvh-17.5rem)] md:min-h-[24rem] md:grid-cols-[17rem_minmax(0,1fr)]"
+      className="[container-type:inline-size]"
     >
-      <div className="border-b border-border/60 bg-secondary/30 md:min-h-0 md:overflow-y-auto md:border-b-0 md:border-r scrollbar-jarvis">
-        <div className="divide-y divide-border/50">{list}</div>
-      </div>
-      <div className="min-w-0 md:min-h-0 md:overflow-y-auto scrollbar-jarvis">
-        <div className="space-y-6 p-4">{detail}</div>
+      <div className="grid grid-cols-1 [@container(min-width:36rem)]:h-[max(20rem,100cqh)] [@container(min-width:36rem)]:grid-cols-[min(40%,17rem)_minmax(0,1fr)]">
+        <div className="max-h-60 min-h-0 overflow-y-auto border-b border-border/60 bg-secondary/30 scrollbar-jarvis [@container(min-width:36rem)]:max-h-none [@container(min-width:36rem)]:border-b-0 [@container(min-width:36rem)]:border-r">
+          <div className="divide-y divide-border/50">{list}</div>
+        </div>
+        <div key={detailKey} className="min-h-0 min-w-0 overflow-y-auto scrollbar-jarvis">
+          <div className="space-y-6 p-4">{detail}</div>
+        </div>
       </div>
     </SettingsGroup>
   );
@@ -268,7 +272,7 @@ export function ModelList({
 }) {
   return (
     <SettingsGroup divided={false} data-testid={testId}>
-      <div className="flex min-h-10 items-center justify-between gap-4 border-b border-border/50 px-4 py-2 text-xs text-muted-foreground">
+      <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border/50 px-4 py-2 text-xs text-muted-foreground">
         <span>{header}</span>
         {action}
       </div>
@@ -300,7 +304,7 @@ export function ModelListRow({
   const body = (
     <>
       <span className={cn("flex min-w-0 flex-1 items-baseline gap-2", muted && "opacity-60")}>
-        <span className="truncate text-sm text-foreground">{name}</span>
+        <span className="text-sm text-foreground [overflow-wrap:anywhere]">{name}</span>
         {id && id !== name ? <code className="truncate text-xs text-muted-foreground">{id}</code> : null}
       </span>
       {note ? <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{note}</span> : null}

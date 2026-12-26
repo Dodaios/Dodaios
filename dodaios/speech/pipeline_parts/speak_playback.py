@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from dodaios.core.events import AssistantTextDelta
+from dodaios.core.speech_sync import PlaybackCursorTracker
 from dodaios.speech import pipeline as _pl
 
 if TYPE_CHECKING:
@@ -501,6 +503,119 @@ class SpeakPlaybackMixin(_HostBase):
             default=_pl.DEFAULT_LOCALE,
         )
 
+    def _classic_tts_played_s(
+        self, play_task: asyncio.Task[Any], written_s: float, prev_played: float,
+    ) -> float:
+        """Compute onset-bounded monotonic playhead for classic AudioPlayer playback."""
+        player = getattr(self, "_player", None)
+        if player is None or written_s <= 0.0:
+            return prev_played
+        owner_missing = object()
+        owner = getattr(player, "last_write_owner_task_id", owner_missing)
+        if owner is not owner_missing and owner != id(play_task):
+            return prev_played
+        first_ns = int(getattr(player, "first_write_ns", 0) or 0)
+        frames = int(getattr(player, "frames_written", 0) or 0)
+        if first_ns <= 0 or frames <= 0:
+            return prev_played
+        raw_latency = getattr(player, "output_latency_s", 0.0)
+        latency_s = (
+            max(0.0, float(raw_latency))
+            if isinstance(raw_latency, (int, float)) and not isinstance(raw_latency, bool)
+            else 0.0
+        )
+        raw_buf = getattr(player, "output_buffer_s", 0.4)
+        buf_s = (
+            max(0.0, float(raw_buf))
+            if isinstance(raw_buf, (int, float)) and not isinstance(raw_buf, bool)
+            else 0.4
+        )
+        hw_delay_s = max(0.0, latency_s - buf_s)
+        onset_s = max(min(0.03, latency_s), hw_delay_s)
+        elapsed_s = max(0.0, (time.monotonic_ns() - first_ns) / 1_000_000_000.0 - onset_s)
+        lower_s = max(0.0, written_s - latency_s) if latency_s > 0.0 else 0.0
+        return max(prev_played, max(lower_s, min(written_s, elapsed_s)))
+
+    def _wrap_tts_chunks_for_cursor(
+        self, chunks: AsyncIterator[AudioChunk], state: dict[str, float],
+    ) -> AsyncIterator[AudioChunk]:
+        async def _iter() -> AsyncIterator[AudioChunk]:
+            async for chunk in chunks:
+                pcm = getattr(chunk, "pcm", b"") or b""
+                rate = max(1, int(getattr(chunk, "sample_rate", 24_000) or 24_000))
+                if pcm:
+                    state["written_s"] += (len(pcm) / 2.0) / rate
+                yield chunk
+
+        return _iter()
+
+    def _start_classic_tts_cursor(
+        self, text: str, kind: str, play_task: asyncio.Task[Any], state: dict[str, float],
+    ) -> asyncio.Task[None] | None:
+        bus = getattr(self, "_bus", None)
+        if bus is None or not text.strip() or kind not in {"reply", "other", "announcement"}:
+            return None
+        tracker = getattr(self, "_tts_cursor_tracker", None)
+        if tracker is None:
+            tracker = PlaybackCursorTracker()
+            self._tts_cursor_tracker = tracker
+        tracker.reset()
+
+        async def _poll() -> None:
+            last_cursor = -1
+            played_s = 0.0
+            try:
+                while not play_task.done():
+                    played_s = self._classic_tts_played_s(play_task, state["written_s"], played_s)
+                    if played_s > 0.0 or last_cursor >= 0:
+                        cursor = tracker.update(text, played_s)
+                        if cursor != last_cursor:
+                            last_cursor = cursor
+                            await self._publish_event(
+                                AssistantTextDelta(
+                                    source_layer="speech.pipeline",
+                                    channel="voice",
+                                    text=text,
+                                    estimated_spoken_chars=cursor,
+                                )
+                            )
+                    await asyncio.sleep(0.04)
+            except asyncio.CancelledError:
+                raise
+
+        return asyncio.create_task(_poll(), name="tts-cursor-tracker")
+
+    async def _cancel_speak_tasks(self, *tasks: asyncio.Task[Any] | None) -> None:
+        for task in tasks:
+            if task is None:
+                continue
+            if not task.done():
+                task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):  # noqa: S110
+                # Owned playback tasks were explicitly cancelled above.
+                pass
+
+    async def _stop_classic_tts_cursor(
+        self,
+        task: asyncio.Task[None] | None,
+        text: str,
+        state: dict[str, float],
+        *,
+        completed: bool,
+    ) -> None:
+        if task is not None:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        tracker = getattr(self, "_tts_cursor_tracker", None)
+        if tracker is not None:
+            if completed and state.get("written_s", 0.0) > 0.0:
+                tracker.complete(text, state["written_s"])
+            else:
+                tracker.reset()
+
     async def _speak(
         self, text: str, language: str | None = None, *, kind: str = "reply"
     ) -> bool:
@@ -559,7 +674,10 @@ class SpeakPlaybackMixin(_HostBase):
         except TypeError:
             chunks = self._tts.synthesize(text)
 
-        play_task = asyncio.create_task(self._player.play_chunks(chunks), name="tts-play")
+        tts_state: dict[str, float] = {"written_s": 0.0}
+        tracked_chunks = self._wrap_tts_chunks_for_cursor(chunks, tts_state)
+        play_task = asyncio.create_task(self._player.play_chunks(tracked_chunks), name="tts-play")
+        cursor_task = self._start_classic_tts_cursor(text, kind, play_task, tts_state)
         barge_task = asyncio.create_task(self._barge_monitor(), name="barge-monitor")
         # Hangup is the hard kill-switch ("auflegen"): a hangup mid-phrase must
         # abort _speak at once. Without watching the event here, a stalled
@@ -615,20 +733,17 @@ class SpeakPlaybackMixin(_HostBase):
         except Exception as exc:  # noqa: BLE001
             _pl.log.exception("Playback failure: %s", exc)
         finally:
-            for t in (play_task, barge_task, hangup_task):
-                if not t.done():
-                    t.cancel()
-                try:
-                    await t
-                except (asyncio.CancelledError, Exception):  # noqa: S110
-                    # Owned playback tasks were explicitly cancelled above.
-                    pass
-        if (
+            await self._cancel_speak_tasks(play_task, barge_task, hangup_task, cursor_task)
+        confirmed = (
             play_task.done()
             and not play_task.cancelled()
             and play_task.exception() is None
             and self._playback_confirmed(play_task.result())
-        ):
+        )
+        await self._stop_classic_tts_cursor(
+            cursor_task, text, tts_state, completed=bool(confirmed and not barged),
+        )
+        if confirmed:
             self._emit_spoken(text, language, kind)
         # Echo-guard activity stamp (BUG-084) — unconditional: after a FALSE
         # barge (our own echo confirmed as "user speech") there is no post-TTS
@@ -719,6 +834,11 @@ class SpeakPlaybackMixin(_HostBase):
                         chunk_ts = getattr(chunk, "timestamp_ns", 0) or time.time_ns()
                         if until_ns > 0 and chunk_ts < until_ns:
                             continue
+                    # While Jarvis is silently thinking (no TTS playback), feed
+                    # live mic loudness so the Dodaios Bar switches from the
+                    # thinking sweep to the user's speaking equalizer on barge-in.
+                    if not _pl.level_tap.playback_active():
+                        _pl._feed_live_mic_level(chunk)
                     if await asyncio.to_thread(detector.feed, chunk.pcm) is not None:
                         return True
         except asyncio.CancelledError:

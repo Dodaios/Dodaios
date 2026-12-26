@@ -114,12 +114,27 @@ export function buildPlainMascot(): MascotSolid {
   return { parts: [{ geometry, fill: null, eye: false }], widthM: side, depthM: DEPTH * (MASCOT_HEIGHT_M / VIEW) };
 }
 
+const MAX_SOLIDS = 32;
 const solids = new Map<string, MascotSolid>();
 
-/** The solid for an agent, built once per page: its mark, or the plain block when it has none. */
+function disposeSolid(solid: MascotSolid): void {
+  for (const part of solid.parts) part.geometry.dispose();
+}
+
+/** Dispose every cached mascot solid geometry (e.g. on full simulation teardown). */
+export function disposeMascotSolids(): void {
+  for (const solid of solids.values()) disposeSolid(solid);
+  solids.clear();
+}
+
+/** The solid for an agent, built once and bounded via LRU: its mark, or the plain block when it has none. */
 export function mascotSolidFor(agent: string): MascotSolid {
   const known = solids.get(agent);
-  if (known) return known;
+  if (known) {
+    solids.delete(agent);
+    solids.set(agent, known);
+    return known;
+  }
   const spec = mascotSpecFor(agent);
   let solid: MascotSolid;
   try {
@@ -130,5 +145,12 @@ export function mascotSolidFor(agent: string): MascotSolid {
   }
   if (solid.parts.length === 0) solid = buildPlainMascot();
   solids.set(agent, solid);
+  while (solids.size > MAX_SOLIDS) {
+    const oldest = solids.keys().next().value;
+    if (oldest === undefined) break;
+    const evicted = solids.get(oldest);
+    solids.delete(oldest);
+    if (evicted) disposeSolid(evicted);
+  }
   return solid;
 }

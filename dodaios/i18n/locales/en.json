@@ -1,4 +1,8 @@
 {
+  "build": {
+    "stalled": "The approved plan still has open steps. The agent reported no further progress. Check the last result before resuming.",
+    "limit": "The approved plan still has open steps. Automatic continuation reached its limit. Review progress and ask to continue."
+  },
   "google_voice": {
     "sign_in": "Sign in again to your personal Google account in Antigravity, then retry.",
     "plan_required": "This account has no eligible personal Google AI subscription.",
@@ -9,6 +13,7 @@
     "audio_unavailable": "Antigravity needs a microphone and speakers on this computer.",
     "local_only": "Open Dodaios on the computer with the microphone and speakers.",
     "busy": "Another Antigravity call is already open.",
+    "tools_unavailable": "Dodaios tools are still starting. Wait a moment and try calling again.",
     "greeting": "Hi, this is {assistant}. What can I do for you?"
   },
   "brain": {
@@ -278,6 +283,7 @@
     }
   },
   "realtime": {
+    "reply_missing": "I heard you, but no reply has started. The call is still open. You can ask me to continue.",
     "local_output_failure": "I couldn't play that just now. The speaker disappeared.",
     "output_language_failure": "I couldn't produce a safe answer in English just now.",
     "handshake_failure": {
@@ -541,7 +547,9 @@
       "unconfirmed": "The cloud service did not confirm delivery. Check the task in the provider portal before sending the message again.",
       "stopped_waiting": "Dodaios stopped waiting. The task can continue in the cloud.",
       "check_progress": "The result is still unavailable. Open the cloud task or refresh its status.",
-      "failed": "The cloud turn failed."
+      "failed": "The cloud turn failed.",
+      "codex_default_model": "Codex Cloud ran this turn on its own default model, not {model}: only its live connection takes a model, and that connection was not available.",
+      "codex_default_model_reason": "Codex Cloud ran this turn on its own default model, not {model}: its live connection was refused ({reason})."
     },
     "capability": {
       "refusal_hints": {
@@ -564,7 +572,7 @@
       "hang_up": "Hang up",
       "speaker_mute": "Mute voice",
       "speaker_unmute": "Unmute voice",
-      "compose": "New chat",
+      "compose": "Chat",
       "stop_dictation": "Stop dictation",
       "prompt_pause": "Pause Prompt Mode",
       "prompt_resume": "Resume Prompt Mode"

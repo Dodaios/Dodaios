@@ -33,7 +33,7 @@ import { checkDisk, discardFile, languageName, reopenWithEncoding, revertFile, s
 import { ENCODINGS, encodingLabel, encodingOptionLabel } from "./encodings";
 import { QuickOpen } from "./QuickOpen";
 import { restoreWorkspace } from "./editorPersistence";
-import { SEARCH_FOCUS_EVENT } from "@/components/agentic/sidePanel/search/SearchPanel";
+import { SEARCH_FOCUS_EVENT } from "@/components/agentic/sidePanel/search/searchFocusEvent";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { renderKindOf } from "./fileKinds";
 

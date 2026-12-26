@@ -1,5 +1,6 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useContext, useMemo } from "react";
 import { create } from "zustand";
+import { AssistantHistory, conversationHistory } from "@/components/home/conversationHistory";
 import type { TimelineItem } from "@/components/agentchat/reduce";
 
 const STORAGE_KEY = "jarvis.chatView.cleared.v1";
@@ -53,7 +54,11 @@ function afterBoundary(items: TimelineItem[], boundary: ViewBoundary | undefined
 
 export function useTranscriptView(sessionId: string | null, items: TimelineItem[]) {
   const boundary = useTranscriptViewStore((s) => sessionId ? s.boundaries[sessionId] : undefined);
-  const visibleItems = useMemo(() => afterBoundary(items, boundary), [items, boundary]);
+  const assistant = useContext(AssistantHistory);
+  const visibleItems = useMemo(() => {
+    const history = afterBoundary(items, boundary);
+    return assistant ? conversationHistory(history) : history;
+  }, [items, boundary, assistant]);
   const clear = useCallback(() => {
     const last = items.at(-1);
     if (!sessionId || !last) return;

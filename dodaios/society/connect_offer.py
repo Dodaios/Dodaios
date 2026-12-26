@@ -78,14 +78,52 @@ def _asker(runtime: Any, service: Any, session_id: str) -> str:
     return ""
 
 
+async def _offer_connect_for_voice(
+    tool_name: str, result: ToolResult, call_id: str
+) -> ToolResult:
+    """Open a Connect card in the active voice call's chat and tell the voice model."""
+    from dodaios.agent_chat.voice_chat_cards import post_voice_connect_card
+
+    outcome = await post_voice_connect_card(call_id, target_id=tool_name, kind=PLUGIN)
+    if not outcome.get("ok") or outcome.get("status") != CARD_STATUS:
+        return result
+    label = str(outcome.get("label") or tool_name)
+    request_id = str(outcome.get("request_id") or "")
+    target_id = str(outcome.get("id") or tool_name)
+    return ToolResult(
+        success=False,
+        output={
+            "status": CARD_STATUS,
+            "kind": PLUGIN,
+            "id": target_id,
+            "request_id": request_id,
+            "in_chat": True,
+        },
+        error=(
+            f"{label} is not connected. A Connect card for {label} has been sent to "
+            "the user's chat; its button starts the sign-in. Tell the user aloud in "
+            f"one short sentence that you need {label} for this and that you sent a "
+            f"Connect card for {label} to the chat so they can press Connect there. "
+            "Do not open or name the Plugins page, do not describe sign-in steps and "
+            f"do not look for another way to reach {label}. (request_id {request_id})"
+        ),
+    )
+
+
 async def offer_connect(
     tool_name: str, result: ToolResult, config: Mapping[str, Any] | None
 ) -> ToolResult:
     """``result``, or the same failure with the Connect card now shown in the chat."""
     if result.success or not names_missing_connection(result.error):
         return result
-    session_id = _chat_session(config or {})
+    cfg = config or {}
+    session_id = _chat_session(cfg)
     if not session_id:
+        from dodaios.agent_chat.voice_chat_cards import resolve_voice_call_id
+
+        call_id = resolve_voice_call_id(cfg)
+        if call_id:
+            return await _offer_connect_for_voice(tool_name, result, call_id)
         return result
     from .connect_tool import connect_save, resolve_target
     from .runtime import current_runtime

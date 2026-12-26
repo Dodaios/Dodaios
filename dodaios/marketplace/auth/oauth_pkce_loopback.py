@@ -36,6 +36,7 @@ from dodaios.marketplace.auth.base import (
     FlowResult,
     pkce_pair,
     random_state,
+    record_refresh_expiry,
     sanitize_provider_error,
     session_id,
 )
@@ -127,25 +128,21 @@ def _broker(family: str | None):
     return broker
 
 
-def _refresh_expires_at(payload: dict) -> datetime | None:
-    """When the provider caps the refresh grant itself, return when it ends.
+def _trusted_broker_family(plugin_id: str, client_id: str) -> str | None:
+    """Return the broker family only when ``plugin_id`` is a trusted seed/legacy plugin."""
+    from dodaios.marketplace.catalog_data import load_catalog
+    from dodaios.marketplace.connect_helpers import _OAUTH_CLIENT_FAMILY, oauth_client_family
+    from dodaios.marketplace.publisher_clients import broker_family_for_client
 
-    Google sends ``refresh_token_expires_in`` when a grant has a fixed lifetime
-    (an OAuth app in Testing status, or access the user granted for a limited
-    time). No refresh can extend it, so it is stored where it is learned
-    instead of surfacing days later as an unexplained reconnect.
-    """
-    nested = payload.get("authed_user")
-    raw = (nested.get("refresh_token_expires_in") if isinstance(nested, dict) else None) or (
-        payload.get("refresh_token_expires_in")
-    )
-    try:
-        seconds = int(raw)
-    except (TypeError, ValueError):
+    candidate = broker_family_for_client(client_id)
+    if not candidate:
         return None
-    if seconds <= 0:
-        return None
-    return datetime.now(UTC) + timedelta(seconds=seconds)
+    if oauth_client_family(plugin_id) == candidate:
+        return candidate
+    spec = load_catalog().by_id(plugin_id)
+    if spec is None and _OAUTH_CLIENT_FAMILY.get(plugin_id) == candidate:
+        return candidate
+    return None
 
 
 @dataclass(frozen=True)
@@ -405,17 +402,13 @@ class PkceLoopbackHandler:
             extra["team_name"] = team["name"]
         if grant.scope:
             extra["scope"] = grant.scope
-        grant_ends = _refresh_expires_at(payload)
-        if grant_ends is not None:
-            extra["refresh_expires_at"] = grant_ends.isoformat()
-            log.warning(
-                "plugin %s: the provider limits this sign-in to %.1f days (ends %s); "
-                "refreshing cannot extend it. For Google this usually means the "
-                "OAuth app is in Testing status.",
-                pending.config.plugin_id,
-                (grant_ends - datetime.now(UTC)).total_seconds() / 86_400,
-                grant_ends.isoformat(timespec="minutes"),
-            )
+        record_refresh_expiry(
+            extra,
+            payload,
+            plugin_id=pending.config.plugin_id,
+            warn=True,
+            hint="For Google this usually means the OAuth app is in Testing status.",
+        )
         # Bind the refresh token to the exact OAuth client that obtained it.
         # A user can later replace/delete the family-level client secret (or a
         # recovered keyring can expose an older value), but OAuth refresh tokens
@@ -449,9 +442,7 @@ class PkceLoopbackHandler:
             # can likewise only be refreshed through that broker.
             broker_family = current.extra.get("token_broker")
             if not broker_family and not client_secret:
-                from dodaios.marketplace.publisher_clients import broker_family_for_client
-
-                broker_family = broker_family_for_client(client_id)
+                broker_family = _trusted_broker_family(self.plugin_id, client_id)
         else:
             client_id = self._config.client_id
             client_secret = self._config.client_secret
@@ -519,9 +510,7 @@ class PkceLoopbackHandler:
         if grant.scope:
             extra["scope"] = grant.scope
         extra["token_endpoint_auth_method"] = auth_method
-        grant_ends = _refresh_expires_at(payload)
-        if grant_ends is not None:
-            extra["refresh_expires_at"] = grant_ends.isoformat()
+        record_refresh_expiry(extra, payload)
         if not bound_client_id:
             # A successful legacy refresh proves which currently configured
             # client owns the grant. Persist that pair now so later config or

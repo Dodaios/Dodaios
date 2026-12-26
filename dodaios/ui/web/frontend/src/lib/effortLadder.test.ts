@@ -8,6 +8,12 @@ describe("snapEffort", () => {
     expect(snapEffort("medium", CLAUDE, "high")).toBe("medium");
   });
 
+  it("keeps persistent where available and avoids opting into delegation on fallback", () => {
+    const levels = ["low", "medium", "high", "xhigh", "max", "ultra"];
+    expect(snapEffort("persistent", [...levels, "persistent"], "medium")).toBe("persistent");
+    expect(snapEffort("persistent", levels, "medium")).toBe("max");
+  });
+
   it("folds onto the lower neighbour, as the backend does", () => {
     // Claude Code runs xhigh as high on Opus 4.6.
     expect(snapEffort("xhigh", ["low", "medium", "high", "max"], "high")).toBe("high");

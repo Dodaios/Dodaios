@@ -30,7 +30,7 @@ from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
 from dodaios.agent_chat.turn_completion import TurnCompletion
-from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
+from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, NEXT_PROTOCOL, PROGRESS_GUIDE
 from dodaios.briefs import standing
 from dodaios.computers.remote_os import RemoteHost
 from dodaios.core import runtime_refs
@@ -742,6 +742,7 @@ async def test_runner_api_injects_coding_contracts_and_surface_language_line(
         assert runner_api.reply_language_line("agent", "de") in sent_coding
         assert PROGRESS_GUIDE.strip() in sent_coding
         assert ASK_PROTOCOL.strip() in sent_coding
+        assert NEXT_PROTOCOL in sent_coding
         assert VISUALS_GUIDE in sent_coding
         assert standing.WORK_ORDER_RULES in sent_coding
 
@@ -778,6 +779,7 @@ async def test_runner_api_injects_coding_contracts_and_surface_language_line(
         sent_side = _CaptureBrain.seen[-1].system
         assert runner_api.reply_language_line("side", "de") in sent_side
         assert ASK_PROTOCOL.strip() not in sent_side
+        assert NEXT_PROTOCOL not in sent_side
         assert VISUALS_GUIDE not in sent_side
         assert standing.WORK_ORDER_RULES not in sent_side
     finally:

@@ -1,0 +1,742 @@
+{
+  "fields": [
+    {
+      "key": "video_editing",
+      "title": "video editing",
+      "cues": {
+        "en": ["video*", "clip|clips", "timeline", "footage", "frame rate", "framerate|fps", "transition*", "export*", "playhead", "scrub*", "subtitle*|caption*", "keyframe*"],
+        "de": ["zeitleiste", "schnitt|schnitte|schnittprogramm*", "überblend*", "bildrate", "abspielkopf", "untertitel*"],
+        "es": ["linea de tiempo", "montaje", "transicion|transiciones", "fotogramas por segundo", "subtitulo*", "cabezal"],
+        "pt": ["clipe|clipes", "linha do tempo", "montagem", "transicao|transicoes", "quadros por segundo", "legenda|legendas", "cabecote"]
+      },
+      "strong": ["color grad*", "b-roll", "j-cut", "l-cut", "ripple edit*", "chroma key*", "nle", "rough cut", "lut|luts", "proxy media"],
+      "terms": [
+        {
+          "term": "keyframe interpolation",
+          "means": "how a property's value moves between two keyframes on the timeline (linear, ease-in/out, Bezier curve)",
+          "code": ["keyframe", "interpolation", "easing"],
+          "said": {
+            "en": ["jump* between * point*", "smooth* between * point*", "animation jump*|jerk*", "move* between two point*", "change* gradually", "keyframe* jump*|jerk*|snap*"],
+            "de": ["spring* zwischen * punkt*", "weich* zwischen * punkt*", "animation spring*|ruckt*", "zwischen zwei punkt*", "allmählich* veränder*|ander*", "keyframe* spring*|ruck*"],
+            "es": ["salta* entre * punto*", "suave* entre * punto*", "animacion salta*", "entre dos punto*", "keyframe* salta*"],
+            "pt": ["pula* entre * ponto*", "suave* entre * ponto*", "animacao pula*", "entre dois ponto*", "keyframe* pula*"]
+          }
+        },
+        {
+          "term": "audio/video sync offset",
+          "means": "the sound runs ahead of or behind the picture (lip-sync drift); fixed by the offset or the timestamps (PTS) of the streams",
+          "code": ["av_sync", "pts", "audio_offset", "sync"],
+          "said": {
+            "en": ["sound|audio * not match* * mouth|lips|picture|video", "sound|audio doesn t match lips|mouth|picture|video", "audio * out of sync", "voice * before|after * lips|mouth", "sound * delayed|late"],
+            "de": ["ton * nicht * synchron", "ton * passt nicht * bild|lippen|mund", "ton * zu spät|früh|verzögert", "lippen * nicht synchron"],
+            "es": ["sonido|audio * no * coincide* * imagen|labios", "audio * desincronizado", "sonido * retrasado|atrasado"],
+            "pt": ["som|audio * nao * bate* * imagem|labios", "audio dessincronizado", "audio fora de sincronia", "som * atrasado"]
+          }
+        },
+        {
+          "term": "dropped frames",
+          "means": "frames the player or renderer skips because it cannot keep up, seen as stutter in playback or in the exported file",
+          "code": ["dropped_frames", "frame_drop", "fps"],
+          "said": {
+            "en": ["video * stutter*|choppy|jerky", "playback * stutter*|choppy|jerky", "skip* frames"],
+            "de": ["video * ruckelt|stottert|hakt", "wiedergabe * ruckelt|stottert|hakt", "bild * ruckelt"],
+            "es": ["video * se traba|entrecortado|tartamudea", "reproduccion * entrecortad*|se traba"],
+            "pt": ["video * travando|engasgando|picotando", "reproducao * travando|engasgando"]
+          }
+        },
+        {
+          "term": "aspect ratio and letterboxing",
+          "means": "the frame's width-to-height ratio; a mismatch with the output shows black bars (letterbox, pillarbox) or stretching",
+          "code": ["aspect_ratio", "letterbox", "pillarbox", "resolution"],
+          "said": {
+            "en": ["black bars|stripes", "video * stretched|squished|squashed", "wrong * format * vertical|portrait|landscape"],
+            "de": ["schwarz* balken|streifen", "video * gestreckt|gequetscht|verzerrt", "hochformat|querformat * falsch"],
+            "es": ["barras|franjas negras", "video * estirado|aplastado|deformado"],
+            "pt": ["barras|faixas pretas", "video * esticado|achatado|distorcido"]
+          }
+        },
+        {
+          "term": "J-cut / L-cut (split edit)",
+          "means": "an edit where the audio of the next clip starts before its picture (J-cut) or the audio of the previous clip runs on under the next picture (L-cut)",
+          "code": ["split_edit", "j_cut", "l_cut"],
+          "said": {
+            "en": ["sound * start* before * cut", "audio * continue* after * cut", "hear * next * before * see"],
+            "de": ["ton * vor dem schnitt", "ton läuft nach dem schnitt weiter", "ton läuft über den schnitt", "ton * früher * als * bild"],
+            "es": ["sonido * empieza * antes * corte", "audio * continua * despues * corte"],
+            "pt": ["som * comeca * antes * corte", "audio * continua * depois * corte"]
+          }
+        },
+        {
+          "term": "ripple delete",
+          "means": "removing a clip and closing the gap by moving everything after it left on the timeline",
+          "code": ["ripple", "ripple_delete", "close_gap"],
+          "said": {
+            "en": ["gap * after * delet*", "delete * clip * leave* * gap|hole", "close * gap|gaps", "move* everything * after * left"],
+            "de": ["lücke * nach * lösch*", "lösch* * clip * lücke|loch", "lücke * schließ*", "alles * danach * nachrück*|aufrück*"],
+            "es": ["hueco * despues * borrar|eliminar", "cerrar * hueco|huecos"],
+            "pt": ["buraco|espaco|lacuna * depois * apagar|excluir", "fechar * buraco|espaco|lacuna"]
+          }
+        },
+        {
+          "term": "color grading",
+          "means": "adjusting the look of the picture (exposure, contrast, white balance, a LUT) across clips so they match",
+          "code": ["color_grade", "lut", "white_balance", "color_correction"],
+          "said": {
+            "en": ["color*|colour* * look* * different * clip*", "clips * not match * color*|colour*", "video too dark|bright|yellow|blue|dull|orange", "video washed out", "color*|colour* * look* * off"],
+            "de": ["farbe* * unterschiedlich * clip*", "clips * farb* * passen nicht", "video * zu * dunkel|hell|blass|gelb|blaustichig", "farben * komisch|falsch"],
+            "es": ["color* * diferente* * clip*", "video * muy * oscuro|claro|apagado|amarillento"],
+            "pt": ["cor|cores * diferente* * clipe*", "video * muito * escuro|claro|lavado|amarelado"]
+          }
+        },
+        {
+          "term": "interlacing (combing artifacts)",
+          "means": "interlaced footage stores two half-pictures (fields) per frame; shown or scaled without deinterlacing, moving edges get fine horizontal comb lines",
+          "code": ["deinterlace", "interlaced", "field_order", "yadif", "progressive"],
+          "said": {
+            "en": ["horizontal lines|stripes moving|motion|movement|edges|fast", "comb|combing edges|moving|motion|effect|lines", "lines on moving edges|objects|people"],
+            "de": ["horizontale|waagerechte|waagrechte streifen|linien bewegung|bewegt*|kanten|schnell*", "kammeffekt|kammartig*", "streifen an bewegten kanten"],
+            "es": ["lineas|rayas horizontales movimiento|bordes|mueve|moverse|rapido", "efecto peine|dientes"],
+            "pt": ["linhas|listras horizontais movimento|bordas|mexe|mexem|rapido", "efeito pente"]
+          }
+        },
+        {
+          "term": "GOP seeking (frame-accurate seek)",
+          "means": "compressed video can only be decoded from a keyframe (I-frame) on, so a fast seek lands on the nearest keyframe or shows a gray, smeared picture; frame-accurate seeking decodes forward from the previous keyframe",
+          "code": ["seek", "gop", "keyframe_interval", "i_frame", "accurate_seek", "seek_to"],
+          "said": {
+            "en": ["jump*|seek*|skip*|scrub* wrong frame|position|spot|time", "jump*|seek*|lands seconds|second before|earlier|early|off", "gray|grey|green|smeared|smeary|blocky|broken frame|frames|picture after|when seek*|jump*|scrub*|skip*", "not frame accurate|exact"],
+            "de": ["springt|spult|landet falsch|falschen|falsche bild|frame|stelle|zeitpunkt|position", "springt|landet|spult sekunden früh|früher|davor|daneben|versetzt", "graues|grünes|kaputtes|verschmiertes|klotziges bild|frame nach|beim springen|spulen|vorspulen|scrubben"],
+            "es": ["salta|va|busca fotograma|frame|momento|posicion|segundo equivocad*|incorrect*|erroneo", "imagen|fotograma|frame gris|verde|corrupta|corrupto|borros*|pixelad* al|despues saltar|buscar|adelantar|retroceder|mover"],
+            "pt": ["pula|vai|busca quadro|frame|momento|posicao|segundo errad*|incorret*", "imagem|quadro|frame cinza|verde|corrompid*|borrad*|pixelad* ao|depois pular|avancar|voltar|adiantar|buscar"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "audio_production",
+      "title": "audio production",
+      "cues": {
+        "en": ["audio|audios", "sound", "podcast*", "waveform*", "mix|mixer|mixing|mixdown", "mastering", "decibel*", "sample rate", "samplerate", "microphone*|mic|mics", "headphone*|earbud*|earphone*", "vocal|vocals", "music|song|songs", "synth|synths|synthesizer*", "equalizer|equaliser", "reverb"],
+        "de": ["ton", "audiospur*|audiodatei*|tonspur*", "mischpult", "abmisch*", "dezibel", "abtastrate", "mikrofon*|mikro", "kopfhörer*", "gesang|gesangsspur", "musik*", "lied|lieder", "nachhall"],
+        "es": ["sonido", "masteriz*", "frecuencia de muestreo", "microfono*|micro", "auricular*|cascos", "musica|cancion|canciones", "sintetizador*", "ecualizador", "reverberacion", "forma de onda"],
+        "pt": ["som", "mixagem|mixar", "decibeis", "taxa de amostragem", "microfone*", "fone|fones de ouvido", "cancao|cancoes", "equalizador", "reverberacao"]
+      },
+      "strong": ["daw", "lufs", "dbfs", "sidechain*", "side-chain*", "vst|vst3|vsti", "midi", "true peak"],
+      "terms": [
+        {
+          "term": "digital clipping",
+          "means": "samples go past full scale (0 dBFS) and are cut flat, heard as harsh, crunchy distortion on the loud parts; fixed by gain staging, headroom or a limiter",
+          "code": ["clipping", "gain", "headroom", "limiter", "peak", "dbfs"],
+          "said": {
+            "en": ["sound|audio|voice|vocals|music|mic|recording distort*|crunchy|overdriven|blown|clipping", "distort*|crackl*|crunchy when loud|louder|volume|turned", "distort*|crackl* high|full|max volume", "meter|meters red"],
+            "de": ["übersteuer*", "ton|audio|stimme|musik|mikro|mikrofon|aufnahme verzerrt|klirrt|kratzt|scheppert", "verzerrt|klirrt|kratzt|scheppert wenn|bei laut|lauter|lautstärke", "pegel rot|roten"],
+            "es": ["sonido|audio|voz|musica|microfono|grabacion distorsiona*|saturad*|satura|rasga|reventad*", "distorsiona|satura|distorsion cuando|al volumen|fuerte|alto"],
+            "pt": ["som|audio|voz|musica|microfone|gravacao distorc*|estoura*|estourad*|saturad*|rachad*", "estoura|distorce|satura quando|no alto|volume|forte", "volume alto estoura|distorce|satura"]
+          }
+        },
+        {
+          "term": "buffer underrun",
+          "means": "the audio callback does not fill the output buffer in time, heard as crackles, pops or short dropouts, worse under load or with a small buffer size",
+          "code": ["buffer_size", "underrun", "xrun", "audio_callback", "ring_buffer"],
+          "said": {
+            "en": ["sound|audio|playback|music|voice crackl*|pops|popping|crackly|dropout*|stutter*|glitch*", "audio|sound|music cuts|drops out", "crackl*|pops|popping|dropouts cpu|load|busy|plugins", "crackling noise|noises|sound|sounds", "random clicks|pops|crackles"],
+            "de": ["knackser|knacksen|knackst|knistert|knistern|knackt", "ton|audio|musik|wiedergabe aussetzer|stottert|hakt|knackt|knistert|knackst", "ton|audio|musik setzt aus"],
+            "es": ["sonido|audio|musica|reproduccion cruje|crujidos|chasquid*|chisporrote*|crepita*|entrecortad*", "sonido|audio|musica se corta|cortes", "crujidos|chisporroteo*"],
+            "pt": ["som|audio|musica|reproducao estala*|estalando|picotando|picota|falhando|engasgando", "estalos|estalidos|estalinhos", "som|audio corta|falha|picota"]
+          }
+        },
+        {
+          "term": "audio latency",
+          "means": "the delay between an action (a key or note pressed, the mic picking up a voice) and hearing the result, set mostly by the buffer size and the driver; noticeable from about 10 ms",
+          "code": ["latency", "buffer_size", "output_latency", "input_latency", "round_trip", "monitoring"],
+          "said": {
+            "en": ["delay|delayed when|after press*|play*|hit*|tap*|sing*|speak*", "hear myself late|delayed|delay|echo|behind", "hear my voice late|delayed|delay|echo|behind", "sound|note|notes|audio comes|come|plays late|delayed|behind", "notes late|delayed when|after play*|press*"],
+            "de": ["verzögerung|delay beim|wenn spielen|spiele|drücke|drücken|anschläge|singe|spreche|einsinge", "höre mich spät|später|verzögert|zeitversetzt|echo", "höre meine stimme spät|später|verzögert|zeitversetzt", "ton|note|noten|sound kommt|kommen spät|später|verzögert"],
+            "es": ["retraso|retardo|delay al|cuando toco|tocar|pulso|pulsar|canto|cantar|hablo|hablar", "escucho|oigo retraso|retardo|eco|tarde", "sonido|nota|notas llega|llegan|suena|suenan tarde|retrasad*|retraso"],
+            "pt": ["atraso|delay|demora ao|quando toco|tocar|aperto|apertar|canto|cantar|falo|falar", "escuto|ouco atraso|atrasad*|eco|delay", "som|nota|notas chega|chegam|sai|saem atrasad*|atraso|depois"]
+          }
+        },
+        {
+          "term": "sidechain ducking",
+          "means": "lowering one signal (music) automatically while another (a voice) is present, driven by a compressor's sidechain input; badly set attack and release make the music audibly pump",
+          "code": ["ducking", "duck", "sidechain", "compressor", "attack", "release", "threshold"],
+          "said": {
+            "en": ["music|background quieter|lower|softer|down when|while|whenever talk*|speak*|voice|someone", "lower|duck music|background when|while|whenever talk*|speak*|voice|someone", "turn music down when|while talk*|speak*|voice", "music|sound|audio pumps|pumping|breathes|breathing"],
+            "de": ["musik leiser wenn|sobald|wahrend spricht|redet|sprechen|reden|stimme|jemand", "musik runter|absenken|ducken wenn|sobald|wahrend spricht|redet|sprechen|reden|stimme", "musik|ton pumpt|pumpen|atmet"],
+            "es": ["musica baje|bajar|baja|bajito cuando|mientras habla*|voz|alguien", "bajar|baje musica|fondo cuando|mientras habla*|voz", "musica bombea|bombeando|respira"],
+            "pt": ["musica abaixe|abaixar|abaixa|baixa|baixinha quando|enquanto fala*|voz|alguem", "abaixar|abaixe musica|fundo quando|enquanto fala*|voz", "musica bombeando|bombeia|pulsando|respirando"]
+          }
+        },
+        {
+          "term": "loudness normalization (LUFS)",
+          "means": "matching the perceived loudness of tracks or clips to a target (for example -14 LUFS integrated) instead of their peak level, so no song or clip is suddenly louder than the next",
+          "code": ["loudness", "lufs", "normalize", "normalization", "replaygain", "integrated_loudness"],
+          "said": {
+            "en": ["louder|quieter than others|previous|next|rest", "volume|loudness different|jumps|varies|changes between songs|tracks|clips|videos|episodes", "same volume|loudness"],
+            "de": ["lauter|leiser als andere|anderen|vorherige|davor|nächste", "lautstärke unterschiedlich|schwankt|springt|anders", "gleich laut", "gleiche|selbe|gleichen lautstärke"],
+            "es": ["fuerte|fuertes|alto|altas|altos que otras|otros|anterior|siguiente", "volumen diferente|distinto|cambia|salta|varia entre canciones|pistas|clips|videos|episodios", "mismo volumen"],
+            "pt": ["alta|altas|alto|altos|baixa|baixas|baixo|baixos que outra|outras|outro|outros|anterior|proxima", "volume diferente|varia|muda|pula|oscila entre musicas|faixas|clipes|videos|episodios", "mesmo volume"]
+          }
+        },
+        {
+          "term": "sample rate mismatch",
+          "means": "audio recorded at one sample rate (44.1 kHz) is played or mixed as another (48 kHz) without resampling, so it runs slightly too fast or slow and sounds pitched up or down, or drifts out of time",
+          "code": ["sample_rate", "samplerate", "resample", "resampler", "44100", "48000"],
+          "said": {
+            "en": ["chipmunk*", "pitch|pitched up|down|higher|lower|shifted|wrong|off", "voice|vocals|singing sounds|is higher|deeper|squeaky", "audio|music|song|recording|voice plays|playing|runs faster|slower|sped|slowed", "audio|music|song|recording|voice sped|slowed|speeds"],
+            "de": ["mickey|micky maus", "mickymaus*|mickeymaus*", "stimme|gesang|musik|aufnahme klingt|ist höher|tiefer|piepsig|verstimmt|hoch|tief", "aufnahme|musik|audio|lied|song spielt|läuft|abgespielt schneller|langsamer", "audio|aufnahme|musik|lied zu schnell|langsam abgespielt"],
+            "es": ["voz de ardilla|pitufo|chipmunk", "voz|audio|musica|cancion|grabacion aguda|agudo|chillona|chillon|acelerada|acelerado|ralentizada|ralentizado", "voz mas grave|aguda|chillona", "audio|musica|cancion|grabacion|voz suena|va|reproduce rapido|lento|acelerad*|ralentizad*"],
+            "pt": ["voz de esquilo|chipmunk|pato", "voz|audio|musica|gravacao fina|aguda|esganicada|grossa|acelerada|acelerado", "audio|musica|gravacao|voz toca|tocando|reproduz|sai rapid*|lent*|acelerad*|devagar"]
+          }
+        },
+        {
+          "term": "crossfade (zero-crossing clicks)",
+          "means": "a click or pop where a clip, loop or cut starts or ends away from the zero line of the waveform; a few milliseconds of fade, a crossfade or cutting at zero crossings removes it",
+          "code": ["crossfade", "fade_in", "fade_out", "zero_crossing", "declick", "fade_length"],
+          "said": {
+            "en": ["click|clicks at start|end|beginning|cut|cuts|loop|edit|edits|seam", "pop|pops|popping when|where|at loop*|cut*|stop*|start*|join*|edit*", "audible click|clicks|pop", "clicking noise|sound", "loop|loops not seamless|clicks|pops|clicking|popping"],
+            "de": ["knackser|knacks|klicken|klickgeräusch*|plopp|ploppen am|beim|bei|an anfang|ende|schnitt|schnitten|loop|übergang|übergängen", "knackt|knackst|klickt beim|am|wenn loop*|schneid*|schnitt*|anfang|ende|übergang*", "loop nicht nahtlos|knackt|klickt"],
+            "es": ["chasquido|chasquidos|clic|click|pop|petardeo al|en principio|inicio|final|corte|cortes|bucle|loop|transicion", "bucle|loop no continuo|fluido|limpio"],
+            "pt": ["estalo|estalos|clique|click|pop|pipoco no|na|ao inicio|comeco|final|fim|corte|cortes|loop|emenda|transicao", "loop nao liso|continuo|perfeito|emenda"]
+          }
+        },
+        {
+          "term": "equalization (EQ)",
+          "means": "boosting or cutting frequency bands (lows, mids, highs, a filter) to shape the tone; too much or too little in one band makes sound muddy, boomy, thin, tinny or muffled",
+          "code": ["eq", "equalizer", "biquad", "filter", "low_shelf", "high_shelf", "peaking", "cutoff"],
+          "said": {
+            "en": ["sound|sounds|audio|voice|vocals|mix|music muffled|muddy|boomy|tinny|thin|hollow|boxy|underwater|shrill|dull", "too much|little bass|treble|highs|lows|boom", "more|less bass|treble|highs|lows", "bass|treble too loud|strong|weak|quiet|boomy|much"],
+            "de": ["klingt|ton|stimme|musik|sound dumpf|blechern|hohl|matschig|dünn|töpfig|mulmig|schrill|nasal", "klingt wie unter wasser", "zu viel|wenig bass|höhen|höhe|tiefen", "mehr|weniger bass|bässe|höhen|höhenanteil|bassanteil"],
+            "es": ["suena|sonido|voz|audio|musica apagad*|opac*|hueco|enlatad*|metalic*|chillon*|embotad*|lata", "demasiados|demasiado|mucho|muchos|pocos|falta|faltan bajos|graves|agudos"],
+            "pt": ["som|voz|audio|musica abafad*|metalic*|oco|embolad*|fanho*|lata|enlatad*|estridente", "grave|graves|agudo|agudos demais|estourad*|embolad*|abafad*|fraco|fracos|sumiu|sumindo", "som|voz|musica sem grave|graves|agudo|agudos"]
+          }
+        },
+        {
+          "term": "phase cancellation",
+          "means": "two copies of a signal slightly offset in time or with inverted polarity cancel each other, so the sound gets thin or nearly vanishes when tracks are combined or summed to mono",
+          "code": ["phase", "polarity", "invert_polarity", "mono_sum", "comb_filter", "delay_compensation"],
+          "said": {
+            "en": ["disappear*|vanish*|gone|cancel* in|on mono", "mono quieter|thinner|hollow|weird|disappears|vanishes", "mono vocals|voice|bass|sound|guitar|drums disappear*|vanish*|thin*|quieter|weak*", "two mics|microphones combined|together|mixed thin|hollow|weird|quieter|cancel*", "bass|sound|audio|voice disappears|vanishes|cancels when|if combin*|together|summed|mixed"],
+            "de": ["mono leiser|dünner|hohl|weg|verschwindet|komisch", "verschwindet|weg in|auf mono", "zwei mikros|mikrofone zusammen dünn|hohl|leiser|komisch"],
+            "es": ["mono desaparece|pierde|hueco|delgado|raro|bajito|debil", "desaparece|pierde|cancela en mono", "dos microfonos|micros juntos hueco|delgado|raro|debil|cancelan"],
+            "pt": ["mono some|desaparece|fraco|oco|fino|estranho|sumindo", "some|desaparece|sumiu|cancela no|em mono", "dois microfones|mics juntos oco|fino|estranho|fraco|cancelam|somem"]
+          }
+        },
+        {
+          "term": "stereo panning",
+          "means": "where a signal sits between the left and right channel (pan position, balance, pan law); a wrong pan or a mono channel mapped to one side plays sound in one ear only",
+          "code": ["pan", "panning", "stereo", "balance", "channel_map", "pan_law", "mono"],
+          "said": {
+            "en": ["only one ear|earbud|earphone|headphone|speaker", "only left|right ear|earbud|earphone|headphone|speaker|channel", "left|right ear|earbud|headphone|speaker|channel only", "hear|hearing|plays|playing only left|right"],
+            "de": ["nur einem|einer ohr|kopfhörer|lautsprecher|box|kanal", "nur links|rechts hörbar|hören|raus|heraus|ohr|kopfhörer|lautsprecher|box|kanal"],
+            "es": ["un solo oido|auricular|altavoz|parlante|canal", "solo un oido|auricular|altavoz|parlante|canal", "suena|escucha|oye|sale auricular|oido|altavoz|parlante|canal izquierd*|derech*", "solo por|en auricular|oido|altavoz|parlante|canal|lado"],
+            "pt": ["so um|num ouvido|fone|caixa|canal", "sai|toca|escuto|ouco fone|ouvido|caixa|canal esquerd*|direit*"]
+          }
+        },
+        {
+          "term": "noise floor (hiss and hum)",
+          "means": "the background noise under the signal: hiss from high gain or a cheap preamp, hum or buzz at 50/60 Hz from a ground loop; reduced by a noise gate, noise reduction or fixing the source",
+          "code": ["noise_gate", "noise_reduction", "denoise", "noise_floor", "hum_filter", "gate_threshold"],
+          "said": {
+            "en": ["hiss|hissing|hum|humming|buzz|buzzing in|on|from recording|background|mic|microphone|audio|track", "background noise|hiss|hum", "static noise", "noise when|while silent|quiet|nobody"],
+            "de": ["ton|aufnahme|mikro|mikrofon|audio|hintergrund rauscht|rauschen|brummt|brummen|summt|zischt", "grundrauschen|hintergrundrauschen|netzbrummen", "hintergrundgeräusch*|störgeräusch*"],
+            "es": ["ruido de fondo", "zumbido|siseo|soplido|estatica en grabacion|microfono|audio|fondo", "grabacion|microfono|audio hace|tiene ruido|zumbido|siseo"],
+            "pt": ["ruido de fundo", "chiado|chiadeira|zumbido no|na|do|da gravacao|microfone|audio|fundo", "microfone|gravacao|audio chiando|zumbindo|chiado|zumbido"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "graphics_3d",
+      "title": "3d graphics and rendering",
+      "cues": {
+        "en": ["3d", "mesh|meshes", "shader*", "vertex|vertices", "polygon*", "texture|textures", "webgl|opengl|vulkan", "raytrac*", "ray tracing", "rasteriz*", "lighting", "scene graph", "anti-alias*", "antialias*"],
+        "de": ["eckpunkt*", "textur|texturen", "beleuchtung", "szenengraph", "kantenglättung"],
+        "es": ["malla|mallas", "sombreador*", "vertice", "poligono*", "textura|texturas", "trazado de rayos", "iluminacion"],
+        "pt": ["malha|malhas", "iluminacao"]
+      },
+      "strong": ["z-fighting", "zfighting", "mipmap*", "backface*", "uv map*", "uv unwrap*", "normal map*", "depth buffer", "z-buffer", "zbuffer", "shadow map*", "msaa|fxaa|smaa", "glsl|hlsl|wgsl", "frustum*", "level of detail"],
+      "terms": [
+        {
+          "term": "z-fighting",
+          "means": "two surfaces at (nearly) the same depth flicker through each other because the depth buffer cannot tell which one is in front; fixed by separating them, a polygon offset or a tighter near/far plane range",
+          "code": ["depth_buffer", "polygon_offset", "near_plane", "far_plane", "depth_bias", "logarithmic_depth"],
+          "said": {
+            "en": ["flicker*|flash*|shimmer* where|when overlap*|meet|touch|intersect", "flicker*|fight*|flash* through each other", "flicker*|flash*|shimmer* overlapping|overlap|coplanar", "two surfaces|planes|faces|textures flicker*|fight*|flash*", "overlapping surfaces|planes|faces flicker*|flash*|shimmer*"],
+            "de": ["flacker*|flimmer* überlapp*|übereinander|aufeinander|durcheinander", "flächen|ebenen|wände überlapp*|übereinander flacker*|flimmer*", "überlapp* flacker*|flimmer*", "zwei flächen|ebenen|texturen flacker*|flimmer*|kämpfen"],
+            "es": ["parpade*|titila*|destell* donde|cuando superpon*|juntan|tocan|cruzan|solapan", "dos superficies|caras|planos|texturas parpade*|titila*|pelean", "superpuest*|solapad* parpade*|titila*"],
+            "pt": ["pisca*|tremeluz*|cintil* onde|quando sobrepo*|encontram|tocam|cruzam|juntam", "duas superficies|faces|texturas|planos pisca*|tremeluz*|brigam", "sobrepost* pisca*|tremeluz*"]
+          }
+        },
+        {
+          "term": "inverted normals / backface culling",
+          "means": "faces whose normals point the wrong way are culled or lit as if seen from behind, so parts of a model turn invisible from one side, look inside-out or render black",
+          "code": ["normals", "flip_normals", "backface_culling", "cull_face", "double_sided", "winding_order"],
+          "said": {
+            "en": ["model|mesh|meshes|wall|walls|faces|plane|planes invisible|disappear*|vanish*|transparent|missing", "inside out", "see through|into model|mesh|walls|wall", "only visible from one|front|outside|inside", "model|mesh|faces black|dark inside|from|behind"],
+            "de": ["modell|mesh|wand|wände|flächen|ebene unsichtbar|verschwindet|verschwinden|durchsichtig|fehlen|fehlt", "nur von vorne|außen|innen|einer sichtbar", "umgestülpt"],
+            "es": ["modelo|malla|pared|paredes|caras|plano|planos invisible|invisibles|desaparece*|transparente*|faltan|falta", "solo se ve desde un|una|frente|fuera|afuera|dentro", "solo visible desde un|una|frente|fuera|afuera|dentro"],
+            "pt": ["modelo|malha|parede|paredes|faces|plano|planos invisivel|invisiveis|some|somem|sumiu|sumindo|transparente*|faltando|falta", "so aparece|visivel de um|frente|fora|dentro"]
+          }
+        },
+        {
+          "term": "UV mapping (texture stretching)",
+          "means": "how a 3D surface is unwrapped onto 2D texture coordinates; bad or missing UVs stretch, smear or misplace the texture and show seams",
+          "code": ["uv", "uvs", "texcoord", "uv_unwrap", "texture_coordinates", "wrap_mode", "seam"],
+          "said": {
+            "en": ["texture* stretch*|smear*|warp*|squish*|distort*|misalign*|upside|rotated|sideways|offset|mirrored", "visible seam|seams|line|lines texture|model|mesh|character", "seam|seams on model|mesh|texture|character|sphere"],
+            "de": ["textur* verzerrt|gestreckt|gezogen|verschmiert|verschoben|gedreht|gespiegelt|kopf|kopfüber", "sichtbare naht|nähte|linie modell|textur|mesh|figur", "naht|nähte sichtbar|modell|textur|mesh"],
+            "es": ["textura* estirad*|deformad*|distorsionad*|desplazad*|girad*|invertid*|reves|corrid*", "costura|costuras visible|visibles|textura|modelo|malla"],
+            "pt": ["textura* esticad*|distorcid*|deformad*|desalinhad*|deslocad*|girad*|invertid*|virad*|espelhad*", "costura|costuras visivel|visiveis|textura|modelo|malha"]
+          }
+        },
+        {
+          "term": "shadow acne / peter-panning",
+          "means": "shadow-map precision artifacts: stripes or moire of self-shadowing on lit surfaces when the depth bias is too small (acne), or shadows detached from their objects, which seem to float, when it is too large (peter-panning)",
+          "code": ["shadow_bias", "depth_bias", "normal_bias", "shadow_map", "slope_scale_bias", "shadow_map_size"],
+          "said": {
+            "en": ["shadow|shadows stripes|striped|stripy|dots|dotted|zebra|moire|pattern|patterns|lines|acne|speckle*", "stripes|zebra|striped on surface|surfaces|walls|wall|floor|ground|model|terrain", "shadow|shadows float*|detached|disconnected|gap|offset|separate*|touch*", "float* above|over shadow|shadows"],
+            "de": ["schatten streifen|gestreift|streifig|punkte|gepunktet|muster|zebra|moire|pickel*", "streifen|zebra|zebramuster auf flächen|fläche|wand|wänden|boden|modell|gelände", "schatten schwebt|schweben|gelöst|getrennt|lücke|abstand|versetzt", "schatten berührt nicht"],
+            "es": ["sombra|sombras rayas|rayada*|franjas|puntos|punteada*|patron|patrones|cebra|moire|acne", "rayas|franjas|cebra en superficie*|pared|paredes|suelo|piso|modelo|terreno", "sombra|sombras flota*|separada*|despegada*|desplazada*|toca*"],
+            "pt": ["sombra|sombras listra*|listrad*|faixas|pontos|pontilhad*|padrao|padroes|zebra|moire|acne", "listras|faixas|zebra superficie*|parede|paredes|chao|piso|modelo|terreno", "sombra|sombras flutua*|separad*|descolad*|deslocad*|solta|soltas|encosta*"]
+          }
+        },
+        {
+          "term": "aliasing (anti-aliasing)",
+          "means": "stair-stepped jaggies on edges and crawling or sparkling thin lines, because the scene is sampled once per pixel; smoothed by MSAA, FXAA, TAA or supersampling",
+          "code": ["antialias", "msaa", "fxaa", "taa", "smaa", "samples", "supersampling"],
+          "said": {
+            "en": ["jagged|jaggy|stair|staircase|stairstep*|pixelated|serrated|sawtooth edges|edge|lines|outlines|borders", "edges|edge|lines|outlines jagged|jaggy|stair*|serrated|aliased|sawtooth|stepped|pixelated", "jaggies"],
+            "de": ["treppchen|treppen|stufen|zacken|zackig|zackige|ausgefranst|ausgefranste|pixelig|pixelige kanten|linien|ränder|konturen", "kanten|linien|ränder zackig|treppen*|treppchen|ausgefranst|pixelig|stufig|gezackt", "treppcheneffekt|treppeneffekt|treppchenbildung"],
+            "es": ["bordes|lineas|contornos dentados|dentado|serrados|serrado|escalonados|escalonado|pixelados|pixelado|irregulares|sierra|escalera|escalones", "dientes de sierra"],
+            "pt": ["bordas|linhas|contornos serrilhad*|dentad*|escadinha*|escada|pixelad*|irregulares", "serrilhad*|serrilhamento"]
+          }
+        },
+        {
+          "term": "LOD popping",
+          "means": "objects suddenly change shape or detail, or appear, as the camera moves because the level-of-detail mesh switches at a fixed distance; hidden with cross-fades, dithered transitions or hysteresis",
+          "code": ["lod", "level_of_detail", "lod_bias", "lod_distance", "lod_group", "draw_distance"],
+          "said": {
+            "en": ["trees|buildings|rocks|grass|props|meshes|models|objects pop|pops|popping in", "objects|trees|buildings|rocks|grass|props|meshes|models|details suddenly appear*|change*|switch*|swap*|pop*", "pop|pops|popping|swap|swaps|switches when|as get|walk|move|zoom|camera closer|nearer|away", "detail|details suddenly|jumps|switch*|pop*|swap*"],
+            "de": ["objekte|bäume|gebäude|felsen|gras|modelle|meshes ploppen|ploppt|poppen|poppt|plötzlich|springen", "ploppen|poppen|ploppt|poppt auf|rein|herein|näher|nah", "details|detail|detailstufe springt|springen|wechselt|wechseln|plötzlich"],
+            "es": ["objetos|arboles|edificios|rocas|hierba|cesped|modelos aparecen|cambian|surgen repente|golpe|nada", "detalle|detalles cambia*|salta*|aparece* repente|golpe"],
+            "pt": ["objetos|arvores|predios|pedras|grama|modelos aparecem|surgem|mudam|pulam repente|nada|golpe", "detalhe|detalhes muda*|pula*|aparece* repente|nada"]
+          }
+        },
+        {
+          "term": "gimbal lock",
+          "means": "with Euler-angle rotation two axes line up and one degree of freedom is lost, so the object or camera flips, spins on the wrong axis or gets stuck near 90 degrees; fixed with quaternions",
+          "code": ["quaternion", "euler", "euler_angles", "rotation_order", "slerp", "look_at"],
+          "said": {
+            "en": ["rotation|rotating|camera|object|model flips|flipping|flip|spins|tumbles|wobbles", "rotat*|turn*|spin* wrong axis|axes", "looking|look straight up|down flip*|spin*|jump*|stuck", "90 degrees flip*|stuck|lock*|spin*", "flip*|stuck|lock* 90 degrees"],
+            "de": ["rotation|drehung|kamera|objekt|modell kippt|überschlägt|spinnt|flippt", "um falsche achse", "90 grad kippt|springt|hängt|blockiert|überschlägt", "senkrecht oben|unten kippt|springt|spinnt"],
+            "es": ["rotacion|giro|camara|objeto|modelo voltea|vuelca|enloquece|loca|loco|tambalea", "gira|rota|girar|rotar eje equivocado|incorrecto|erroneo", "90 grados voltea|salta|bloquea|traba|loca", "mirar|mira arriba|abajo voltea|gira|salta|loca", "voltea|gira|salta|vuelca mirar|miro|mira arriba|abajo"],
+            "pt": ["rotacao|giro|camera|objeto|modelo vira|capota|capotando|enlouquece|doida|louca", "gira|roda|rotaciona eixo errado", "90 graus vira|pula|trava|capota|bloqueia", "olhar|olho|olhando cima|baixo vira|gira|pula|capota|trava"]
+          }
+        },
+        {
+          "term": "mipmapping (texture shimmer)",
+          "means": "precomputed smaller versions of a texture used at a distance; without them, or with the wrong filter, distant textures shimmer, sparkle or show moire, and with too strong a bias they turn blurry",
+          "code": ["mipmap", "generate_mipmap", "lod_bias", "anisotropic", "texture_filter", "min_filter", "trilinear"],
+          "said": {
+            "en": ["texture|textures|floor|ground|grass|terrain|road shimmer*|sparkl*|flicker*|crawl*|moire|noisy|blurry|muddy distance|far|away|horizon|angle", "distant|faraway|far textures|floor|ground|terrain|grass shimmer*|sparkl*|flicker*|moire|blurry|muddy|noisy", "shimmering|sparkling|crawling textures|texture"],
+            "de": ["textur|texturen|boden|gras|gelände|straße flimmer*|glitzer*|funkel*|flacker*|moire|verschwommen|matschig|unscharf entfernung|ferne|weit|weg|horizont|hinten", "ferne|entfernung|entfernte flimmer*|glitzer*|funkel*|moire", "flimmer*|glitzer*|funkel*|flacker* ferne|entfernung|distanz|weit"],
+            "es": ["textura|texturas|suelo|piso|cesped|terreno|carretera parpade*|brill*|centell*|titil*|moire|borros*|ruido lejos|distancia|horizonte|fondo", "lejos|lejanas|lejanos|distancia parpade*|centell*|titil*|moire"],
+            "pt": ["textura|texturas|chao|piso|grama|terreno|estrada cintil*|pisca*|tremul*|tremeluz*|brilh*|moire|borrad*|embacad* longe|distancia|horizonte|fundo", "longe|distantes|distancia cintil*|pisca*|tremul*|tremeluz*|moire"]
+          }
+        },
+        {
+          "term": "overdraw (fill rate)",
+          "means": "the same pixel is shaded many times by overlapping transparent geometry (particles, smoke, foliage, glass), so the frame rate falls when such effects fill the screen even with few objects",
+          "code": ["overdraw", "fill_rate", "alpha_blend", "transparent", "particle_system", "render_scale"],
+          "said": {
+            "en": ["particles|smoke|fog|explosion|explosions|foliage fill*|cover* screen|view", "lag*|slow*|drop*|stutter*|tank*|fps particles|smoke|fog|explosions|foliage", "smoke|particles|fog|explosions lag*|slow*|stutter*|drop*|tank*|heavy|expensive", "lots|lot|many|much particles|smoke|fog|explosions|transparent fps|lag*|slow*|drop*"],
+            "de": ["partikel|rauch|nebel|explosion|explosionen|laub bildschirm|bildfüllend", "ruckelt|ruckeln|laggt|lagt|einbruch|bricht|fps partikel|partikeln|rauch|nebel|explosion|explosionen|laub|gras", "partikel|partikeln|rauch|nebel|explosion|explosionen ruckel*|lagg*|lag|einbruch|bricht|fps"],
+            "es": ["humo|particulas|niebla|explosiones llena|llenan|cubre|cubren pantalla", "lag|tirones|baja|bajan|caen|cae|fps particulas|humo|niebla|explosion|explosiones|follaje|hierba", "particulas|humo|niebla|explosion|explosiones lag|tirones|baja|bajan|caen|cae|fps|lento|lenta"],
+            "pt": ["particulas|fumaca|neblina|nevoa|explosao|explosoes|folhagem|grama enche|enchem|cobre|cobrem|toma|tomam tela", "lag|trava|travando|cai|caem|fps particulas|fumaca|neblina|nevoa|explosao|explosoes|folhagem|grama", "particulas|fumaca|neblina|nevoa|explosao|explosoes lag|trava|travando|cai|caem|fps|lento|pesad*"]
+          }
+        },
+        {
+          "term": "transparency sorting (alpha blending order)",
+          "means": "transparent surfaces are blended in the order they are drawn, not by depth, so glass, water or particles hide what is behind them or show up in front of things they should be behind; fixed by sorting back to front or order-independent transparency",
+          "code": ["render_queue", "sort_order", "depth_write", "alpha_blend", "transparent_sort", "render_order"],
+          "said": {
+            "en": ["glass|water|translucent hides|hide|cuts|blocks|erases|covers", "hides|hide|covers|cover|blocks|cuts|erases objects|things|everything|stuff|models behind", "transparent|translucent|glass objects|object|meshes|surfaces|parts wrong|sorting|front|behind|order"],
+            "de": ["glas|wasser|fenster|transparente|durchsichtige verdeckt|verdecken|verschluckt|schneidet|verschwinden|verschwindet", "transparente|durchsichtige objekte|flächen|teile falsche|reihenfolge|vorne|davor|dahinter"],
+            "es": ["vidrio|cristal|agua|ventana|transparente|transparentes tapa|tapan|oculta|ocultan|corta|desaparece|desaparecen", "objetos|superficies|particulas transparentes orden|delante|detras|encima"],
+            "pt": ["vidro|agua|janela|transparente|transparentes tampa|tampam|esconde|escondem|corta|some|somem", "objetos|superficies|particulas transparentes ordem|frente|atras|cima"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "image_design",
+      "title": "image editing and graphic design",
+      "cues": {
+        "en": ["photo|photos|photograph*", "image editing|editor", "logo|logos|logotype*", "font|fonts|typeface*", "typography", "poster|posters|flyer|flyers|brochure*", "print shop", "graphic design|designer", "brush|brushes", "eyedropper", "crop|cropping|cropped", "jpeg|jpg|png|webp|tiff|psd|heic", "dpi|ppi"],
+        "de": ["foto|fotos|fotografie*", "bildbearbeitung", "schrift|schriften|schriftart*", "typografie", "plakat*|broschüre*", "druckerei|druckvorlage*|druckdaten|druckdatei*", "grafikdesign*", "pinsel*", "zuschneid*|zugeschnitten", "freistell*|freigestellt*"],
+        "es": ["fotografia*", "edicion|editor de imagen|imagenes", "logotipo*", "tipografia*", "tipo de letra", "cartel|carteles|folleto*|afiche*", "imprenta", "diseno grafico", "pincel*", "ppp"],
+        "pt": ["edicao de imagem|imagens", "cartaz|cartazes|folheto*|panfleto*", "design grafico"]
+      },
+      "strong": ["kerning", "cmyk", "dither*", "premultipl*", "blend mode*", "icc profile*", "color profile*", "colour profile*", "farbprofil*", "perfil de color|cor", "unsharp mask*", "chroma subsampling", "print bleed", "bleed margin*", "beschnittzugabe", "unterschneidung"],
+      "terms": [
+        {
+          "term": "alpha edge halo (premultiplied alpha)",
+          "means": "a light or dark fringe around cut-out or transparent edges, when straight and premultiplied alpha are mixed up or the mask edge still carries the old background color",
+          "code": ["premultiplied_alpha", "premultiply", "alpha", "matte", "defringe", "unpremultiply"],
+          "said": {
+            "en": ["white|black|dark|light|gray|grey|colored halo|fringe|fringing|outline|edge|edges|border around|on cutout|cut|logo|png|transparent|subject|person|sticker|hair", "halo|halos|fringe|fringing around|on edges|edge|cutout|cut|logo|png|subject|hair", "transparent|cut|cutout edges|edge ugly|white|black|dark|gray|grey|dirty"],
+            "de": ["weißer|weiße|schwarzer|schwarze|dunkler|dunkle|heller|helle|grauer|graue rand|kante|kanten|saum|kranz|schimmer um|bei|an freigestellt*|ausgeschnitten*|logo|png|transparent*|person|objekt|haar*", "freigestellt*|ausgeschnitten*|transparent* kanten|rand|ränder|saum weiss*|schwarz*|dunkel|hell|grau|hässlich|unsauber", "halo|lichthof|saum um kante|kanten|rand|logo|freigestellt*|png"],
+            "es": ["borde|bordes|halo|contorno|filo blanco|blancos|negro|negros|oscuro|oscuros|gris|claro alrededor|en recorte|logo|png|transparente*|persona|objeto|pelo", "halo|halos alrededor|en borde*|recorte|logo|png|pelo", "bordes|borde recorte|png|transparente* blanco*|negro*|feo*|sucio*|oscuro*"],
+            "pt": ["borda|bordas|halo|contorno|filete branca|brancas|branco|preta|pretas|preto|escura|escuro|cinza|clara volta|redor|no|na|em recorte|logo|png|transparente*|pessoa|objeto|cabelo", "halo|halos em|ao volta|redor|bordas|recorte|logo|png|cabelo", "bordas|borda recorte|png|transparente* branca*|preta*|feia*|suja*|escura*"]
+          }
+        },
+        {
+          "term": "color banding (dithering)",
+          "means": "smooth gradients show visible steps or stripes because too few color levels survive (8-bit, compression, a limited palette); fixed by dithering, a higher bit depth or a little noise",
+          "code": ["dither", "dithering", "bit_depth", "gradient", "quantization", "palette"],
+          "said": {
+            "en": ["gradient|gradients|sky|skies|vignette stripes|stripy|steps|stepped|bands|banding|blocky|lines|rings", "stripes|steps|bands|rings in|on gradient|gradients|sky|vignette", "gradient|gradients not smooth"],
+            "de": ["verlauf|verläufe|farbverlauf|farbverläufe|himmel|vignette streifen|streifig|stufen|stufig|treppen*|abgestuft|ringe|banding", "streifen|stufen|ringe im|in farbverlauf|verlauf|himmel", "verlauf|farbverlauf nicht weich|sauber|flüssig"],
+            "es": ["degradado|degradados|gradiente|gradientes|cielo|vineta franjas|rayas|escalones|escalonado|bandas|bandeado|anillos|bloques", "franjas|rayas|bandas|escalones|anillos en degradado|gradiente|cielo", "degradado|gradiente no suave|fluido|limpio"],
+            "pt": ["degrade|degrades|gradiente|gradientes|ceu|vinheta faixas|listras|degraus|bandas|escadinha|aneis|blocos", "faixas|listras|bandas|degraus|aneis degrade|gradiente|ceu", "degrade|gradiente nao suave|liso|fluido"]
+          }
+        },
+        {
+          "term": "lossy compression artifacts",
+          "means": "blocky squares, smeared detail and ringing around edges from JPEG, WebP or video compression at low quality, growing with every re-save",
+          "code": ["quality", "jpeg_quality", "compression", "lossy", "lossless", "chroma_subsampling"],
+          "said": {
+            "en": ["blocky|squares|smudgy|mushy|smeared after|when sav*|upload*|compress*|export*|convert*|resav*", "quality worse|lost|drops|degrad*|loss|lower every|each|after save|saving|upload*|time", "jpeg|jpg|webp artifacts|artefacts|blocky|squares|ugly|noise|noisy", "compression artifacts|artefacts"],
+            "de": ["klotzig|klötze|kästchen|blockig|matschig|verwaschen nach|beim speichern|hochladen|komprimier*|export*|konvertier*", "qualität schlechter|verloren|leidet|sinkt jedes|nach|beim speichern|hochladen|mal", "nach|bei jedem speichern|hochladen schlechter|verwaschen|kästchen", "jpg|jpeg|webp artefakte|klotzig|kästchen|hässlich|matschig", "kompressionsartefakte"],
+            "es": ["cuadros|cuadritos|cuadrados|bloques|manchas|borrones despues|al guard*|sub*|compri*|export*|convert*", "calidad peor|pierde|empeora|baja cada|al|despues guard*|sub*|vez", "jpg|jpeg|webp artefactos|cuadritos|bloques|feo"],
+            "pt": ["quadrados|quadradinhos|blocos|borroes|manchas depois|ao salv*|sub*|envi*|compri*|export*|convert*", "qualidade pior|perde|piora|cai|caindo cada|ao|depois salv*|sub*|envi*|vez", "jpg|jpeg|webp artefatos|quadradinhos|blocos|feio"]
+          }
+        },
+        {
+          "term": "color profile mismatch (sRGB / CMYK)",
+          "means": "colors shift (dull, oversaturated or just different) between apps, the browser and print because the embedded ICC profile (sRGB, Display P3, CMYK) is ignored or converted wrongly",
+          "code": ["icc_profile", "color_space", "srgb", "cmyk", "display_p3", "color_management"],
+          "said": {
+            "en": ["colors|colours different|dull|duller|washed|faded|oversaturated|saturated|wrong in|on|after browser|print*|phone|upload*|export*|web|website", "browser|print*|printed|phone|web colors|colours different|dull|duller|washed|faded|oversaturated|desaturated|darker|lighter"],
+            "de": ["farben anders|blass|blasser|flau|matt|stumpf|übersättigt|falsch|verfälscht im|in|nach|beim browser|druck|handy|hochladen|export*|web", "farben im|in|nach|beim browser|druck|handy|web|export* anders|blass|blasser|flau|matt|stumpf|falsch|verfälscht", "druck|ausdruck farben anders|blass|flau|falsch|dunkler|heller"],
+            "es": ["colores diferentes|distintos|apagados|lavados|saturados|sobresaturados|cambian al|en|despues imprimir|impresion|navegador|movil|celular|subir|exportar|web", "al imprimir colores"],
+            "pt": ["cores diferentes|apagadas|lavadas|desbotadas|saturadas|estouradas|mudam no|na|ao|depois imprimir|impressao|navegador|celular|subir|exportar|web", "impressao|imprimir cores diferentes|apagadas|lavadas|desbotadas|escuras|erradas"]
+          }
+        },
+        {
+          "term": "kerning and tracking (letter spacing)",
+          "means": "the space between individual letter pairs (kerning) or evenly across a word or line (tracking); wrong values make text look gappy or cramped, or letters touch",
+          "code": ["kerning", "letter_spacing", "letterSpacing", "tracking", "font_kerning", "font_feature_settings"],
+          "said": {
+            "en": ["letters close|tight|far|apart|uneven|touching|squished|cramped|overlap*|gaps", "space|spacing|gap|gaps|distance between letters|characters", "letter spacing"],
+            "de": ["buchstaben eng|weit|ungleichmäßig|auseinander|kleben|berühren|überlappen|lücken|gequetscht", "abstand|abstände|lücke|lücken zwischen buchstaben|zeichen", "buchstabenabstand|zeichenabstand|laufweite"],
+            "es": ["letras juntas|pegadas|separadas|desiguales|encimadas|apretadas", "espacio|espaciado|separacion|hueco|huecos entre letras|caracteres"],
+            "pt": ["letras juntas|grudadas|coladas|separadas|desiguais|apertadas|encavaladas", "espaco|espacamento|distancia|buraco|buracos entre letras|caracteres"]
+          }
+        },
+        {
+          "term": "leading (line spacing)",
+          "means": "the vertical distance between the baselines of lines of text; too tight and lines collide, too loose and a paragraph falls apart",
+          "code": ["line_height", "lineHeight", "leading", "line_spacing", "baseline"],
+          "said": {
+            "en": ["lines|rows of text overlap*|close|tight|far|apart|touching|squished|collide", "text lines overlap*|close|tight|far|apart|touching|squished|collide", "space|spacing|gap|distance between lines text|paragraph|paragraphs|heading", "line spacing"],
+            "de": ["zeilen eng|dicht|weit|überlappen|übereinander|kleben|aufeinander", "zeilenabstand", "abstand zwischen zeilen"],
+            "es": ["lineas de texto juntas|pegadas|encimadas|separadas|montadas|superpuestas", "renglones juntos|pegados|encimados|separados|montados", "interlineado", "espacio|separacion entre lineas|renglones"],
+            "pt": ["linhas de texto juntas|grudadas|coladas|sobrepostas|encavaladas|separadas|espremidas", "entrelinha|entrelinhas", "espaco|espacamento|distancia entre linhas|paragrafos"]
+          }
+        },
+        {
+          "term": "image resampling (interpolation)",
+          "means": "enlarging or shrinking a raster image computes new pixels: nearest-neighbor gives blocky pixels, bilinear or bicubic blur, and detail the source never had cannot be invented",
+          "code": ["resample", "interpolation", "bicubic", "bilinear", "nearest_neighbor", "lanczos", "upscale", "image_smoothing"],
+          "said": {
+            "en": ["blurry|blurred|pixelated|blocky|fuzzy|mushy when|after enlarg*|zoom*|resiz*|scal*|upscal*|bigger|stretch*", "enlarg*|upscal*|bigger|resiz* blurry|blurred|pixelated|blocky|fuzzy|mushy", "logo|thumbnail|thumbnails blurry|pixelated|blocky|fuzzy"],
+            "de": ["unscharf|verschwommen|pixelig|verpixelt|matschig|klotzig vergröß*|skalier*|zoom*|hochskalier*|aufzieh*|größer", "vergröß*|skalier*|hochskalier*|zoom* unscharf|verschwommen|pixelig|verpixelt|matschig|klotzig", "logo|vorschaubild|thumbnail|thumbnails unscharf|verschwommen|pixelig|verpixelt"],
+            "es": ["borros*|pixelad*|difuminad*|desenfocad* al|cuando agrand*|ampli*|escal*|zoom|redimension*|estir*", "agrand*|ampli*|escal*|redimension* borros*|pixelad*|difuminad*", "logo|miniatura|miniaturas borros*|pixelad*"],
+            "pt": ["borrad*|embacad*|pixelad*|desfocad* ao|quando aument*|ampli*|escal*|zoom|redimension*|estic*", "aument*|ampli*|escal*|redimension* borrad*|embacad*|pixelad*|desfocad*", "logo|miniatura|miniaturas borrad*|pixelad*|embacad*"]
+          }
+        },
+        {
+          "term": "print bleed and resolution (DPI)",
+          "means": "a print file needs about 300 DPI at its final size and a background that runs past the trim line (bleed, for example 3 mm), so no white edge or cut-off content appears after cutting",
+          "code": ["dpi", "ppi", "bleed", "trim_box", "bleed_box", "crop_marks", "safe_area"],
+          "said": {
+            "en": ["white edge|edges|border|borders|line|lines|strip|stripe after|when cut*|trim*|print*", "printed|printout|poster|posters|flyer|flyers blurry|pixelated|fuzzy|grainy", "print shop says|complain*|reject*|rejected resolution|quality|file|dpi|bleed"],
+            "de": ["weißer|weiße rand|kante|blitzer|streifen|linie nach|beim schneiden|zuschnitt|druck|beschnitt", "druckerei sagt|meckert|beschwert|lehnt auflösung|qualität|datei|dpi", "gedrückt|ausdruck|plakat|flyer unscharf|pixelig|verpixelt|verschwommen"],
+            "es": ["borde|bordes|filo|filete|linea|franja blanco|blanca|blancos|blancas al|despues|cuando cortar|corte|refilar|imprimir", "imprenta dice|queja|rechaza|rechazo|pide resolucion|calidad|archivo|dpi|sangrado", "impreso|impresa|impresion|cartel|folleto borros*|pixelad*|granulad*"],
+            "pt": ["borda|bordas|filete|linha|faixa branca|brancas|branco|brancos depois|ao|quando cortar|corte|refile|refilar|imprimir", "grafica disse|reclamou|recusou|pede|pediu resolucao|qualidade|arquivo|dpi|sangria", "impresso|impressa|impressao|cartaz|panfleto|folheto borrad*|pixelad*|granulad*"]
+          }
+        },
+        {
+          "term": "blend mode",
+          "means": "how a layer's pixels combine with the ones beneath it (normal, multiply, screen, overlay); the wrong mode makes a layer too dark or washed out, or makes its white or black parts vanish",
+          "code": ["blend_mode", "mix_blend_mode", "globalCompositeOperation", "composite_operation", "multiply", "overlay"],
+          "said": {
+            "en": ["darker|lighter|brighter|weird|muddy where overlap*|overlaps|stack*", "white|black parts|areas|background disappear*|vanish*|invisible", "colors|colours mix|blend|combine weird|wrong|strange|badly"],
+            "de": ["dunkler|heller|komisch|matschig wo|wenn überlapp*|übereinander", "weiße|schwarze|weiss|schwarz teile|flächen|bereiche|hintergrund verschwinden|verschwindet|unsichtbar|durchsichtig", "farben mischen|vermischen|addieren komisch|falsch|seltsam"],
+            "es": ["oscuro|oscura|claro|clara|raro|rara donde|cuando superpon*|solap*|encima", "partes|zonas|fondo blanco|blancas|blancos|negro|negras|negros desaparece*|invisible*|transparente*", "colores mezclan|combinan raro|mal|extrano"],
+            "pt": ["escur*|clar*|estranh* onde|quando sobrepo*|encontram|cruzam", "partes|areas|fundo branc*|pret* some|somem|sumiu|invisive*|transparente*", "cores misturam|combinam estranh*|errad*|mal"]
+          }
+        },
+        {
+          "term": "EXIF orientation",
+          "means": "phone photos store their rotation as an EXIF tag instead of rotating the pixels; code that ignores the tag shows them sideways or upside down, often only after an upload",
+          "code": ["exif", "orientation", "exif_transpose", "auto_orient", "image_orientation", "imageOrientation"],
+          "said": {
+            "en": ["photo|photos|picture|pictures|image|images sideways|upside", "show|shows|appear|appears|displayed|displays|end|ends sideways|upside", "uploaded|upload|uploading photo|photos|picture|pictures|image|images rotated|sideways|upside|turned", "rotated|turned 90 degrees after|when upload*"],
+            "de": ["foto|fotos|bild|bilder liegt|liegen|steht|stehen seitlich|quer|kopf|kopfüber|seite", "erscheint|erscheinen|angezeigt seitlich|quer|kopfüber", "hochgeladen*|hochladen|upload foto|fotos|bild|bilder gedreht|verdreht|seitlich|quer|kopf", "um 90 grad gedreht|verdreht"],
+            "es": ["foto|fotos|imagen|imagenes lado|girada|giradas|rotada|rotadas|reves|cabeza", "sale|salen|aparece|aparecen|queda|quedan girada*|rotada*|lado|reves|tumbada*", "subir|subo|subida|subidas foto|fotos|imagen|imagenes girada*|rotada*|lado|reves"],
+            "pt": ["foto|fotos|imagem|imagens lado|deitada|deitadas|girada*|virada*|cabeca", "aparece|aparecem|fica|ficam|sai|saem|chega|chegam deitada|deitadas|lado|virada|viradas|girada|giradas", "subir|subo|enviar|envio|upload foto|fotos|imagem|imagens girada*|virada*|deitada*|lado"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "motion_animation",
+      "title": "animation and motion design",
+      "cues": {
+        "en": ["animation|animations|animated", "animator|animators", "motion design|graphics", "rig|rigs|rigging|rigged", "armature", "bones", "keyframe*", "tween|tweens|tweening", "sprite sheet|sheets", "spritesheet*", "walk|run cycle", "pose", "mocap", "motion capture"],
+        "de": ["animationen", "charakteranimation|figurenanimation", "animiert|animierte|animierten", "geriggt", "knochen", "schlüsselbild*", "laufzyklus", "posen", "bewegungserfassung"],
+        "es": ["animacion|animaciones|animado|animada|animar|animando", "animador*", "rigueo|riggeado", "huesos", "fotograma|fotogramas clave", "ciclo de caminata|andar", "captura de movimiento"],
+        "pt": ["animacao|animacoes", "riggado|riggar", "ossos", "quadro|quadros chave|chaves", "ciclo de caminhada", "captura de movimento"]
+      },
+      "strong": ["squash and stretch", "weight paint*", "inverse kinematic*", "ik chain*|handle*|target*", "onion skin*", "dope sheet*", "graph editor", "blend shape*", "shape key*", "morph target*", "inbetween*", "twelve|12 principles"],
+      "terms": [
+        {
+          "term": "easing curve (ease-in / ease-out)",
+          "means": "the speed profile of a motion between keyframes: linear timing looks robotic, ease-in and ease-out accelerate and decelerate the way real objects do",
+          "code": ["easing", "ease_in_out", "cubic_bezier", "timing_function", "animation_curve", "tween", "interpolator"],
+          "said": {
+            "en": ["moves|movement|motion|animation|animations robotic|mechanical|stiff|linear|unnatural|lifeless", "robotic|mechanical|stiff|linear|unnatural movement|motion|animation", "ball|object|character|animation|movement|motion|camera|card|element|panel|menu|drawer stops|starts|halts abrupt*|suddenly|instantly|dead|hard", "slow|speed down|up at|toward|towards end|start|beginning"],
+            "de": ["bewegung|bewegt|animation|animationen roboterhaft|roboter|mechanisch|steif|hölzern|unnatürlich|leblos|linear", "roboterhaft|mechanisch|steif|hölzern|unnatürlich bewegung|bewegt|animation", "ball|objekt|figur|charakter|animation|bewegung|kamera|karte|element|menü stoppt|startet|bremst|hält abrupt|schlagartig|ruckartig|plötzlich|hart|sofort", "sanft|weich|langsam abbremsen|anfahren|auslaufen|anlaufen"],
+            "es": ["movimiento|animacion|animaciones|mueve robotic*|mecanic*|rigid*|ties*|artificial|lineal", "pelota|objeto|personaje|animacion|movimiento|camara|tarjeta|menu|elemento para|frena|arranca|empieza|detiene golpe|bruscamente|seco|repente", "suave|suavemente empezar|terminar|inicio|final|arrancar|frenar"],
+            "pt": ["movimento|animacao|animacoes|mexe robotic*|mecanic*|duro|dura|artificial|linear", "bola|objeto|personagem|animacao|movimento|camera|card|menu|elemento para|freia|comeca|arranca|inicia repente|bruscamente|seco|nada", "suave|suavemente comeco|inicio|fim|final|frear|parar|acelerar"]
+          }
+        },
+        {
+          "term": "overshoot and settle (anticipation / follow-through)",
+          "means": "two animation principles: a small counter-move before an action (anticipation), and moving past the target and springing back before settling (overshoot, follow-through); without them motion has no weight, with too much it wobbles",
+          "code": ["overshoot", "anticipation", "spring", "damping", "back_ease", "elastic", "stiffness"],
+          "said": {
+            "en": ["goes|go|moves|move|shoots past|beyond target|position|point|mark", "bounce|bounces|spring|springs|snap|snaps back", "wobble*|wobbly|jiggle*|jiggly at|after end|stop|stopping|landing", "wind up before", "windup before", "pull back before jump*|punch*|throw*|mov*|launch*", "feels|looks weightless|floaty"],
+            "de": ["schießt|fährt|geht über ziel|hinaus|position", "federt|schwingt|wackelt|wippt nach|zurück|ende|stoppen|landen", "ausholen|ausholbewegung|ausholt", "holt aus", "schwerelos", "wirkt|fühlt leicht|schwebend|schwerelos", "kein gewicht"],
+            "es": ["se pasa del|de objetivo|destino|posicion|punto", "rebota|tambalea|balancea|vibra final|parar|detenerse|llegar|aterrizar", "toma|coge impulso antes", "sin peso", "no tiene peso"],
+            "pt": ["passa do|da alvo|destino|posicao|lugar", "quica|balanca|treme|vibra final|fim|parar|chegar|pousar", "toma|pega impulso antes", "sem peso", "nao tem peso"]
+          }
+        },
+        {
+          "term": "squash and stretch",
+          "means": "deforming an object along its motion (stretching when fast, squashing on impact) while keeping its volume, which gives it weight and elasticity; without it impacts look rigid, with the wrong volume it looks rubbery",
+          "code": ["squash", "stretch", "scale_x", "scale_y", "volume_preservation", "deform"],
+          "said": {
+            "en": ["ball|character|object|blob bounce*|land*|lands|hits rigid|stiff|hard|dead|lifeless|rock|brick", "flatten*|squish*|squash* when|on hit*|lands|landing|impact|ground", "stretch*|elongat* when|while fast|falling|jumping|speed"],
+            "de": ["ball|figur|objekt|charakter springt|landet|aufprall|prallt starr|steif|hart|leblos|stein", "platt|platter|flach|flacher|gequetscht|zusammengedrückt aufprall|landen|landet|boden|aufkommen", "aufprall|landen|landet|aufkommen platt|flach|flacher|gequetscht|zusammengedrückt|staucht|stauchen", "dehnt|strecken|länger|langgezogen schnell|fällt|fallen|sprung|springt"],
+            "es": ["pelota|personaje|objeto rebota*|cae|aterriza|choca rigid*|dura|duro|tiesa|tieso|piedra|vida", "aplast*|achat*|deform* al|cuando caer|cae|chocar|choca|aterrizar|golpe|suelo|impacto", "estir*|alarg* cuando|al rapido|cae|caer|salta|saltar|velocidad"],
+            "pt": ["bola|personagem|objeto quica|cai|bate|pousa rigid*|duro|dura|pedra|vida", "achat*|amass* ao|quando cair|cai|bater|bate|pousar|impacto|chao", "estic*|along* quando|ao rapid*|cai|cair|pula|pular|velocidade"]
+          }
+        },
+        {
+          "term": "skinning weights (candy-wrapper effect)",
+          "means": "how strongly each bone moves each vertex; bad weights make the mesh tear, collapse or twist like a candy wrapper at the joints (a limit of linear blend skinning), fixed by weight painting or dual-quaternion skinning",
+          "code": ["skin_weights", "bone_weights", "weight_paint", "vertex_groups", "linear_blend_skinning", "dual_quaternion", "skinning"],
+          "said": {
+            "en": ["arm|arms|elbow|elbows|wrist|wrists|knee|knees|shoulder|shoulders|joint|joints|neck twist*|collapse*|pinch*|crumple*|tear*|deform*|candy|squash*|shrink*", "candy wrapper", "mesh|skin|vertices stretch*|tear*|spik*|deform* bone|bones|joint|joints"],
+            "de": ["arm|arme|ellbogen|ellenbogen|handgelenk|knie|schulter|schultern|gelenk|gelenke|hals verdreht|knickt|einfällt|fällt|zerknittert|reißt|verformt|eingedellt|bonbon|zusammen", "bonbonpapier", "wie ein bonbon", "mesh|haut|modell reißt|verformt|dehnt|zieht knochen|gelenk|gelenke"],
+            "es": ["brazo|brazos|codo|codos|muneca|munecas|rodilla|rodillas|hombro|hombros|articulacion|articulaciones|cuello retuerce|colapsa|deforma|aplasta|arruga|rompe|hunde|caramelo", "envoltorio de caramelo", "malla|piel|modelo estira|rompe|deforma|picos hueso|huesos|articulacion*"],
+            "pt": ["braco|bracos|cotovelo|cotovelos|pulso|pulsos|joelho|joelhos|ombro|ombros|articulacao|articulacoes|pescoco torce|retorce|colapsa|amassa|deforma|afunda|rasga", "papel|embrulho de bala", "malha|pele|modelo estica|rasga|deforma|picos osso|ossos|articula*"]
+          }
+        },
+        {
+          "term": "inverse kinematics (foot sliding)",
+          "means": "solving a limb chain from its end (a foot, a hand) to a target; without IK, or with root motion that does not match the walk, feet slide over the ground, float or sink into slopes and hands drift off what they hold",
+          "code": ["ik", "inverse_kinematics", "foot_ik", "two_bone_ik", "root_motion", "foot_locking", "ik_target"],
+          "said": {
+            "en": ["feet|foot slid*|slide|skat*|glid*|moonwalk*|skid*", "ice skating", "feet|foot float*|sink*|clip*|through ground|floor|stairs|steps|slope|slopes|terrain", "hand|hands not|doesn|don stay|stick|follow"],
+            "de": ["füße|fuß|füßen|beine rutschen|rutscht|gleiten|gleitet|schlittern|schlittert|eislaufen", "füße|fuß|füßen schweben|schwebt|versinken|versinkt|stecken boden|treppe|treppen|hang|gelände|stufen", "rutschen|rutscht|gleiten|gleitet|schlittern füße|fuß|füßen|beine", "hand|hände bleibt|bleiben nicht|klebt|kleben", "hand|hände nicht bleibt|bleiben"],
+            "es": ["pies|pie deslizan|desliza|resbalan|resbala|patinan|patina|patinando|deslizando", "pies|pie flotan|flota|hunden|hunde|atraviesan|atraviesa suelo|escalera|escalones|rampa|terreno|piso", "mano|manos no quedan|queda|siguen|sigue"],
+            "pt": ["pes|pe deslizam|desliza|escorregam|escorrega|patinam|patina|patinando|deslizando|escorregando", "pes|pe flutuam|flutua|afundam|afunda|atravessam|atravessa chao|escada|degraus|rampa|terreno|piso", "mao|maos nao ficam|fica|seguem|segue"]
+          }
+        },
+        {
+          "term": "frame pacing",
+          "means": "frames delivered at uneven intervals (or animation steps tied to irregular timer ticks) make motion judder even when the average frame rate looks fine; fixed by timing from the display refresh and a steady clock",
+          "code": ["frame_pacing", "request_animation_frame", "vsync", "delta_time", "frame_time", "present_interval"],
+          "said": {
+            "en": ["animation|animations|motion|movement stutter*|judder*|uneven|jerky|choppy|micro", "judder|juddering|judders|microstutter*", "micro stutter*", "fps|framerate|60 fine|good|high|ok still|but stutter*|jerky|choppy|judder*"],
+            "de": ["animation|animationen|bewegung ruckelt|ruckeln|stottert|stottern|hakt|ungleichmäßig|abgehackt", "mikroruckler|microruckler|mikroruckeln", "fps|bildrate gut|hoch|stabil trotzdem|aber ruckel*|stotter*|hakt"],
+            "es": ["animacion|animaciones|movimiento traba|tirones|tironea|entrecortad*|irregular|saltos|saltitos", "microtirones|microstuttering", "micro tirones", "fps bien|altos|estables|buenos pero|igual|aun tirones|traba|entrecortad*"],
+            "pt": ["animacao|animacoes|movimento travando|engasgando|engasga|picotando|picotad*|irregular|soquinhos|trancos", "microtravadas|microstutter*", "micro travadas", "fps bom|alto|altos|estavel|estaveis mas|mesmo|ainda trava*|engasga*|picota*"]
+          }
+        },
+        {
+          "term": "motion blur",
+          "means": "blurring a moving object along its path for the time the virtual shutter is open; without it fast motion looks choppy or strobing, with too much it smears",
+          "code": ["motion_blur", "shutter_angle", "shutter", "velocity_buffer", "blur_samples"],
+          "said": {
+            "en": ["fast motion|movement|moves|moving|objects choppy|strob*|steppy|crisp|sharp|jumpy", "strobing|stroboscopic|stroby", "blur|smear|streak|trail fast|moving|behind", "should blur|smear when|while fast|moving|spinning"],
+            "de": ["schnelle|schnellen bewegung|bewegungen|objekte abgehackt|stroboskop*|scharf|springend|ruckartig", "verwisch*|wischeffekt|schlieren|unscharf schnell*|bewegung|bewegt|drehung", "stroboskopeffekt|stroboskop"],
+            "es": ["movimientos|movimiento|objetos rapidos|rapido entrecortad*|estroboscop*|saltos|nitid*|duro", "desenfoque|desenfocar|estela|borroso movimiento|moverse|rapido|rapidos|girar", "estroboscopico|estroboscopica"],
+            "pt": ["movimento|movimentos|objetos rapido|rapidos picotad*|estroboscop*|saltos|nitid*|duro", "desfoque|desfocar|rastro|borrao|borrad* movimento|mover|rapido|rapidos|girar|gira", "estroboscopico|estroboscopica"]
+          }
+        },
+        {
+          "term": "onion skinning",
+          "means": "showing faded copies of the previous and next frames or drawings behind the current one, so the animator can judge spacing and arcs",
+          "code": ["onion_skin", "onion_skinning", "ghost_frames", "previous_frame", "next_frame", "ghosting"],
+          "said": {
+            "en": ["see|show|showing previous|last|next|other frame|frames|drawing|drawings|pose|poses faded|transparent|ghost*|behind|through|underneath", "ghost|ghosted|faded|transparent previous|last|next frame|frames|drawing|drawings|pose", "trace|tracing over previous|last frame|drawing"],
+            "de": ["vorherige|vorherigen|letzte|letzten|nächste|nächsten bild|bilder|frame|frames|zeichnung|zeichnungen|pose durchscheinend|durchscheinen|transparent|blass|halbtransparent", "durchscheinen|durchscheinend|halbtransparent vorherig*|letzt*|nachst* bild|frame|zeichnung|pose"],
+            "es": ["fotograma|fotogramas|frame|frames|dibujo|dibujos|pose anterior|anteriores|siguiente|siguientes transparente*|semitransparente*|fantasma|difuminad*|detras"],
+            "pt": ["quadro|quadros|frame|frames|desenho|desenhos|pose anterior|anteriores|seguinte|seguintes|proximo transparente*|semitransparente*|fantasma|apagad*|clarinho|atras"]
+          }
+        },
+        {
+          "term": "anchor point (pivot)",
+          "means": "the point a layer or object rotates and scales around (transform origin, pivot); a wrong one makes it spin around a corner or grow from the wrong side",
+          "code": ["anchor_point", "pivot", "transform_origin", "transformOrigin", "origin", "anchorPoint"],
+          "said": {
+            "en": ["rotat*|spin*|scal*|grow*|swing* around|from corner|edge|wrong|top|side|bottom", "rotat*|spin* around|from center|centre|middle", "wrong pivot|anchor|origin"],
+            "de": ["dreht|rotiert|skaliert|wächst|schwingt um|aus|von ecke|rand|falschen|oben|unten", "nicht um mitte|mittelpunkt|zentrum", "falscher|falsche|falschen drehpunkt|ankerpunkt|ursprung"],
+            "es": ["gira|rota|escala|crece|gire|rote alrededor|desde esquina|borde|arriba|abajo|lado", "no gira|rota|escala centro|medio", "pivote|ancla|anclaje equivocado|mal|incorrecto|raro"],
+            "pt": ["gira|roda|rotaciona|escala|cresce torno|partir|volta canto|borda|cima|baixo|lado", "nao gira|roda|escala centro|meio", "pivo|pivot|ancora errado|errada|torto|estranho"]
+          }
+        },
+        {
+          "term": "motion path (arcs)",
+          "means": "the spatial route an animated object follows between keys; linear spatial interpolation makes it cut straight across where natural motion follows an arc",
+          "code": ["motion_path", "spatial_interpolation", "bezier_path", "arc", "path_animation", "control_points"],
+          "said": {
+            "en": ["straight line instead|should|rather arc|curve", "move*|fly|flies|jump* in|along arc|curve", "arc|curve instead straight"],
+            "de": ["gerade|gerader|geraden linie statt|anstatt|anstelle bogen|kurve", "bogen fliegen|bewegen|laufen|springen", "bewegungspfad|flugbahn|bahn falsch|gerade|eckig|komisch"],
+            "es": ["linea recta vez|lugar arco|curva", "mov*|vol* arco|curva", "trayectoria recta|rara|mal|equivocada"],
+            "pt": ["linha reta vez|lugar|inves arco|curva", "mov*|voa*|pul* arco|curva", "trajetoria reta|estranha|errada"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "game_development",
+      "title": "game development",
+      "cues": {
+        "en": ["game|games|gameplay|gamedev", "player character|controller", "enemy|enemies|npc|npcs", "multiplayer", "sprite|sprites", "level design", "respawn*", "gamepad|joystick", "physics engine|body|bodies", "rigidbody|rigidbodies", "collider|colliders"],
+        "de": ["spiel|spiele|spiels", "spieler|spielerin|spielfigur*", "gegner", "mehrspieler", "physik*"],
+        "es": ["juego|juegos|videojuego*", "jugador|jugadores", "enemigo|enemigos", "multijugador", "mando", "partida|partidas", "motor de fisica*", "reaparec*"],
+        "pt": ["jogo|jogos", "jogador|jogadores", "inimigo|inimigos", "manete", "renasc*"]
+      },
+      "strong": ["hitbox*", "hurtbox*", "navmesh*", "netcode", "delta time", "deltatime", "fixed timestep", "fixedupdate", "game loop", "tick rate", "coyote time", "client-side prediction", "lag compensation", "savegame*", "spielstand*", "partida guardada|guardadas"],
+      "terms": [
+        {
+          "term": "frame-rate dependent movement (delta time)",
+          "means": "movement and timers advanced by a fixed step per frame instead of scaled by the frame's delta time, so the game runs faster on fast machines or high refresh rates and slows down when the frame rate drops",
+          "code": ["delta_time", "deltaTime", "dt", "time_scale", "frame_time", "physics_process"],
+          "said": {
+            "en": ["faster|slower on other|better|faster|slower|weaker|stronger|gaming|144hz|high pc|pcs|computer|computers|laptop|monitor|monitors|machine|machines|screen", "speed|speeds depends|depend|tied fps|framerate|computer|monitor|refresh|frame", "moves|runs|jumps|shoots faster|slower higher|more|lower|less fps|framerate|refresh", "more fps faster|quicker", "slow motion when|if fps|lag*|drops|frame"],
+            "de": ["auf schnellen|schnelleren|langsamen|langsameren|besseren|anderen|starken|stärkeren|schwachen|schwächeren pc|pcs|rechner|rechnern|computer|computern|laptop|laptops|monitor|monitoren schneller|langsamer", "geschwindigkeit|tempo hängt fps|bildrate|framerate|rechner|monitor|hz", "mehr|höhere|weniger fps schneller|langsamer", "zeitlupe wenn|bei fps|ruckelt|lag*|framerate|bildrate"],
+            "es": ["rapido|lento|rapida|lenta en pc|pcs|ordenador|ordenadores|computadora|computadoras|portatil|monitor|pantalla|maquina potente|potentes|mejor|rapido|rapidos|lento|lentos|otro|otros", "velocidad depende fps|ordenador|computadora|monitor|hz|frames", "mas fps rapido|veloz|corre", "camara lenta cuando|si bajan|baja|fps|lag"],
+            "pt": ["rapido|devagar|lento|rapida|lenta em|no|na pc|computador|notebook|monitor|tela|maquina potente|potentes|melhor|rapido|rapida|fraco|fraca|forte|outro|outra", "velocidade depende fps|computador|pc|monitor|hz|frames", "mais fps rapido|corre|acelera", "camera lenta quando|se fps|lag|cai"]
+          }
+        },
+        {
+          "term": "collision tunneling (continuous collision detection)",
+          "means": "a fast object moves farther than an obstacle is thick within one physics step and passes through it without a hit; fixed by continuous collision detection (CCD), sweeps or raycasts, or smaller steps",
+          "code": ["ccd", "continuous_collision", "collision_detection", "raycast", "sweep_test", "collision_mode"],
+          "said": {
+            "en": ["fly|flies|goes|go|pass|passes|falls|fall|clip|clips|phase|phases through wall|walls|floor|ground|enemy|enemies|map|platform|platforms", "bullet|bullets|ball|projectile|projectiles|arrow|arrows|car through|ignore*|miss*"],
+            "de": ["fliegt|fliegen|geht|gehen|fällt|fallen|rutscht|glitcht durch wand|wände|wänden|boden|gegner|ziel|map|karte|plattform|plattformen", "kugel|kugeln|ball|projektil|projektile|pfeil|pfeile|geschoss|geschosse durch|ignorier*|verfehl*"],
+            "es": ["atraviesa|atraviesan|traspasa|traspasan|pasa|pasan|cae|caen|cuela pared|paredes|suelo|piso|enemigo|enemigos|mapa|plataforma|plataformas", "traves pared|paredes|suelo|piso|enemigo|enemigos|plataforma*", "bala|balas|pelota|proyectil|proyectiles|flecha|flechas atraviesa*|traspasa*|traves|ignora*"],
+            "pt": ["atravessa|atravessam|passa|passam|cai|caem|vara|varam parede|paredes|chao|piso|inimigo|inimigos|mapa|plataforma|plataformas", "bala|balas|bola|projetil|projeteis|flecha|flechas atravessa*|varando|vara|ignora*"]
+          }
+        },
+        {
+          "term": "hitbox mismatch",
+          "means": "the collision shape used for hits does not line up with the visible model or sprite, so hits count when they visibly miss, or misses when they visibly connect",
+          "code": ["hitbox", "hurtbox", "collider", "collision_shape", "bounding_box", "aabb"],
+          "said": {
+            "en": ["hit|hits|damage|damaged|killed|dies though|although miss*|touch*|far|away|nowhere", "takes|take|taking|get|gets damage without|before touch*|contact|hit*", "shot|shots|attack|attacks|punch|punches|sword|bullet|bullets not|doesn|don|didn|never register*|count*|land*"],
+            "de": ["trifft|getroffen|schaden obwohl|trotzdem daneben|weit|berührt|verfehlt", "daneben obwohl|trotzdem getroffen|trifft|treffer|berührt", "schaden ohne berühr*|kontakt|treffer", "treffer nicht|kaum zählt|zählen|registriert|gezählt", "treffer zählt|zählen nicht"],
+            "es": ["doy|pego|acierto|golpeo|disparo pero|y no cuenta|registra|hace|quita|dano", "dano|pegan|golpean|matan sin tocar*|contacto|tocarme", "fallo|falla|falle pero|aunque toco|toca|tocaba|di|doy|acert*"],
+            "pt": ["acerto|acertei|bato|bati|atiro|atirei mas|e nao conta|registra|da|tira", "dano|morro|morre|apanho sem encostar|tocar|contato", "erra|errou|errei mas|mesmo acert*|encost*|pegou|tocou"]
+          }
+        },
+        {
+          "term": "input latency / input buffering",
+          "means": "the delay between a button press and the reaction on screen, and presses lost because they land between frames or during another animation unless they are buffered for a few frames",
+          "code": ["input_buffer", "input_latency", "poll_input", "input_queue", "jump_buffer", "coyote_time"],
+          "said": {
+            "en": ["press|pressed|pressing|hit jump|attack|shoot|dodge nothing|ignored|eaten|lost|late|delay*|sometimes|doesn|does|didn", "controls|controller feel|feels|are|is sluggish|laggy|delayed|unresponsive|floaty", "inputs|presses|keypresses|jump|jumps eaten|swallowed|dropped|ignored|lost|missed", "delay|lag between press*|button|input jump*|attack*|shoot*|mov*|character|screen"],
+            "de": ["drücke|drücken|gedrückt springen|sprung|angriff|angreifen|schießen|ausweichen passiert|nichts|reagiert|verschluckt|ignoriert|verzögert|spät", "steuerung fühlt|reagiert|wirkt träge|verzögert|schwammig|zäh|indirekt|spät", "tastendrücke|sprung|sprünge verschluckt|verloren|ignoriert|untergehen"],
+            "es": ["pulso|aprieto|presiono|pulsar|apretar|doy saltar|salto|atacar|ataque|disparar|esquivar no|nada|tarda|tarde|ignora|come", "controles lentos|lento|pesados|retrasados|retraso|tardan|tarde|torpes", "come pulsacion|pulsaciones|salto|saltos"],
+            "pt": ["aperto|apertei|pressiono|apertar pular|pulo|atacar|ataque|atirar|desviar nao|nada|demora|atrasa|ignora|come", "controles lentos|pesados|atrasados|demoram|travados|duros", "come|engole pulo|pulos|comando|comandos|apertos"]
+          }
+        },
+        {
+          "term": "physics jitter (fixed timestep / interpolation)",
+          "means": "physics runs at a fixed step while frames are drawn at another rate; without interpolation, or with physics moved in the frame update, bodies and the camera following them shake or jitter",
+          "code": ["fixed_timestep", "fixed_update", "interpolation", "accumulator", "physics_step", "rigidbody"],
+          "said": {
+            "en": ["character|player|object|objects|car|body|bodies|ball jitter*|jittery|shak*|vibrat*|trembl*|shiver*|wobbl*", "camera jitter*|jittery|trembl*|vibrat*", "jitter*|jittery|shaky|shaking when|while moving|move*|follow*|running|walking|driving", "physics jitter*|shak*|vibrat*|explod*|unstable|crazy|freak*"],
+            "de": ["figur|spieler|charakter|objekt|objekte|auto|ball|körper|kamera zittert|zittern|zittrig|vibriert|vibrieren|wackelt|wackeln|bebt", "zittert|zittern|zittrig|vibriert beim|wenn bewegen|laufen|fahren|folgen|bewegt", "physik zittert|spinnt|explodiert|instabil|wackelt|verrückt"],
+            "es": ["personaje|jugador|objeto|objetos|coche|carro|pelota|cuerpo|camara tiembla|tiemblan|tembl*|vibra|vibran|tirita", "tiembla|vibra al|cuando mover*|moverse|caminar|correr|seguir|conducir", "fisica|fisicas tiembla*|vibra*|explota*|inestable*|loca|locas"],
+            "pt": ["personagem|jogador|objeto|objetos|carro|bola|corpo|camera treme|tremem|tremendo|tremula|vibra|vibram|vibrando", "treme|tremendo|vibra|vibrando ao|quando mover|andar|correr|segu*|dirig*|mexe*", "fisica treme|vibra|explode|instavel|doida|louca|bugada"]
+          }
+        },
+        {
+          "term": "object pooling (spawn stutter)",
+          "means": "creating and destroying many objects at runtime (bullets, enemies, effects) causes allocation and garbage-collection hitches; a pool reuses inactive instances instead",
+          "code": ["object_pool", "pool", "instantiate", "destroy", "garbage_collection", "prewarm"],
+          "said": {
+            "en": ["stutter*|hitch*|lag*|freez*|spike*|hiccup* when|whenever|every spawn*|shoot*|firing|fire|bullets|enemies|wave", "spawn*|spawning stutter*|hitch*|lag*|freez*|spike*|hiccup*", "freez*|stutter*|hitch*|lag*|hiccup* moment|second|bit|briefly when|whenever spawn*|enemies|bullets|shoot*|fire"],
+            "de": ["ruckelt|ruckler|hängt|hakt|stockt|laggt|lagt|friert wenn|beim|sobald spawn*|schieß*|gegner|kugeln|welle", "spawn*|spawnen ruckel*|ruckler|hang*|hakt|stock*|lag*"],
+            "es": ["tirones|tiron|traba|lag|congela|congelon|parones cuando|al spawn*|dispar*|enemigos|balas|oleada"],
+            "pt": ["trava|travada|engasga|engasgada|lag|congela|travadinha quando|ao spawn*|atir*|inimigos|balas|onda|horda"]
+          }
+        },
+        {
+          "term": "pathfinding and navmesh",
+          "means": "computing a route for AI characters over a navigation mesh or grid (A*); outdated or wrong navigation data makes them get stuck, walk into walls or take odd detours",
+          "code": ["pathfinding", "navmesh", "nav_mesh", "a_star", "nav_agent", "waypoint"],
+          "said": {
+            "en": ["enemies|enemy|npc|npcs|units|bots|monsters|mobs|zombies stuck|walk|walks|run|runs|bump|bumps|keep wall|walls|corner|corners|obstacle|obstacles|door|doors|each", "enemies|enemy|npc|npcs|units|bots|monsters can|cannot|don|doesn|won find way|path|route", "enemies|enemy|npc|npcs|units|monsters|mobs detour*|circles|zigzag|weird|strange|odd"],
+            "de": ["gegner|npc|npcs|einheiten|monster|bots|zombies bleiben|bleibt|hängen|stecken|laufen|läuft|rennen wand|wände|wänden|ecke|ecken|hindernis|hindernisse|tür|türen|hängen|stecken", "gegner|npc|npcs|einheiten|monster|bots finden|findet weg|pfad|route", "gegner|npc|npcs|einheiten|monster umwege|umweg|kreise|kreis|zickzack"],
+            "es": ["enemigos|enemigo|npc|npcs|unidades|bots|monstruos|zombis|zombies atascad*|atascan|atasca|trab*|choca*|quedan pared|paredes|esquina|esquinas|obstaculo|obstaculos|puerta|puertas|atascados|pegados", "enemigos|enemigo|npc|npcs|unidades|bots|monstruos no encuentran|encuentra camino|ruta", "enemigos|npc|npcs|unidades|monstruos vueltas|rodeos|circulos|zigzag"],
+            "pt": ["inimigos|inimigo|npc|npcs|unidades|bots|monstros|zumbis presos|preso|presa|travad*|empacad*|batem|bate|ficam parede|paredes|canto|cantos|obstaculo|obstaculos|porta|portas|presos|travados", "inimigos|inimigo|npc|npcs|unidades|bots|monstros nao acham|encontram|acha|encontra caminho|rota", "inimigos|npc|npcs|unidades|monstros voltas|rodeios|circulos|zigue"]
+          }
+        },
+        {
+          "term": "rubber-banding (client-side prediction)",
+          "means": "in online play the client shows a position the server later corrects, so the player snaps back or teleports and other players warp; reduced by client-side prediction with reconciliation and by interpolating remote players",
+          "code": ["client_prediction", "reconciliation", "interpolation", "lag_compensation", "snapshot", "server_authoritative"],
+          "said": {
+            "en": ["teleport*|snap*|snapping|yanked|pulled|warp*|jump*|jumps back|backwards online|multiplayer|server|lag|ping|connection", "teleport* online|multiplayer|lag|ping", "other|remote|enemy players|player|cars teleport*|warp*|jump*|stutter*|skip*", "rubber band*|rubberband*"],
+            "de": ["teleportier*|zurückgesetzt|zurückgezogen|zurückgeworfen online|multiplayer|server|lag|ping", "springe|springt|werde|wird zurück online|multiplayer|server|lag|ping", "online|multiplayer zurückgesetzt|teleportier*|zurückgezogen", "andere|anderen spieler teleportier*|springen|ruckeln|hüpfen|zucken", "gummiband*"],
+            "es": ["teletransport*|retrocede|retrocedo|devuelve|devuelven online|multijugador|servidor|lag|ping", "vuelvo|vuelve|regreso|regresa atras online|multijugador|servidor|lag|ping", "otros|demas jugadores teletransport*|saltan|traban|tiembla*", "efecto goma|elastico", "rubber band*"],
+            "pt": ["teleport* online|multiplayer|servidor|lag|ping", "volt*|puxa* tras|atras|posicao online|multiplayer|servidor|lag|ping", "outros jogadores teleport*|pulam|travam|tremem", "efeito elastico|borracha", "rubber band*"]
+          }
+        },
+        {
+          "term": "game state serialization (save/load)",
+          "means": "writing and restoring the whole game state (player, inventory, world, progress) with a format version; missing fields or a changed format lose progress or break old saves",
+          "code": ["save_game", "serialize", "deserialize", "save_data", "load_game", "save_version"],
+          "said": {
+            "en": ["progress lost|gone|reset|resets|disappear*|wiped|missing", "lose|lost|losing|loses progress", "saves|savefile|savefiles|savegame|savegames gone|lost|corrupt*|broken|missing|incompatible|wiped|reset", "save file corrupt*|gone|lost|missing|incompatible", "inventory|progress|highscore|unlocks|achievements not saved|kept|restored|persist*"],
+            "de": ["fortschritt weg|verloren|zurückgesetzt|gelöscht|verschwunden", "fortschritt|inventar|highscore nicht gespeichert|übernommen|geladen", "spielstand|spielstände|spielstanden|speicherstand|speicherstände|savegame|savegames weg|kaputt|verloren|korrupt|beschädigt|lädt|inkompatibel|gelöscht"],
+            "es": ["progreso perdido|pierde|borra|borro|desaparece|desaparecio|reinicia|resetea", "pierde|perdi|perdio|borra|borro progreso", "partida|partidas guardada|guardadas perdida*|corrupta*|corromp*|rota*|borrada*|carga|desaparec*", "inventario|progreso no guarda|guardan|carga|cargan"],
+            "pt": ["progresso perdido|perdeu|some|sumiu|apagou|resetou|zerou|zera", "perdi|perdeu|perco|apagou|zerou progresso|save", "save|saves|salvamento|salvamentos corromp*|sumiu|sumiram|quebrou|perdido|perdidos|apagado|apagou", "inventario|progresso nao salva|salvou|carrega|carregou"]
+          }
+        },
+        {
+          "term": "draw order (y-sorting)",
+          "means": "which sprite is drawn on top is decided by its draw or sorting order; in a 2D top-down or isometric game sorting by the y position puts the character correctly in front of or behind trees and walls",
+          "code": ["sorting_order", "z_index", "y_sort", "sort_layer", "draw_order", "render_order"],
+          "said": {
+            "en": ["player|character|sprite|sprites|enemy|enemies|npc behind|front tree|trees|wall|walls|house|building|bush|bushes"],
+            "de": ["spieler|figur|charakter|sprite|sprites|gegner|npc hinter|vor baum|bäumen|bäume|wand|haus|gebäude|busch|strauch"],
+            "es": ["jugador|personaje|sprite|sprites|enemigo|enemigos|npc detras|delante|encima arbol|arboles|pared|paredes|casa|edificio|arbusto"],
+            "pt": ["jogador|personagem|sprite|sprites|inimigo|inimigos|npc atras|frente|cima arvore|arvores|parede|paredes|casa|predio|arbusto|moita"]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -58,6 +58,20 @@ def test_open_file_windows_uses_startfile():
         startfile.assert_called_once()
 
 
+def test_open_file_windows_falls_back_to_open_with_on_no_association():
+    err = OSError("No application is associated")
+    err.winerror = 1155  # ERROR_NO_ASSOCIATION
+    with patch.object(op, "detect_capabilities", return_value=_caps()), \
+         patch.object(op, "detect_platform", return_value="win32"), \
+         patch.object(op.os, "startfile", create=True, side_effect=err), \
+         patch.object(op.subprocess, "Popen") as popen:
+        assert op.open_file(Path("C:/x/release-cut.yml")) is True
+        argv = popen.call_args.args[0]
+        assert argv[0] == "rundll32.exe"
+        assert argv[1] == "shell32.dll,OpenAs_RunDLL"
+        assert argv[2].endswith("release-cut.yml")
+
+
 def test_open_file_headless_is_noop():
     with patch.object(op, "detect_capabilities", return_value=_caps(display=False)), \
          patch.object(op.subprocess, "Popen") as popen:
@@ -77,10 +91,21 @@ def test_reveal_linux_opens_parent_dir():
 def test_reveal_windows_uses_explorer_select():
     with patch.object(op, "detect_capabilities", return_value=_caps()), \
          patch.object(op, "detect_platform", return_value="win32"), \
+         patch.object(op, "_reveal_windows_shell", return_value=False), \
          patch.object(op.subprocess, "Popen") as popen:
         assert op.reveal_in_folder(Path(r"C:\x\y\z.md")) is True
         argv = popen.call_args.args[0]
         assert argv[0] == "explorer" and argv[1] == "/select,"
+
+
+def test_reveal_windows_prefers_shell_api_when_available():
+    with patch.object(op, "detect_capabilities", return_value=_caps()), \
+         patch.object(op, "detect_platform", return_value="win32"), \
+         patch.object(op, "_reveal_windows_shell", return_value=True) as shell_reveal, \
+         patch.object(op.subprocess, "Popen") as popen:
+        assert op.reveal_in_folder(Path(r"C:\Repo\.github\workflows\release-cut.yml")) is True
+        shell_reveal.assert_called_once()
+        popen.assert_not_called()
 
 
 def test_reveal_headless_is_noop():
@@ -167,6 +192,20 @@ def test_open_file_with_unknown_kind_returns_false():
          patch.object(op.subprocess, "Popen") as popen:
         assert op.open_file_with(Path("/x/y.md"), "nonsense", "v") is False
         popen.assert_not_called()
+
+
+def test_open_file_with_executable_strips_electron_run_as_node(monkeypatch):
+    monkeypatch.setenv("ELECTRON_RUN_AS_NODE", "1")
+    with patch.object(op, "detect_capabilities", return_value=_caps()), \
+         patch.object(op, "detect_platform", return_value="win32"), \
+         patch.object(op.subprocess, "Popen") as popen:
+        ok = op.open_file_with(
+            Path(r"C:\out\report.md"), "executable", r"C:\apps\Code.exe"
+        )
+        assert ok is True
+        env = popen.call_args.kwargs.get("env")
+        assert isinstance(env, dict)
+        assert "ELECTRON_RUN_AS_NODE" not in env
 
 
 def test_open_file_with_never_raises_on_error():

@@ -31,6 +31,7 @@
 
 import re
 import sys
+import sysconfig
 from pathlib import Path
 
 from PyInstaller.utils.hooks import (
@@ -117,6 +118,14 @@ datas.append((str(PROJECT_ROOT / "dodaios/society/browser/model_reply.py"), "dod
 datas.append((str(PROJECT_ROOT / "dodaios/society/browser/commit_target.py"), "dodaios/society/browser"))
 # The worker cannot start without its request check (public websites only).
 datas.append((str(PROJECT_ROOT / "dodaios/society/browser/request_guard.py"), "dodaios/society/browser"))
+# The debugger starts this file with the person's own Python, so it has to be a
+# real file on disk, not bytecode inside the archive (agentic_ide/debugging).
+datas.append(
+    (
+        str(PROJECT_ROOT / "dodaios/agentic_ide/debugging/debuggee/pytracer.py"),
+        "dodaios/agentic_ide/debugging/debuggee",
+    )
+)
 # The Hermes / OpenClaw pins (agent_runtimes/versions.py). The package-data
 # sweep below also finds them; named here so a narrower sweep cannot drop them
 # and send a frozen app's setup to upstream latest.
@@ -124,6 +133,9 @@ datas.append((str(PROJECT_ROOT / "dodaios/agent_runtimes/runtime-versions.json")
 # Translated system phrases (dodaios/i18n/catalog.py); without them every
 # error and fallback phrase would raise instead of being spoken.
 datas.append((str(PROJECT_ROOT / "dodaios/i18n/locales"), "dodaios/i18n/locales"))
+# The lexicon of fields of work (dodaios/briefs/field_terms.py); without it a
+# brief gets no terms of the person's field.
+datas.append((str(PROJECT_ROOT / "dodaios/briefs/field_data"), "dodaios/briefs/field_data"))
 # The data-directory migration engine as a plain file: the runtime hook loads it
 # by path before anything from the package is importable
 # (packaging/pyinstaller_rthook_frozen.py::_load_engine).
@@ -167,6 +179,19 @@ for name in ("TERMS.md", "LICENSE-MIT-5.7.0.txt"):
 datas.append((str(PROJECT_ROOT / "docs" / "licensing.md"), "docs"))
 for name in ("LICENSE", "NOTICE"):
     datas.append((str(PROJECT_ROOT / name), "."))
+# The interpreter has no distribution metadata for the graph collector.
+# Keep the actual build interpreter's notice, including its bundled libraries.
+for python_license in (
+    Path(sys.base_prefix) / "LICENSE.txt",
+    Path(sysconfig.get_path("stdlib")) / "LICENSE.txt",
+):
+    if python_license.is_file():
+        datas.append((str(python_license), "licenses/cpython"))
+        break
+else:
+    print("WARNING: CPython LICENSE.txt missing. Supply the interpreter notice before distribution.")
+for name in ("THIRD_PARTY_NOTICES.txt", "inventory.json"):
+    datas.append((str(PROJECT_ROOT / "external-licenses" / name), "external-licenses"))
 for pattern in ("*/LICENSE", "*/NOTICE*", "*/ThirdPartyNotices.txt"):
     for entry in sorted((PROJECT_ROOT / "third_party").glob(pattern)):
         if entry.is_file():
@@ -181,7 +206,7 @@ if assets_dir.exists():
             datas.append((str(entry), str(Path("assets") / rel)))
 
 # Package assets are runtime dependencies, not downloadable models. This
-# explicitly includes the bundled CPU ONNX VAD model, wake backbones, licenses,
+# explicitly includes the bundled CPU ONNX VAD model, Dodaios wake weights, licenses,
 # and icons in the same paths that ``dodaios.assets`` resolves after freezing.
 if PACKAGE_ASSETS.exists():
     for entry in PACKAGE_ASSETS.rglob("*"):
@@ -321,10 +346,7 @@ _optional_hidden = [
     "webview",
     "pystray",
     "PIL",
-    # Wake keyword spotting imports vosk through a guarded helper
-    # (dodaios/plugins/wake/vosk_native.py), invisible to import analysis; its
-    # DLLs come from packaging/pyinstaller_hooks/hook-vosk.py.
-    "vosk",
+    "dodaios.plugins.wake.dodaios_provider",
 ]
 if sys.platform == "win32":
     _optional_hidden += [

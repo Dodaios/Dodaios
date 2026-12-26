@@ -1,71 +1,65 @@
 import { Raycaster, Vector2, type Camera, type Object3D } from "three";
 
-import { WORKSHOP_IDS, type WorkshopId } from "../data/workshopRouter";
+import { STATION_IDS, type StationId } from "../sim/types";
 
 /**
- * 3D Raycast Picker (F087): click and hover detection on tagged 3D objects
- * (`userData.workshopId`, `userData.orderSessionId`, `userData.action`, and
- * W10 hub cube markers), ignoring drags `>= 6 px` so orbiting never opens panels.
+ * 3D Raycast Picker for the Precision Gigafactory.
+ *
+ * Detects clicks and hover on any physical code slab, File PCB chassis, robot,
+ * approval gate, machine bay, or showcase pedestal — ignoring drags >= 6 px so
+ * camera orbiting never accidentally opens panels.
  */
 
-export type PickHitKind = "workshop" | "order" | "approval" | "hub_cube";
-export type PickAction = "open" | "talk" | "focus" | "approval";
+export type PickHitKind = "station" | "order" | "approval";
 
 export interface PickHit {
-  kind: PickHitKind;
-  workshopId?: WorkshopId;
-  sessionId?: string;
-  action?: PickAction;
+  readonly kind: PickHitKind;
+  readonly bayIndex?: number;
+  readonly station?: StationId;
+  readonly sessionId?: string;
 }
 
 export interface FactoryPickerOptions {
-  canvas: HTMLCanvasElement;
-  camera: Camera;
-  onPick?: (hit: PickHit) => void;
-  onHover?: (hit: PickHit | null) => void;
-  manageCursor?: boolean;
+  readonly canvas: HTMLCanvasElement;
+  readonly camera: Camera;
+  readonly onPick?: (hit: PickHit) => void;
+  readonly onHover?: (hit: PickHit | null) => void;
+  readonly manageCursor?: boolean;
 }
 
 const CLICK_DRAG_THRESHOLD_PX = 6;
-const VALID_WORKSHOPS = new Set<string>(WORKSHOP_IDS);
-const VALID_ACTIONS = new Set<string>(["open", "talk", "focus", "approval"]);
+const VALID_STATIONS = new Set<string>(STATION_IDS);
 
 function isWorldVisible(object: Object3D): boolean {
   for (let cur: Object3D | null = object; cur; cur = cur.parent) {
-    if (!cur.visible && cur.userData.staticBatched !== true) return false;
+    if (!cur.visible) return false;
   }
   return true;
 }
 
 function hitKey(hit: PickHit | null): string {
-  return hit ? `${hit.kind}|${hit.workshopId ?? ""}|${hit.sessionId ?? ""}|${hit.action ?? ""}` : "";
+  return hit ? `${hit.kind}|${hit.bayIndex ?? ""}|${hit.station ?? ""}|${hit.sessionId ?? ""}` : "";
 }
 
-/** Resolve structured `PickHit` metadata by walking upward from an intersected mesh. */
 export function resolvePickHit(object: Object3D | null): PickHit | null {
-  let workshopId: WorkshopId | undefined;
+  let bayIndex: number | undefined;
+  let station: StationId | undefined;
   let sessionId: string | undefined;
-  let action: PickAction | undefined;
-  let isHubCube = false;
 
   for (let cur: Object3D | null = object; cur; cur = cur.parent) {
     const data = cur.userData as Record<string, unknown>;
-    if (!workshopId && typeof data.workshopId === "string" && VALID_WORKSHOPS.has(data.workshopId)) {
-      workshopId = data.workshopId as WorkshopId;
+    if (bayIndex === undefined && typeof data.bayIndex === "number") bayIndex = data.bayIndex;
+    if (!station && typeof data.station === "string" && VALID_STATIONS.has(data.station)) {
+      station = data.station as StationId;
     }
     if (!sessionId && typeof data.orderSessionId === "string" && data.orderSessionId.length > 0) {
       sessionId = data.orderSessionId;
     }
-    if (!action && typeof data.action === "string" && VALID_ACTIONS.has(data.action)) {
-      action = data.action as PickAction;
-    }
-    if (data.pickKind === "hub_cube" || data.hubCube === true) isHubCube = true;
   }
 
-  if (action === "approval") return { kind: "approval", workshopId, sessionId, action };
-  if (sessionId !== undefined) return { kind: "order", sessionId, workshopId, action };
-  if (isHubCube) return { kind: "hub_cube", workshopId: workshopId ?? "w10", action };
-  if (workshopId !== undefined) return { kind: "workshop", workshopId, action };
+  if (station === "approval" && sessionId) return { kind: "approval", bayIndex, station, sessionId };
+  if (sessionId) return { kind: "order", bayIndex, station, sessionId };
+  if (station) return { kind: "station", bayIndex, station };
   return null;
 }
 
@@ -103,12 +97,16 @@ export class FactoryPicker {
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
-    if (!enabled) { this.pointerDown = false; this.emitHover(null); }
+    if (!enabled) {
+      this.pointerDown = false;
+      this.emitHover(null);
+    }
   }
 
-  pickAtNdc(ndcX: number, ndcY: number): PickHit | null {
-    if (this.targets.length === 0) return null;
-    this.ndc.set(ndcX, ndcY);
+  pickAtClient(clientX: number, clientY: number): PickHit | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || this.targets.length === 0) return null;
+    this.ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(this.ndc, this.camera);
     for (const hit of this.raycaster.intersectObjects(this.targets, true)) {
       if (!isWorldVisible(hit.object)) continue;
@@ -116,12 +114,6 @@ export class FactoryPicker {
       if (resolved) return resolved;
     }
     return null;
-  }
-
-  pickAtClient(clientX: number, clientY: number): PickHit | null {
-    const rect = this.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    return this.pickAtNdc(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
   }
 
   dispose(): void {
@@ -169,5 +161,8 @@ export class FactoryPicker {
     if (hit) this.onPick?.(hit);
   };
 
-  private readonly onPointerLeave = (): void => { this.pointerDown = false; this.emitHover(null); };
+  private readonly onPointerLeave = (): void => {
+    this.pointerDown = false;
+    this.emitHover(null);
+  };
 }

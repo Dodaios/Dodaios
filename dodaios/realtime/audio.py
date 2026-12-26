@@ -64,4 +64,15 @@ class StreamingPcm16Resampler:
         self._position = 0.0
 
 
-__all__ = ["StreamingPcm16Resampler"]
+def pcm16_peak(pcm: bytes) -> int:
+    """Peak absolute amplitude of little-endian int16 PCM (zero-copy C-speed)."""
+    usable = len(pcm) - (len(pcm) % 2)
+    if usable < 2:
+        return 0
+    arr = np.frombuffer(pcm, dtype="<i2", count=usable // 2)
+    hi = int(arr.max())
+    lo = int(arr.min())
+    return hi if hi >= -lo else -lo
+
+
+__all__ = ["StreamingPcm16Resampler", "pcm16_peak"]

@@ -1,4 +1,8 @@
 {
+  "build": {
+    "stalled": "Quedan pasos pendientes en el plan aprobado. El agente no indicó más avances. Revisa el último resultado antes de continuar.",
+    "limit": "Quedan pasos pendientes en el plan aprobado. Se alcanzó el límite de continuaciones automáticas. Revisa el avance y pide al agente que continúe."
+  },
   "google_voice": {
     "sign_in": "Vuelve a iniciar sesión con tu cuenta personal de Google en Antigravity e inténtalo de nuevo.",
     "plan_required": "Esta cuenta no tiene una suscripción personal de Google AI compatible.",
@@ -9,6 +13,7 @@
     "audio_unavailable": "Antigravity necesita un micrófono y altavoces en este equipo.",
     "local_only": "Abre Dodaios en el equipo que tiene el micrófono y los altavoces.",
     "busy": "Ya hay una llamada con Antigravity abierta.",
+    "tools_unavailable": "Las herramientas de Dodaios todavía se están iniciando. Espera un momento e intenta llamar de nuevo.",
     "greeting": "Hola, soy {assistant}. ¿En qué te puedo ayudar?"
   },
   "brain": {
@@ -278,6 +283,7 @@
     }
   },
   "realtime": {
+    "reply_missing": "Te he oído, pero la respuesta aún no ha empezado. La llamada sigue activa. Puedes pedirme que continúe.",
     "local_output_failure": "No pude reproducirlo ahora. El altavoz desapareció.",
     "output_language_failure": "No pude generar una respuesta segura en español ahora mismo.",
     "handshake_failure": {
@@ -541,7 +547,9 @@
       "unconfirmed": "El servicio en la nube no confirmó la entrega. Comprueba la tarea en el portal del proveedor antes de volver a enviar el mensaje.",
       "stopped_waiting": "Dodaios dejó de esperar. La tarea puede continuar en la nube.",
       "check_progress": "El resultado aún no está disponible. Abre la tarea en la nube o actualiza su estado.",
-      "failed": "El turno en la nube falló."
+      "failed": "El turno en la nube falló.",
+      "codex_default_model": "Codex Cloud ejecutó este turno con su propio modelo predeterminado, no con {model}: solo su conexión en vivo acepta un modelo, y esa conexión no estaba disponible.",
+      "codex_default_model_reason": "Codex Cloud ejecutó este turno con su propio modelo predeterminado, no con {model}: su conexión en vivo fue rechazada ({reason})."
     },
     "capability": {
       "refusal_hints": {
@@ -564,7 +572,7 @@
       "hang_up": "Colgar",
       "speaker_mute": "Silenciar voz",
       "speaker_unmute": "Activar voz",
-      "compose": "Nuevo chat",
+      "compose": "Chat",
       "stop_dictation": "Detener dictado",
       "prompt_pause": "Pausar modo prompt",
       "prompt_resume": "Reanudar modo prompt"

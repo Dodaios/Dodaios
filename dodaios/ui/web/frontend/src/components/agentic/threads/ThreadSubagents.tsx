@@ -1,10 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bot, Check, ChevronRight, ChevronUp, CircleSlash, Loader2, MessageSquare, ShieldAlert, X } from "lucide-react";
-import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
+import { ArrowLeft, Bot, Check, ChevronRight, ChevronUp, CircleSlash, Loader2, Lock, MessageSquare, ShieldAlert, X } from "lucide-react";
 import type { SubagentStatus, ToolBlock, TurnItem } from "@/components/agentchat/reduce";
 import { plural, traceDuration } from "@/components/agentchat/traceEntries";
 import { cn } from "@/lib/utils";
 import { fill, translate, useT } from "@/i18n";
+import { PrepareSubagent, useSubagentIntent } from "./useSubagentDiscovery";
 import { shortCount, subagentCounts, subagentEntry, type SubagentEntry } from "./subagents";
 
 /**
@@ -20,6 +20,17 @@ import { shortCount, subagentCounts, subagentEntry, type SubagentEntry } from ".
  * only reports the sub-agent.
  */
 export const OpenSubagent = createContext<((id: string) => void) | null>(null);
+
+/** Only the small status readers subscribe. A finish must not re-render all
+ * the messages, images and tool results of a long parent turn. */
+export const CurrentSubagents = createContext<readonly SubagentEntry[] | null>(null);
+
+function useEntries(blocks: readonly ToolBlock[], turn: TurnItem) {
+  const live = useContext(CurrentSubagents);
+  return useMemo(() => blocks.map((block) =>
+    live?.find((entry) => entry.turnId === turn.id && entry.id === block.callId) ?? subagentEntry(block, turn)
+  ), [blocks, turn, live]);
+}
 
 /** Locale keys of each state's word, translated where rendered. */
 const STATUS_WORD: Record<SubagentStatus, string> = {
@@ -98,11 +109,12 @@ export function SubagentCard({ block, turn }: { block: ToolBlock; turn: TurnItem
   const t = useT();
   const open = useContext(OpenSubagent);
   const entry = useMemo(() => subagentEntry(block, turn), [block, turn]);
+  const warm = useSubagentIntent(useContext(PrepareSubagent));
   const running = entry.status === "running";
   const card = "group/agent flex w-full min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-left";
   const body = <SubagentCardBody entry={entry} running={running} />;
   if (!open) return <div data-testid="thread-subagent-card" data-status={entry.status} className={card}>{body}</div>;
-  return <button type="button" onClick={() => open(entry.id)} data-testid="thread-subagent-card" data-status={entry.status}
+  return <button type="button" {...warm(entry.block.subagent?.threadId)} onClick={() => open(entry.id)} data-testid="thread-subagent-card" data-status={entry.status}
     aria-label={fill(t("ide_threads.open_subagent"), { title: entry.title, status: t(STATUS_WORD[entry.status]).toLowerCase() })}
     className={cn(card, "transition-colors hover:border-border-strong hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}>
     {body}
@@ -211,6 +223,7 @@ export function SubagentLine({ entry, onOpen, current = false, indent = 0, class
 }) {
   const t = useT();
   const running = entry.status === "running";
+  const warm = useSubagentIntent(useContext(PrepareSubagent));
   const body = <>
     <SubagentMark status={entry.status} waiting={entry.waiting} />
     <span className={cn("min-w-0 max-w-[45%] shrink-0 truncate font-medium", current ? "text-foreground-strong" : "text-foreground")}>{entry.title}</span>
@@ -222,7 +235,7 @@ export function SubagentLine({ entry, onOpen, current = false, indent = 0, class
   const row = cn("group/line flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-[13px]", className);
   const style = indent ? { paddingLeft: 8 + indent * 14 } : undefined;
   if (!onOpen) return <div className={row} style={style} data-testid="thread-subagent-row" data-status={entry.status}>{body}</div>;
-  return <button type="button" onClick={() => onOpen(entry.id)} style={style} aria-current={current || undefined}
+  return <button type="button" {...warm(entry.block.subagent?.threadId)} onClick={() => onOpen(entry.id)} style={style} aria-current={current || undefined}
     title={entry.prompt || entry.title} data-testid="thread-subagent-row" data-status={entry.status}
     aria-label={fill(t("ide_threads.open_subagent"), { title: entry.title, status: t(STATUS_WORD[entry.status]).toLowerCase() })}
     className={cn(row, "transition-colors hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", current && "bg-secondary")}>
@@ -251,12 +264,14 @@ export function SubagentRun({ blocks, turn }: { blocks: readonly ToolBlock[]; tu
   const t = useT();
   const lang = t("trace_report.locale");
   const open = useContext(OpenSubagent);
-  const entries = useMemo(() => blocks.map((block) => subagentEntry(block, turn)), [blocks, turn]);
+  const entries = useEntries(blocks, turn);
   const [expanded, setExpanded] = useState(false);
   const [all, setAll] = useState(false);
   const busy = entries.some(active);
   const failed = entries.filter((entry) => entry.status === "failed").length;
-  const label = fill(t(`thread_turn.${busy ? "agents_running" : "agents_ran"}_${plural(lang, entries.length)}`), { count: entries.length });
+  const mixed = busy && entries.some((entry) => !active(entry) || entry.waiting);
+  const label = mixed ? subagentSummary(entries)
+    : fill(t(`thread_turn.${busy ? "agents_running" : "agents_ran"}_${plural(lang, entries.length)}`), { count: entries.length });
   const shown = foldedEntries(entries, null, all);
   const hidden = entries.length - shown.length;
   return <div className="min-w-0" data-testid="thread-subagent-run" data-busy={busy || undefined}>
@@ -264,7 +279,7 @@ export function SubagentRun({ blocks, turn }: { blocks: readonly ToolBlock[]; tu
       className="group/row relative block w-full min-w-0 rounded-md py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
       <span className="flex min-h-6 min-w-0 items-center gap-2.5 text-base leading-6">
         <span data-testid="thread-subagent-run-label" className={cn("min-w-0 truncate text-muted-foreground transition-colors", busy ? "live-tool-shine" : "group-hover/row:text-foreground")}>{label}</span>
-        {failed > 0 && <span className="shrink-0 text-sm text-destructive/80">{fill(t("ide_threads.count_failed"), { count: failed })}</span>}
+        {!mixed && failed > 0 && <span className="shrink-0 text-sm text-destructive/80">{fill(t("ide_threads.count_failed"), { count: failed })}</span>}
         <span aria-hidden className="-ml-1.5 flex h-4 w-4 shrink-0 items-center justify-center">
           <ChevronRight className={cn("h-3.5 w-3.5 text-muted-foreground opacity-60 transition duration-200 group-hover/row:opacity-100", expanded && "rotate-90 opacity-70")} />
         </span>
@@ -322,60 +337,58 @@ export function SubagentDock({ entries: thread, openId, onOpen }: {
 }
 
 /**
- * The top of an opened sub-agent's conversation: the way back, who it is,
- * where it sits (a sub-agent's own sub-agents name their parents), how it
- * stands, and the task the main agent gave it.
+ * The top of an opened sub-agent's conversation: a compact breadcrumb back to
+ * its parent (or the main thread), its name, role/model chips, and live status.
+ * The sub-agent's prompt and work render in the normal chat timeline below so
+ * an opened sub-agent reads like any other Agentic IDE chat.
  */
-export function SubagentHeader({ entry, path, onOpen }: {
+export function SubagentHeader({ entry, path, onOpen, canDiscover = false, pending, retry }: {
+  pending?: boolean;
+  retry?: () => void;
   entry: SubagentEntry;
   path: readonly SubagentEntry[];
   onOpen: (id: string | null) => void;
+  /** True when the thread's CLI writes discoverable sub-agent transcripts on disk. */
+  canDiscover?: boolean;
 }) {
   const t = useT();
-  const [taskOpen, setTaskOpen] = useState(false);
-  const long = entry.prompt.length > 280 || entry.prompt.split("\n").length > 5;
   const parent = path.length > 1 ? path[path.length - 2] : null;
-  return <div className="space-y-3" data-testid="thread-subagent-header">
-    <div className="flex min-w-0 items-center gap-2 text-sm">
+  return <div className="space-y-2 border-b border-border/70 pb-3" data-testid="thread-subagent-header">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       <button type="button" onClick={() => onOpen(parent ? parent.id : null)} data-testid="thread-subagent-back"
-        className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <ArrowLeft aria-hidden className="h-4 w-4" />
+        className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <ArrowLeft aria-hidden className="h-3.5 w-3.5" />
         <span>{parent ? parent.title : t("ide_threads.main_thread")}</span>
       </button>
-    </div>
-    <div className="flex min-w-0 items-start gap-3">
-      <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground-secondary">
-        <Bot className="h-5 w-5" strokeWidth={1.75} />
-      </span>
-      <div className="min-w-0 flex-1">
-        <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold text-foreground-strong">
-          <span className="truncate">{entry.title}</span>
-          {entry.agentType && <span className="shrink-0 rounded-md border border-border px-1.5 text-[11px] font-normal leading-4 text-muted-foreground">{entry.agentType}</span>}
-          {entry.model && <ModelChip model={entry.model} />}
-        </h2>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1">
-            <SubagentMark status={entry.status} waiting={entry.waiting} />
-            {entry.waiting && entry.status === "running" ? t("ide_threads.waiting_approval") : t(STATUS_WORD[entry.status])}
-          </span>
-          {entry.background && <><span aria-hidden>·</span><span>{t("ide_threads.in_background")}</span></>}
-          <span aria-hidden>·</span>
-          <SubagentMeta entry={entry} />
-        </div>
+      <span aria-hidden className="text-muted-foreground/40">/</span>
+      <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground-strong">
+        <span className="truncate">{entry.title}</span>
+        {entry.agentType && <span className="shrink-0 rounded-md border border-border px-1.5 text-[11px] font-normal leading-4 text-muted-foreground">{entry.agentType}</span>}
+        {entry.model && <ModelChip model={entry.model} />}
+      </h2>
+      <div className="ml-auto flex shrink-0 items-center gap-x-2 text-xs text-muted-foreground">
+        <span className="flex items-center gap-1">
+          <SubagentMark status={entry.status} waiting={entry.waiting} />
+          {entry.waiting && entry.status === "running" ? t("ide_threads.waiting_approval") : t(STATUS_WORD[entry.status])}
+        </span>
+        {entry.background && <><span aria-hidden>·</span><span>{t("ide_threads.in_background")}</span></>}
+        <span aria-hidden>·</span>
+        <SubagentMeta entry={entry} />
       </div>
     </div>
-    {entry.prompt && <section aria-label={t("ide_threads.task")} className="rounded-xl border border-border bg-card px-3 py-2.5">
-      <div className="mb-1 text-xs font-medium text-muted-foreground">{fill(t("ide_threads.task_from"), { parent: parent ? parent.title : t("ide_threads.the_main_agent") })}</div>
-      <div className={cn("relative text-sm leading-6 text-foreground-secondary [overflow-wrap:anywhere]", long && !taskOpen && "max-h-32 overflow-hidden")}>
-        <div className="prose prose-neutral max-w-none text-sm dark:prose-invert prose-p:my-1 prose-p:text-foreground-secondary prose-li:text-foreground-secondary"><ChatMarkdown text={entry.prompt} /></div>
-        {long && !taskOpen && <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-card to-transparent" />}
-      </div>
-      {long && <button type="button" aria-expanded={taskOpen} onClick={() => setTaskOpen(!taskOpen)}
-        className="mt-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        {taskOpen ? t("ide_threads.show_less") : t("ide_threads.show_whole_task")}
-      </button>}
-    </section>}
-    {!entry.streamed && <p className="text-xs text-muted-foreground" data-testid="thread-subagent-unstreamed">
+    {!entry.prompt && entry.promptEncrypted && <p data-testid="thread-subagent-prompt-encrypted"
+      className="flex items-center gap-1.5 rounded-lg border border-border/70 bg-secondary/40 px-2.5 py-1.5 text-xs text-muted-foreground">
+      <Lock aria-hidden className="h-3.5 w-3.5 shrink-0" />
+      <span>{t("ide_threads.prompt_encrypted")}</span>
+    </p>}
+    {!entry.streamed && pending && !entry.summary && <span role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+      <Loader2 aria-hidden className="h-3 w-3 animate-spin" />{t("common.loading")}
+    </span>}
+    {!entry.streamed && retry && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+      <span className="text-muted-foreground">{t("ide_threads.subagent_history_error")}</span>
+      <button type="button" className="underline" onClick={() => retry()}>{t("common.retry")}</button>
+    </div>}
+    {!entry.streamed && !canDiscover && <p className="text-xs text-muted-foreground" data-testid="thread-subagent-unstreamed">
       {entry.status === "running"
         ? t("ide_threads.unstreamed_running")
         : t("ide_threads.unstreamed_done")}

@@ -177,10 +177,7 @@ class PtyHost:
                 "token": self._token,
                 "proto": PROTOCOL_VERSION,
                 "started_at": time.time(),
-                # When the MACHINE booted. A client compares it with the current
-                # boot to know for certain that a missing host died with a
-                # reboot, rather than guessing from a failed connection.
-                "boot_time": _boot_time(),
+                **host_process_times(),
             },
         )
         logger.info("PTY host listening on 127.0.0.1:{} (pid {})", port, os.getpid())
@@ -470,15 +467,15 @@ def _write_state(path: Path, data: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
-def _boot_time() -> float:
-    """When this machine last booted (0.0 when it cannot be told)."""
+def host_process_times() -> dict[str, float]:
+    """Identify both detached hosts across clock corrections and PID reuse."""
     try:
         import psutil
 
-        return float(psutil.boot_time())
+        return {"create_time": psutil.Process().create_time(), "boot_time": psutil.boot_time()}
     except Exception as exc:  # noqa: BLE001 - optional evidence, never fatal
-        logger.debug("PTY host: boot time unavailable: {}", exc)
-        return 0.0
+        logger.debug("Host process times unavailable: {}", exc)
+        return {}
 
 
 def _remove_state(path: Path, pid: int) -> None:

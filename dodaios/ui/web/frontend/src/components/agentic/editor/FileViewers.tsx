@@ -52,18 +52,23 @@ export function MediaViewer({
   kind,
   workspaceId,
   path,
+  reloadKey = 0,
   onOpenExternally,
 }: {
   kind: Exclude<ViewKind, "document">;
   workspaceId: string;
   path: string;
+  reloadKey?: number;
   onOpenExternally: () => void;
 }) {
   const t = useT();
-  const [failed, setFailed] = useState(false);
-  // A changed file on disk shows up when the tab is opened again.
-  const url = useMemo(() => `${workspaceFileUrl(workspaceId, path)}&v=${Date.now()}`, [workspaceId, path]);
-  useEffect(() => setFailed(false), [url]);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  // A changed file on disk shows up when the tab is opened again or reloaded.
+  const url = useMemo(
+    () => `${workspaceFileUrl(workspaceId, path)}&v=${reloadKey}-${Date.now()}`,
+    [workspaceId, path, reloadKey],
+  );
+  const failed = failedUrl === url;
   if (failed) {
     return (
       <Notice message={t("code_editor.media_failed")}>
@@ -77,10 +82,19 @@ export function MediaViewer({
   return (
     <div className="flex h-full w-full items-center justify-center overflow-auto p-6">
       {kind === "image" && (
-        <img src={url} alt={baseName(path)} onError={() => setFailed(true)} className="max-h-full max-w-full rounded-md border border-border/60 object-contain" />
+        <img src={url} alt={baseName(path)} onError={() => setFailedUrl(url)} className="max-h-full max-w-full rounded-md border border-border/60 object-contain" />
       )}
-      {kind === "audio" && <audio src={url} controls onError={() => setFailed(true)} className="w-full max-w-xl" />}
-      {kind === "video" && <video src={url} controls onError={() => setFailed(true)} className="max-h-full max-w-full bg-black" />}
+      {kind === "audio" && <audio src={url} controls onError={() => setFailedUrl(url)} className="w-full max-w-xl" />}
+      {kind === "video" && (
+        <video
+          src={url}
+          controls
+          playsInline
+          preload="metadata"
+          onError={() => setFailedUrl(url)}
+          className="max-h-full max-w-full bg-black"
+        />
+      )}
     </div>
   );
 }

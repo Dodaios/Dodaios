@@ -141,4 +141,30 @@ describe("the exact-action preview on the approval card", () => {
     fireEvent.click(screen.getByRole("button", { name: /./ }));
     expect(screen.getByTestId("approval-edited").textContent).toContain("Q3 numbers");
   });
+
+  it("renders outbound drafts with inline editing and split Save-as-draft menu", async () => {
+    const draftPreview = {
+      ...MAIL_PREVIEW,
+      draft: {
+        is_draft: true,
+        channel: "gmail",
+        senders: [{ address: "ruben@example.com", channel: "gmail", label: "Gmail" }],
+        reply_quote: "Original thread snippet",
+        can_save_draft: true,
+      },
+      fields: [
+        { key: "from", arg: "from", kind: "text", editable: true, value: "ruben@example.com" },
+        { key: "to", arg: "to", kind: "people", editable: true, value: "ada@known.example", items: [{ text: "ada@known.example", new: false }] },
+        { key: "cc", arg: "cc", kind: "people", editable: true, value: "", items: [] },
+        { key: "subject", arg: "subject", kind: "text", editable: true, value: "Quarterly numbers" },
+        { key: "body", arg: "body", kind: "multiline", editable: true, value: "Hi Ada" },
+      ],
+    };
+    const onDecide = draw(opened({ preview: draftPreview }));
+    fireEvent.change(screen.getByTestId("draft-field-cc"), { target: { value: "cfo@known.example" } });
+    fireEvent.click(screen.getByTestId("draft-split-toggle"));
+    fireEvent.click(screen.getByTestId("draft-save-draft"));
+    await waitFor(() => expect(onDecide).toHaveBeenCalledTimes(1));
+    expect(onDecide).toHaveBeenCalledWith("a1", "save_draft", undefined, undefined, { cc: "cfo@known.example" });
+  });
 });

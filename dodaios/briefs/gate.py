@@ -30,7 +30,6 @@ check.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 import threading
@@ -39,7 +38,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
-from dodaios.briefs import done, lint
+from dodaios.briefs import done, lint, settings
 from dodaios.briefs import kit as kit_module
 from dodaios.briefs import log as log_module
 from dodaios.briefs.model import SEVERITY_REVISE, Finding, Order
@@ -50,6 +49,7 @@ __all__ = [
     "MODE_OFF",
     "MODE_REVISE",
     "MODES",
+    "Claim",
     "Decision",
     "Ticket",
     "forget_pending",
@@ -161,6 +161,37 @@ class Decision:
         return [f.as_dict() for f in self.findings]
 
 
+class Claim:
+    """A caller's hold on one pass it may stop waiting for.
+
+    The pass commits its answer (takes a waiting revision, records the order)
+    or the caller gives up on it, never both: whichever comes first wins, under
+    one lock, so a caller that gave up can run its own pass without finding the
+    revision already taken, and a pass that committed is never thrown away.
+    """
+
+    __slots__ = ("_abandoned", "_committed", "_lock")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._committed = False
+        self._abandoned = False
+
+    def commit(self) -> bool:
+        """The pass is about to commit; ``False`` when the caller already gave up."""
+        with self._lock:
+            if not self._abandoned:
+                self._committed = True
+            return self._committed
+
+    def abandon(self) -> bool:
+        """The caller gives up; ``False`` when the pass already committed."""
+        with self._lock:
+            if not self._committed:
+                self._abandoned = True
+            return self._abandoned
+
+
 @dataclass(slots=True)
 class _Pending:
     brief_id: str
@@ -168,12 +199,27 @@ class _Pending:
     at: float
 
 
+@dataclass(frozen=True, slots=True)
+class _Retry:
+    """A passed decision carries the original words, checks and recipient."""
+
+    order: Order
+    scope: str
+    profiles: tuple[Profile, ...]
+    mode: str
+    auto_effort: bool
+    standing: bool
+    record: bool
+    read_repository: bool
+    config: settings.BriefSettings
+
+
 _LOCK = threading.Lock()
 _PENDING: dict[tuple[str, str, str], list[_Pending]] = {}
 _PREPARED: dict[tuple[str, str, str], float] = {}
-#: Briefs that were let through, by writer, conversation, folder and text: a
-#: repeated call with the same brief is the same order, not a new one to check.
-_PASSED: dict[tuple[str, str, str, str], tuple[Decision, float]] = {}
+# A decision can retain a full path index. Bound the count as well as the age.
+_MAX_PASSED: Final[int] = 64
+_PASSED: dict[_Retry, tuple[Decision, float]] = {}
 
 
 def _key(order: Order) -> tuple[str, str, str]:
@@ -189,12 +235,19 @@ def _overlap(a: frozenset[str], b: frozenset[str]) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
 
 
-def _take_pending(order: Order, words: frozenset[str]) -> _Pending | None:
+def _take_pending(
+    order: Order, words: frozenset[str], *, arrived_at: float | None = None
+) -> _Pending | None:
     """The brief this one revises, removed from the waiting list; ``None`` for a new order."""
     now = time.monotonic()
+    arrival = now if arrived_at is None else arrived_at
     with _LOCK:
         waiting = [p for p in _PENDING.get(_key(order), []) if now - p.at < _PENDING_TTL_S]
-        ripe = [p for p in waiting if now - p.at >= _REVISION_MIN_AGE_S]
+        # Compare against arrival time, not post-lookup completion time, so a
+        # sibling agent dispatched in the same batch cannot age past the minimum
+        # revision delay while its own repository lookup runs and steal a bounced
+        # brief's pending revision slot.
+        ripe = [p for p in waiting if arrival - p.at >= _REVISION_MIN_AGE_S]
         match = max(ripe, key=lambda p: _overlap(p.words, words), default=None)
         if match is not None:
             waiting.remove(match)
@@ -211,25 +264,20 @@ def _was_prepared(order: Order) -> bool:
     return at is not None and time.monotonic() - at < _PENDING_TTL_S
 
 
-def _digest(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _passed_before(order: Order, text: str) -> Decision | None:
-    """The decision this very brief already got from this writer for this folder."""
+def _passed_before(retry: _Retry) -> Decision | None:
     now = time.monotonic()
     with _LOCK:
-        found = _PASSED.get((*_key(order), _digest(text)))
         for key in [k for k, (_, at) in _PASSED.items() if now - at >= _PENDING_TTL_S]:
             del _PASSED[key]
-    if found is None or now - found[1] >= _PENDING_TTL_S:
-        return None
-    return found[0]
+        found = _PASSED.get(retry)
+    return found[0] if found else None
 
 
-def _remember_passed(order: Order, text: str, decision: Decision) -> None:
+def _remember_passed(retry: _Retry, decision: Decision) -> None:
     with _LOCK:
-        _PASSED[(*_key(order), _digest(text))] = (decision, time.monotonic())
+        _PASSED[retry] = (decision, time.monotonic())
+        if len(_PASSED) > _MAX_PASSED:
+            del _PASSED[next(iter(_PASSED))]
 
 
 def forget_pending() -> None:
@@ -281,7 +329,8 @@ def review(
     standing: bool = True,
     record: bool = True,
     read_repository: bool = True,
-    abandoned: threading.Event | None = None,
+    claim: Claim | None = None,
+    retry_scope: str = "",
 ) -> Decision:
     """Look up, check and decide for one order. Blocking: run it off the event loop.
 
@@ -289,15 +338,20 @@ def review(
     order's own recipient when empty) and ``standing`` says the recipient has
     the standing rules. ``read_repository=False`` is for a writer on a spoken
     turn's clock: the brief is checked on its wording alone, without the file
-    look-up. ``abandoned`` is set by a caller that stopped waiting for this
-    pass: its result is then nobody's, so it leaves no record and no brief
-    waiting for a revision. Never raises: a fault in the look-up or the check
-    lets the brief through.
+    look-up. ``claim`` belongs to a caller that may stop waiting for this
+    pass: once it gave up, the result is nobody's, so the pass leaves no record
+    and takes or leaves no brief waiting for a revision. Never raises: a fault
+    in the look-up or the check lets the brief through.
     """
     mode = mode if mode in MODES else MODE_REVISE
+    arrived_at = time.monotonic()
     families = list(profiles) or [profile_for(order.recipient.cli, order.recipient.model)]
     text = order.draft.text()
-    passed = _passed_before(order, text)
+    retry = _Retry(
+        order, retry_scope, tuple(families), mode, auto_effort, standing, record,
+        read_repository, settings.current(),
+    )
+    passed = _passed_before(retry)
     if passed is not None:
         # The same brief again (a retry after a timeout): the answer it got stands.
         return passed
@@ -320,15 +374,16 @@ def review(
         log.warning("brief gate: check failed, the brief goes out unchecked", exc_info=True)
         gathered = kit_module.Kit(kind=lint.kind_of(order), profiles=families)
         findings = []
-    if abandoned is not None and abandoned.is_set():
+    if claim is not None and not claim.commit():
         # Nobody waits for this pass any more: it takes no revision off the
-        # waiting list and leaves no record.
+        # waiting list and leaves no record. Past this point the caller waits
+        # for this pass's answer instead of checking the brief again.
         return Decision(
             send=True, brief_id=log_module.new_brief_id(), order=order, kit=gathered,
             findings=findings, mode=mode,
         )
     # Only now, with the answer in hand, is this brief matched to one that waits.
-    pending = _take_pending(order, words) if mode == MODE_REVISE else None
+    pending = _take_pending(order, words, arrived_at=arrived_at) if mode == MODE_REVISE else None
     brief_id = pending.brief_id if pending is not None else log_module.new_brief_id()
     decision = Decision(
         send=True,
@@ -349,7 +404,7 @@ def review(
     if record:
         _record(decision, sent_back=not decision.send, prepared=prepared)
     if decision.send:
-        _remember_passed(order, text, decision)
+        _remember_passed(retry, decision)
     return decision
 
 

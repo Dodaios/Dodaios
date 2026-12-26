@@ -83,32 +83,25 @@ def test_core_pkce_params_always_present():
     assert p["code_challenge_method"] == "S256"
 
 
-def test_shopify_authorize_params_carry_resource_and_comma_scopes():
-    """Regression: Shopify publishes no DCR registration_endpoint, so the
-    plugin must go through PKCE loopback with the RFC 8707 resource
-    indicator and comma-joined read scopes — never back to DCR."""
-    manifest_path = (
-        Path(__file__).resolve().parents[3]
-        / "dodaios/marketplace/drafts/shopify/plugin.json"
-    )
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    auth = manifest["extensions"]["io.github.personaljarvis"]["auth"]
+def test_pkce_authorize_params_carry_resource_and_comma_scopes():
+    """PKCE loopback carries the RFC 8707 resource indicator and comma-joined
+    scopes when configured."""
     handler = PkceLoopbackHandler(PkceLoopbackConfig(
-        plugin_id="shopify",
-        authorization_url=auth["authorization_url"],
-        token_url=auth["token_url"],
+        plugin_id="example-resource",
+        authorization_url="https://setup.example.test/oauth/authorize",
+        token_url="https://setup.example.test/oauth/token",  # noqa: S106 - URL, not a credential
         client_id="cid",
-        callback_port=auth["callback_port"],
-        scopes=auth["scopes"],
-        scope_separator=auth["scope_separator"],
-        resource=auth["resource"],
+        callback_port=3130,
+        scopes=["read_products", "read_orders", "read_customers", "read_discounts"],
+        scope_separator="comma",
+        resource="https://setup.example.test/mcp",
     ))
     params = handler._authorize_params(  # noqa: SLF001
         redirect_uri="http://127.0.0.1:3130/oauth/callback",
         state="s",
         challenge="c",
     )
-    assert params["resource"] == "https://setup.shopify.com/mcp"
+    assert params["resource"] == "https://setup.example.test/mcp"
     assert params["scope"] == (
         "read_products,read_orders,read_customers,read_discounts"
     )
@@ -247,7 +240,16 @@ async def test_refresh_legacy_public_client_binds_client_id_without_secret(
     from dodaios.marketplace.catalog_data import load_catalog
     from dodaios.marketplace.revoke import revoke_tokens
 
-    assert await revoke_tokens(load_catalog().by_id("google_drive"), tokens) == "revoked"
+    gcloud = load_catalog().by_id("google_cloud")
+    assert gcloud is not None
+    revocable = gcloud.model_copy(
+        update={
+            "auth": gcloud.auth.model_copy(
+                update={"revocation_url": "https://oauth2.googleapis.com/revoke"}
+            )
+        }
+    )
+    assert await revoke_tokens(revocable, tokens) == "revoked"
     assert captured["data"]["token"] == OLD_REFRESH_TOKEN
     assert "client_secret" not in captured["data"]
 

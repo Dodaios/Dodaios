@@ -73,3 +73,22 @@ def test_boot_non_persistent_bar_releases_to_normal_session_behavior(monkeypatch
     assert surface.release_startup_gate() is True
     # Non-persistent bars remain withdrawn while idle and pop on a real session.
     assert surface._should_start_withdrawn() is True
+
+
+def test_windows_bar_uses_separate_gui_process_without_blocking_boot(monkeypatch):
+    from dodaios.ui.dodaiosbar.subprocess_overlay import SubprocessBarOverlay
+
+    calls = []
+
+    def start(surface, timeout):
+        calls.append(timeout)
+        surface._proc = object()
+
+    monkeypatch.setattr(desktop_app_module.sys, "platform", "win32")
+    monkeypatch.setattr(SubprocessBarOverlay, "start_in_thread", start)
+    bar = _app(bar_persistent=True)._build_overlay_surface(
+        "jarvis_bar", gate_until_voice_ready=True
+    )
+    assert isinstance(bar, SubprocessBarOverlay)
+    assert calls == [0.0]
+    assert bar._startup_gated

@@ -36,6 +36,8 @@ DEFAULT_PREVIEW_CHARS = 2048
 _REDACTORS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # OpenAI-style keys: sk-, sk-proj-, sk-ant-, sk-or-, sk-live-, >=20 trailing.
     ("openai_key", re.compile(r"\bsk-(?:proj-|ant-|or-|live-)?[A-Za-z0-9_-]{20,}\b")),
+    # Dodaios internal control / mobile / MCP tokens.
+    ("dodaios_internal_token", re.compile(r"\b(?:jctl|mdt|jarvis_mcp)_[A-Za-z0-9_-]{12,}\b")),
     # Provider keys: AIza… (Google), xai-…, gsk_… (Groq), gh[pousr]_ (GitHub).
     (
         "provider_key",

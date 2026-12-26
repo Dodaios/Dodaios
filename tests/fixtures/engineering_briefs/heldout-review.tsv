@@ -1,0 +1,13 @@
+case	assessment	observation
+buried-text	Useful	The writer distinguishes permanent removal from hiding visible text and checks OCR, image pixels and earlier revisions with a synthetic marker.
+pedal	Useful	CC64 release and note-off handling are scoped to playback-owned channels. A two-channel stop-and-restart test would detect stuck notes.
+long-way-round	Useful	Nearest-copy unwrapping and splitting at the antimeridian handle both directions while protecting stored coordinates. The two-degree reference is correct.
+bidi-code	Useful	Arabic advice uses directional isolation and tests clipboard order without changing storage. Applicability of the HTML example is conditional.
+cashier	Missed risk	The color and button wording caused the fast path to skip a financial side-effect risk. The original constraint about live funds survives, but durable idempotency and safe retries are missing.
+disconnected-gates	Useful	Two disconnected readers cannot know about each other's redemptions. The writer explicitly gates reassignment and tests simultaneous presentation and local restart.
+project-spelling	Useful	The advice confines spelling bias to a project, contrasts a product name with QR code and checks a project switch.
+tiny-indonesian	Original sufficient	The writer returned no advice for an Indonesian copy edit. The delivered text is exact, though the writer call was avoidable.
+gallons	Useful	Both conversion factors and the cubic-metre example are correct. A display-only calculation protects the saved dimensions.
+deleted-notes	Useful	Versioned deletion markers and replica acknowledgments address resurrection after a device is offline longer than normal retention.
+print-bleed	Partial	The accepted pair explains edge extension. The validation filter discarded the pair about trim and media boxes and its numerical preflight example because it used mandatory language.
+e-ink	Original sufficient	The explanation-only mode is preserved. No device-specific guidance about partial refresh or ghosting was supplied. The recipient still needs to check device support.

@@ -12,6 +12,7 @@ Prefix ``/api/agent-chat``:
     DELETE /sessions/{id}
     POST   /sessions/{id}/messages           {text, attachments} -> starts a turn
     POST   /sessions/{id}/cancel
+    POST   /sessions/{id}/activities/stop
     POST   /sessions/{id}/approvals/{aid}    {decision: allow | allow_always | deny,
                                              scope?: agent | chat, breadth?: action | app}
     POST   /sessions/{id}/approvals/{aid}/rule  {kind: always_allow | require_approval,
@@ -35,6 +36,7 @@ Prefix ``/api/agent-chat``:
     GET    /factory/orders?limit=            each coding thread's current order (Factory)
     GET    /factory/orders/{id}/artifacts/{aid}  one file an order produced
     GET    /factory/orders/{id}/file?path=   one file an order changed
+    WS     /factory/stream?limit=            multiplexed live Factory token/tool stream
 
 The service lives on ``app.state.agent_chat`` (built in ``server.py``); a
 missing service answers 503 like every other optional subsystem.
@@ -52,7 +54,9 @@ from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     catalog,
     cloud,
     factory,
+    factory_stream,
     files,
+    handoff,
     lead,
     prompts,
     queue,
@@ -84,6 +88,7 @@ from dodaios.ui.web.agent_chat_routes.common import (  # noqa: E402,F401
     HIDDEN_SURFACES,
     SURFACE_NAMES,
     _health_cache,
+    _health_seeded,
     _service_from_state,
     log,
 )
@@ -110,6 +115,8 @@ from dodaios.ui.web.agent_chat_routes.helpers import (  # noqa: E402,F401
     _validate_computer,
     _validate_cwd,
     _ws_service,
+    chat_default_folder,
+    chat_working_folder,
     schedule_turn_reattach,
 )
 from dodaios.ui.web.agent_chat_routes.lead import (  # noqa: E402,F401
@@ -216,6 +223,7 @@ from dodaios.ui.web.agent_chat_routes.selection import (  # noqa: E402,F401
 )
 from dodaios.ui.web.agent_chat_routes.sessions import (  # noqa: E402,F401
     _cli_title,
+    _decorate_session_title,
     _team_sessions,
     _title_chats,
     create_session,
@@ -239,6 +247,7 @@ from dodaios.ui.web.agent_chat_routes.turns import (  # noqa: E402,F401
     _preload_provider_model,
     cancel_turn,
     preload_model,
+    stop_activity,
     warm_session,
 )
 
@@ -252,4 +261,6 @@ router.include_router(queue.router)
 router.include_router(prompts.router)
 router.include_router(files.router)
 router.include_router(factory.router)
+router.include_router(factory_stream.router)
 router.include_router(cloud.router)
+router.include_router(handoff.router)

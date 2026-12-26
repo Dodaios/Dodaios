@@ -131,3 +131,10 @@ def test_ci_runner_is_left_alone(clone, monkeypatch):
     tip = _commit(clone, "chore: written by a workflow")
 
     assert _git(clone, "rev-parse", "main").stdout.strip() == tip
+
+
+def test_legacy_preview_override_cannot_move_main(clone, monkeypatch):
+    monkeypatch.setenv("DODAIOS_ALLOW_LOCAL_MAIN_UPDATE", "1")
+    blocked = _git(clone, "commit", "--allow-empty", "-m", "feat: raw local commit", check=False)
+    assert blocked.returncode != 0
+    assert "reference-transaction BLOCKED" in blocked.stderr

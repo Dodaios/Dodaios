@@ -8,7 +8,16 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import QEasingCurve, QObject, QRect, QRectF, QSize, Qt, QVariantAnimation
+from PySide6.QtCore import (
+    QEasingCurve,
+    QLineF,
+    QObject,
+    QRect,
+    QRectF,
+    QSize,
+    Qt,
+    QVariantAnimation,
+)
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
@@ -116,8 +125,8 @@ def _glyph(kind: str, colour: QColor, dpr: float) -> QIcon:
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
         painter.drawRoundedRect(QRectF(1.5, 2, 11, 7.5), 1.6, 1.6)
-        painter.drawLine(7, 9.5, 7, 12)
-        painter.drawLine(4.5, 12.2, 9.5, 12.2)
+        painter.drawLine(QLineF(7, 9.5, 7, 12))
+        painter.drawLine(QLineF(4.5, 12.2, 9.5, 12.2))
     painter.end()
     return QIcon(pixmap)
 
@@ -222,12 +231,12 @@ class RecordingToolbar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         # No edge line and no drop shadow: both drew a grey ring around the bar.
         self.setStyleSheet(hud_style() + "QFrame#pill { border: none; }")
-        outer = QHBoxLayout(self)
+        outer = self._outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         pill = self._pill = QFrame(self)
         pill.setObjectName("pill")
         outer.addWidget(pill)
-        layout = QHBoxLayout(pill)
+        layout = self._inner = QHBoxLayout(pill)
         layout.setContentsMargins(14, 7, 7, 7)
         layout.setSpacing(10)
         self.dot = RecordingDot(pill)
@@ -265,8 +274,8 @@ class RecordingToolbar(QWidget):
         self.clock.setText(text)
         if grew:
             self._fit_clock(text)
-            self._pill.layout().activate()
-            self.layout().activate()
+            self._inner.activate()
+            self._outer.activate()
             self.adjustSize()
         return grew
 
@@ -299,10 +308,10 @@ class RecordingHint(QFrame):
         dot.setFixedSize(10, 10)
         dot.setStyleSheet(f"background: {_RED.name()}; border-radius: 5px;")
         layout.addWidget(dot)
-        hint = QLabel(labels["select"], self)
-        hint.setObjectName("hint")
-        hint.setFont(_font(hint, 13, QFont.Weight.Medium))
-        layout.addWidget(hint)
+        self.hint = QLabel(labels["select"], self)
+        self.hint.setObjectName("hint")
+        self.hint.setFont(_font(self.hint, 13, QFont.Weight.Medium))
+        layout.addWidget(self.hint)
         layout.addWidget(_separator(self))
         dark = _dark_hud()
         self.full_button = QPushButton(f" {labels['full']}", self)
@@ -316,6 +325,13 @@ class RecordingHint(QFrame):
         self.full_button.clicked.connect(lambda _checked=False: on_full())
         layout.addWidget(self.full_button)
         self.adjustSize()
+
+    def refresh(self, labels: dict[str, str]) -> None:
+        """Reuse the native window even after the language or quality changes."""
+        if self.hint.text() != labels["select"] or self.full_button.text() != f" {labels['full']}":
+            self.hint.setText(labels["select"])
+            self.full_button.setText(f" {labels['full']}")
+            self.adjustSize()
 
 
 class RecordingHud(QObject):
@@ -351,3 +367,5 @@ class RecordingHud(QObject):
     def close(self) -> None:
         self.frame.close()
         self.toolbar.close()
+        self.frame.deleteLater()
+        self.toolbar.deleteLater()

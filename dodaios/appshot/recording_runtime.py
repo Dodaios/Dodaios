@@ -15,7 +15,11 @@ _READY_TIMEOUT_S = 20.0
 
 
 class RecordingRuntime:
-    """Own a dormant worker until RecordingService takes responsibility for it."""
+    """Hold one pixel-free worker while shortcuts are enabled.
+
+    A timer would make the next shortcut after a few minutes pay the full
+    import and native startup cost. The owner closes standby on disable/exit.
+    """
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
@@ -64,7 +68,9 @@ class RecordingRuntime:
             process = await self._ensure()
             try:
                 assert process.stdin is not None
-                command = {"cmd": "start", "output": str(output), "language": language}
+                command: dict[str, object] = {
+                    "cmd": "start", "output": str(output), "language": language
+                }
                 if options is not None:
                     command["options"] = options
                 process.stdin.write((json.dumps(command) + "\n").encode("utf-8"))
@@ -76,8 +82,9 @@ class RecordingRuntime:
             self._active = True
             return process
 
-    def release(self) -> None:
-        """The transferred worker has exited; another standby may now be prepared."""
+    def release(self, standby: asyncio.subprocess.Process | None = None) -> None:
+        """Return ownership only after the worker has torn down its capture session."""
+        self._process = standby
         self._active = False
 
     async def _dispose(self) -> None:

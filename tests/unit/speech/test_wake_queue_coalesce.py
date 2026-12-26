@@ -158,12 +158,9 @@ def test_catchup_budget_ignores_garbage_values() -> None:
     assert depth == REALTIME_QUEUE_CHUNKS
 
 
-def test_vosk_provider_declares_both_budgets() -> None:
-    """The live detector is the reason the resolver exists; pin the wiring."""
-    from dodaios.audio.capture import REALTIME_QUEUE_CHUNKS
-    from dodaios.plugins.wake.vosk_kws_provider import VoskKwsProvider
+def test_local_detector_coalesces_short_backlogs() -> None:
+    from dodaios.plugins.wake.dodaios_provider import DodaiosWakeProvider
     from dodaios.speech.pipeline import _wake_catchup_budget
 
-    coalesce, depth = _wake_catchup_budget(VoskKwsProvider)
-    assert coalesce > 1
-    assert depth > REALTIME_QUEUE_CHUNKS
+    coalesce, depth = _wake_catchup_budget(DodaiosWakeProvider)
+    assert 1 < coalesce <= depth

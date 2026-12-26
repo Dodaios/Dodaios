@@ -182,6 +182,25 @@ async def test_request_dictation_stop_is_marshalled_onto_the_owner_loop() -> Non
     assert pipe._dictation_discard_requested is True
 
 
+def test_queued_discard_cannot_cancel_the_next_recording():
+    from types import SimpleNamespace
+
+    dispatches = []
+    pipe = _StopCounting()
+    pipe._runtime_loop = SimpleNamespace(
+        is_running=lambda: True, call_soon_threadsafe=dispatches.append
+    )
+    pipe._dictation_task = _RunningTask()
+    pipe._dictation_stop_event = asyncio.Event()
+    assert pipe.request_dictation_stop(discard=True)
+    pipe._dictation_task = _RunningTask()
+    pipe._dictation_stop_event = asyncio.Event()
+    dispatches.pop()()
+    assert not pipe._dictation_discard_requested
+    assert pipe._dictate_key_down
+    assert pipe.stopped == 0
+
+
 def test_stop_dictation_reaches_a_recording_even_while_a_handover_is_cancelled() -> None:
     """Swallow point B: cancelling a handover used to return before the stop
     event, so a recording alive at the same moment kept running."""
