@@ -42,7 +42,7 @@ function kindOf(over: Partial<FolioCalibrationKind> & Pick<FolioCalibrationKind,
 }
 
 function goalOf(over: Partial<FolioLineGoal> & Pick<FolioLineGoal, "id">): FolioLineGoal {
-  return {
+  const goal: Omit<FolioLineGoal, "at_ms"> = {
     kind: "level",
     subject: "1",
     metric: "clean_runs",
@@ -64,6 +64,8 @@ function goalOf(over: Partial<FolioLineGoal> & Pick<FolioLineGoal, "id">): Folio
     lessons: [],
     ...over,
   };
+  // The time its row shows, as the backend sends it: when it was judged, or opened while open.
+  return { ...goal, at_ms: over.at_ms ?? (goal.state !== "open" && goal.settled_ms ? goal.settled_ms : goal.opened_ms) };
 }
 
 /** Three goals in a row: the first led to the second, which led to the third, which is open. */
@@ -163,6 +165,8 @@ const rows = (group: HTMLElement, testid = "folio-calibration-row") => within(gr
 const titles = (group: HTMLElement, testid = "folio-calibration-row") =>
   rows(group, testid).map((row) => within(row).getByTestId("folio-row-title").textContent?.replace(/^[^:]+: /, ""));
 const facts = (row: HTMLElement) => within(row).queryByTestId("folio-row-facts")?.textContent ?? "";
+/** The time a row's line ends with, without the " · " that joins it to the facts. */
+const when = (row: HTMLElement) => (within(row).getByTestId("folio-row-when").textContent ?? "").replace(/^ · /, "");
 
 beforeAll(async () => {
   setUiLanguage("en");
@@ -230,6 +234,47 @@ describe("the section", () => {
     expect(everything()).not.toContain("%");
     // No chart: rows in a list, nothing drawn.
     expect(document.querySelector("svg:not([aria-hidden='true']), canvas")).toBeNull();
+  });
+
+  it("stands the newest first by the time each row shows", () => {
+    const part = enough();
+    part.kinds = [
+      kindOf({ kind: "level", at_ms: start - 5 * DAY }),
+      kindOf({ kind: "source", metric: "bad_proposals", unit: "proposals", verdict: "right", at_ms: start - DAY }),
+      kindOf({ kind: "nudges", metric: "median_nudges", at_ms: start - 3 * DAY }),
+    ];
+    part.over_time = { ...part.over_time, at_ms: start - DAY };
+    part.line = [...line(), goalOf({ id: "g-4", state: "open", opened_ms: start - 12 * 3_600_000, settled_ms: 0, scored: false, right: null })];
+    render(<CalibrationSection part={part} locale="en" onOpen={() => {}} />);
+    const group = screen.getByTestId("folio-group-calibration");
+    // A tie keeps the sentence first; every other row stands where its time says.
+    expect(rows(group).map((row) => row.dataset.key)).toEqual([
+      CALIBRATION_LINE,
+      CALIBRATION_ALL,
+      calibrationKind("source"),
+      calibrationKind("nudges"),
+      calibrationKind("level"),
+    ]);
+    expect(rows(group).map(when)).toEqual([
+      "updated 12 hours ago",
+      "updated yesterday",
+      "updated yesterday",
+      "updated 3 days ago",
+      "updated 5 days ago",
+    ]);
+  });
+
+  it("counts one goal as one goal", () => {
+    const part = tooFew();
+    part.kinds = [kindOf({ kind: "level", goals: 1, predicted: 3, reached: 2, span: 5, right: 0, too_few: true, verdict: "too_few" })];
+    part.line = [line()[0]];
+    render(<CalibrationSection part={part} locale="en" onOpen={() => {}} />);
+    const goals = rows(screen.getByTestId("folio-group-calibration")).find((row) => row.dataset.key === CALIBRATION_LINE)!;
+    expect(facts(goals)).toBe("1 goal");
+    cleanup();
+    render(<CalibrationDetail part={part} openKey={CALIBRATION_LINE} locale="en" links={{ onOpenKey: () => {}, canOpenRun: () => true, onOpenRun: () => {}, lessons: new Map() }} />);
+    expect(screen.getByTestId("folio-calibration-line").textContent).toContain("Predictions · 1 goal");
+    expect(everything()).not.toMatch(/\b1 goals\b/);
   });
 
   it("says a kind that expects too little, and the trend the other way", () => {
@@ -353,6 +398,61 @@ describe("what a row opens", () => {
     expect(screen.getByTestId("folio-line-goal-bet").textContent).toBe("Too few to predict · reached 3 of 5");
   });
 
+  it("a goal measured to the end without a prediction says it had too few to predict, not that nothing was measured", () => {
+    for (const state of ["met", "missed", "met_at_a_cost"]) {
+      const part = enough();
+      part.line = [goalOf({ id: "g-new", state, predicted: null, scored: false, right: null })];
+      render(<CalibrationDetail part={part} openKey={lineKey("g-new")} locale="en" links={links()} />);
+      const said = screen.getByTestId("folio-line-goal-state").textContent ?? "";
+      expect(said, state).toMatch(/ · Not counted: it had too few to predict$/);
+      expect(said, state).not.toContain("nothing was measured");
+      expect(screen.getByTestId("folio-line-goal-bet").textContent).toBe("Too few to predict · reached 3 of 5");
+      cleanup();
+    }
+    // Missed because the surroundings broke says that, whatever else it lacked.
+    const part = enough();
+    part.line = [goalOf({ id: "g-env", state: "missed", cause: "surroundings", predicted: null, scored: false, right: null })];
+    render(<CalibrationDetail part={part} openKey={lineKey("g-env")} locale="en" links={links()} />);
+    expect(screen.getByTestId("folio-line-goal-state").textContent).toBe("Missed · Not counted: the surroundings broke");
+  });
+
+  it("every list of goals stands the newest first by the time its rows show", () => {
+    // Two goals open at once: the one opened first was judged last.
+    const part = enough();
+    part.line = [
+      goalOf({ id: "g-open", state: "open", opened_ms: start - 3 * DAY, settled_ms: 0, scored: false, right: null, parents: [{ kind: "goal", id: "g-root" }] }),
+      goalOf({ id: "g-long", opened_ms: start - 10 * DAY, settled_ms: start - DAY, parents: [{ kind: "goal", id: "g-root" }] }),
+      goalOf({ id: "g-short", opened_ms: start - 8 * DAY, settled_ms: start - 7 * DAY, parents: [{ kind: "goal", id: "g-root" }] }),
+      goalOf({ id: "g-root", opened_ms: start - 20 * DAY, settled_ms: start - 12 * DAY, children: ["g-short", "g-long", "g-open"] }),
+    ];
+    const newest = ["g-long", "g-open", "g-short", "g-root"].map(lineKey);
+    const whens = (group: HTMLElement) => rows(group, "folio-line-link").map(when);
+    render(<CalibrationDetail part={part} openKey={CALIBRATION_LINE} locale="en" links={links()} />);
+    const all = screen.getByTestId("folio-calibration-line-goals");
+    expect(rows(all, "folio-line-link").map((row) => row.dataset.key)).toEqual(newest);
+    expect(whens(all)).toEqual(["updated yesterday", "created 3 days ago", "updated 7 days ago", "updated 12 days ago"]);
+    cleanup();
+    render(<CalibrationDetail part={part} openKey={calibrationKind("level")} locale="en" links={links()} />);
+    const own = screen.getByTestId("folio-calibration-goals");
+    expect(rows(own, "folio-line-link").map((row) => row.dataset.key)).toEqual(newest);
+    cleanup();
+    render(<CalibrationDetail part={part} openKey={lineKey("g-root")} locale="en" links={links()} />);
+    const to = screen.getByTestId("folio-line-to");
+    expect(rows(to, "folio-line-link").map((row) => row.dataset.key)).toEqual(newest.slice(0, 3));
+    expect(whens(to)).toEqual(["updated yesterday", "created 3 days ago", "updated 7 days ago"]);
+  });
+
+  it("an answer without the time a row shows reads it the way the backend orders by", () => {
+    const part = normalizeCalibration({
+      line: [
+        { id: "g-open", state: "open", opened_ms: 300, settled_ms: 0 },
+        { id: "g-ended", state: "met", opened_ms: 100, settled_ms: 900 },
+        { id: "g-sent", state: "met", opened_ms: 100, settled_ms: 900, at_ms: 950 },
+      ],
+    });
+    expect(part.line.map((goal) => goal.at_ms)).toEqual([300, 900, 950]);
+  });
+
   it("a key the calibration does not hold opens nothing", () => {
     const { container } = render(<CalibrationDetail part={enough()} openKey={lineKey("g-missing")} locale="en" links={links()} />);
     expect(container.innerHTML).toBe("");
@@ -366,6 +466,16 @@ describe("in every language", () => {
   afterEach(async () => {
     setUiLanguage("en");
     await loadLocaleChunk("folio");
+  });
+
+  const ONE_GOAL: Record<(typeof LOCALES)[number], string> = { en: "1 goal", de: "1 Ziel", es: "1 meta", pt: "1 meta", zh: "1 个目标" };
+
+  it.each(LOCALES)("%s: one goal is said in the singular", async (language) => {
+    setUiLanguage(language);
+    await loadLocaleChunk("folio");
+    render(<CalibrationSection part={{ ...tooFew(), line: [line()[0]] }} locale={language} onOpen={() => {}} />);
+    const goals = rows(screen.getByTestId("folio-group-calibration")).find((row) => row.dataset.key === CALIBRATION_LINE)!;
+    expect(facts(goals)).toBe(ONE_GOAL[language]);
   });
 
   it.each(LOCALES)("%s: every row and every detail is in words, without a percentage", async (language) => {

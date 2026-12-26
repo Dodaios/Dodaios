@@ -19,9 +19,10 @@ measurement for the page; using it to change a rule is not part of it (#2353).
   :data:`HALF`, once there are :data:`BOTH` of them, so the two never share a
   goal: how many predictions were right in each (the roadmap's own measure,
   #2344). Before that: too few goals, with the number.
-* **The line.** The project's goals in time order (:func:`line`), each with the
-  runs or proposals its window counted, the lessons of its time, the goals it
-  came from and the goals that came from it.
+* **The line.** The project's goals, the newest first by the time each row shows
+  (:func:`line`, :func:`shown_at`), each with the runs or proposals its window
+  counted, the lessons of its time, the goals it came from and the goals that
+  came from it.
 
 Every number is a count. The page says "x of n" and never a share.
 """
@@ -217,14 +218,25 @@ def over_time(found: Iterable[Goal]) -> dict[str, Any]:
 
 
 def _counted(goal: Goal, runs: list[Run], proposals: list[Proposal]) -> list[Any]:
-    """The runs or proposals the goal counted, the oldest first: its window so far, and
-    for a goal that ended, what was in when it ended. Counted where the goal is counted."""
+    """The runs or proposals the goal counted, the oldest first: its window so far while it
+    is open; once it ended, only what it counted then, never what ended later.
+
+    A goal that ended keeps the ids of its window (``result["window"]``, :func:`.goals._end`):
+    those the record still holds are listed, in that order. A goal judged before the ids
+    were kept has its window found again, and only what ended by the moment it was judged
+    stands on it: the record read now may have lost its first runs, or a run's time moved."""
+    pool: list[Any] = list(proposals if goal.unit == "proposals" else runs)
+    kept = goal.result.get("window") if goal.state != "open" else None
+    if isinstance(kept, list):
+        by_id = {item.id: item for item in pool}
+        return [by_id[str(ident)] for ident in kept if str(ident) in by_id]
     # The goal's own window, cut where goals.py cuts it: one place counts it.
     window = goals._window(goal, runs, proposals)
     if goal.state == "open":
         return window
     counted = goal.result.get("counted")
-    return window[: int(counted)] if isinstance(counted, int) else window
+    by_then = [item for item in window if item.updated_ms <= goal.settled_ms]
+    return by_then[: int(counted)] if isinstance(counted, int) else by_then
 
 
 def _item(item: Run | Proposal, titles: dict[str, str]) -> dict[str, Any]:
@@ -276,6 +288,13 @@ def _lessons_of(goal: Goal, lessons: list[dict[str, Any]], now: int) -> list[dic
     ]
 
 
+def shown_at(goal: Goal) -> int:
+    """The time a goal's row shows and is ordered by: when it was judged, or when it was
+    opened while it is open. Two goals can be open at once, so the newest opened is not
+    always the newest row."""
+    return goal.settled_ms if goal.state != "open" and goal.settled_ms else goal.opened_ms
+
+
 def line(
     found: list[Goal],
     runs: list[Run],
@@ -283,8 +302,8 @@ def line(
     lessons: list[dict[str, Any]],
     now: int,
 ) -> list[dict[str, Any]]:
-    """The project's goals in time order, the newest opened first, at most
-    :data:`LINE_GOALS`.
+    """The project's goals in time order, the newest first by the time each row shows
+    (:func:`shown_at`, ``at_ms``), at most :data:`LINE_GOALS`.
 
     Each: what it asked and expected, where it stands or how it ended (``value`` over
     ``counted``), whether it counts for calibration and was right, the runs or
@@ -298,7 +317,8 @@ def line(
             if parent.get("kind") == "goal" and parent.get("id"):
                 children.setdefault(str(parent["id"]), []).append(goal)
     titles = {p.id: p.title for p in proposals}
-    shown = sorted(found, key=lambda g: (g.opened_ms, g.id), reverse=True)[:LINE_GOALS]
+    shown = sorted(found, key=lambda g: (shown_at(g), g.opened_ms, g.id), reverse=True)
+    shown = shown[:LINE_GOALS]
     out: list[dict[str, Any]] = []
     for goal in shown:
         window = _counted(goal, runs, proposals)
@@ -320,6 +340,7 @@ def line(
                 "cause": cause(goal),
                 "opened_ms": goal.opened_ms,
                 "settled_ms": goal.settled_ms,
+                "at_ms": shown_at(goal),
                 "predicted": predicted(goal),
                 "counted": int(numbers.get("counted") or 0),
                 "value": float(numbers.get("value") or 0),

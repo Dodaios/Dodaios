@@ -10,7 +10,8 @@
  *   there are too few goals to say, with the number;
  * - a row for the line of goals over time, whose detail lists every goal.
  *
- * A row's detail opens over the list. The line of goals is rows too
+ * The rows stand the newest first by the time each shows. A row's detail
+ * opens over the list. The line of goals is rows too
  * (`GoalLine.tsx`): no chart, no lane, no percentage. The section stands only
  * once the project has a goal.
  */
@@ -19,7 +20,18 @@ import { CircleArrowDown, CircleArrowUp, CircleCheck, CircleDot, Hourglass, List
 import { fill, useT } from "@/i18n";
 import type { FolioCalibration, FolioCalibrationKind } from "@/lib/folioCalibration";
 import { Block, DetailHead, PANE, joinFacts, tone } from "./parts";
-import { LineGoalDetail, RowSection, lineGoalRow, lineKey, plain, rowTime, type LineLinks, type LineRowLook } from "./GoalLine";
+import {
+  LineGoalDetail,
+  RowSection,
+  goalCount,
+  lineGoalRow,
+  lineKey,
+  newestFirst,
+  plain,
+  rowTime,
+  type LineLinks,
+  type LineRowLook,
+} from "./GoalLine";
 import { word, type Translate } from "./words";
 
 /** The keys the section's rows open under. */
@@ -122,7 +134,7 @@ function kindRow(t: Translate, row: FolioCalibrationKind, part: FolioCalibration
     title: kindTitle(t, row.kind),
     meta: row.too_few
       ? joinFacts([state, fill(t("folio.calibration.too_few"), { goals: row.goals, needed: part.needed })])
-      : joinFacts([expectedSum(t, row, locale), reachedSum(t, row, locale), fill(t("folio.calibration.goals"), { goals: row.goals })]),
+      : joinFacts([expectedSum(t, row, locale), reachedSum(t, row, locale), goalCount(t, row.goals)]),
     when: rowTime(t, row.at_ms, locale),
     onOpen: () => onOpen(calibrationKind(row.kind)),
   };
@@ -151,28 +163,33 @@ export function CalibrationSection({
   }, [focusKey]);
   // No goal yet: nothing to measure, and the page says nothing about it.
   if (!part || part.line.length === 0) return null;
-  const newest = Math.max(...part.line.map((goal) => goal.settled_ms || goal.opened_ms));
-  const rows: LineRowLook[] = [
-    {
-      key: CALIBRATION_ALL,
-      icon: trendIcon(part.over_time.verdict),
-      state: t(`folio.calibration.time.verdict.${part.over_time.verdict}`),
-      title: calibrationSentence(t, part.kinds, locale),
-      meta: overTimeFacts(t, part),
-      when: rowTime(t, part.over_time.at_ms, locale),
-      onOpen: () => onOpen(CALIBRATION_ALL),
-    },
-    ...part.kinds.map((row) => kindRow(t, row, part, locale, onOpen)),
-    {
-      key: CALIBRATION_LINE,
-      icon: tone(<ListTree aria-hidden="true" />, "text-muted-foreground"),
-      state: "",
-      title: t("folio.calibration.line.title"),
-      meta: fill(t("folio.calibration.goals"), { goals: part.line.length }),
-      when: rowTime(t, newest, locale),
-      onOpen: () => onOpen(CALIBRATION_LINE),
-    },
+  const newest = Math.max(...part.line.map((goal) => goal.at_ms));
+  const sentence: LineRowLook = {
+    key: CALIBRATION_ALL,
+    icon: trendIcon(part.over_time.verdict),
+    state: t(`folio.calibration.time.verdict.${part.over_time.verdict}`),
+    title: calibrationSentence(t, part.kinds, locale),
+    meta: overTimeFacts(t, part),
+    when: rowTime(t, part.over_time.at_ms, locale),
+    onOpen: () => onOpen(CALIBRATION_ALL),
+  };
+  const goalsOverTime: LineRowLook = {
+    key: CALIBRATION_LINE,
+    icon: tone(<ListTree aria-hidden="true" />, "text-muted-foreground"),
+    state: "",
+    title: t("folio.calibration.line.title"),
+    meta: goalCount(t, part.line.length),
+    when: rowTime(t, newest, locale),
+    onOpen: () => onOpen(CALIBRATION_LINE),
+  };
+  // The newest first by the time each row shows. A tie keeps this order (the sentence
+  // first), and a row without a time stands after the others.
+  const timed: [LineRowLook, number][] = [
+    [sentence, part.over_time.at_ms],
+    ...part.kinds.map((row): [LineRowLook, number] => [kindRow(t, row, part, locale, onOpen), row.at_ms]),
+    [goalsOverTime, newest],
   ];
+  const rows = timed.sort((a, b) => b[1] - a[1]).map(([row]) => row);
   return (
     <div ref={ref} className="mt-2" data-testid="folio-calibration">
       <RowSection
@@ -242,11 +259,11 @@ function KindDetail({ part, row, locale, onOpen }: { part: FolioCalibration; row
   const t = useT();
   const sum = t(`folio.calibration.sum.${row.metric}`);
   const values = { expected: plain(row.predicted, locale), reached: plain(row.reached, locale), span: row.span };
-  const goals = part.line.filter((goal) => goal.kind === row.kind).map((goal) => lineGoalRow(t, goal, locale, onOpen));
+  const goals = newestFirst(part.line.filter((goal) => goal.kind === row.kind)).map((goal) => lineGoalRow(t, goal, locale, onOpen));
   return (
     <article className={PANE} data-testid="folio-calibration-kind" data-kind={row.kind} data-verdict={row.verdict}>
       <DetailHead
-        facts={joinFacts([t("folio.calibration.title"), fill(t("folio.calibration.goals"), { goals: row.goals })])}
+        facts={joinFacts([t("folio.calibration.title"), goalCount(t, row.goals)])}
         title={kindTitle(t, row.kind)}
       >
         <p className="flex items-center gap-2 text-body font-medium text-foreground" data-testid="folio-calibration-verdict">
@@ -274,19 +291,19 @@ function KindDetail({ part, row, locale, onOpen }: { part: FolioCalibration; row
   );
 }
 
-/** Every goal of the project, the newest first. */
+/** Every goal of the project, the newest first by the time its row shows. */
 function LineDetail({ part, locale, onOpen }: { part: FolioCalibration; locale: string; onOpen: (key: string) => void }) {
   const t = useT();
   return (
     <article className={PANE} data-testid="folio-calibration-line">
       <DetailHead
-        facts={joinFacts([t("folio.calibration.title"), fill(t("folio.calibration.goals"), { goals: part.line.length })])}
+        facts={joinFacts([t("folio.calibration.title"), goalCount(t, part.line.length)])}
         title={t("folio.calibration.line.title")}
       />
       <RowSection
         id="folio-calibration-line-goals"
         label={t("folio.goals.title")}
-        rows={part.line.map((goal) => lineGoalRow(t, goal, locale, onOpen))}
+        rows={newestFirst(part.line).map((goal) => lineGoalRow(t, goal, locale, onOpen))}
         testid="folio-calibration-line-goals"
         rowTestid="folio-line-link"
       />

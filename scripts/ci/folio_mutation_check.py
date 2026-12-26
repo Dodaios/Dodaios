@@ -374,13 +374,59 @@ MUTANTS: tuple[Mutant, ...] = (
         "the line links a goal to the goals that came from it",
     ),
     Mutant(
+        "line-by-opening",
+        "goals",
+        "calibration.py",
+        "key=lambda g: (shown_at(g), g.opened_ms, g.id)",
+        "key=lambda g: (g.opened_ms, g.id)",
+        (f"{_CALIBRATION}::test_the_line_is_ordered_by_the_time_each_row_shows",),
+        "the line is the newest first by the time each row shows",
+    ),
+    Mutant(
         "line-window-overflows",
         "goals",
         "calibration.py",
-        "return window[: int(counted)] if isinstance(counted, int) else window",
-        "return window",
-        (f"{_CALIBRATION}::test_a_goal_that_ended_early_shows_only_what_it_counted",),
+        "return by_then[: int(counted)] if isinstance(counted, int) else by_then",
+        "return by_then",
+        (
+            f"{_CALIBRATION}::test_a_goal_judged_before_its_window_was_kept_never_lists_"
+            "what_ended_later",
+        ),
         "a goal that ended shows the runs its window counted, nothing that came later",
+    ),
+    Mutant(
+        "line-lists-what-ended-after-the-judgement",
+        "goals",
+        "calibration.py",
+        "by_then = [item for item in window if item.updated_ms <= goal.settled_ms]",
+        "by_then = window",
+        (
+            f"{_CALIBRATION}::test_a_goal_judged_before_its_window_was_kept_never_lists_"
+            "what_ended_later",
+        ),
+        "a goal that ended never lists a run or a proposal that ended after it was judged",
+    ),
+    Mutant(
+        "line-window-found-again",
+        "goals",
+        "calibration.py",
+        'kept = goal.result.get("window") if goal.state != "open" else None',
+        "kept = None",
+        (
+            f"{_CALIBRATION}::test_a_judged_goal_lists_what_it_counted_whatever_the_record_holds_now",
+        ),
+        "a goal that ended lists the runs or proposals it counted, kept by id when it ended",
+    ),
+    Mutant(
+        "end-keeps-no-window",
+        "goals",
+        "goals.py",
+        '        "window": [item.id for item in _window(goal, runs, proposals)],\n',
+        "",
+        (
+            f"{_CALIBRATION}::test_a_judged_goal_lists_what_it_counted_whatever_the_record_holds_now",
+        ),
+        "a goal that ends keeps the ids of what its window counted",
     ),
     # ------------------------------------------------------------ lessons
     Mutant(

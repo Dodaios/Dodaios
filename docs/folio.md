@@ -453,7 +453,8 @@ as the window, so that "2 of 5" is compared with "4 of 5" and never with
 "2 of 3". Otherwise it says `too_few` and does not count against the goal.
 
 A goal ends in one of five states. Each stores its numbers (`result`: the
-metric over the window and one reading per guardrail), the moment, and a
+metric over the window, one reading per guardrail, and `window`, the ids of the
+runs or proposals the window counted), the moment, and a
 `reason` with a `code`. An ended goal stays in the history and is never
 written again.
 
@@ -521,11 +522,16 @@ of one is rounding, not a wrong bet.
   each ("first 20: 6 of 20 right, latest 20: 11 of 20 right"), and whether the
   latest sit closer, further off, or as close. Before that: too few goals to
   compare, with the number.
-- **The line.** The project's goals, the newest first, each with what it
-  expected and reached, the runs or proposals its window counted (for a goal
-  that ended, only what was in when it ended), the goals and lessons it came
-  from, the goals that came from it, and the lessons of its time (from when it
-  opened to when it was judged, and the lesson its miss left).
+- **The line.** The project's goals, the newest first by the time each row
+  shows (when it was judged, or when it opened while it is open; two goals can
+  be open at once), each with what it expected and reached, the runs or
+  proposals its window counted, the goals and lessons it came from, the goals
+  that came from it, and the lessons of its time (from when it opened to when
+  it was judged, and the lesson its miss left). A goal that ends keeps the ids
+  of what its window counted (`result.window`, written by `goals.py`), and its
+  line lists exactly those the record still holds, never a run that came later.
+  A goal judged before the ids were kept has its window found again from the
+  record, without anything that ended after it was judged.
 
 `GET /api/folio` carries all of it as `calibration`, one entry per project
 that is switched on: `{"project", "needed", "kinds", "over_time", "line"}`.
@@ -538,8 +544,12 @@ too, no chart, so it reads the same to a screen reader. The section stands only
 once the project has a goal.
 
 `calibration.py` is an evidence path of the self-change kernel
-(`dodaios/self_change/surfaces.py`): a learner can never change how its
-predictions are scored. Nothing uses the calibration to change a rule.
+(`dodaios/self_change/surfaces.py`), and so is every Folio module it reads its
+verdicts through: `goals.py` (which way each metric must go, the window, the
+result), `record.py` and `capability.py` (how a run ended, what a clean run
+is) and `store.py` (where each prediction and result is kept). A learner can
+change none of them, so it cannot change how its predictions are scored.
+Nothing uses the calibration to change a rule.
 
 ### Which run starts next (`choice.py`)
 

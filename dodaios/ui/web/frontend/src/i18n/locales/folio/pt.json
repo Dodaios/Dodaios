@@ -598,6 +598,7 @@
       "expected_median": "Esperava {expected} ordens de seguimento",
       "reached_median": "vieram {reached}",
       "goals": "{goals} metas",
+      "goal_one": "1 meta",
       "too_few": "{goals} de {needed} metas",
       "too_few_detail": "Poucas metas para dizer algo: {goals} de {needed} avaliadas.",
       "sum": {
@@ -637,6 +638,7 @@
         "right": "Previsão certa",
         "off": "Previsão errada",
         "unscored": "Não conta: nada foi medido até o fim",
+        "no_prediction_unscored": "Não conta: havia pouco para prever",
         "surroundings": "Não conta: o ambiente falhou"
       }
     }

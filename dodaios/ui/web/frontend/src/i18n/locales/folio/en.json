@@ -598,6 +598,7 @@
       "expected_median": "Expected {expected} follow-up orders",
       "reached_median": "reached {reached}",
       "goals": "{goals} goals",
+      "goal_one": "1 goal",
       "too_few": "{goals} of {needed} goals",
       "too_few_detail": "Too few goals to say: {goals} of {needed} judged.",
       "sum": {
@@ -637,6 +638,7 @@
         "right": "Prediction right",
         "off": "Prediction off",
         "unscored": "Not counted: nothing was measured to the end",
+        "no_prediction_unscored": "Not counted: it had too few to predict",
         "surroundings": "Not counted: the surroundings broke"
       }
     }

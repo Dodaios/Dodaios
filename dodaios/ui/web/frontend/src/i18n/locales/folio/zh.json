@@ -598,6 +598,7 @@
       "expected_median": "预计督促 {expected} 次",
       "reached_median": "实际 {reached} 条",
       "goals": "{goals} 个目标",
+      "goal_one": "1 个目标",
       "too_few": "{goals}/{needed} 个目标",
       "too_few_detail": "目标太少，无法判断：已评判 {goals}/{needed} 个。",
       "sum": {
@@ -637,6 +638,7 @@
         "right": "预测准确",
         "off": "预测有偏差",
         "unscored": "不计入：没有完整测量",
+        "no_prediction_unscored": "不计入：数据太少，无法预测",
         "surroundings": "不计入：环境出了故障"
       }
     }

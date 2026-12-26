@@ -1,7 +1,8 @@
 /**
  * The line of a project's goals, as rows: no chart, no lane. A goal is a row
  * (its state as the icon, its name, what it expected and what it reached),
- * the newest first. Its detail opens over the list and holds the rest of the
+ * the newest first by the time its row shows: when it was judged, or when it
+ * opened while it is open. Its detail opens over the list and holds the rest of the
  * line as rows too: the runs or proposals its window counted, the goals it
  * came from, the goals that came from it, and the lessons of its time.
  *
@@ -34,6 +35,16 @@ export const lineKey = (id: string) => `line:goal:${id}`;
 /** A count or a sum of counts: whole numbers plain, a half with one decimal. */
 export function plain(value: number, locale: string): string {
   return Number.isInteger(value) ? String(value) : value.toLocaleString(locale, { maximumFractionDigits: 1 });
+}
+
+/** A count of goals: "1 goal", "5 goals". */
+export function goalCount(t: Translate, goals: number): string {
+  return goals === 1 ? t("folio.calibration.goal_one") : fill(t("folio.calibration.goals"), { goals });
+}
+
+/** Goals the newest first by the time their rows show, so a row's time agrees with its place. */
+export function newestFirst(goals: FolioLineGoal[]): FolioLineGoal[] {
+  return [...goals].sort((a, b) => b.at_ms - a.at_ms);
 }
 
 /** "updated 3 hours ago": the time a row's line ends with; "" without one. */
@@ -157,7 +168,7 @@ export function lineGoalRow(t: Translate, goal: FolioLineGoal, locale: string, o
     state,
     title: lineGoalName(t, goal),
     meta: joinFacts([!open && state, expectedFact(t, goal, locale), reachedFact(t, goal, locale)]),
-    when: rowTime(t, open ? goal.opened_ms : goal.settled_ms, locale, open ? "created" : "updated"),
+    when: rowTime(t, goal.at_ms, locale, open ? "created" : "updated"),
     onOpen: () => onOpen(lineKey(goal.id)),
   };
 }
@@ -209,15 +220,24 @@ function lessonRow(t: Translate, lesson: FolioLineLesson, locale: string, links:
   };
 }
 
+/** The ends of a goal measured to the end; every other end was not (calibration.py, SCORED). */
+const MEASURED = ["met", "met_at_a_cost", "missed"];
+
+/** Whether a judged goal's prediction was right, or why it does not count. */
+export function countedFact(t: Translate, goal: FolioLineGoal): string {
+  if (goal.scored && goal.right !== null) return t(goal.right ? "folio.calibration.line.right" : "folio.calibration.line.off");
+  if (goal.cause === "surroundings") return t("folio.calibration.line.surroundings");
+  if (!MEASURED.includes(goal.state)) return t("folio.calibration.line.unscored");
+  if (goal.predicted === null) return t("folio.calibration.line.no_prediction_unscored");
+  return t("folio.calibration.line.unscored");
+}
+
 /** One goal on the line: what it expected and reached, and what it is linked to. */
 export function LineGoalDetail({ goal, locale, links }: { goal: FolioLineGoal; locale: string; links: LineLinks }) {
   const t = useT();
   const open = goal.state === "open";
   const state = capital(word(t, "goals.state", goal.state), locale);
-  const counted =
-    !goal.scored || goal.right === null
-      ? t(goal.cause === "surroundings" ? "folio.calibration.line.surroundings" : "folio.calibration.line.unscored")
-      : t(goal.right ? "folio.calibration.line.right" : "folio.calibration.line.off");
+  const counted = countedFact(t, goal);
   const items = [...goal.window].reverse().map(
     (item): LineRowLook => ({
       key: `${item.type}:${item.id}`,
@@ -230,11 +250,9 @@ export function LineGoalDetail({ goal, locale, links }: { goal: FolioLineGoal; l
     }),
   );
   const linked = (ids: string[]) =>
-    ids
-      .map((id) => links.goals.get(id))
-      .filter((known): known is FolioLineGoal => Boolean(known))
-      .sort((a, b) => b.opened_ms - a.opened_ms)
-      .map((known) => lineGoalRow(t, known, locale, links.onOpenKey));
+    newestFirst(ids.map((id) => links.goals.get(id)).filter((known): known is FolioLineGoal => Boolean(known))).map((known) =>
+      lineGoalRow(t, known, locale, links.onOpenKey),
+    );
   const parentLessons = goal.parents
     .filter((parent) => parent.kind === "lesson" && links.lessons.has(parent.id))
     .map((parent) => lessonRow(t, { id: parent.id, text: links.lessons.get(parent.id) ?? "", ts_ms: 0 }, locale, links));

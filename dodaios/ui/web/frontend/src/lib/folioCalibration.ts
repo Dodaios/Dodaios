@@ -80,6 +80,8 @@ export interface FolioLineGoal {
   cause: string;
   opened_ms: number;
   settled_ms: number;
+  /** The time its row shows and the line is ordered by: when it was judged, or opened while open. */
+  at_ms: number;
   /** What it expected; null when it had too few to say. */
   predicted: number | null;
   /** How much of its window is in, and its metric over that. */
@@ -104,7 +106,7 @@ export interface FolioCalibration {
   needed: number;
   kinds: FolioCalibrationKind[];
   over_time: FolioCalibrationOverTime;
-  /** The project's goals, the newest opened first. */
+  /** The project's goals, the newest first by the time each row shows (`at_ms`). */
   line: FolioLineGoal[];
 }
 
@@ -198,6 +200,9 @@ function normalizeLesson(raw: unknown): FolioLineLesson {
 function normalizeLineGoal(raw: unknown): FolioLineGoal {
   const goal = fields(raw);
   const predicted = typeof goal.predicted === "number" && Number.isFinite(goal.predicted) ? goal.predicted : null;
+  const state = text(goal.state) || "open";
+  const opened = amount(goal.opened_ms);
+  const settled = amount(goal.settled_ms);
   return {
     id: text(goal.id),
     kind: text(goal.kind),
@@ -206,10 +211,12 @@ function normalizeLineGoal(raw: unknown): FolioLineGoal {
     target: amount(goal.target),
     span: amount(goal.span),
     unit: goal.unit === "proposals" ? "proposals" : "runs",
-    state: text(goal.state) || "open",
+    state,
     cause: text(goal.cause),
-    opened_ms: amount(goal.opened_ms),
-    settled_ms: amount(goal.settled_ms),
+    opened_ms: opened,
+    settled_ms: settled,
+    // An answer without it: the same rule the backend orders the line by.
+    at_ms: amount(goal.at_ms) || (state !== "open" && settled ? settled : opened),
     predicted,
     counted: amount(goal.counted),
     value: amount(goal.value),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dodaios.folio import calibration, goals
+from dodaios.folio import calibration, goals, record
 from dodaios.folio import store as store_mod
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 from dodaios.self_change.surfaces import Surface, core_reasons, is_kernel_path
@@ -209,6 +210,20 @@ def test_every_goal_is_counted_however_many_the_line_shows(tmp_path: Path) -> No
 # ------------------------------------------------------------------ the line
 
 
+def test_the_line_is_ordered_by_the_time_each_row_shows(tmp_path: Path) -> None:
+    """Two goals open at once: the one opened first may be judged last."""
+    store = FolioStore(tmp_path / "f.db")
+    long = store.open_goal(bet("", state="open", said=3, came=None, opened=100))
+    short = store.open_goal(bet("", state="open", said=3, came=None, opened=200))
+    store.settle_goal(short, "met", {"counted": 5, "value": 3}, 300, reason={})
+    store.settle_goal(long, "missed", {"counted": 5, "value": 1}, 900, reason={})
+    still = store.open_goal(bet("", state="open", said=3, came=None, opened=400))
+    found = calibration.page(store, "k", [], [], now=1_000)["line"]
+    assert [entry["id"] for entry in found] == [long.id, still.id, short.id]
+    assert [entry["at_ms"] for entry in found] == [900, 400, 300], "newest first, as shown"
+    assert calibration.shown_at(store.goals("k", states=("open",))[0]) == 400
+
+
 def test_the_line_holds_a_goals_runs_lessons_and_what_came_from_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -312,6 +327,74 @@ def test_a_goal_that_ended_early_shows_only_what_it_counted(tmp_path: Path) -> N
     assert (entry["counted"], entry["value"], entry["scored"]) == (2, 1, False)
 
 
+def level_bet(after: int) -> Goal:
+    """An open level goal whose window starts after ``after``, with a prediction."""
+    return Goal(
+        id="",
+        project="k",
+        kind="level",
+        subject="1",
+        metric="clean_runs",
+        target=3,
+        span=5,
+        unit="runs",
+        after_ms=after,
+        opened_ms=after,
+        prediction={"value": 3, "span": 5, "too_few": False, "needed": 3},
+    )
+
+
+def window_of(store: FolioStore, runs: list[Run], proposals: list[Proposal]) -> list[str]:
+    (entry,) = calibration.page(store, "k", runs, proposals, now=99_999)["line"]
+    assert all(item["type"] == "run" for item in entry["window"])
+    return [item["id"] for item in entry["window"]]
+
+
+def test_a_judged_goal_lists_what_it_counted_whatever_the_record_holds_now(
+    tmp_path: Path,
+) -> None:
+    """Judged at 200 over r0..r4; r5 ended before the judgement, outside the window."""
+    store = FolioStore(tmp_path / "f.db")
+    proposals = [proposal("p", at=10)]
+    own = [ended(f"r{n}", "p", "merged", 110 + n) for n in range(5)]
+    sixth = ended("r5", "p", "merged", 150)
+    goal = store.open_goal(level_bet(100))
+    result = goals._end(goal, [*own, sixth], proposals)
+    assert result["window"] == ["r0", "r1", "r2", "r3", "r4"], "the judged window, by id"
+    goals._judge(store, goal, result, 200)
+    later = [ended(f"late{n}", "p", "merged", 10_000 + n) for n in range(record.RUNS_READ)]
+    everything = sorted([*own, sixth, *later], key=lambda run: run.updated_ms, reverse=True)
+
+    # The record the loop reads now holds the newest runs only: none of its own is left.
+    assert window_of(store, everything[: record.RUNS_READ], proposals) == []
+    # Its first three fell out of the read: the two left, never the run after its window.
+    assert window_of(store, [own[3], own[4], sixth, *later[:10]], proposals) == ["r3", "r4"]
+    # A run of its window was written again later: it is still the run it counted.
+    moved = ended("r0", "p", "merged", 20_000)
+    assert window_of(store, [moved, *own[1:], sixth], proposals) == ["r0", "r1", "r2", "r3", "r4"]
+    (entry,) = calibration.page(store, "k", [*own, sixth], proposals, now=99_999)["line"]
+    assert (entry["counted"], entry["value"], entry["state"]) == (5, 5, "met")
+
+
+def test_a_goal_judged_before_its_window_was_kept_never_lists_what_ended_later(
+    tmp_path: Path,
+) -> None:
+    """A goal whose result holds no window ids: what ended after its judgement is not its."""
+    store = FolioStore(tmp_path / "f.db")
+    proposals = [proposal("p", at=10)]
+    own = [ended(f"r{n}", "p", "merged", 110 + n) for n in range(5)]
+    sixth = ended("r5", "p", "merged", 150)
+    goal = store.open_goal(level_bet(100))
+    store.settle_goal(goal, "met", goals.measure(goal, own, proposals), 200, reason={})
+    assert "window" not in store.goals("k")[0].result
+    later = [ended(f"late{n}", "p", "merged", 10_000 + n) for n in range(record.RUNS_READ)]
+    everything = sorted([*own, *later], key=lambda run: run.updated_ms, reverse=True)
+
+    assert window_of(store, [*own, sixth, *later], proposals) == ["r0", "r1", "r2", "r3", "r4"]
+    assert window_of(store, everything[: record.RUNS_READ], proposals) == []
+    assert window_of(store, [own[3], own[4], *later], proposals) == ["r3", "r4"]
+
+
 def test_a_proposal_goal_counts_proposals_on_its_line(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     proposals: list[Proposal] = [
@@ -361,8 +444,37 @@ async def test_the_page_carries_the_calibration_of_each_project(
     assert entry["kind"] == "level" and entry["state"] == "open" and entry["window"] == []
 
 
+#: The repository, for the files the kernel rules name.
+ROOT = Path(__file__).resolve().parents[3]
+#: What calibration reads its verdicts through, besides itself: the direction of each
+#: metric, the window and the result (goals), a run's end and a clean run (record,
+#: capability), and where every prediction and result is kept (store).
+READS_THROUGH = ("goals", "record", "capability", "store")
+
+
+def folio_imports(name: str) -> set[str]:
+    """The Folio modules ``dodaios/folio/<name>.py`` imports, by name."""
+    tree = ast.parse((ROOT / "dodaios" / "folio" / f"{name}.py").read_text(encoding="utf-8"))
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level == 1:
+            found.update([node.module] if node.module else [a.name for a in node.names])
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("dodaios.folio"):
+            rest = (node.module or "").removeprefix("dodaios.folio").lstrip(".")
+            found.update([rest.split(".")[0]] if rest else [a.name for a in node.names])
+    return found
+
+
 def test_a_learner_can_never_change_how_its_predictions_are_scored() -> None:
-    assert is_kernel_path("dodaios/folio/calibration.py")
-    assert is_kernel_path("./dodaios/folio/calibration.py")
-    reasons = core_reasons(Surface.CODE, "dodaios/folio/calibration.py", "x\n")
-    assert reasons and "protected code" in reasons[0]
+    for name in ("calibration", *READS_THROUGH):
+        path = f"dodaios/folio/{name}.py"
+        assert is_kernel_path(path) and is_kernel_path(f"./{path}"), path
+        reasons = core_reasons(Surface.CODE, path, "x\n")
+        assert reasons and "protected code" in reasons[0], path
+    # goals.py says which way each metric must go: flipped there, every verdict would flip.
+    flipped = 'METRICS = {"clean_runs": "at_most"}\n'
+    assert core_reasons(Surface.CODE, "dodaios/folio/goals.py", flipped)
+    assert calibration.lean(bet("g", said=4, came=2)) == 2, "it reads goals.METRICS"
+    assert goals.METRICS["clean_runs"] == "at_least"
+    # Every Folio module calibration imports is one of them: a new one must be protected too.
+    assert folio_imports("calibration") <= set(READS_THROUGH)

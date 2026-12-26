@@ -598,6 +598,7 @@
       "expected_median": "Erwartet {expected} Folgeaufträge",
       "reached_median": "erreicht {reached}",
       "goals": "{goals} Ziele",
+      "goal_one": "1 Ziel",
       "too_few": "{goals} von {needed} Zielen",
       "too_few_detail": "Zu wenige Ziele, um etwas zu sagen: {goals} von {needed} bewertet.",
       "sum": {
@@ -637,6 +638,7 @@
         "right": "Vorhersage richtig",
         "off": "Vorhersage daneben",
         "unscored": "Nicht gezählt: nichts wurde bis zum Ende gemessen",
+        "no_prediction_unscored": "Nicht gezählt: zu wenig für eine Vorhersage",
         "surroundings": "Nicht gezählt: die Umgebung war gestört"
       }
     }
