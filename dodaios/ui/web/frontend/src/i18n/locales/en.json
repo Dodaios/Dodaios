@@ -8529,6 +8529,14 @@
       "here": "this computer",
       "cloud": "the cloud",
       "computer": "the other computer"
+    },
+    "limit_resume": {
+      "at": "Continue at {time}",
+      "now": "Continue now",
+      "scheduled": "Continues by itself at {time}",
+      "cancel": "Don't continue",
+      "failed": "That did not work. Try again.",
+      "continued": "The limit has reset. Continued by itself."
     }
   },
   "work_trace": {
@@ -9421,6 +9429,8 @@
         "auto_tip": "When a subscription runs low or hits its limit, running agents move to the subscription with the most budget left and keep working.",
         "model_fallback": "Switch models at a limit",
         "model_fallback_tip": "When a coding thread's model hits its usage or rate limit, the same thread continues on the next model (Claude Code: Fable 5.2 → Opus 5.5 → Sonnet 5.5).",
+        "limit_resume": "Continue after a limit resets",
+        "limit_resume_tip": "When a usage limit stops a coding thread and nothing else can take over, the thread continues by itself as soon as the limit resets. Closing the app only delays it until the next start.",
         "threshold": "When to switch",
         "at_left": "at {left}% left",
         "at_limit": "only at the limit",
@@ -10190,7 +10200,8 @@
         "needs_plan": "Plan to review",
         "needs_access": "Needs access",
         "auto_merge": "Merges by itself",
-        "open": "Pull request open"
+        "open": "Pull request open",
+        "resumes": "Continues at the reset"
       },
       "finished": "Finished",
       "show_older": "Show {count} older",
@@ -11897,7 +11908,6 @@
     "forked_thread": "Forked chat",
     "forked_from": "Forked from {thread}",
     "runs_in_cloud": "Runs in the provider's cloud",
-    "runs_on_computer": "Runs on {computer}",
     "open_cloud_session": "Open in {cloud}",
     "pr_state_open": "Open",
     "pr_state_draft": "Draft",
@@ -12111,6 +12121,14 @@
       "thread_created": "Remote thread started",
       "thread_failed": "Could not start remote thread",
       "unreachable": "Host unreachable"
+    },
+    "find": {
+      "label": "Find in conversation",
+      "count": "{n} of {count}",
+      "none": "No match",
+      "older": "Earlier message (Enter)",
+      "newer": "Later message (Shift+Enter)",
+      "close": "Close (Esc)"
     }
   },
   "plan_review": {

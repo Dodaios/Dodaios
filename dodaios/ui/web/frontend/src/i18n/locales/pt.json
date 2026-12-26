@@ -8529,6 +8529,14 @@
       "here": "este computador",
       "cloud": "a nuvem",
       "computer": "o outro computador"
+    },
+    "limit_resume": {
+      "at": "Continuar às {time}",
+      "now": "Continuar agora",
+      "scheduled": "Continua sozinho às {time}",
+      "cancel": "Não continuar",
+      "failed": "Não funcionou. Tente novamente.",
+      "continued": "O limite foi renovado. Continuou sozinho."
     }
   },
   "work_trace": {
@@ -9421,6 +9429,8 @@
         "auto_tip": "Quando uma subscrição está a acabar ou atinge o limite, os agentes em execução passam para a subscrição com mais orçamento restante e continuam a trabalhar.",
         "model_fallback": "Mudar de modelo no limite",
         "model_fallback_tip": "Quando o modelo de um tópico de código atinge o limite de utilização ou de frequência, o mesmo tópico continua com o modelo seguinte (Claude Code: Fable 5.2 → Opus 5.5 → Sonnet 5.5).",
+        "limit_resume": "Continuar quando o limite for renovado",
+        "limit_resume_tip": "Quando um limite de uso interrompe uma conversa de programação e nada mais pode assumir, ela continua sozinha assim que o limite é renovado. Se o aplicativo estiver fechado, continua na próxima vez que ele for aberto.",
         "threshold": "Quando mudar",
         "at_left": "com {left}% restante",
         "at_limit": "só no limite",
@@ -10190,7 +10200,8 @@
         "needs_plan": "Plano para rever",
         "needs_access": "Precisa de acesso",
         "auto_merge": "Funde-se automaticamente",
-        "open": "Pull request aberto"
+        "open": "Pull request aberto",
+        "resumes": "Continua quando o limite for renovado"
       },
       "finished": "Concluídos",
       "show_older": "Mostrar {count} mais antigos",
@@ -11858,7 +11869,7 @@
     "connect_folder": "Ligar pasta",
     "build_in": "O que vamos construir em {project}?",
     "runs_on": "Corre em",
-    "runs_on_computer": "Corre em {computer}",
+    "runs_on_computer": "Roda em {computer}",
     "machine_local": "Local",
     "machine_cloud": "Nuvem",
     "cloud_live": "Ao vivo",
@@ -11897,7 +11908,6 @@
     "forked_thread": "Chat bifurcado",
     "forked_from": "Bifurcado de {thread}",
     "runs_in_cloud": "Roda na nuvem do provedor",
-    "runs_on_computer": "Roda em {computer}",
     "open_cloud_session": "Abrir em {cloud}",
     "pr_state_open": "Aberto",
     "pr_state_draft": "Rascunho",
@@ -12111,6 +12121,14 @@
       "thread_created": "Thread remoto iniciado",
       "thread_failed": "Não foi possível iniciar o thread remoto",
       "unreachable": "Host inacessível"
+    },
+    "find": {
+      "label": "Buscar na conversa",
+      "count": "{n} de {count}",
+      "none": "Nenhum resultado",
+      "older": "Mensagem anterior (Enter)",
+      "newer": "Mensagem posterior (Shift+Enter)",
+      "close": "Fechar (Esc)"
     }
   },
   "plan_review": {

@@ -8529,6 +8529,14 @@
       "here": "diesem Computer",
       "cloud": "der Cloud",
       "computer": "dem anderen Computer"
+    },
+    "limit_resume": {
+      "at": "Um {time} weitermachen",
+      "now": "Jetzt weitermachen",
+      "scheduled": "Macht um {time} von selbst weiter",
+      "cancel": "Nicht weitermachen",
+      "failed": "Das hat nicht geklappt. Versuche es erneut.",
+      "continued": "Das Limit ist zurückgesetzt. Von selbst weitergemacht."
     }
   },
   "work_trace": {
@@ -9421,6 +9429,8 @@
         "auto_tip": "Wenn ein Abo knapp wird oder sein Limit erreicht, ziehen laufende Agents auf das Abo mit dem meisten Restbudget um und arbeiten weiter.",
         "model_fallback": "Modell wechseln bei Limit",
         "model_fallback_tip": "Erreicht das Modell eines Coding-Threads sein Nutzungs- oder Ratenlimit, arbeitet derselbe Thread mit dem nächsten Modell weiter (Claude Code: Fable 5.2 → Opus 5.5 → Sonnet 5.5).",
+        "limit_resume": "Nach dem Limit weitermachen",
+        "limit_resume_tip": "Stoppt ein Nutzungslimit einen Coding-Thread und nichts anderes kann übernehmen, macht der Thread von selbst weiter, sobald das Limit zurückgesetzt ist. Ist die App dann geschlossen, geht es beim nächsten Start weiter.",
         "threshold": "Wann wechseln",
         "at_left": "bei {left} % Rest",
         "at_limit": "erst am Limit",
@@ -10190,7 +10200,8 @@
         "needs_plan": "Plan zum Prüfen",
         "needs_access": "Braucht Zugang",
         "auto_merge": "Wird automatisch gemergt",
-        "open": "Pull Request offen"
+        "open": "Pull Request offen",
+        "resumes": "Macht nach dem Limit weiter"
       },
       "finished": "Abgeschlossen",
       "show_older": "{count} ältere anzeigen",
@@ -11897,7 +11908,6 @@
     "forked_thread": "Geforkter Chat",
     "forked_from": "Geforkt von {thread}",
     "runs_in_cloud": "Läuft in der Cloud des Anbieters",
-    "runs_on_computer": "Läuft auf {computer}",
     "open_cloud_session": "In {cloud} öffnen",
     "pr_state_open": "Offen",
     "pr_state_draft": "Entwurf",
@@ -12111,6 +12121,14 @@
       "thread_created": "Remote-Thread gestartet",
       "thread_failed": "Remote-Thread konnte nicht gestartet werden",
       "unreachable": "Host nicht erreichbar"
+    },
+    "find": {
+      "label": "In der Unterhaltung suchen",
+      "count": "{n} von {count}",
+      "none": "Kein Treffer",
+      "older": "Frühere Nachricht (Enter)",
+      "newer": "Spätere Nachricht (Umschalt+Enter)",
+      "close": "Schließen (Esc)"
     }
   },
   "plan_review": {
