@@ -386,25 +386,14 @@ MUTANTS: tuple[Mutant, ...] = (
         "line-window-overflows",
         "goals",
         "calibration.py",
-        "return by_then[: int(counted)] if isinstance(counted, int) else by_then",
-        "return by_then",
+        "return [item for item in window if item.updated_ms <= goal.settled_ms]",
+        "return window",
         (
+            f"{_CALIBRATION}::test_a_goal_that_ended_early_shows_only_what_it_counted",
             f"{_CALIBRATION}::test_a_goal_judged_before_its_window_was_kept_never_lists_"
             "what_ended_later",
         ),
         "a goal that ended shows the runs its window counted, nothing that came later",
-    ),
-    Mutant(
-        "line-lists-what-ended-after-the-judgement",
-        "goals",
-        "calibration.py",
-        "by_then = [item for item in window if item.updated_ms <= goal.settled_ms]",
-        "by_then = window",
-        (
-            f"{_CALIBRATION}::test_a_goal_judged_before_its_window_was_kept_never_lists_"
-            "what_ended_later",
-        ),
-        "a goal that ended never lists a run or a proposal that ended after it was judged",
     ),
     Mutant(
         "line-window-found-again",

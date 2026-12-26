@@ -230,13 +230,12 @@ def _counted(goal: Goal, runs: list[Run], proposals: list[Proposal]) -> list[Any
         pool: list[Any] = list(proposals) if goal.unit == "proposals" else list(runs)
         by_id = {item.id: item for item in pool}
         return [by_id[str(ident)] for ident in kept if str(ident) in by_id]
-    # The goal's own window, cut where goals.py cuts it: one place counts it.
+    # The goal's own window, cut where goals.py cuts it: one place counts it. What it
+    # counted had ended by its judgement, so nothing that ended later was in it.
     window = goals._window(goal, runs, proposals)
     if goal.state == "open":
         return window
-    counted = goal.result.get("counted")
-    by_then = [item for item in window if item.updated_ms <= goal.settled_ms]
-    return by_then[: int(counted)] if isinstance(counted, int) else by_then
+    return [item for item in window if item.updated_ms <= goal.settled_ms]
 
 
 def _item(item: Run | Proposal, titles: dict[str, str]) -> dict[str, Any]:
