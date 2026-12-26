@@ -118,4 +118,6 @@ def test_the_image_carries_the_app_under_its_current_name_and_its_old_id() -> No
         encoding="utf-8"
     )
     assert f'--app "dist/{MACOS_APP_DIR_NAME}"' in workflow
-    assert f'"$mount_point/{MACOS_APP_DIR_NAME}/Contents/MacOS/' in workflow
+    assert "bash scripts/ci/smoke_desktop_package.sh" in workflow
+    smoke = (REPO_ROOT / "scripts/ci/smoke_desktop_package.sh").read_text(encoding="utf-8")
+    assert f'"$mount_point/{MACOS_APP_DIR_NAME}/Contents/MacOS/' in smoke

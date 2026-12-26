@@ -12,6 +12,7 @@
 #   4. builds the frontend bundle from that commit (a job without secrets),
 #      commits it on top as the tag's only extra commit, so the tag carries a
 #      bundle built from its own sources while main need not track one, and
+#      tests the packaged candidate on all desktop runners before it
 #      pushes the annotated tag; the three publishing workflows (PyPI, desktop
 #      installers, signed installer) run on it. Each of them starts with
 #      release-gate.yml, which waits for CI on the release commit.
@@ -365,25 +366,33 @@ jobs:
   bundle:
     name: build the release frontend bundle
     needs: cut
+    outputs:
+      tree: ${{ steps.stage.outputs.tree }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      DIST: dodaios/ui/web/dist
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
     steps:
+      # A dispatch and its job outputs are not trust anchors. Start from
+      # the protected branch and prove membership before running repository code.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
-      - name: Move to the admitted commit, which must be on main
+      - name: Select the admitted commit from protected main
+        shell: bash
         env:
           SHA: ${{ needs.cut.outputs.sha }}
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Not a commit SHA."; exit 1; }
-          # Only reviewed code that landed on main gets built here.
-          git fetch --quiet --no-tags origin main:refs/remotes/origin/main
-          git merge-base --is-ancestor "$SHA" origin/main
+          git merge-base --is-ancestor "$SHA" HEAD
           git checkout --quiet --detach "$SHA"
+          test "$(git rev-parse HEAD)" = "$SHA"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
@@ -398,17 +407,179 @@ jobs:
           npm run build
       - name: Startup bundle budget
         run: python3 scripts/ci/check_frontend_bundle_budget.py
+      - name: Prepare the candidate tree
+        id: stage
+        run: |
+          set -euo pipefail
+          # Artifact transport drops executable bits. Web assets are data.
+          git add --chmod=-x -f -A -- "$DIST"
+          python3 scripts/ci/check_dist_consistency.py --staged --prune
+          python3 -m scripts.packaging.bundle_inventory
+          git add -f -- "$DIST/BUNDLE_SHA256.json"
+          python3 scripts/external_licenses.py --check
+          python3 scripts/ci/check_dist_consistency.py --staged
+          # Pruning only changes the index. Export exactly the files the tag will carry.
+          git ls-files -z -- "$DIST" | git checkout-index -z --stdin --prefix="$RUNNER_TEMP/candidate/"
+          tree="$(git write-tree)"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
-          name: release-frontend-bundle
-          path: dodaios/ui/web/dist
+          name: release-frontend-bundle-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/dodaios/ui/web/dist
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
 
+  installers:
+    name: Test release candidate (${{ matrix.runner }}, ${{ matrix.arch }})
+    needs: [cut, bundle]
+    permissions:
+      contents: read
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            arch: x64
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    env:
+      SKIP_FRONTEND: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the admitted commit from protected main
+        shell: bash
+        env:
+          SHA: ${{ needs.cut.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Not a commit SHA."; exit 1; }
+          git merge-base --is-ancestor "$SHA" HEAD
+          git checkout --quiet --detach "$SHA"
+          test "$(git rev-parse HEAD)" = "$SHA"
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          # A release build never restores a cache another run could have written.
+          package-manager-cache: false
+      - name: Clear any previous bundle
+        shell: bash
+        run: rm -rf dodaios/ui/web/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.bundle.outputs.artifact }}
+          merge-multiple: true
+          path: dodaios/ui/web/dist
+      - name: Require the prepared bundle
+        shell: bash
+        env:
+          TREE: ${{ needs.bundle.outputs.tree }}
+        run: |
+          test -s dodaios/ui/web/dist/index.html
+          test -s dodaios/ui/web/dist/BUNDLE_SHA256.json
+          git add -f -A -- dodaios/ui/web/dist
+          test "$(git write-tree)" = "$TREE"
+      - name: Use the official Ubuntu archive with bounded network waits
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          # The runner's Azure HTTP mirror can stall while the official HTTPS
+          # archive remains healthy. Keep Ubuntu's signed packages and keys.
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            printf '%s\n' 'https://archive.ubuntu.com/ubuntu' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
+          fi
+          printf 'Acquire::Retries "2";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+            | sudo tee /etc/apt/apt.conf.d/99jarvis-release-network > /dev/null
+      - name: Install Dodaios (desktop + dev) from uv.lock, hashes enforced
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r scripts/ci/requirements-desktop-uv.txt
+          python scripts/ci/install_locked.py --extra desktop --extra dev
+      - name: Install Dodaios (desktop + macOS frameworks + dev) from uv.lock, hashes enforced
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r scripts/ci/requirements-desktop-uv.txt
+          python scripts/ci/install_locked.py --extra desktop --extra desktop-macos --extra dev
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # windows-latest ships Inno Setup 6 preinstalled, but that is not a
+          # guarantee - install it when the compiler is absent.
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          )
+          $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($found) {
+            Write-Host "Inno Setup already present: $found"
+          } else {
+            choco install innosetup --no-progress -y
+          }
+      - name: Build and install the Windows setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pwsh packaging/windows/build.ps1 -SkipFrontend
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "from pathlib import Path; from scripts.ci.check_installer_upgrade import run_setup; run_setup(Path('dist/installers/Dodaios-Setup-x64.exe').resolve(), Path(r'C:\pjrc'), Path('setup.log').resolve())"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/ci/check_frozen_browser.py --executable C:\pjrc\DodaiosApp.exe --output frozen-browser-proof
+      - name: Build the unsigned DMG
+        if: runner.os == 'macOS'
+        run: |
+          bash packaging/macos/build.sh
+          python scripts/ci/check_frozen_macos_app.py --app "dist/Dodaios.app"
+      - name: Build the AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          chmod +x packaging/linux/build.sh
+          ./packaging/linux/build.sh
+      - name: Provision supported Linux browser system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install-deps chromium
+      - name: Boot the packaged app twice
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/ci/smoke_desktop_package.sh "$ARCH"
+      - name: Preserve candidate evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: |
+            frozen-browser-proof/report.json
+            frozen-browser-proof/*.jpg
+            frozen-browser-proof/*.log
+          if-no-files-found: warn
+
   tag:
     name: tag release
-    needs: [cut, bundle]
+    needs: [cut, bundle, installers]
     # Holds the release bot key; its deployment policy admits main only.
     environment: release-cut
     runs-on: ubuntu-latest
@@ -422,15 +593,26 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TOKEN_IS_BOT: ${{ vars.RELEASE_APP_ID == '' }}
+      TREE: ${{ needs.bundle.outputs.tree }}
       V: ${{ needs.cut.outputs.version }}
       SHA: ${{ needs.cut.outputs.sha }}
       DIST: dodaios/ui/web/dist
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: refs/heads/main
           fetch-depth: 0
-          ref: ${{ needs.cut.outputs.sha }}
           persist-credentials: false
+      - name: Select the admitted commit from protected main
+        shell: bash
+        env:
+          SHA: ${{ needs.cut.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Not a commit SHA."; exit 1; }
+          git merge-base --is-ancestor "$SHA" HEAD
+          git checkout --quiet --detach "$SHA"
+          test "$(git rev-parse HEAD)" = "$SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
@@ -444,7 +626,8 @@ jobs:
           mkdir -p "$DIST"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-frontend-bundle
+          artifact-ids: ${{ needs.bundle.outputs.artifact }}
+          merge-multiple: true
           path: dodaios/ui/web/dist
       - name: Mint a release bot token for the tag
         id: tag-token
@@ -489,12 +672,11 @@ jobs:
             echo "$outside"
             exit 1
           fi
+          [ "$(git write-tree)" = "$TREE" ] || { echo "::error::Candidate tree changed."; exit 1; }
+          # Recheck independently of the frontend build runner.
+          python3 scripts/external_licenses.py --check
+          python3 scripts/ci/check_dist_consistency.py --staged
           if ! git diff --cached --quiet; then
-            python3 scripts/ci/check_dist_consistency.py --staged --prune
-            python3 -m scripts.packaging.bundle_inventory
-            git add -f -- "$DIST/BUNDLE_SHA256.json"
-            python3 scripts/external_licenses.py --check
-            python3 scripts/ci/check_dist_consistency.py --staged
             git diff --cached --shortstat
             git commit -q -m "chore(release): frontend bundle for v$V"
           fi

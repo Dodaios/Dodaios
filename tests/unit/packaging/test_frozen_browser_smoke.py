@@ -543,3 +543,22 @@ def test_frozen_setup_matches_real_settings_routes(tmp_path, monkeypatch):
             "wake_disabled_saved": True,
         }
         assert tomllib.loads(config.read_text("utf-8-sig"))["trigger"]["wake_word_enabled"] is False
+
+
+def test_restart_requires_an_explicit_saved_preference_and_never_rewrites_it(tmp_path, monkeypatch):
+    from dodaios.core.config_writer import set_wake_word_enabled
+
+    app = FrozenBrowserApp()
+    monkeypatch.setattr(probe, "request_json", app.request)
+    probe.isolated_env(tmp_path, 50000, "test-key")
+    with pytest.raises(RuntimeError, match="lost the saved wake preference"):
+        probe.check_saved_activation(tmp_path)
+    config = tmp_path / "jarvis.toml"
+    set_wake_word_enabled(True, path=config)
+    with pytest.raises(RuntimeError, match="lost the saved wake preference"):
+        probe.check_saved_activation(tmp_path)
+    set_wake_word_enabled(False, path=config)
+    probe.isolated_env(tmp_path, 50001, "test-key")
+    probe.check_saved_activation(tmp_path)
+    assert probe.check_setup(50001, "test-key", restart=True)["wake_disabled_restored"]
+    assert [method for method, _, _ in app.requests] == ["GET", "GET"]
