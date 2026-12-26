@@ -225,9 +225,9 @@ def _counted(goal: Goal, runs: list[Run], proposals: list[Proposal]) -> list[Any
     those the record still holds are listed, in that order. A goal judged before the ids
     were kept has its window found again, and only what ended by the moment it was judged
     stands on it: the record read now may have lost its first runs, or a run's time moved."""
-    pool: list[Any] = list(proposals if goal.unit == "proposals" else runs)
     kept = goal.result.get("window") if goal.state != "open" else None
     if isinstance(kept, list):
+        pool: list[Any] = list(proposals) if goal.unit == "proposals" else list(runs)
         by_id = {item.id: item for item in pool}
         return [by_id[str(ident)] for ident in kept if str(ident) in by_id]
     # The goal's own window, cut where goals.py cuts it: one place counts it.
