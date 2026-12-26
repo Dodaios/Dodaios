@@ -1,0 +1,50 @@
+{
+  "slug": "grok-usage-limits",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Read Grok Build 2 unified-login plan usage from grok usage --json",
+      "layer": "app",
+      "deps": [],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05",
+        "AC-06",
+        "AC-07"
+      ],
+      "dod": "resolve_grok_binary is exposed in grok_build_auth.py and _grok_build_usage delegates unified-login seats to _grok_cli_usage with GROK_HOME isolation, 20 s timeout, NO_WINDOW_CREATIONFLAGS, UTF-8 decoding, and honest unavailable fallback.",
+      "files_hint": [
+        "dodaios/grok_build_auth.py",
+        "dodaios/agent_usage.py"
+      ],
+      "file": "docs/features/grok-usage-limits/tasks/grok-cli-usage-reader.md",
+      "status": "done"
+    },
+    {
+      "id": "T2",
+      "title": "Add unit tests for Grok Build 2 CLI usage reader",
+      "layer": "tests",
+      "deps": [
+        "T1"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05",
+        "AC-06",
+        "AC-07"
+      ],
+      "dod": "All Test plan rows in spec.md pass in tests/unit/test_agent_usage.py with faked subprocess/binary and existing 1.x tests are isolated from host CLI version.",
+      "files_hint": [
+        "tests/unit/test_agent_usage.py"
+      ],
+      "file": "docs/features/grok-usage-limits/tasks/grok-cli-usage-unit-tests.md",
+      "status": "done"
+    }
+  ]
+}

@@ -19,7 +19,10 @@ usage meter can be confidently wrong, which is worse than having none at all:
 from __future__ import annotations
 
 import json
+import subprocess
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -657,6 +660,7 @@ def test_grok_build_reads_live_credit_usage_for_its_own_account(tmp_path, monkey
             }
         }
 
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 1)
     monkeypatch.setattr(agent_usage, "_http_get_json", get)
     usage = agent_usage.read_usage(_account("grok-build", tmp_path))
     assert usage.status == "ok" and usage.source == "live"
@@ -665,18 +669,198 @@ def test_grok_build_reads_live_credit_usage_for_its_own_account(tmp_path, monkey
     assert "grok-test-bearer" not in json.dumps(usage.to_dict())
 
 
-@pytest.mark.parametrize("major", [2, None])
-def test_grok_2_login_is_never_sent_to_the_xai_proxy(tmp_path, monkeypatch, major):
-    (tmp_path / "auth.json").write_text(
-        json.dumps({"cursor::session": {"auth_mode": "oidc", "key": "grok-2-test-bearer"}}),
+def _write_grok_unified_auth(directory: Path, token: str = "grok-2-test-bearer") -> None:  # noqa: S107 - test fixture
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "auth.json").write_text(
+        json.dumps({"cursor::session": {"auth_mode": "oidc", "key": token}}),
         encoding="utf-8",
     )
+
+
+def _fake_grok_proc(stdout: str = "", *, returncode: int = 0, stderr: str = "") -> SimpleNamespace:
+    return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+@pytest.mark.parametrize("major", [2, None])
+def test_grok_2_login_is_never_sent_to_the_xai_proxy(tmp_path, monkeypatch, major):
+    _write_grok_unified_auth(tmp_path)
     monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: major)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "/usr/bin/grok")
     monkeypatch.setattr(
         agent_usage, "_http_get_json", lambda *_args: pytest.fail("the token left the machine")
     )
+    payload = {
+        "status": "ok",
+        "plan": "Free",
+        "period": None,
+        "usedPercent": 70.5,
+        "resetsAt": "2027-01-13T02:50:57Z",
+    }
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: _fake_grok_proc(json.dumps(payload)))
     usage = agent_usage.read_usage(_account("grok-build", tmp_path))
-    assert usage.status == "unsupported" and usage.windows == ()
+    assert usage.status == "ok" and usage.source == "live" and usage.plan == "Free"
+    assert len(usage.windows) == 1
+    win = usage.windows[0]
+    assert win.kind == "other" and win.window_minutes is None
+    assert win.percent == 70.5 and win.severity == "normal"
+    assert win.resets_at == "2027-01-13T02:50:57Z"
+    assert "grok-2-test-bearer" not in json.dumps(usage.to_dict())
+
+
+@pytest.mark.parametrize(
+    ("raw_percent", "expected_percent", "expected_severity"),
+    [(85, 85.0, "warning"), (96, 96.0, "critical"), (108, 100.0, "critical"), (-3, 0.0, "normal")],
+)
+def test_grok_2_clamps_percent_and_applies_shared_severity(
+    tmp_path, monkeypatch, raw_percent, expected_percent, expected_severity
+):
+    _write_grok_unified_auth(tmp_path)
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "grok")
+    payload = {"status": "ok", "usedPercent": raw_percent}
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: _fake_grok_proc(json.dumps(payload)))
+    usage = agent_usage.read_usage(_account("grok-build", tmp_path))
+    assert usage.status == "ok"
+    assert usage.windows[0].percent == expected_percent
+    assert usage.windows[0].severity == expected_severity
+
+
+@pytest.mark.parametrize(
+    ("period", "expected_kind", "expected_minutes"),
+    [
+        ("weekly", "weekly", agent_usage.WEEKLY_WINDOW_MINUTES),
+        ({"type": "USAGE_PERIOD_TYPE_WEEKLY"}, "weekly", agent_usage.WEEKLY_WINDOW_MINUTES),
+        ("monthly", "monthly", agent_usage.MONTHLY_WINDOW_MINUTES),
+        ({"type": "USAGE_PERIOD_TYPE_MONTHLY"}, "monthly", agent_usage.MONTHLY_WINDOW_MINUTES),
+        (None, "other", None),
+        ("yearly", "other", None),
+        ({"type": "unknown"}, "other", None),
+    ],
+)
+def test_grok_2_maps_period_to_kind_and_window_length(
+    tmp_path, monkeypatch, period, expected_kind, expected_minutes
+):
+    _write_grok_unified_auth(tmp_path)
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "grok")
+    payload = {"status": "ok", "usedPercent": 42, "period": period}
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: _fake_grok_proc(json.dumps(payload)))
+    usage = agent_usage.read_usage(_account("grok-build", tmp_path))
+    assert usage.status == "ok"
+    assert usage.windows[0].kind == expected_kind
+    assert usage.windows[0].window_minutes == expected_minutes
+    assert usage.windows[0].percent == 42.0
+
+
+def test_grok_2_isolates_seats_with_grok_home_and_drops_grok_auth_path(tmp_path, monkeypatch):
+    seat_a = tmp_path / "seat_a"
+    seat_b = tmp_path / "seat_b"
+    _write_grok_unified_auth(seat_a, "tok-a")
+    _write_grok_unified_auth(seat_b, "tok-b")
+    monkeypatch.setenv("GROK_AUTH_PATH", str(tmp_path / "shared-auth.json"))
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "grok")
+    seen_envs: list[dict[str, str]] = []
+
+    def fake_run(_argv, **kwargs):
+        env = kwargs["env"]
+        seen_envs.append(env)
+        pct = 15 if env["GROK_HOME"] == str(seat_a) else 88
+        return _fake_grok_proc(json.dumps({"status": "ok", "usedPercent": pct}))
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    usage_a = agent_usage.read_usage(_account("grok-build", seat_a))
+    usage_b = agent_usage.read_usage(_account("grok-build", seat_b))
+    assert usage_a.windows[0].percent == 15.0
+    assert usage_b.windows[0].percent == 88.0
+    assert [e["GROK_HOME"] for e in seen_envs] == [str(seat_a), str(seat_b)]
+    assert all("GROK_AUTH_PATH" not in e for e in seen_envs)
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        "nonzero",
+        "timeout",
+        "invalid_json",
+        "status_error",
+        "missing_percent",
+    ],
+)
+def test_grok_2_errors_return_honest_unavailable(tmp_path, monkeypatch, outcome):
+    _write_grok_unified_auth(tmp_path)
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "grok")
+
+    def fake_run(argv, **_kwargs):
+        if outcome == "timeout":
+            raise subprocess.TimeoutExpired(argv, 20.0)
+        if outcome == "nonzero":
+            return _fake_grok_proc("", returncode=1, stderr="secret-stderr-line")
+        if outcome == "invalid_json":
+            return _fake_grok_proc("not-json")
+        if outcome == "status_error":
+            return _fake_grok_proc(json.dumps({"status": "error", "usedPercent": 10}))
+        return _fake_grok_proc(json.dumps({"status": "ok", "usedPercent": None}))
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    usage = agent_usage.read_usage(_account("grok-build", tmp_path))
+    assert usage.status == "unavailable" and usage.windows == ()
+    assert usage.message == "Grok Build usage could not be read. Reconnect if the login expired."
+    assert "secret-stderr-line" not in usage.message
+
+
+def test_grok_2_missing_binary_returns_unavailable_without_spawning(tmp_path, monkeypatch):
+    _write_grok_unified_auth(tmp_path)
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: None)
+    monkeypatch.setattr(
+        subprocess, "run", lambda *_a, **_kw: pytest.fail("should not spawn without binary")
+    )
+    usage = agent_usage.read_usage(_account("grok-build", tmp_path))
+    assert usage.status == "unavailable" and usage.windows == ()
+    assert "not found" in usage.message.lower()
+
+
+@pytest.mark.parametrize(
+    "auth_payload", [None, {"cursor::api_key": {"auth_mode": "api_key", "key": "k"}}]
+)
+def test_grok_2_signed_out_or_api_key_never_runs_cli(tmp_path, monkeypatch, auth_payload):
+    if auth_payload is not None:
+        (tmp_path / "auth.json").write_text(json.dumps(auth_payload), encoding="utf-8")
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "grok")
+    monkeypatch.setattr(
+        subprocess, "run", lambda *_a, **_kw: pytest.fail("CLI must not run when signed out")
+    )
+    usage = agent_usage.read_usage(_account("grok-build", tmp_path))
+    assert usage.status == "signed_out" and usage.windows == ()
+
+
+def test_grok_2_subprocess_contract_and_worker_thread_in_collect(tmp_path, monkeypatch):
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    _write_grok_unified_auth(tmp_path)
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "/bin/grok")
+    caller_tid = threading.get_ident()
+    recorded: dict[str, Any] = {}
+
+    def fake_run(argv, **kwargs):
+        recorded["argv"] = argv
+        recorded["kwargs"] = kwargs
+        recorded["tid"] = threading.get_ident()
+        return _fake_grok_proc(json.dumps({"status": "ok", "usedPercent": 12}))
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    account = _account("grok-build", tmp_path)
+    results = agent_usage.collect([account])
+    assert results[account.id].status == "ok"
+    assert recorded["argv"] == ["/bin/grok", "usage", "--json"]
+    assert recorded["kwargs"]["creationflags"] == NO_WINDOW_CREATIONFLAGS
+    assert recorded["kwargs"]["encoding"] == "utf-8"
+    assert recorded["kwargs"]["timeout"] == 20.0
+    assert recorded["tid"] != caller_tid
 
 
 def test_grok_missing_usage_does_not_invent_zero(tmp_path, monkeypatch):
@@ -692,6 +876,7 @@ def test_grok_missing_usage_does_not_invent_zero(tmp_path, monkeypatch):
         ),
         encoding="utf-8",
     )
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 1)
     monkeypatch.setattr(agent_usage, "_http_get_json", lambda *args: {"config": {}})
     usage = agent_usage.read_usage(_account("grok-build", tmp_path))
     assert usage.status == "unavailable" and usage.windows == ()

@@ -20,17 +20,20 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 
 ## BL-001 · Show Grok usage limits like the other agents
 
-- Status: Idea
-- Slug: (set at specify)
+- Status: SDD done
+- Slug: grok-usage-limits
 - Added: 2026-12-19
-- Updated: 2026-12-19
-- PR: none
+- Updated: 2026-12-26
+- PR: #135
 - Idea: The owner cannot see the Grok agent's limits. Show its usage limits the same
   way every other agent shows them. Starting point: `_grok_build_usage` in
   `dodaios/agent_usage.py` reports that Grok Build 2 does not share its plan usage yet.
-- Skipped stages: none
+- Skipped stages: clarify (route quick, S), ux-flows (no UI), data-model (no schema change), api (no API change), screens (no UI)
 - Log:
   - 2026-12-19: added.
+  - 2026-12-26: selected next; installed CLI 2.0.21 documents a read-only JSON plan-usage command, but the local query returned no payload. Contract validation remains open.
+  - 2026-12-26: `grok usage --json` (CLI 2.0.21, unified login) now returns `status`, `plan`, `period`, `usedPercent`, `resetsAt`, `payAsYouGo` and `partialFailure`; it starts Grok's background service on demand. Sizing signals: 1 PR, ~1 week, no new module/API/migration, no breaking change.
+  - 2026-12-26: SDD artifacts (spec.md, sad.md, tasks.json, tasks/) and Grok CLI usage reader implemented with unit tests on PR #135.
 
 ## BL-002 · Usage resets for Claude, as Codex has
 

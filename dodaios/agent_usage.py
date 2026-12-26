@@ -40,6 +40,7 @@ import asyncio
 import hashlib
 import json
 import os
+import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -53,6 +54,7 @@ from loguru import logger
 
 from dodaios.agent_accounts import AgentAccount
 from dodaios.core.http_pool import SyncHttpClientPool
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 #: How long a reading is reused before the provider is asked again. The panel
 #: polls, several seats are read at once, and a plan percentage simply does not
@@ -1390,6 +1392,90 @@ def _codex_usage(account: AgentAccount) -> AccountUsage:
 # ------------------------------------------------------------------ generic
 
 
+_GROK_USAGE_TIMEOUT_S: float = 20.0
+_GROK_UNAVAILABLE_MSG: str = "Grok Build usage could not be read. Reconnect if the login expired."
+
+
+def _grok_period_minutes(period: Any) -> int | None:
+    raw = (period.get("type") or period.get("kind")) if isinstance(period, dict) else period
+    if not isinstance(raw, str):
+        return None
+    norm = raw.strip().lower()
+    if norm in {"weekly", "week", "usage_period_type_weekly"}:
+        return WEEKLY_WINDOW_MINUTES
+    if norm in {"monthly", "month", "usage_period_type_monthly"}:
+        return MONTHLY_WINDOW_MINUTES
+    return None
+
+
+def _parse_grok_cli_usage(account: AgentAccount, stdout: str) -> AccountUsage | None:
+    try:
+        payload = json.loads(stdout)
+    except (ValueError, json.JSONDecodeError) as exc:
+        logger.warning("Agent usage: invalid grok usage JSON for {}: {}", account.id, exc)
+        return None
+    if not isinstance(payload, dict) or payload.get("status") != "ok":
+        return None
+    percent = _clamp_percent(payload.get("usedPercent"))
+    if percent is None:
+        logger.warning("Agent usage: grok usage missing usedPercent for {}", account.id)
+        return None
+    minutes = _grok_period_minutes(payload.get("period"))
+    plan_raw = payload.get("plan")
+    plan = plan_raw.strip() if isinstance(plan_raw, str) and plan_raw.strip() else None
+    return AccountUsage(
+        account.id,
+        account.platform,
+        "ok",
+        windows=(
+            UsageWindow(
+                kind=_kind_for_window(minutes),
+                percent=percent,
+                severity=usage_severity(percent),
+                resets_at=_iso_or_none(payload.get("resetsAt")),
+                window_minutes=minutes,
+            ),
+        ),
+        source="live",
+        as_of=time.time(),
+        plan=plan,
+    )
+
+
+def _grok_cli_usage(account: AgentAccount) -> AccountUsage:
+    from dodaios.grok_build_auth import resolve_grok_binary
+
+    binary = resolve_grok_binary()
+    if not binary:
+        return AccountUsage(
+            account.id, account.platform, "unavailable", message="Grok Build CLI not found."
+        )
+    env = {**os.environ, "GROK_HOME": str(account.config_dir)}
+    env.pop("GROK_AUTH_PATH", None)
+    try:
+        proc = subprocess.run(
+            [binary, "usage", "--json"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            text=True,
+            timeout=_GROK_USAGE_TIMEOUT_S,
+            env=env,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("Agent usage: grok usage failed for {}: {}", account.id, exc)
+    else:
+        if proc.returncode != 0:
+            err = (proc.stderr or "").strip()[:200]
+            logger.warning(
+                "Agent usage: grok usage exited {} for {}: {}", proc.returncode, account.id, err
+            )
+        elif (parsed := _parse_grok_cli_usage(account, proc.stdout or "")) is not None:
+            return parsed
+    return AccountUsage(account.id, account.platform, "unavailable", message=_GROK_UNAVAILABLE_MSG)
+
+
 def _grok_build_usage(account: AgentAccount) -> AccountUsage:
     """Read the same included-credit snapshot as Grok Build's /usage view.
 
@@ -1411,12 +1497,7 @@ def _grok_build_usage(account: AgentAccount) -> AccountUsage:
     if uses_unified_login(auth, major):
         # The unified login is a token for another service. It must never be
         # sent to the xAI proxy below, which is the 1.x login's own host.
-        return AccountUsage(
-            account.id,
-            account.platform,
-            "unsupported",
-            message="Grok Build 2 does not share its plan usage with Dodaios yet.",
-        )
+        return _grok_cli_usage(account)
     token = _auth_record(auth, major).get("key")
     payload = None
     if isinstance(token, str) and token:
@@ -1454,7 +1535,7 @@ def _grok_build_usage(account: AgentAccount) -> AccountUsage:
         account.id,
         account.platform,
         "unavailable",
-        message="Grok Build usage could not be read. Reconnect if the login expired.",
+        message=_GROK_UNAVAILABLE_MSG,
     )
 
 
