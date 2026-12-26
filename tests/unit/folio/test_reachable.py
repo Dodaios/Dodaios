@@ -548,6 +548,83 @@ def test_git_finds_every_coarse_pattern_in_time_that_grows_with_the_line(
         assert time.perf_counter() - start < 1.0, (coarse, name)
 
 
+#: A POSIX bracket expression: ``[[:space:]]``, ``[^ #]``, ``["'`]``.
+_BRACKET = re.compile(r"\[\^?\]?(?:\[:[a-z]+:\]|[^\]])*\]")
+#: What repeats the piece before it without bound.
+_UNBOUNDED = re.compile(r"[*+]|\{\d*,\}")
+_BOUNDED = re.compile(r"\?|\{\d+(?:,\d+)?\}")
+
+
+def _skip(pattern: str, at: int) -> int:
+    """Where the piece of ``pattern`` that starts at ``at`` ends."""
+    if pattern[at] == "\\":
+        return at + 2
+    if pattern[at] == "[":
+        found = _BRACKET.match(pattern, at)
+        assert found, pattern
+        return found.end()
+    if pattern[at] == "(":
+        end = at + 1
+        while end < len(pattern) and pattern[end] != ")":
+            end = _skip(pattern, end)
+        assert end < len(pattern), pattern
+        return end + 1
+    return at + 1
+
+
+def _alternatives(pattern: str) -> list[str]:
+    parts: list[str] = []
+    start = at = 0
+    while at < len(pattern):
+        if pattern[at] == "|":
+            parts.append(pattern[start:at])
+            start = at + 1
+            at += 1
+        else:
+            at = _skip(pattern, at)
+    return [*parts, pattern[start:]]
+
+
+def _repeats_before_a_literal(pattern: str) -> bool:
+    """Whether an alternative of ``pattern`` repeats something without bound before
+    its first literal character, as ``^[[:space:]]*``` `` does."""
+    for alternative in _alternatives(pattern):
+        text, at = alternative.removeprefix("^"), 0
+        while at < len(text):
+            end = _skip(text, at)
+            if _UNBOUNDED.match(text, end):
+                return True
+            if text[at] == "(":
+                if _repeats_before_a_literal(text[at + 1 : end - 1]):
+                    return True
+                break  # every alternative of the group starts with a literal
+            if text[at] != "[":
+                break  # a literal
+            bounded = _BOUNDED.match(text, end)
+            at = bounded.end() if bounded else end
+    return False
+
+
+def test_what_git_looks_for_repeats_nothing_before_its_first_literal() -> None:
+    """Whether a coarse pattern costs git time growing with the square of a line depends
+    on the git build: git 2.43 took seconds on ``^[[:space:]]*``` `` before a fence, a
+    later one reads it in linear time. The rule holds whatever git runs: every coarse
+    pattern starts with a literal, or with one character class repeated a bounded
+    number of times at most."""
+    coarse = [rule.coarse for rule in reachable.RULES]
+    coarse += [
+        reachable.DOC_COARSE,
+        reachable.MAKE_COARSE,
+        reachable.ENV_COARSE,
+        reachable.SETTING_COARSE,
+    ]
+    assert [pattern for pattern in coarse if _repeats_before_a_literal(pattern)] == []
+    for shape in ("^(#{1,3} +[^ #]|[[:space:]]*```)", "[[:space:]]+desc", "(x|[a-z]*y)", ".*b"):
+        assert _repeats_before_a_literal(shape), shape
+    for shape in (r"(\(|y)[[:space:]]*z", "[[:space:]]{0,4}x", "@[a-z]+x", "#{1,3} +y"):
+        assert not _repeats_before_a_literal(shape), shape
+
+
 def test_a_line_of_many_openings_holds_up_nothing(tmp_path: Path) -> None:
     tree = tree_of(
         tmp_path,

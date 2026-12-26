@@ -503,7 +503,11 @@ MUTANTS: tuple[Mutant, ...] = (
         "reachable.py",
         'DOC_COARSE: Final[str] = "^#{1,3} +[^ #]|```|~~~"',
         'DOC_COARSE: Final[str] = "^(#{1,3} +[^ #]|[[:space:]]*```|[[:space:]]*~~~)"',
-        (f"{_REACH}::test_git_finds_every_coarse_pattern_in_time_that_grows_with_the_line",),
+        (
+            f"{_REACH}::test_git_finds_every_coarse_pattern_in_time_that_grows_with_the_line",
+            # a later git reads this shape in linear time: the rule holds whatever git runs
+            f"{_REACH}::test_what_git_looks_for_repeats_nothing_before_its_first_literal",
+        ),
         "what git looks for takes it time that grows with the length of a line",
     ),
     Mutant(
