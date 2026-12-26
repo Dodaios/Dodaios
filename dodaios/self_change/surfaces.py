@@ -105,6 +105,15 @@ CORE_PATHS: Final[tuple[str, ...]] = (
 #: that list, and these files are everyday work for a coding agent the person sent.)
 EVIDENCE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/agent_chat/store.py",
+    # How close Folio's predictions come to its results: a learner never grades itself.
+    # Calibration reads its verdicts through the rest: the direction of each metric, the
+    # window and the result (goals), what a run's end and a clean run are (record,
+    # capability), and where each prediction and result is kept (store).
+    "dodaios/folio/calibration.py",
+    "dodaios/folio/goals.py",
+    "dodaios/folio/record.py",
+    "dodaios/folio/capability.py",
+    "dodaios/folio/store.py",
     "dodaios/agent_chat/control_eval.py",
     "dodaios/skills/eval_harness.py",
     "dodaios/self_build/brain.py",

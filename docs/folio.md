@@ -453,7 +453,8 @@ as the window, so that "2 of 5" is compared with "4 of 5" and never with
 "2 of 3". Otherwise it says `too_few` and does not count against the goal.
 
 A goal ends in one of five states. Each stores its numbers (`result`: the
-metric over the window and one reading per guardrail), the moment, and a
+metric over the window, one reading per guardrail, and `window`, the ids of the
+runs or proposals the window counted), the moment, and a
 `reason` with a `code`. An ended goal stays in the history and is never
 written again.
 
@@ -481,6 +482,74 @@ it is opened and loses nothing.
 
 A goal changes nothing by itself. It is a measurement Folio commits to before
 the runs happen.
+
+### How close its predictions come (`calibration.py`)
+
+Every judged goal holds a prediction and a result side by side. `calibration.py`
+counts the two against each other, and nothing else: no model, no estimate,
+and no rule of Folio reads the answer. It is a measurement for the person.
+
+A goal counts when it was measured to the end (`met`, `met_at_a_cost`,
+`missed`), holds both a prediction and a result, and was not missed because the
+surroundings broke (`reason.cause` is `surroundings`, #2348). `given_up` and
+`superseded` goals were never measured to the end, and an open goal has no
+result: none of them counts. A prediction is right when the result lies within
+half a run or proposal of it: a prediction is rounded to a whole one, so half
+of one is rounding, not a wrong bet.
+
+| Constant | Value | What it is |
+| --- | --- | --- |
+| `ENOUGH` | 8 | Counted goals a kind needs before its counts say anything; below it the page says "too few goals to say" with the number |
+| `HALF` | 20 | The first and the latest this many counted goals are compared |
+| `BOTH` | 40 | Counted goals needed before the two halves are compared, so they never share a goal |
+| `CLOSE` | 0.5 | How far a result may lie from its prediction for the prediction to be right; per goal, also the margin of a kind's verdict |
+| `GOALS_READ` | 5000 | Goals of a project read for the counts, so the first twenty are the first |
+| `LINE_GOALS` | 60 | Goals on the line, the newest first |
+| `LINE_LESSONS` | 6 | Lessons of one goal's time on the line |
+| `LESSONS_READ` | 400 | Lessons read to find those of the goals on the line |
+
+- **Per kind of goal.** Over its counted goals: the predictions and the
+  results summed ("expected 14 of 25, reached 11 of 25"), how many predictions
+  were right, and a verdict. Each goal is read in its own direction (more clean
+  runs is better, fewer unwanted proposals or follow-up orders is better): when
+  the predictions together expected better than the results gave by more than
+  half a run or proposal per goal, Folio *expects too much* of that kind; the
+  other way, *too little*; otherwise it *is right about* it. One sentence says
+  every kind with enough goals: "Folio expects too much of goals to reach the
+  next level and is right about goals to propose better work."
+- **Over time.** The first 20 counted goals against the latest 20, in the
+  order they were judged, once there are 40: how many predictions were right in
+  each ("first 20: 6 of 20 right, latest 20: 11 of 20 right"), and whether the
+  latest sit closer, further off, or as close. Before that: too few goals to
+  compare, with the number.
+- **The line.** The project's goals, the newest first by the time each row
+  shows (when it was judged, or when it opened while it is open; two goals can
+  be open at once), each with what it expected and reached, the runs or
+  proposals its window counted, the goals and lessons it came from, the goals
+  that came from it, and the lessons of its time (from when it opened to when
+  it was judged, and the lesson its miss left). A goal that ends keeps the ids
+  of what its window counted (`result.window`, written by `goals.py`), and its
+  line lists exactly those the record still holds, never a run that came later.
+  A goal judged before the ids were kept has its window found again from the
+  record, without anything that ended after it was judged.
+
+`GET /api/folio` carries all of it as `calibration`, one entry per project
+that is switched on: `{"project", "needed", "kinds", "over_time", "line"}`.
+Every number is a count; the page says "x of n" and never a share.
+
+On the project's page it is one section, "Predictions", after the list: a row
+with the sentence and the two halves, a row per kind of goal, and a row for
+the goals over time. Each row opens its detail over the list; the line is rows
+too, no chart, so it reads the same to a screen reader. The section stands only
+once the project has a goal.
+
+`calibration.py` is an evidence path of the self-change kernel
+(`dodaios/self_change/surfaces.py`), and so is every Folio module it reads its
+verdicts through: `goals.py` (which way each metric must go, the window, the
+result), `record.py` and `capability.py` (how a run ended, what a clean run
+is) and `store.py` (where each prediction and result is kept). A learner can
+change none of them, so it cannot change how its predictions are scored.
+Nothing uses the calibration to change a rule.
 
 ### Which run starts next (`choice.py`)
 
@@ -701,8 +770,10 @@ force for nothing.
 - Folio does not change its own rules. The thresholds above (3 in a row, 14
   days, 4 of 5, the goal targets) are fixed in code; a missed goal leaves a
   lesson and nothing else.
-- A goal's prediction is stored and shown, but not yet scored: nothing compares
-  predictions with results over many goals.
+- A goal's predictions are counted against their results (`calibration.py`),
+  but nothing acts on the count: no rule, threshold or prediction changes
+  because of it. Rule changes are not on the line of goals yet: none is
+  recorded.
 - No setting switches a single source off. A `source` goal is given up when
   its project is switched off or its source leaves the list Folio answers for.
 - A goal does not steer anything by itself. What acts on the record is the

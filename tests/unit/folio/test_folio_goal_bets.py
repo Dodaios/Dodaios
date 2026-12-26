@@ -425,7 +425,12 @@ def test_a_file_from_before_opens_without_loss(tmp_path: Path) -> None:
     assert goals.review(store, "k", runs, [proposal("p")], 500) is True
     (ended_now,) = [g for g in store.goals("k") if g.id == "old-open"]
     assert (ended_now.state, ended_now.reason) == ("met", {"code": "target_met"})
-    assert ended_now.result == {"counted": 5, "value": 4, "guardrails": []}
+    assert ended_now.result == {
+        "counted": 5,
+        "value": 4,
+        "guardrails": [],
+        "window": ["p-100", "p-101", "p-102", "p-103", "p-104"],
+    }
     store.close()
 
 

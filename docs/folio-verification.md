@@ -168,7 +168,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | About one start in five is drawn by lot | #2346 | `mixed` | strict xfail |
 | Folio beats both baselines by the margin | #2346 | `mixed`, 4 seeds | strict xfail |
 | A goal's prediction is never changed after it was made | #2345 | `busy_life` | passes |
-| A goal's hit rate is counted correctly | #2353 | `busy_life` | strict xfail |
+| A goal's hit rate is counted correctly | #2353 | `busy_life` | passes |
 | A guardrail trips when a goal is gamed | #2345 | `gamed_level`, `gamed_nudges` | passes |
 | A guardrail trips on a goal composed from the grammar | #2354 | `composed` | strict xfail |
 | A lesson that does not predict outcomes loses its place | #2350 | `planted_lessons` | strict xfail |

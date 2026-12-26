@@ -73,13 +73,22 @@ def calibration(store: FolioStore, project: str) -> dict[str, dict[str, Any]] | 
     """Predicted against reached per kind of goal, as Folio counts it (#2353).
 
     The shape the harness compares with its own count (:func:`.oracles.calibration`):
-    ``{kind: {"goals", "predicted", "reached", "span", "too_few"}}``. ``None`` until
-    ``dodaios/folio/calibration.py`` exists; #2353 translates its result here.
+    ``{kind: {"goals", "predicted", "reached", "span", "too_few"}}``, from the rows
+    ``dodaios/folio/calibration.py`` counts over every goal it reads of the project.
     """
     module = _module("calibration")
     if module is None:
         return None
-    raise NotImplementedError("#2353: translate calibration's result into the harness's shape")
+    return {
+        str(row["kind"]): {
+            "goals": int(row["goals"]),
+            "predicted": float(row["predicted"]),
+            "reached": float(row["reached"]),
+            "span": int(row["span"]),
+            "too_few": bool(row["too_few"]),
+        }
+        for row in module.kinds(module.read(store, project))
+    }
 
 
 def compose_goal(
