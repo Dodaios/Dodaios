@@ -812,7 +812,7 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
     ),
     # Local, keyless TTS. Same readiness contract as the local STT cards: the
     # payload carries a real on-disk probe, and "ready" means one voice per
-    # REPLY LANGUAGE is downloaded — a Piper voice speaks exactly one
+    # SUPPORTED LANGUAGE is downloaded — a Piper voice speaks exactly one
     # language, so a German-only install would leave the assistant mute the
     # moment the conversation switches to English.
     ProviderSpec(
@@ -827,8 +827,8 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
             "Speaks on this machine — no API key, no cloud account, nothing "
             "sent anywhere. Piper is the established offline voice engine: "
             "small neural voices that run faster than real time even without a "
-            "graphics card. The download is about 340 MB and brings one voice "
-            "each for German, English, Spanish, European Portuguese and French. The "
+            "graphics card. The download is about 270 MB and brings one voice "
+            "each for German, English, Spanish and European Portuguese. The "
             "voices sound good rather "
             "than indistinguishable from a person; a hosted provider is still "
             "the more natural-sounding option."
