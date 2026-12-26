@@ -97,7 +97,7 @@ def chat(tmp_path, monkeypatch):
 
 async def test_a_message_sent_while_the_lead_works_is_answered_beside_it(chat):
     release = await chat.working()
-    assert side_threads.takes(chat.svc, chat.sid)
+    assert await side_threads.takes(chat.svc, chat.sid)
 
     side_id = await side_threads.start(chat.svc, chat.sid, _SECOND)
     await _until(lambda: bool(chat.notices(side_threads.FINISHED)))
@@ -144,20 +144,20 @@ async def test_a_side_thread_answers_in_the_language_of_the_conversation(chat):
 
 
 async def test_only_a_working_lead_conversation_branches(chat, tmp_path):
-    assert not side_threads.takes(chat.svc, chat.sid)  # nothing runs: a normal turn
+    assert not await side_threads.takes(chat.svc, chat.sid)  # nothing runs: a normal turn
     other = chat.store.create_session(
         provider="openai", model="", effort="", surface="jarvis", cwd=str(tmp_path)
     ).session_id
     release = await chat.working()
-    assert not side_threads.takes(chat.svc, other)  # not the lead's conversation
+    assert not await side_threads.takes(chat.svc, other)  # not the lead's conversation
 
     for index in range(side_threads.MAX_RUNNING):
         prompt = f"Question {index}"
         chat.hold(prompt)
-        assert side_threads.takes(chat.svc, chat.sid)
+        assert await side_threads.takes(chat.svc, chat.sid)
         await side_threads.start(chat.svc, chat.sid, prompt)
     # The cap is reached: the next message waits in the queue as before.
-    assert not side_threads.takes(chat.svc, chat.sid)
+    assert not await side_threads.takes(chat.svc, chat.sid)
     note = side_threads.running_note(chat.svc, chat.sid)
     assert all(f'"Question {index}"' in note for index in range(side_threads.MAX_RUNNING))
 
@@ -169,6 +169,23 @@ async def test_only_a_working_lead_conversation_branches(chat, tmp_path):
     )
     await chat.idle()
     assert side_threads.running_note(chat.svc, chat.sid) == ""
+
+
+async def test_concurrent_messages_share_the_last_side_slot(chat, monkeypatch):
+    monkeypatch.setattr(side_threads, "MAX_RUNNING", 1)
+    release = await chat.working()
+    answer = chat.hold(_SECOND)
+    try:
+        ids = await asyncio.gather(
+            *(side_threads.start(chat.svc, chat.sid, _SECOND, check_running=True) for _ in range(2))
+        )
+        assert len([sid for sid in ids if sid]) == 1
+        assert len(chat.store.side_threads(chat.sid, running=True)) == 1
+    finally:
+        answer.set()
+        release.set()
+        await chat.idle()
+        await _until(lambda: bool(chat.notices(side_threads.FINISHED)))
 
 
 async def test_a_side_thread_starts_on_a_brief_of_the_conversation(chat):
@@ -184,7 +201,7 @@ async def test_a_side_thread_starts_on_a_brief_of_the_conversation(chat):
     side_id = await side_threads.start(chat.svc, chat.sid, _SECOND)
 
     note = side_threads.context_note(chat.svc, side_id)
-    assert "Side thread of your one conversation" in note
+    assert "Side thread of your one Dodaios Chat" in note
     assert "My dog is called Bo." in note and "Bo, noted." in note
     assert _FIRST in note  # the request still being worked on
     assert side_threads.context_note(chat.svc, chat.sid) == ""  # the main thread has none
@@ -506,6 +523,7 @@ async def test_a_reply_language_never_stands_in_for_the_leads_identity(
             + dodaios_harness.FIRST_LINE
             + shape_line
             + dodaios_harness.BRIEF_LINE
+            + dodaios_harness.DRAFT_CARD_LINE
             + card_line
             + "\nRespond in this language: de"
         )
@@ -711,3 +729,29 @@ async def test_the_lead_is_told_beside_the_message_to_take_the_task_on_first(
     assert "then call the tool in the same step" in line
     assert (line in str(seen["prompt"])) is (not continuation)
     assert str(seen["prompt"]).endswith(dodaios_harness.QUESTION_CARD_LINE)
+
+
+async def test_concurrent_close_waits_for_the_parent_receipt(chat, monkeypatch):
+    side = chat.store.create_session(provider="fake", model="m", effort="", cwd=".")
+    sid = side.session_id
+    chat.store.save_side_thread(sid, chat.sid, "picture")
+    entered, finish = asyncio.Event(), asyncio.Event()
+    original = chat.svc.post_notice
+
+    async def hold(parent, payload):
+        entered.set()
+        await finish.wait()
+        await original(parent, payload)
+
+    monkeypatch.setattr(chat.svc, "post_notice", hold)
+    first = asyncio.create_task(side_threads._close(chat.svc, sid, "done"))
+    await asyncio.wait_for(entered.wait(), 3)
+    second = asyncio.create_task(side_threads._close(chat.svc, sid, "done"))
+    try:
+        await asyncio.sleep(0)
+        assert not second.done()
+    finally:
+        finish.set()
+        results = await asyncio.gather(first, second)
+    assert results == [True, False]
+    assert len(chat.notices(side_threads.FINISHED)) == 1

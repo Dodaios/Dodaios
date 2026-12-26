@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fill, useT } from "@/i18n";
+import { ApprovalModesGroup } from "@/views/settings/ApprovalModesGroup";
 import {
   fetchKnownRecipients,
   fetchTrustRules,
@@ -70,6 +71,9 @@ export function TrustRules() {
 
   return (
     <div className="flex flex-col gap-10 pt-6" data-testid="trust-rules">
+      <div className="max-w-3xl">
+        <ApprovalModesGroup />
+      </div>
       <section>
         <h2 className="m-0 text-base font-semibold text-foreground">{t("trust.page.rules_title")}</h2>
         <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{t("trust.page.rules_intro")}</p>

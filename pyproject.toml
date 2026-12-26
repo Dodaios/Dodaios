@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 # that depends on this one at the same version and re-declares its extras and
 # [project.scripts] (scripts/ci/build_distributions.py).
 name = "dodaios"
-version = "6.1.1"
+version = "7.3.1"
 description = "All your coding agents in one chat. Open source, installed on your own machine."
 requires-python = ">=3.11,<3.15"
 readme = "README.md"
@@ -21,6 +21,8 @@ license = "Apache-2.0"
 license-files = [
     "LICENSE",
     "NOTICE",
+    "external-licenses/THIRD_PARTY_NOTICES.txt",
+    "external-licenses/inventory.json",
     "docs/legal/LICENSE-MIT-5.7.0.txt",
     "third_party/*/LICENSE",
     "third_party/*/NOTICE*",
@@ -122,23 +124,7 @@ dependencies = [
     # when Twilio is not installed. Python 3.13 removed stdlib audioop, so the
     # backport belongs in BASE rather than only in the [telephony] extra.
     "audioop-lts; python_version>='3.13'",
-    # Wake-word runtime — BASE, not opt-in. The word-agnostic openWakeWord
-    # backbones (melspectrogram, embedding) ship in every wheel
-    # (dodaios/assets/wakeword/) so a user-trained custom wake model loads
-    # offline; NO named wake model ships (design 2026-07-07). openwakeword +
-    # CPU onnxruntime are tiny (~15 MB), torch-free and platform-universal
-    # (onnxruntime ships CPU wheels for win/mac/manylinux; the lockfile guard
-    # bans only torch/ctranslate2/faster-whisper/onnxruntime-GPU, not CPU
-    # onnxruntime). The VAD already runs Silero via onnxruntime
-    # (dodaios/audio/vad.py), so base carrying it is proven. Both are
-    # lazy-imported in openwakeword_provider.py.
-    # openWakeWord 0.6 hard-depends on tflite-runtime on Linux. Its wheels stop
-    # at CPython 3.11, and the ARM64 wheel requires a newer glibc than the
-    # supported manylinux_2_28 floor. macOS CPython 3.14 likewise lacks a usable
-    # ONNX Runtime wheel. Vosk, browser voice, cloud STT, and energy endpointing
-    # remain working fallbacks on the excluded cells.
-    "openwakeword>=0.6; sys_platform != 'linux' and (sys_platform != 'darwin' or (python_version < '3.14' and platform_machine == 'arm64'))",
-    "openwakeword>=0.6; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.12'",
+    # The bundled Dodaios detector runs on base NumPy.
     # ONNX Runtime 1.24+ raises the macOS deployment floor and has no usable
     # CPython 3.14 artifact for the supported baseline. Keep 1.23 on macOS
     # 3.11-3.13; other operating systems use the current CPU line. The portable
@@ -148,20 +134,6 @@ dependencies = [
     # bare base installs degrade to portable energy endpointing.
     "onnxruntime>=1.17,<1.24; sys_platform == 'darwin' and python_version < '3.14' and platform_machine == 'arm64'",
     "onnxruntime>=1.17; sys_platform != 'darwin'",
-    # Any-word wake keyword spotting (vosk_kws engine, design spec 2026-07-05):
-    # Vosk is Apache-2.0, torch-free, ~7 MB wheel with bundled libvosk, official
-    # CPU wheels for macOS and Linux x86+ARM plus Windows x86/x64. Upstream does
-    # not ship Windows ARM64, so that one target skips Vosk and retains the
-    # ONNX/browser/cloud wake paths. Each per-language model is ~45 MB and is
-    # fetched into data/wake_models/vosk/<lang>/, NOT bundled. The advertised
-    # full installer caches every onboarding language; headless/base setup keeps
-    # only its configured language.
-    # Lazy-imported in vosk_kws_provider.py; base `import dodaios` stays clean.
-    # CAP below 0.3.45: that release ships NO macOS wheel (linux/win only), so a
-    # floor above 0.3.44 bricks every Mac install (AP-23; caught by the CI
-    # fresh-install smoke's macOS leg 2026-07-07). 0.3.44 is the newest release
-    # with wheels for ALL supported OSes (macosx_10_6_universal2 + linux + win).
-    "vosk>=0.3.44,<0.3.45; sys_platform != 'win32' or platform_machine != 'ARM64'",
     # The default VAD runs the bundled Silero ONNX model through base CPU
     # onnxruntime. WebRTC VAD and the local Whisper path (faster-whisper) stay
     # in the [local-voice] extra per the cloud-first doctrine (docs/os-parity.md). All
@@ -441,24 +413,18 @@ desktop-macos = [
 #
 # None of Jarvis's runtime paths require torch. VAD runs the bundled Silero ONNX
 # model (dodaios/assets/vad/silero_vad.onnx) through base CPU onnxruntime, STT uses
-# ctranslate2 (faster-whisper), and wake uses onnxruntime/TFLite. The redundant
+# ctranslate2 (faster-whisper), and wake uses NumPy. The redundant
 # `silero-vad` package was removed from every profile because its loader pulled
 # torch even though Jarvis never used that loader. Both [local-voice] and [full]
 # must remain torch-free and must not require a GPU.
 # `sentence-transformers` was removed 2026-07-01: it had ZERO importers in dodaios/
 # (an embedding vestige) yet dragged in torch + a large transformers/HF tree.
-# openwakeword + onnxruntime moved to BASE 2026-07-04 (torch-free, ~15 MB) so the
-# always-on neural wake fires out-of-the-box on any machine — they are NO LONGER
-# here. The Silero VAD *model* moved to BASE too (2026-07-04): it is bundled as an
+# The Silero VAD model is bundled as an
 # ~2.2 MB MIT asset under dodaios/assets/vad/ and run torch-free via onnxruntime, so
 # end-of-speech detection also works out-of-the-box. A partial checkout without
 # that required asset fails honestly instead of pulling a second model package.
 # This extra therefore covers only alternate local paths: WebRTC VAD and
-# faster-whisper (the local-Whisper wake/STT accuracy path — previously pulled on demand by the
-# in-app "enable local speech" installer, now preinstalled via [full] per the
-# 2026-07-07 one-full-install decision; the in-app installer remains as the
-# recovery path for base installs). pvporcupine was removed 2026-07-07: never
-# imported anywhere, proprietary-keyed, ships branded built-in keywords.
+# faster-whisper for local transcription.
 local-voice = [
     # Neither WebRTC VAD nor CTranslate2 publishes a Windows ARM64 wheel, and
     # WebRTC VAD has no CPython 3.14 wheel. Faster Whisper also pulls ONNX
@@ -523,9 +489,7 @@ dodaios = "dodaios.__main__:main"
 jarvis = "dodaios.__main__:main"
 personal-jarvis = "dodaios.__main__:main"
 # Phase 8.5 — Review-Pipeline-Run-GC (Plan §6.5).
-jarvis-review-gc = "dodaios.cli.review_gc:main"
 # Phase 8.6 — Review-Pipeline-Eval-Harness (Plan §6.6).
-jarvis-review-eval = "dodaios.cli.review_eval:main"
 # dodaiosctl — control CLI for a running Dodaios instance. `jarvisctl` and
 # `jctl` are its earlier names and stay.
 dodaiosctl = "dodaios.cli_ctl.__main__:main"
@@ -548,7 +512,7 @@ jctl = "dodaios.cli_ctl.__main__:main"
 # exactly once in each case.
 
 [project.entry-points."jarvis.wakeword"]
-openwakeword = "dodaios.plugins.wake.openwakeword_provider:OpenWakeWordProvider"
+dodaios = "dodaios.plugins.wake.dodaios_provider:DodaiosWakeProvider"
 
 [project.entry-points."jarvis.turn"]
 # Phase L turn-detection providers are not implemented yet — slot kept for forward
@@ -563,11 +527,9 @@ openwakeword = "dodaios.plugins.wake.openwakeword_provider:OpenWakeWordProvider"
 faster-whisper = "dodaios.plugins.stt.fwhisper:FasterWhisperProvider"
 # Local streaming transcription (NVIDIA Nemotron 3.5 via sherpa-onnx / ONNX
 # Runtime). Multilingual and CPU-only; same readiness rule as above.
-nemotron-local = "dodaios.plugins.stt.nemotron_local:NemotronLocalSTT"
 # Local one-pass transcription (NVIDIA Parakeet TDT v3 via sherpa-onnx). The
 # fast on-device recognizer for dictation; 25 European languages, CPU-only.
 parakeet-local = "dodaios.plugins.stt.parakeet_local:ParakeetLocalSTT"
-groq-api = "dodaios.plugins.stt.groq_api:GroqWhisperAPI"
 # OpenRouter cloud transcription — reuses the shared openrouter_api_key.
 openrouter-stt = "dodaios.plugins.stt.openrouter_stt:OpenRouterSTT"
 # OpenAI Whisper cloud transcription — reuses the shared openai_api_key.
@@ -580,7 +542,6 @@ gemini-api = "dodaios.plugins.stt.gemini_api:GeminiSTT"
 # lane: nothing in the speech pipeline consumes interim transcripts yet, so a
 # socket would add complexity and deliver no lower latency. Uses its own
 # deepgram_api_key, which the setup wizard already knows how to store.
-deepgram-api = "dodaios.plugins.stt.deepgram_api:DeepgramSTT"
 # Same recognizer on Google Cloud Vertex AI — reuses the shared Vertex
 # credential, so setting Vertex up once serves brain, voice input and voice out.
 vertex-stt = "dodaios.plugins.stt.gemini_api:VertexSTT"
@@ -591,18 +552,13 @@ vertex-stt = "dodaios.plugins.stt.gemini_api:VertexSTT"
 # piper1-gpl library. Native sherpa builds can still include GPL-licensed
 # phonemization components; redistribution must account for their own terms.
 piper-local = "dodaios.plugins.tts.piper_local:PiperLocalTTS"
-inworld = "dodaios.plugins.tts.inworld_tts:InworldTTS"
-elevenlabs = "dodaios.plugins.tts.elevenlabs_tts:ElevenLabsTTS"
 gemini-flash-tts = "dodaios.plugins.tts.gemini_flash_tts:GeminiFlashTTS"
 # Same voices on Google Cloud Vertex AI. Worth its own card beyond billing:
 # the AI-Studio TTS preview model is hard-capped at 100 requests/day, which a
 # production voice cannot live inside — a Cloud project has no preview cap.
 vertex-tts = "dodaios.plugins.tts.gemini_flash_tts:VertexTTS"
-grok-voice = "dodaios.plugins.tts.grok_voice_tts:GrokVoiceTTS"
 # Phase L.4 — Streaming TTS with low time to first byte.
-cartesia = "dodaios.plugins.tts.cartesia_tts:CartesiaTTS"
 # OpenRouter cloud speech synthesis — reuses the shared openrouter_api_key.
-openrouter-tts = "dodaios.plugins.tts.openrouter_tts:OpenRouterTTS"
 
 [project.entry-points."jarvis.brain"]
 claude-api = "dodaios.plugins.brain.claude_api:ClaudeAPIBrain"
@@ -637,7 +593,6 @@ ollama = "dodaios.plugins.brain.ollama:OllamaBrain"
 local-openai = "dodaios.plugins.brain.local_openai:LocalOpenAIBrain"
 
 [project.entry-points."jarvis.harness"]
-python-script = "dodaios.plugins.harness.python_script:PythonScriptHarness"
 # Phase 5 — in-process screenshot/click/keyboard computer-use loop (ADR-0008).
 screenshot = "dodaios.plugins.harness.computer_use:ComputerUseHarness"
 
@@ -670,7 +625,7 @@ whatsapp = "dodaios.channels.whatsapp:WhatsAppChannel"
 # Codex app-server realtime surface is experimental, has no turn-boundary or
 # tool events, and never held a dependable call. The ChatGPT plan keeps voice
 # through GPT-Live on the ChatGPT subscription (openai-live-subscription).
-openai-realtime = "dodaios.plugins.realtime.openai_realtime:OpenAIRealtimeProvider"
+openai-realtime = "dodaios.plugins.realtime.openai_live:OpenAILiveProvider"
 openai-live = "dodaios.plugins.realtime.openai_live:OpenAILiveProvider"
 openai-live-subscription = "dodaios.plugins.realtime.openai_subscription_live:OpenAISubscriptionLiveProvider"
 gemini-live = "dodaios.plugins.realtime.gemini_live:GeminiLiveProvider"
@@ -684,7 +639,7 @@ grok-realtime = "dodaios.plugins.realtime.grok_realtime:GrokRealtimeProvider"
 # Self-hosted endpoint speaking the same realtime protocol — the local option
 # this tier lacked entirely. Keyless; only ever used when explicitly selected
 # with a server URL configured.
-local-realtime = "dodaios.plugins.realtime.openai_realtime:LocalRealtimeProvider"
+local-realtime = "dodaios.plugins.realtime.local_voice:LocalVoiceProvider"
 # The Jarvis-owned local voice engine (ADR-0037): a child worker in its own
 # environment, set up from the Local voice card. Keyless, never an ambient
 # fallback; replaces local-realtime at cutover (P5).
@@ -962,7 +917,6 @@ call-contact = "dodaios.plugins.tool.call_contact:CallContactTool"
 
 [tool.setuptools.package-data]
 # Read via Path(__file__) by conductor.core.store / conductor.core.seed.
-conductor = ["core/schema.sql", "seed/*.yaml"]
 dodaios = [
     "ui/web/dist/**/*",
     "ui/web/dist/*",
@@ -1001,6 +955,9 @@ dodaios = [
     "games/catalog.json",
     # The seed suite of the assistant's own benchmark (dodaios/rsi/bench/seedsuite.py).
     "rsi/bench/seed/*.json",
+    # The lexicon of fields of work and their terms (dodaios/briefs/field_terms.py
+    # reads it via Path(__file__) on the first brief).
+    "briefs/field_data/*.json",
     # Seed catalogs (CLI tools / skills / marketplace plugins) — named
     # explicitly rather than a repo-wide "**/*.json" glob, which would also
     # sweep in dodaios/ui/web/frontend's SOURCE config (package.json,
@@ -1087,6 +1044,21 @@ markers = [
     "integration: Integration tests that spawn real subprocesses or hit live external services (e.g. Codex CLI ChatGPT OAuth). Self-skip when prerequisites are missing; run explicitly via `pytest -m integration`.",
     "timeout: per-test time limit in seconds (enforced when the pytest-timeout plugin is installed; a no-op otherwise).",
     "real_tcc_gate: opts a Computer-Use test back into the real macOS Screen-Recording gate that tests/unit/cu/conftest.py neutralizes by default.",
+]
+
+# CI-only tools for regenerating reference documents in the merge train.
+[dependency-groups]
+merge-train = [
+    "click",
+    "httpx",
+    "loguru",
+    "packaging",
+    "platformdirs",
+    "pydantic",
+    "pyyaml",
+    "python-dotenv",
+    "rich",
+    "typer",
 ]
 
 # Only cryptography may resolve through the reviewed native wheel index.

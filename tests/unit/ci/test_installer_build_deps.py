@@ -61,9 +61,21 @@ def test_a_frozen_app_is_built_from_the_locked_set_with_hashes(job: str, extras:
     # Nothing else puts a Python package into the environment that is frozen:
     # pip only fetches uv, at the version the test jobs use.
     installs = [line for line in before_the_freeze if re.search(r"\bpip(3)?\b.*\binstall\b", line)]
-    assert installs == [f"python -m pip install --disable-pip-version-check uv=={_uv_pin()}"]
+    assert installs == [
+        "python -m pip install --disable-pip-version-check --require-hashes "
+        "--only-binary=:all: -r scripts/ci/requirements-desktop-uv.txt"
+    ]
     assert not [line for line in before_the_freeze if "pip_install.py" in line]
     assert not [line for line in before_the_freeze if re.search(r"-e\s+[\"']?\.", line)]
+
+
+def test_only_the_four_desktop_uv_wheels_are_pinned() -> None:
+    lock = ROOT / "scripts" / "ci" / "requirements-desktop-uv.txt"
+    lines = lock.read_text(encoding="utf-8").splitlines()
+    pin, *hashes = [line.strip().removesuffix(" \\") for line in lines if not line.startswith("#")]
+    assert pin == f"uv=={_uv_pin()}"
+    assert len(hashes) == len(set(hashes)) == 4
+    assert all(re.fullmatch(r"--hash=sha256:[0-9a-f]{64}", item) for item in hashes)
 
 
 @pytest.mark.parametrize("job", sorted(BUILD_JOBS))

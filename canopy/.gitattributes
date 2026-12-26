@@ -1,0 +1,15 @@
+* text=auto
+*.uasset binary
+*.blend binary
+*.cny binary
+*.py text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.cs text eol=lf
+*.ps1 text eol=crlf
+*.mjs text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.md text eol=lf

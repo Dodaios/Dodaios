@@ -16,10 +16,19 @@ if TYPE_CHECKING:
 
 from ._srv import server_module
 
+# Running chat-blob migrations; a task is held here so it is not collected mid-run.
+_MIGRATIONS: set[asyncio.Future[None]] = set()
+
 if TYPE_CHECKING:
     from dodaios.ui.web.server_parts._host_state import WebServerHostState as _HostBase
 else:
     _HostBase = object
+
+
+# How long the screenshot sweep waits before its first run. It lists a blob
+# folder that can hold 90,000 files, and a start has better things to do with
+# the disk and the interpreter lock in its first minute (ADR-0049).
+SCREENSHOT_SWEEP_FIRST_RUN_DELAY_S = 60.0
 
 
 class BootStacksMixin(_HostBase):
@@ -65,7 +74,9 @@ class BootStacksMixin(_HostBase):
         # on the boot path before the voice pipeline could start. Fold it into
         # the front of the (already background) retention task so _init returns
         # immediately; the same task reference is still cancelled on shutdown.
+        # It waits a minute first, so the start's own work goes ahead of it.
         async def _boot_sweep_then_retain() -> None:
+            await asyncio.sleep(SCREENSHOT_SWEEP_FIRST_RUN_DELAY_S)
             try:
                 stats = await sweep_old_blobs(
                     flight_recorder_dir=flight_recorder_dir,
@@ -698,6 +709,12 @@ class BootStacksMixin(_HostBase):
     async def _run_society_routine(
         self, task_id: str, tags: tuple[str, ...], prompt: str, cancel: Any
     ) -> str | None:
+        if tags[:1] == ("thread-loop",):
+            from dodaios.agent_chat.app_service import service_from_state
+            from dodaios.agent_chat.thread_loop import dispatch
+
+            return await dispatch(service_from_state(self.app.state), task_id, tags, prompt)
+
         from dodaios.society.routine_runner import run_owned_routine
         from dodaios.society.routines import agent_id_from_tags
         from dodaios.society.runtime import current_runtime
@@ -805,6 +822,28 @@ class BootStacksMixin(_HostBase):
         )
         return state.society
 
+    @staticmethod
+    def _queue_chat_blob_migration(store: Any, loop: Any) -> None:
+        """Move old oversized tool output out of the chat database, late and resumable."""
+        if loop is None or store.blobs is None:
+            return
+
+        async def start() -> None:
+            from dodaios.agent_chat import blob_offload
+
+            # The boot queue runs one item at a time: this item only starts the
+            # paced batches, so it never holds up the items behind it.
+            task = asyncio.ensure_future(blob_offload.run_migration(store))
+            _MIGRATIONS.add(task)
+            task.add_done_callback(_MIGRATIONS.discard)
+
+        def queue() -> None:
+            from dodaios.core import boot_queue
+
+            boot_queue.submit("chat-blob-migration", start, priority=boot_queue.LATER)
+
+        loop.call_soon_threadsafe(queue)
+
     def _build_agent_chat_service(self) -> Any:
         """Build the agent-chat service on first use (see agent_chat_routes)."""
         from dodaios.agent_chat.service import AgentChatService, remember_app_loop
@@ -820,6 +859,7 @@ class BootStacksMixin(_HostBase):
             remember_app_loop(app_loop)
         data_dir = Path(getattr(getattr(self.cfg, "memory", None), "data_dir", None) or "data")
         store = AgentChatStore(data_dir / "agent_chat.db")
+        self._queue_chat_blob_migration(store, app_loop)
 
         def _name() -> str:
             try:
@@ -832,7 +872,15 @@ class BootStacksMixin(_HostBase):
         # Install on first chat use, keeping result tracking off the boot path.
         self.bus.unsubscribe(DelegationResultReady, self._forward_delegation_to_chat)
         self.bus.subscribe(DelegationResultReady, self._forward_delegation_to_chat)
-        service = AgentChatService(store, assistant_name=_name, bus=lambda: self.bus)
+        from dodaios.agentic_ide.thread_folders import private_chat_folder, require_chat_folder
+
+        service = AgentChatService(
+            store,
+            assistant_name=_name,
+            default_cwd=private_chat_folder,
+            folder_guard=require_chat_folder,
+            bus=lambda: self.bus,
+        )
         # Messages and delegation waits a restart interrupted go on from here.
         service.start_restart_recovery()
         # The record and verdicts of delegated coding runs: one event listener,

@@ -208,6 +208,7 @@ class InsightCandidate:
     prep_eligible: bool = False
     default_title: str = ""
     default_text: str = ""
+    draft: dict[str, Any] | None = None
 
     def params_dict(self) -> dict[str, str]:
         return dict(self.template_params)
@@ -266,9 +267,10 @@ class ProactiveInsight:
     fingerprint: str
     material_state_hash: str
     score_summary: dict[str, float]
+    draft: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "insight_id": self.insight_id,
             "detector_id": self.detector_id,
             "category": self.category,
@@ -288,6 +290,9 @@ class ProactiveInsight:
             "material_state_hash": self.material_state_hash,
             "score_summary": dict(self.score_summary),
         }
+        if self.draft is not None:
+            payload["draft"] = dict(self.draft)
+        return payload
 
     def to_notice_payload(self) -> dict[str, Any]:
         payload = self.to_dict()

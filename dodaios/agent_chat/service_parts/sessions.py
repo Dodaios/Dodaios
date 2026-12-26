@@ -109,6 +109,12 @@ class SessionsMixin(_HostBase):
             )
         runner = _s.resolve_runner(provider, surface=surface, account_id=account_id)
         ladder = _s.ladder_key(surface, runner)
+        if surface == "agent" and not permission_mode:
+            from dodaios.agent_chat.catalog import OLLAMA_IDS
+            from dodaios.agent_chat.permissions import safest_mode
+
+            if provider in OLLAMA_IDS:
+                permission_mode = safest_mode(ladder)
         permission_mode = _s.normalize_permission(ladder, permission_mode)
         # A thread that starts in Plan: the mode its permission pill showed, so
         # an approved plan builds in the mode the person picked.
@@ -198,6 +204,9 @@ class SessionsMixin(_HostBase):
         session_id: str,
         text: str,
         attachments: list[dict[str, Any]] | None = None,
+        *,
+        display_text: str | None = None,
+        author: dict[str, str] | None = None,
     ) -> bool:
         """Hand a message to the CLI of the running turn; False when it cannot take one.
 
@@ -214,13 +223,18 @@ class SessionsMixin(_HostBase):
         if entry is None or not (body or attached) or not self.is_running(session_id):
             return False
         turn_id, writer = entry
+        receipt: dict[str, Any] = {"turn_id": turn_id, "steered": True}
+        if display_text is not None:
+            receipt["typed"] = display_text
+        if author:
+            receipt["author"] = dict(author)
         if not attached:
             if not await writer(body):
                 return False
             _note_order(session_id, turn_id)
             await self._emit(
                 session_id,
-                _s.make_event("user_message", {"text": body, "turn_id": turn_id, "steered": True}),
+                _s.make_event("user_message", {"text": body, **receipt}),
             )
             return True
         from dodaios.agent_chat import plain_chat
@@ -243,8 +257,7 @@ class SessionsMixin(_HostBase):
                     "text": prompt,
                     "typed": body,
                     "attachments": _s._attachment_receipts(attached),
-                    "turn_id": turn_id,
-                    "steered": True,
+                    **receipt,
                 },
             ),
         )
@@ -333,19 +346,28 @@ class SessionsMixin(_HostBase):
     def turns_a_restart_would_end(self) -> list[str]:
         """Sessions whose running turn dies with this process.
 
-        A thread turn's CLI runs in the turn host, and a cloud or detached SSH
-        turn runs remotely: the next process carries them on. Every other chat
-        runs its turn in this process: a restart closes it as failed, and the
-        person has to send the message again.
+        Thread and lead-assistant CLI turns run in the turn host, and cloud or
+        detached SSH turns run remotely: the next process carries them on.
+        Every other chat (in-process brain/API and society turns) runs in this
+        process: a restart closes it as failed, and the person has to send the
+        message again.
         """
         from dodaios.agent_chat import turn_host_client
 
-        hosted = turn_host_client.host_available()
+        sessions = self.running_session_ids()
+        if not sessions:
+            return []
+        known_live = turn_host_client.restart_safe_turn_ids()
         out: list[str] = []
-        for sid in dict.fromkeys(self.running_session_ids()):
-            if hosted and self._may_be_hosted(sid):
+        for sid in dict.fromkeys(sessions):
+            if sid in self._preparing:
+                out.append(sid)
+                continue
+            if sid in self._held_for_reattach:
                 continue
             run = self._running.get(sid)
+            if run is not None and run.turn_id in known_live:
+                continue
             if run is not None and self._is_remote_persistent_turn(sid, run.turn_id):
                 continue
             out.append(sid)
@@ -360,18 +382,12 @@ class SessionsMixin(_HostBase):
         """
         if self.is_running(session_id):
             return False
-        events = self.store.list_events(session_id)
-        turn_id = ""
-        started_ms = 0
-        for event in reversed(events):
-            kind = event["kind"]
-            payload = event.get("payload") or {}
-            if kind == "turn_finished":
-                return False
-            if kind == "turn_started":
-                turn_id = str(payload.get("turn_id") or "")
-                started_ms = int(event.get("ts_ms") or 0)
-                break
+        # Only the newest turn boundary decides, read off the event loop.
+        latest = await asyncio.to_thread(self.store.latest_turn_event, session_id)
+        if latest is None or latest["kind"] != "turn_started":
+            return False
+        turn_id = str((latest.get("payload") or {}).get("turn_id") or "")
+        started_ms = int(latest.get("ts_ms") or 0)
         if not turn_id:
             return False
         now_ms = int(time.time() * 1000)

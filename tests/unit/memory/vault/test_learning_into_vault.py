@@ -220,3 +220,90 @@ def test_open_from_config_respects_switch_and_path(tmp_path):
         assert opened is not None and opened.path == tmp_path / "v.db"
     finally:
         vault_runtime.set_active(None)
+
+
+@pytest.mark.asyncio
+async def test_preference_reversal_without_keyword_overlap_is_shown_to_reconciler(
+    tmp_path, vault
+):
+    old = vault.remember(
+        "The user prefers long, detailed explanations.", "preference", origin="user"
+    ).memory
+    utterance = "Fass dich ab jetzt kurz."  # i18n-allow
+    assert has_signal(utterance)
+
+    shown = reconcile.nearest(vault, [{"user": utterance}])
+    assert old.id in [m.id for m in shown]
+
+    reviewer = ScriptedReviewer(
+        [
+            {
+                "op": "update",
+                "id": old.id,
+                "kind": "preference",
+                "text": "The user prefers brief, concise answers.",
+                "evidence": utterance,
+            }
+        ]
+    )
+    loop = _loop(tmp_path, reviewer)
+    loop.record("chat:prefs", Turn(user=utterance, channel="chat"))
+    assert await loop.review("chat:prefs") == 1
+
+    current = vault.list(kind="preference")
+    assert [m.text for m in current] == ["The user prefers brief, concise answers."]
+    assert "The user prefers brief, concise answers." in snapshot_block()
+    assert "long, detailed explanations" not in snapshot_block()
+    assert len(vault.history(current[0].id)) == 2
+
+
+@pytest.mark.asyncio
+async def test_remember_tool_respects_category_and_replaces_id(vault):
+    tool = RememberTool()
+    ctx = SimpleNamespace(user_utterance="Ab jetzt bitte keine Emojis.")  # i18n-allow
+    first = await tool.execute(
+        {"fact": "Do not use emojis in replies.", "category": "preference"}, ctx
+    )
+    assert first.success and "Saved to memory" in first.output
+    stored = vault.list(kind="preference")
+    assert len(stored) == 1
+    assert stored[0].kind == "preference"
+
+    ctx_rev = SimpleNamespace(user_utterance="Du kannst doch wieder Emojis nutzen.")  # i18n-allow
+    updated = await tool.execute(
+        {
+            "fact": "Emojis are welcome in replies again.",
+            "category": "preference",
+            "replaces_id": stored[0].id,
+        },
+        ctx_rev,
+    )
+    assert updated.success and "Updated memory" in updated.output
+    current = vault.list(kind="preference")
+    assert [m.text for m in current] == ["Emojis are welcome in replies again."]
+    assert len(vault.history(current[0].id)) == 2
+    assert "Emojis are welcome in replies again." in snapshot_block()
+    assert "Do not use emojis" not in snapshot_block()
+
+
+def test_signals_catch_natural_preferences_and_reversals():
+    positives = (
+        "Keine Emojis mehr bitte.",  # i18n-allow
+        "Fass dich kurz.",  # i18n-allow
+        "Kein Smalltalk bitte.",  # i18n-allow
+        "Ich habe meine Meinung geändert, nutze doch wieder Emojis.",  # i18n-allow
+        "Das gilt nicht mehr.",  # i18n-allow
+        "I changed my mind, keep answers concise.",
+        "No more emojis please.",
+        "Forget about the short answers rule.",
+    )
+    for text in positives:
+        assert has_signal(text), f"expected signal for {text!r}"
+
+    negatives = (
+        "Wie ist das Wetter?",  # i18n-allow
+        "Open Spotify",
+        "Play some jazz",
+    )
+    for text in negatives:
+        assert not has_signal(text), f"unexpected signal for {text!r}"

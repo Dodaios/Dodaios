@@ -15,6 +15,7 @@ from dodaios.agent_chat import send_queue
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
     PreloadBody,
+    StopActivityBody,
 )
 
 router = APIRouter()
@@ -154,3 +155,17 @@ async def cancel_turn(session_id: str, request: Request) -> dict[str, Any]:
     if not svc.is_running(session_id):
         cancelled = await svc.seal_stopped_turn(session_id) or cancelled
     return {"cancelled": cancelled or bool(sides), "session_id": session_id}
+
+
+@router.post(
+    "/sessions/{session_id}/activities/stop",
+    summary="Request a stop for one active background task without stopping its turn",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
+async def stop_activity(
+    session_id: str, body: StopActivityBody, request: Request
+) -> dict[str, bool]:
+    svc = await _r._async_service(request)
+    if await asyncio.to_thread(svc.store.get_session, session_id) is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    return {"accepted": await svc.stop_activity(session_id, body.turn_id, body.task_id)}

@@ -1,0 +1,5 @@
+# Local station and native build tools.
+aiohttp>=3.13.5,<4
+numpy>=2.0,<3
+pillow>=11,<14
+pyinstaller>=6.15,<7; sys_platform == "win32" or sys_platform == "darwin" or sys_platform == "linux"

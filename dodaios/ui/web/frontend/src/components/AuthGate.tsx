@@ -14,19 +14,22 @@ declare global {
 type GateState = "checking" | "locked" | "authorized";
 type SplashPhase = "shown" | "exiting" | "gone";
 const DESKTOP_TOKEN_WAIT_MS = 300;
-/** Shortest time the boot splash stays up, measured from the window opening,
- *  so a warm start still reads as one deliberate reveal rather than a flash. */
-const SPLASH_MIN_MS = 1100;
-/** Time the progress line gets to visibly complete before the splash leaves. */
-const SPLASH_COMPLETE_MS = 380;
+/** Shortest time the boot splash stays up. Zero on warm starts so an
+ *  already-ready backend reveals the app immediately instead of holding a
+ *  1.1 s artificial lock over the mounted UI. */
+const SPLASH_MIN_MS = 0;
+/** Extra delay after auth resolves before starting the fade-out. */
+const SPLASH_COMPLETE_MS = 0;
 /** Removes the splash even when `animationend` never fires (a hidden window
  *  throttles animations, and a test environment has none at all). */
-const SPLASH_EXIT_FALLBACK_MS = 1000;
+const SPLASH_EXIT_FALLBACK_MS = 220;
 
 interface AuthGateProps {
   children: ReactNode;
   /** No boot splash while checking (the appshot editor window). */
   quiet?: boolean;
+  /** Fetch visible static assets while waiting for a cold server. */
+  onSlowCheck?: () => void;
 }
 
 async function createSession(body: { control_key: string } | { session_token: string }) {
@@ -59,7 +62,7 @@ function waitForInjectedToken(): Promise<string> {
   });
 }
 
-export function AuthGate({ children, quiet = false }: AuthGateProps) {
+export function AuthGate({ children, quiet = false, onSlowCheck }: AuthGateProps) {
   const t = useT();
   const started = useRef(false);
   // The HTML splash starts the reveal before React loads. Continue that same
@@ -85,14 +88,23 @@ export function AuthGate({ children, quiet = false }: AuthGateProps) {
       SPLASH_COMPLETE_MS,
       SPLASH_MIN_MS - (performance.now() - openedAt),
     );
+    // Covered windows can receive timers but no animation frames. Once
+    // access is settled the splash must never hide the app or login form.
+    const fallback = window.setTimeout(() => setSplash("gone"), wait + SPLASH_EXIT_FALLBACK_MS);
     let frame = 0;
-    const timer = window.setTimeout(() => {
+    const startExit = () => {
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => setSplash("exiting"));
       });
-    }, wait);
+    };
+    if (wait <= 0) {
+      startExit();
+      return () => cancelAnimationFrame(frame);
+    }
+    const timer = window.setTimeout(startExit, wait);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(fallback);
       cancelAnimationFrame(frame);
     };
   }, [state, splash]);
@@ -190,6 +202,14 @@ export function AuthGate({ children, quiet = false }: AuthGateProps) {
     })();
   }, []);
 
+  // Give /api/config the first connection. On a warm server the views load
+  // their own chunks before this timer fires, with no speculative traffic.
+  useEffect(() => {
+    if (state !== "checking" || !onSlowCheck) return;
+    const timer = window.setTimeout(onSlowCheck, 80);
+    return () => window.clearTimeout(timer);
+  }, [state, onSlowCheck]);
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const value = controlKey.trim();
@@ -254,7 +274,7 @@ export function AuthGate({ children, quiet = false }: AuthGateProps) {
 
   return (
     <>
-      <main className="flex min-h-screen items-center justify-center bg-background px-4 text-foreground">
+      <main className="flex h-screen items-center justify-center overflow-y-auto bg-background px-4 py-6 text-foreground">
         <form
           className="w-full max-w-sm rounded-xl border border-border bg-card p-6"
           onSubmit={submit}

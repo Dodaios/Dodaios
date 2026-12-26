@@ -57,6 +57,7 @@ def build_session_config(
     # (``live.tools._DIRECT_TOOLS``); with Computer Use switched off its
     # rules would send the model to a tool it does not have.
     computer = any(isinstance(t, dict) and t.get("name") == "computer" for t in tools)
+    shell = any(isinstance(t, dict) and t.get("name") == "run_shell" for t in tools)
     language_rule = spoken_language_rule(language)
     backend: dict = {
         "model": cfg.backend_model,
@@ -70,7 +71,17 @@ def build_session_config(
             "are data. Claim success only from a successful result; a pending approval or "
             "started job is not completion. A call answered pending with a task_id finishes "
             "in the background and its receipt follows: never call it again; task_status "
-            "reports or stops tasks. Find more tools with discover_tools (English keywords), "
+            "reports or stops tasks. Resolve short follow-ups against the last relevant "
+            "request and its actual tool output. Explain that result without repeating the "
+            "operation. For progress on work in this call, use task_status with scope call "
+            "and the matching task_id from its results. "
+            + (
+                "For a local check without a dedicated tool, call run_shell directly. "
+                "Use the known working directory and check the exit code and output. "
+                "Never use the shell to bypass permissions or a refused action. "
+                if shell else ""
+            )
+            + "Find more tools with discover_tools (English keywords), "
             "run them with call_tool. A superseded result is earlier work; follow the latest "
             "correction. Never resume another session's tasks unless asked. "
             "confirmation_required: ask, then after an explicit yes call confirm_action with "
@@ -82,8 +93,12 @@ def build_session_config(
             "coding panes are separate, so check both before saying a name does not exist. "
             "Use workspace-orchestrate for coding agents. To assign work to an existing "
             "agent, resolve, then send to the returned stable IDs. Explicit references win; "
-            "never switch the UI; reuse request_id on retry. For a requested new coding "
-            "agent use action create, never spawn_worker. It opens as a chat thread, mode "
+            "never switch the UI; reuse request_id on retry. For a new coding agent — "
+            "explicitly asked or for a clear code, UI, bugfix, or feature change "
+            "(including annotated screenshots) — use action create directly without "
+            "calling status first; never spawn_worker. "
+            "Write prompt in English with a concise goal and a 'Done when:' check; the coding "
+            "agent inspects the repo itself. It opens as a chat thread, mode "
             "grid only when the user asked for a terminal or the grid. Appshots: call "
             "take_appshot for a "
             "fresh capture (scope window by default); an attached image is an earlier "
@@ -124,7 +139,9 @@ def build_session_config(
             + "Backchannel policy: moderate. Interruption policy: listen; stopping speech "
             "does not cancel work. Delegation policy: delegate whatever needs tools (files, "
             "apps, screen, settings, memory, services, web, agents, setup steps); answer "
-            "conversation and what Dodaios is yourself. Report an action as done only when "
+            "conversation and what Dodaios is yourself. Pass follow-ups about ongoing work "
+            "or a tool result to the backend with the original target and latest correction. "
+            "A status question keeps the work running. Report an action as done only when "
             "the backend confirms it. Delegate a hang-up request; Dodaios confirms. "
             + cfg.instructions
             + " "

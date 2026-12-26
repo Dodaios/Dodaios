@@ -126,6 +126,100 @@ describe("attachTerminalRenderer", () => {
   });
 });
 
+describe("parked panes and the WebGL cap", () => {
+  const fill = (d: ReturnType<typeof deps>, count: number) =>
+    Array.from({ length: count }, () => attachTerminalRenderer(fakeTerminal().term, undefined, d));
+
+  it("gives the context of the longest-parked pane to a pane on screen", () => {
+    // A retained workspace's hidden panes must not push the grid the reader is
+    // looking at onto canvas, the renderer that held a core at 88 %.
+    const d = deps();
+    const hidden = fill(d, MAX_WEBGL_PANES);
+    hidden[3].park();
+    hidden[7].park();
+    const shown = attachTerminalRenderer(fakeTerminal().term, undefined, d);
+    expect(shown.kind).toBe("webgl");
+    expect(hidden[3].kind).toBe("dom");
+    expect(d.webgls[3].disposed).toBe(true);
+    expect(hidden[7].kind).toBe("webgl");
+    expect(attachTerminalRenderer(fakeTerminal().term, undefined, d).kind).toBe("webgl");
+    expect(hidden[7].kind).toBe("dom");
+    expect(attachTerminalRenderer(fakeTerminal().term, undefined, d).kind).toBe("canvas");
+  });
+
+  it("keeps a parked pane's context while nobody needs it, so showing it again rebuilds nothing", () => {
+    const d = deps();
+    const [pane] = fill(d, 1);
+    pane.park();
+    pane.unpark();
+    expect(pane.kind).toBe("webgl");
+    expect(d.webgls).toHaveLength(1);
+    expect(d.webgls[0].disposed).toBe(false);
+  });
+
+  it("takes a context back when an evicted pane is shown again, from the next parked pane", () => {
+    const d = deps();
+    let repainted = 0;
+    const first = attachTerminalRenderer(fakeTerminal().term, () => repainted++, d);
+    const rest = fill(d, MAX_WEBGL_PANES - 1);
+    first.park();
+    fill(d, 1);
+    expect(first.kind).toBe("dom");
+    rest[0].park();
+    first.unpark();
+    expect(first.kind).toBe("webgl");
+    expect(rest[0].kind).toBe("dom");
+    // It starts from an empty surface, like any renderer swap.
+    expect(repainted).toBe(1);
+  });
+
+  it("draws an evicted pane with canvas when every context belongs to a pane on screen", () => {
+    const d = deps();
+    const [first] = fill(d, 1);
+    fill(d, MAX_WEBGL_PANES - 1);
+    first.park();
+    fill(d, 1);
+    first.unpark();
+    expect(first.kind).toBe("canvas");
+  });
+
+  it("moves a pane that opened on canvas to WebGL once a parked pane can give way", () => {
+    const d = deps();
+    const panes = fill(d, MAX_WEBGL_PANES);
+    const late = attachTerminalRenderer(fakeTerminal().term, undefined, d);
+    expect(late.kind).toBe("canvas");
+    panes[0].park();
+    late.unpark();
+    expect(late.kind).toBe("webgl");
+  });
+
+  it("never rebuilds the canvas renderer of a pane whose page refused WebGL", () => {
+    // Without WebGL at all (a headless box, a blocklisted GPU) every show used
+    // to throw the canvas renderer away to ask for WebGL again.
+    let canvases = 0;
+    const d: RendererDeps = {
+      createWebgl: () => { throw new Error("no WebGL"); },
+      createCanvas: () => { canvases += 1; return new FakeCanvas(); },
+    };
+    const pane = attachTerminalRenderer(fakeTerminal().term, undefined, d);
+    pane.park();
+    pane.unpark();
+    pane.unpark();
+    expect(pane.kind).toBe("canvas");
+    expect(canvases).toBe(1);
+  });
+
+  it("does not hand a lost context's pane another one", () => {
+    const d = deps();
+    const [pane] = fill(d, 1);
+    d.webgls[0].loseContext();
+    pane.park();
+    pane.unpark();
+    expect(pane.kind).toBe("canvas");
+    expect(d.webgls).toHaveLength(1);
+  });
+});
+
 describe("clearTerminalTextureAtlas", () => {
   function clearingTerminal() {
     const t = fakeTerminal();

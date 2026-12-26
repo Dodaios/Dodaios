@@ -1,9 +1,11 @@
 import { useCallback, useMemo } from "react";
 
-import { useConversations } from "@/hooks/useConversations";
+import { openConversation, reopenLiveConversation, useConversations } from "@/hooks/useConversations";
 import { useEventStore, type ConversationSummary } from "@/store/events";
-import { useAgentChatStore } from "@/store/agentChat";
+import { readLeadSessionId, useAgentChatStore } from "@/store/agentChat";
 import { useHomeStore } from "@/store/home";
+import { forgetPlaces, notePlace, registerPlacePart } from "@/store/viewHistory";
+import { startNewTextChat } from "@/lib/newChat";
 import { transcriptFromMessages } from "@/lib/homeTranscript";
 import { useI18nStore } from "@/i18n";
 import { localeForUiLanguage } from "@/components/runs/format";
@@ -52,16 +54,84 @@ export interface ChatRowsApi {
   remove: (row: ChatRow) => void;
 }
 
+/** Put one conversation of the history on the front page. */
+export function openChat(row: Pick<ChatRow, "kind" | "id">): void {
+  const { setActiveConversation, setActiveSection, setMessages } = useEventStore.getState();
+  const { seedTranscript, setSurface } = useHomeStore.getState();
+  // A history row is Jarvis' conversation: it takes the stage back from
+  // an agent's chat opened from the sidebar.
+  useHomeStore.getState().openAgentChat(null);
+  if (row.kind === "voice") {
+    if (reopenLiveConversation(row.id)) {
+      setSurface("voice");
+      setActiveSection("chats");
+      return;
+    }
+    // End the agent session on stage first: the chat stage renders the
+    // voice archive only while no agent chat is open, and its socket has
+    // no business staying connected to a conversation nobody is looking at.
+    // The voice chat goes on stage as itself: calls from here continue it
+    // (one row in the history), not a new chat beside it.
+    useAgentChatStore.getState().newChat({ voiceSessionId: row.id });
+    useHomeStore.getState().setContinuedVoiceId(row.id);
+    const stayOnVoice = useHomeStore.getState().surface === "voice";
+    const opened = openConversation("voice", row.id);
+    if (stayOnVoice) {
+      void opened.then((messages) => {
+        const active = useEventStore.getState();
+        if (messages === null || active.activeKind !== "voice" || active.activeThreadId !== row.id) return;
+        seedTranscript(transcriptFromMessages(messages));
+      });
+    } else {
+      void opened;
+      setSurface("chat");
+    }
+  } else {
+    // Drop the voice thread so the stage shows the agent timeline, not a
+    // stale archive underneath it.
+    setActiveConversation("text", null);
+    setMessages([]);
+    useAgentChatStore.getState().openSession(row.id);
+    setSurface("chat");
+  }
+  setActiveSection("chats");
+}
+
+type StagedChat = { kind: ChatRow["kind"] | "society" | "own"; id: string };
+
+/** The conversation on the front page, for Back; "own" is the assistant's one conversation. */
+registerPlacePart<StagedChat>({
+  name: "chat",
+  window: "chats",
+  withoutPress: true,
+  read: () => {
+    const { agentChatId } = useHomeStore.getState();
+    if (agentChatId) return { kind: "society", id: agentChatId };
+    const { activeKind, activeThreadId } = useEventStore.getState();
+    if (activeKind === "voice" && activeThreadId) return { kind: "voice", id: activeThreadId };
+    const session = useAgentChatStore.getState().activeSessionId;
+    const own = readLeadSessionId();
+    return session && own && session !== own ? { kind: "agent", id: session } : { kind: "own", id: "" };
+  },
+  // Opening an archived voice chat ends a running call; Back must never do that.
+  gone: ({ kind }) => kind === "voice" && !["idle", "error"].includes(useEventStore.getState().voiceState),
+  show: ({ kind, id }) => {
+    if (kind === "society") useHomeStore.getState().openAgentChat(id);
+    else if (kind === "own") startNewTextChat();
+    else openChat({ kind, id });
+  },
+});
+useHomeStore.subscribe((state, previous) => { if (state.agentChatId !== previous.agentChatId) notePlace(); });
+useAgentChatStore.subscribe((state, previous) => { if (state.activeSessionId !== previous.activeSessionId) notePlace(); });
+useEventStore.subscribe((state, previous) => {
+  if (state.activeKind !== previous.activeKind || state.activeThreadId !== previous.activeThreadId) notePlace();
+});
+
 export function useChatRows({ poll = false }: { poll?: boolean } = {}): ChatRowsApi {
-  const { conversations, openConversation, reopenLiveConversation } = useConversations({ poll });
+  const { conversations } = useConversations({ poll });
   const sessions = useAgentChatStore((s) => s.sessions);
   const activeSessionId = useAgentChatStore((s) => s.activeSessionId);
   const activeVoiceId = useEventStore((s) => (s.activeKind === "voice" ? s.activeThreadId : null));
-  const setActiveSection = useEventStore((s) => s.setActiveSection);
-  const setActiveConversation = useEventStore((s) => s.setActiveConversation);
-  const setMessages = useEventStore((s) => s.setMessages);
-  const seedTranscript = useHomeStore((s) => s.seedTranscript);
-  const setSurface = useHomeStore((s) => s.setSurface);
 
   const rows = useMemo<ChatRow[]>(() => {
     const voice: ChatRow[] = conversations
@@ -97,55 +167,13 @@ export function useChatRows({ poll = false }: { poll?: boolean } = {}): ChatRows
     [activeSessionId, activeVoiceId],
   );
 
-  const open = useCallback(
-    (row: ChatRow) => {
-      // A history row is Jarvis' conversation: it takes the stage back from
-      // an agent's chat opened from the sidebar.
-      useHomeStore.getState().openAgentChat(null);
-      if (row.kind === "voice") {
-        if (reopenLiveConversation(row.id)) {
-          setSurface("voice");
-          setActiveSection("chats");
-          return;
-        }
-        // End the agent session on stage first: the chat stage renders the
-        // voice archive only while no agent chat is open, and its socket has
-        // no business staying connected to a conversation nobody is looking at.
-        // The voice chat goes on stage as itself: calls from here continue it
-        // (one row in the history), not a new chat beside it.
-        useAgentChatStore.getState().newChat({ voiceSessionId: row.id });
-        useHomeStore.getState().setContinuedVoiceId(row.id);
-        const stayOnVoice = useHomeStore.getState().surface === "voice";
-        const opened = openConversation("voice", row.id);
-        if (stayOnVoice) {
-          void opened.then((messages) => {
-            const active = useEventStore.getState();
-            if (messages === null || active.activeKind !== "voice" || active.activeThreadId !== row.id) return;
-            seedTranscript(transcriptFromMessages(messages));
-          });
-        } else {
-          void opened;
-          setSurface("chat");
-        }
-      } else {
-        // Drop the voice thread so the stage shows the agent timeline, not a
-        // stale archive underneath it.
-        setActiveConversation("text", null);
-        setMessages([]);
-        useAgentChatStore.getState().openSession(row.id);
-        setSurface("chat");
-      }
-      setActiveSection("chats");
-    },
-    [openConversation, reopenLiveConversation, seedTranscript, setActiveConversation, setActiveSection, setMessages, setSurface],
-  );
-
   const remove = useCallback((row: ChatRow) => {
     if (row.kind !== "agent") return;
     void useAgentChatStore.getState().removeSession(row.id);
+    forgetPlaces<StagedChat>("chat", (chat) => chat.id === row.id);
   }, []);
 
-  return { rows, isActive, open, remove };
+  return { rows, isActive, open: openChat, remove };
 }
 
 /**

@@ -10,6 +10,30 @@ const row = (id: string, over: Partial<SubagentRow> = {}): SubagentRow => ({
 afterEach(cleanup);
 
 describe("sidebar sub-agent rows", () => {
+  it("does not fetch a sibling when unfolding moves its row under a stationary pointer", () => {
+    vi.useFakeTimers();
+    try {
+      const prepare = vi.fn();
+      const rows = Array.from({ length: 10 }, (_, i) => row(String(i), { threadId: String(i), prepare }));
+      render(<ThreadTreeSubagents rows={rows} openId={null} threadTitle="Review" onOpen={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: /4 more/ }));
+      const target = screen.getAllByTestId("thread-tree-subagent")[7];
+      fireEvent.pointerEnter(target);
+      vi.advanceTimersByTime(200);
+      expect(prepare).not.toHaveBeenCalled();
+      fireEvent.pointerMove(target);
+      vi.advanceTimersByTime(60);
+      fireEvent.pointerMove(target);
+      vi.advanceTimersByTime(40);
+      expect(prepare).toHaveBeenCalledExactlyOnceWith("7");
+      fireEvent.pointerLeave(target);
+      fireEvent.focus(target);
+      expect(prepare).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a short list whole", () => {
     const rows = Array.from({ length: 7 }, (_, index) => row(`a${index}`));
     expect(visibleSubagentRows(rows, null, false)).toHaveLength(7);

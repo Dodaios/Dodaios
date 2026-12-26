@@ -52,7 +52,7 @@ MIN_OPTIONS: Final[int] = 2
 MAX_OPTIONS: Final[int] = 4
 
 #: Questions in one call — a short series, never a questionnaire.
-MAX_QUESTIONS: Final[int] = 4
+MAX_QUESTIONS: Final[int] = 6
 
 #: Cards per agent turn. A third ask in one turn gets the recommendations.
 MAX_ASKS_PER_TURN: Final[int] = 2

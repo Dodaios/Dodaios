@@ -16,6 +16,9 @@
  * (nothing below 12px), and icons only where a word would be worse.
  */
 
+@import "@fontsource/pixelify-sans/400.css";
+@import "@fontsource/pixelify-sans/600.css";
+
 .agent-section {
   /* Radius ladder: controls, rows, cards and menus, bubbles, composer, sheets. */
   --as-radius-xs: 6px;

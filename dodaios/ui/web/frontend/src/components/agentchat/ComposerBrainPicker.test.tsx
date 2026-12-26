@@ -102,26 +102,96 @@ describe("ComposerBrainPicker", () => {
     expect(optionValues(panel)).toEqual(["grok\u0001grok-5"]);
   });
 
-  it("keeps starred models under the star and remembers them", async () => {
+  it("filters providers and models by star, updates immediately, handles zero favorites, and persists across reload", async () => {
     const onChange = renderPicker();
     fireEvent.click(screen.getByTestId("composer-model"));
     let panel = await screen.findByTestId("composer-model-panel");
-    fireEvent.click(within(panel).getByTestId("composer-model-rail-favorites"));
+
+    // Star filter starts off; all providers and models are visible.
+    const favButton = () => within(panel).getByTestId("composer-model-rail-favorites");
+    expect(favButton().getAttribute("aria-pressed")).toBe("false");
+    expect(optionValues(panel)).toEqual(["claude\u0001", "claude\u0001opus"]);
+
+    // Turning on the filter with zero favorites shows the empty state and hides unstarred providers.
+    fireEvent.click(favButton());
+    expect(favButton().getAttribute("aria-pressed")).toBe("true");
     expect(within(panel).queryAllByRole("option")).toHaveLength(0);
+    expect(within(panel).queryByTestId("composer-model-rail-claude")).toBeNull();
+    expect(within(panel).queryByTestId("composer-model-rail-grok")).toBeNull();
     expect(panel.textContent).toContain("Star a model to keep it here");
 
-    fireEvent.click(within(panel).getByTestId("composer-model-rail-claude"));
+    // Turning the filter off restores full catalog access.
+    fireEvent.click(favButton());
+    expect(favButton().getAttribute("aria-pressed")).toBe("false");
+    expect(within(panel).getByTestId("composer-model-rail-claude")).toBeTruthy();
+    expect(within(panel).getByTestId("composer-model-rail-grok")).toBeTruthy();
+
+    // Star one Claude model; starring must not switch the active model.
     const stars = within(panel).getAllByTestId("composer-model-star");
     fireEvent.click(stars[1]);
-    // Starring is not picking.
     expect(onChange).not.toHaveBeenCalled();
     expect(JSON.parse(window.localStorage.getItem("jarvis.chat.favoriteModels") ?? "[]")).toEqual([
       "claude\u0001opus",
     ]);
 
-    fireEvent.click(within(panel).getByTestId("composer-model-rail-favorites"));
-    panel = screen.getByTestId("composer-model-panel");
+    // Turning the filter on shows only providers and models with stars, and scopes search to them.
+    fireEvent.click(favButton());
+    expect(favButton().getAttribute("aria-pressed")).toBe("true");
+    expect(window.localStorage.getItem("jarvis.chat.favoritesOnly")).toBe("true");
     expect(optionValues(panel)).toEqual(["claude\u0001opus"]);
+    expect(within(panel).queryByTestId("composer-model-rail-grok")).toBeNull();
+
+    fireEvent.change(within(panel).getByTestId("composer-model-search"), { target: { value: "grok" } });
+    expect(within(panel).queryAllByRole("option")).toHaveLength(0);
+    fireEvent.change(within(panel).getByTestId("composer-model-search"), { target: { value: "" } });
+    expect(optionValues(panel)).toEqual(["claude\u0001opus"]);
+
+    // Reopening the picker preserves the favorites filter.
+    fireEvent.keyDown(within(panel).getByTestId("composer-model-search"), { key: "Escape" });
+    fireEvent.click(screen.getByTestId("composer-model"));
+    panel = await screen.findByTestId("composer-model-panel");
+    expect(favButton().getAttribute("aria-pressed")).toBe("true");
+    expect(optionValues(panel)).toEqual(["claude\u0001opus"]);
+
+    // Unstarring the last favorite updates immediately without switching the active model.
+    fireEvent.click(within(panel).getByTestId("composer-model-star"));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(within(panel).queryAllByRole("option")).toHaveLength(0);
+    expect(panel.textContent).toContain("Star a model to keep it here");
+    expect(JSON.parse(window.localStorage.getItem("jarvis.chat.favoriteModels") ?? "[]")).toEqual([]);
+
+    // Turning the filter off again restores the full catalog.
+    fireEvent.click(favButton());
+    expect(optionValues(panel)).toEqual(["claude\u0001", "claude\u0001opus"]);
+  });
+
+  it("persists favorites and star filter state across remount (reload)", async () => {
+    const first = render(
+      <ComposerBrainPicker
+        value={"claude\u0001opus"}
+        groups={GROUPS}
+        sections={SECTIONS}
+        currentSection="claude"
+        onChange={vi.fn()}
+        ariaLabel="Model"
+        fallbackLabel="Model"
+        searchPlaceholder="Search models…"
+      />,
+    );
+    fireEvent.click(screen.getByTestId("composer-model"));
+    let panel = await screen.findByTestId("composer-model-panel");
+    fireEvent.click(within(panel).getAllByTestId("composer-model-star")[1]);
+    fireEvent.click(within(panel).getByTestId("composer-model-rail-favorites"));
+    expect(optionValues(panel)).toEqual(["claude\u0001opus"]);
+    first.unmount();
+
+    const onChange = renderPicker();
+    fireEvent.click(screen.getByTestId("composer-model"));
+    panel = await screen.findByTestId("composer-model-panel");
+    expect(within(panel).getByTestId("composer-model-rail-favorites").getAttribute("aria-pressed")).toBe("true");
+    expect(optionValues(panel)).toEqual(["claude\u0001opus"]);
+    expect(within(panel).queryByTestId("composer-model-rail-grok")).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
 
@@ -165,6 +235,17 @@ describe("ComposerBrainPicker local model offer", () => {
     await screen.findByTestId("composer-model-panel");
     expect(screen.queryByTestId("local-model-quickstart")).toBeNull();
   });
+
+  it("constrains the trigger button inside its shrinkable wrapper so long labels truncate instead of overlapping siblings", () => {
+    renderWith();
+    const trigger = screen.getByTestId("composer-model");
+    const wrapper = trigger.parentElement;
+    expect(wrapper).not.toBeNull();
+    expect(wrapper?.className).toContain("min-w-0");
+    expect(wrapper?.className).toContain("max-w-full");
+    expect(trigger.className).toContain("min-w-0");
+    expect(trigger.className).toContain("max-w-full");
+  });
 });
 
 describe("matchPreviews", () => {
@@ -185,8 +266,8 @@ describe("matchPreviews", () => {
 
   it("pairs by name, and a lone image on both sides by being alone", () => {
     const shot = new File(["x"], "shot.png", { type: "image/png" });
-    expect(matchPreviews([image("shot.png")], [shot])).toEqual({ "shot.png": "blob:1" });
-    expect(matchPreviews([image("chat-20261005.png")], [shot])).toEqual({ "chat-20261005.png": "blob:2" });
+    expect(matchPreviews([image("shot.png")], [shot])).toEqual({ "@shot.png": "blob:1" });
+    expect(matchPreviews([image("chat-20261005.png")], [shot])).toEqual({ "@chat-20261005.png": "blob:2" });
   });
 
   it("gives no picture when the pairing is ambiguous or there are no bytes", () => {

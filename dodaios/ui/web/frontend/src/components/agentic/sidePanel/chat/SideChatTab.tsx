@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { preloadLocalModel } from "@/lib/agentChatApi";
 import { joinProviderOptions } from "@/store/agentChat";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
+import { withOutbox } from "@/components/agentchat/outbox";
 import { DictationButton } from "@/components/agentchat/DictationButton";
 import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
@@ -62,6 +63,7 @@ export function SideChatTab() {
   const liveModels = useSideChatStore((state) => state.liveModels);
   const draft = useSideChatStore((state) => state.draft);
   const timeline = useSideChatStore((state) => state.timeline);
+  const outbox = useSideChatStore((state) => state.outbox);
   const sessions = useSideChatStore((state) => state.sessions);
   const activeSessionId = useSideChatStore((state) => state.activeSessionId);
   const activeSession = useSideChatStore((state) => state.activeSession);
@@ -93,7 +95,7 @@ export function SideChatTab() {
   }, [setMessage]);
   // Send during a dictation sends once the transcript is in the box.
   const sendRef = useRef<() => void>(() => undefined);
-  const dictation = useComposerDictation(setDictated, () => sendRef.current());
+  const dictation = useComposerDictation(setDictated, () => sendRef.current(), { ref: input, value: message });
 
   // Focusing when "Ask in side chat" or "Quote" stages a passage here (fresh mount or keepAlive switch).
   const lastQuoteFocus = useRef(0);
@@ -148,7 +150,8 @@ export function SideChatTab() {
   const hasFiles = files.attachments.length > 0;
   const canSend = (message.trim().length > 0 || hasQuotes || hasFiles || dictation.awaitingText)
     && !running && files.analyzing === 0 && Boolean(provider?.connected);
-  const started = timeline.items.length > 0;
+  const items = useMemo(() => withOutbox(timeline.items, outbox, activeSessionId), [timeline.items, outbox, activeSessionId]);
+  const started = items.length > 0;
 
   const send = useCallback(async () => {
     if (dictation.awaitingText) {
@@ -241,7 +244,7 @@ export function SideChatTab() {
       </header>
 
       {started
-        ? <ThreadTimeline items={timeline.items} sessionId={activeSessionId} bottomInset={0} tone="chat"
+        ? <ThreadTimeline items={items} sessionId={activeSessionId} bottomInset={0} tone="chat"
           onQuote={(selectedText) => { useComposerQuotesStore.getState().addQuote(SIDE_CHAT_QUOTE_KEY, selectedText); }} />
         : <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center" data-testid="side-chat-empty">
           <h2 className="text-xl font-medium text-foreground-strong">{t("ide_side_panel.chat.empty_title")}</h2>
@@ -254,9 +257,9 @@ export function SideChatTab() {
           <WinterComposerHat size="sm" />
           <div data-winter-composer="true" className="overflow-hidden rounded-3xl border border-border bg-card shadow-[0_8px_24px_-12px_rgb(var(--scrim-rgb)/0.5)] transition-colors focus-within:border-border-strong">
           {hasQuotes && <ComposerQuoteStrip quotes={quotes} onRemove={(id) => useComposerQuotesStore.getState().removeQuote(SIDE_CHAT_QUOTE_KEY, id)} className="px-3 pt-3" />}
-          {(hasFiles || files.analyzing > 0) && <div className="px-3 pt-3">
-            <ChatAttachmentStrip attachments={files.attachments} analyzing={files.analyzing}
-              onRemove={files.remove} previews={files.previews} look="thumbnail" />
+          {(hasFiles || files.pending.length > 0 || files.analyzing > 0) && <div className="px-3 pt-3">
+            <ChatAttachmentStrip attachments={files.attachments} pending={files.pending} analyzing={files.analyzing}
+              onRemove={files.remove} onRemovePending={files.removePending} previews={files.previews} look="thumbnail" />
           </div>}
           <textarea ref={input} value={message} rows={2} autoFocus
             onChange={(event) => setMessage(event.target.value)} onKeyDown={onKeyDown} onPaste={files.onPaste}

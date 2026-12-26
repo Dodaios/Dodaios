@@ -4,7 +4,7 @@
  * post all draw from the same dozen materials, which keeps program switches
  * and GPU memory flat however many objects the island grows.
  */
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 import { useWorldGeometries, useWorldMaterials, type WorldGeometries, type WorldMaterials } from "./worldMaterials";
 
@@ -18,7 +18,8 @@ const KitContext = createContext<Kit | null>(null);
 export function WorldKitProvider({ children }: { children: ReactNode }) {
   const g = useWorldGeometries();
   const m = useWorldMaterials();
-  return <KitContext.Provider value={{ g, m }}>{children}</KitContext.Provider>;
+  const value = useMemo(() => ({ g, m }), [g, m]);
+  return <KitContext.Provider value={value}>{children}</KitContext.Provider>;
 }
 
 export function useKit(): Kit {

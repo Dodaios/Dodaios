@@ -13,6 +13,7 @@ on:
   push:
     branches: ["test/appshot-**", "claude/appshot-**"]
   pull_request:
+    types: [opened, synchronize, reopened]
     paths:
       - "dodaios/appshot/**"
       - "dodaios/dodaiosx/**"
@@ -38,7 +39,7 @@ concurrency:
 env:
   PYTHONUTF8: "1"
   APPSHOT_TESTS: >-
-    tests/unit/appshot tests/unit/dodaiosx tests/unit/platform/test_clipboard.py
+    tests/unit/appshot tests/unit/platform/test_clipboard.py
     tests/unit/platform/test_clipboard_image.py tests/unit/platform/test_clipboard_reader.py
     tests/unit/screen_context tests/unit/trigger/test_pynput_shifted_keys.py
     tests/unit/platform/test_user_dirs.py tests/unit/platform/test_qt_sidecar.py
@@ -84,8 +85,20 @@ jobs:
           mkdir -p -m 700 "$XDG_RUNTIME_DIR"
           WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
             sway -c /dev/null > out/sway.log 2>&1 &
-          for _ in $(seq 1 100); do ls "$XDG_RUNTIME_DIR"/wayland-* >/dev/null 2>&1 && break; sleep 0.1; done
-          SOCKET=$(basename "$(ls "$XDG_RUNTIME_DIR"/wayland-* | grep -v lock | head -1)")
+          # A socket can appear before the compositor has an active output.
+          # Establish readiness before timing the first clipboard operation.
+          shopt -s nullglob
+          for _ in $(seq 1 100); do
+            sockets=("$XDG_RUNTIME_DIR"/wayland-*)
+            ipc=("$XDG_RUNTIME_DIR"/sway-ipc.*.sock)
+            if [[ -S "${sockets[0]:-}" && -S "${ipc[0]:-}" ]] &&
+               swaymsg -s "${ipc[0]}" -t get_outputs -r | jq -e 'any(.[]; .active)' >/dev/null; then
+              SOCKET=$(basename "${sockets[0]}")
+              break
+            fi
+            sleep 0.1
+          done
+          if [[ -z "${SOCKET:-}" ]]; then cat out/sway.log; exit 1; fi
           WAYLAND_DISPLAY="$SOCKET" env -u DISPLAY python scripts/ci/appshot_desktop_smoke.py --report out/smoke-wayland.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

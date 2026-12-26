@@ -1,188 +1,135 @@
-<!-- Living document. Change it only when the maintainer asks for an update. The steps
-     are in docs/positioning.md, "Updating the README". The one exception is the
-     contributors block: its workflow rewrites it. -->
 <p align="center">
-  <a href="https://dodaios.ai">
+  <a href="https://dodaios.ai/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-dark.svg" />
-      <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-light.svg" alt="Dodaios" width="96" />
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-dark.svg">
+      <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-light.svg" width="72" height="72" alt="Dodaios logo">
     </picture>
   </a>
 </p>
 
 <h1 align="center">Dodaios</h1>
 
+<h3 align="center">Stop managing your coding agents by hand.</h3>
+
 <p align="center">
-  <strong>Stop being the copy-paste glue between your AI tools.</strong><br />
-  One locally installed, open-source desktop assistant that directs every coding agent and model you already use.
+  <strong>Dodaios</strong> is your open-source personal AI agent for software development.<br>
+  Describe what you need by text or voice. It pulls earlier project decisions, writes repo-grounded briefs for Claude Code, Codex, Cursor CLI, and OpenCode on your own plans, keys, or local models, runs them in parallel, and brings the results back to one chat.
 </p>
 
 <p align="center">
-  <a href="https://dodaios.ai">dodaios.ai</a> ·
-  <a href="#the-problem">the problem</a> ·
-  <a href="#how-dodaios-solves-it">how it works</a> ·
-  <a href="#install">install</a> ·
-  <a href="#self-improvement">self-improvement</a> ·
-  <a href="#docs">docs</a> ·
-  <a href="https://discord.gg/x7USduHxbc">discord</a>
+  <a href="#install"><strong>Install</strong></a> ·
+  <a href="https://github.com/Dodaios/Dodaios/releases/latest">Download</a> ·
+  <a href="#why-dodaios">Why Dodaios</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="https://discord.gg/x7USduHxbc">Discord</a> ·
+  <a href="https://dodaios.ai/">Website</a>
 </p>
+
+![Dodaios desktop demo: the assistant briefs Codex to check speed settings across ten runners and Antigravity to add inline reply quotes, then brings both results back to the same chat.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
 
 <p align="center">
-  <sub>
-    English ·
-    <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md">简体中文</a> ·
-    <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md">日本語</a> ·
-    <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md">Español</a> ·
-    <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md">हिन्दी</a> ·
-    <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md">العربية</a> ·
-    <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md">Français</a> ·
-    <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md">বাংলা</a> ·
-    <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md">Português</a> ·
-    <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md">Русский</a> ·
-    <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md">Indonesia</a>
-  </sub>
+  <sub>Scripted walkthrough in the Dodaios desktop app: one assistant briefs two coding tools on separate tasks (speed-mode checks across ten runners and inline reply quotes) and brings both results back to the same chat.</sub>
 </p>
-
-<p align="center">
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-555555?labelColor=222222" alt="Apache 2.0 license" /></a>
-  <a href="https://github.com/Dodaios/Dodaios/releases/latest"><img src="https://img.shields.io/github/v/release/Dodaios/Dodaios?label=release&amp;labelColor=222222&amp;color=555555" alt="Latest release" /></a>
-  <a href="https://github.com/Dodaios/Dodaios/releases"><img src="https://img.shields.io/github/downloads/Dodaios/Dodaios/total?labelColor=222222&amp;color=555555" alt="Total downloads" /></a>
-  <a href="https://github.com/Dodaios/Dodaios/stargazers"><img src="https://img.shields.io/github/stars/Dodaios/Dodaios?labelColor=222222&amp;color=555555&amp;logo=github" alt="GitHub stars" /></a>
-  <a href="https://discord.gg/x7USduHxbc"><img src="https://img.shields.io/badge/discord-join-222222?logo=discord&amp;logoColor=white" alt="Discord" /></a>
-</p>
-
----
-
-https://github.com/user-attachments/assets/519f6172-fbfc-4d95-b128-40fad95adbbf
-
-<p align="center">
-  <sub>The 3-minute explainer: the copy-paste problem, three coding threads side by side in their own Git worktrees, a changelog written as a document, voice, permissions, local files and keys, and how to install.</sub>
-</p>
-
-## The problem
-
-If you work with AI all day, you probably already pay two or three AI companies — and still end up doing the coordination work by hand:
-
-- **You became the copy-paste glue.** Chat lives in one window, dictation in another, documents and slides in another, and each coding agent in its own terminal. Every model maker is building a walled app around its own models and its own account. None of them knows what happened in the others, so you re-explain the same project and carry context across windows yourself.
-- **Running coding agents in parallel gave you a second job.** Firing off three or four tasks means writing detailed briefs by hand, flipping between terminals to see who stalled, and double-checking diffs to be sure a coding agent didn't quietly skip a test, silence a lint rule or claim "done" while CI is red.
-- **Typing slows you down — and nothing carries over to tomorrow.** Explaining a change out loud takes fifteen seconds, yet most work still forces you back to a prompt box. And tomorrow you will write the same brief, give the same correction and run the same weekly chore all over again, because tools built for isolated prompts start from zero every time.
-- **Every "all-in-one" shortcut demands lock-in.** Pulling your workflow together usually means committing to one vendor's models, paying a markup on plans you already have, or putting your chats, memory and files inside someone else's cloud.
-
-## How Dodaios solves it
-
-Dodaios is a locally installed, open-source desktop app (and headless server) for Windows, macOS and Linux. Instead of replacing the models and coding agents you already pay for, it puts **one assistant you can talk to** in charge of all of them — in one local workspace where context stays shared.
-
-### Direct coding agents instead of babysitting terminals
-
-Speak the goal — by wake word, live spoken conversation or dictation into any app — or type whenever you prefer (wake word and dictation can run locally with no API key). The assistant turns your request into a codebase-grounded brief and runs up to **four coding threads side by side** in the built-in Agentic IDE, in isolated Git worktrees, teams of two to eight or over SSH on your own servers.
-
-You don't have to watch terminal scrollback or take a coding agent's word that it finished. Every order the assistant gives a coding agent is checked independently: Dodaios scans the diff for deleted or skipped tests, silenced lint checks or weakened gates, checks GitHub CI on the resulting commit, and returns a verdict before reporting back. [Coding run verification →](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md)
-
-### Keep every model and coding agent you already pay for — with zero lock-in
-
-No Dodaios account, no paid tier and no markup. Dodaios launches each coding agent's official CLI and you sign in yourself, so you can pick a different provider for chat, voice, computer use and coding — and swap any of them the day a better or cheaper model ships.
-
-Out of the box it works with **10 coding agents** (Claude Code, Codex, Cursor CLI, OpenCode, Kimi Code, GLM Coding Plan, Grok Build, Antigravity, DeepSeek Harness and Devin, plus custom CLIs) and **11 model provider families** (Claude, OpenAI, Google Gemini, xAI Grok, DeepSeek, OpenRouter, LiteLLM, Google Vertex AI, NVIDIA NIM, local Ollama and any OpenAI-compatible server).
-
-### Keep work moving after the code is written
-
-Real work doesn't stop at a pull request — you still need release slides, a spreadsheet, a browser check or a status update after you leave your desk. Instead of exporting context into four other apps, the same assistant creates editable docs, slides, sheets, analytics, whiteboards and clips (*nodes*), works inside a live built-in browser you can watch or take over, and acts across your desktop and connected tools (48 plugins plus any MCP server).
-
-Everything stays anchored to a readable, quote-backed memory of your work, keeps moving on standing tasks in the background, and stays reachable when you step away from your desk via your phone (served web app), Telegram or your own Slack app.
-
-### Stop repeating yourself — without trusting blind self-editing
-
-When you repeat the same request on three different days, keep a weekly habit or give the same correction twice, Dodaios notices the pattern in your own work and builds the smallest helper that removes the repetition — a memory note, skill, routine or dedicated society agent — live on trial with one-click undo. [Self-building loop →](https://github.com/Dodaios/Dodaios/blob/main/docs/self-build.md)
-
-While you are away, Dodaios also tunes its own memory recall, prompt lines and coding-agent steering on tasks built from your own past pull requests, memory and messages — without training or fine-tuning any model. An assistant that grades itself can talk itself into regressions, so every change is decided by a fixed judge kernel it cannot edit. To our knowledge, Dodaios is the first open-source desktop agent whose changes to itself are decided by measurement on your own past work. [Self-improvement →](#self-improvement)
-
----
-
-**Built by shipping with itself:** Dodaios is developed the same way it works — one person directing coding agents through the same checks and merge queue: **1,665+ merged pull requests** (1,553 from the maintainer's account) and **73 releases** since 31 May 2026.
 
 ## Install
 
-**macOS and Linux:**
+**macOS / Linux**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash
 ```
 
-**Windows (PowerShell):**
+**Windows (PowerShell)**
 
 ```powershell
 irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex
 ```
 
-Start the desktop app:
+**Direct installers:** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage)
 
-```bash
-dodaios            # start the desktop app
-dodaios update     # install the newest release
+[Installer source](https://github.com/Dodaios/Dodaios/tree/main/install) · [Manual setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Headless Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
+
+Open Dodaios from your applications menu or launch the desktop app from a terminal:
+
+```sh
+dodaios
 ```
 
-On first start you name your assistant (also your wake word), connect any subscription, API key or local Ollama model, and pick how you want to talk to it.
+Requires 64-bit [Windows, macOS (with Xcode Command Line Tools), or glibc-based Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md), Python 3.11–3.14, and Git. Windows installers are not yet code-signed ([code-signing policy](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)).
 
-**Desktop installers, `pipx` and servers:**
-[Windows `.exe`](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) ·
-[macOS Apple Silicon `.dmg`](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) ·
-[macOS Intel `.dmg`](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) ·
-[Linux `.AppImage`](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage) ·
-`pipx install dodaios` ·
-`dodaios serve` *(browser UI for a headless server)*
+## Why Dodaios
 
-<details>
-<summary>Platform support, checksums and headless Linux</summary>
+Running five coding-agent tabs side by side still leaves you as the full-time project manager: repeating yesterday's decisions, writing prompts by hand, switching windows, and checking whether each tool actually tested what it changed.
 
-- **Platforms:** 64-bit Windows, macOS and glibc-based Linux (`x86_64` and `arm64`, Python 3.11–3.14 and Git; GPU optional). Windows 11 currently has the recorded live sign-off.
-- **Checksums & signing:** Every release publishes SHA-256 checksums in `installers-SHA256SUMS.txt`. Installers are not code-signed yet ([code signing policy](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)).
-- **Headless server:**
-  ```bash
-  curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash -s -- --headless
-  dodaios serve
-  ```
-- Guides: [Install guide](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Platform support](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md) · [Headless VPS deployment](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
+Dodaios sits one layer above your coding tools and keeps the full Agentic IDE right beside the chat.
 
-</details>
+- **One assistant that remembers, clarifies, and delegates.** Describe a change by text or voice. The assistant looks up earlier project decisions in its [conversation log](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md), asks a focused question when requirements are ambiguous, writes [repo-grounded briefs](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) with real file paths and test commands, dispatches your coding tools, and reports back in the same thread.
+- **Full Agentic IDE in the same window.** Click any delegated task to inspect its live [coding thread](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md), compare up to four threads side by side, read diffs, run tests in the terminal grid, isolate edits in Git worktrees, or review pull requests in [Code Review](https://github.com/Dodaios/Dodaios/blob/main/docs/code-review.md). Switching views never stops a running tool.
+- **Multi-model Team Threads.** Give one prompt to 2–8 coding agents across different model families in a [Team Thread](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-team-threads.md). An app-level coordinator runs independent plans, mutual critiques, a shared master plan, implementation, and cross-model review until every reviewer explicitly approves, with no manual copy-pasting between models.
+- **Your subscriptions, API keys, or local models.** Dodaios drives each coding CLI through its own official binary, keeping its native tools, skills, MCP servers, and logins. Switch providers mid-thread with automatic context handover (including optional failover on rate limits), or run locally with [Ollama](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) models clearly labeled local vs. cloud.
+- **Diff checks, not just "all tests passed".** For runs the assistant delegates, [coding-run verification](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) records the commit, CLI version, and diff, scans for weakened or deleted checks, and fetches GitHub check status for that commit before you merge.
+- **Voice, phone, and remote machines.** [Dictate](https://github.com/Dodaios/Dodaios/blob/main/docs/product/everyday-use/dictation.md) with optional offline local speech recognition (NVIDIA Parakeet), pair your phone via QR code with the [mobile web app](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md) to approve commands and follow progress on the go, or hand off uncommitted work over SSH with [session handoff](https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md).
 
-## Self-improvement
+## Works with
 
-Most tools never adapt to your codebase or habits unless you hand-edit prompts — while an assistant that rewrites itself unchecked quietly introduces regressions. Dodaios tunes its own settings, prompt lines and coding-agent steering from your own past pull requests, memory and messages — without training or fine-tuning any model. Proposals are evaluated by a fixed judge kernel that the assistant cannot edit, across four splits (40 % practice, 25 % deciding, 15 % re-check, 20 % sealed). A change stays only when it is measurably better, or as good and at least 5 % cheaper on at least 30 deciding tasks. Inspect every change and use **Stop**, **Take back** or **Lock** on the **Self-improvement** page.
+| Category | Supported out of the box |
+| --- | --- |
+| **Coding CLIs (10)** | Claude Code, OpenAI Codex, Cursor CLI, OpenCode, Kimi Code, GLM Coding Plan *(runs Claude Code)*, Grok Build, Antigravity, DeepSeek Harness, Devin |
+| **Model providers (11)** | OpenAI, Anthropic, Google Gemini, Vertex AI, xAI, DeepSeek, OpenRouter, NVIDIA NIM, LiteLLM, [Ollama](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) *(local & cloud)*, Local OpenAI-compatible servers |
 
-Reproduce the offline seed benchmark (150 memories, 330 messages, zero model calls):
+The same workspace also includes docs, decks, sheets, and whiteboards ([nodes](https://github.com/Dodaios/Dodaios/blob/main/docs/nodes.md)), browser automation, and measured prompt and routing tuning ([learning](https://github.com/Dodaios/Dodaios/blob/main/docs/dodaios-learning.md)). See the full [feature tour](https://github.com/Dodaios/Dodaios/blob/main/docs/feature-tour.md).
 
-```bash
-python -m dodaios.rsi.bench                                                   # as shipped
-python -m dodaios.rsi.night --sandbox --nights 6                              # 6 learning rounds
-python -m dodaios.rsi.night --sandbox --plant recall.min_score=12 --nights 6  # recover from planted fault
-```
+## Quick start
 
-Measured 25–29 November 2026 on 54 sealed tasks: memory prompt text dropped **40 %** (116 → 70 tokens) with no measured loss of accuracy (**0.815 → 0.926**, range -4.0 to +29.5 points, so we report "no loss", not "better"), and across all four seed runs the judge declined **20 of 24** proposals. Learning rounds run only while you are away, only on a subscription or local model (never on a pay-per-token API key), and never past 20 % of a usage window.
-
-**Current limits:** Dodaios does not yet write lessons from failed runs, revise skills by measurement, improve its own learners or edit its own source code. First-move and coding-brief judges still need more real-use tasks before deciding automatically. Tracked in [issue #1921](https://github.com/Dodaios/Dodaios/issues/1921).
+1. **Launch Dodaios** from your applications menu or run `dodaios` in a terminal.
+2. **Connect a model and a coding CLI** in [first-run setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md). Add an API key, sign in to an existing CLI (`claude`, `codex`, etc.), or pick a local Ollama model.
+3. **Open a trusted repository and give it a real task.** For a read-only first run, choose **Plan** mode and ask the assistant to trace a bug or review an open branch without editing files.
 
 ## Good to know
 
-- **Plans & keys:** Dodaios sells no model access and never signs in for you. It starts each coding agent's official command-line tool and you sign in yourself (for example, Claude Code requires a paid Claude plan, GLM Coding Plan runs Claude Code against Z.ai, and four agents run on API keys). Your use of each service follows that service's own terms. [Providers and API keys →](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md)
-- **Local data & privacy:** Chats, memory, documents (nodes), settings and learned tuning stay as files on your computer. A model or connected service receives only what it needs for its part of a request. Signing in to the Google, Slack or Figma plugin goes through a small OAuth token service run by the project. [Privacy and local data →](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)
-- **Permissions & safety:** A new chat starts at **Bypass permissions**, where nothing asks. In asking modes, moving money, handling credentials, permanent deletion and first contact with someone new always wait for your confirmation. [Safety and approvals →](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md)
-- **Preview features:** Two plugins have passed a recorded end-to-end run; most others carry a Preview badge. Phone calls (own Twilio number) are an early preview. The phone app is a web app served by your computer. In Slack, only the owner of the Slack app receives answers.
+**Do you resell tokens or require an account?**  
+No. Dodaios is free and open source under Apache 2.0, with no Dodaios account and no paid tier. It runs each coding CLI's official binary using the plans, API keys, or local models you already have. Your use of each provider follows that provider's terms.
 
-## Docs
+**What stays local and what leaves my computer?**  
+Chats, memory, docs/decks/sheets/whiteboards (nodes), run records, and settings stay as files on your computer ([local data and privacy](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)). Cloud models, remote transcription, and connected CLIs receive the context needed for their part of a request. Optional Google, Slack, and Figma sign-ins use the project's OAuth token service. Fully offline inference works with a downloaded Ollama model and local speech recognition.
 
-Searchable inside the app under **Docs**, or directly in the repository:
-[Feature tour](https://github.com/Dodaios/Dodaios/blob/main/docs/feature-tour.md) ·
-[First-run setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md) ·
-[Troubleshooting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) ·
-[Architecture](https://github.com/Dodaios/Dodaios/blob/main/docs/architecture-overview.md) ·
-[Self-improvement](https://github.com/Dodaios/Dodaios/blob/main/docs/self-improvement.md) ·
-[Self-building loop](https://github.com/Dodaios/Dodaios/blob/main/docs/self-build.md) ·
-[Safe self-improvement](https://github.com/Dodaios/Dodaios/blob/main/docs/self-change.md) ·
-[Coding run verification](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md)
+**What stops the assistant or a coding CLI from doing something destructive?**  
+New chats start in **Bypass permissions**, where nothing pauses unless a hard block triggers. Switch to [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md) to approve edits, shell commands, and high-risk actions (money, credentials, permanent deletion, first contact). Each coding CLI keeps its own [permission settings](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md).
 
-## Contributing
+**What is still rough?**  
+Dodaios is in active beta (`v7.3.1`). Windows installers are not yet code-signed so SmartScreen warns on first launch, macOS and Linux receive less automated testing than Windows 11, long conversation recall relies on summarization and can miss older wording, and only runs delegated by the assistant go through diff verification.
 
-Fixes, tests, platform reports and documentation are welcome. Read the [contributing guide](https://github.com/Dodaios/Dodaios/blob/main/.github/CONTRIBUTING.md) and, if you are a coding agent working in this repository, read [`AGENTS.md`](https://github.com/Dodaios/Dodaios/blob/main/AGENTS.md) before making changes. Questions and ideas go to [Discord](https://discord.gg/x7USduHxbc).
+## Documentation
+
+| I want to… | Guide |
+| --- | --- |
+| Connect subscriptions, keys, or Ollama | [Providers and API keys](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md) · [Local models](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) |
+| Run parallel or multi-model coding threads | [Threads and workspaces](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md) · [Team threads](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-team-threads.md) |
+| Inspect briefs, recall, and verification | [Agent briefs](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) · [Conversation recall](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) · [Verification](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) |
+| Use voice, phone, or SSH handoff | [Voice](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/start-your-first-voice-conversation.md) · [Mobile companion](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md) · [Session handoff](https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md) |
+| Check CLI commands, security, or fixes | [CLI reference](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md) · [Troubleshooting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) · [Security](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md) |
+
+<details>
+<summary>Other languages</summary>
+
+[简体中文](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md) · [Español](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md) · [हिन्दी](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md) · [العربية](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md) · [Français](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md) · [বাংলা](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md) · [Português (Brasil)](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md) · [Русский](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md) · [Bahasa Indonesia](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md) · [日本語](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md)
+
+</details>
+
+## Development
+
+To run the test suite from source, install Git, Python 3.11–3.14, and [uv](https://docs.astral.sh/uv/):
+
+```bash
+git clone https://github.com/Dodaios/Dodaios.git
+cd Dodaios
+uv sync --frozen --extra dev --no-editable
+uv run --no-sync python -m pytest tests/contract/test_workspace_chat_threads.py
+```
+
+[Contributing guide](https://github.com/Dodaios/Dodaios/blob/main/.github/CONTRIBUTING.md) · [Report a bug](https://github.com/Dodaios/Dodaios/issues/new/choose) · [Discussions](https://github.com/Dodaios/Dodaios/discussions) · [Discord](https://discord.gg/x7USduHxbc)
+
+## Contributors
 
 <!-- contributors:start -->
 
@@ -194,4 +141,4 @@ Fixes, tests, platform reports and documentation are welcome. Read the [contribu
 
 ## License
 
-Licensed under the [Apache License 2.0](https://github.com/Dodaios/Dodaios/blob/main/LICENSE) ([NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE), [trademark policy](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/TRADEMARK.md), [sponsors](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/SPONSORS.md)). Dodaios is an independent project; supporting a tool or model does not imply its maker's endorsement. Formerly Personal Jarvis ([why the name changed](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/)).
+[Apache License 2.0](https://github.com/Dodaios/Dodaios/blob/main/LICENSE) · Formerly *Personal Jarvis* ([rename note](https://dodaios.ai/renamed/)).

@@ -99,4 +99,22 @@ describe("source audio to device to transcript", () => {
     expect(audibleContextTime(context as AudioContext)).toBe(0);
     expect(audibleContextTime({ ...context, getOutputTimestamp: undefined } as unknown as AudioContext)).toBe(4.79);
   });
+
+  it("bridges sub-2ms resampling gaps and updates unplayed cues on turn calibration", () => {
+    const tracker = new TimedSpeechTracker();
+    tracker.text(cue("cal", "One", 0, 500, 0));
+    tracker.text(cue("cal", "One two", 500, 1800, 3));
+    // Sub-2ms rounding gap between consecutive resampled spans does not freeze.
+    tracker.played([{ startMs: 0, endMs: 499.4 }, { startMs: 500.4, endMs: 900 }]);
+    expect(readTimedSpeechPlayback("cal")?.chars).toBe(7);
+    // Re-calibrated unplayed tail cue tightens to actual audio end.
+    const tracker2 = new TimedSpeechTracker();
+    tracker2.text(cue("tight", "One", 0, 300, 0));
+    tracker2.text(cue("tight", "One two", 300, 2000, 3));
+    tracker2.played([{ startMs: 0, endMs: 300 }]);
+    expect(readTimedSpeechPlayback("tight")?.chars).toBe(3);
+    tracker2.text(cue("tight", "One two", 300, 700, 3));
+    tracker2.played([{ startMs: 300, endMs: 700 }]);
+    expect(readTimedSpeechPlayback("tight")?.chars).toBe(7);
+  });
 });

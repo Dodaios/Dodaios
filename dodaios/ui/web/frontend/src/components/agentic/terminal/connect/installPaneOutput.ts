@@ -2,14 +2,30 @@ import { clearTuiCanvasFill } from "../../terminalGlass";
 import { createLightPaneInk } from "../../terminalLightInk";
 import { boxOnScreen, OffscreenBuffer, PARKED_RECHECK_MS } from "../../offscreenBuffer";
 import { wakePresentedRenderer } from "../../presentedRenderer";
+import { schedulePaneSetup } from "../../paneSetupQueue";
 import { FULL_SCREEN_ERASE_SCAN_TAIL, hasFullScreenErase } from "../../terminalRepaint";
 import { captureTerminalViewport, restoreTerminalViewport, REBUILD_QUIET_MS, REBUILD_SETTLE_MAX_MS, REPAINT_WAIT_MAX_MS, PaneStatus } from "../paneShared";
 import type { PaneState, PanePorts } from "./paneRuntime";
 import type { mountTerminal } from "./mountTerminal";
 
+/**
+ * The largest piece of one write handed to xterm at a time.
+ *
+ * xterm parses each `write()` whole, in the task it is taken in, and only
+ * yields between writes (after about 12 ms of them). A replay is ONE write of
+ * the agent's entire scrollback — up to 10,000 rows, a megabyte or more of
+ * escape-laden text — and parsed whole it is one long block of the main
+ * thread per pane, while the grid it belongs to is trying to appear. Handed
+ * over in slices it is the same bytes in the same order, and the browser gets
+ * the thread back between them. Small enough that one slice of SGR-heavy
+ * output parses well inside a frame; large enough that ordinary live output,
+ * which arrives in far smaller chunks, is never cut at all.
+ */
+export const WRITE_SLICE_CHARS = 32 * 1024;
+
 export function installPaneOutput(p: PanePorts, s: PaneState, a: ReturnType<typeof mountTerminal>) {
   const { container, onStatusRef, appearanceRef, activeRef, visibilityRef, statusRef, setVisibleStatus, setStatusDetail, setPainted, setTailReady, replayCurtainRef, preservedViewportRef, replayGenerationRef, replayRevealFrameRef, settleRebuildRef, armCurtainWatchdog } = p;
-  const { term, synchronizedOutput, measurable } = a;
+  const { term, synchronizedOutput, measurable, renderer } = a;
   const report = (status: PaneStatus, detail?: string) => {
     statusRef.current = status;
     setVisibleStatus(status);
@@ -83,6 +99,8 @@ export function installPaneOutput(p: PanePorts, s: PaneState, a: ReturnType<type
 
   /** This pane's light-ground re-inker; it tracks the CLI's faint state. */
   const lightInk = createLightPaneInk();
+  /** Writes handed to xterm in slices whose last slice has not parsed yet. */
+  s.slicedWrites = 0;
 
   /** Hand bytes to xterm, keeping the count of what is still being parsed. */
   const writeToTerminal = (text: string, afterWrite?: () => void) => {
@@ -91,12 +109,41 @@ export function installPaneOutput(p: PanePorts, s: PaneState, a: ReturnType<type
     // glass this pane sits on. Default-background those fills here, on
     // the way into xterm — see ./terminalGlass. A light pane also re-inks
     // the dark-theme truecolor most CLIs paint — see ./terminalLightInk.
+    // Both run over the whole text first: they rewrite escape sequences,
+    // and a slice boundary may fall in the middle of one.
     const glass = clearTuiCanvasFill(text);
-    term.write(appearanceRef.current === "light" ? lightInk(glass) : glass, () => {
+    const inked = appearanceRef.current === "light" ? lightInk(glass) : glass;
+    const parsed = () => {
       s.parsing = Math.max(0, s.parsing - 1);
       afterWrite?.();
       // The parser is between chunks — the one safe moment to reflow.
       if (s.parsing === 0) s.resumeResize?.();
+    };
+    if (inked.length <= WRITE_SLICE_CHARS) {
+      term.write(inked, parsed);
+      return;
+    }
+    // Sliced (see WRITE_SLICE_CHARS). Still one write to everything else:
+    // `s.parsing` is counted once and released by the LAST slice,
+    // `slicedWrites` keeps a deferred resize from landing between two slices
+    // (see `deferResize`), and the pane's frames are held until the last
+    // slice has parsed, so the screen changes once, as it did for one write —
+    // no frame of a half-parsed replay is ever drawn, behind its curtain or not.
+    s.slicedWrites += 1;
+    const releaseFrames = synchronizedOutput.hold();
+    let at = 0;
+    while (inked.length - at > WRITE_SLICE_CHARS) {
+      let end = at + WRITE_SLICE_CHARS;
+      // Never between the two halves of a surrogate pair.
+      const last = inked.charCodeAt(end - 1);
+      if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+      term.write(inked.slice(at, end));
+      at = end;
+    }
+    term.write(inked.slice(at), () => {
+      s.slicedWrites = Math.max(0, s.slicedWrites - 1);
+      releaseFrames();
+      parsed();
     });
   };
 
@@ -128,6 +175,31 @@ export function installPaneOutput(p: PanePorts, s: PaneState, a: ReturnType<type
     }, due);
   };
 
+  /** The GPU context this pane asked to have back, while it waits its turn. */
+  let cancelUnpark: (() => void) | null = null;
+  /**
+   * Tell the renderer the pane is being looked at. A pane that still holds its
+   * WebGL context only says so; one that gave it to a pane on screen while it
+   * was parked takes one back in its turn (see ../../paneSetupQueue): a whole
+   * workspace returning at once would otherwise create every context in the
+   * same task. Never in this task, either — the workspace being left is parked
+   * by the same commit, possibly after this pane, and its contexts are the
+   * ones to take. Until then the pane draws with the renderer it has: canvas,
+   * or xterm's own DOM renderer after it gave its context away.
+   */
+  const unparkRenderer = () => {
+    if (renderer.kind === "webgl") {
+      renderer.unpark();
+      return;
+    }
+    if (cancelUnpark) return;
+    cancelUnpark = schedulePaneSetup(() => {
+      cancelUnpark = null;
+      if (s.disposed || !paneVisible) return;
+      renderer.unpark();
+    }, false);
+  };
+
   const showPane = (afterFlush?: () => void) => {
     // The Verse window is a reader even while the IDE tile is off the stage.
     if (!activeRef.current && !s.presentedHost) return;
@@ -138,12 +210,14 @@ export function installPaneOutput(p: PanePorts, s: PaneState, a: ReturnType<type
     if (s.presentedHost && s.awaitingSizeReport && measurable()) {
       s.awaitingSizeReport = false;
     }
-    if (paneVisible) {
+    const wasVisible = paneVisible;
+    paneVisible = true;
+    unparkRenderer();
+    if (wasVisible) {
       if (s.awaitingSizeReport) afterFlush?.();
       else flushHeld(afterFlush);
       return;
     }
-    paneVisible = true;
     // Held output waits for the size report (see `awaitingSizeReport`); its
     // deadline flush is still armed, so waiting cannot freeze the pane.
     if (s.awaitingSizeReport) afterFlush?.();
@@ -153,6 +227,11 @@ export function installPaneOutput(p: PanePorts, s: PaneState, a: ReturnType<type
   const parkPane = () => {
     if (s.presentedHost) return;
     paneVisible = false;
+    // Its GPU context becomes the first to go when a pane on screen needs
+    // one — and is kept, with nothing to rebuild, if none does.
+    cancelUnpark?.();
+    cancelUnpark = null;
+    renderer.park();
     // The next chunk of output measures immediately rather than waiting out
     // an interval that started before this pane was even parked.
     parkedCheckedAt = 0;
@@ -474,5 +553,9 @@ export function installPaneOutput(p: PanePorts, s: PaneState, a: ReturnType<type
     // an ordinary quiet window.
     if (curtain && awaitRepaint) repaintPending = true;
   };
-  return { report, cancelHoldTimer, writeToTerminal, flushHeld, showPane, parkPane, visibility, revealIfOnScreen, clearSettleTimers, settleRebuild, writeToPane, replayToPane };
+  const cancelRendererUnpark = () => {
+    cancelUnpark?.();
+    cancelUnpark = null;
+  };
+  return { report, cancelHoldTimer, cancelRendererUnpark, writeToTerminal, flushHeld, showPane, parkPane, visibility, revealIfOnScreen, clearSettleTimers, settleRebuild, writeToPane, replayToPane };
 }

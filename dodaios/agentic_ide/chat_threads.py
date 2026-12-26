@@ -78,13 +78,30 @@ _NEWS: Final[frozenset[str]] = frozenset(
 )
 
 
-def spawn_mode(raw: object) -> str:
-    """``chat`` unless the request names the grid.
+def default_spawn_mode() -> str:
+    """Which mode opens a new coding agent when the request does not say.
+
+    Follows whichever Agentic-IDE view (Chat or Grid) the person is currently
+    working in or used last, falling back to :data:`SPAWN_DEFAULT` before any
+    choice was recorded.
+    """
+    from . import ui_prefs
+
+    return ui_prefs.ide_view()
+
+
+def spawn_mode(raw: object, *, default: str | None = None) -> str:
+    """Resolve the requested mode, or fall back to the active/last-used IDE view.
 
     Never raises: one creation is allowed per request, so a mode the app could
     not read must still open the agent, in the default mode.
     """
-    return _MODE_WORDS.get(str(raw or "").strip().casefold(), SPAWN_DEFAULT)
+    key = str(raw or "").strip().casefold()
+    if key in _MODE_WORDS:
+        return _MODE_WORDS[key]
+    if default is not None:
+        return _MODE_WORDS.get(str(default).strip().casefold(), SPAWN_DEFAULT)
+    return default_spawn_mode()
 
 
 def is_thread(terminal_id: object) -> bool:
@@ -121,6 +138,12 @@ def _default_chat() -> Any:
 def _clip(text: str, limit: int) -> str:
     text = (text or "").strip()
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _local_folder(session: Any) -> str:
+    if getattr(session, "computer_id", ""):
+        return ""
+    return str(getattr(session, "cwd", "") or "")
 
 
 @dataclass(slots=True)
@@ -235,17 +258,31 @@ class ChatThreads:
     def default_provider(self, service: Any, fallback_cli: str | None) -> Any | None:
         """The coding agent for a request that names none.
 
-        The one the person's newest thread runs on, as a new thread in the IDE
-        starts; else ``fallback_cli``, the first coding CLI installed here.
+        Ranks installed coding CLIs by active subscription/auth, recent usage
+        history, memory preferences, and live quota/cooldown health so
+        exhausted providers are skipped in favor of healthy frontier ones.
         """
-        from dodaios.agent_chat.catalog import provider_row
+        from .default_selection import select_default_coding_agent
 
-        for session in service.store.list_sessions(limit=20, surface=THREAD_SURFACE):
-            row = provider_row(session.provider)
-            picked = chat_provider(row.agent) if row is not None and row.agent else None
-            if picked is not None:
-                return picked
+        picked = select_default_coding_agent(
+            service=service, fallback_cli=fallback_cli, chat_only=True
+        )
+        if picked is not None and picked.row is not None:
+            return picked.row
         return chat_provider(fallback_cli)
+
+    def default_model_for(
+        self,
+        row: Any,
+        *,
+        service: Any | None = None,
+        live: Any | None = None,
+        folder: str = "",
+    ) -> str:
+        """Smart default model for ``row`` when the user did not name one."""
+        from .default_selection import select_default_model
+
+        return select_default_model(row, service=service, live=live, folder=folder)
 
     # -------------------------------------------------------------- create
 
@@ -347,12 +384,119 @@ class ChatThreads:
             cli=str(getattr(provider, "agent", "") or ""),
             model=str(session.model or getattr(provider, "default_model", "") or ""),
             effort=str(session.effort or ""),
-            folder=str(session.cwd or ""),
+            folder=_local_folder(session),
             first_order=not any((e.get("payload") or {}).get("author") for e in messages),
             # A thread an agent opened, and one that is still empty, gets the
             # standing rules from its runner (``dodaios.briefs.standing``).
             system_channel=bool(session.started_by) or not messages,
         )
+
+    @staticmethod
+    def _busy_refusal(can_steer: bool, *, interrupted: bool = False) -> dict[str, Any]:
+        return {
+            "status": "not_accepted",
+            "reason": "The thread is in a turn; nothing was sent.",
+            "busy": True,
+            **({"interrupted": True} if interrupted else {}),
+            "input_written": False,
+            "completed": False,
+            "while_busy_options": {"steer": can_steer, "interrupt": True, "queue": True},
+            "next": (
+                "Decide whether to send directly now or queue for after this turn: "
+                + (
+                    "while_busy='steer' sends directly into the running turn without stopping it; "
+                    if can_steer
+                    else ""
+                )
+                + "while_busy='interrupt' stops the running turn and delivers immediately; "
+                "while_busy='queue' adds it to the thread's follow-up queue for when the turn ends."
+            ),
+        }
+
+    async def _steer_order(
+        self, service: Any, session_id: str, prompt: str, images: tuple[Any, ...], brief: Any,
+    ) -> dict[str, Any]:
+        from dodaios.core.image_references import ImageReferenceError
+
+        try:
+            image_brief, pictures, receipts = await self.prepare_images(session_id, images)
+        except ImageReferenceError as exc:
+            logger.debug("Chat threads: image unavailable for steering, returning a refusal")
+            return {
+                "status": "not_accepted",
+                "reason": str(exc),
+                "input_written": False,
+                "completed": False,
+            }
+        text = str(getattr(brief, "text", "") or prompt) + image_brief
+        kwargs: dict[str, Any] = {}
+        if text != prompt:
+            kwargs["display_text"] = prompt
+        if brief is not None:
+            kwargs["author"] = self._author(service)
+        if pictures:
+            kwargs["attachments"] = [_picture_row(item) for item in pictures]
+        if not await service.steer(session_id, text, **kwargs):
+            return self._busy_refusal(True)
+        return {
+            "status": "accepted",
+            "submitted": True,
+            "input_written": True,
+            "completed": False,
+            "mid_turn": True,
+            **({"images": receipts} if receipts else {}),
+            "note": "Handed directly to the running turn; the agent takes it at its next step.",
+        }
+
+    async def _handle_busy(
+        self,
+        service: Any,
+        session_id: str,
+        prompt: str,
+        images: tuple[Any, ...],
+        when_busy: str,
+        from_queue: bool,
+        brief: Any,
+    ) -> dict[str, Any] | None:
+        """Resolve busy/waiting state before sending; ``None`` means proceed now."""
+        from dodaios.agent_chat import send_queue
+
+        running = service.is_running(session_id)
+        waiting = not from_queue and send_queue.has_waiting(service, session_id)
+        if not (running or waiting):
+            return None
+        can_steer = bool(service.can_steer(session_id)) if running else False
+        if when_busy == "steer" and running and can_steer:
+            return await self._steer_order(service, session_id, prompt, images, brief)
+        if when_busy == "interrupt":
+            if service.is_running(session_id):
+                if not await service.cancel(session_id):
+                    await service.seal_stopped_turn(session_id)
+            running = service.is_running(session_id)
+            waiting = False
+        if running or waiting:
+            return self._busy_refusal(can_steer, interrupted=when_busy == "interrupt")
+        return None
+
+    async def prepare_images(
+        self, session_id: str, images: tuple[Any, ...]
+    ) -> tuple[str, list[Any], list[dict[str, Any]]]:
+        """Materialize ``images`` into the thread's folder for delivery or queued preview."""
+        if not images:
+            return "", [], []
+        from dodaios.agent_chat.catalog import provider_row
+
+        from .visual_handoff import prepare
+
+        service = self._chat()
+        session = service.store.get_session(session_id)
+        if session is None or session.surface != THREAD_SURFACE:
+            return "", [], []
+        provider = provider_row(session.provider)
+        place = _ImagePlace(
+            folder=session.cwd, agent=provider.agent if provider is not None else ""
+        )
+        return await prepare(place, place, images)
 
     async def send(
         self,
@@ -364,12 +508,15 @@ class ChatThreads:
         images: tuple[Any, ...] = (),
         when_busy: str = "refuse",
         brief: Any = None,
+        prepared_images: tuple[str, list[Any], list[dict[str, Any]]] | None = None,
+        _from_queue: bool = False,
     ) -> dict[str, Any]:
         """Submit a turn in a thread; the receipt acknowledges delivery.
 
         A thread in a turn takes nothing unless ``when_busy`` says how: ``steer``
         hands the message to the running turn (the CLIs that read input
-        mid-turn), ``interrupt`` stops the turn and then sends.
+        mid-turn), ``interrupt`` stops the turn and then sends, and ``queue``
+        is handled by the orchestrator when this method reports ``busy=True``.
 
         ``brief`` is the order's delivery when it passed the shared check
         (``dodaios.briefs.handoff.Delivery``): the agent reads its assembled
@@ -387,35 +534,13 @@ class ChatThreads:
                 "reason": "That chat thread no longer exists; read status for the open ones.",
                 "input_written": False,
             }
-        if service.is_running(session_id):
-            can_steer = bool(service.can_steer(session_id))
-            if when_busy == "steer" and can_steer and not images:
-                if await service.steer(session_id, prompt):
-                    return {
-                        "status": "accepted", "submitted": True, "input_written": True,
-                        "completed": False, "mid_turn": True,
-                        "note": "Handed to the running turn; the agent takes it at its next "
-                                "step.",
-                    }
-            if when_busy == "interrupt":
-                if not await service.cancel(session_id):
-                    await service.seal_stopped_turn(session_id)
-            if service.is_running(session_id):
-                return {
-                    "status": "not_accepted",
-                    "reason": "The thread is in a turn; nothing was sent.",
-                    "busy": True,
-                    "input_written": False,
-                    "completed": False,
-                    "while_busy_options": {"steer": can_steer, "interrupt": True, "queue": False},
-                    "next": "Only when the USER is correcting or redirecting this running "
-                            "work, resend with while_busy='interrupt' (stops the turn, keeps "
-                            "the thread, then delivers)"
-                            + (" or while_busy='steer' (reaches the running turn)."
-                               if can_steer else ".")
-                            + " A new or unrelated task waits or goes to another agent.",
-                }
+        busy_reply = await self._handle_busy(
+            service, session_id, prompt, images, when_busy, _from_queue, brief
+        )
+        if busy_reply is not None:
+            return busy_reply
         if service.pending_questions(session_id):
+            state = await asyncio.to_thread(self._state, service, session_id)
             return {
                 "status": "not_accepted",
                 "reason": "The thread waits for an answer to its question. Answer it with "
@@ -423,21 +548,18 @@ class ChatThreads:
                           "person answers it in the Agentic IDE.",
                 "input_written": False,
                 "completed": False,
-                **self._answerable(session_id, self._state(service, session_id)),
+                **self._answerable(session_id, state),
             }
-        image_brief, pictures, receipts = "", [], []
-        if images:
-            from dodaios.agent_chat.catalog import provider_row
+        image_brief = ""
+        pictures: list[Any] = []
+        receipts: list[dict[str, Any]] = []
+        if prepared_images is not None:
+            image_brief, pictures, receipts = prepared_images
+        elif images:
             from dodaios.core.image_references import ImageReferenceError
 
-            from .visual_handoff import prepare
-
-            provider = provider_row(session.provider)
-            place = _ImagePlace(
-                folder=session.cwd, agent=provider.agent if provider is not None else ""
-            )
             try:
-                image_brief, pictures, receipts = await prepare(place, place, images)
+                image_brief, pictures, receipts = await self.prepare_images(session_id, images)
             except ImageReferenceError as exc:  # the receipt carries the reason back
                 return {
                     "status": "not_accepted",
@@ -445,7 +567,8 @@ class ChatThreads:
                     "input_written": False,
                     "completed": False,
                 }
-        label = name or self.name_of(session)
+        # The sidebar title lookup can also persist a newly discovered name.
+        label = name or await asyncio.to_thread(self.name_of, session)
         started_ms = int(time.time() * 1000)
         from dodaios.orchestrator import jobs
 
@@ -477,7 +600,12 @@ class ChatThreads:
                     if pictures or block or sent_text != prompt else {}
                 ),
             )
-        except (NoSuchSession, SessionBusy, ValueError) as exc:
+        except SessionBusy:
+            # Another turn claimed the seat while this send prepared: report busy
+            # so a caller with while_busy="queue" can hold it cleanly.
+            self._tracked.pop(session_id, None)
+            return self._busy_refusal(bool(service.can_steer(session_id)))
+        except (NoSuchSession, ValueError) as exc:
             # Refused before anything was written to the thread.
             self._tracked.pop(session_id, None)
             return {
@@ -667,6 +795,8 @@ class ChatThreads:
     @staticmethod
     def _policy_for(session: Any, prompt: str, job_id: str) -> tuple[dict[str, Any], str]:
         """The coding policy of the order about to go out, and its domain block. Blocking."""
+        if getattr(session, "computer_id", ""):
+            return {}, ""  # the local CLI probe cannot identify a remote harness
         try:
             from dodaios.orchestrator import traces
             from dodaios.rsi.bind import before_send
@@ -731,7 +861,7 @@ class ChatThreads:
                 criteria,
                 events=state["events"],
                 since_ms=since_ms,
-                folder=str(getattr(session, "cwd", "") or ""),
+                folder=_local_folder(session),
                 report=report,
                 commands_recorded=records_commands(str(getattr(session, "provider", "") or "")),
             )
@@ -825,6 +955,7 @@ class ChatThreads:
                 f"Give exactly {len(specs)} answer(s), one line per question:\n"
                 + describe_questions(card)
             )
+        label = await asyncio.to_thread(self.name_of, session)
         previous = self._tracked.get(session_id)
         asked_under = previous.job_id if previous is not None else ""
         live = not card.get("deferred")
@@ -853,7 +984,7 @@ class ChatThreads:
             standing = self._orders.get(session_id) or self._recorded_order(session_id)
             if standing is not None:
                 ticket, evidence_from = standing
-        label = self.name_of(session)
+        label = await asyncio.to_thread(self.name_of, session)
         started_ms = int(time.time() * 1000)
         tracked = self._track(session_id, label, describe_questions(card), origin, started_ms)
         if tracked is not None:
@@ -1328,20 +1459,27 @@ class ChatThreads:
         }
 
     async def interrupt(self, session_id: str) -> dict[str, Any]:
-        """Stop the thread's running turn; the conversation stays."""
+        """Stop the thread's running turn and drop queued follow-ups; the conversation stays."""
+        from dodaios.agent_chat import send_queue
+
         service = self._chat()
         if service.store.get_session(session_id) is None:
             return {
                 "status": "stale_target",
                 "reason": "That chat thread no longer exists; read status for the open ones.",
             }
+        # Clear waiting follow-ups before cancelling the active turn so the
+        # queue drain cannot wake on turn completion and run a dropped prompt.
+        dropped = await send_queue.clear(service, session_id, reason="interrupted")
         stopped = await service.cancel(session_id)
         if not stopped:
             stopped = await service.seal_stopped_turn(session_id)
+        interrupted = bool(stopped) or dropped > 0
         return {
-            "status": "interrupted" if stopped else "not_accepted",
+            "status": "interrupted" if interrupted else "not_accepted",
             "stopped": bool(stopped),
-            **({} if stopped else {"reason": "The thread is not in a turn."}),
+            **({"dropped_queued": dropped} if dropped else {}),
+            **({} if interrupted else {"reason": "The thread is not in a turn."}),
         }
 
     def watch(self, session_id: str, origin: dict[str, str] | None) -> dict[str, Any]:
@@ -1615,6 +1753,7 @@ __all__ = [
     "THREAD_PREFIX",
     "ChatThreads",
     "chat_provider",
+    "default_spawn_mode",
     "is_thread",
     "session_of",
     "spawn_mode",

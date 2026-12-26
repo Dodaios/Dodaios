@@ -122,7 +122,7 @@ export function ApprovalRequestCard({ item }: { item: NoticeItem }) {
   if (closed) {
     // One line in the conversation: what was asked and how it ended.
     return (
-      <div data-message-id={item.id} data-testid="approval-request-card" data-state="closed"
+      <div data-message-id={item.id} data-testid="approval-request-card" data-card-ref={approvalId || undefined} data-state="closed"
         className="mx-auto flex max-w-[85%] items-center gap-2 px-1 py-1 text-xs text-muted-foreground">
         <Lock aria-hidden size={12} className="shrink-0" />
         <span className="min-w-0 truncate" data-testid="approval-request-closed">
@@ -133,7 +133,7 @@ export function ApprovalRequestCard({ item }: { item: NoticeItem }) {
   }
   const button = "inline-flex h-8 items-center rounded-md px-3 text-[13px] font-medium transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
   return (
-    <div data-message-id={item.id} data-testid="approval-request-card" data-state="open"
+    <div data-message-id={item.id} data-testid="approval-request-card" data-card-ref={approvalId || undefined} data-state="open"
       data-severity={always ? "confirm" : "ask"} role="group" aria-label={title}
       onKeyDown={(event) => {
         if (event.key === "Escape") { event.preventDefault(); void decide(false); }

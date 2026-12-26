@@ -112,6 +112,21 @@ async def send(registry, workspace, term):
     )
 
 
+async def test_an_oversized_order_cannot_interrupt_the_running_turn(pane, monkeypatch):
+    registry, workspace, term, _record, sent = pane
+    limit = session_module.MAX_PROMPT_CHARS
+    monkeypatch.setattr(registry, "turn_in_progress", lambda _term: pytest.fail("checked busy"))
+    with pytest.raises(SessionError, match="Nothing was sent"):
+        await registry.send_prompt(
+            "pane:" + term.history_id, "x" * limit + "\nRead only",
+            workspace_id=workspace.id, require_idle=True, when_busy="interrupt",
+        )
+    assert not sent
+    order = "x" * (limit - 10) + "\nRead only"
+    await registry.send_prompt("pane:" + term.history_id, order, workspace_id=workspace.id)
+    assert sent == [order]
+
+
 async def test_finished_turn_is_sendable_despite_a_stale_working_stamp(pane):
     registry, workspace, term, record, sent = pane
     now = time.time()

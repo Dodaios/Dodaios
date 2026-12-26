@@ -27,7 +27,6 @@ import httpx
 import pytest
 
 from dodaios.plugins.stt.gemini_api import GeminiSTT
-from dodaios.plugins.stt.groq_api import GroqWhisperAPI
 from dodaios.plugins.stt.openai_api import OpenAIWhisperAPI
 from dodaios.plugins.stt.openrouter_stt import OpenRouterSTT
 
@@ -68,7 +67,7 @@ _JSON_OK = {"text": "guten morgen"}
 # Groq / OpenAI — identical multipart shape, so one parametrised suite
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("provider_cls", [GroqWhisperAPI, OpenAIWhisperAPI])
+@pytest.mark.parametrize("provider_cls", [OpenAIWhisperAPI])
 @pytest.mark.asyncio
 async def test_auto_clears_a_configured_language(provider_cls) -> None:
     """The core regression: a configured "en" must NOT survive an auto call."""
@@ -86,7 +85,7 @@ async def test_auto_clears_a_configured_language(provider_cls) -> None:
     assert _form_field(captured["content"], "language") is None
 
 
-@pytest.mark.parametrize("provider_cls", [GroqWhisperAPI, OpenAIWhisperAPI])
+@pytest.mark.parametrize("provider_cls", [OpenAIWhisperAPI])
 @pytest.mark.asyncio
 async def test_a_concrete_language_still_overrides_the_configured_one(
     provider_cls,
@@ -103,7 +102,7 @@ async def test_a_concrete_language_still_overrides_the_configured_one(
     assert _form_field(captured["content"], "language") == "de"
 
 
-@pytest.mark.parametrize("provider_cls", [GroqWhisperAPI, OpenAIWhisperAPI])
+@pytest.mark.parametrize("provider_cls", [OpenAIWhisperAPI])
 @pytest.mark.asyncio
 async def test_passing_nothing_keeps_the_configured_language(provider_cls) -> None:
     """Unchanged behaviour — the voice path relies on it."""
@@ -119,7 +118,7 @@ async def test_passing_nothing_keeps_the_configured_language(provider_cls) -> No
     assert _form_field(captured["content"], "language") == "en"
 
 
-@pytest.mark.parametrize("provider_cls", [GroqWhisperAPI, OpenAIWhisperAPI])
+@pytest.mark.parametrize("provider_cls", [OpenAIWhisperAPI])
 @pytest.mark.asyncio
 async def test_the_configured_language_is_not_mutated_by_one_call(
     provider_cls,

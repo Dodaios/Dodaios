@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { extractPaneDrop, extractPasteFiles, isEmptyPayload, nameClipboardFile, type PaneDropPayload } from "../paneDrop";
 import { usePaneFileDrag } from "../paneFileDrag";
 import { PANE_PASTE_EVENT, announceSkillRefused, pasteSkillText, type PanePasteDetail, type SkillDragPayload } from "../skillDrag";
+import { formatPullRequestPlainText, type PullRequestDragPayload } from "../threads/prMentions";
 import { useIdeSkillsStore } from "@/store/ideSkills";
 import { attachToTerminal } from "@/lib/agenticIdeApi";
 import { translate } from "@/i18n";
@@ -77,6 +78,18 @@ export function usePaneAttachments({ containerRef, termRef, name, workspaceId, o
     [name, onFocus],
   );
 
+  const pastePullRequest = useCallback(
+    (pr: PullRequestDragPayload) => {
+      const term = termRef.current;
+      const text = formatPullRequestPlainText(pr);
+      if (!term || !text) return;
+      onFocus?.();
+      takeOwnershipRef.current?.();
+      if (pasteSkillText(term, text)) flashDelivered(1_200);
+    },
+    [onFocus],
+  );
+
   const { dragging, carrying, handlers: dragHandlers } = usePaneFileDrag(
     useCallback(
       (dt: DataTransfer) => {
@@ -87,6 +100,7 @@ export function usePaneAttachments({ containerRef, termRef, name, workspaceId, o
       [attach, onFocus],
     ),
     pasteSkill,
+    pastePullRequest,
   );
   const skillInFlight = useIdeSkillsStore((state) => (carrying === "skill" ? state.dragging : null));
 

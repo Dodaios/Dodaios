@@ -62,6 +62,8 @@ async def _read(ids: list[str]) -> tuple[list[jobs.Job], list[str]]:
 
 def _view(job: jobs.Job, *, full: bool = False) -> dict[str, Any]:
     row = job.to_dict()
+    if full and job.kind == "async_tool" and job.target == "coding_plan":
+        row["tasks"] = job.meta.get("tasks", [])
     if job.state == "blocked":
         row["needs_attention"] = True
     if full and job.kind == "async_tool" and job.settled:
@@ -298,11 +300,12 @@ class JobStopTool:
     risk_tier: str = "monitor"
     is_action_tool: bool = True
     description: str = (
-        "Stop a background job by its job_id. Use it for a slow tool call (a shell "
+        "Stop a background job by its job_id. Use it for an entire coding plan including "
+        "its active children, or a slow tool call (a shell "
         "command, a browser task) that came back with started: true and that the "
         "person no longer wants, or that is stuck. The work is cancelled and the job "
         "ends as 'cancelled'. A job that already finished is reported as finished. "
-        "Missions, artifacts and agent hand-offs are not stopped here."
+        "Missions, artifacts and individual agent hand-offs are not stopped here."
     )
     schema: dict[str, Any] = {
         "type": "object",

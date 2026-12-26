@@ -150,13 +150,21 @@ def test_windows_prefers_the_toast_library_and_falls_back_to_powershell(
             return True
 
     monkeypatch.setattr(desktop, "_toaster", _Busy())
-    argv: list[list[str]] = []
-    monkeypatch.setattr(desktop.subprocess, "Popen", lambda a, **_k: argv.append(a))
+    calls: list[tuple[list[str], dict[str, str]]] = []
+    monkeypatch.setattr(
+        desktop.subprocess,
+        "Popen",
+        lambda a, **k: calls.append((list(a), dict(k.get("env") or {}))),
+    )
     monkeypatch.setattr(desktop.shutil, "which", lambda name: "powershell.exe")
     assert desktop.show("A & B", "it's <late>") == desktop.SHOWN_NO_CLICK
-    script = argv[0][-1]
-    assert "A &amp; B" in script and "it''s &lt;late&gt;" in script
-    assert 'audio silent="true"' in script
+    script = calls[0][0][-1]
+    env = calls[0][1]
+    assert env["DODAIOS_TOAST_TITLE"] == "A & B"
+    assert env["DODAIOS_TOAST_BODY"] == "it's <late>"
+    assert "SecurityElement]::Escape([string]$env:DODAIOS_TOAST_TITLE)" in script
+    assert "SecurityElement]::Escape([string]$env:DODAIOS_TOAST_BODY)" in script
+    assert "audio silent=" in script
 
 
 def test_long_text_is_trimmed(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -185,7 +185,7 @@ describe("CliTestHubView — run flow (success)", () => {
     // Empty instruction → button disabled.
     expect(runBtn.disabled).toBe(true);
 
-    const textarea = screen.getByLabelText("Instruction for Assistant");
+    const textarea = screen.getByLabelText("Instruction for Dodaios");
     fireEvent.change(textarea, { target: { value: "list my projects" } });
     expect(runBtn.disabled).toBe(false);
 
@@ -239,7 +239,7 @@ describe("CliTestHubView — run flow (success)", () => {
 
     renderWithClient(<CliTestHubView />);
 
-    fireEvent.change(screen.getByLabelText("Instruction for Assistant"), {
+    fireEvent.change(screen.getByLabelText("Instruction for Dodaios"), {
       target: { value: "delete everything" },
     });
     fireEvent.click(await screen.findByLabelText("Run instruction"));
@@ -275,7 +275,7 @@ describe("CliTestHubView — run flow (success)", () => {
 
     renderWithClient(<CliTestHubView />);
 
-    fireEvent.change(screen.getByLabelText("Instruction for Assistant"), {
+    fireEvent.change(screen.getByLabelText("Instruction for Dodaios"), {
       target: { value: "two steps" },
     });
     fireEvent.click(await screen.findByLabelText("Run instruction"));
@@ -296,7 +296,7 @@ describe("CliTestHubView — run flow (success)", () => {
 
     renderWithClient(<CliTestHubView />);
 
-    fireEvent.change(screen.getByLabelText("Instruction for Assistant"), {
+    fireEvent.change(screen.getByLabelText("Instruction for Dodaios"), {
       target: { value: "one step" },
     });
     fireEvent.click(await screen.findByLabelText("Run instruction"));
@@ -317,7 +317,7 @@ describe("CliTestHubView — request error", () => {
 
     renderWithClient(<CliTestHubView />);
 
-    fireEvent.change(screen.getByLabelText("Instruction for Assistant"), {
+    fireEvent.change(screen.getByLabelText("Instruction for Dodaios"), {
       target: { value: "do something" },
     });
     fireEvent.click(await screen.findByLabelText("Run instruction"));
@@ -336,7 +336,7 @@ describe("CliTestHubView — request error", () => {
 
     renderWithClient(<CliTestHubView />);
 
-    fireEvent.change(screen.getByLabelText("Instruction for Assistant"), {
+    fireEvent.change(screen.getByLabelText("Instruction for Dodaios"), {
       target: { value: "do something" },
     });
     fireEvent.click(await screen.findByLabelText("Run instruction"));
