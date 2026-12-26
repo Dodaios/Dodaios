@@ -8529,6 +8529,14 @@
       "here": "este ordenador",
       "cloud": "la nube",
       "computer": "el otro ordenador"
+    },
+    "limit_resume": {
+      "at": "Continuar a las {time}",
+      "now": "Continuar ahora",
+      "scheduled": "Continúa solo a las {time}",
+      "cancel": "No continuar",
+      "failed": "No ha funcionado. Inténtalo de nuevo.",
+      "continued": "El límite se ha restablecido. Ha continuado solo."
     }
   },
   "work_trace": {
@@ -9421,6 +9429,8 @@
         "auto_tip": "Cuando una suscripción se queda corta o llega a su límite, los agentes en marcha pasan a la suscripción con más presupuesto y siguen trabajando.",
         "model_fallback": "Cambiar de modelo al llegar al límite",
         "model_fallback_tip": "Cuando el modelo de un hilo de código alcanza su límite de uso o de frecuencia, el mismo hilo continúa con el siguiente modelo (Claude Code: Fable 5.2 → Opus 5.5 → Sonnet 5.5).",
+        "limit_resume": "Continuar cuando se restablezca el límite",
+        "limit_resume_tip": "Si un límite de uso detiene un hilo de programación y nada más puede tomar el relevo, el hilo continúa solo en cuanto el límite se restablece. Si la aplicación está cerrada, continúa la próxima vez que se inicie.",
         "threshold": "Cuándo cambiar",
         "at_left": "con un {left} % restante",
         "at_limit": "solo al llegar al límite",
@@ -10190,7 +10200,8 @@
         "needs_plan": "Plan por revisar",
         "needs_access": "Necesita acceso",
         "auto_merge": "Se fusiona automáticamente",
-        "open": "Pull request abierta"
+        "open": "Pull request abierta",
+        "resumes": "Continúa al restablecerse el límite"
       },
       "finished": "Terminados",
       "show_older": "Mostrar {count} más antiguos",
@@ -11897,7 +11908,6 @@
     "forked_thread": "Chat bifurcado",
     "forked_from": "Bifurcado de {thread}",
     "runs_in_cloud": "Se ejecuta en la nube del proveedor",
-    "runs_on_computer": "Se ejecuta en {computer}",
     "open_cloud_session": "Abrir en {cloud}",
     "pr_state_open": "Abierto",
     "pr_state_draft": "Borrador",
@@ -12111,6 +12121,14 @@
       "thread_created": "Hilo remoto iniciado",
       "thread_failed": "No se pudo iniciar el hilo remoto",
       "unreachable": "Host inaccesible"
+    },
+    "find": {
+      "label": "Buscar en la conversación",
+      "count": "{n} de {count}",
+      "none": "Sin resultados",
+      "older": "Mensaje anterior (Intro)",
+      "newer": "Mensaje posterior (Mayús+Intro)",
+      "close": "Cerrar (Esc)"
     }
   },
   "plan_review": {

@@ -817,6 +817,9 @@ async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
         if await state.task_store.schedule_summary(key):
             await state.task_scheduler.cancel_task(key)
             await state.task_store.delete(key)
+        from dodaios.agent_chat import limit_resume
+
+        await limit_resume.forget(svc, state, session_id)
 
     # Drop queued follow-ups before stopping the turn so cancellation never wakes them.
     await send_queue.clear(svc, session_id, reason="closed")
