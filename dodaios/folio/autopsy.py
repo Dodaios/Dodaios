@@ -12,9 +12,11 @@ First by counts, without a model (:func:`by_counts`):
 
 1. ``surroundings`` when at least half of the window's runs ended in a broken
    stretch: between two runs that got through the judge (merged or closed), a
-   run was held because its coding CLI kept failing, or failed after turns that
-   ended in errors of the coding CLI (:func:`broke`). Checked first: what broken
-   surroundings did to the window says nothing about the goal.
+   run that ended after the goal opened was held because its coding CLI kept
+   failing, or failed after turns that ended in errors of the coding CLI
+   (:func:`broke`). A run that broke before the goal opened did nothing to its
+   window. Checked first: what broken surroundings did to the window says
+   nothing about the goal.
 2. ``chance`` when the window's result is within what the baseline's spread
    explains: at the baseline's rate (the share of the runs or proposals before
    the goal that went its way), a window of its size falls this low or lower
@@ -80,7 +82,8 @@ GOAL_REST_MS: Final[int] = record.REST_MS
 FOLLOW_UP: Final[str] = "missed_in_execution"
 #: Shortest quote accepted as evidence (``MIN_EVIDENCE_CHARS`` of the learning notebook).
 MIN_QUOTE_CHARS: Final[int] = 12
-#: A quote is kept at this length; the reviewer is asked for at most this many quotes.
+#: A quote is kept at this length, and the goal keeps at most this many of them; every quote
+#: the reviewer gives is checked all the same.
 QUOTE_CHARS: Final[int] = 300
 MAX_QUOTES: Final[int] = 3
 #: The reviewer's sentence on why, as the goal keeps it.
@@ -97,7 +100,7 @@ MISSING: Final[tuple[str, ...]] = (
     "no_reviewer",  # this Folio asks no model (a test, the CLI)
     "no_seat",  # no subscription or local seat that built none of the runs was free
     "nothing_to_quote",  # the window holds no run with a journal or a note
-    "no_answer",  # the reviewer did not answer with a JSON object, or failed
+    "no_answer",  # the reviewer did not answer with a JSON object, or every free seat failed
     "no_cause",  # the reviewer named none of the causes it may name
     "no_quote",  # the cause came without a quote
     "run_not_in_window",  # a quote names a run outside the goal's window
@@ -186,8 +189,12 @@ def _runs_of(window: Sequence[Any], by_id: dict[str, Run]) -> list[Run]:
     return found
 
 
-def surroundings(window: Sequence[Any], runs: Sequence[Run]) -> Finding | None:
-    """``surroundings`` when at least half the window ended in a broken stretch."""
+def surroundings(window: Sequence[Any], runs: Sequence[Run], since: int) -> Finding | None:
+    """``surroundings`` when at least half the window ended in a broken stretch.
+
+    Only a run that broke after the goal opened (``since``, the goal's ``after_ms``) breaks a
+    stretch: one that ended before, among the runs the goal's baseline counted, did nothing
+    to its window."""
     ended = sorted(
         (r for r in runs if r.state in record.SETTLED or r.state == "stopped"),
         key=lambda r: (r.updated_ms, r.id),
@@ -200,7 +207,7 @@ def surroundings(window: Sequence[Any], runs: Sequence[Run]) -> Finding | None:
             stretch += 1
             continue
         stretch_of[run.id] = stretch
-        if broke(run):
+        if broke(run) and run.updated_ms > since:
             broken.setdefault(stretch, []).append(run.id)
     hit = [
         run
@@ -265,7 +272,7 @@ def by_counts(
     ``window``: what the goal counted; ``before``: what its baseline counted, the runs or
     proposals that ended before it opened; ``runs``: every run of the project.
     """
-    return surroundings(window, runs) or chance(goal, window, before)
+    return surroundings(window, runs, goal.after_ms) or chance(goal, window, before)
 
 
 # ------------------------------------------------------------------ the reviewer
@@ -285,7 +292,7 @@ class Case:
 
 #: Asks a reviewer about a case: ``(its answer, the seat that gave it)``, or ``None`` when no
 #: seat that built none of the runs was free. The answer is ``None`` when the reply was not
-#: a JSON object (:func:`parse`).
+#: a JSON object (:func:`parse`), or when every free seat asked failed (:func:`ask`).
 Examine = Callable[[Case], Awaitable[tuple[dict[str, Any] | None, str] | None]]
 
 
@@ -355,7 +362,10 @@ def _norm(text: str) -> str:
 
 def accept(answer: Any, found: Case, *, seat: str = "") -> Finding:
     """The reviewer's cause, if every quote is in what Folio stored for its run; else
-    ``not_examined`` with what was missing. The model proposes, Python decides."""
+    ``not_examined`` with what was missing. The model proposes, Python decides.
+
+    Every quote is checked, however many came: one made up is enough to refuse the cause.
+    The goal keeps the first :data:`MAX_QUOTES` of them."""
     if not isinstance(answer, dict):
         return not_examined("no_answer", seat)
     cause = str(answer.get("cause") or "").strip()
@@ -366,7 +376,7 @@ def accept(answer: Any, found: Case, *, seat: str = "") -> Finding:
     if not items:
         return not_examined("no_quote", seat)
     evidence: list[dict[str, str]] = []
-    for item in items[:MAX_QUOTES]:
+    for item in items:
         if not isinstance(item, dict):
             return not_examined("no_quote", seat)
         run = str(item.get("run") or "").strip()
@@ -377,6 +387,7 @@ def accept(answer: Any, found: Case, *, seat: str = "") -> Finding:
         if len(said) < MIN_QUOTE_CHARS or said not in _norm(found.stored[run]):
             return not_examined("quote_not_found", seat)
         evidence.append({"run": run, "quote": quote[:QUOTE_CHARS]})
+    evidence = evidence[:MAX_QUOTES]
     why = " ".join(str(answer.get("why") or "").split())[:WHY_CHARS]
     return Finding(
         cause,
@@ -439,9 +450,12 @@ async def ask(
     answer: Answer | None = None,
 ) -> tuple[dict[str, Any] | None, str] | None:
     """One model call on a subscription or local seat that built none of the window's runs
-    and is not busy in the foreground: ``(its answer, the seat)``, or ``None`` when no such
-    seat answered. The answer is ``None`` when the reply held no JSON object (:func:`parse`).
-    ``seats`` and ``answer`` are ``brain.seats`` and ``brain.ask_seat``."""
+    and is not busy in the foreground: ``(its answer, the seat)``. A free seat that fails,
+    cannot be built or runs out of time (``brain.ask_seat`` gives nothing) passes the
+    question to the next free seat; when every free seat failed, the answer is ``None`` with
+    the last seat asked (:func:`examine` then says ``no_answer``). ``None`` only when no seat
+    was free (``no_seat``). The answer is also ``None`` when the reply held no JSON object
+    (:func:`parse`). ``seats`` and ``answer`` are ``brain.seats`` and ``brain.ask_seat``."""
     from dodaios.self_build import brain
 
     from .words import lang_of
@@ -451,6 +465,7 @@ async def ask(
     call = answer if answer is not None else brain.ask_seat
     system = f"{REVIEWER}\nWrite why in {lang_of(config)}."
     text = prompt(found)
+    failed = ""
     for seat in listed:
         provider = str(seat.provider)
         if provider in avoid:
@@ -461,7 +476,8 @@ async def ask(
         reply = await call(seat, system, text, max_tokens=REVIEW_TOKENS)
         if reply:
             return parse(reply), provider
-    return None
+        failed = provider
+    return (None, failed) if failed else None
 
 
 # ------------------------------------------------------------------ what the cause decides

@@ -486,10 +486,13 @@ different reaction:
 
 1. `surroundings` when at least half of the window's runs ended in a broken
    stretch: between two runs that got through the judge (merged or closed), a
-   run was held because its coding CLI kept failing, or failed after turns that
-   ended in errors of the coding CLI. A usage limit is not a broken stretch.
-   `counts.hit` is "x of n" window runs; `runs` names the broken ones. Checked
-   first: what broken surroundings did to a window says nothing about the goal.
+   run that ended after the goal opened was held because its coding CLI kept
+   failing, or failed after turns that ended in errors of the coding CLI. A run
+   that broke before the goal opened, among the runs its baseline counted, did
+   nothing to its window and breaks no stretch. A usage limit is not a broken
+   stretch. `counts.hit` is "x of n" window runs; `runs` names the broken ones.
+   Checked first: what broken surroundings did to a window says nothing about
+   the goal.
 2. `chance` when the window is within what the baseline's spread explains: at
    the baseline's rate (the share of the runs or proposals the goal started
    from, ended before it opened, that went its way), a window of its size this
@@ -511,11 +514,13 @@ and its closing summary, and names one of the four causes other than chance
 with quotes: `{"run", "quote"}`. Python keeps the cause only when every quote,
 at least 12 characters, is in the text Folio stored for that run (journal,
 note, summary; case, spacing and surrounding quote marks aside), the evidence
-rule of the learning notebook. The goal keeps `cause`, `evidence`, `runs`,
-`why` and the `seat` that answered.
+rule of the learning notebook: every quote the reviewer gives is checked, and
+one that is not there refuses the cause. The goal keeps `cause`, `evidence` (the
+first 3 quotes), `runs`, `why` and the `seat` that answered.
 
 Without a free seat (`no_seat`), without an answer that is a JSON object or
-when the seat failed (`no_answer`), with a cause
+when every free seat asked failed, could not be built or ran out of time
+(`no_answer`, with the last seat asked), with a cause
 the reviewer may not name (`no_cause`), without a quote (`no_quote`), with a
 quote of a run outside the window (`run_not_in_window`) or not in the stored
 text (`quote_not_found`), or with a window that holds nothing to quote
