@@ -622,6 +622,12 @@ class SwitchSeatRequest(BaseModel):
     account_id: str = Field(description="Id of a stored subscription of that agent.")
 
 
+class LimitResumeRequest(BaseModel):
+    """Whether a coding thread a usage limit stopped goes on by itself."""
+
+    enabled: bool = Field(description="Continue a limited thread when its limit resets.")
+
+
 class ModelFallbackRequest(BaseModel):
     """Whether a coding thread moves on to another model when its model is limited."""
 
@@ -3639,6 +3645,23 @@ async def set_model_fallback(req: ModelFallbackRequest) -> dict:
 
     await asyncio.to_thread(config_writer.set_agentic_ide_model_fallback, req.enabled)
     return await asyncio.to_thread(_model_fallback_status)
+
+
+@router.get("/accounts/limit-resume", summary="Whether limited threads continue by themselves")
+async def get_limit_resume() -> dict:
+    """Whether a thread a usage limit stopped continues on its own when the limit resets."""
+    from dodaios.agent_chat import limit_resume
+
+    return {"ok": True, "enabled": await asyncio.to_thread(limit_resume.enabled)}
+
+
+@router.put("/accounts/limit-resume", summary="Continue limited threads by themselves")
+async def set_limit_resume(req: LimitResumeRequest) -> dict:
+    """Saved in ``[agentic_ide] resume_after_limit``; the next limited turn reads it."""
+    from dodaios.core import config_writer
+
+    await asyncio.to_thread(config_writer.set_agentic_ide_resume_after_limit, req.enabled)
+    return await get_limit_resume()
 
 
 def _provider_failover_status() -> dict:

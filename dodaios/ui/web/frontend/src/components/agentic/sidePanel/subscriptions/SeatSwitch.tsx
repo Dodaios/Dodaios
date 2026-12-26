@@ -5,14 +5,15 @@ import { fill, useT } from "@/i18n";
 import { useRunLocale } from "@/components/runs/format";
 import {
   fetchAutoSwitch,
+  fetchLimitResume,
   fetchModelFallback,
   fetchProviderFailover,
   switchSeat,
   updateAutoSwitch,
+  updateLimitResume,
   updateModelFallback,
   updateProviderFailover,
   type AutoSwitchState,
-  type ModelFallbackState,
   type ProviderFailoverState,
   type ProviderFailoverUpdate,
   type SeatSwitchEvent,
@@ -211,8 +212,9 @@ export function AutoSwitchBar() {
           className="h-7 w-auto shrink-0 text-[11px]"
         />
       </div>
-      <ModelFallbackToggle />
+      <LimitSwitch name="model_fallback" />
       <ProviderFailoverControl />
+      <LimitSwitch name="limit_resume" />
       {seat.notice && (
         <p
           data-testid="seat-switch-notice"
@@ -232,26 +234,33 @@ export function AutoSwitchBar() {
 }
 
 /**
- * Whether a coding thread whose model hits its usage or rate limit goes on
- * on the next model of its CLI's chain, in the same thread. Read once when
- * the bar mounts; absent on a backend without the feature.
+ * One yes-or-no answer to a limit. `model_fallback`: the thread goes on on the
+ * next model of its CLI's chain. `limit_resume`: a thread nothing could carry
+ * past the limit goes on by itself at the reset. Read once when the bar
+ * mounts; absent on a backend without the feature.
  */
-function ModelFallbackToggle() {
+const LIMIT_SWITCHES = {
+  model_fallback: { id: "model-fallback-toggle", load: fetchModelFallback, save: updateModelFallback },
+  limit_resume: { id: "limit-resume-toggle", load: fetchLimitResume, save: updateLimitResume },
+};
+
+function LimitSwitch({ name }: { name: keyof typeof LIMIT_SWITCHES }) {
   const t = useT();
-  const [state, setState] = useState<ModelFallbackState | null>(null);
+  const { id, load, save } = LIMIT_SWITCHES[name];
+  const [state, setState] = useState<{ enabled: boolean } | null>(null);
   const [failed, setFailed] = useState("");
   useEffect(() => {
     let alive = true;
-    fetchModelFallback()
+    load()
       .then((next) => { if (alive) setState(next); })
       .catch(() => { /* no line: the bar keeps its subscription switch */ });
     return () => { alive = false; };
-  }, []);
+  }, [load]);
   if (!state) return null;
   const toggle = async (enabled: boolean) => {
     setFailed("");
     try {
-      setState(await updateModelFallback(enabled));
+      setState(await save(enabled));
     } catch (err) {
       setFailed(fill(t("ide_side_panel.subscriptions.switch.failed"), { error: (err as Error).message }));
     }
@@ -260,15 +269,15 @@ function ModelFallbackToggle() {
     <>
       <div className="flex min-h-7 items-center gap-2">
         <Switch
-          id="model-fallback-toggle"
-          data-testid="model-fallback-toggle"
+          id={id}
+          data-testid={id}
           checked={state.enabled}
           onCheckedChange={(enabled) => void toggle(enabled)}
-          aria-label={t("ide_side_panel.subscriptions.switch.model_fallback")}
+          aria-label={t(`ide_side_panel.subscriptions.switch.${name}`)}
         />
-        <QuickTooltip content={t("ide_side_panel.subscriptions.switch.model_fallback_tip")} side="bottom" className="min-w-0 flex-1">
-          <label htmlFor="model-fallback-toggle" className="block cursor-pointer truncate text-[11.5px] text-foreground">
-            {t("ide_side_panel.subscriptions.switch.model_fallback")}
+        <QuickTooltip content={t(`ide_side_panel.subscriptions.switch.${name}_tip`)} side="bottom" className="min-w-0 flex-1">
+          <label htmlFor={id} className="block cursor-pointer truncate text-[11.5px] text-foreground">
+            {t(`ide_side_panel.subscriptions.switch.${name}`)}
           </label>
         </QuickTooltip>
       </div>
