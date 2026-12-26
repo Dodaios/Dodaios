@@ -14,6 +14,7 @@ import {
   type FolioRecord,
   type FolioRun,
   type FolioSourceRecord,
+  type FolioWaitingGoal,
 } from "@/lib/folioApi";
 
 export type Translate = (key: string) => string;
@@ -73,6 +74,8 @@ export interface ProjectPage {
   lessons: FolioLesson[];
   /** The goals the assistant set itself here, open and settled. */
   goals: FolioGoal[];
+  /** Goals it composed that wait for the person to set them. */
+  waiting: FolioWaitingGoal[];
   /** What it knows about its own work here; undefined when the backend sent none. */
   record: FolioRecord | undefined;
 }
@@ -100,15 +103,17 @@ export function projectPage(data: FolioOverview, project: FolioProject): Project
     checks: data.checks.filter((check) => check.project === project.key),
     lessons: data.lessons.filter((lesson) => lesson.project === project.key),
     goals: data.goals.filter((goal) => goal.project === project.key),
+    waiting: (data.waiting_goals ?? []).filter((item) => item.project === project.key),
     record: data.record.find((known) => known.project === project.key),
   };
 }
 
-/** How much in a project waits for the person: seals to give and work to review. */
+/** How much in a project waits for the person: seals to give (proposals and composed goals) and work to review. */
 export function waitingFor(data: FolioOverview, key: string): number {
   const seals = data.proposals.filter((p) => p.project === key && p.state === "proposed" && p.needs_seal).length;
   const reviews = data.runs.filter((r) => r.project === key && r.state === "review").length;
-  return seals + reviews;
+  const goals = (data.waiting_goals ?? []).filter((item) => item.project === key).length;
+  return seals + reviews + goals;
 }
 
 /** What a row in the list stands for; a click opens its detail over the list. */
@@ -119,6 +124,8 @@ export type InboxItem =
   | { key: string; type: "work"; run: FolioRun }
   | { key: string; type: "past"; run?: FolioRun; proposal?: FolioProposal }
   | { key: string; type: "goal"; goal: FolioGoal }
+  /** A goal the assistant composed that waits for the person to set it. */
+  | { key: string; type: "waiting_goal"; waiting: FolioWaitingGoal }
   /** One cell of the record; `shared` when another source has the same kind and level. */
   | { key: string; type: "cell"; cell: FolioCell; shared: boolean }
   | { key: string; type: "source"; source: FolioSourceRecord }
@@ -170,6 +177,8 @@ export function timeOf(item: InboxItem): number {
       return item.run?.updated_ms ?? item.proposal?.updated_ms ?? 0;
     case "goal":
       return item.goal.settled_ms || item.goal.opened_ms;
+    case "waiting_goal":
+      return item.waiting.at_ms;
     case "cell":
       return item.cell.last[0]?.at_ms ?? 0;
     case "source":
@@ -187,7 +196,7 @@ const newestFirst = (items: InboxItem[]) => [...items].sort((a, b) => timeOf(b) 
 
 /**
  * The page's list: what needs the person first (work to review, proposals to
- * approve), then the pull requests in work, the ideas (research and proposals
+ * approve, goals the assistant composed to set), then the pull requests in work, the ideas (research and proposals
  * that come next), what is done, and what the assistant learned: its goals,
  * what it knows about each kind of work, where its proposals come from, its
  * checks and its lessons. With a `kind`, only the rows of that kind of work.
@@ -199,6 +208,7 @@ export function inbox(page: ProjectPage, kind = ""): Inbox {
     ...page.proposals
       .filter((p) => waitsForSeal(p, page.project))
       .map((proposal): InboxItem => ({ key: `proposal:${proposal.id}`, type: "proposal", proposal })),
+    ...page.waiting.map((waiting): InboxItem => ({ key: `waiting_goal:${waiting.id}`, type: "waiting_goal", waiting })),
   ];
   const ideas: InboxItem[] = [
     ...page.investigations.map((investigation): InboxItem => ({ key: `research:${investigation.id}`, type: "research", investigation })),

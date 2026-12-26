@@ -462,6 +462,54 @@
       "row": {
         "runs": "{counted} de {span} ejecuciones",
         "proposals": "{counted} de {span} propuestas"
+      },
+      "composed": {
+        "mark": "redactado por {name}",
+        "name": "{metric}: {about}",
+        "about": {
+          "project": "todo el proyecto",
+          "level": "el trabajo de nivel {level}",
+          "cell": "{kind} en el nivel {level}, {source}",
+          "folder": "cambios en {of}"
+        },
+        "text": {
+          "at_least": "{metric}: al menos {target} de las próximas {span}.",
+          "at_most": "{metric}: como mucho {target} de las próximas {span}.",
+          "median": "{metric}: una mediana de como mucho {target} en las próximas {span} ejecuciones."
+        },
+        "baseline": {
+          "count": "Cuando se puso: {value} de las últimas {counted}.",
+          "median": "Cuando se puso: una mediana de {value} en las últimas {counted} ejecuciones."
+        },
+        "progress": {
+          "count": "Hasta ahora {value} de {counted}; en total se cuentan {span}.",
+          "median": "{counted} de {span} ejecuciones hasta ahora, con una mediana de {value}.",
+          "none": "Aún no se ha contado nada."
+        },
+        "result": {
+          "count": "{metric}: {value} de {counted}.",
+          "median": "La mediana en {counted} ejecuciones fue {value}."
+        },
+        "guards": "No debe empeorar mientras tanto: {metric}.",
+        "waiting": "espera a que lo pongas",
+        "why": "{name} redactó este objetivo a partir de las cifras de su propio trabajo, y se comprobó con el historial. Solo empieza cuando lo pones.",
+        "seal": "Poner este objetivo",
+        "seal_title": "Desde ahora este objetivo cuenta. Su meta y sus salvaguardas no cambian nunca después.",
+        "discard": "Este no"
+      },
+      "refused": {
+        "full": "Aquí ya hay dos objetivos abiertos o en espera.",
+        "subject_unknown": "Su sujeto no es uno que este proyecto conozca.",
+        "metric_unregistered": "Su medida no está en el registro.",
+        "unit": "Esa medida no cuenta lo que contiene este sujeto.",
+        "direction": "Su dirección no encaja con su medida.",
+        "guardrail_unregistered": "Una de sus salvaguardas no es una medida del mismo tipo.",
+        "window": "Su ventana es demasiado corta o demasiado larga.",
+        "too_few": "Aún ha terminado muy poco para partir de ahí.",
+        "already_met": "El historial ya lo cumple.",
+        "out_of_reach": "Está demasiado lejos de donde está el historial.",
+        "duplicate": "Un objetivo como este está abierto, espera o terminó hace poco.",
+        "not_waiting": "Ya no espera."
       }
     },
     "record": {
@@ -567,6 +615,17 @@
       "collapse_all": "Contraer todo",
       "expand_all": "Expandir todo",
       "viewed": "Revisado"
+    },
+    "metric": {
+      "clean_runs": "Ejecuciones fusionadas sin cambios",
+      "corrected_runs": "Ejecuciones fusionadas tras tus cambios",
+      "median_nudges": "Encargos de seguimiento por ejecución (mediana)",
+      "declined_runs": "Ejecuciones declinadas",
+      "failing_check_runs": "Ejecuciones con comprobaciones que fallan en la pull request",
+      "median_settle_hours": "Horas hasta que termina una ejecución (mediana)",
+      "bad_proposals": "Propuestas declinadas o descartadas",
+      "discarded_proposals": "Propuestas descartadas",
+      "started_proposals": "Propuestas iniciadas"
     }
   }
 }

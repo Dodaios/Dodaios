@@ -260,6 +260,7 @@ def test_the_assistant_can_never_change_its_kernel_or_its_evidence() -> None:
         "dodaios/agent_chat/control_eval.py",
         "dodaios/skills/eval_harness.py",
         "dodaios/self_build/brain.py",
+        "dodaios/folio/metrics.py",
         ".github/workflows/ci.yml",
         "./.github/workflows/release.yml",
         "dodaios\\rsi\\storage.py",

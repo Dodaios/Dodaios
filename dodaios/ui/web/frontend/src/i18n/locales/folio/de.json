@@ -462,6 +462,54 @@
       "row": {
         "runs": "{counted} von {span} Läufen",
         "proposals": "{counted} von {span} Vorschlägen"
+      },
+      "composed": {
+        "mark": "von {name} verfasst",
+        "name": "{metric}: {about}",
+        "about": {
+          "project": "das ganze Projekt",
+          "level": "Arbeit der Stufe {level}",
+          "cell": "{kind} auf Stufe {level}, {source}",
+          "folder": "Änderungen unter {of}"
+        },
+        "text": {
+          "at_least": "{metric}: mindestens {target} der nächsten {span}.",
+          "at_most": "{metric}: höchstens {target} der nächsten {span}.",
+          "median": "{metric}: im Median höchstens {target} über die nächsten {span} Läufe."
+        },
+        "baseline": {
+          "count": "Als es gesetzt wurde: {value} der letzten {counted}.",
+          "median": "Als es gesetzt wurde: ein Median von {value} über die letzten {counted} Läufe."
+        },
+        "progress": {
+          "count": "Bisher {value} von {counted}; insgesamt zählen {span}.",
+          "median": "Bisher {counted} von {span} Läufen, mit einem Median von {value}.",
+          "none": "Noch ist nichts gezählt."
+        },
+        "result": {
+          "count": "{metric}: {value} von {counted}.",
+          "median": "Der Median über {counted} Läufe lag bei {value}."
+        },
+        "guards": "Darf sich derweil nicht verschlechtern: {metric}.",
+        "waiting": "wartet darauf, dass du es setzt",
+        "why": "{name} hat dieses Ziel selbst aus den Zahlen seiner eigenen Arbeit verfasst, und es wurde gegen die Bilanz geprüft. Es beginnt erst, wenn du es setzt.",
+        "seal": "Ziel setzen",
+        "seal_title": "Ab jetzt zählt dieses Ziel. Sein Zielwert und seine Leitplanken ändern sich danach nie mehr.",
+        "discard": "Dieses nicht"
+      },
+      "refused": {
+        "full": "Hier sind schon zwei Ziele offen oder warten.",
+        "subject_unknown": "Sein Gegenstand ist keiner, den dieses Projekt kennt.",
+        "metric_unregistered": "Sein Maß steht nicht im Verzeichnis.",
+        "unit": "Dieses Maß zählt nicht, was dieser Gegenstand enthält.",
+        "direction": "Seine Richtung passt nicht zu seinem Maß.",
+        "guardrail_unregistered": "Eine seiner Leitplanken ist kein Maß derselben Art.",
+        "window": "Sein Fenster ist zu kurz oder zu lang.",
+        "too_few": "Es ist noch zu wenig zu Ende gegangen, um davon auszugehen.",
+        "already_met": "Die Bilanz erfüllt es schon.",
+        "out_of_reach": "Es liegt zu weit von dem entfernt, wo die Bilanz steht.",
+        "duplicate": "Ein Ziel wie dieses ist offen, wartet oder ist vor Kurzem geendet.",
+        "not_waiting": "Es wartet nicht mehr."
       }
     },
     "record": {
@@ -567,6 +615,17 @@
       "collapse_all": "Alle einklappen",
       "expand_all": "Alle ausklappen",
       "viewed": "Geprüft"
+    },
+    "metric": {
+      "clean_runs": "Unverändert zusammengeführte Läufe",
+      "corrected_runs": "Nach deinen Änderungen zusammengeführte Läufe",
+      "median_nudges": "Folgeaufträge pro Lauf (Median)",
+      "declined_runs": "Abgelehnte Läufe",
+      "failing_check_runs": "Läufe mit fehlschlagenden Prüfungen am Pull Request",
+      "median_settle_hours": "Stunden, bis ein Lauf endet (Median)",
+      "bad_proposals": "Abgelehnte oder verworfene Vorschläge",
+      "discarded_proposals": "Verworfene Vorschläge",
+      "started_proposals": "Gestartete Vorschläge"
     }
   }
 }

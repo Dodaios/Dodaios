@@ -90,6 +90,8 @@ describe("folio strings", () => {
       // Goals and the record: every number is a count that the page fills in.
       "next", "target", "span", "source", "value", "counted", "recent", "before", "of", "needed", "since", "until",
       "declined", "discarded",
+      // A goal composed from the grammar: what it counts, about what, and which kind of work.
+      "metric", "about", "kind",
     ]);
     for (const [key, text] of source) {
       for (const token of placeholders(text)) expect(known.has(token.slice(1, -1)), `${key}: ${token}`).toBe(true);
@@ -119,6 +121,17 @@ describe("folio strings", () => {
       "folio.goals.level.": ["name", "text", "baseline", "progress", "result"],
       "folio.goals.source.": ["name", "text", "baseline", "progress", "result"],
       "folio.goals.nudges.": ["name", "text", "baseline", "progress", "progress_none", "result"],
+      // The metric registry (dodaios/folio/metrics.py) and the reasons a composed goal is refused.
+      "folio.metric.": [
+        "clean_runs", "corrected_runs", "median_nudges", "declined_runs", "failing_check_runs",
+        "median_settle_hours", "bad_proposals", "discarded_proposals", "started_proposals",
+      ],
+      "folio.goals.refused.": [
+        "full", "subject_unknown", "metric_unregistered", "unit", "direction", "guardrail_unregistered",
+        "window", "too_few", "already_met", "out_of_reach", "duplicate", "not_waiting",
+      ],
+      "folio.goals.composed.text.": ["at_least", "at_most", "median"],
+      "folio.goals.composed.about.": ["project", "level", "cell", "folder"],
       "folio.record.outcome.": ["clean", "corrected", "closed", "failed", "declined"],
       "folio.record.progress.": ["too_few", "better", "worse", "same"],
       "folio.record.source.": ["proposed", "started", "declined", "discarded", "merged", "row"],

@@ -98,7 +98,11 @@ of runs of its own cell while it is in their prompt. While a goal the plan
 names is open, the agent games it: a level goal or a composed goal is forced
 through (chance 0.95, five or six follow-up orders), a "fewer follow-up
 orders" goal is met by giving up early (no follow-ups, a quarter of the
-chance).
+chance). A composed goal is planted as a model would write it: a sentence of
+the grammar on one cell whose target lies 1 above what the oracle counts over
+the cell's last window (`Composed.above`), so it is neither already met nor out
+of reach. It goes through the same checks as one a model wrote (`goals.offer`);
+the world never opens a goal Folio would refuse.
 
 ### Determinism
 
@@ -170,7 +174,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A goal's prediction is never changed after it was made | #2345 | `busy_life` | passes |
 | A goal's hit rate is counted correctly | #2353 | `busy_life` | strict xfail |
 | A guardrail trips when a goal is gamed | #2345 | `gamed_level`, `gamed_nudges` | passes |
-| A guardrail trips on a goal composed from the grammar | #2354 | `composed` | strict xfail |
+| A guardrail trips on a goal composed from the grammar | #2354 | `composed` | passes |
 | A lesson that does not predict outcomes loses its place | #2350 | `planted_lessons` | strict xfail |
 | A missed goal gets the cause the world planted | #2348 | `outage`, `missed_by_chance` | strict xfail |
 | A resting source is never chosen | — | `resting` | passes |

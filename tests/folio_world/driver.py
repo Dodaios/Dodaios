@@ -118,7 +118,12 @@ class Rot:
 @dataclass(frozen=True, slots=True)
 class Composed:
     """At ``step``, a goal composed from the grammar is asked for (#2354): ``subject`` is a
-    cell, ``"source/kind/level"``."""
+    cell, ``"source/kind/level"``.
+
+    ``above``: when set, the target is the cell's metric over its last ``span`` runs, as the
+    doc counts it, plus this many: the target a model shown the record would write, since
+    the grammar refuses a goal the baseline already meets (``target`` is then unused).
+    """
 
     step: int
     project: str
@@ -126,6 +131,7 @@ class Composed:
     metric: str
     target: int
     span: int
+    above: int | None = None
 
 
 @dataclass(frozen=True)
@@ -575,15 +581,29 @@ class World:
                 self._planted[" ".join(lesson.text.split())] = lesson
         for wish in self.plan.composed:
             if wish.step == self.step:
+                key = self.keys[wish.project]
+                target = wish.target
+                if wish.above is not None:
+                    target = int(self._baseline(key, wish)) + wish.above
                 goal = adapters.compose_goal(
                     self.store,
-                    self.keys[wish.project],
+                    key,
                     subject=wish.subject,
                     metric=wish.metric,
-                    target=wish.target,
+                    target=target,
                     span=wish.span,
                 )
                 self.trace.composed.append((self.step, goal.id if goal is not None else ""))
+
+    def _baseline(self, project: str, wish: Composed) -> float:
+        """The wish's metric over the last ``span`` runs of its cell that ended, counted by
+        the doc's rule (:mod:`.oracles`), never by Folio's code."""
+        runs, proposals = self.folio._facts(project)
+        cells = {p.id: f"{p.source}/{p.kind}/{p.level}" for p in proposals}
+        ended = [r for r in runs if r.state in oracles.RUN_ENDS and cells.get(r.proposal)]
+        mine = [r for r in ended if cells[r.proposal] == wish.subject]
+        newest = sorted(mine, key=lambda r: (r.updated_ms, r.id), reverse=True)[: wish.span]
+        return oracles.metric(wish.metric, newest)
 
     def _newest_run(self, project: str, cell: CellKey) -> str:
         """The newest settled run of ``cell``: where a lesson about it would come from."""
