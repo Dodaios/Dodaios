@@ -41,8 +41,9 @@ The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/folio_world/`, the harness tests, the capability map's tests,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
-page carries) or the check itself changed since the merge base (`origin/main`
-without `--base`), and skips otherwise.
+page carries), `tests/unit/folio/test_folio_decisions.py` (it judges the
+mutants of the decision log that no world reaches) or the check itself changed
+since the merge base (`origin/main` without `--base`), and skips otherwise.
 
 ## The world
 
@@ -62,13 +63,14 @@ One step is one pass of `Folio._tick` with the coding agent's work in between
 (`driver.py` lists the ten parts): the person seals or discards when the plan
 says so, every cell gets an open proposal, `Folio.learn()` brings rests and
 goals up to date (and judges goals), the choice is made (`Folio._next()`, or a
-baseline in its place), `Folio._begin` opens the run, `builder._start` makes
-its worktree and sends the coding agent the prompt Folio composes (the lessons
-`store.recall` picks, what earlier runs established, the checks Folio keeps;
-the world reads them back from that prompt), the planted truth decides what the
-agent leaves, `builder._check` judges it (`checks.judge_change` and the
-critic), and the run ends through `builder.publish` and `review.settle`,
-`builder.fail`, `builder.decline` or `builder.hold`, which remove its worktree.
+baseline in its place), `Folio._begin` opens the run (and a run Folio chose by
+itself goes into its decision log), `builder._start` makes its worktree and
+sends the coding agent the prompt Folio composes (the lessons `store.recall`
+picks, what earlier runs established, the checks Folio keeps; the world reads
+them back from that prompt), the planted truth decides what the agent leaves,
+`builder._check` judges it (`checks.judge_change` and the critic), and the run
+ends through `builder.publish` and `review.settle`, `builder.fail`,
+`builder.decline` or `builder.hold`, which remove its worktree.
 Then 8 hours pass.
 
 **The driver mirrors one part.** The supervisor that holds the conversation
@@ -183,6 +185,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A mistake a check caught once is caught again | — | `reusable_checks` | passes |
 | A check that keeps failing is archived by the rule, and judges nothing after | — | `reusable_checks`, `busy_life`, `outage` | passes |
 | Every run removes its worktree | — | every world | passes |
+| Every run Folio chose leaves a decision with what Folio knew then (every proposal it admitted, the goals open in their projects, the runs opened before, the moment, the reason with its fields), no sealed one does, and replaying the log with Folio's rule reproduces every choice | #2347 | `busy_life`, `outage` | passes |
 
 A scenario that could pass by having nothing to judge first asserts, without
 a mark, that its world produces the case: a rest that ends early, a goal gamed
@@ -227,7 +230,11 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   moves, the check fails with "the code moved, update the mutant";
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
-  `test_reachable.py`, on real git repositories). The check runs them, with
+  `test_reachable.py`, on real git repositories; for the rules of the page
+  `test_folio_learning.py`; for the parts of the decision log no world reaches,
+  such as the lot's weight in a replay, the cap per project, a proposal's size
+  and a project switched off while its run was under way:
+  `test_folio_decisions.py`). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.

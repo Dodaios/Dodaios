@@ -253,3 +253,43 @@ def test_every_run_removes_its_worktree(name: str) -> None:
     trace = worlds.run(name, worlds.SCENARIO_SEEDS[0])
     assert trace.judged, "the judge never ran: the scenario would be vacuous"
     assert claims.worktrees_removed(trace) == []
+
+
+# ------------------------------------------------------------------ the decision log (#2347)
+
+
+def test_replaying_the_decision_log_reproduces_every_recorded_choice() -> None:
+    """#2347. Every run Folio chose by itself left one decision with everything it could
+    have chosen, what it knew then and how the run ended, none the person sealed did, and
+    Folio's own rule, replayed on what each decision stored, picks what was picked every
+    time."""
+    lives, outages = _seeds("busy_life"), _seeds("outage")
+    for trace in lives:
+        assert any(start.sealed for start in trace.starts), "the person sealed nothing"
+        log = claims.log_of(trace)
+        assert any(len({item.project for item in d.offered}) > 1 for d in log), (
+            "no decision offered work of two projects: the place of a project is never read"
+        )
+        assert sum(1 for d in log if len(d.offered) > 1) >= 100, "too few real alternatives"
+        assert {d.outcome for d in log} >= {"clean", "corrected", "closed", "failed", "declined"}
+        # What the world saw Folio know (not what the log says): the cases the log must keep.
+        store = claims.store_of(trace)
+        goals = {goal.id: goal for goal in store.goals(limit=100_000)}
+        homes = {p.id: p.project for p in store.proposals(limit=100_000)}
+        knew = [(start, trace.knew[start.run]) for start in claims.chosen(trace)]
+        assert any({goals[g].project for g in k.goals} - {s.project} for s, k in knew), (
+            "no goal was open in a project that was offered but not chosen"
+        )
+        assert any(
+            goal.state != "open"
+            and 0 < goal.settled_ms < trace.moments[s.step]
+            and goal.project in {homes[p] for p in k.offered}
+            for s, k in knew
+            for goal in goals.values()
+        ), "no goal had ended in an offered project: an ended goal could pass for open"
+        assert any(k.fields for _s, k in knew), "no reason had fields"
+    for trace in outages:
+        assert any(d.outcome == "stopped" for d in claims.log_of(trace)), "no run was held"
+    traces = [*lives, *outages]
+    assert _all(claims.decisions_logged, traces) == []
+    assert _all(claims.replay_reproduces, traces) == []

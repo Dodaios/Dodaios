@@ -60,6 +60,10 @@ class Choice:
     #: ``only``, ``new``, ``fewest``, ``uncertain``, ``unmastered``, ``mastered``, ``order``.
     reason: str
     fields: dict[str, Any] = field(default_factory=dict)
+    #: Everything it was chosen among, in the order the rule was given it, and the moment:
+    #: what the decision log keeps (:mod:`.decisions`). Empty for what the person sealed.
+    among: tuple[Candidate, ...] = ()
+    at_ms: int = 0
 
 
 def _reason(best: Candidate, pool: list[Candidate], skipped: int) -> tuple[str, dict[str, Any]]:
