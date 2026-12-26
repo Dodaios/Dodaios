@@ -56,7 +56,7 @@ export function readingOverview(): FolioOverview {
     lessons: [],
     record: [],
     goals: [],
-    worth: { asking: true, question: null, rest_days: 0 },
+    worth: { asking: true, question: null },
   };
 }
 
@@ -110,7 +110,7 @@ export function firstVisitOverview(): FolioOverview {
     record: [],
     goals: [],
     // Nothing was asked yet: the question is on and the page shows none.
-    worth: { asking: true, question: null, rest_days: 0 },
+    worth: { asking: true, question: null },
   };
 }
 
@@ -672,7 +672,7 @@ export function workingOverview(now = Date.now()): FolioOverview {
     lessons: lessons(now),
     record: record(now),
     goals: goals(now),
-    worth: { asking: true, question: null, rest_days: 28 },
+    worth: { asking: true, question: null },
   };
 }
 
@@ -694,7 +694,6 @@ export function worthOverview(now = Date.now()): FolioOverview {
   };
   data.worth = {
     asking: true,
-    rest_days: 28,
     question: {
       id: "run-r-dates",
       project: "harbor-notes",

@@ -200,14 +200,14 @@ function Projects({
   // The project the person picked; before that, the one where the most waits for them.
   const current =
     enabled.find((project) => project.key === picked) ??
-    [...enabled].sort((a, b) => waitingFor(data, b.key) - waitingFor(data, a.key))[0];
+    [...enabled].sort((a, b) => waitingFor(data, b) - waitingFor(data, a))[0];
 
   return (
     <>
       <nav aria-label={t("folio.spine.label")} className="flex shrink-0 flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-border px-8 pb-2">
         <div role="tablist" className="-mb-2 flex flex-wrap items-center gap-x-6">
           {enabled.map((project) => {
-            const waiting = waitingFor(data, project.key);
+            const waiting = waitingFor(data, project);
             const on = project.key === current.key;
             return (
               <button
@@ -414,7 +414,7 @@ function Detail({
       );
     }
     case "worth":
-      return <WorthDetail key={item.key} question={item.question} restDays={asking.rest_days} actions={actions} locale={locale} />;
+      return <WorthDetail key={item.key} question={item.question} actions={actions} locale={locale} />;
     case "source":
       return <SourceDetail key={item.key} source={item.source} locale={locale} />;
     case "check":

@@ -14,9 +14,11 @@ asked.
   evenly split; then the newest piece of work.
 * **When** (:func:`step`): at most one question in :data:`WEEK_MS`, counted from the
   moment the last one was asked, answered or not; never while the switch is off; never
-  while a run waits for the person's review, and an open question is not shown then
-  either (:func:`shown`). Nothing is spoken and no notice is sent: the question is an
-  ordinary row of the page's "Needs you".
+  while a run of a project Folio looks after waits for the person's review, and an open
+  question is not shown then either (:func:`shown`). A run of a project switched off,
+  gone or no longer active holds nothing back: the page shows that project no more, so
+  the person could neither see nor decide it. Nothing is spoken and no notice is sent:
+  the question is an ordinary row of the page's "Needs you".
 * **Unanswered**: a question disappears after :data:`OPEN_MS`. That is no answer, not
   "no": it is counted nowhere.
 * **The answer** (:func:`answer`): ``worth`` or ``not_worth``, and an optional sentence
@@ -341,9 +343,11 @@ def choose(
 # ------------------------------------------------------------------ asking
 
 
-def _waiting_review(store: FolioStore) -> bool:
-    """A run waits for the person's review: no question is asked or shown meanwhile."""
-    return bool(store.runs(states=("review",), limit=1))
+def _waiting_review(store: FolioStore, projects: Collection[str]) -> bool:
+    """A run of one of ``projects`` (those Folio looks after) waits for the person's
+    review: no question is asked or shown meanwhile. Only these count: the page shows no
+    other project, so a review elsewhere is one the person can neither see nor decide."""
+    return any(store.runs(project=key, states=("review",), limit=1) for key in projects)
 
 
 def due(store: FolioStore, now: int) -> bool:
@@ -405,7 +409,8 @@ def step(
     proposals. True when a question was asked or ended.
     """
     changed = _close_open(store, now, only_due=True)
-    if not asking(store) or _waiting_review(store) or not due(store, now):
+    looked_after = [project.key for project in projects]
+    if not asking(store) or _waiting_review(store, looked_after) or not due(store, now):
         return changed
     found = [
         candidate
@@ -519,8 +524,8 @@ def counts(store: FolioStore, project: str, now: int) -> dict[str, Any]:
 
 def shown(store: FolioStore, now: int, projects: Collection[str]) -> Question | None:
     """The question the page shows: open, not due yet, of a project Folio looks after, the
-    switch on, and no run waiting for the person's review."""
-    if not asking(store) or _waiting_review(store):
+    switch on, and no run of those projects waiting for the person's review."""
+    if not asking(store) or _waiting_review(store, projects):
         return None
     for asked in questions(store, states=("open",)):
         if asked.until_ms > now and asked.project in projects:
@@ -544,11 +549,9 @@ def to_json(asked: Question) -> dict[str, Any]:
 
 
 def page(store: FolioStore, now: int, projects: Collection[str]) -> dict[str, Any]:
-    """What the page gets: whether the question is on, the question it shows, if any, and
-    how many days a kind of goal rests (the page says so beside the answers)."""
+    """What the page gets: whether the question is on, and the question it shows, if any."""
     asked = shown(store, now, projects)
     return {
         "asking": asking(store),
         "question": to_json(asked) if asked is not None else None,
-        "rest_days": REST_MS // _DAY_MS,
     }

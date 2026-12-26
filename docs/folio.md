@@ -506,8 +506,10 @@ finished piece of work. It is all counting; no model is asked.
   work.
 - **When**: at most one question in 7 days, counted from the moment the last
   one was asked, answered or not. Never while the switch is off. Never while a
-  run waits for the person's review; a question that is already open is not
-  shown then either.
+  run of a project Folio looks after waits for the person's review; a question
+  that is already open is not shown then either. A run of a project that was
+  switched off, is gone or is no longer active holds nothing back: the page no
+  longer shows that project, so the person could neither see nor decide it.
 - **How**: as an ordinary row of "Needs you". Nothing is spoken and no notice
   is sent. Its detail has two answers, "Worth it" and "Not worth it", and an
   optional sentence of up to 1,000 characters, kept word for word (a longer one
@@ -543,7 +545,7 @@ it, and nothing the answers say can change how they are counted.
 ended (two triggers on the `worth` table). The switch lives in `meta`
 (`worth.asking`).
 
-`GET /api/folio` carries `worth`: `{"asking", "question", "rest_days"}`, the
+`GET /api/folio` carries `worth`: `{"asking", "question"}`, the
 question being the one the page shows or `null`. `POST /api/folio/worth` takes
 either an answer (`{"question", "answer": "worth" | "not_worth", "note"}`) or
 the switch (`{"asking": true | false}`), only from the person at the app's

@@ -75,11 +75,10 @@ export interface FolioWorthQuestion {
   until_ms: number;
 }
 
-/** Whether the question is on, the one the page shows (at most one), and how long a kind of goal rests. */
+/** Whether the question is on, and the one the page shows (at most one). */
 export interface FolioWorth {
   asking: boolean;
   question: FolioWorthQuestion | null;
-  rest_days: number;
 }
 
 function normalizeWorthCount(raw: Record<string, unknown>): FolioWorthCount {
@@ -136,5 +135,5 @@ function normalizeWorthQuestion(raw: unknown): FolioWorthQuestion | null {
 /** The weekly question as the page reads it: on unless the person switched it off. */
 export function normalizeWorth(raw: unknown): FolioWorth {
   const data = fields(raw);
-  return { asking: data.asking !== false, question: normalizeWorthQuestion(data.question), rest_days: count(data.rest_days) };
+  return { asking: data.asking !== false, question: normalizeWorthQuestion(data.question) };
 }

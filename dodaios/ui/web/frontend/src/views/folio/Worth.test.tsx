@@ -104,7 +104,7 @@ describe("the weekly question about worth", () => {
   });
 
   it("is not on the page when the backend sends none, and never in another project's list", async () => {
-    state.worth = { asking: true, question: null, rest_days: 28 };
+    state.worth = { asking: true, question: null };
     renderView();
     await screen.findByTestId("folio-inbox");
     expect(screen.queryAllByTestId("folio-row").filter((row) => row.dataset.type === "worth")).toEqual([]);
@@ -121,11 +121,12 @@ describe("the weekly question about worth", () => {
     const pane = await openRow("worth:run-r-dates");
     const detail = within(pane).getByTestId("folio-worth");
     expect(within(detail).getByRole("heading", { level: 2 }).textContent).toBe("Was “Sort notes by the day they were written” worth it?");
-    expect(within(detail).getByTestId("folio-worth-about").textContent).toMatch(/^Fix · Merged · merged /);
-    expect(within(detail).getByTestId("folio-worth-rule").textContent).toBe(
-      "Two “not worth it” in a row on one kind of goal, and Nova sets no goal of that kind for 28 days.",
-    );
-    expect(within(detail).getByTestId("folio-worth-until").textContent).toMatch(/^Left alone, the question disappears on .+: that counts as no answer, not as “no”\.$/);
+    // What it is about, each fact once: the kind of work and the day it was merged.
+    const about = within(detail).getByTestId("folio-worth-about").textContent ?? "";
+    expect(about).toMatch(/^Fix · merged \S.*$/);
+    expect(about.match(/merged/gi)).toHaveLength(1);
+    // No paragraph explains anything: the facts above the title and that one line are all the text there is.
+    expect(Array.from(detail.querySelectorAll("p"), (line) => line.textContent)).toEqual([expect.stringMatching(/^Was it worth it\? · asked .*3 hours ago$/), about]);
     const note = within(detail).getByTestId("folio-worth-note") as HTMLTextAreaElement;
     expect(note.maxLength).toBe(1000);
     const said = "  Saved me an hour,\n but the dates were wrong first.  ";
@@ -140,6 +141,55 @@ describe("the weekly question about worth", () => {
     // Answered: the row leaves the list and the detail gives way to it.
     await waitFor(() => expect(screen.queryByTestId("folio-worth")).toBeNull());
     expect(screen.queryAllByTestId("folio-row").filter((row) => row.dataset.type === "worth")).toEqual([]);
+  });
+
+  it("says how a goal ended and the day, once each", async () => {
+    state.worth!.question = {
+      ...state.worth!.question!,
+      id: "goal-g-level",
+      about: "goal",
+      ref: "g-level",
+      topic: "goal:level",
+      facts: { ...state.worth!.question!.facts, kind: "level", subject: "1", target: 3, span: 5, unit: "runs", state: "met_at_a_cost", title: "", source: "", level: 0 },
+    };
+    renderView();
+    const pane = await openRow("worth:goal-g-level");
+    const about = within(pane).getByTestId("folio-worth-about").textContent ?? "";
+    expect(about).toMatch(/^Met at a cost · ended \S.*$/);
+    expect(about.match(/ended/g)).toHaveLength(1);
+  });
+
+  it("counts on its project's tab: the tab says as many as Needs you lists", async () => {
+    renderView();
+    const needs = await screen.findByTestId("folio-group-needs");
+    const rows = within(needs).getAllByTestId("folio-row");
+    expect(rows.some((row) => row.dataset.type === "worth")).toBe(true);
+    const [harbor] = screen.getAllByTestId("folio-tab");
+    expect(harbor.dataset.project).toBe("harbor-notes");
+    expect(within(harbor).getByTestId("folio-tab-waiting").textContent).toBe(String(rows.length));
+  });
+
+  it("about another project, counts on that project's tab and opens the page there when nothing else waits", async () => {
+    state.worth!.question!.project = "tide-table";
+    renderView();
+    await screen.findByTestId("folio-inbox");
+    const tab = (key: string) => screen.getAllByTestId("folio-tab").find((found) => found.dataset.project === key)!;
+    // Harbor Notes has proposals to approve, so its page opens; the question still shows on its own tab.
+    expect(tab("harbor-notes").getAttribute("aria-selected")).toBe("true");
+    expect(within(tab("tide-table")).getByTestId("folio-tab-waiting").textContent).toBe("1");
+    fireEvent.click(tab("tide-table"));
+    const needs = await screen.findByTestId("folio-group-needs");
+    expect(within(needs).getAllByTestId("folio-row").map((row) => row.dataset.key)).toEqual(["worth:run-r-dates"]);
+    cleanup();
+    // With nothing to approve in Harbor Notes, the page opens on the project where the question waits.
+    state = worthOverview();
+    state.worth!.question!.project = "tide-table";
+    state.proposals = state.proposals.filter((proposal) => proposal.project !== "harbor-notes" || proposal.state !== "proposed");
+    renderView();
+    await screen.findByTestId("folio-inbox");
+    expect(tab("tide-table").getAttribute("aria-selected")).toBe("true");
+    expect(within(tab("harbor-notes")).queryByTestId("folio-tab-waiting")).toBeNull();
+    expect(screen.getAllByTestId("folio-row").filter((row) => row.dataset.type === "worth")).toHaveLength(1);
   });
 
   it("says a refused answer beside its buttons, never in a toast", async () => {
@@ -197,10 +247,10 @@ describe("the answers, counted", () => {
 describe("the contract", () => {
   it("reads the question and the counts, with the question on and nothing asked when the backend says nothing", () => {
     const empty = normalizeOverview({ record: [{ project: "k" }] });
-    expect(empty.worth).toEqual({ asking: true, question: null, rest_days: 0 });
+    expect(empty.worth).toEqual({ asking: true, question: null });
     expect(empty.record[0].worth).toEqual({ goals: [], cells: [] });
     const read = normalizeOverview({
-      worth: { asking: false, rest_days: 28, question: { id: "goal-g1", project: "k", about: "goal", ref: "g1", facts: { kind: "level", subject: "2" } } },
+      worth: { asking: false, question: { id: "goal-g1", project: "k", about: "goal", ref: "g1", facts: { kind: "level", subject: "2" } } },
       record: [{ project: "k", worth: { goals: [{ kind: "level", worth: 2, not_worth: 1, answered: 3, too_few: false, needed: 3, rest_until_ms: 5 }] } }],
     });
     expect(read.worth?.asking).toBe(false);

@@ -4,7 +4,8 @@
  *
  * The question is an ordinary row of "Needs you" and opens over the list like
  * every other row: the question as the title, the two answers right under it,
- * and a field for a sentence, which is kept word for word. Nothing is spoken
+ * a field for a sentence, which is kept word for word, and one line of facts
+ * about the piece of work. No paragraph explains anything. Nothing is spoken
  * and no notice is sent. Left alone, the question disappears on its own day,
  * and that counts as no answer, not as "no".
  *
@@ -52,24 +53,22 @@ export function worthFacts(t: Translate, question: FolioWorthQuestion, locale: s
   return capital(t(`folio.goals.state.${facts.state}`), locale);
 }
 
+/** The facts of the piece of work in the question's detail, each said once: the kind of work and when it was merged, or how the goal ended and when. */
+export function worthAbout(t: Translate, question: FolioWorthQuestion, locale: string): string {
+  const { facts } = question;
+  const run = question.about === "run";
+  const when = question.finished_ms > 0 ? inkDay(question.finished_ms, locale) : "";
+  if (run) return joinFacts([word(t, "kind", facts.kind), when ? fill(t("folio.worth.finished_run"), { when }) : t("folio.row.state.merged")]);
+  return joinFacts([capital(t(`folio.goals.state.${facts.state}`), locale), when && fill(t("folio.worth.finished_goal"), { when })]);
+}
+
 /** "worth it: 2 of 3 answers", and when there are too few to say anything, that too. */
 export function worthCount(t: Translate, counted: FolioWorthCount): string {
   return fill(t(counted.too_few ? "folio.worth.count_few" : "folio.worth.count"), { n: counted.worth, total: counted.answered });
 }
 
 /** The question in the reading pane: the two answers and a sentence, then what it is about. */
-export function WorthDetail({
-  question,
-  restDays,
-  actions,
-  locale,
-}: {
-  question: FolioWorthQuestion;
-  /** How many days a kind of goal rests after two "not worth it" in a row. */
-  restDays: number;
-  actions: FolioActions;
-  locale: string;
-}) {
+export function WorthDetail({ question, actions, locale }: { question: FolioWorthQuestion; actions: FolioActions; locale: string }) {
   const t = useT();
   const noteId = useId();
   const [note, setNote] = useState("");
@@ -102,32 +101,18 @@ export function WorthDetail({
           rows={2}
           maxLength={NOTE_CHARS}
           disabled={busy}
-          aria-describedby={`${noteId}-hint`}
           data-testid="folio-worth-note"
           onChange={(event) => setNote(event.target.value)}
           className="w-full resize-none rounded-lg border border-border bg-card px-3 py-2 text-reading text-foreground outline-none transition-colors focus:border-border-strong"
         />
-        <p id={`${noteId}-hint`} className="text-meta text-muted-foreground">
-          {t("folio.worth.note_hint")}
-        </p>
         {error && <ErrorLine>{error}</ErrorLine>}
       </DetailHead>
 
       <Block title={t(goal ? "folio.worth.about_goal" : "folio.worth.about_run")}>
         <p className="text-foreground" data-testid="folio-worth-about">
-          {joinFacts([
-            worthFacts(t, question, locale),
-            question.finished_ms > 0 &&
-              fill(t(goal ? "folio.worth.finished_goal" : "folio.worth.finished_run"), { when: inkDay(question.finished_ms, locale) }),
-          ])}
+          {worthAbout(t, question, locale)}
         </p>
       </Block>
-
-      <div className="flex flex-col gap-1.5 text-body text-muted-foreground">
-        <p>{t("folio.worth.why")}</p>
-        {restDays > 0 && <p data-testid="folio-worth-rule">{fill(t("folio.worth.rest_rule"), { days: restDays })}</p>}
-        <p data-testid="folio-worth-until">{fill(t("folio.worth.until"), { until: inkDay(question.until_ms, locale) })}</p>
-      </div>
 
       <TextLink
         disabled={busy}

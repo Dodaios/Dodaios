@@ -71,18 +71,18 @@ def _folio(store: FolioStore) -> Folio:
     return Folio(deps, library_projects=list, library_threads=lambda project_id: [])
 
 
-def _project(store: FolioStore, key: str = KEY) -> None:
+def _project(store: FolioStore, key: str = KEY, *, choice: str = "on", active: bool = True) -> None:
     store.sync_project(
         key,
         folder=f"/work/{key}",
         name=key,
         repo="",
-        active=True,
+        active=active,
         activity={},
         blocked="",
         has_tests=True,
     )
-    store.set_project(key, choice="on", mode=2)
+    store.set_project(key, choice=choice, mode=2)
 
 
 def _merge(store: FolioStore, n: int, *, key: str = KEY, kind: str = "fix") -> Run:
@@ -112,12 +112,14 @@ def _facts(runs: list[Run], proposals: list[Proposal]) -> Any:
     return lambda key: (runs, proposals)
 
 
-def _met(store: FolioStore, ident: str, kind: str, at: int, state: str = "met") -> Goal:
-    """A goal of ``kind`` that ended ``state`` at ``at``."""
+def _met(
+    store: FolioStore, ident: str, kind: str, at: int, state: str = "met", *, key: str = KEY
+) -> Goal:
+    """A goal of ``kind`` in project ``key`` that ended ``state`` at ``at``."""
     opened = store.open_goal(
         Goal(
             id=ident,
-            project=KEY,
+            project=key,
             kind=kind,
             subject="1" if kind == "level" else "",
             metric="clean_runs",
@@ -131,11 +133,12 @@ def _met(store: FolioStore, ident: str, kind: str, at: int, state: str = "met") 
 
 
 def _ask_and_answer(
-    store: FolioStore, ident: str, kind: str, said: str, now: int
+    store: FolioStore, ident: str, kind: str, said: str, now: int, *, key: str = KEY
 ) -> worth.Question:
-    """A goal of ``kind`` met just now, asked about at ``now`` and answered ``said``."""
-    _met(store, ident, kind, now - HOUR)
-    assert worth.step(store, _here(), _facts([], []), now)
+    """A goal of ``kind`` in project ``key`` met just now, asked about at ``now`` and
+    answered ``said``."""
+    _met(store, ident, kind, now - HOUR, key=key)
+    assert worth.step(store, _here(key), _facts([], []), now)
     (asked,) = worth.questions(store, states=("open",))
     assert asked.ref == ident
     if said:
@@ -294,6 +297,54 @@ def test_the_counts_go_into_the_record_per_kind_of_goal_and_per_cell(plain: Foli
     }
 
 
+def _answer_run(
+    store: FolioStore, key: str, ident: str, kind: str, said: str, now: int
+) -> worth.Question:
+    """A run of ``kind`` merged in project ``key`` an hour ago, asked about at ``now`` and
+    answered ``said``."""
+    work = Proposal(id=f"p-{ident}", project=key, source="scout", kind=kind, title="t", prompt="x")
+    merged = Run(id=ident, proposal=work.id, project=key, state="merged", updated_ms=now - HOUR)
+    assert worth.step(store, _here(key), _facts([merged], [work]), now)
+    (asked,) = worth.questions(store, states=("open",))
+    assert asked.ref == ident
+    return worth.answer(store, asked.id, said, "", now + 1)
+
+
+def test_the_counts_of_a_project_hold_only_its_own_answers(plain: FolioStore) -> None:
+    """Two projects, each with a kind of goal and a cell of its own answered: the record of
+    one holds neither the kinds nor the cells nor the numbers of the other."""
+    week = worth.WEEK_MS
+    _ask_and_answer(plain, "g1", "level", "worth", 2 * DAY)
+    _ask_and_answer(plain, "g2", "nudges", "not_worth", 2 * DAY + week, key="other")
+    _ask_and_answer(plain, "g3", "level", "not_worth", 2 * DAY + 2 * week, key="other")
+    _answer_run(plain, KEY, "r1", "fix", "worth", 2 * DAY + 3 * week)
+    _answer_run(plain, "other", "r2", "test", "not_worth", 2 * DAY + 4 * week)
+    at = 2 * DAY + 5 * week
+
+    def numbers(rows: list[dict[str, Any]], *names: str) -> list[tuple[Any, ...]]:
+        return [tuple(row[name] for name in (*names, "worth", "not_worth")) for row in rows]
+
+    here, there = worth.counts(plain, KEY, at), worth.counts(plain, "other", at)
+    assert numbers(here["goals"], "kind") == [("level", 1, 0)]
+    assert numbers(here["cells"], "source", "kind", "level") == [("scout", "fix", 1, 1, 0)]
+    assert numbers(there["goals"], "kind") == [("level", 0, 1), ("nudges", 0, 1)]
+    assert numbers(there["cells"], "source", "kind", "level") == [("scout", "test", 1, 0, 1)]
+
+
+def test_three_answers_are_enough_to_say_two_are_too_few(plain: FolioStore) -> None:
+    """The line the page and the API draw: fewer than three answers on a topic are too few
+    to say, three are enough."""
+    week = worth.WEEK_MS
+    _ask_and_answer(plain, "g1", "level", "worth", 2 * DAY)
+    _ask_and_answer(plain, "g2", "level", "not_worth", 2 * DAY + week)
+    (two,) = worth.counts(plain, KEY, 2 * DAY + 2 * week)["goals"]
+    assert (two["answered"], two["too_few"], two["needed"]) == (2, True, 3)
+    _ask_and_answer(plain, "g3", "level", "worth", 2 * DAY + 2 * week)
+    (three,) = worth.counts(plain, KEY, 2 * DAY + 3 * week)["goals"]
+    assert (three["answered"], three["too_few"], three["needed"]) == (3, False, 3)
+    assert (three["worth"], three["not_worth"]) == (2, 1)
+
+
 # ------------------------------------------------------------------ unanswered is no answer
 
 
@@ -342,6 +393,19 @@ def _wants_nudges() -> tuple[list[Run], list[Proposal]]:
     return runs, [proposal("p")]
 
 
+def _wants_source_and_nudges() -> tuple[list[Run], list[Proposal]]:
+    """A record of a project at level 1 that asks for three goals: one for level 2, a
+    "propose better work" goal for the issues (two of their last proposals declined) and a
+    "fewer follow-up orders" goal. Its runs were merged after the person changed them, so
+    none is clean and the project stays at level 1."""
+    runs = [ended(f"r{n}", "p", "merged", 100 + n, corrected=True, nudges=4) for n in range(5)]
+    proposals = [proposal("p")]
+    declined = [proposal(f"i{n}", source="issue", state="declined", at=200 + n) for n in range(2)]
+    for one in declined:
+        one.updated_ms = one.created_ms
+    return runs, [*proposals, *declined]
+
+
 def test_two_not_worth_in_a_row_rest_the_kind_of_goal(plain: FolioStore) -> None:
     now = 2 * DAY
     _ask_and_answer(plain, "g1", "nudges", "not_worth", now)
@@ -379,9 +443,12 @@ def test_worth_it_between_two_not_worth_it_rests_nothing(plain: FolioStore) -> N
     assert worth.resting(plain, KEY, now + 5 * worth.WEEK_MS + 2) == {}
 
 
-def test_a_resting_level_kind_keeps_at_most_two_goals_open(plain: FolioStore) -> None:
+def test_a_resting_level_kind_keeps_at_most_two_goals_open(
+    plain: FolioStore, tmp_path: Path
+) -> None:
     """A level goal the project fell below waits while the kind rests: nothing takes its
-    place, and it still counts toward the two open goals."""
+    place, and it still counts toward the two open goals, though the record asks for two
+    goals of other kinds besides."""
     now = 2 * DAY
     _ask_and_answer(plain, "g1", "level", "not_worth", now)
     second = _ask_and_answer(plain, "g2", "level", "not_worth", now + worth.WEEK_MS)
@@ -401,11 +468,32 @@ def test_a_resting_level_kind_keeps_at_most_two_goals_open(plain: FolioStore) ->
             opened_ms=later,
         )
     )
-    runs, proposals = _wants_nudges()
+    runs, proposals = _wants_source_and_nudges()
     goals.review(plain, KEY, runs, proposals, later + 1)
     open_now = plain.goals(KEY, states=("open",))
-    assert sorted((g.kind, g.subject) for g in open_now) == [("level", "2"), ("nudges", "")]
-    assert len(open_now) <= goals.MAX_OPEN
+    assert sorted((g.kind, g.subject) for g in open_now) == [("level", "2"), ("source", "issue")]
+    assert len(open_now) == goals.MAX_OPEN
+    # Without the rest the same record supersedes the level-2 goal by one for level 1.
+    unrested = FolioStore(tmp_path / "unrested.db")
+    unrested.open_goal(
+        Goal(
+            id="lv2",
+            project=KEY,
+            kind="level",
+            subject="2",
+            metric="clean_runs",
+            target=3,
+            span=5,
+            unit="runs",
+            after_ms=later,
+            opened_ms=later,
+        )
+    )
+    goals.review(unrested, KEY, runs, proposals, later + 1)
+    kept = unrested.goals(KEY, states=("open",))
+    assert sorted((g.kind, g.subject) for g in kept) == [("level", "1"), ("source", "issue")]
+    assert unrested.goals(KEY, states=("superseded",))[0].id == "lv2"
+    unrested.close()
 
 
 # ------------------------------------------------------------------ never while a review waits
@@ -430,11 +518,62 @@ def test_no_question_while_a_run_waits_for_the_persons_review(plain: FolioStore)
     another = plain.open_run(proposals[1], 1)
     plain.save_run(another, state="review")
     assert worth.shown(plain, now + 3, {KEY}) is None
-    assert worth.page(plain, now + 3, {KEY}) == {"asking": True, "question": None, "rest_days": 28}
+    assert worth.page(plain, now + 3, {KEY}) == {"asking": True, "question": None}
     plain.save_run(another, state="closed")
     assert worth.shown(plain, now + 4, {KEY}) == asked
     # A question about a project Folio no longer looks after is not shown.
     assert worth.shown(plain, now + 4, {"another"}) is None
+
+
+def test_a_review_in_a_project_folio_no_longer_looks_after_holds_nothing_back(
+    plain: FolioStore,
+) -> None:
+    """The page shows no project that is switched off, gone or no longer active, so a run
+    of one in review is a review the person can neither see nor decide: it keeps the
+    question back neither from being asked nor from being shown."""
+    runs = [ended("r1", "p1", "merged", 1_000)]
+    proposals = [proposal("p1")]
+    elsewhere = Proposal(id="q1", project="off", source="scout", kind="fix", title="t", prompt="x")
+    plain.save_run(plain.open_run(elsewhere, 1), state="review")
+    now = 2 * DAY
+    assert worth.step(plain, _here(), _facts(runs, proposals), now)
+    (asked,) = worth.questions(plain)
+    assert asked.project == KEY
+    assert worth.shown(plain, now + 1, {KEY}) == asked
+    # Once Folio looks after that project again, its review comes first.
+    assert worth.shown(plain, now + 1, {KEY, "off"}) is None
+
+
+@pytest.mark.parametrize("left", ["off", "gone", "inactive"])
+def test_folio_asks_while_a_project_it_left_holds_a_run_in_review(
+    tmp_path: Path, clock: SimClock, left: str
+) -> None:
+    """Folio's own pass and page, with a second project switched off, gone, or an "auto"
+    project no longer active, that holds a run in review: the question is asked in the
+    project Folio looks after, and the page shows it."""
+    store = _store(tmp_path)
+    _project(store)
+    if left == "off":
+        _project(store, "elsewhere", choice="off")
+    elif left == "gone":
+        _project(store, "elsewhere")
+        store.mark_gone({KEY})
+    else:
+        _project(store, "elsewhere", choice="auto", active=False)
+    (there,) = [p for p in store.projects(include_gone=True) if p.key == "elsewhere"]
+    assert not there.enabled
+    waiting = Proposal(
+        id="q1", project="elsewhere", source="scout", kind="fix", title="t", prompt="x"
+    )
+    store.save_run(store.open_run(waiting, 1), state="review")
+    folio = _folio(store)
+    _merge(store, 1)
+    clock.advance(HOUR)
+    assert folio.learn()
+    (asked,) = worth.questions(store)
+    assert asked.project == KEY
+    assert folio._worth_json(clock())["question"]["id"] == asked.id
+    store.close()
 
 
 # ------------------------------------------------------------------ the answer
@@ -481,7 +620,7 @@ def test_the_switch_turns_the_question_off_and_changes_nothing_else(plain: Folio
     assert worth.set_asking(plain, False, at) is True
     assert worth.asking(plain) is False
     assert worth.question(plain, open_one.id).state == "unanswered"  # type: ignore[union-attr]
-    assert worth.page(plain, at, {KEY}) == {"asking": False, "question": None, "rest_days": 28}
+    assert worth.page(plain, at, {KEY}) == {"asking": False, "question": None}
     # Off: nothing is asked, however long it stays off ...
     _met(plain, "g4", "level", at + worth.WEEK_MS)
     assert worth.step(plain, _here(), _facts([], []), at + 2 * worth.WEEK_MS) is False
@@ -549,7 +688,7 @@ def test_only_the_person_answers_and_the_answer_counts(
     assert worth.question(store, question["id"]).state == "open"  # type: ignore[union-attr]
     answered = http.post("/api/folio/worth", json=body)
     assert answered.status_code == 200
-    assert answered.json() == {"asking": True, "question": None, "rest_days": 28}
+    assert answered.json() == {"asking": True, "question": None}
     kept = worth.question(store, question["id"])
     assert kept is not None and (kept.answer, kept.note) == ("worth", "Saved me an hour.")
     (known,) = http.get("/api/folio").json()["record"]
@@ -579,13 +718,11 @@ def test_the_route_takes_an_answer_or_the_switch(
     assert off.status_code == 200 and off.json() == {
         "asking": False,
         "question": None,
-        "rest_days": 28,
     }
     assert worth.asking(store) is False
     assert http.get("/api/folio").json()["worth"] == {
         "asking": False,
         "question": None,
-        "rest_days": 28,
     }
     on = http.post("/api/folio/worth", json={"asking": True})
     assert on.status_code == 200 and on.json()["asking"] is True
