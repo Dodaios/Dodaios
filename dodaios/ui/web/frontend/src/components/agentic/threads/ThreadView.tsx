@@ -516,7 +516,7 @@ export function ThreadView({ onScreen, column }: {
     draft={isDraft} checkout={checkout} onCheckout={setCheckout} base={base} onBase={setBase} locked={running}
     pendingMove={session?.pending_move ?? ""} />;
 
-  return <div ref={viewRoot} className="relative flex h-full min-h-0 flex-col" data-testid="thread-view">
+  return <div ref={viewRoot} className="relative flex h-full min-h-0 flex-col" data-testid="thread-view" data-find-scope="">
     {memberOf && project && <BackToTeam teamId={memberOf} projectId={project.id} />}
     {session && project && !empty && <ThreadHeader session={session} projectId={project.id} folder={folder} workspaceId={activeWorkspaceId}
       overview={overviewAvailable ? { shown: overviewShown, onToggle: toggleOverview } : undefined} />}
