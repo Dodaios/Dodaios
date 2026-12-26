@@ -46,6 +46,12 @@ export function ClearedLine() {
   return <p role="note" data-testid="thread-cleared" className="text-center text-xs text-muted-foreground">{t("thread_turn.cleared")}</p>;
 }
 
+/** Where the thread went on by itself after a usage limit reset (`limit_resume.py`): nobody typed that message. */
+export function ContinuedLine() {
+  const t = useT();
+  return <p role="note" data-testid="thread-continued" className="text-center text-xs text-muted-foreground">{t("thread_turn.limit_resume.continued")}</p>;
+}
+
 /** The `notice.kind` a move of the thread to another machine leaves (`thread_moves.py`). */
 export const THREAD_MOVED_KIND = "thread_moved";
 

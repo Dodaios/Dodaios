@@ -143,6 +143,11 @@ def set_agentic_ide_model_fallback(enabled: bool, *, path: Path = DEFAULT_CONFIG
     _patch_table(path, "agentic_ide", "model_fallback", bool(enabled))
 
 
+def set_agentic_ide_resume_after_limit(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Set ``[agentic_ide] resume_after_limit``: a limited thread goes on at the reset."""
+    _patch_table(path, "agentic_ide", "resume_after_limit", bool(enabled))
+
+
 def set_agentic_ide_provider_failover(
     *,
     enabled: bool | None = None,
