@@ -20,6 +20,13 @@
     PUT    /projects/{key}/charter           The person's own version of its lines
     POST   /projects/{key}/charter/confirm   Put what the person read in force
     POST   /projects/{key}/charter/discard   Drop what waits; what is in force stays
+    GET    /projects/{key}/bets              The project's feature bets, guards and shares
+    POST   /projects/{key}/bets              A case for a new capability; it starts nothing
+    PUT    /projects/{key}/shares            The person's split of self-started work
+    PUT    /bets/{id}                        The person's words for a case, before its trial
+    POST   /bets/{id}/{step}                 The person's decision: prototype, trial, drop,
+                                             shelve or restore (take a removal back)
+    POST   /bets/{id}/uses                   The person used a trial once
 
 What raises how far Folio may go by itself is the person's alone: the choice
 of projects, the mode, a seal and an approval need the person at the app's
@@ -28,6 +35,9 @@ read the page, add an idea and ask for changes; it cannot approve its own work.
 A charter is the person's word about a project: its lines are written,
 confirmed and discarded at the window only. An agent can read it and ask for a
 draft, which is in force for nothing.
+A feature bet moves only by the person's word: every decision on it, its case's
+words, a reported use and the shares need the person at the window. Anyone who
+may read the page may write a case, which waits for the person.
 """
 
 from __future__ import annotations
@@ -39,7 +49,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from dodaios.core.trigger_context import CapacityDeferred
-from dodaios.folio import Folio, charter
+from dodaios.folio import Folio, bets, charter
 from dodaios.folio import current as current_folio
 from dodaios.folio.context import BuildError
 
@@ -264,5 +274,80 @@ async def charter_discard(request: Request, key: str, body: SeenBody) -> dict[st
     _person(request)
     try:
         return await charter.change(_folio(request), key, charter.discard, body.seen)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+class BetBody(BaseModel):
+    """A case. Its fields are checked by ``bets.check_case``: a missing one is refused
+    with a code that names it."""
+
+    title: str = Field(default="", max_length=400)
+    problem: str = Field(default="", max_length=4_000)
+    audience: str = Field(default="", max_length=4_000)
+    why_now: str = Field(default="", max_length=4_000)
+    proof: str = Field(default="", max_length=4_000)
+    ends: str = Field(default="", max_length=4_000)
+    cost: str = Field(default="", max_length=4_000)
+    services: list[str] = Field(default_factory=list, max_length=40)
+    surface: str = Field(default="", max_length=4_000)
+    replaces: str = Field(default="", max_length=4_000)
+    new_place: bool | None = None
+    switch: str = Field(default="", max_length=200)
+    measure: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/projects/{key}/bets")
+async def bets_page(request: Request, key: str) -> dict[str, Any]:
+    try:
+        return await bets.read(_folio(request), key)
+    except BuildError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/projects/{key}/bets")
+async def bet_case(request: Request, key: str, body: BetBody) -> dict[str, Any]:
+    try:
+        return await bets.write_case(_folio(request), key, body.model_dump())
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+@router.put("/projects/{key}/shares")
+async def bet_shares(request: Request, key: str, body: dict[str, Any]) -> dict[str, Any]:
+    _person(request)
+    try:
+        return await bets.change_shares(_folio(request), key, body)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+@router.put("/bets/{bet_id}")
+async def bet_edit(request: Request, bet_id: str, body: BetBody) -> dict[str, Any]:
+    _person(request)
+    try:
+        return await bets.change_case(_folio(request), bet_id, body.model_dump())
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/bets/{bet_id}/uses")
+async def bet_use(request: Request, bet_id: str) -> dict[str, Any]:
+    _person(request)
+    try:
+        return await bets.use(_folio(request), bet_id)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/bets/{bet_id}/{step}")
+async def bet_decide(
+    request: Request,
+    bet_id: str,
+    step: Literal["prototype", "trial", "drop", "shelve", "restore"],
+) -> dict[str, Any]:
+    _person(request)
+    try:
+        return await bets.decide(_folio(request), bet_id, step)
     except BuildError as exc:
         raise _refused(exc) from exc

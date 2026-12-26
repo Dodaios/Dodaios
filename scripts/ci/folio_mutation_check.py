@@ -5,12 +5,16 @@ A harness that passes whatever the code does proves nothing. This check plants
 each fault of a fixed list (:data:`MUTANTS`) in a temporary copy of
 ``dodaios/folio/``, runs the harness tests that guard that part of Folio
 against the copy, and fails unless every mutant made them fail. Each mutant
-covers one rule of the choice, the record, the goals, the lessons or the judge
-(``docs/folio-verification.md``, "Adding a mutant").
+covers one rule of the choice, the record, the goals, the lessons, the judge or
+the feature bets (``docs/folio-verification.md``, "Adding a mutant").
 
 The capability map (``capabilities.py``, ``reachable.py``) is not part of the
 simulated world; its mutants (area ``map``) are judged by its own tests on real
 git repositories, ``test_capabilities.py`` and ``test_reachable.py``.
+
+Feature bets (``bets.py``) are judged by their own tests (area ``bets``),
+``test_bets.py``: the stages on ``folio.db`` and one bet end to end on a project
+that is not on GitHub, with real git and the scripted coding agent.
 
 Before the mutants it proves two things about the harness itself:
 
@@ -69,6 +73,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_bets.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -85,6 +90,8 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: Feature bets (``bets.py``): their own tests, on ``folio.db`` and once end to end.
+_BETS = "tests/unit/folio/test_bets.py"
 
 
 @dataclass(frozen=True)
@@ -92,7 +99,8 @@ class Mutant:
     """One planted fault: ``find`` (exactly once in ``file``) becomes ``replace``."""
 
     name: str
-    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge`` or ``map`` (the capability map).
+    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge``, ``map`` (the capability map)
+    #: or ``bets`` (feature bets).
     area: str
     #: Relative to ``dodaios/folio/``.
     file: str
@@ -521,6 +529,160 @@ MUTANTS: tuple[Mutant, ...] = (
         "if check.fails + 1 >= ARCHIVE_AFTER_FAILS:",
         (f"{_SCENARIOS}::test_a_check_that_keeps_failing_is_archived",),
         "a check is archived once its failures are 3 above its passes, not after 3 failures",
+    ),
+    # ------------------------------------------------------------ bets
+    Mutant(
+        "bet-case-without-replaces-or-ends",
+        "bets",
+        "bets.py",
+        '            raise Refused(f"bet_case_{key}")\n',
+        '            if key not in ("replaces", "ends"):\n'
+        '                raise Refused(f"bet_case_{key}")\n',
+        (f"{_BETS}::test_a_case_without_what_it_replaces_or_what_ends_it_is_refused",),
+        "a case without what it replaces or moves into, or without what would end it, is refused",
+    ),
+    Mutant(
+        "bet-fourth-case-waits",
+        "bets",
+        "bets.py",
+        "        if len(waiting) >= MAX_CASES:",
+        "        if len(waiting) > MAX_CASES:",
+        (f"{_BETS}::test_at_most_three_cases_wait_per_project",),
+        "at most three cases wait per project",
+    ),
+    Mutant(
+        "bet-two-past-the-case",
+        "bets",
+        "bets.py",
+        "        if len(busy) >= MAX_PAST_CASE:",
+        "        if len(busy) > MAX_PAST_CASE:",
+        (f"{_BETS}::test_a_second_bet_cannot_pass_its_case_while_one_is_in_prototype_or_trial",),
+        "a second bet cannot pass its case while one is in prototype or trial",
+    ),
+    Mutant(
+        "bet-work-starts-by-itself",
+        "bets",
+        "loop.py",
+        'proposal.source in ("person", "signal", bets.SOURCE):',
+        'proposal.source in ("person", "signal"):',
+        (f"{_BETS}::test_nothing_starts_by_itself",),
+        "a bet's work waits for the person in every mode: nothing starts by itself",
+    ),
+    Mutant(
+        "bet-measure-changes-in-trial",
+        "bets",
+        "bets.py",
+        "BEGIN SELECT RAISE(ABORT, 'a trial keeps the measure it started with'); END;",
+        "BEGIN SELECT 1; END;",
+        (f"{_BETS}::test_the_measure_can_change_before_the_trial_and_never_after",),
+        "the measure of a trial cannot be changed after the trial started",
+    ),
+    Mutant(
+        "bet-ended-reopens",
+        "bets",
+        "bets.py",
+        "BEGIN SELECT RAISE(ABORT, 'a bet that ended stays as it ended'); END;",
+        "BEGIN SELECT 1; END;",
+        (f"{_BETS}::test_a_bet_that_ended_stays_as_it_ended",),
+        "a bet that ended stays as it ended; only a removal is taken back",
+    ),
+    Mutant(
+        "bet-unused-trial-stays",
+        "bets",
+        "bets.py",
+        '    bet.data.pop("unreadable", None)\n    _queue_removal(store, bet, run, stamp, say)\n',
+        '    bet.data.pop("unreadable", None)\n',
+        (f"{_BETS}::test_an_unused_trial_is_removed_by_its_prepared_work_with_the_counts",),
+        "an unused trial is removed by the work prepared with its case",
+    ),
+    Mutant(
+        "bet-removal-retried-forever",
+        "bets",
+        "bets.py",
+        'if removal["tries"] < REMOVAL_TRIES:',
+        "if True:",
+        (f"{_BETS}::test_a_failed_removal_is_queued_again_then_waits",),
+        "a removal that keeps failing waits for the person",
+    ),
+    Mutant(
+        "bet-withdrawn-removal-still-runs",
+        "bets",
+        "bets.py",
+        'state="superseded", note="taken back"',
+        'note="taken back"',
+        (f"{_BETS}::test_a_removal_not_started_yet_is_withdrawn",),
+        "a removal taken back before it started never runs",
+    ),
+    Mutant(
+        "bet-restore-never-lands",
+        "bets",
+        "bets.py",
+        '        _end(store, bet, "kept", {**removed, "code": "restored"}, stamp)\n'
+        "        return True\n",
+        "        return False\n",
+        (f"{_BETS}::test_a_removal_merged_can_be_taken_back",),
+        "a removal that merged can be taken back",
+    ),
+    Mutant(
+        "bet-prototype-merges",
+        "bets",
+        "bets.py",
+        '        raise Refused("bet_prototype_never_merges")',
+        "        return",
+        (
+            f"{_BETS}::test_a_prototype_is_run_in_mode_one_and_never_merged",
+            f"{_BETS}::test_a_bet_from_case_to_removal_and_back_on_a_project_without_github",
+        ),
+        "a prototype is reviewed and never merged",
+    ),
+    Mutant(
+        "bet-prototype-in-the-projects-mode",
+        "bets",
+        "bets.py",
+        "        return dataclasses.replace(project, mode=1)",
+        "        return project",
+        (
+            f"{_BETS}::test_a_prototype_is_run_in_mode_one_and_never_merged",
+            f"{_BETS}::test_a_bet_from_case_to_removal_and_back_on_a_project_without_github",
+        ),
+        "a prototype's run is opened in mode 1, whatever the project's mode",
+    ),
+    Mutant(
+        "bet-shelved-forgets-its-prototype",
+        "bets",
+        "bets.py",
+        '        "code": "shelved",\n        "branch": str(proto.get("branch") or ""),\n',
+        '        "code": "shelved",\n',
+        (f"{_BETS}::test_a_shelved_prototype_keeps_its_branch_and_what_it_established",),
+        "a shelved prototype keeps its branch",
+    ),
+    Mutant(
+        "bet-measure-needs-github",
+        "bets",
+        "bets.py",
+        "    return [local]\n",
+        "    return []\n",
+        (f"{_BETS}::test_references_are_counted_by_git_beyond_the_landing",),
+        "a trial is measured on a project that is not on GitHub",
+    ),
+    Mutant(
+        "bet-zero-share-starts",
+        "bets",
+        "bets.py",
+        "if k in offered and split[k] > 0]",
+        "if k in offered]",
+        (f"{_BETS}::test_a_share_of_zero_starts_nothing_and_no_discovery_runs",),
+        "a share of zero starts nothing",
+    ),
+    Mutant(
+        "bet-shares-not-weighed",
+        "bets",
+        "bets.py",
+        "        best = max(open_shares, key=lambda k: (_behind(split, counted, k), "
+        "-SHARE_KINDS.index(k)))",
+        "        best = open_shares[0]",
+        (f"{_BETS}::test_the_share_furthest_behind_starts_next",),
+        "the share furthest behind its part starts next",
     ),
 )
 
