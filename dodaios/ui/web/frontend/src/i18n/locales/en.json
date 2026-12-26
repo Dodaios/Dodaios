@@ -4564,6 +4564,9 @@
       "ru": {
         "label": "Русский (Russian)",
         "description": "Russian wake-word recognition."
+      },
+      "fr": {
+        "label": "Français (French)"
       }
     },
     "reply_options": {
@@ -4571,7 +4574,8 @@
       "en": "{name} answers in English.",
       "de": "{name} antwortet auf Deutsch.",
       "es": "{name} responde en español.",
-      "pt": "{name} responde em português."
+      "pt": "{name} responde em português.",
+      "fr": "{name} answers in French. Fixed notices stay in English."
     },
     "stt_options": {
       "auto": "Detect the language you speak automatically.",

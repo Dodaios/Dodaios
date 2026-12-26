@@ -19,9 +19,11 @@ import pytest
 
 from dodaios.core.turn_language import (
     DEFAULT_LOCALE,
+    detect_conversation_language,
     detect_language_request,
     detect_text_language,
     normalize_language_tag,
+    resolve_conversation_language,
     resolve_output_language,
     resolve_transcript_language,
     resolve_turn_language,
@@ -716,3 +718,53 @@ def test_output_language_validator_catches_non_catalog_language_under_supported_
     assert result.detected_language == expected_detected
     assert result.should_block is True
 
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Quel temps fait-il à Nantes ?",
+        "Ouvre la porte",
+        "Mets de la musique dans le salon",
+        "Éteins la lumière de la cuisine",
+        "Mets un minuteur de dix minutes",
+        "Cherche un restaurant à Lyon",
+        "Envoie un message à Paul",
+        "Ferme la fenêtre",
+        "Joue de la musique",
+        "Rappelle-moi d'acheter du pain",
+        "Rappelle-moi d’acheter du pain",
+    ],
+)
+def test_short_french_commands_are_french(text: str) -> None:
+    """"la"/"un" counted for Spanish and "du" for German, never for French (#2010)."""
+    assert detect_conversation_language(text) == "fr"
+    assert resolve_conversation_language("auto", None, text) == "fr"
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("Abre la puerta grande", "es"),
+        ("Pon la música en el salón", "es"),
+        ("Kannst du mir helfen", "de"),  # i18n-allow
+        ("What is the question on the table", "en"),
+    ],
+)
+def test_words_french_shares_never_turn_another_language_french(text: str, code: str) -> None:
+    assert detect_conversation_language(text) == code
+
+
+@pytest.mark.parametrize(
+    ("conversation", "text"),
+    [
+        ("de", "Spiel La vie en rose von Edith Piaf"),
+        ("de", "Spiel Je veux von Zaz"),
+        ("en", "Play Je ne regrette rien"),
+        ("es", "Pon la canción La vie en rose"),
+    ],
+)
+def test_a_french_title_does_not_switch_the_conversation(conversation: str, text: str) -> None:
+    assert (
+        resolve_conversation_language("auto", None, text, conversation_language=conversation)
+        == conversation
+    )

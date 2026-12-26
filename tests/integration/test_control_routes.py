@@ -124,6 +124,17 @@ def test_language_verb_sets_portuguese_reply_and_ui_language(client) -> None:
     assert loaded.ui.language == "pt"
 
 
+def test_put_language_french_switches_replies_but_not_the_interface(client) -> None:
+    tc, _, _ = client
+    before = cfg_mod.load_config().ui.language
+    res = tc.put("/api/control/language", json={"reply_language": "fr"}, headers=AUTH)
+    assert res.status_code == 200, res.text
+    assert "ui_language" not in res.json()
+    loaded = cfg_mod.load_config()
+    assert loaded.brain.reply_language == "fr"
+    assert loaded.ui.language == before
+
+
 def test_language_verb_auto_leaves_ui_untouched(client) -> None:
     # "auto" only mirrors the reply language; it must not force an interface code.
     tc, _, _ = client

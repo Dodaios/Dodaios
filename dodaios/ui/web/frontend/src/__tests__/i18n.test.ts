@@ -6,7 +6,7 @@ import pt from "@/i18n/locales/pt.json";
 
 const LOCALES = { en, de, es, pt } as const;
 const CODES = ["en", "de", "es", "pt"] as const;
-const REPLY_CODES = ["auto", "en", "de", "es", "pt"] as const;
+const REPLY_CODES = ["auto", "en", "de", "es", "pt", "fr"] as const;
 
 describe("locale completeness (raw-key bug guard)", () => {
   for (const [name, loc] of Object.entries(LOCALES)) {
@@ -22,7 +22,7 @@ describe("locale completeness (raw-key bug guard)", () => {
       }
     });
 
-    it(`${name}: reply_options cover auto/en/de/es/pt`, () => {
+    it(`${name}: reply_options cover auto/en/de/es/pt/fr`, () => {
       for (const code of REPLY_CODES) {
         expect(lv.reply_options[code], `${name}.reply_options.${code}`).toBeTruthy();
       }

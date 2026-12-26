@@ -103,7 +103,7 @@ def test_piper_ships_a_european_portuguese_default_voice() -> None:
 
 
 def test_piper_download_size_covers_every_default_voice() -> None:
-    """Four ~67 MB voices (de/en/es/pt): the card and the docs say 270 MB."""
+    """Five ~67 MB voices (de/en/es/pt/fr): the card and the docs say 340 MB."""
     from pathlib import Path
 
     from dodaios.speech.local_models import PIPER_DEFAULT_VOICES, get_local_provider
@@ -111,13 +111,13 @@ def test_piper_download_size_covers_every_default_voice() -> None:
     entry = get_local_provider("piper-local")
     assert entry is not None
     assert entry.bundles == PIPER_DEFAULT_VOICES
-    assert len(PIPER_DEFAULT_VOICES) == 4
-    assert entry.download_size == "about 270 MB"
+    assert len(PIPER_DEFAULT_VOICES) == 5
+    assert entry.download_size == "about 340 MB"
     doc = (
         Path(__file__).resolve().parents[4]
         / "docs/product/personalize-and-connect/languages-and-voices.md"
     )
-    assert "downloads about 270 MB" in doc.read_text(encoding="utf-8")
+    assert "downloads about 340 MB" in doc.read_text(encoding="utf-8")
 
 
 def test_piper_voice_is_on_the_writer_allowlist_and_picker() -> None:

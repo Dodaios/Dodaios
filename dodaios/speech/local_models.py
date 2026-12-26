@@ -741,8 +741,6 @@ SHERPA_BUNDLES: dict[str, SherpaBundle] = {
         language="pt",
         gender="masculine",
     ),
-    # French is opt-in until a sherpa-onnx 2.x-compatible phonemizer is wired.
-    # Upstream archive: k2-fsa/sherpa-onnx tts-models release.
     "vits-piper-fr_FR-siwis-medium": _piper_bundle(
         "vits-piper-fr_FR-siwis-medium",
         label="Siwis (French)",
@@ -769,14 +767,16 @@ SHERPA_BUNDLES: dict[str, SherpaBundle] = {
     ),
 }
 
-#: The voices the local TTS install fetches — one per supported language, all
-#: the same gender. Anything less would leave the assistant mute in a language
-#: the rest of the app fully supports.
+#: The voices the local TTS install fetches — one per reply language. Anything
+#: less would read that language in another one's accent. All the same gender
+#: except French: of the masculine voices upstream, Tom's data is AGPL and Gilles
+#: had twice the word errors of Siwis in a speech recognition round trip (#2010).
 PIPER_DEFAULT_VOICES: tuple[str, ...] = (
     "vits-piper-de_DE-thorsten-medium",
     "vits-piper-en_US-ryan-medium",
     "vits-piper-es_ES-davefx-medium",
     "vits-piper-pt_PT-tugao-medium",
+    "vits-piper-fr_FR-siwis-medium",
 )
 
 #: One medium Piper archive, voice plus its ``espeak-ng-data`` copy: each of the
