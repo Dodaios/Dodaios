@@ -513,7 +513,9 @@ It is built in steps, so no call reads a whole repository:
 
 1. **Plain Python collects the surfaces a user can reach** (`reachable.py`),
    from the committed tree at one revision (`git ls-tree`, `git grep`), never
-   from the working tree. The collectors are small and generic: Markdown
+   from the working tree. Only a file a collector may read is asked for its
+   size, never every file of the tree: git reads a blob to tell its size, and
+   fetches one a partial clone lacks. The collectors are small and generic: Markdown
    headings down to the third level (not changelogs, licences or decision
    records); the shell blocks of a README; the scripts
    of `package.json` and `pyproject.toml`, `make` and `just` targets;
@@ -523,6 +525,17 @@ It is built in steps, so no call reads a whole repository:
    files by the folder they lie in. Tests, dependencies and build output are
    left out. A repository in a language no pattern knows yields a shorter
    list, never an error. At most 120 surfaces of each kind are put to a model.
+   What a survey holds is bounded whatever the repository commits: a file
+   larger than 512 KiB is not read, nor one in which more than 4,000 lines
+   match what a collector looks for, and a read of the whole tree keeps at most
+   20,000 such lines and 16 MiB (the files it reads, and what git prints before
+   each of their lines), the shallowest files first. Lines alone bound nothing:
+   a line can be as long as a file, and a thousand one-line files packed into a
+   few kilobytes of git once held gigabytes. Such a file declares nothing; it
+   is still a file of the tree. What git looks for starts with a literal or
+   is one character class at the start of a line, and every pattern Python
+   runs on a line takes time that grows with the length of the line, no
+   faster: a long line of `#[command(` once took git and Python each seconds.
 2. **A model groups them into jobs**, one call per round: at most 40 surfaces
    in, at most 12 jobs out. A round is shown the entries the map already has,
    so it can add evidence to one of them instead of wording the same job
@@ -544,17 +557,28 @@ A route, command, setting or heading is still there while its file is byte for
 byte the one it was last seen in (git's object id); a file that changed is
 read again on its own, whatever the collectors leave out of the whole tree
 (they read at most 40 READMEs, manifests or settings files, the shallowest
-first), and the item is gone when the file no longer declares it. An entry is
+first), and the item is gone when the file no longer declares it. An item
+found gone keeps the id of the last file that held it, so it is read again at
+every later revision while its file exists, until it is back. The map as it
+first shipped gave such an item the id of the file that dropped it and read it
+back as there at the next revision; a map opened on rows it wrote forgets the
+ids of their routes, commands, settings and headings once, and surveys their
+projects again at the revision they were at, so each is read in its file. An entry is
 **current** exactly while some of its evidence is there, else **stale**; a
 stale entry is checked again at every later revision and is current again when
-its evidence returns or a round attaches new evidence to it. An entry keeps at
-most 24 evidence items, what is there before what is gone, so the cap only
-ever drops what is gone. Only surfaces that are new cost a model call.
+its evidence returns or a round attaches new evidence to it. An entry keeps
+every evidence item that is there (each surface is put to a model once, so one
+it dropped would never come back), and of what is gone only so much that it
+holds at most 24 items: the cap only ever drops what is gone. Only surfaces
+that are new cost a model call.
 
 **When git cannot read the tree** (a timeout, a missing object in a partial
 clone, no git), nothing is concluded from it: no entry changes, the revision is
-not noted as surveyed, and it is surveyed again. "Nothing found" is only ever
-git's own answer that nothing matched. A map step that fails for this or any
+not noted as surveyed, and it is surveyed again. That holds for one file as for
+the whole tree: a README or a guide whose blob git does not hold is never read
+as too large or as "no line matched", also when `git grep` went on with the
+other files; a blob no collector reads costs nothing. "Nothing found" is only
+ever git's own answer that nothing matched. A map step that fails for this or any
 other reason (a hostile file, a model call that broke) is logged, and the map
 of that project rests for an hour; research and the charter keep their pass.
 Only the person's own sessions taking the seat make the whole pass wait. A
@@ -574,19 +598,39 @@ the one it was merged into. Evidence the person names is checked like any
 other. These calls have no route yet; the page for the map comes with a later
 step.
 
-`nearest(store, project, text)` returns the entries closest to a text by words,
-current and stale ones, each with its state and a score from 0 to 1: a
-weighted Dice coefficient over the words of the job and its area. Function
-words (English, German, Spanish, Portuguese), words under three letters and
-bare numbers do not count; English plural, `-ing` and `-ed` endings are taken
-off; scripts written without spaces (Chinese, Japanese, Korean) are read as
-pairs of characters. A word weighs `log(1 + (N - n + 0.5) / (n + 0.5))` when
-`n` of the project's `N` entries hold it, so a word every entry holds says
-almost nothing. Nothing scored under 0.15 is returned: an empty list means no
-entry shares a word that tells jobs apart. It is scored in Python over the
-project's list rather than with SQLite FTS5: the answer is the same on every
-SQLite build and platform, the weights need the whole list anyway, and FTS5's
-`bm25` gives no weight at all to a word held by half of a small map.
+`nearest(store, project, text)` returns the entries closest to the job a text
+names, current and stale ones, the closest first, at most 5 unless asked
+otherwise, each with its state and a score from 0 to 1. It compares a job with
+jobs: of the text it reads the first sentence or line that holds a word, cut to
+160 characters as a job is. A stop ends a sentence unless the next word starts
+with a small letter ("e.g. the team lead") or the word before it is an
+abbreviation: one letter ("z. B."), letters with stops between them ("i.e.",
+"z.B."), or one of a few words that always need one after them ("bzw.", "Mr.",
+"vs."); a line break always ends one. Callers pass what names the job first, a
+proposal's title or a candidate's job sentence; the rest of a page is not
+read. A page about one job mentions many others on its way ("share it with the
+team, export it to a file"), and read whole it held every word of a dozen short
+entries while the job it was about fell out of the first five. The score is
+the Dice measure of that sentence and the entry (its job and its area): twice
+the weight of the words both hold over the weight of the words of each, 1 only
+when they hold the same words. Function words (English, German, Spanish,
+Portuguese), words under three letters and bare numbers do not count; English
+plural, `-ing` and `-ed` endings are taken off; scripts written without spaces
+(Chinese, Japanese, Korean) are read as pairs of characters. A word weighs
+`log(1 + (N - n + 0.5) / (n + 0.5))` when `n` of the project's `N` entries
+hold it: a word every entry holds says almost nothing, and a word no entry
+holds weighs the most, because it is what a new job brings. So a sentence about
+a new job is far from an entry it mentions in passing, and a short entry a
+sentence holds in full is no match for that alone. Nothing scored under 0.15
+is returned: in a map of ten entries or more, a sentence and an entry of five
+words each that share one word only that entry holds are above it; sharing a
+word half of the entries hold instead, they are far below it. Equal scores keep
+the entry added to the map first in front, whatever its area or its time says
+(two entries of one round can carry the same millisecond, and a clock can step
+back), so a check of a later revision never reorders them. It is scored in Python over the project's list rather than with SQLite
+FTS5: the answer is the same on every SQLite build and platform, the weights
+need the whole list anyway, and FTS5's `bm25` gives no weight at all to a word
+held by half of a small map.
 
 `GET /api/folio` carries the map read-only as `capabilities`, per project that
 is switched on: the entries with their evidence, and counts, never a share:

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import time
+import tracemalloc
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -103,23 +106,38 @@ def test_a_long_make_line_is_read_in_time_that_grows_with_its_length() -> None:
     assert time.perf_counter() - start < 1.0
 
 
-@pytest.mark.parametrize(
-    ("path", "line", "expected"),
-    [
-        ("api.py", '@router.get("/boards")\ndef boards(): ...', "GET /boards"),
-        ("app/urls.py", 'urlpatterns = [path("reports/", views.reports)]', "reports/"),
-        ("server.ts", "app.post('/boards/:id/share', share)", "POST /boards/:id/share"),
-        ("main.go", 'mux.HandleFunc("GET /boards", listBoards)', "GET /boards"),
-        ("routes.rb", "  resources :boards", "boards"),
-        ("Api.java", '@GetMapping("/boards")', "GET /boards"),
-        ("Api.kt", '@RequestMapping(path = ["/boards"])', "/boards"),
-        ("web.php", "Route::get('/boards', [BoardController::class, 'index']);", "GET /boards"),
-        ("main.rs", '.route("/boards", get(list_boards))', "/boards"),
-        ("handlers.rs", '#[post("/boards")]', "POST /boards"),
-        ("Boards.cs", '[HttpDelete("boards/{id}")]', "DELETE boards/{id}"),
-        ("Program.cs", 'app.MapGet("/boards", () => boards);', "GET /boards"),
-    ],
-)
+#: One declaration per route pattern: ``(path, line, what it declares)``.
+ROUTE_LINES = [
+    ("api.py", '@router.get("/boards")\ndef boards(): ...', "GET /boards"),
+    ("app/urls.py", 'urlpatterns = [path("reports/", views.reports)]', "reports/"),
+    ("server.ts", "app.post('/boards/:id/share', share)", "POST /boards/:id/share"),
+    ("main.go", 'mux.HandleFunc("GET /boards", listBoards)', "GET /boards"),
+    ("routes.rb", "  resources :boards", "boards"),
+    ("Api.java", '@GetMapping("/boards")', "GET /boards"),
+    ("Api.kt", '@RequestMapping(path = ["/boards"])', "/boards"),
+    ("web.php", "Route::get('/boards', [BoardController::class, 'index']);", "GET /boards"),
+    ("main.rs", '.route("/boards", get(list_boards))', "/boards"),
+    ("handlers.rs", '#[post("/boards")]', "POST /boards"),
+    ("Boards.cs", '[HttpDelete("boards/{id}")]', "DELETE boards/{id}"),
+    ("Program.cs", 'app.MapGet("/boards", () => boards);', "GET /boards"),
+]
+#: One declaration per sub-command pattern.
+COMMAND_LINES = [
+    ("cli.py", '@app.command("export")\ndef export(): ...', "export"),
+    ("cli.py", 'sub.add_parser("import", help="x")', "import"),
+    ("cmd/root.go", 'var c = &cobra.Command{\n\tUse:   "serve [flags]",\n}', "serve"),
+    ("cli.rs", '#[command(name = "sync", about = "x")]', "sync"),
+    # the name need not come first: an attribute often opens with what the command does
+    ("main.rs", '#[command(about = "Send the boards on", name = "send")]', "send"),
+    ("cli.js", "program.command('publish <dir>')", "publish"),
+    ("cli.rb", '  desc "deploy STAGE", "Deploy"', "deploy"),
+    ("Send.php", "protected $signature = 'mail:send {user}';", "mail:send"),
+    ("Tool.java", '@Command(name = "verify", description = "x")', "verify"),
+    ("Clean.kt", '@Command(description = ["Clean the cache"], name = "clean")', "clean"),
+]
+
+
+@pytest.mark.parametrize(("path", "line", "expected"), ROUTE_LINES)
 def test_routes_are_found_by_one_simple_pattern_per_language(
     tmp_path: Path, path: str, line: str, expected: str
 ) -> None:
@@ -127,19 +145,7 @@ def test_routes_are_found_by_one_simple_pattern_per_language(
     assert reachable.routes(tree) == [Surface("route", path, expected)]
 
 
-@pytest.mark.parametrize(
-    ("path", "line", "expected"),
-    [
-        ("cli.py", '@app.command("export")\ndef export(): ...', "export"),
-        ("cli.py", 'sub.add_parser("import", help="x")', "import"),
-        ("cmd/root.go", 'var c = &cobra.Command{\n\tUse:   "serve [flags]",\n}', "serve"),
-        ("cli.rs", '#[command(name = "sync", about = "x")]', "sync"),
-        ("cli.js", "program.command('publish <dir>')", "publish"),
-        ("cli.rb", '  desc "deploy STAGE", "Deploy"', "deploy"),
-        ("Send.php", "protected $signature = 'mail:send {user}';", "mail:send"),
-        ("Tool.java", '@Command(name = "verify", description = "x")', "verify"),
-    ],
-)
+@pytest.mark.parametrize(("path", "line", "expected"), COMMAND_LINES)
 def test_declared_commands_per_language(
     tmp_path: Path, path: str, line: str, expected: str
 ) -> None:
@@ -147,11 +153,24 @@ def test_declared_commands_per_language(
     assert reachable.declared_commands(tree) == [Surface("command", path, expected)]
 
 
+def test_a_ruby_command_is_a_desc_that_opens_its_line(tmp_path: Path) -> None:
+    """A command-line program in Ruby names a command with ``desc`` at the start of a
+    line. ``long_desc`` and a ``desc`` in a comment hold the same words and name none."""
+    lines = [
+        '  desc "export FILE", "Export the notes"',
+        '  long_desc "Writes every note to FILE"',
+        '  # desc "hidden", "An old command"',
+    ]
+    tree = tree_of(tmp_path, {"cli.rb": "\n".join(lines) + "\n"})
+    assert reachable.declared_commands(tree) == [Surface("command", "cli.rb", "export")]
+
+
 def test_settings_are_the_top_level_names_of_settings_files(tmp_path: Path) -> None:
     tree = tree_of(
         tmp_path,
         {
-            ".env.example": "# keys\nAPI_URL=http://x\nDEBUG=0\n",
+            # prose starts with a letter too: only a name followed by "=" is a variable
+            ".env.example": "# keys\nAPI_URL=http://x\nCopy this file to .env\nDEBUG=0\n",
             "config.yaml": "theme: dark\nsync:\n  every: 5\n",
             "settings.toml": 'title = "x"\n[backup]\nkeep = 3\n',
             "appsettings.json": '{\n  "Logging": {\n        "Level": "info"\n  }\n}\n',
@@ -315,6 +334,75 @@ def test_a_git_failure_is_never_read_as_nothing_found(
     assert reachable.routes(Tree(tree.folder, tree.rev).within(["a.md"])) == []
 
 
+#: A README and a guide (read whole and by git grep), a route, and a file no collector reads.
+PARTIAL = {
+    "README.md": "# Tool\n\n```sh\ntool export --all\n```\n",
+    "docs/guide.md": "# Guide\n",
+    "main.go": 'mux.HandleFunc("GET /boards", b)\n',
+    "assets/logo.svg": "<svg/>\n",
+}
+
+
+def drop_object(tree: Tree, path: str) -> None:
+    """Delete the blob of ``path`` from the store, as a partial clone lacks it until it
+    is fetched, or a damaged store lost it."""
+    oid = tree.oid(path)
+    loose = Path(tree.folder) / ".git" / "objects" / oid[:2] / oid[2:]
+    loose.chmod(0o644)  # git writes its objects read-only
+    loose.unlink()
+
+
+def test_a_file_git_cannot_read_is_unreadable_only_when_a_collector_needs_it(
+    tmp_path: Path,
+) -> None:
+    """Read as "too large" or "no line matched", a README or a guide git could not read
+    declared nothing, and every claim on it went stale. A blob no collector reads costs
+    nothing."""
+    tree = tree_of(tmp_path, PARTIAL)
+    everything = reachable.collect(tree)
+    assert texts(everything) == ["tool export --all", "GET /boards", "Tool", "Guide"]
+    drop_object(tree, "assets/logo.svg")
+    assert reachable.collect(Tree(tree.folder, tree.rev)) == everything
+
+    drop_object(tree, "docs/guide.md")  # git grep reads it, and goes on with the others
+    lacking = Tree(tree.folder, tree.rev)
+    with pytest.raises(Unreadable, match="git grep"):
+        reachable.doc_headings(lacking)
+    with pytest.raises(Unreadable, match="git grep"):
+        reachable.declared_in(lacking, ["docs/guide.md"])
+    assert texts(reachable.routes(lacking)) == ["GET /boards"]
+
+    drop_object(tree, "README.md")  # read whole
+    with pytest.raises(Unreadable, match="README.md"):
+        reachable.readme_commands(Tree(tree.folder, tree.rev))
+
+
+def test_only_the_files_a_collector_reads_are_asked_for_their_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """git reads a blob to tell its size, and fetches one a partial clone lacks: the
+    listing of the tree asks for no size, and a file no collector reads is never sized."""
+    tree = tree_of(tmp_path, PARTIAL)
+    asked: list[tuple[list[str], str]] = []
+    real = gitcmd.git
+
+    def watched(args: list[str], cwd: Any, **kwargs: Any) -> gitcmd.Result:
+        asked.append((list(args), str(kwargs.get("stdin") or "")))
+        return real(args, cwd, **kwargs)
+
+    monkeypatch.setattr(gitcmd, "git", watched)
+    assert texts(reachable.collect(Tree(tree.folder, tree.rev))) == [
+        "tool export --all",
+        "GET /boards",
+        "Tool",
+        "Guide",
+    ]
+    listings = [args for args, _ in asked if "ls-tree" in args]
+    assert len(listings) == 1 and not {"-l", "--long"} & set(listings[0])
+    sized = {oid for args, stdin in asked if "--batch-check" in args for oid in stdin.split()}
+    assert sized == {tree.oid(path) for path in ("README.md", "docs/guide.md", "main.go")}
+
+
 def test_a_manifest_nested_too_deep_declares_nothing_and_stops_nothing(tmp_path: Path) -> None:
     deep = 200_000
     tree = tree_of(
@@ -370,3 +458,305 @@ def test_a_view_reads_its_files_only_and_every_one_of_them(tmp_path: Path) -> No
     every = reachable.declared_in(tree, [f"packages/p{n:02d}/package.json" for n in range(count)])
     assert len(every) == count
     assert reachable.declared_in(tree, ["packages/none/package.json"]) == frozenset()
+
+
+# ------------------------------------------------------------ what a hostile tree costs
+
+
+#: Seconds a pattern may take on one line of 100 KB: a pattern reading each character
+#: once takes milliseconds, one reading it again from every opening takes seconds.
+_LINE_SECONDS = 0.25
+
+
+def _slow_piece(pattern: re.Pattern[str], sample: str, *, anchored: bool) -> str | None:
+    """The first piece of ``sample`` (a start of it) that, repeated into a line of 100 KB,
+    took ``pattern`` longer than :data:`_LINE_SECONDS`; ``None`` when none did."""
+    for cut in range(1, len(sample) + 1):
+        piece = sample[:cut]
+        for tail in ("", "x", '"'):
+            line = piece * (100_000 // cut) + tail
+            start = time.perf_counter()
+            pattern.match(line) if anchored else pattern.search(line)
+            if time.perf_counter() - start > _LINE_SECONDS:
+                return piece + tail
+    return None
+
+
+def test_every_pattern_reads_a_long_line_in_time_that_grows_with_its_length() -> None:
+    """A committed line can be as long as a file, and Python's patterns hold the
+    interpreter while they run. Every pattern run on a line is tried on lines made of a
+    piece of a real declaration repeated: the shape that makes a pattern reading a
+    character twice take time growing with the square of the line (``#[command(``
+    repeated took seconds at 100 KB, and minutes at 500 KB)."""
+    for rule in reachable.RULES:
+        lines = [
+            first
+            for path, line, _ in [*ROUTE_LINES, *COMMAND_LINES]
+            if any(fnmatchcase(path, spec) for spec in rule.specs)
+            for first in line.splitlines()
+            if rule.exact.search(first)
+        ]
+        assert lines, f"no declaration to try {rule.exact.pattern} on"
+        for line in lines:
+            assert _slow_piece(rule.exact, line, anchored=False) is None, (rule.specs, line)
+    for pattern, line in (
+        (reachable._SETTING, "retention_days: 30"),
+        (reachable._TARGET, "deploy-all: build"),
+        (reachable._FENCE, "  ```sh"),
+        (reachable._PROMPT, "$ tool init"),
+    ):
+        assert _slow_piece(pattern, line, anchored=True) is None, pattern.pattern
+
+
+def test_git_finds_every_coarse_pattern_in_time_that_grows_with_the_line(
+    tmp_path: Path,
+) -> None:
+    """git's own matcher took time growing with the square of a line on coarse patterns
+    such as ``#\\[command\\(.*name`` or ``^[[:space:]]*`` before a fence (two seconds for one
+    line of 100 KB, past git's minute at half a megabyte, and the map rested for good).
+    Each coarse pattern is given lines made of the start of a declaration repeated: one
+    or two characters, or up to an opening bracket."""
+    cases = [
+        (rule.coarse, first)
+        for rule in reachable.RULES
+        for path, line, _ in [*ROUTE_LINES, *COMMAND_LINES]
+        if any(fnmatchcase(path, spec) for spec in rule.specs)
+        for first in line.splitlines()
+        if rule.exact.search(first)
+    ]
+    cases += [
+        (reachable.DOC_COARSE, "## Share a board"),
+        (reachable.DOC_COARSE, "   ```sh"),
+        (reachable.MAKE_COARSE, "deploy-all: build"),
+        (reachable.ENV_COARSE, "API_URL=http://x"),
+        (reachable.SETTING_COARSE, "retention_days: 30"),
+        (reachable.SETTING_COARSE, '  "Logging": {'),
+        (reachable.SETTING_COARSE, "[backup]"),
+    ]
+    size = 250_000
+    files: dict[str, str] = {}
+    for n, (_, sample) in enumerate(cases):
+        cuts = {1, 2, *(i + 1 for i, char in enumerate(sample) if char in "([")}
+        for cut in sorted(cuts):
+            files[f"c{n:02d}/p{cut:02d}.txt"] = sample[:cut] * (size // cut) + "\n"
+    tree = tree_of(tmp_path, files)
+    for name in files:
+        coarse = cases[int(name[1:3])][0]
+        start = time.perf_counter()
+        tree._git_grep("-c", coarse, [name], True)
+        # linear: some 20 ms; the patterns this replaced took 3 to 30 s on such a line
+        assert time.perf_counter() - start < 1.0, (coarse, name)
+
+
+#: A POSIX bracket expression: ``[[:space:]]``, ``[^ #]``, ``["'`]``.
+_BRACKET = re.compile(r"\[\^?\]?(?:\[:[a-z]+:\]|[^\]])*\]")
+#: What repeats the piece before it without bound.
+_UNBOUNDED = re.compile(r"[*+]|\{\d*,\}")
+_BOUNDED = re.compile(r"\?|\{\d+(?:,\d+)?\}")
+
+
+def _skip(pattern: str, at: int) -> int:
+    """Where the piece of ``pattern`` that starts at ``at`` ends."""
+    if pattern[at] == "\\":
+        return at + 2
+    if pattern[at] == "[":
+        found = _BRACKET.match(pattern, at)
+        assert found, pattern
+        return found.end()
+    if pattern[at] == "(":
+        end = at + 1
+        while end < len(pattern) and pattern[end] != ")":
+            end = _skip(pattern, end)
+        assert end < len(pattern), pattern
+        return end + 1
+    return at + 1
+
+
+def _alternatives(pattern: str) -> list[str]:
+    parts: list[str] = []
+    start = at = 0
+    while at < len(pattern):
+        if pattern[at] == "|":
+            parts.append(pattern[start:at])
+            start = at + 1
+            at += 1
+        else:
+            at = _skip(pattern, at)
+    return [*parts, pattern[start:]]
+
+
+def _repeats_before_a_literal(pattern: str) -> bool:
+    """Whether an alternative of ``pattern`` repeats something without bound before
+    its first literal character, as ``^[[:space:]]*``` `` does."""
+    for alternative in _alternatives(pattern):
+        text, at = alternative.removeprefix("^"), 0
+        while at < len(text):
+            end = _skip(text, at)
+            if _UNBOUNDED.match(text, end):
+                return True
+            if text[at] == "(":
+                if _repeats_before_a_literal(text[at + 1 : end - 1]):
+                    return True
+                break  # every alternative of the group starts with a literal
+            if text[at] != "[":
+                break  # a literal
+            bounded = _BOUNDED.match(text, end)
+            at = bounded.end() if bounded else end
+    return False
+
+
+def test_what_git_looks_for_repeats_nothing_before_its_first_literal() -> None:
+    """Whether a coarse pattern costs git time growing with the square of a line depends
+    on the git build: git 2.43 took seconds on ``^[[:space:]]*``` `` before a fence, a
+    later one reads it in linear time. The rule holds whatever git runs: every coarse
+    pattern starts with a literal, or with one character class repeated a bounded
+    number of times at most."""
+    coarse = [rule.coarse for rule in reachable.RULES]
+    coarse += [
+        reachable.DOC_COARSE,
+        reachable.MAKE_COARSE,
+        reachable.ENV_COARSE,
+        reachable.SETTING_COARSE,
+    ]
+    assert [pattern for pattern in coarse if _repeats_before_a_literal(pattern)] == []
+    for shape in ("^(#{1,3} +[^ #]|[[:space:]]*```)", "[[:space:]]+desc", "(x|[a-z]*y)", ".*b"):
+        assert _repeats_before_a_literal(shape), shape
+    for shape in (r"(\(|y)[[:space:]]*z", "[[:space:]]{0,4}x", "@[a-z]+x", "#{1,3} +y"):
+        assert not _repeats_before_a_literal(shape), shape
+
+
+def test_a_line_of_many_openings_holds_up_nothing(tmp_path: Path) -> None:
+    tree = tree_of(
+        tmp_path,
+        {
+            "src/cli.rs": "#[command(" * 10_000 + "name=x\n" + '#[command(name = "sync")]\n',
+            "src/Tool.java": "@Command(" * 11_000 + "\n" + '@Command(name = "verify")\n',
+        },
+    )
+    start = time.perf_counter()
+    found = reachable.declared_commands(tree)
+    assert time.perf_counter() - start < 3.0  # it took 12 s, in git and in Python
+    assert texts(found) == ["sync", "verify"]
+
+
+def test_a_file_too_large_to_read_declares_nothing_and_costs_nothing(tmp_path: Path) -> None:
+    """A file larger than :data:`reachable.FILE_BYTES` is not read: a megabyte of
+    headings once took a hundred times its size in memory, at every start. It is still
+    a file of the tree."""
+    tree = tree_of(
+        tmp_path,
+        {
+            "notes.md": "# a\n" * (reachable.FILE_BYTES // 4 + 1_000),
+            # one heading git counts, in a file too large to read
+            "big.md": "# Big\n" + "plain text line\n" * (reachable.FILE_BYTES // 16 + 1),
+            "guide.md": "# Guide\n",
+            "package.json": json.dumps(
+                {"scripts": {"big": "x"}, "pad": "x" * reachable.FILE_BYTES}
+            ),
+            "web/package.json": '{"scripts": {"dev": "vite"}}',
+            "web/README.md": "```sh\ntool run\n```\n\0",  # binary: read by nobody
+        },
+    )
+    tracemalloc.start()
+    try:
+        found = reachable.collect(tree)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert texts(found) == ["npm run dev", "Guide"]
+    assert peak < 4 * 1024 * 1024, peak
+    assert tree.has("notes.md") and not tree.readable("notes.md") and tree.readable("guide.md")
+    assert not tree.readable("big.md")
+    assert reachable.declared_in(tree, ["notes.md", "package.json"]) == frozenset()
+
+
+def test_a_file_in_which_too_many_lines_match_declares_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(reachable, "FILE_LINES", 5)
+    tree = tree_of(
+        tmp_path,
+        {
+            "index.md": "".join(f"## Part {n}\n" for n in range(6)),
+            "guide.md": "".join(f"## Step {n}\n" for n in range(5)),
+        },
+    )
+    steps = [f"Step {n}" for n in range(5)]
+    assert texts(reachable.doc_headings(tree)) == steps
+    # read on its own, as a revision is checked, the file declares nothing either
+    assert reachable.declared_in(tree, ["index.md", "guide.md"]) == {
+        f"doc|guide.md|{step}" for step in steps
+    }
+
+
+def test_the_whole_tree_keeps_its_shallowest_lines_and_a_view_is_never_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(reachable, "TREE_LINES", 4)
+    files = {"a/b/deep.md": "# Deep\n# Deeper\n", "top.md": "# Top\n# Two\n", "a/mid.md": "# Mid\n"}
+    tree = tree_of(tmp_path, files)
+    assert {s.path for s in reachable.doc_headings(tree)} == {"top.md", "a/mid.md"}
+    view = reachable.doc_headings(tree.within(files))
+    assert sorted(texts(view)) == ["Deep", "Deeper", "Mid", "Top", "Two"]
+    with pytest.raises(ValueError, match="at most"):
+        tree.within(f"f{n}.md" for n in range(reachable.FILES_READ + 1))
+
+
+def test_the_whole_tree_keeps_its_shallowest_bytes_and_holds_no_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A line can be as long as a file that is read: lines alone bound nothing. A
+    thousand one-line files of half a megabyte each, packed into a few kilobytes of
+    git, held one and a half gigabytes for one survey."""
+    cap = 1024 * 1024
+    monkeypatch.setattr(reachable, "TREE_BYTES", cap)
+    files = {f"{'d/' * n}page{n}.md": f"# Page {n} " + "a" * 300 * 1024 + "\n" for n in range(8)}
+    tree = tree_of(tmp_path, files)
+    tracemalloc.start()
+    try:
+        found = reachable.doc_headings(tree)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert {s.path for s in found} == {"page0.md", "d/page1.md", "d/d/page2.md"}
+    assert peak < 4 * cap, peak  # the eight files are 2.4 MB
+    # A view is never cut: what it reads is bounded by its FILES_READ files.
+    assert len(reachable.doc_headings(tree.within(files))) == len(files)
+    # Each line costs what git prints before it as well: three files fit, not their lines.
+    three = sum(len(files[s.path].encode()) for s in found)
+    monkeypatch.setattr(reachable, "TREE_BYTES", three + 100)
+    assert {s.path for s in reachable.doc_headings(Tree(tree.folder, tree.rev))} == {
+        "page0.md",
+        "d/page1.md",
+    }
+
+
+def test_many_files_are_read_in_several_calls_and_come_back_in_path_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = tree_of(
+        tmp_path,
+        {f"d{n}/sub/routes.go": f'mux.HandleFunc("GET /r{n}", h)\n' for n in (3, 1, 4, 0, 2)},
+    )
+    whole = reachable.routes(tree)
+    assert texts(whole) == [f"GET /r{n}" for n in range(5)]
+    calls: list[list[str]] = []
+    real = gitcmd.git
+
+    def counted(args: list[str], cwd: Any, **kwargs: Any) -> gitcmd.Result:
+        calls.append(list(args))
+        return real(args, cwd, **kwargs)
+
+    monkeypatch.setattr(reachable, "_ARGS_CHARS", 10)  # one path per call
+    monkeypatch.setattr(gitcmd, "git", counted)
+    assert reachable.routes(Tree(tree.folder, tree.rev)) == whole
+    assert sum("-n" in args for args in calls) == 5
+
+
+def test_a_collector_reads_the_shallowest_files_of_a_name_and_no_more(tmp_path: Path) -> None:
+    count = reachable.FILES_READ + 5
+    files = {f"services/s{n:02d}/config.yaml": f"key_{n:02d}: 1\n" for n in range(count)}
+    files["config.yaml"] = "top: 1\n"
+    found = reachable.settings(tree_of(tmp_path, files))
+    assert len({s.path for s in found}) == reachable.FILES_READ
+    assert texts(found) == ["top", *(f"key_{n:02d}" for n in range(reachable.FILES_READ - 1))]
