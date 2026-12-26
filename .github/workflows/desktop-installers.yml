@@ -573,7 +573,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dist/installers/Dodaios-Linux-x86_64.AppImage --appimage-extract > /dev/null
+          appimage=dist/installers/Dodaios-Linux-x86_64.AppImage
+          "$appimage" --appimage-extract > /dev/null
+          python scripts/packaging/linux_installer_evidence.py capture \
+            "$appimage" squashfs-root linux-installer-evidence.json
           python scripts/ci/check_frozen_browser.py --executable squashfs-root/AppRun --output frozen-browser-proof
 
       - name: Preserve frozen browser evidence
@@ -587,13 +590,31 @@ jobs:
             frozen-browser-proof/*.log
           if-no-files-found: warn
 
-      - name: Upload the AppImage
+      - name: Upload the AppImage and Debian package
+        id: upload-linux-installers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-linux-x86_64
           path: |
             dist/installers/Dodaios-Linux-x86_64.AppImage
             dist/installers/*_amd64.deb
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Bind evidence to the Actions installer artifact
+        env:
+          INSTALLER_ARTIFACT_ID: ${{ steps.upload-linux-installers.outputs.artifact-id }}
+          INSTALLER_ARTIFACT_DIGEST: ${{ steps.upload-linux-installers.outputs.artifact-digest }}
+        run: |
+          python scripts/packaging/linux_installer_evidence.py bind \
+            dist/installers/Dodaios-Linux-x86_64.AppImage linux-installer-evidence.json \
+            "$INSTALLER_ARTIFACT_ID" "$INSTALLER_ARTIFACT_DIGEST"
+
+      - name: Upload Linux installer evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-installer-evidence
+          path: linux-installer-evidence.json
           if-no-files-found: error
           retention-days: 14
 
