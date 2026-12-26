@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { robustCopy } from "@/lib/clipboard";
+import { TurnActivities } from "./TurnActivities";
+import { EMPTY_TIMELINE, reduceEvents } from "./reduce";
 import { LiveActivities } from "./LiveActivities";
 import type { LiveActivity } from "./liveActivityModel";
 
@@ -198,4 +200,30 @@ it("remembers open rows only within the same chat and never restores a stop conf
   rerender(panel("one"));
   expect(screen.getByRole("button", { name: /Compile/ }).getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+});
+
+it.each(["done", "cancelled", "error"])("hides the live panel when the turn ends (%s), including on replay", status => {
+  const events = ["turn_started", "background_tasks", "background_wait", "turn_finished"].map((kind, i) => ({
+    kind, seq: i + 1, ts_ms: 1000 + i,
+    payload: {
+      turn_id: "t",
+      ...(kind === "background_tasks" ? { tasks: [{ id: "s", text: "Build", kind: "shell" }] } : {}),
+      ...(kind === "background_wait" ? { tasks: ["Build"] } : {}),
+      ...(kind === "turn_finished" ? { status } : {}),
+    },
+  }));
+  function panel(count: number) {
+    const turn = reduceEvents(EMPTY_TIMELINE, events.slice(0, count)).items.find(item => item.type === "turn");
+    if (turn?.type !== "turn") throw new Error("Missing turn");
+    return <TurnActivities turn={turn} />;
+  }
+  const view = render(panel(2));
+  click(/1 shell/);
+  view.rerender(panel(3));
+  expect(screen.getByText("Build")).toBeTruthy();
+  view.rerender(panel(4));
+  expect(screen.queryByTestId("live-activities")).toBeNull();
+  view.unmount();
+  render(panel(4));
+  expect(screen.queryByTestId("live-activities")).toBeNull();
 });
