@@ -25,8 +25,7 @@ from tests.contract.test_workspace_chat_threads import (  # noqa: F401 - fixture
 )
 
 WEAK = (
-    "The upload looks bad, clearly improve it.\n1. Open sync/client.py.\n2. Run `pytest`.\n"
-    "3. Then commit."
+    "As discussed, fix the upload in sync/clients.py. Do not merge."
 )
 STRONG = (
     "Uploads time out after 10 s on a slow connection and the note is lost. Make an upload "
@@ -65,7 +64,7 @@ async def test_a_brief_with_faults_goes_back_before_anything_is_created(rig: Rig
 
     assert result["status"] == "needs_revision" and result["success"] is False
     assert rig.threads() == [] and rig.service.prompts == []
-    assert {row["code"] for row in result["fix"]} >= {"step_script", "left_open", "no_done"}
+    assert {row["code"] for row in result["fix"]} >= {"conversation_pointer", "git_brake"}
     assert "brief_kit" in result and "revised brief is sent as it is" in result["reason"]
 
 

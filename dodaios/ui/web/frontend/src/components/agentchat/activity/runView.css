@@ -156,7 +156,7 @@
 /* ---- new rows settle in --------------------------------------------------- */
 
 .run-settle {
-  will-change: height;
+  contain: layout style;
 }
 
 @media (prefers-reduced-motion: reduce) {

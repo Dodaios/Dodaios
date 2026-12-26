@@ -29,6 +29,34 @@ import { setMonaco } from "./editorModels";
 import { registerPythonLanguage } from "./pythonLanguage";
 import "./editorGutter.css";
 
+// Eagerly import the tiny Monarch definitions for the common languages so syntax
+// colors are registered synchronously (TokenizationRegistry.register) instead of
+// going through register.all's async LazyTokenizationSupport, which otherwise
+// paints untokenized white monochrome text for 1-5 frames on first open.
+import * as tsDef from "monaco-editor/languages/definitions/typescript/typescript";
+import * as jsDef from "monaco-editor/languages/definitions/javascript/javascript";
+import * as pyDef from "monaco-editor/languages/definitions/python/python";
+import * as cssDef from "monaco-editor/languages/definitions/css/css";
+import * as scssDef from "monaco-editor/languages/definitions/scss/scss";
+import * as lessDef from "monaco-editor/languages/definitions/less/less";
+import * as htmlDef from "monaco-editor/languages/definitions/html/html";
+import * as xmlDef from "monaco-editor/languages/definitions/xml/xml";
+import * as mdDef from "monaco-editor/languages/definitions/markdown/markdown";
+import * as yamlDef from "monaco-editor/languages/definitions/yaml/yaml";
+import * as shDef from "monaco-editor/languages/definitions/shell/shell";
+import * as ps1Def from "monaco-editor/languages/definitions/powershell/powershell";
+import * as batDef from "monaco-editor/languages/definitions/bat/bat";
+import * as sqlDef from "monaco-editor/languages/definitions/sql/sql";
+import * as rustDef from "monaco-editor/languages/definitions/rust/rust";
+import * as goDef from "monaco-editor/languages/definitions/go/go";
+import * as cppDef from "monaco-editor/languages/definitions/cpp/cpp";
+import * as csharpDef from "monaco-editor/languages/definitions/csharp/csharp";
+import * as javaDef from "monaco-editor/languages/definitions/java/java";
+import * as dockerfileDef from "monaco-editor/languages/definitions/dockerfile/dockerfile";
+import * as iniDef from "monaco-editor/languages/definitions/ini/ini";
+import * as graphqlDef from "monaco-editor/languages/definitions/graphql/graphql";
+import { createTokenizationSupport as createJsonTokenization } from "monaco-editor/languages/features/json/tokenization";
+
 declare global {
   interface Window {
     MonacoEnvironment?: { getWorker: (workerId: string, label: string) => Worker };
@@ -64,6 +92,58 @@ for (const defaults of [typescriptDefaults, javascriptDefaults]) {
 
 setMonaco(monaco);
 registerPythonLanguage(monaco);
+
+const EAGER_MONARCH_LANGUAGES: ReadonlyArray<
+  readonly [string, { conf: monaco.languages.LanguageConfiguration; language: monaco.languages.IMonarchLanguage }]
+> = [
+  ["typescript", tsDef],
+  ["javascript", jsDef],
+  ["python", pyDef],
+  ["css", cssDef],
+  ["scss", scssDef],
+  ["less", lessDef],
+  ["html", htmlDef],
+  ["xml", xmlDef],
+  ["markdown", mdDef],
+  ["yaml", yamlDef],
+  ["shell", shDef],
+  ["powershell", ps1Def],
+  ["bat", batDef],
+  ["sql", sqlDef],
+  ["rust", rustDef],
+  ["go", goDef],
+  ["c", cppDef],
+  ["cpp", cppDef],
+  ["csharp", csharpDef],
+  ["java", javaDef],
+  ["dockerfile", dockerfileDef],
+  ["ini", iniDef],
+  ["graphql", graphqlDef],
+];
+
+for (const [id, def] of EAGER_MONARCH_LANGUAGES) {
+  monaco.languages.setMonarchTokensProvider(id, def.language);
+  monaco.languages.setLanguageConfiguration(id, def.conf);
+}
+monaco.languages.setTokensProvider("json", createJsonTokenization(true));
+
+/**
+ * Synchronously tokenize lines up to and around the visible target line so the
+ * very first painted frame of any file already carries full syntax colors.
+ */
+export function forceTokenizeVisible(
+  model: monaco.editor.ITextModel | null | undefined,
+  targetLine = 1,
+  bufferLines = 140,
+): void {
+  if (!model || model.isDisposed()) return;
+  const lineCount = model.getLineCount();
+  if (lineCount <= 0) return;
+  // Cap synchronous tokenization on huge files so opening line 50,000 never stalls the UI thread.
+  const endLine = Math.min(lineCount, Math.min(Math.max(200, targetLine + bufferLines), 4000));
+  const tokenization = (model as unknown as { tokenization?: { forceTokenization?: (line: number) => void } }).tokenization;
+  tokenization?.forceTokenization?.(endLine);
+}
 
 let probe: CanvasRenderingContext2D | null | undefined;
 
@@ -136,6 +216,12 @@ export function applyTheme(dark: boolean): void {
     },
   });
   monaco.editor.setTheme("jarvis");
+}
+
+// Define and activate the app theme immediately on chunk load so Monaco never paints
+// a single frame with its built-in light `vs` (#ffffff) default theme.
+if (typeof document !== "undefined") {
+  applyTheme(document.documentElement.classList.contains("dark"));
 }
 
 export const EDITOR_OPTIONS: monaco.editor.IEditorOptions & monaco.editor.IGlobalEditorOptions = {

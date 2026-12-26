@@ -83,9 +83,11 @@ def run_git(
     env["GIT_OPTIONAL_LOCKS"] = "0"
     # Work that runs while the person is away (a learning round) starts git at
     # low priority (``process_utils.background_children``); everyone else as before.
+    from dodaios.core.git_safe import safe_git_prefix
+
     try:
         return subprocess.run(
-            child_argv(["git", "-c", "core.quotePath=false", *args]),
+            child_argv([*safe_git_prefix(allow_network=False), *args]),
             cwd=str(cwd),
             capture_output=True,
             text=True,

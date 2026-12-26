@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from datetime import date as _date
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,6 +16,7 @@ from typing import Any
 
 from dodaios.board.aggregator import _ensure_daily_stats_columns
 from dodaios.board.categories import BOARD_CATEGORY_KEYS
+from dodaios.core.sqlite_tuning import tune_connection
 
 
 class BoardStore:
@@ -22,30 +24,69 @@ class BoardStore:
 
     def __init__(self, db_path: Path) -> None:
         self._db_path = Path(db_path)
+        self._lock = threading.RLock()
+        self._conn: sqlite3.Connection | None = None
+        self._file_id: tuple[int, int] | None = None
 
     # ------------------------------------------------------------------
     # Connection-Handling
     # ------------------------------------------------------------------
 
-    def _connect(self) -> sqlite3.Connection:
-        """Short-lived connection. SQLite is in WAL mode — readers do not block
-        writers, so no connection-pool complexity is needed.
-        """
-        if not self._db_path.exists():
+    def _open_conn(self) -> sqlite3.Connection:
+        created = not self._db_path.exists()
+        if created:
             # Create an empty DB so that GET endpoints do not raise 500 errors
             # before the first aggregator run.
             self._db_path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(self._db_path, isolation_level=None)
-            conn.row_factory = sqlite3.Row
+        conn = sqlite3.connect(
+            self._db_path, check_same_thread=False, isolation_level=None
+        )
+        tune_connection(conn)
+        conn.row_factory = sqlite3.Row
+        if created:
             conn.executescript(
                 (Path(__file__).parent / "schema.sql").read_text(encoding="utf-8")
             )
-            _ensure_schema(conn)
-            return conn
-        conn = sqlite3.connect(self._db_path, isolation_level=None)
-        conn.row_factory = sqlite3.Row
         _ensure_schema(conn)
         return conn
+
+    def _connect(self) -> sqlite3.Connection:
+        """Return a fresh tuned connection (kept for direct callers/tests)."""
+        return self._open_conn()
+
+    def _ensure_conn(self) -> sqlite3.Connection:
+        """Return a reused tuned WAL connection, reopening if the file changed."""
+        if self._conn is not None:
+            try:
+                st = self._db_path.stat()
+                fid = (st.st_dev, st.st_ino)
+                if fid == self._file_id:
+                    return self._conn
+            except OSError:
+                pass  # File was deleted or moved — reopen cleanly below.
+            self.close()
+        conn = self._open_conn()
+        try:
+            st = self._db_path.stat()
+            self._file_id = (st.st_dev, st.st_ino)
+        except OSError:  # database removed between open and stat; next call reopens
+            self._file_id = None
+        self._conn = conn
+        return conn
+
+    def close(self) -> None:
+        """Close the cached SQLite connection if open."""
+        with self._lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+                self._file_id = None
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except (sqlite3.Error, RuntimeError):
+            pass  # Interpreter shutdown — connection already finalized.
 
     # ------------------------------------------------------------------
     # Queries
@@ -58,9 +99,8 @@ class BoardStore:
         and ``voice_first_try_rate`` are averaged. Totals always cover the
         entire history.
         """
-        conn = self._connect()
-        try:
-            conn.row_factory = sqlite3.Row
+        with self._lock:
+            conn = self._ensure_conn()
             cutoff = (_today() - timedelta(days=window_days)).isoformat()
 
             totals = conn.execute(
@@ -157,8 +197,6 @@ class BoardStore:
                 "streak_days": streak_days,
                 "longest_streak": longest_streak,
             }
-        finally:
-            conn.close()
 
     def heatmap(self, *, days: int = 365) -> dict[str, Any]:
         """Per-day activity for the last ``days`` days.
@@ -167,9 +205,8 @@ class BoardStore:
         only the ``tasks_completed`` total — deliberately **not** a streak
         marker (plan §0: no breakable streaks).
         """
-        conn = self._connect()
-        try:
-            conn.row_factory = sqlite3.Row
+        with self._lock:
+            conn = self._ensure_conn()
             end = _today()
             start = end - timedelta(days=days - 1)
             rows = conn.execute(
@@ -214,14 +251,11 @@ class BoardStore:
                 "days": len(cells),
                 "cells": cells,
             }
-        finally:
-            conn.close()
 
     def tools(self, *, window_days: int = 90) -> dict[str, Any]:
         """Histogram of tools used in the last ``window_days`` days."""
-        conn = self._connect()
-        try:
-            conn.row_factory = sqlite3.Row
+        with self._lock:
+            conn = self._ensure_conn()
             cutoff = (_today() - timedelta(days=window_days)).isoformat()
             rows = conn.execute(
                 "SELECT tools_used FROM daily_stats WHERE date >= ?",
@@ -246,8 +280,6 @@ class BoardStore:
                 "total_unique": len(histogram),
                 "histogram": histogram,
             }
-        finally:
-            conn.close()
 
     def categories(self, *, window_days: int | None = None) -> dict[str, Any]:
         """Usage broken down by the six task categories.
@@ -257,9 +289,8 @@ class BoardStore:
         All six keys are always returned in their canonical order, including
         zero-count categories, so the UI can render a stable, honest bar list.
         """
-        conn = self._connect()
-        try:
-            conn.row_factory = sqlite3.Row
+        with self._lock:
+            conn = self._ensure_conn()
             if window_days is None:
                 rows = conn.execute(
                     "SELECT category_counts FROM daily_stats"
@@ -292,13 +323,10 @@ class BoardStore:
                 "total": sum(totals.values()),
                 "categories": categories,
             }
-        finally:
-            conn.close()
 
     def records(self) -> dict[str, Any]:
-        conn = self._connect()
-        try:
-            conn.row_factory = sqlite3.Row
+        with self._lock:
+            conn = self._ensure_conn()
             rows = conn.execute(
                 "SELECT metric, value, achieved_on, context FROM personal_records "
                 "ORDER BY metric"
@@ -316,8 +344,6 @@ class BoardStore:
                     "context": context,
                 })
             return {"records": records}
-        finally:
-            conn.close()
 
     def days_observed(self) -> int:
         """Days since the first day with activity (active_events_count > 0).
@@ -325,8 +351,8 @@ class BoardStore:
         Passed to the prompt by the BioGenerator as ``days_observed`` (a young
         install gets the shorter cold-start bio). Returns 0 for an empty DB.
         """
-        conn = self._connect()
-        try:
+        with self._lock:
+            conn = self._ensure_conn()
             row = conn.execute(
                 "SELECT MIN(date) AS first_active FROM daily_stats "
                 "WHERE active_events_count > 0"
@@ -340,8 +366,6 @@ class BoardStore:
                 return 0
             delta = (_today() - first_date).days
             return max(0, int(delta))
-        finally:
-            conn.close()
 
 
 # ----------------------------------------------------------------------

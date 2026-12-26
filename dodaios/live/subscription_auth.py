@@ -205,7 +205,11 @@ class SubscriptionAuth:
             if not result["connected"]:
                 result["reason"] = "The ChatGPT login expired. Sign in again in Agent accounts."
             else:
+                from dodaios.live import subscription_voice_status as voice_status
+
                 result.update(self._voice_status(account.id, credentials))
+                login = voice_status.identity(credentials.account_id, credentials.plan)
+                result.update(voice_status.read_speed(login))
         except SubscriptionAuthError as exc:
             log.debug("ChatGPT subscription readiness unavailable (%s).", exc.code)
             result["reason"] = str(exc)
@@ -254,12 +258,14 @@ class SubscriptionAuth:
             log.debug("Subscription voice outcome had no account to describe.")
 
     async def credentials(self, *, force_refresh: bool = False) -> SubscriptionCredentials:
+        from dodaios.core.voice_startup import run_startup_io
+
         if self._closing:
             raise SubscriptionAuthError("This ChatGPT voice connection is closing.")
         # Cancelling to_thread's awaiter cannot stop its thread. Keep the worker
         # task alive until rotated credentials are persisted, including on hangup.
         task = asyncio.create_task(
-            asyncio.to_thread(self._load_credentials, force_refresh),
+            run_startup_io(self._load_credentials, force_refresh),
             name="live-subscription-credentials",
         )
         self._credential_tasks.add(task)

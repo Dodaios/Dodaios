@@ -42,7 +42,7 @@ Portuguese equally.
 Recognition and Dictation offer Automatic plus a much wider language list. A
 provider may support fewer languages than the app lists.
 
-Wake-word pronunciation has its own setting and need not match these choices.
+The bundled wake model listens for Dodaios in every language.
 See [Audio Devices and Wake Word](audio-and-wake-word).
 
 ## Choose Interface and Reply Language

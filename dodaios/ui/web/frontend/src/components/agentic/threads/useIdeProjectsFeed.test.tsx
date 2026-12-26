@@ -9,7 +9,18 @@ vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
   fetchIdeProjects,
 }));
 
-import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
+const activity = vi.hoisted(() => ({ paused: false, listeners: new Set<() => void>() }));
+vi.mock("@/lib/windowActivity", () => ({
+  isWindowPaused: () => activity.paused,
+  subscribeWindowActivity: (listener: () => void) => {
+    activity.listeners.add(listener);
+    return () => activity.listeners.delete(listener);
+  },
+}));
+
+import { VIEW_INVALIDATED_EVENT } from "@/lib/socketAwarePoll";
+import { useEventStore } from "@/store/events";
+import { readProjectFeed, useIdeProjectsFeed } from "./useIdeProjectsFeed";
 
 function Feed() {
   useIdeProjectsFeed();
@@ -23,15 +34,31 @@ const listing = (name: string, active: string | null = null) => ({
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
 beforeEach(() => {
+  activity.paused = false;
+  useEventStore.getState().setConnected(false);
   vi.useFakeTimers();
   fetchIdeProjects.mockReset().mockResolvedValue(listing("App"));
-  useIdeProjectsStore.setState({ projects: [], activeWorkspaceId: null, viewLive: false, refreshRequest: null });
+  useIdeProjectsStore.setState({ projects: [], loaded: false, activeWorkspaceId: null, viewLive: false, refreshRequest: null });
 });
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it("hands the first in-flight read to the coding view without reusing it for an explicit refresh", async () => {
+  let release!: (value: ReturnType<typeof listing>) => void;
+  fetchIdeProjects.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+  render(<Feed />);
+  const pending = readProjectFeed();
+  expect(fetchIdeProjects).toHaveBeenCalledTimes(1);
+  act(() => useIdeProjectsStore.getState().requestRefresh());
+  await settle();
+  expect(fetchIdeProjects).toHaveBeenCalledTimes(2);
+  release(listing("Stale"));
+  await pending;
+  expect(useIdeProjectsStore.getState().projects[0].name).toBe("App");
 });
 
 it("reads the projects for the sidebar while no coding view is on screen, and keeps them fresh", async () => {
@@ -89,4 +116,26 @@ it("says so in the log when a read fails and keeps the list it had", async () =>
   await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
   expect(warn).toHaveBeenCalledWith("Project list refresh failed:", expect.any(Error));
   expect(useIdeProjectsStore.getState().projects.map((project) => project.name)).toEqual(["App"]);
+});
+
+it("reads a tree change it was told about while the window was away as soon as the window is back", async () => {
+  useEventStore.getState().setConnected(true);
+  render(<Feed />);
+  await settle();
+  expect(fetchIdeProjects).toHaveBeenCalledTimes(1);
+
+  activity.paused = true;
+  act(() => { window.dispatchEvent(new CustomEvent(VIEW_INVALIDATED_EVENT, { detail: { topic: "ide_projects" } })); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  expect(fetchIdeProjects).toHaveBeenCalledTimes(1); // skipped while away, but owed
+
+  fetchIdeProjects.mockResolvedValue(listing("Moved"));
+  act(() => {
+    activity.paused = false;
+    for (const listener of [...activity.listeners]) listener();
+  });
+  await settle();
+  expect(fetchIdeProjects).toHaveBeenCalledTimes(2);
+  expect(useIdeProjectsStore.getState().projects[0].name).toBe("Moved");
+  useEventStore.getState().setConnected(false);
 });

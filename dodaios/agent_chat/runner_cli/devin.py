@@ -91,6 +91,7 @@ def plan_devin(
         supported_mcp_only=True,
         idle_limit=False,
         sign_in_hint=devin_auth.NOT_SIGNED_IN,
+        runner="devin-cli",
         client_version=__version__,
     )
     return CliPlan(argv, env, None, "acp", None, keep_stdin=True, acp=acp)

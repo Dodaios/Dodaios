@@ -300,3 +300,109 @@ async def test_an_incomplete_verdict_is_rescored_instead_of_waited_out() -> None
     await out.wait(p.TRANSCRIPT_INPUT)
     assert time.monotonic() - started < 2.5
     assert turn.calls == 2
+
+
+async def test_resumed_speech_retires_waiting_decodes_but_keeps_all_audio():
+    entered, release = threading.Event(), threading.Event()
+    sizes: list[int] = []
+
+    class Slow(FakeStt):
+        def transcribe(self, audio, rate=RATE):
+            sizes.append(audio.size)
+            if len(sizes) == 1:
+                entered.set()
+                assert release.wait(5)
+                return "obsolete"
+            return "full request"
+
+    session, out, _ = _session(FakeLlm([]), stt=Slow())
+    try:
+        await _say(session, seconds=.384, tail=.128)
+        assert await asyncio.to_thread(entered.wait, 2)
+        for _ in range(5):
+            await _say(session, seconds=.384, tail=.128)
+            await asyncio.sleep(0)
+        await _say(session, seconds=.384, tail=.384)
+        release.set()
+        final = await out.wait(p.TRANSCRIPT_INPUT)
+        assert final["final"] and final["text"] == "full request"
+        assert len(sizes) == 2
+        assert sizes[1] > 7 * .384 * RATE
+    finally:
+        release.set()
+        session.close()
+
+
+async def test_long_turn_uses_disjoint_windows_and_never_acts_on_a_prefix():
+    audio_seen = []
+
+    class WindowStt(FakeStt):
+        def transcribe(self, audio, rate=RATE):
+            # Remove the recognizer's synthetic noise tail, then the injected
+            # pause. Every sample of continuous speech must reach it once.
+            audio_seen.append(audio[:-int(.15 * RATE)])
+            return f"part{len(audio_seen)}"
+
+    llm = FakeLlm([(["OK"], [])])
+    session, out, _ = _session(llm, stt=WindowStt())
+    session._config.max_utterance_s = .64
+    # Distinct, nonzero frames so duplicated or missing audio cannot hide.
+    frames = np.repeat(np.linspace(.1, .6, 48, dtype=np.float32), 512)
+    pcm = to_pcm16(frames)
+    session.on_audio(pcm)
+    first = await out.wait(p.TRANSCRIPT_INPUT)
+    assert not first["final"] and first["text"] == "part1"
+    session.on_response_request("en")
+    assert not llm.calls
+    session.on_audio(_silence(.384))
+    assert session._decision is not None
+    await asyncio.wait_for(session._decision, 3)
+    finals = [m for m in out.messages if m.get("final")]
+    assert len(finals) == 1 and len(audio_seen) == 3
+    assert finals[0]["text"] == "part1 part2 part3"
+    seen = np.concatenate(audio_seen)
+    assert np.allclose(seen[seen != 0], frames, atol=.0001)
+    session.close()
+
+
+async def test_pause_rescore_can_finish_while_the_recognizer_is_busy():
+    rescored = threading.Event()
+
+    class Turn(FakeTurn):
+        def probability(self, audio):
+            if self.value < .5:
+                self.value = 1
+                return .1
+            rescored.set()
+            return 1.
+
+    class Blocked(FakeStt):
+        def transcribe(self, audio, rate=RATE):
+            assert rescored.wait(2)
+            return "all done"
+
+    session, out, _ = _session(FakeLlm([]), stt=Blocked())
+    session._models.turn = Turn(.1)
+    session._config.reevaluate_ms = 25
+    await _say(session)
+    assert (await out.wait(p.TRANSCRIPT_INPUT))["text"] == "all done"
+    assert session._turn_metrics["waited_incomplete_ms"] == 25
+    session.close()
+
+
+async def test_failed_window_discards_the_suffix_and_allows_the_next_turn():
+    class Failing(FakeStt):
+        def transcribe(self, audio, rate=RATE):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("decoder unavailable")
+            return "next utterance"
+
+    session, out, _ = _session(FakeLlm([]), stt=Failing())
+    session._config.max_utterance_s = .64
+    await _say(session, seconds=.96)
+    await out.wait(p.ERROR)
+    assert p.TRANSCRIPT_INPUT not in out.types()
+    await _say(session, seconds=.384)
+    assert (await out.wait(p.TRANSCRIPT_INPUT))["text"] == "next utterance"
+    session.close()

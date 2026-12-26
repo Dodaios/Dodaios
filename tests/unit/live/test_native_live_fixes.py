@@ -756,3 +756,133 @@ async def test_turn_language_reaches_the_provider_before_the_response(tmp_path, 
             ]
     finally:
         session._ledger.close()
+
+
+# 7. Generalized word-sync & live user transcript stitching ---------------------
+
+
+@both_providers
+@pytest.mark.asyncio
+async def test_native_live_emits_timed_audio_and_contiguous_speech_cues(tmp_path, make_provider):
+    import struct
+
+    session, _connection, frames = _in_call(make_provider(), tmp_path)
+    sent_pcm: list[bytes] = []
+
+    async def capture_pcm(data: bytes) -> None:
+        sent_pcm.append(data)
+
+    session._send_binary = capture_pcm
+    try:
+        pcm = struct.pack("<12000h", *([4000] * 12000))  # 500 ms at 24 kHz
+        await session._native_event(
+            RealtimeEvent(
+                type="audio_delta",
+                audio=SimpleNamespace(pcm=pcm, sample_rate=24_000),
+            )
+        )
+        await session._native_event(
+            RealtimeEvent(type="output_transcript_delta", text="Hello ")
+        )
+        await session._native_event(
+            RealtimeEvent(type="output_transcript_delta", text="world today.")
+        )
+        await session._native_event(RealtimeEvent(type="turn_complete"))
+
+        cue_frames = [f for f in frames if f.get("type") == "speech_timing"]
+        assert sent_pcm == [pcm]
+        assert session._output_transport() == "timed_pcm"
+        assert cue_frames
+        assert cue_frames[0]["char_start"] == 0
+        assert max(c["char_end"] for c in cue_frames) == len("Hello world today.")
+        assert cue_frames[-1]["end_ms"] <= 500.0 + 1e-6
+    finally:
+        session._ledger.close()
+
+
+@both_providers
+@pytest.mark.asyncio
+async def test_native_user_spelling_is_applied_after_assembly(tmp_path, make_provider, monkeypatch):
+    from dodaios.core.bus import EventBus
+    from dodaios.core.events import VoiceTranscriptUpdated
+    from dodaios.speech import stt_dictionary
+
+    monkeypatch.setattr(stt_dictionary, "stt_dictionary_path", lambda: tmp_path / "empty.json")
+    published = []
+
+    async def record(event):
+        published.append(event)
+
+    session, connection, _frames = _in_call(make_provider(), tmp_path)
+    session._bus = EventBus()
+    session._bus.subscribe(VoiceTranscriptUpdated, record)
+    try:
+        chunks = (
+            ["Open Git", "Hub please"] if connection.creates_responses_automatically
+            else ["Open Git", "Open Git Hub please"]
+        )
+        for i, text in enumerate(chunks):
+            await session._native_event(RealtimeEvent(
+                type="input_transcript", text=text,
+                is_final=connection.creates_responses_automatically or i == 1,
+            ))
+        await _settle(session)
+        assert published[-1].text == "Open GitHub please"
+        assert session._transcript._current["user"].text == "Open Git Hub please"
+    finally:
+        session._ledger.close()
+
+
+@both_providers
+@pytest.mark.asyncio
+async def test_native_live_keeps_long_user_paragraph_in_one_segment(tmp_path, make_provider):
+    published = []
+
+    class _Bus:
+        async def publish(self, event):
+            published.append(event)
+
+    session, connection, _frames = _in_call(make_provider(), tmp_path)
+    session._bus = _Bus()
+    try:
+        if connection.creates_responses_automatically:
+            # Incremental chunk shape (e.g. Gemini Live / Vertex Live).
+            await session._native_event(
+                RealtimeEvent(
+                    type="input_transcript",
+                    text="First sentence of the paragraph",
+                    is_final=True,
+                )
+            )
+            await session._native_event(
+                RealtimeEvent(
+                    type="input_transcript",
+                    text="and the second part continues here.",
+                    is_final=True,
+                )
+            )
+        else:
+            # Cumulative interim shape (e.g. Local Voice / Grok Realtime).
+            await session._native_event(
+                RealtimeEvent(
+                    type="input_transcript",
+                    text="First sentence of the paragraph",
+                    is_final=False,
+                )
+            )
+            await session._native_event(
+                RealtimeEvent(
+                    type="input_transcript",
+                    text="First sentence of the paragraph and the second part continues here.",
+                    is_final=True,
+                )
+            )
+        await _settle(session)
+        user_events = [e for e in published if getattr(e, "role", None) == "user"]
+        assert user_events
+        assert len({e.segment_id for e in user_events}) == 1
+        assert user_events[-1].text == (
+            "First sentence of the paragraph and the second part continues here."
+        )
+    finally:
+        session._ledger.close()

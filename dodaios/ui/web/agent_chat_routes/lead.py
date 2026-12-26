@@ -92,6 +92,7 @@ def get_thread_link(ref: str, request: Request) -> dict[str, Any]:
     """
     from dodaios.agent_chat.catalog import provider_row
     from dodaios.society.coding_threads import _label_of
+    from dodaios.ui.web.agent_chat_routes.sessions import _STATES
 
     svc = _r._service(request)
     key = thread_finder.code_key(ref)
@@ -102,16 +103,40 @@ def get_thread_link(ref: str, request: Request) -> dict[str, Any]:
     if session is None or session.surface != thread_finder.THREAD_SURFACE:
         return {"found": False, "ref": ref}
     row = provider_row(session.provider)
+    sid = session.session_id
+    running = _r._reported_running(svc, sid)
+    pending_questions = svc.pending_questions(sid)
+    pending_approvals = svc.pending_approvals(sid)
+    thread_state = _STATES.read(svc.store, session, running=running)
+    if pending_questions or pending_approvals or thread_state.needs in (
+        "question",
+        "plan",
+        "credential",
+        "reply",
+    ):
+        state = "needs_input"
+    elif running:
+        has_output_fn = getattr(svc, "has_turn_output", None)
+        running_map = getattr(svc, "_running", None)
+        if callable(has_output_fn) and isinstance(running_map, dict) and sid in running_map:
+            state = "busy" if has_output_fn(sid, []) else "starting"
+        else:
+            state = "starting" if session.message_count == 0 else "busy"
+    elif thread_state.needs == "failed" or thread_state.outcome in ("error", "cancelled"):
+        state = "needs_attention"
+    else:
+        state = "idle"
     return {
         "found": True,
-        "session_id": session.session_id,
-        "code": thread_finder.thread_code(session.session_id),
+        "session_id": sid,
+        "code": thread_finder.thread_code(sid),
         "title": thread_finder.shown_title(svc.store, session),
         "agent": row.agent if row is not None and row.agent else "",
         "agent_label": _label_of(session.provider),
         "provider": session.provider,
         "cwd": session.cwd,
-        "running": _r._reported_running(svc, session.session_id),
+        "running": running,
+        "state": state,
     }
 
 

@@ -30,6 +30,26 @@ def test_commands_pair_with_their_results_and_respect_the_turn_start():
     assert acceptance.commands_run(events, since_ms=5_000) == []
 
 
+def test_file_evidence_is_scoped_to_the_active_local_project(project, tmp_path, monkeypatch):
+    def verdict(target, folder=project):
+        point = done.Criterion("deliverable exists", done.KIND_FILE, str(target))
+        return acceptance.judge([point], events=[], folder=str(folder))[0].verdict
+
+    outside = tmp_path / "elsewhere.md"
+    outside.write_text("unrelated", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert verdict("elsewhere.md", "") == acceptance.OPEN
+    assert verdict("elsewhere.md") == acceptance.CONTRADICTED
+    assert verdict(outside) == verdict("../elsewhere.md") == acceptance.OPEN
+    assert verdict(".env") == acceptance.OPEN
+    assert verdict(project / "sync/client.py") == acceptance.CONFIRMED
+    try:
+        (project / "link.md").symlink_to(outside)
+    except OSError:  # symlinks may be unavailable to a standard Windows account
+        return
+    assert verdict("link.md") == acceptance.OPEN
+
+
 def test_a_codex_exit_code_decides_and_a_call_without_a_result_is_left_out():
     events = [
         {"ts_ms": 1, "kind": "tool_call",

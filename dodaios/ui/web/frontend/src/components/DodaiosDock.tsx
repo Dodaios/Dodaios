@@ -3,7 +3,7 @@ import { useDragSessionEnd } from "@/components/agentic/dragSessionEnd";
 import { getWSClient } from "@/hooks/useWebSocket";
 import { useEventStore } from "@/store/events";
 import { useMissionDrag } from "@/store/missionDrag";
-import { BarPreview } from "@/components/overlay/OverlayStylePreviews";
+import { BarPreview } from "@/components/overlay/BarPreview";
 import { playDropConfirm } from "@/lib/sound";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
@@ -230,8 +230,8 @@ export function DodaiosDock() {
         }}
         onDrop={handleDrop}
         className={cn(
-          "fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-full border px-3 py-2 backdrop-blur transition-all duration-300 ease-out",
-          visible ? "opacity-100" : "pointer-events-none opacity-0",
+          "fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-full border px-3 py-2 transition-all duration-300 ease-out",
+          visible ? "opacity-100 backdrop-blur" : "pointer-events-none opacity-0",
           stateClass,
         )}
       >

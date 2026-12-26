@@ -439,7 +439,7 @@ export interface IdeProjectsResponse {
 }
 
 export function fetchIdeProjects(): Promise<IdeProjectsResponse> {
-  return getJson<IdeProjectsResponse>("/api/agentic-ide/projects");
+  return getJson<IdeProjectsResponse>("/api/agentic-ide/projects", AbortSignal.timeout(30_000));
 }
 
 export async function restoreIdeWorkspace(id: string): Promise<IdeState> {
@@ -606,14 +606,14 @@ async function detail(res: Response): Promise<string> {
   return fill(translate("shell_errors.request_failed_status"), { status: res.status });
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { cache: "no-store" });
+async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { cache: "no-store", signal });
   if (!res.ok) throw new Error(await detail(res));
   return (await res.json()) as T;
 }
 
 export function fetchIdeState(): Promise<IdeState> {
-  return getJson<IdeState>("/api/agentic-ide/state");
+  return getJson<IdeState>("/api/agentic-ide/state", AbortSignal.timeout(30_000));
 }
 
 export function fetchIdeAgents(quick = false): Promise<AgentsResponse> {

@@ -29,6 +29,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { BrandedSelect } from "@/components/ui/select";
 import { CliLogo } from "@/components/clis/CliLogo";
+import { TextArea, TextField } from "@/components/clis/CliFormFields";
 import { openSafeHttpUrl, safeHttpUrl } from "@/lib/openExternal";
 import {
   ActionMenu,
@@ -69,6 +70,7 @@ import {
 import { fill, translate, useT } from "@/i18n";
 import { useEventStore } from "@/store/events";
 import { uiLocale } from "@/lib/boardInsights";
+import { useNavState } from "@/store/viewHistory";
 
 // ---------------------------------------------------------------------------
 // Status vocabulary
@@ -132,7 +134,7 @@ export function ClisView() {
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [selectedName, setSelectedName] = useNavState<string | null>("clis", "clis-open", null);
   const [showWizard, setShowWizard] = useState(false);
   const [usageFor, setUsageFor] = useState<string | null>(null);
 
@@ -1332,46 +1334,6 @@ function CustomCliWizard({ onClose }: { onClose: () => void }) {
         )}
       </div>
     </DialogShell>
-  );
-}
-
-function TextField({
-  label, val, onChange, placeholder, mono,
-}: {
-  label: string; val: string; onChange: (v: string) => void;
-  placeholder?: string; mono?: boolean;
-}) {
-  return (
-    <label className="block">
-      <div className="mb-1 text-xs text-muted-foreground">{label}</div>
-      <input
-        type="text" value={val}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className={cn(
-          "w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-          mono && "font-mono text-xs",
-        )}
-      />
-    </label>
-  );
-}
-
-function TextArea({
-  label, val, onChange, placeholder,
-}: {
-  label: string; val: string; onChange: (v: string) => void; placeholder?: string;
-}) {
-  return (
-    <label className="block">
-      <div className="mb-1 text-xs text-muted-foreground">{label}</div>
-      <textarea
-        value={val}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="h-24 w-full resize-none rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      />
-    </label>
   );
 }
 

@@ -9,6 +9,11 @@ import { idList, storedValue } from "@/lib/storedValue";
 
 const favoriteModels = storedValue<string[]>("jarvis.chat.favoriteModels", idList);
 
+const chatFavoritesOnly = storedValue<boolean>(
+  "jarvis.chat.favoritesOnly",
+  (stored) => stored === true,
+);
+
 /** Picker group (a provider's id) -> its models in the person's order. */
 const modelOrder = storedValue<Record<string, string[]>>("jarvis.chat.modelOrder", (stored) =>
   stored && typeof stored === "object" && !Array.isArray(stored)
@@ -22,6 +27,14 @@ export function useFavoriteModels(): [string[], (value: string) => void, (next: 
     favoriteModels.write(current.includes(value) ? current.filter((v) => v !== value) : [...current, value]);
   }, []);
   return [favorites, toggle, favoriteModels.write];
+}
+
+export function useChatFavoritesOnly(): [boolean, () => void] {
+  const active = chatFavoritesOnly.use();
+  const toggle = useCallback(() => {
+    chatFavoritesOnly.write(!chatFavoritesOnly.read());
+  }, []);
+  return [active, toggle];
 }
 
 export function useModelOrder(): {

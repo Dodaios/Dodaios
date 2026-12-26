@@ -89,3 +89,5 @@ class LoopControl:
     on_phase: Callable[[str, str], Awaitable[None]] | None = None
     #: How many revisions a verdict may ask for before the turn ends anyway.
     max_verify: int = 2
+    #: Retry only the interrupted model round, preserving completed tool results.
+    retry_model: Callable[[Exception, int], Awaitable[bool]] | None = None

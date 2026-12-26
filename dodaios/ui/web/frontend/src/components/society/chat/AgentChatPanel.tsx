@@ -1,3 +1,4 @@
+import { visibleChatItems } from "@/store/chatHistory";
 import { ActionBlockedCard, ApprovalRequestCard } from "@/components/agentchat/ApprovalRequestCard";
 import { PairConversationBoundary } from "@/components/agentchat/PairConversation";
 import { InternalMessageRun, groupInternalRuns, rosterFaces } from "@/components/agentchat/InternalMessageRun";
@@ -45,12 +46,14 @@ import { useVoiceCall } from "@/components/agentic/useVoiceCall";
 import { transcriptFromTimeline } from "@/components/home/assistantStatus";
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
 
-import { AgentChatStoreProvider, useAgentChat, useAgentChatApi } from "@/components/agentchat/AgentChatStoreContext";
+import { AgentChatStoreProvider, useAgentChat, useAgentChatApi, useWithOutbox } from "@/components/agentchat/AgentChatStoreContext";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { ComposerChipField, type ComposerChipFieldHandle, type ComposerDraft } from "@/components/agentchat/ComposerChipField";
-import { captureComposerDraftTarget, readComposerDraft, useComposerDraft, writeComposerDraft } from "@/components/agentchat/composerDrafts";
+import { ComposerReplyBanner } from "@/components/agentchat/ComposerReplyBanner";
+import { captureComposerDraftTarget, readComposerDraft, restoreComposerDraft, useComposerDraft, useComposerReply, writeComposerDraft } from "@/components/agentchat/composerDrafts";
+import { composeReplyMessage } from "@/components/agentchat/replyQuote";
 import { MessageWithChips } from "@/components/agentchat/ToolChoiceChips";
 import { choiceToken } from "@/components/agentchat/composerChips";
 import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
@@ -245,7 +248,7 @@ async function bindAgentChat(agentId: string): Promise<void> {
 
 function SpecialistChat({ agent, roster, composerExtras }: AgentChatPanelProps) {
   const t = useT();
-  const items = useAgentChat((s) => s.timeline.items);
+  const items = useAgentChat(visibleChatItems);
   const activeSessionId = useAgentChat((s) => s.activeSessionId);
   const busy = useAgentChat((s) => s.busy);
   const lastError = useAgentChat((s) => s.lastError);
@@ -287,6 +290,7 @@ function SpecialistChat({ agent, roster, composerExtras }: AgentChatPanelProps) 
     new Map(roster.map((member) => [member.agentId, member.name])),
   ), [visibleItems, outgoing, agent.agentId, agent.name, roster]);
   const view = useTranscriptView(sessionReady ? sessionId : null, allItems);
+  const drawnItems = useWithOutbox(view.items, sessionId);
 
   // Open the agent's own session before the browser paints. Waiting on bind /
   // catalog / sessions left the previous specialist's transcript on screen
@@ -335,7 +339,7 @@ function SpecialistChat({ agent, roster, composerExtras }: AgentChatPanelProps) 
           <AgentConversationsBar agentId={agent.agentId} agentName={agent.name} displayName={displayName} />
         </div>
       </ChatTopChrome>
-      <Transcript key={`${sessionId ?? agent.agentId}:${view.boundaryId}`} items={view.items} agent={agent} roster={roster} onDecide={decide}
+      <Transcript key={`${sessionId ?? agent.agentId}:${view.boundaryId}`} items={drawnItems} agent={agent} roster={roster} onDecide={decide}
         onRetry={sessionReady && !busy ? (text) => void send(text) : undefined} />
       {sessionReady && socketState !== "open" && socketState !== "idle" ? (
         <p role="status" className="px-4 pb-1 text-xs text-muted-foreground">
@@ -370,13 +374,11 @@ function SpecialistChat({ agent, roster, composerExtras }: AgentChatPanelProps) 
   );
 }
 
-// ---------------------------------------------------------------------------
-// the chat
-// ---------------------------------------------------------------------------
+// The assistant conversation.
 
 function JarvisChat({ agent, roster }: AgentChatPanelProps) {
   const t = useT();
-  const items = useAgentChat((s) => s.timeline.items);
+  const items = useAgentChat(visibleChatItems);
   const activeSessionId = useAgentChat((s) => s.activeSessionId);
   const busy = useAgentChat((s) => s.busy);
   const lastError = useAgentChat((s) => s.lastError);
@@ -393,7 +395,7 @@ function JarvisChat({ agent, roster }: AgentChatPanelProps) {
   // answering turn off), and neither are background records.
   const unanswered = useMemo(() => withoutAnsweredResults(items), [items]);
   const view = useTranscriptView(activeSessionId, unanswered);
-  const shownItems = useMemo(() => withoutBackgroundNotices(view.items), [view.items]);
+  const shownItems = useWithOutbox(useMemo(() => withoutBackgroundNotices(view.items), [view.items]), activeSessionId);
 
   useEffect(() => {
     void loadCatalog();
@@ -786,12 +788,10 @@ export function Transcript({
     [rawItems],
   );
   // Follow the newest while the view sits at the end — the rule every
-  // conversation surface shares (hooks/useStickToBottom). This used to scroll
-  // a bottom sentinel into view on `[items.length, busy]` only, so a
-  // reasoning trace or answer that STREAMS — growing in place, no new item —
-  // never pulled the view along and the reader scrolled by hand. The hook
-  // watches the content's own size too, so growth follows; scrolled up, the
-  // reader keeps their place and gets a button back.
+  // conversation surface shares (hooks/useStickToBottom). The hook watches the
+  // content's own size too, so a reasoning trace or answer that STREAMS —
+  // growing in place, no new item — is followed; scrolled up, the reader keeps
+  // their place and gets a button back.
   const { rootRef, contentRef, atEnd, jumpToEnd, follow } = useStickToBottom();
   // The scroller itself too: past 80 px from the end it offers the way back.
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
@@ -1294,9 +1294,10 @@ function TurnBubble({
   // and while it works its face with a word for what it is doing.
   // The face stays a face: the effect beside it says what it is doing, so
   // the swatch's own "working" dots would only repeat it.
+  const assistantName = useEventStore((state) => state.assistantName);
   return <>
     <MessengerTurn turn={item} avatar={face} color={agentColor(agent)} onDecide={onDecide} memoryLinks={memoryLinks}
-      nameOf={nameOf} peerFace={peerFace} onShowWork={showWork} workOpen={workOpen} onRetry={onRetry} />
+      nameOf={nameOf} peerFace={peerFace} onShowWork={showWork} workOpen={workOpen} onRetry={onRetry} author={societyDisplayName(agent, assistantName)} />
     {opened && <MemoryNoticeViewer item={opened} onClose={() => setOpenId(null)} />}
   </>;
 }
@@ -1365,11 +1366,10 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
   // The Agents header may carry the brain picker; then it owns the save state.
   const headerModel = useHeaderModelSlot();
   const modelSaving = ownModelSaving || Boolean(headerModel?.saving);
+  const { replyTo, clearReplyTo } = useComposerReply(chatStore, sessionId, useCallback(() => fieldRef.current?.focus(), []));
   const messageDraft = useComposerDraft(chatStore, sessionId);
   const value = messageDraft.text;
-  const setValue = (text: string) => writeComposerDraft(chatStore, sessionId, {
-    ...readComposerDraft(chatStore, sessionId), text,
-  });
+  const setValue = (text: string) => writeComposerDraft(chatStore, sessionId, { ...readComposerDraft(chatStore, sessionId), text });
   const [plusOpen, setPlusOpen] = useState(false);
   const plusRef = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -1397,7 +1397,7 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
     const text = typeof next === "function" ? next(fieldRef.current?.getDraft().text ?? value) : next;
     setValue(text);
     fieldRef.current?.setText(text);
-  }, () => void submit());
+  }, () => void submit(), { ref: fieldRef, value });
   const nothingToSend = !value.trim() && messageDraft.choices.length === 0 && attachments.attachments.length === 0 && !dictation.awaitingText;
   const timeline = useAgentChat((s) => s.timeline);
   // A card waiting on the person: the composer becomes a second way to answer it.
@@ -1450,7 +1450,7 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
   }, [matches.length, activeIndex]);
 
   const onDraftChange = (draft: ComposerDraft) => {
-    writeComposerDraft(chatStore, sessionId, { text: draft.text, choices: draft.choices });
+    writeComposerDraft(chatStore, sessionId, { ...readComposerDraft(chatStore, sessionId), text: draft.text, choices: draft.choices });
     setMention(mentionToken(draft.text, draft.caret));
   };
 
@@ -1523,13 +1523,14 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
     const held = attachments.take();
     if (!text && held.attachments.length === 0) return;
     const draftTarget = captureComposerDraftTarget(chatStore, sessionId);
-    const sentDraft = { text: fullDraft, choices: draft?.choices ?? messageDraft.choices };
+    const pinnedReply = readComposerDraft(chatStore, sessionId).replyTo;
+    const sentDraft = { text: fullDraft, choices: draft?.choices ?? messageDraft.choices, replyTo: pinnedReply };
     writeComposerDraft(chatStore, sessionId, { text: "", choices: [] });
     fieldRef.current?.clear();
     setMention(null);
     setCodingFolder("");
     try {
-      const result = await onSend(hint ? `${text}\n\n${hint}` : text, held.attachments);
+      const result = await onSend(hint ? `${pinnedReply ? composeReplyMessage(pinnedReply, text) : text}\n\n${hint}` : (pinnedReply ? composeReplyMessage(pinnedReply, text) : text), held.attachments);
       const sendError = chatStore.getState().lastError;
       if (result === "failed" || result === undefined && sendError) throw new Error(sendError ?? t("common.error_generic"));
       releaseHeldFiles(held);
@@ -1541,11 +1542,7 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
       }
       // Restore only this submission's draft, even after changing agents.
       // Preserve anything typed while the HTTP request was pending.
-      const current = readComposerDraft(chatStore, draftTarget.sessionId);
-      writeComposerDraft(chatStore, draftTarget.sessionId, {
-        text: [sentDraft.text, current.text].filter(Boolean).join("\n"),
-        choices: [...sentDraft.choices, ...current.choices.filter((row) => !sentDraft.choices.some((sent) => sent.id === row.id))],
-      });
+      restoreComposerDraft(chatStore, draftTarget.sessionId, sentDraft);
       restoreHeldFiles(chatStore, draftTarget.sessionId ?? "", held);
       setCodingFolder(submittedFolder);
       setProblem(err instanceof Error ? err.message : String(err));
@@ -1576,7 +1573,8 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
       {mentionOpen && codingError ? <button type="button" className="mb-1 text-xs text-destructive underline" onClick={() => setCodingRetry((n) => n + 1)}>{t("society.chat.coding_retry")}</button> : null}
       {mentionOpen && capabilities.inventoryError ? <button type="button" className="mb-1 text-xs text-destructive underline" onClick={capabilities.retryInventory}>{t("common.retry")}</button> : null}
       <div className={CHAT_MEASURE}>
-        <ChatAttachmentStrip attachments={attachments.attachments} analyzing={attachments.analyzing} onRemove={attachments.remove} />
+        {replyTo ? <ComposerReplyBanner replyTo={replyTo} onClear={clearReplyTo} className="mb-1.5" /> : null}
+        <ChatAttachmentStrip attachments={attachments.attachments} pending={attachments.pending} analyzing={attachments.analyzing} onRemove={attachments.remove} onRemovePending={attachments.removePending} previews={attachments.previews} />
       </div>
       <MentionPicker
         anchorRef={composerRef}

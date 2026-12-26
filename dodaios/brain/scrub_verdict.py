@@ -28,12 +28,34 @@ from __future__ import annotations
 
 from dodaios.brain.output_filter import ScrubResult
 
-# Private on purpose over there: the sets are an implementation detail of one
-# shared verdict, not a public taxonomy. Importing the function (rather than
-# copying the sets) keeps ONE place where a newly added scrub action has to be
-# classified — an unclassified action still counts as blocking there, so this
-# module inherits the fail-closed default too.
-from dodaios.realtime.scrub_gate import _is_stream_safe_residue
+_RESIDUE_ACTION = "replaced_with_fallback_residue"
+_NON_BLOCKING_SCRUB_ACTIONS = frozenset(
+    {
+        "removed_anrede_drift",  # i18n-allow
+        "removed_background_action_narration",
+        "removed_em_dash",
+        "removed_engineering_jargon",
+        "removed_filler_opener",
+        "removed_self_reference",
+        "removed_source_artifacts",
+        "rephrased_echo",
+        "spelled_out_numbers",
+        "stripped_end_signal",
+        "stripped_markdown",
+    }
+)
+
+
+def _is_stream_safe_residue(result: ScrubResult) -> bool:
+    """Return whether fallback came from a benign incomplete stream fragment."""
+    actions = set(result.actions)
+    residue_sources = actions - {_RESIDUE_ACTION}
+    return bool(
+        result.fallback_used
+        and _RESIDUE_ACTION in actions
+        and residue_sources
+        and residue_sources <= _NON_BLOCKING_SCRUB_ACTIONS
+    )
 
 __all__ = ["is_harmless_scrub_residue"]
 

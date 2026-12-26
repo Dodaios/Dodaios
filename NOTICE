@@ -12,6 +12,12 @@ under the Apache License, Version 2.0. The MIT copyright and permission
 notices from version 5.7.0 accompany material previously distributed under
 MIT in docs/legal/LICENSE-MIT-5.7.0.txt.
 
+The external-licenses/ directory contains the consolidated third-party
+notices and inventory, including attribution for the bundled openWakeWord
+feature models. See dodaios/assets/wakeword/NOTICE.txt before redistribution.
+The local speech server patches modify response control and voice language
+selection in speech-to-speech 0.2.12 under the Apache License, Version 2.0.
+
 Bundled third-party components keep their own licenses and notices - see
 docs/licensing.md and the license files shipped beside them, for example
 dodaios/assets/vad/LICENSE for the Silero VAD model, and
@@ -29,6 +35,8 @@ and ComputerRow.tsx) contains portions adapted from T3 Code under the same MIT
 License, Copyright (c) 2026 T3 Tools Inc. So do its connection features: dodaios/computers/
 ssh_config.py, tailscale.py, placement.py and github_access.py, and the views RouteList.tsx,
 Placement.tsx, GithubAccess.tsx and machineKind.tsx beside it.
+The resource score in placement.py adapts packages/client-runtime/src/load-balancing.ts
+at 55644d739447a21fed03846d40cc4d30ec3efc26 to SSH load and memory measurements.
 
 The Agentic IDE explorer's file-type icons (dodaios/ui/web/frontend/src/components/
 agentic/sidePanel/explorer/fileIconSprite.ts and fileIcon.ts) contain SVG symbols

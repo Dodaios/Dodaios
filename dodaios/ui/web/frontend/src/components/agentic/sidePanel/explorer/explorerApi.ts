@@ -58,7 +58,18 @@ export interface FileDiff {
   truncated: boolean;
 }
 
-async function read<T>(url: string): Promise<T> {
+export interface FolderFileStat {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+export interface FolderFileStats {
+  available: boolean;
+  files: FolderFileStat[];
+}
+
+export async function readJson<T>(url: string): Promise<T> {
   const res = await fetch(url);
   if (!res.ok) {
     let message = fill(translate("ide_panes.request_failed"), { status: res.status });
@@ -76,11 +87,33 @@ async function read<T>(url: string): Promise<T> {
 const base = (workspaceId: string) => `/api/agentic-ide/workspaces/${encodeURIComponent(workspaceId)}`;
 
 export function fetchWorkspaceChanges(workspaceId: string): Promise<WorkspaceChanges> {
-  return read<WorkspaceChanges>(`${base(workspaceId)}/changes`);
+  return readJson<WorkspaceChanges>(`${base(workspaceId)}/changes`);
 }
 
-export function fetchFileDiff(workspaceId: string, path: string): Promise<FileDiff> {
-  return read<FileDiff>(`${base(workspaceId)}/diff?${new URLSearchParams({ path }).toString()}`);
+export interface FileDiffOptions {
+  /** Commit SHAs named or created by a turn, checked when the working tree is clean. */
+  commits?: string[];
+  /** Earliest timestamp (epoch ms) for a turn that touched this file before committing. */
+  sinceMs?: number;
+}
+
+function diffParams(baseParams: Record<string, string>, options?: FileDiffOptions): URLSearchParams {
+  const params = new URLSearchParams(baseParams);
+  if (options?.commits?.length) params.set("commits", options.commits.join(","));
+  if (options?.sinceMs && options.sinceMs > 0) params.set("since_ms", String(Math.floor(options.sinceMs)));
+  return params;
+}
+
+export function fetchFileDiff(workspaceId: string, path: string, options?: FileDiffOptions): Promise<FileDiff> {
+  return readJson<FileDiff>(`${base(workspaceId)}/diff?${diffParams({ path }, options).toString()}`);
+}
+
+export function fetchFolderFileDiff(folder: string, path: string, options?: FileDiffOptions): Promise<FileDiff> {
+  return readJson<FileDiff>(`/api/agentic-ide/git/diff?${diffParams({ folder, path }, options).toString()}`);
+}
+
+export function fetchFolderFileStats(folder: string, options?: FileDiffOptions): Promise<FolderFileStats> {
+  return readJson<FolderFileStats>(`/api/agentic-ide/git/file-stats?${diffParams({ folder }, options).toString()}`);
 }
 
 /** The absolute path a terminal drop needs, from the workspace root and a relative path. */

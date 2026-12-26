@@ -12,6 +12,7 @@ import { InsightCard, SkeletonBlock } from "@/components/board/insights/primitiv
 import { useBoardInsights } from "@/hooks/useBoardInsights";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
+import { useNavState } from "@/store/viewHistory";
 
 type Tab = "usage" | "agents" | "rhythm";
 
@@ -35,7 +36,7 @@ function readStoredTab(): Tab {
 export function BoardView() {
   const t = useT();
   const insights = useBoardInsights();
-  const [tab, setTabState] = useState<Tab>(readStoredTab);
+  const [tab, setTabState] = useNavState<Tab>("board", "board-tab", readStoredTab);
   const [shareOpen, setShareOpen] = useState(false);
   const data = insights.data;
 

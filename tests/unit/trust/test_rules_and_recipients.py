@@ -15,7 +15,8 @@ def test_a_tool_rule_covers_every_call_of_that_tool(tmp_path: Path) -> None:
     rule = rules.add(tool="mcp__dodaios__open-app", kind="tool", label="Open app")
     assert rule["tool"] == "open-app"
     assert rules.allows("open-app", {"name": "Spotify"}) == rule
-    assert rules.allows("mcp__other__open-app", {"name": "x"}) == rule
+    assert rules.allows("mcp__jarvis__open-app", {"name": "Spotify"}) == rule
+    assert rules.allows("mcp__other__open-app", {"name": "x"}) is None
     assert rules.allows("Bash", {"command": "ls"}) is None
 
 

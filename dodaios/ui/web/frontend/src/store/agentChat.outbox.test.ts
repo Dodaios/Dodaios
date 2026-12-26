@@ -96,6 +96,38 @@ describe("the outbox", () => {
     }
   });
 
+  it("settles by event order when the server's clock is behind", async () => {
+    const send = heldSend();
+    const store = openChat();
+    store.getState().ingest({ seq: 3, ts_ms: 1, kind: "user_message", payload: { text: "hello" } });
+    const sending = store.getState().send("hello");
+    expect(store.getState().outbox).toHaveLength(1);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/messages"), expect.anything()));
+    store.getState().ingest({ seq: 4, ts_ms: 2, kind: "user_message", payload: { text: "hello" } });
+    expect(store.getState().outbox).toEqual([]);
+    send.release({ turn_id: "t1", session_id: "lead" });
+    await sending;
+  });
+
+  it("gives way once its turn is on screen, even when the recorded words differ", async () => {
+    const started = { kind: "turn_started", payload: { turn_id: "t1", provider: "p", model: "", effort: "", runner: "" } };
+    for (const answerFirst of [true, false]) {
+      const send = heldSend();
+      const store = openChat();
+      const sending = store.getState().send("as dictated");
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+      const record = () => {
+        store.getState().ingest({ seq: 1, ts_ms: Date.now(), kind: "user_message", payload: { text: "as stored" } });
+        store.getState().ingest({ seq: 2, ts_ms: Date.now(), ...started });
+      };
+      if (!answerFirst) record();
+      send.release({ turn_id: "t1", session_id: "lead" });
+      await sending;
+      if (answerFirst) record();
+      expect(store.getState().outbox).toEqual([]);
+    }
+  });
+
   it("is not drawn in another chat", () => {
     heldSend();
     const store = openChat();

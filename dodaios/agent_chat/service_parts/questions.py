@@ -376,7 +376,9 @@ class QuestionsMixin(_HostBase):
             return {"consumed": True, "question_id": newest_id}
         async with self._turn_prompt_lock():
             card = _s.turn_prompts.newest_open_ask(
-                self.store.list_events(session_id, tail=self._TURN_PROMPT_TAIL)
+                await asyncio.to_thread(
+                    self.store.list_events, session_id, tail=self._TURN_PROMPT_TAIL
+                )
             )
             if card is None:
                 return {"consumed": False, "question_id": None}

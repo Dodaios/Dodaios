@@ -98,7 +98,7 @@ export function StandingProposalCard({ item }: { item: NoticeItem }) {
   const settled = standing === "accepted" || standing === "declined" || standing === "ended";
 
   return (
-    <div data-message-id={item.id} data-testid="standing-proposal" data-standing={standing}
+    <div data-message-id={item.id} data-testid="standing-proposal" data-card-ref={id || undefined} data-standing={standing}
       className="mx-auto w-full max-w-[85%] rounded-xl border border-border bg-card px-4 py-3">
       <div className="flex items-start gap-3">
         <Lightbulb aria-hidden className={cn("mt-0.5 h-4 w-4 shrink-0", canDecide ? "text-info" : "text-muted-foreground")} />

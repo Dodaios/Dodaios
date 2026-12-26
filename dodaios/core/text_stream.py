@@ -48,6 +48,7 @@ class TextDeltaPublisher:
         source_layer: str = "",
         interval_s: float = DEFAULT_INTERVAL_S,
         loop: asyncio.AbstractEventLoop | None = None,
+        line_id: str = "",
     ) -> None:
         self._bus = bus
         self._channel = channel
@@ -56,6 +57,7 @@ class TextDeltaPublisher:
         self._source_layer = source_layer or f"text_stream.{channel}"
         self._interval_s = max(0.0, float(interval_s))
         self._loop = loop
+        self._line_id = line_id
         self._text = ""
         self._published = ""
         self._dirty = False
@@ -138,6 +140,8 @@ class TextDeltaPublisher:
             "channel": self._channel,
             "done": done,
         }
+        if self._line_id:
+            kwargs["line_id"] = self._line_id
         if self._trace_id is not None:
             kwargs["trace_id"] = self._trace_id
         try:

@@ -70,7 +70,7 @@ async def thread_from_terminal(body: FromTerminalBody, request: Request) -> dict
         provider=row.id,
         model=term.model or "",
         effort=term.effort or None,
-        cwd=_r._validate_cwd(term.cwd(workspace.folder)),
+        cwd=await asyncio.to_thread(_r._validate_cwd, term.cwd(workspace.folder)),
         permission_mode=normalize_permission(
             ladder_key("agent", row.runner), term.permission_mode or ""
         ),
@@ -80,6 +80,7 @@ async def thread_from_terminal(body: FromTerminalBody, request: Request) -> dict
     session = svc.store.update_session(session.session_id, vendor_session=vendor) or session
     d = session.to_dict()
     d["running"] = False
+    await asyncio.to_thread(_r._decorate_session_title, svc, session, d)
     return d
 
 
@@ -87,7 +88,9 @@ async def thread_from_terminal(body: FromTerminalBody, request: Request) -> dict
 async def fork_session(session_id: str, body: ForkSessionBody, request: Request) -> dict[str, Any]:
     """Copy a thread into a new one, optionally in a fresh git worktree."""
     from dodaios.agent_chat.thread_sessions import fork_session as make_fork
+    from dodaios.agent_chat.thread_sessions import select_fork_events
     from dodaios.agentic_ide import fork as worktree_fork
+    from dodaios.agentic_ide.turn_checkpoints import resolve_checkpoint_for_turn
 
     svc = await _r._async_service(request)
     source = svc.store.get_session(session_id)
@@ -95,37 +98,80 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
         raise HTTPException(404, "session not found")
     if source.surface != "agent":
         raise HTTPException(400, "Only coding threads can be forked.")
-    if svc.is_running(session_id):
+    up_to_turn = body.up_to_turn_id.strip()
+    source_running = svc.is_running(session_id)
+    if source_running and not up_to_turn:
         raise HTTPException(409, "Wait for the thread to finish its turn before forking it.")
-    runner = _r.resolve_runner(
-        source.provider, surface=source.surface, account_id=source.account_id
-    )
-    cwd = source.cwd
+    if up_to_turn:
+        try:
+            await asyncio.to_thread(
+                lambda: select_fork_events(
+                    svc.store.list_events(session_id), up_to_turn_id=up_to_turn
+                )
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    cwd = await asyncio.to_thread(_r.chat_working_folder, svc, source.surface, source.cwd)
+    checkpoint_restored = False
+    worktree_branch = ""
     if body.worktree:
+        await _check_fork_root(cwd)
         name = body.name.strip() or await asyncio.to_thread(
             worktree_fork.suggest_name, cwd, source.title or "thread"
         )
+        checkpoint_ref = ""
+        checkpoint_head = ""
+        if up_to_turn:
+            resolved = await asyncio.to_thread(
+                resolve_checkpoint_for_turn, cwd, source.session_id, up_to_turn
+            )
+            if resolved is not None:
+                checkpoint_ref, checkpoint_head = resolved
         try:
-            created = await asyncio.to_thread(worktree_fork.create_worktree, cwd, name)
+            created = await asyncio.to_thread(
+                worktree_fork.create_worktree,
+                cwd,
+                name,
+                start_point=checkpoint_head,
+                checkpoint_ref=checkpoint_ref,
+            )
         except worktree_fork.ForkError as exc:
             raise HTTPException(409, str(exc)) from exc
         cwd = str(created.folder)
-    copy = await asyncio.to_thread(
-        make_fork,
-        svc,
-        source,
-        runner=runner,
-        cwd=cwd,
-        title=body.title.strip() or source.title,
-    )
+        worktree_branch = created.branch
+        checkpoint_restored = bool(checkpoint_ref)
+    try:
+        copy = await asyncio.to_thread(
+            make_fork,
+            svc,
+            source,
+            cwd=cwd,
+            title=body.title.strip() or source.title,
+            up_to_turn_id=up_to_turn,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     d = copy.to_dict()
     d["running"] = False
+    if worktree_branch:
+        d["worktree_branch"] = worktree_branch
+        d["checkpoint_restored"] = checkpoint_restored
+    await asyncio.to_thread(_r._decorate_session_title, svc, copy, d)
     return d
+
+
+async def _check_fork_root(cwd: str) -> None:
+    from dodaios.agentic_ide import fork as worktree_fork
+
+    root = await asyncio.to_thread(worktree_fork.repo_root, cwd)
+    if root is not None:
+        await asyncio.to_thread(_r._validate_cwd, str(root))
 
 
 async def _handover_worktree_cwd(cwd: str, title: str, name: str) -> str:
     from dodaios.agentic_ide import fork as worktree_fork
 
+    await _check_fork_root(cwd)
     chosen = name.strip() or await asyncio.to_thread(
         worktree_fork.suggest_name, cwd, title or "thread"
     )
@@ -219,6 +265,10 @@ async def handover_session(
         handover_placement, source, source_runner, target_runner
     )
 
+    if not is_cloud_target(computer_id):
+        base_cwd = await asyncio.to_thread(
+            _r.chat_working_folder, svc, source.surface, base_cwd
+        )
     if body.mode == "new_thread":
         cwd = (
             await _handover_worktree_cwd(base_cwd, source.title, body.name)
@@ -265,7 +315,29 @@ async def handover_session(
     d["running"] = bool(turn_id) or svc.is_running(target.session_id)
     d["turn_id"] = turn_id
     d["source_session_id"] = source.session_id
+    await asyncio.to_thread(_r._decorate_session_title, svc, target, d)
     return d
+
+
+@router.get(
+    "/sessions/{session_id}/preload",
+    summary="Read a small coding thread ahead of opening it",
+    openapi_extra={"x-jarvis-readonly": True},
+)
+async def preload_session(session_id: str, request: Request) -> dict[str, Any] | None:
+    """A hover must not reattach a runner or start loading a large conversation."""
+    svc = await _r._async_service(request)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
+    if session is None or session.surface != "agent":
+        return None
+    events = await asyncio.to_thread(svc.store.preload_events, session_id)
+    if not events:
+        return None
+    d = session.to_dict()
+    d["running"] = svc.is_running(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
+    return {"session": d, "events": events}
 
 
 @router.get("/sessions/{session_id}")
@@ -276,8 +348,8 @@ async def get_session(
         None, ge=1, le=500, description="Only the newest N events (e.g. a live preview)."
     ),
 ) -> dict[str, Any]:
-    svc = _r._service(request)
-    session = svc.store.get_session(session_id)
+    svc = await _r._async_service(request)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     if session.surface in ("jarvis", "society"):
@@ -286,9 +358,12 @@ async def get_session(
         await close_orphans(svc, session_id)
     ensure = getattr(svc, "ensure_remote_reattach", None)
     if callable(ensure):
-        ensure(session_id)
+        await ensure(session_id)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
+    await asyncio.to_thread(_r._decorate_session_title, svc, session, d)
     events = await asyncio.to_thread(svc.store.list_events, session_id, tail=tail)
     if session.surface == "jarvis":
         events = await asyncio.to_thread(
@@ -297,17 +372,27 @@ async def get_session(
     return {"session": d, "events": events}
 
 
+_SUBAGENT_DISCOVERY_INFLIGHT: dict[
+    tuple[str, str, str, str, bool, str, tuple[str, ...]], asyncio.Task[list[dict[str, Any]]]
+] = {}
+
+
 @router.get(
     "/sessions/{session_id}/subagents",
     summary="The sub-agents a coding agent spawned, read from the CLI's own session files",
     openapi_extra={"x-jarvis-readonly": True},
 )
-async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
+async def list_subagents(
+    session_id: str, request: Request, summary: bool = False, thread_id: str | None = None,
+    known: str = "",
+) -> dict[str, Any]:
     """A thread's sub-agents whose steps the CLI files on disk (Codex, Antigravity, OpenCode, Grok).
 
     CLIs that stream sub-agent steps inline (Claude Code) return an empty list;
     every runner registered in ``SUBAGENT_DISCOVERY_RUNNERS`` reads its own
-    sub-agent transcripts off the event loop.
+    sub-agent transcripts off the event loop. Concurrent polls for the same
+    session and projection share one in-flight read. The summary carries no
+    step payloads. A detail request may only name a descendant of this session.
     """
     from dodaios.agent_chat.subagent_transcripts import (
         discover_subagents,
@@ -315,18 +400,68 @@ async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
     )
 
     svc = await _r._async_service(request)
-    session = svc.store.get_session(session_id)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
     if not supports_subagent_discovery(runner) or not session.vendor_session:
         return {"agents": []}
-    parent, since, account = session.vendor_session, session.created_ms, session.account_id
-    # Reading session transcripts is file / SQLite work: off the event loop.
-    agents = await asyncio.to_thread(
-        lambda: discover_subagents(runner, parent, since_ms=since, account_id=account or None)
+    parent, since, account = session.vendor_session, session.created_ms, session.account_id or ""
+    target = (thread_id or "").strip()
+    # Optional fast path while the normal summary is still reading older turns.
+    launches = tuple(dict.fromkeys(known.split(","))) if known else ()
+    if launches and (not summary or target or len(launches) > 32 or len(known) > 4096):
+        raise HTTPException(status_code=400, detail="invalid sub-agent summary selection")
+    key = (session_id, runner, parent, account, summary, target, launches)
+    task = _SUBAGENT_DISCOVERY_INFLIGHT.get(key)
+    if task is None or task.done():
+
+        def _run_discovery() -> list[dict[str, Any]]:
+            discovered = discover_subagents(
+                runner, parent, since_ms=since, account_id=account or None,
+                include_events=not summary, thread_id=target or None, known_threads=launches,
+            )
+            return [agent.to_dict() for agent in discovered]
+
+        task = asyncio.create_task(asyncio.to_thread(_run_discovery))
+        _SUBAGENT_DISCOVERY_INFLIGHT[key] = task
+
+        def _cleanup(done_task: asyncio.Task[list[dict[str, Any]]]) -> None:
+            if _SUBAGENT_DISCOVERY_INFLIGHT.get(key) is done_task:
+                _SUBAGENT_DISCOVERY_INFLIGHT.pop(key, None)
+
+        task.add_done_callback(_cleanup)
+    agents = await asyncio.shield(task)
+    return {"agents": agents}
+
+
+async def _maybe_probe_breakdown(
+    context_window: Any,
+    session: Any,
+    vendor: str,
+    recorded: dict[str, Any] | None,
+    *,
+    detail: bool,
+) -> Any:
+    needs_probe = detail or (recorded is not None and not recorded.get("window"))
+    if not vendor or not needs_probe:
+        return None
+    found = await asyncio.to_thread(
+        context_window.find_session_file, vendor, session.account_id
     )
-    return {"agents": [agent.to_dict() for agent in agents]}
+    if not found:
+        return None
+    breakdown = await context_window.probe_breakdown(
+        vendor_session=session.vendor_session or "",
+        cwd=session.cwd,
+        model=(recorded or {}).get("model") or session.model,
+        account_id=session.account_id,
+    )
+    if recorded is not None and not recorded.get("window"):
+        recorded["window"] = context_window.known_window(recorded["model"]) or (
+            breakdown.window if breakdown else None
+        )
+    return breakdown
 
 
 @router.get(
@@ -339,41 +474,48 @@ async def get_context_window(
     request: Request,
     detail: bool = Query(False, description="Also ask the CLI what fills the window."),
 ) -> dict[str, Any]:
-    """A Claude Code thread's context window, for the ring under its composer.
+    """A coding thread's context window, for the ring under its composer.
 
-    ``reading`` is the last answer's count from the CLI's own session file
-    (the live count arrives with the thread's events); ``breakdown`` is
-    Claude Code's ``/context`` report, run on an unsaved fork of the session
-    when ``detail`` is set. Every other CLI answers ``supported: false``.
+    Gated on :func:`dodaios.agent_chat.context_window.capability_for_runner` so
+    every supported runner (Claude Code, GLM, Codex, Antigravity, OpenCode,
+    Grok Build, Kimi, Cursor, Devin, ACP runtimes, and API seats) reports its
+    recorded context reading when available. ``breakdown`` runs headless
+    ``/context`` only for runners that advertise ``breakdown: True``.
     """
     from dodaios.agent_chat import context_window
     from dodaios.agent_chat.thread_sessions import split_fork
 
     svc = await _r._async_service(request)
-    session = svc.store.get_session(session_id)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
-    if runner != "claude-cli" or session.computer_id:
-        return {"supported": False, "reading": None, "breakdown": None}
+    cap = context_window.capability_for_runner(runner)
+    if not cap["supported"] or session.computer_id:
+        return {
+            "supported": False,
+            "breakdown_supported": False,
+            "reading": None,
+            "breakdown": None,
+        }
     resume_id, fork_source = split_fork(session.vendor_session)
     vendor = resume_id or fork_source or ""
-    found = await asyncio.to_thread(context_window.find_session_file, vendor, session.account_id)
-    recorded = await asyncio.to_thread(context_window.read_recorded, found[0]) if found else None
-    breakdown = None
-    if found and (detail or (recorded is not None and not recorded.get("window"))):
-        breakdown = await context_window.probe_breakdown(
-            vendor_session=session.vendor_session or "",
-            cwd=session.cwd,
-            model=(recorded or {}).get("model") or session.model,
-            account_id=session.account_id,
-        )
-        if recorded is not None and not recorded.get("window"):
-            recorded["window"] = context_window.known_window(recorded["model"]) or (
-                breakdown.window if breakdown else None
-            )
+    recorded = await asyncio.to_thread(
+        context_window.read_recorded_for_runner,
+        runner,
+        vendor,
+        account_id=session.account_id,
+        model=session.model,
+    )
+    can_breakdown = bool(cap["breakdown"])
+    breakdown = (
+        await _maybe_probe_breakdown(context_window, session, vendor, recorded, detail=detail)
+        if can_breakdown
+        else None
+    )
     return {
         "supported": True,
+        "breakdown_supported": can_breakdown,
         "reading": recorded,
         "breakdown": breakdown.to_dict() if breakdown and detail else None,
     }
@@ -398,9 +540,7 @@ def _apply_computer_patch(
         new_computer = _r._validate_computer(computer_id, current.surface, runner=runner)
         if svc.is_running(session_id):
             waiting = (
-                thread_moves.place_of(new_computer)
-                if new_computer != current.computer_id
-                else ""
+                thread_moves.place_of(new_computer) if new_computer != current.computer_id else ""
             )
             if waiting != current.pending_move:
                 fields["pending_move"] = waiting
@@ -445,6 +585,17 @@ def _apply_cloud_fields_patch(
             fields["vendor_session"] = ""
 
 
+def _patch_speed(current: Any, body: PatchSessionBody, fields: dict[str, Any]) -> None:
+    if any(
+        k in fields and fields[k] != getattr(current, k, "")
+        for k in ("provider", "model", "account_id", "computer_id")
+    ):
+        if getattr(current, "speed", ""):
+            fields["speed"] = ""
+    elif body.speed is not None:
+        fields["speed"] = normalize_speed(body.speed)
+
+
 def _apply_provider_patch(
     svc: Any,
     session_id: str,
@@ -478,9 +629,7 @@ def _session_updated_payload(session: Any, fields: dict[str, Any]) -> dict[str, 
     return changed
 
 
-def _reset_acp_vendor_on_model_change(
-    runner: str, current: Any, fields: dict[str, Any]
-) -> None:
+def _reset_acp_vendor_on_model_change(runner: str, current: Any, fields: dict[str, Any]) -> None:
     """Clear vendor_session when an ACP runtime's model changes mid-thread."""
     if "model" in fields and fields["model"] != current.model:
         from dodaios.agent_chat.runner_acp import supports_runner as supports_acp_runner
@@ -508,6 +657,15 @@ async def _announce_move(
     )
 
 
+def _check_session_edit(svc: Any, session_id: str, existing: Any) -> None:
+    if existing.surface == "agent" and svc.store.handoffs.get(session_id):
+        raise HTTPException(status_code=409, detail="handoff_active")
+    if existing.surface == "society" and ":routine:" in session_id:
+        raise HTTPException(status_code=403, detail="Routine chat is owned by its schedule")
+    if existing.surface == "society" and svc.is_running(session_id):
+        raise HTTPException(status_code=409, detail="Agent chat is working")
+
+
 @router.patch("/sessions/{session_id}")
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
@@ -516,10 +674,7 @@ async def patch_session(
     existing = svc.store.get_session(session_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="session not found")
-    if existing.surface == "society" and ":routine:" in session_id:
-        raise HTTPException(status_code=403, detail="Routine chat is owned by its schedule")
-    if existing.surface == "society" and svc.is_running(session_id):
-        raise HTTPException(status_code=409, detail="Agent chat is working")
+    _check_session_edit(svc, session_id, existing)
     fields: dict[str, Any] = {}
     if body.title is not None:
         fields["title"] = body.title.strip()[:120]
@@ -529,12 +684,12 @@ async def patch_session(
     if body.effort is not None:
         provider = fields.get("provider") or svc.store.get_session(session_id).provider  # type: ignore[union-attr]
         fields["effort"] = normalize_effort(provider, body.effort)
-    if body.speed is not None:
-        fields["speed"] = normalize_speed(body.speed)
     current = svc.store.get_session(session_id)
     assert current is not None
     if body.cwd is not None and not kit_for(current.surface).plain:
-        fields["cwd"] = _r._validate_cwd(body.cwd) or svc.default_cwd(current.surface)
+        fields["cwd"] = await asyncio.to_thread(
+            _r.chat_working_folder, svc, current.surface, body.cwd
+        )
         if fields["cwd"] != current.cwd:
             # A CLI keeps its conversations per folder: the old id cannot be
             # resumed from the new one.
@@ -549,6 +704,7 @@ async def patch_session(
     )
     _reset_acp_vendor_on_model_change(runner, current, fields)
     _apply_computer_patch(svc, session_id, current, body.computer_id, runner, fields)
+    _patch_speed(current, body, fields)
     ladder = ladder_key(current.surface, runner)
     if body.permission_mode is not None:
         if not is_permission_mode(ladder, body.permission_mode):
@@ -614,7 +770,7 @@ async def patch_session(
     if session.surface == "jarvis" and {"provider", "model", "effort"}.intersection(fields):
         from dodaios.agent_chat.store import ChatSelection
 
-        svc.store.save_chat_selection(
+        await svc.store.save_chat_selection_async(
             ChatSelection(session.provider, session.model, session.effort, session.account_id)
         )
     if current.surface == "society" and body.permission_mode is not None:
@@ -633,12 +789,17 @@ async def patch_session(
     await _announce_move(svc, session_id, session, current, fields, runner)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
+    await asyncio.to_thread(_r._decorate_session_title, svc, session, d)
     return d
 
 
 @router.delete("/sessions/{session_id}")
 async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
     svc = await _r._async_service(request)
+    if svc.store.handoffs.get(session_id):
+        raise HTTPException(status_code=409, detail="handoff_active")
     if svc.store.get_session(session_id) is None:
         raise HTTPException(status_code=404, detail="session not found")
     from dodaios.agent_chat.lead import is_lead
@@ -647,6 +808,21 @@ async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(
             status_code=409, detail="The main Dodaios conversation cannot be deleted"
         )
+    from dodaios.agent_chat import send_queue
+    from dodaios.agent_chat.thread_loop import loop_id
+
+    state = request.app.state
+    if getattr(state, "task_scheduler", None) is not None:
+        key = str(loop_id(session_id))
+        if await state.task_store.schedule_summary(key):
+            await state.task_scheduler.cancel_task(key)
+            await state.task_store.delete(key)
+        from dodaios.agent_chat import limit_resume
+
+        await limit_resume.forget(svc, state, session_id)
+
+    # Drop queued follow-ups before stopping the turn so cancellation never wakes them.
+    await send_queue.clear(svc, session_id, reason="closed")
     await svc.controls.pause(session_id, "Session deleted")
     # No request of a deleted chat may come back as a turn.
     svc.parked_work.stop(session_id)
@@ -659,6 +835,13 @@ async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ turns
+
+
+def _message_dispatch_kwargs(body: MessageBody) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {"tool_choices": body.tool_choices}
+    if body.reply_to is not None:
+        kwargs["reply_to"] = body.reply_to.model_dump()
+    return kwargs
 
 
 @router.post("/sessions/{session_id}/messages", status_code=202)
@@ -690,6 +873,7 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
         aside_id = await _r._ask_aside(svc, session_id, body.text, has_files=bool(body.attachments))
         if aside_id:
             return {"turn_id": "", "session_id": session_id, "aside": aside_id}
+        dispatch_kwargs = _message_dispatch_kwargs(body)
         # A coding thread whose running CLI takes a message mid-turn is steered:
         # the text goes into the turn like typing into a terminal.
         # The person may ask for the other way: wait for the agent to finish.
@@ -698,8 +882,8 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
             session_id,
             body.text,
             body.attachments,
-            tool_choices=body.tool_choices,
             overtake=body.delivery == "now",
+            **dispatch_kwargs,
         ):
             return {"turn_id": "", "session_id": session_id, "steered": True}
         from dodaios.agent_chat import side_threads
@@ -707,20 +891,16 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
         # The lead's conversation answers a message beside a turn that is
         # still working, in a side thread. A turn that only waits hands its
         # seat over instead, and the message is answered in the main thread.
-        if (
-            body.delivery != "after"
-            and side_threads.takes(svc, session_id)
-            and not await svc.release_waiting_turn(session_id)
-            and svc.is_running(session_id)
-        ):
+        if body.delivery != "after":
             side_id = await side_threads.start(
-                svc, session_id, body.text, body.attachments, tool_choices=body.tool_choices
+                svc, session_id, body.text, body.attachments, check_running=True, **dispatch_kwargs
             )
-            return {"turn_id": "", "session_id": session_id, "side_thread": side_id}
+            if side_id:
+                return {"turn_id": "", "session_id": session_id, "side_thread": side_id}
         # A created agent's chat queues a message behind its running turn
         # instead of refusing it; every other chat answers 409 as before.
         turn_id, queue_id = await send_or_queue(
-            svc, session_id, body.text, body.attachments, tool_choices=body.tool_choices
+            svc, session_id, body.text, body.attachments, **dispatch_kwargs
         )
     except NoSuchSession as exc:
         raise HTTPException(status_code=404, detail="session not found") from exc

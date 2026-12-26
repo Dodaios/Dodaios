@@ -31,6 +31,11 @@ import {
   readSkillDrag,
   type SkillDragPayload,
 } from "./skillDrag";
+import {
+  dragCarriesPullRequest,
+  readPullRequestDrag,
+  type PullRequestDragPayload,
+} from "./threads/prMentions";
 
 export interface PaneFileDragHandlers {
   onDragEnter: (e: ReactDragEvent) => void;
@@ -40,10 +45,10 @@ export interface PaneFileDragHandlers {
 }
 
 export interface PaneFileDrag {
-  /** True while a file drag is over this pane — drives the drop overlay. */
+  /** True while a file, skill, or PR drag is over this pane — drives the drop overlay. */
   dragging: boolean;
-  /** What is being carried over the pane while `dragging`: a file or a skill. */
-  carrying: "files" | "skill" | null;
+  /** What is being carried over the pane while `dragging`: a file, a skill, or a pull request. */
+  carrying: "files" | "skill" | "pr" | null;
   /** Spread onto the pane's root element. */
   handlers: PaneFileDragHandlers;
 }
@@ -57,15 +62,21 @@ export interface PaneFileDrag {
  * `onSkill`, when given, makes the pane a target for a skill carried out of
  * the side panel's Skills tab too (see ./skillDrag); without it a skill drag
  * passes over the pane as unnoticed as selected text.
+ *
+ * `onPullRequest`, when given, makes the pane or composer a target for a
+ * sidebar pull request drag (see ./threads/prMentions).
  */
 export function usePaneFileDrag(
   onFiles: (dt: DataTransfer) => void,
   onSkill?: (skill: SkillDragPayload) => void,
+  onPullRequest?: (pr: PullRequestDragPayload) => void,
 ): PaneFileDrag {
   const [dragging, setDragging] = useState(false);
-  const [carrying, setCarrying] = useState<"files" | "skill" | null>(null);
+  const [carrying, setCarrying] = useState<"files" | "skill" | "pr" | null>(null);
   const takesSkill = (dt: DataTransfer | null) =>
     Boolean(onSkill) && dragCarriesSkill(dt);
+  const takesPr = (dt: DataTransfer | null) =>
+    Boolean(onPullRequest) && dragCarriesPullRequest(dt);
   // Counted, not a boolean: a drag moving across the pane fires enter/leave for
   // every child element it crosses, and a boolean flickers.
   const depth = useRef(0);
@@ -89,7 +100,8 @@ export function usePaneFileDrag(
       // whole IDE — every agent in the grid with it.
       e.preventDefault();
       const skill = takesSkill(e.dataTransfer);
-      if (!skill && !dragCarriesFiles(e.dataTransfer)) return;
+      const pr = !skill && takesPr(e.dataTransfer);
+      if (!skill && !pr && !dragCarriesFiles(e.dataTransfer)) return;
       // No reset needed here, and deliberately not attempted: `dragging` has
       // not flipped yet inside the batch that crossed into a child, so a reset
       // read off it would zero the count mid-drag. What keeps the counter from
@@ -98,13 +110,13 @@ export function usePaneFileDrag(
       // permanent rather than momentary.
       depth.current += 1;
       setDragging(true);
-      setCarrying(skill ? "skill" : "files");
+      setCarrying(skill ? "skill" : pr ? "pr" : "files");
     },
     onDragOver: (e) => {
       e.preventDefault();
       // An honest cursor: "copy" only where a drop will actually do something.
       e.dataTransfer.dropEffect =
-        dragCarriesFiles(e.dataTransfer) || takesSkill(e.dataTransfer)
+        dragCarriesFiles(e.dataTransfer) || takesSkill(e.dataTransfer) || takesPr(e.dataTransfer)
           ? "copy"
           : "none";
     },
@@ -118,10 +130,15 @@ export function usePaneFileDrag(
     onDrop: (e) => {
       e.preventDefault();
       disarm();
-      // A skill first: its drag also carries `text/plain`, never a file.
+      // A skill or PR first: their drags also carry `text/plain`, never a file.
       if (onSkill && takesSkill(e.dataTransfer)) {
         const skill = readSkillDrag(e.dataTransfer);
         if (skill) onSkill(skill);
+        return;
+      }
+      if (onPullRequest && takesPr(e.dataTransfer)) {
+        const pr = readPullRequestDrag(e.dataTransfer);
+        if (pr) onPullRequest(pr);
         return;
       }
       if (!dragCarriesFiles(e.dataTransfer)) return;

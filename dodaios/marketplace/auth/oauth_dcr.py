@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -36,6 +37,7 @@ from urllib.parse import quote_plus, urlencode, urlsplit, urlunsplit
 import httpx
 
 from dodaios.core.branding import OFFICIAL_REPO_URL, PRODUCT_NAME
+from dodaios.marketplace.auth import base as auth_base
 from dodaios.marketplace.auth.base import (
     ERROR_DENIED,
     ERROR_TIMEOUT,
@@ -204,6 +206,25 @@ def _validate_oauth_url(url: object, *, label: str, allow_loopback_http: bool) -
     raise RuntimeError(f"OAuth {label} must use https:// (got {parts.scheme!r})")
 
 
+_DISCOVERY_CACHE_TTL_SECONDS = 24 * 3600
+
+
+@dataclass(frozen=True)
+class _CachedDiscovery:
+    meta: dict[str, object]
+    resource: str | None
+    resource_scopes: tuple[str, ...] | None
+    expires_at: float
+
+
+_DISCOVERY_CACHE: dict[str, _CachedDiscovery] = {}
+
+
+def clear_discovery_cache() -> None:
+    """Clear cached RFC 9728 / RFC 8414 discovery metadata."""
+    _DISCOVERY_CACHE.clear()
+
+
 class HostedMcpDcrHandler:
     """One handler instance per plugin (Notion, Supabase). The instance is
     cheap; recreate per-flow if you prefer — just don't share the
@@ -215,9 +236,33 @@ class HostedMcpDcrHandler:
         self._pending: dict[str, _PendingFlow] = {}
 
     # ------------------------------------------------------------------
-    # Discovery — cacheable per-plugin (24h) but not implemented as cache
-    # yet; first-class concern for after the spike.
+    # Discovery — cached per discovery_url (24h TTL) for real HTTP
+    # transports so repeat connects skip two remote HTTPS roundtrips.
     # ------------------------------------------------------------------
+
+    def _read_cached_discovery(self, client: httpx.AsyncClient) -> dict | None:
+        if not isinstance(getattr(client, "_transport", None), httpx.AsyncHTTPTransport):
+            return None
+        cached = _DISCOVERY_CACHE.get(self._config.discovery_url)
+        if cached is None or cached.expires_at <= time.monotonic():
+            return None
+        self._discovered_resource = cached.resource
+        self._resource_scopes = (
+            list(cached.resource_scopes) if cached.resource_scopes is not None else None
+        )
+        return dict(cached.meta)
+
+    def _store_cached_discovery(self, client: httpx.AsyncClient, meta: dict) -> dict:
+        if isinstance(getattr(client, "_transport", None), httpx.AsyncHTTPTransport):
+            _DISCOVERY_CACHE[self._config.discovery_url] = _CachedDiscovery(
+                meta=dict(meta),
+                resource=self._discovered_resource,
+                resource_scopes=(
+                    tuple(self._resource_scopes) if self._resource_scopes is not None else None
+                ),
+                expires_at=time.monotonic() + _DISCOVERY_CACHE_TTL_SECONDS,
+            )
+        return meta
 
     async def _discover(self, client: httpx.AsyncClient) -> dict:
         """Returns the auth-server metadata dict. Fields used downstream:
@@ -229,6 +274,10 @@ class HostedMcpDcrHandler:
         dashboard (no consent) when it is missing."""
         self._discovered_resource: str | None = None
         self._resource_scopes: list[str] | None = None
+        cached = self._read_cached_discovery(client)
+        if cached is not None:
+            return cached
+
         # Step 1: protected-resource → tells us which auth server to ask.
         try:
             r = await client.get(self._config.discovery_url)
@@ -253,7 +302,7 @@ class HostedMcpDcrHandler:
             # Servers on the 2025-03-26 MCP auth spec (Atlassian) publish no
             # protected-resource document; their catalog entry points the
             # discovery URL straight at the RFC 8414 auth-server metadata.
-            return pr_meta
+            return self._store_cached_discovery(client, pr_meta)
         if not auth_servers:
             raise RuntimeError(
                 "protected-resource has no authorization_servers "
@@ -283,7 +332,7 @@ class HostedMcpDcrHandler:
                     last_status = r2.status_code
                     continue
                 if "authorization_endpoint" in cand and "token_endpoint" in cand:
-                    return cand
+                    return self._store_cached_discovery(client, cand)
             last_status = r2.status_code
         raise RuntimeError(
             f"auth-server metadata discovery failed for {auth_servers[0]!r} "
@@ -462,9 +511,29 @@ class HostedMcpDcrHandler:
     def _scopes_from_meta(self, meta: Mapping[str, object]) -> str:
         # An issuer can serve many applications. Its scopes include unrelated
         # billing/admin rights; the MCP resource advertises its own scope set.
-        scopes = getattr(self, "_resource_scopes", None)
-        if scopes is None:
-            scopes = meta.get("scopes_supported")
+        resource_scopes = getattr(self, "_resource_scopes", None)
+        if resource_scopes is not None:
+            selected = [str(s) for s in resource_scopes]
+            # OIDC/OAuth 2.1 issuers (e.g. Vercel) often list only resource
+            # scopes in RFC 9728 metadata while requiring the issuer's
+            # `offline_access` scope to mint a refresh token. Request it when
+            # the issuer advertises both `offline_access` and `refresh_token`,
+            # without pulling in unrelated issuer admin/billing scopes.
+            issuer_scopes = meta.get("scopes_supported")
+            grant_types = meta.get("grant_types_supported")
+            supports_refresh = grant_types is None or (
+                isinstance(grant_types, list) and "refresh_token" in grant_types
+            )
+            if (
+                selected
+                and supports_refresh
+                and isinstance(issuer_scopes, list)
+                and "offline_access" in issuer_scopes
+                and "offline_access" not in selected
+            ):
+                selected.append("offline_access")
+            return " ".join(selected)
+        scopes = meta.get("scopes_supported")
         if isinstance(scopes, list) and scopes:
             return " ".join(str(s) for s in scopes)
         return ""
@@ -570,6 +639,9 @@ class HostedMcpDcrHandler:
         token_type = payload.get("token_type")
         if token_type:
             extra["token_type"] = token_type
+        auth_base.record_refresh_expiry(
+            extra, payload, plugin_id=pending.config.plugin_id, warn=True
+        )
         # Persist the client this grant was issued to + the token endpoint.
         # A refresh_token is bound to its issuing client_id (OAuth 2.0 §6), so
         # the refresh path MUST present the SAME client_id — re-registering a
@@ -658,11 +730,16 @@ class HostedMcpDcrHandler:
             if expires_in is not None
             else None
         )
+        extra = dict(current.extra)
+        scope = payload.get("scope")
+        if scope:
+            extra["scope"] = str(scope)
+        auth_base.record_refresh_expiry(extra, payload)
         return Tokens(
             access=new_access,
             refresh=new_refresh,
             expires_at=expires_at,
-            extra=current.extra,
+            extra=extra,
         )
 
     @staticmethod

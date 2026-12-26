@@ -74,11 +74,23 @@ _SIGNALS: Final[tuple[re.Pattern[str], ...]] = tuple(
         r"\b(?:eu sou|chamo-me|trabalho (?:em|na|no|como|numa|num)|vivo em|moro em"  # i18n-allow
         r"|tenho (?:um|uma|dois|duas))\b",  # i18n-allow
         rf"\b(?:meu|minha|meus|minhas) (?:{_PEOPLE_AND_THINGS_PT})\b",  # i18n-allow
-        # Preferences and standing wishes.
-        r"\bi (?:prefer|like|love|hate|don't like|do not like|can't stand|want you to)\b",
-        r"\b(?:call me|please always|please never|from now on|remember)\b",
-        r"\bich (?:mag|liebe|hasse|bevorzuge|will dass du|möchte dass du)\b",  # i18n-allow
-        r"\b(?:nenn mich|bitte immer|bitte nie|ab jetzt|in zukunft|merk dir)\b",  # i18n-allow
+        # Preferences, standing wishes, and preference reversals / opt-outs.
+        r"\bi (?:prefer|like|love|hate|don't like|do not like|can't stand|want you to"
+        r"|no longer (?:want|prefer|need|like|use)|changed my mind)\b",
+        r"\b(?:call me|please always|please never|from now on|going forward|in the future"
+        r"|remember|always use|never use|stop using|don't use|do not use|no (?:more )?emojis?"
+        r"|no small ?talk|keep (?:it|answers|replies) (?:short|brief|concise|detailed)"
+        r"|forget (?:about|that)|never ?mind about|go back to)\b",
+        r"\bich (?:mag|liebe|hasse|bevorzuge|will dass du|möchte dass du"  # i18n-allow
+        r"|möchte lieber|will lieber|habe? meine meinung geändert)\b",  # i18n-allow
+        r"\b(?:nenn mich|duz(?:e)? mich|siez(?:e)? mich|bitte immer|bitte nie"  # i18n-allow
+        r"|ab jetzt|in zukunft|künftig|zukünftig|merk dir|mir ist (?:es )?lieber"  # i18n-allow
+        r"|am liebsten|keine? emojis?|kein(?:en)? small ?talk|fass dich kurz"  # i18n-allow
+        r"|kurze antworten"  # i18n-allow
+        r"|antworte (?:mir )?(?:bitte )?(?:immer|kurz|ausführlich|direkt)"  # i18n-allow
+        r"|vergiss das mit|das gilt nicht mehr"  # i18n-allow
+        r"|nicht mehr (?:nötig|so|verwenden|nutzen|machen)"  # i18n-allow
+        r"|doch wieder|kannst (?:ruhig )?wieder|mach das nicht mehr)\b",  # i18n-allow
         r"\b(?:prefiero|me gusta|no me gusta|odio|llámame|a partir de ahora)\b",  # i18n-allow
         r"\b(?:prefiro|gosto de|n[ãa]o gosto de|adoro|detesto|chama-me|trata-me por"  # i18n-allow
         r"|a partir de agora|daqui para a frente|lembra-te|n[ãa]o te esque[çc]as)\b",  # i18n-allow

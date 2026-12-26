@@ -34,7 +34,7 @@ class FakeTTS:
 
 
 def _pipeline() -> SpeechPipeline:
-    return SpeechPipeline(tts=FakeTTS(), bus=EventBus(), enable_whisper_wake=False)
+    return SpeechPipeline(tts=FakeTTS(), bus=EventBus())
 
 
 @pytest.mark.asyncio

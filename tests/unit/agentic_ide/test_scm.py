@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.agentic_ide import git_changes, scm
+from dodaios.agentic_ide import git_changes, git_ops, scm
 from dodaios.agentic_ide.git_ops import GitError
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
@@ -42,6 +42,29 @@ def repo(tmp_path: Path) -> Path:
     _git(root, "add", ".")
     _git(root, "commit", "-q", "-m", "feat: app")
     return root
+
+
+def test_local_checkout_refuses_remote_actions(repo: Path) -> None:
+    _git(repo, "config", "dodaios.localOnly", "true")
+    _git(repo, "remote", "add", "origin", str(repo.parent / "unused.git"))
+    assert git_ops.inspect(repo).local_only
+    assert scm.read_status(repo).local_only
+    for action in (scm.push, scm.pull, scm.fetch, scm.push_tags, git_ops.push, git_ops.create_pull_request):
+        with pytest.raises(GitError) as error:
+            action(repo)
+        assert error.value.code == "local_only"
+
+
+def test_review_uses_configured_destination_and_rejects_branch_drift(repo: Path) -> None:
+    for remote in ("origin", "public"):
+        _git(repo, "remote", "add", remote, str(repo.parent / f"{remote}.git"))
+    _git(repo, "config", "remote.pushDefault", "public")
+    assert scm.read_status(repo).push_remote == "public"
+    _git(repo, "config", "branch.main.pushRemote", "origin")
+    assert scm.read_status(repo).push_remote == "origin"
+    with pytest.raises(GitError) as error:
+        scm.push(repo, remote="origin", reviewed_branch="other")
+    assert error.value.code == "changed"
 
 
 @pytest.fixture

@@ -352,7 +352,9 @@ async def browser_voice_ws(ws: WebSocket) -> None:
         bus=bus, pipeline=pipeline, send_json=_send_json, send_binary=_send_binary,
         volume=float(getattr(getattr(cfg, "tts", None), "volume", 1.0)),
     )
-    session = await asyncio.to_thread(
+    from dodaios.core.voice_startup import run_startup_io
+
+    session = await run_startup_io(
         _build_browser_session,
         state=state,
         cfg=cfg,
@@ -480,6 +482,9 @@ async def browser_voice_ws(ws: WebSocket) -> None:
                     continue
                 if isinstance(control, dict):
                     if control.get("type") == "audio_start":
+                        # This preference belongs to the browser socket, never the provider.
+                        via_events = control.pop("transcript_via_events", None)
+                        output.transcript_via_events = via_events is True
                         raw_offer = control.get("webrtc_offer_sdp")
                         if raw_offer is not None:
                             try:

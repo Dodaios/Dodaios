@@ -12,8 +12,6 @@
  */
 
 import type { NodeType } from "@/components/nodes/nodeModel";
-import { choiceTag } from "./composerChips";
-import { browseToolRows } from "./browseToolRows";
 import type { ToolChoice } from "./toolChoices";
 
 export interface TypeaheadItem {
@@ -121,6 +119,45 @@ export function filterItems(items: readonly TypeaheadItem[], query: string): Typ
   return ranked.map((r) => r.item);
 }
 
+function isSubsequence(needle: string, haystack: string): boolean {
+  let i = 0;
+  for (let j = 0; j < haystack.length && i < needle.length; j += 1) {
+    if (haystack[j] === needle[i]) i += 1;
+  }
+  return i === needle.length;
+}
+
+/**
+ * Client-side filter for `@` mentions (agents + files/folders), matching the
+ * backend's ranking so cached snapshots filter instantaneously on keystrokes.
+ */
+export function filterMentionItems(items: readonly TypeaheadItem[], query: string): TypeaheadItem[] {
+  const q = query.trim().toLowerCase().replace(/\\/g, "/");
+  if (!q) return [...items];
+  const nonFiles: TypeaheadItem[] = [];
+  const files: TypeaheadItem[] = [];
+  for (const item of items) {
+    if (item.kind === "file" || item.kind === "folder") files.push(item);
+    else nonFiles.push(item);
+  }
+  const matchedNonFiles = filterItems(nonFiles, q);
+  const rankedFiles: { score: number; index: number; item: TypeaheadItem }[] = [];
+  const checkSubseq = q.length >= 3;
+  files.forEach((item, index) => {
+    const name = item.label.replace(/\/$/, "").toLowerCase();
+    const path = item.value.toLowerCase();
+    let score: number;
+    if (name.startsWith(q)) score = 0;
+    else if (name.includes(q)) score = 1;
+    else if (path.includes(q)) score = 2;
+    else if (checkSubseq && isSubsequence(q, name)) score = 3;
+    else return;
+    rankedFiles.push({ score, index, item });
+  });
+  rankedFiles.sort((a, b) => a.score - b.score || a.index - b.index);
+  return [...matchedNonFiles, ...rankedFiles.map((r) => r.item)];
+}
+
 /** A stretch of the composer's text, in characters. */
 export interface TokenSpan {
   start: number;
@@ -205,22 +242,6 @@ export function sentCommandSpan(text: string): TokenSpan | null {
   const command = /^(\s*)\/[A-Za-z0-9][\w:.-]*(?=\s|$)/.exec(text);
   if (!command) return null;
   return { start: command[1].length, end: command[0].length };
-}
-
-/**
- * Catalog rows (`/api/agent-chat/tools`) as `@` rows, in the Add menu's order
- * and with its rules: connectors, not the skills behind them, and nothing
- * disconnected until someone types a name.
- */
-export function toolTypeaheadItems(rows: readonly ToolChoice[], query: string): TypeaheadItem[] {
-  return browseToolRows([...rows], query).map((row) => ({
-    value: choiceTag(row),
-    label: row.label,
-    hint: row.description,
-    kind: "tool",
-    group: `tool:${row.category}`,
-    choice: row,
-  }));
 }
 
 /** Triggers whose list is read once and filtered here; `@` asks the backend per keystroke. */
