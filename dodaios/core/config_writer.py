@@ -2235,7 +2235,7 @@ _TTS_DEFAULTS: dict[str, dict[str, str]] = {
         # it belongs.
         #
         # The installer fetches one voice per reply language — German,
-        # English, Spanish and Portuguese (PIPER_DEFAULT_VOICES in
+        # English, Spanish, Portuguese and French (PIPER_DEFAULT_VOICES in
         # dodaios/speech/local_models.py); the German and English ones fill the
         # two voice keys below, and the plugin finds the others by language.
         # They are named rather than left blank so switching away from a cloud provider does not
@@ -2267,6 +2267,7 @@ _VOICES_FOR_PROVIDER: dict[str, frozenset[str]] = {
             "vits-piper-es_ES-davefx-medium",
             "vits-piper-es_ES-sharvard-medium",
             "vits-piper-pt_PT-tugao-medium",
+            "vits-piper-fr_FR-siwis-medium",
         }
     ),
     "gemini-flash-tts": frozenset(

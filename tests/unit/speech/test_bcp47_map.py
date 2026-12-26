@@ -24,3 +24,15 @@ def test_bcp47_unknown_returns_none() -> None:
     assert SpeechPipeline._bcp47("xx") is None
     assert SpeechPipeline._bcp47(None) is None
     assert SpeechPipeline._bcp47("") is None
+
+
+def test_a_fixed_english_phrase_in_a_french_conversation_keeps_the_english_voice() -> None:
+    # French has no translated phrases: "Let me pull the latest on that." was
+    # read with the voice of the other language (#2010).
+    voice = SpeechPipeline._voice_bcp47
+    assert voice("fr", "Let me pull the latest on that.") == "en-US"
+    assert voice("fr", "Il fait beau à Nantes aujourd'hui.") == "fr-FR"
+    assert voice("fr", "Nantes") == "fr-FR"
+    # A language with its own phrases is never overruled by the text.
+    assert voice("de", "Let me pull the latest on that.") == "de-DE"
+    assert voice(None, "Let me pull the latest on that.") is None

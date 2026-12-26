@@ -4564,6 +4564,9 @@
       "ru": {
         "label": "Русский (Russisch)",
         "description": "Russische Aktivierungswort-Erkennung."
+      },
+      "fr": {
+        "label": "Français (Französisch)"
       }
     },
     "reply_options": {
@@ -4571,7 +4574,8 @@
       "en": "{name} antwortet auf Englisch.",
       "de": "{name} antwortet auf Deutsch.",
       "es": "{name} antwortet auf Spanisch.",
-      "pt": "{name} antwortet auf Portugiesisch."
+      "pt": "{name} antwortet auf Portugiesisch.",
+      "fr": "{name} antwortet auf Französisch. Feste Hinweise bleiben auf Englisch."
     },
     "stt_options": {
       "auto": "Erkennt automatisch, welche Sprache du sprichst.",

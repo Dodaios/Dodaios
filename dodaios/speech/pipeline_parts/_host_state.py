@@ -233,6 +233,10 @@ class SpeechPipelineHostState:
     def _bcp47(cls, lang: object) -> str | None:
         raise NotImplementedError
 
+    @classmethod
+    def _voice_bcp47(cls, lang: object, text: str) -> str | None:
+        raise NotImplementedError
+
     def _build_hotkey_bindings(self) -> tuple[dict[str, list[str]], set[str]]:
         raise NotImplementedError
 

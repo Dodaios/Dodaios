@@ -499,7 +499,7 @@ class AnnouncementsMixin(_HostBase):
             # language_code=None, which lets the multilingual TTS (Cartesia)
             # fall back to its English voice on German text (the British-accent
             # symptom; forensic 2026-06-23).
-            lang_code = self._bcp47(ann_lang)
+            lang_code = self._voice_bcp47(ann_lang, scrubbed.cleaned)
             self._register_assistant_speech(scrubbed.cleaned)
             try:
                 chunks = self._tts.synthesize(scrubbed.cleaned, language_code=lang_code)
