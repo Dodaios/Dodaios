@@ -462,7 +462,7 @@ written again.
 | `met` | the window is full, the target was reached and no guardrail fell | `target_met` | no |
 | `met_at_a_cost` | the window is full and the target was reached, but a guardrail fell | `guardrail_fell`, with `guardrails`: the metrics that fell | no |
 | `missed` | the window is full and the target was not reached | `target_missed`, with `cause` and what shows it (below) | unless the cause is `chance` or `surroundings` |
-| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), or the source is no longer one Folio answers for (`source_off`) | as named | no |
+| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), the source is no longer one Folio answers for (`source_off`), or the project fell below the level the goal counts while the goal for the level it is at now rests after a wrong goal (`level_fell`, without `by`: nothing took its place) | as named | no |
 | `superseded` | another goal replaced it: the project fell below the level the goal counts, so the goal for the level it is at now took its place | `level_fell`, with `by`: the id of the new goal | no |
 
 `given_up` and `superseded` leave no lesson: nothing was measured to the end.
@@ -475,7 +475,7 @@ different reaction:
 
 | `cause` | Means | What follows |
 | --- | --- | --- |
-| `wrong_goal` | the target was not worth reaching, or this work could not reach it | that kind of goal (`kind`, `subject`) rests in the project for 14 days (`reason.until_ms`): the record may ask for it, it is not opened; and a lesson |
+| `wrong_goal` | the target was not worth reaching, or this work could not reach it | that kind of goal (`kind`, `subject`) rests in the project for 14 days (`reason.until_ms`): the record may ask for it, it is not opened (a level goal above a resting level then ends as given up, so at most 2 stay open); and a lesson |
 | `wrong_plan` | the proposals were badly cut | a lesson that names the cause and quotes the run, which the idea step reads with the project's lessons |
 | `execution` | the coding agent failed work that was sound | a follow-up goal with the same target, `parents` naming the missed goal, `trigger.kind` `missed_in_execution`, counted from the next runs; it takes the missed goal's place among the 2 open; and a lesson |
 | `surroundings` | the project, its CI or the coding CLI changed or broke | nothing: no lesson |
@@ -490,12 +490,16 @@ different reaction:
    ended in errors of the coding CLI. A usage limit is not a broken stretch.
    `counts.hit` is "x of n" window runs; `runs` names the broken ones. Checked
    first: what broken surroundings did to a window says nothing about the goal.
-2. `chance` when a window this far behind the runs the goal started from
-   (its baseline: the same runs or proposals, ended before it opened) turns up
-   more often than once in twenty with one rate behind both (the lower tail of
-   the hypergeometric distribution), or when fewer than 3 runs or proposals
-   came before it. `counts.window` and `counts.before` are "x of n" that went
-   the goal's way; `counts.too_few` says when there were too few to compare.
+2. `chance` when the window is within what the baseline's spread explains: at
+   the baseline's rate (the share of the runs or proposals the goal started
+   from, ended before it opened, that went its way), a window of its size this
+   low or lower turns up more often than once in twenty (the lower tail of the
+   binomial distribution); or when fewer than 3 runs or proposals came before
+   it. What went the goal's way: a clean run for a level goal, a proposal not
+   declined or discarded for a source goal, a run with at most the target of
+   follow-up orders for a nudges goal. `counts.window` and `counts.before` are
+   "x of n" that went the goal's way; `counts.too_few` says when there were too
+   few to compare.
 
 **Otherwise a reviewer** (`by: "review"`). The goal stays open, in its place
 among the 2, until the next pass asks one small model call (600 tokens) on a
@@ -510,7 +514,8 @@ note, summary; case, spacing and surrounding quote marks aside), the evidence
 rule of the learning notebook. The goal keeps `cause`, `evidence`, `runs`,
 `why` and the `seat` that answered.
 
-Without a free seat (`no_seat`), without an answer (`no_answer`), with a cause
+Without a free seat (`no_seat`), without an answer that is a JSON object or
+when the seat failed (`no_answer`), with a cause
 the reviewer may not name (`no_cause`), without a quote (`no_quote`), with a
 quote of a run outside the window (`run_not_in_window`) or not in the stored
 text (`quote_not_found`), or with a window that holds nothing to quote
@@ -521,15 +526,15 @@ does a project switched off or gone while its goal waited.
 `GET /api/folio` carries the cause and everything above in the goal's
 `reason`; the page does not show it yet.
 
-With today's three kinds of goal, every miss the surroundings do not explain is
-put down to chance. Each kind opens only after a poor record: a project below a
-level has at most 3 clean of its last 5 runs at that level, a source that is
-asked to do better had at least 2 of its last 4 proposals declined, and a goal
-for fewer follow-up orders opens after at least 3 of 5 runs needed 3 or more.
-Against such a baseline even the worst window (0 of 5 clean after 3 of 5) turns
-up 21 times in 252, more often than once in twenty. The reviewer is reached by
-a goal whose baseline was clearly better than its window, which none of
-today's kinds has; the unit tests reach every cause with such a goal.
+What reaches the reviewer with today's three kinds of goal, each opened only
+after a poor record. A level goal does when its window falls far below its
+baseline: a project below a level has at best 3 clean of its last 5 runs
+there, and at that rate a window of 0 clean of 5 turns up once in 98 windows
+(reviewed), 1 of 5 once in 11 (chance). A source goal (4 proposals, at most 2
+of 4 not declined before it) and a nudges goal (5 runs, at most 2 of 5 with at
+most 1 follow-up order before it) never do: even their worst window turns up
+once in 16 and once in 13 at their baseline's rate. With so few runs that is
+what chance looks like, and such a miss leaves no lesson.
 
 What a goal is measured with is fixed in `goals.py` (`METRICS`, `measure`,
 `guard`). A goal names a metric and nothing more; no field of a goal changes

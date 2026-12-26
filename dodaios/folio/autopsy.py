@@ -15,10 +15,11 @@ First by counts, without a model (:func:`by_counts`):
    run was held because its coding CLI kept failing, or failed after turns that
    ended in errors of the coding CLI (:func:`broke`). Checked first: what broken
    surroundings did to the window says nothing about the goal.
-2. ``chance`` when the window's result is within what the runs before the goal
-   explain: with one rate behind both, a window this far behind the runs before
-   it turns up more often than :data:`CHANCE_LEVEL` (the lower tail of the
-   hypergeometric distribution), or the runs before the goal were fewer than
+2. ``chance`` when the window's result is within what the baseline's spread
+   explains: at the baseline's rate (the share of the runs or proposals before
+   the goal that went its way), a window of its size falls this low or lower
+   more often than :data:`CHANCE_LEVEL` (the lower tail of the binomial
+   distribution, :func:`below`), or the runs before the goal were fewer than
    :data:`BEFORE_NEEDED`. The counts are kept as "x of n".
 
 Otherwise one small model call (:func:`ask`) on a signed-in subscription or a
@@ -50,6 +51,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from math import comb
 from typing import Any, Final
 
@@ -66,8 +68,8 @@ NOT_EXAMINED: Final[str] = "not_examined"
 REVIEWED: Final[tuple[str, ...]] = ("wrong_goal", "wrong_plan", "execution", "surroundings")
 #: The causes that leave no lesson: they say nothing about the work.
 UNTAUGHT: Final[frozenset[str]] = frozenset({"chance", "surroundings"})
-#: A window this far behind the runs before the goal turns up by chance at most once in
-#: twenty windows; more often than that, the miss is put down to chance.
+#: At the baseline's rate, a window this low turns up at most once in twenty windows; more
+#: often than that, the miss is within the baseline's spread and put down to chance.
 CHANCE_LEVEL: Final[float] = 0.05
 #: Fewer runs or proposals before the goal than this, and nothing can be compared: chance.
 #: As many as a goal's prediction needs (``goals.PREDICT_FROM``).
@@ -95,7 +97,7 @@ MISSING: Final[tuple[str, ...]] = (
     "no_reviewer",  # this Folio asks no model (a test, the CLI)
     "no_seat",  # no subscription or local seat that built none of the runs was free
     "nothing_to_quote",  # the window holds no run with a journal or a note
-    "no_answer",  # the reviewer did not answer in JSON, or failed
+    "no_answer",  # the reviewer did not answer with a JSON object, or failed
     "no_cause",  # the reviewer named none of the causes it may name
     "no_quote",  # the cause came without a quote
     "run_not_in_window",  # a quote names a run outside the goal's window
@@ -227,16 +229,17 @@ def _went_well(goal: Goal, item: Any) -> bool | None:
     return None
 
 
-def below(hits: int, n: int, hits_before: int, n_before: int) -> float:
-    """With one rate behind the window and the runs before it, the chance that a window of
-    ``n`` holds ``hits`` or fewer: the lower tail of the hypergeometric distribution."""
-    total, good = n + n_before, hits + hits_before
-    tail = sum(comb(good, k) * comb(total - good, n - k) for k in range(hits + 1))
-    return tail / comb(total, n)
+def below(hits: int, n: int, rate: Fraction) -> float:
+    """The chance that a window of ``n`` holds ``hits`` or fewer that went the goal's way
+    when each one goes its way at ``rate``: the lower tail of the binomial distribution."""
+    tail = sum(comb(n, k) * rate**k * (1 - rate) ** (n - k) for k in range(hits + 1))
+    return float(tail)
 
 
 def chance(goal: Goal, window: Sequence[Any], before: Sequence[Any]) -> Finding | None:
-    """``chance`` when the window is within what the runs before the goal explain."""
+    """``chance`` when the window is within what the baseline's spread explains: at the
+    rate of the runs or proposals before the goal (``before``), a window of its size this
+    low turns up more often than :data:`CHANCE_LEVEL`."""
     marks = [_went_well(goal, item) for item in window]
     marks_before = [_went_well(goal, item) for item in before]
     if None in marks or None in marks_before or not window:
@@ -248,7 +251,8 @@ def chance(goal: Goal, window: Sequence[Any], before: Sequence[Any]) -> Finding 
         "before": {"value": hits_before, "of": len(before)},
         "too_few": too_few,
     }
-    if too_few or below(hits, len(window), hits_before, len(before)) > CHANCE_LEVEL:
+    rate = Fraction(hits_before, len(before) or 1)
+    if too_few or below(hits, len(window), rate) > CHANCE_LEVEL:
         return Finding("chance", by="counts", counts=counts)
     return None
 
@@ -280,8 +284,9 @@ class Case:
 
 
 #: Asks a reviewer about a case: ``(its answer, the seat that gave it)``, or ``None`` when no
-#: seat that built none of the runs was free.
-Examine = Callable[[Case], Awaitable[tuple[dict[str, Any], str] | None]]
+#: seat that built none of the runs was free. The answer is ``None`` when the reply was not
+#: a JSON object (:func:`parse`).
+Examine = Callable[[Case], Awaitable[tuple[dict[str, Any] | None, str] | None]]
 
 
 def case(
@@ -330,15 +335,17 @@ def prompt(found: Case) -> str:
     return json.dumps({"goal": found.goal, "runs": list(found.runs)}, ensure_ascii=False)
 
 
-def parse(text: str) -> dict[str, Any]:
+def parse(text: str) -> dict[str, Any] | None:
+    """The JSON object a reply holds, or ``None`` when it holds none: :func:`accept` then
+    says ``no_answer``, never ``no_cause``."""
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
-        return {}
+        return None
     try:
         raw = json.loads(text[start : end + 1])
-    except ValueError:  # not JSON: nothing is accepted, the goal is not examined
-        return {}
-    return raw if isinstance(raw, dict) else {}
+    except ValueError:  # not JSON: nothing is accepted, the goal is not examined (no_answer)
+        return None
+    return raw if isinstance(raw, dict) else None
 
 
 def _norm(text: str) -> str:
@@ -430,10 +437,11 @@ async def ask(
     occupied_seats: Callable[[], set[str]] | None = None,
     seats: Seats | None = None,
     answer: Answer | None = None,
-) -> tuple[dict[str, Any], str] | None:
+) -> tuple[dict[str, Any] | None, str] | None:
     """One model call on a subscription or local seat that built none of the window's runs
     and is not busy in the foreground: ``(its answer, the seat)``, or ``None`` when no such
-    seat answered. ``seats`` and ``answer`` are ``brain.seats`` and ``brain.ask_seat``."""
+    seat answered. The answer is ``None`` when the reply held no JSON object (:func:`parse`).
+    ``seats`` and ``answer`` are ``brain.seats`` and ``brain.ask_seat``."""
     from dodaios.self_build import brain
 
     from .words import lang_of

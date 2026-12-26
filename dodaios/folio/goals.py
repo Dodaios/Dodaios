@@ -28,7 +28,9 @@ A goal ends in one of five ways, each with its numbers and a ``reason``:
 * ``met_at_a_cost``: the target was reached while a guardrail fell; the reason
   names the guardrail.
 * ``given_up``: the window can no longer be filled (the project was switched
-  off or is gone, or the source is no longer one Folio answers for).
+  off or is gone, or the source is no longer one Folio answers for, or the
+  project fell below the level the goal counted while the goal for the level it
+  is at now rests after a wrong goal).
 * ``superseded``: another goal replaced it (the project fell below the level
   the goal counted, so the goal for the level it is at now took its place).
 
@@ -451,12 +453,14 @@ def settle_missed(
     goal of that kind and subject opens (:func:`.autopsy.resting`). ``execution`` opens a
     follow-up goal with this one as its parent, which is returned.
     """
+    if goal.state != "open":
+        return None  # this goal ended already, maybe by this very call: nothing follows twice
     numbers = result if result is not None else _end(goal, runs, proposals)
     reason: dict[str, Any] = {"code": "target_missed", **finding.reason()}
     if finding.cause == "wrong_goal":
         reason["until_ms"] = now + autopsy.GOAL_REST_MS
     if store.settle_goal(goal, "missed", numbers, now, reason=reason).state != "missed":
-        return None  # it had ended already: nothing follows twice
+        return None  # it had ended already in the store: nothing follows twice
     if finding.cause not in autopsy.UNTAUGHT:
         store.add_lesson(goal.project, lesson(goal, numbers, finding))
     if finding.cause == "execution" and goal.kind in GUARDS:
@@ -505,17 +509,21 @@ def _open_wanted(
     now: int,
 ) -> bool:
     """Open what the record asks for, up to :data:`MAX_OPEN`. A new level goal takes the
-    place of the level goals in ``replaced``, which end as superseded by it. True when a
-    goal was opened."""
+    place of the level goals in ``replaced``, which end as superseded by it. When no level
+    goal opens in their place (the one for the level the project is at now rests after a
+    wrong goal), they end as given up: Folio fills no window above the project's level by
+    itself, and a goal left open beside the ones opened here would break the cap. So none
+    of them is open after this pass. True when a goal was opened or ended."""
     changed = False
     taken = {_key(goal) for goal in still_open}
+    left = list(replaced)
     for goal in wanted:
         if len(still_open) >= MAX_OPEN:
             break
         if _key(goal) in taken:
             continue
         goal.after_ms, goal.opened_ms = after, now
-        old = replaced if goal.kind == "level" else []
+        old, left = (left, []) if goal.kind == "level" else ([], left)
         goal.parents = [{"kind": "goal", "id": gone.id} for gone in old]
         opened = store.open_goal(goal)
         for gone in old:
@@ -523,6 +531,9 @@ def _open_wanted(
             store.settle_goal(gone, "superseded", gone.result, now, reason=why)
         still_open.append(opened)
         taken.add(_key(goal))
+        changed = True
+    for gone in left:
+        store.settle_goal(gone, "given_up", gone.result, now, reason={"code": "level_fell"})
         changed = True
     return changed
 

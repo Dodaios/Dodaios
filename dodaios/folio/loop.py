@@ -1048,7 +1048,7 @@ def install(
     def occupied() -> set[str]:
         return capacity.occupied(chat()) if app_state else set()
 
-    async def examine(case: autopsy.Case) -> tuple[dict[str, Any], str] | None:
+    async def examine(case: autopsy.Case) -> tuple[dict[str, Any] | None, str] | None:
         return await autopsy.ask(config(), case, occupied_seats=occupied)
 
     deps = Deps(

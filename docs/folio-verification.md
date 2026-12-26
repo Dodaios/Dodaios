@@ -257,10 +257,13 @@ reason in the pull request).
   part of a world. The capability map's rules have mutants all the same
   (area `map`), judged by its own tests on real git repositories.
 - The reviewer of a missed goal asks a model, and a world has no free seat for
-  one. With today's three kinds of goal every miss in a world is put down to
-  chance or the surroundings by its counts anyway (`folio.md`, "Why a goal was
-  missed"): in `outage` nearly every miss goes to the surroundings, in the
-  other worlds every one to chance. The
+  one. Nearly every miss in a world is put down to chance or the surroundings
+  by its counts (`folio.md`, "Why a goal was missed"): in `outage` nearly every
+  miss goes to the surroundings, in `missed_by_chance` and `gamed_level` every
+  one to chance. A level goal whose window had no clean run after 3 of 5
+  before goes to the reviewer (8 misses in `gamed_nudges` and `busy_life` over
+  both seeds, most of them among coin flips: a rule of once in twenty sends
+  some chance to the reviewer) and, with no seat, ends as not examined. The
   reviewer's causes, its evidence rule, its seat and what each cause decides
   are tested with a scripted reviewer in `test_folio_autopsy.py`, whose mutants
   (area `autopsy`) it judges; the counts' mutants are judged by the worlds.
