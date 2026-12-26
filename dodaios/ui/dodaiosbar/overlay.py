@@ -203,7 +203,7 @@ def _apply_macos_clear_backing() -> None:
             log.warning(
                 "pyobjc (AppKit) unavailable — Tk 9 paints the bar backing as "
                 "an opaque grey box. Install the [desktop-macos] extra "
-                "(pip install 'personal-jarvis[desktop-macos]') to fix it."
+                "(pip install 'dodaios[desktop-macos]') to fix it."
             )
         return
     try:

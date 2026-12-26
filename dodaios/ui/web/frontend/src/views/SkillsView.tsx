@@ -1361,7 +1361,7 @@ function AdminPassDialog({
           {t("skills_view.admin_password")}
         </h3>
         <p className="mt-2 text-sm text-muted-foreground">
-          {t("skills_view.admin_password_hint_a")} <code>jarvis.toml</code>{" "}
+          {t("skills_view.admin_password_hint_a")} <code>dodaios.toml</code>{" "}
           {t("skills_view.admin_password_hint_b")}
           <code> [security]</code>.
         </p>

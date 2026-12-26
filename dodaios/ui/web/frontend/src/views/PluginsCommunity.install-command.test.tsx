@@ -82,7 +82,7 @@ describe("the install command inside the consent dialog", () => {
     );
 
     expect(
-      screen.getByText("jarvis marketplace install three-point-check", {
+      screen.getByText("dodaios marketplace install three-point-check", {
         exact: false,
       }),
     ).toBeDefined();
@@ -101,7 +101,7 @@ describe("the install command inside the consent dialog", () => {
     );
 
     expect(
-      screen.getByText("jarvis marketplace install todo-fox", { exact: false }),
+      screen.getByText("dodaios marketplace install todo-fox", { exact: false }),
     ).toBeDefined();
   });
 
@@ -175,7 +175,7 @@ describe("the install command inside the consent dialog", () => {
 
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith(
-        "jarvis marketplace install three-point-check",
+        "dodaios marketplace install three-point-check",
       ),
     );
     // The confirmation is the whole point of a copy button: without it a
