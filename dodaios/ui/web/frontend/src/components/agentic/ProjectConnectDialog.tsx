@@ -7,7 +7,8 @@ import { fetchFolders } from "@/lib/agenticIdeApi";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
 import { FolderPicker } from "./FolderPicker";
-import { leafName } from "./folderPaths";
+import { GitHubProjectSource } from "./GitHubProjectSource";
+import { GITHUB_REPO, leafName } from "./folderPaths";
 
 interface Props {
   onClose: () => void;
@@ -90,8 +91,15 @@ export function ProjectConnectDialog({ onClose, onConnect }: Props) {
     });
   };
 
+  const changeValue = (next: string) => {
+    setValue(next);
+    setError(null);
+    setPrepared(null);
+  };
+  const canSubmit = source === "github" ? GITHUB_REPO.test(value.trim()) : !!value.trim();
+
   const submit = () => {
-    if (!source || source === "local" || !value.trim()) return;
+    if (!source || source === "local" || !canSubmit) return;
     void perform(async () => {
       let folder = prepared;
       if (!folder) {
@@ -200,16 +208,20 @@ export function ProjectConnectDialog({ onClose, onConnect }: Props) {
                   <div className="flex items-center gap-2">{backButton}<current.icon className="h-4 w-4" />
                     <label htmlFor="project-source" className="font-medium">{current.title}</label>
                   </div>
-                  <input id="project-source" readOnly={busy} value={value} maxLength={source === "new" ? 150 : source === "github" ? 200 : 2048}
-                    autoComplete="off" spellCheck={false}
-                    placeholder={source === "new" ? t("ide_projects.project_name") : source === "github" ? "owner/repo" : "https://example.org/team/project.git"}
-                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus:border-ring"
-                    onChange={(event) => { setValue(event.target.value); setError(null); setPrepared(null); }}
-                    onKeyDown={(event) => { if (event.key === "Backspace" && !value) back(); }} />
+                  {source === "github" ? (
+                    <GitHubProjectSource value={value} onChange={changeValue} busy={busy} onBack={back} />
+                  ) : (
+                    <input id="project-source" readOnly={busy} value={value} maxLength={source === "new" ? 150 : 2048}
+                      autoComplete="off" spellCheck={false}
+                      placeholder={source === "new" ? t("ide_projects.project_name") : "https://example.org/team/project.git"}
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus:border-ring"
+                      onChange={(event) => changeValue(event.target.value)}
+                      onKeyDown={(event) => { if (event.key === "Backspace" && !value) back(); }} />
+                  )}
                   {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs text-muted-foreground">{current.hint}</p>
-                    <button disabled={busy || !value.trim()} className={primaryButton}>
+                    <button disabled={busy || !canSubmit} className={primaryButton}>
                       {busy && <Loader2 className="h-4 w-4 animate-spin" />}
                       {busy ? t("ide_projects.connecting") : prepared ? t("ide_projects.connect_title") : source === "new" ? t("ide_project_sources.create") : t("ide_project_sources.clone")}
                     </button>
