@@ -72,8 +72,12 @@ async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -
         store.save_run(run, merged_revision=landed)
     store.save_run(run, state=state, stage="done", corrected=corrected)
     if state == "merged":
-        proved = [str(command) for command in run.data.get("proved") or []]
-        store.promote_checks(run.id, project=run.project, commands=proved)
+        # What passed on the merged change, and its folder (None: judged before Folio wrote
+        # them down). A check the run named for an earlier version of its change is not kept.
+        proved = run.data.get("proved")
+        passed = None if proved is None else [str(command) for command in proved]
+        area = run.data.get("area")
+        store.promote_checks(run.id, project=run.project, commands=passed, trigger=area)
         store.update_proposal(run.proposal, state="merged")
         if corrected and proposal is not None:
             store.add_lesson(

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import statistics
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Final
 
 from dodaios.folio.store import Goal, Proposal, Run
@@ -355,3 +355,118 @@ class CheckCount:
         self.fails += 1
         if self.fails - self.passes >= ARCHIVE_AFTER_FAILS:
             self.archived = True
+
+
+#: "The coding agent's prompt names up to 5 of the project's active checks."
+PROMPT_CHECKS: Final[int] = 5
+
+
+def change_folder(changed: Iterable[str]) -> str:
+    """ "The folder its change lived in": the deepest folder that holds every changed file,
+    ending in ``/``; ``""`` when only the project's root holds them all."""
+    common: list[str] | None = None
+    for path in changed:
+        parts = path.replace("\\", "/").split("/")[:-1]
+        if common is None:
+            common = parts
+            continue
+        same = 0
+        while same < min(len(common), len(parts)) and common[same] == parts[same]:
+            same += 1
+        common = common[:same]
+    return "/".join(common) + "/" if common else ""
+
+
+@dataclass
+class Noted:
+    """One command a project's agents named, as the doc's rule keeps it."""
+
+    command: str
+    #: The folder it guards: its first change's while a candidate, the merged change's once
+    #: it is active.
+    folder: str
+    #: When it was first stored, and when it last judged a change as a kept check (0: never),
+    #: on the book's own clock.
+    created: int
+    used: int = 0
+    #: ``candidate``, ``active`` or ``archived``.
+    state: str = "candidate"
+    count: CheckCount = field(default_factory=CheckCount)
+    #: The run whose merge kept it, and the folder of the change it first passed.
+    kept_by: str = ""
+    first_folder: str = ""
+
+
+class CheckBook:
+    """The reusable checks of one project, replayed event by event from the doc's sentences:
+
+    - "A ``CHECK:`` command that passed is stored as a candidate with the folder its change
+      lived in; one that failed is not stored."
+    - "When a change it passed is merged, the check becomes active, whichever run named it
+      first, for the folder that merged change lived in. A check that is active keeps
+      that folder."
+    - "Every later change in that folder is judged with it first", in the order of
+      :meth:`active`, and the first that fails stops the judge.
+    - "The failure that puts its failures 3 above its passes archives it."
+    - "The coding agent's prompt names up to 5 of the project's active checks: those that
+      judged a change most recently first, then those that have not judged one yet, newest
+      first."
+    """
+
+    def __init__(self) -> None:
+        self.checks: dict[str, Noted] = {}
+        self._clock = 0
+
+    def _tick(self) -> int:
+        self._clock += 1
+        return self._clock
+
+    def active(self) -> list[Noted]:
+        """The active checks, the one that judged a change last first, then the newest."""
+        found = [noted for noted in self.checks.values() if noted.state == "active"]
+        ordered: list[Noted] = []
+        for noted in found:
+            at = 0
+            while at < len(ordered) and (ordered[at].used, ordered[at].created) > (
+                noted.used,
+                noted.created,
+            ):
+                at += 1
+            ordered.insert(at, noted)
+        return ordered
+
+    def prompt(self) -> list[str]:
+        return [noted.command for noted in self.active()][:PROMPT_CHECKS]
+
+    def judge(
+        self, changed: Sequence[str], named: Sequence[str], ran: Sequence[tuple[str, str]]
+    ) -> list[str]:
+        """One change judged: count the kept checks that ran on it, store the named commands
+        that passed; those commands (what a merge of this change keeps)."""
+        kept = [(noted.command, noted.folder) for noted in self.active()]
+        first, _wrong = kept_checks_run(kept, changed, ran)
+        for command, verdict in first:
+            noted = self.checks[command]
+            noted.used = self._tick()
+            noted.count.judged(verdict)
+            if noted.count.archived:
+                noted.state = "archived"
+        passed: list[str] = []
+        for command, verdict in ran[len(first) :]:
+            if command not in named or verdict != "passed":
+                continue
+            passed.append(command)
+            if command not in self.checks:
+                folder = change_folder(changed)
+                self.checks[command] = Noted(
+                    command, folder, created=self._tick(), first_folder=folder
+                )
+        return passed
+
+    def merge(self, run: str, passed: Sequence[str], changed: Sequence[str]) -> None:
+        """The change of ``run``, which ``passed``, was merged."""
+        for command in passed:
+            noted = self.checks[command]
+            if noted.state == "candidate":
+                noted.state, noted.kept_by = "active", run
+                noted.folder = change_folder(changed)
