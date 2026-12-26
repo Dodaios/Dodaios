@@ -5,10 +5,12 @@
 }
 
 /* The docked call card: crisp matte surface with a subtle neutral border,
-   free of background glows or coloured shadows. */
+   free of background glows or coloured shadows. It is a size container, so
+   the conversation can stack its speaker names where the card is narrow. */
 .call-window {
   position: relative;
   z-index: 10;
+  container-type: inline-size;
   width: 100%;
   height: clamp(200px, 31vh, 300px);
   min-height: 196px;
@@ -108,6 +110,336 @@
   );
 }
 
+/* ── The rim says what the call is doing ────────────────────────────────
+   Drawn on the card's own edge (components/home/CallRim): a meter of the
+   person's voice while the call listens, a light running round the card while
+   the assistant works, a breath while it answers, a still red line while the
+   microphone is off. The component writes dash patterns and opacities on
+   these paths from one animation frame loop; here are only the looks. The
+   light stays inside the card's edge: nothing glows onto the page. */
+.call-rim {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: block;
+  pointer-events: none;
+}
+
+.call-rim > svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.call-rim path {
+  fill: none;
+  stroke: hsl(var(--accent));
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.5px;
+}
+
+.call-rim [data-rim="base"],
+.call-rim [data-rim="pulse"] {
+  stroke-width: 1.5px;
+}
+
+/* The meter's ends and the light's head are what moves, so they stand out
+   from the line: deeper on paper, lighter on the dark ground. */
+.call-rim [data-rim="meter-tip"],
+.call-rim [data-rim="comet"] path[data-head="true"],
+.call-rim [data-rim="comet-twin"] path[data-head="true"] {
+  stroke: color-mix(in srgb, hsl(var(--accent)) 72%, black);
+}
+
+.dark .call-rim [data-rim="meter-tip"],
+.dark .call-rim [data-rim="comet"] path[data-head="true"],
+.dark .call-rim [data-rim="comet-twin"] path[data-head="true"] {
+  stroke: color-mix(in srgb, hsl(var(--accent)) 45%, white);
+}
+
+/* The running light: every layer is faint, and they add up towards the head. */
+.call-rim [data-rim="comet"] path,
+.call-rim [data-rim="comet-twin"] path {
+  stroke-opacity: 0.17;
+}
+
+.call-rim [data-rim="comet"] path[data-head="true"],
+.call-rim [data-rim="comet-twin"] path[data-head="true"] {
+  stroke-opacity: 1;
+  stroke-width: 3px;
+}
+
+/* The glow: the same shapes, wider, blurred as one picture. */
+.call-rim-glow {
+  filter: blur(7px);
+}
+
+.call-rim-glow path {
+  stroke-width: 9px;
+}
+
+.call-rim-glow [data-rim="pulse-glow"] {
+  stroke-width: 7px;
+}
+
+/* A closed microphone is a fault the person can fix: it is told in red. */
+.call-rim[data-mode="muted"] [data-rim="base"] {
+  stroke: hsl(var(--destructive));
+}
+
+/* Not connected yet: the light runs, without the signal colour. */
+.call-rim[data-mode="connecting"] path,
+.call-rim[data-mode="connecting"] [data-rim="comet"] path[data-head="true"],
+.call-rim[data-mode="connecting"] [data-rim="comet-twin"] path[data-head="true"] {
+  stroke: hsl(var(--muted-foreground));
+}
+
+/* Tucked behind the composer, the bottom edge is out of sight and one light
+   would be gone for a third of every round: a second one runs opposite. */
+.call-rim .call-rim-twin {
+  display: none;
+}
+
+.call-dock[data-has-composer="true"] .call-rim .call-rim-twin {
+  display: inline;
+}
+
+/* ── The conversation ───────────────────────────────────────────────────
+   Two columns: who spoke, and what was said. The name stands on the first
+   line of a speaker's turn only, so every line of text starts at one edge
+   and the work between two sentences hangs in the same column. */
+.call-conversation {
+  display: grid;
+  grid-template-columns: fit-content(9rem) minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 3px;
+  align-items: baseline;
+  /* The unseen first row that sizes the name column takes one row gap. */
+  padding: 7px 20px 16px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.call-who-sizer {
+  display: flex;
+  grid-column: 1;
+  height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 500;
+  visibility: hidden;
+  white-space: nowrap;
+}
+
+.call-line-who {
+  grid-column: 1;
+  overflow: hidden;
+  padding-top: 9px;
+  color: hsl(var(--muted-foreground));
+  font-size: 12.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-line {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.call-line[data-lead="true"] {
+  padding-top: 9px;
+}
+
+.call-who-sizer + .call-line-who,
+.call-who-sizer + .call-line-who + .call-line {
+  padding-top: 0;
+}
+
+/* Content shown on screen instead of read out: a quiet panel in the lane. */
+.call-shown {
+  margin-top: 4px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: hsl(var(--secondary) / 0.35);
+  font-size: 13px;
+}
+
+/* What the assistant did between two sentences. */
+.call-activity {
+  display: flex;
+  grid-column: 2;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 1px 0;
+  color: hsl(var(--muted-foreground));
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.call-step,
+.call-activity-toggle {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  height: 24px;
+  align-items: center;
+  gap: 7px;
+}
+
+/* The one line of a running turn changes in place: the new step rises into
+   the spot the last one held. */
+.call-step {
+  animation: call-row-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.call-step-icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.75;
+}
+
+.call-step[data-status="active"] .call-step-icon {
+  color: hsl(var(--accent));
+  opacity: 1;
+}
+
+.call-step-text {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-step:not([data-status="active"]) .call-step-label {
+  color: hsl(var(--foreground-secondary));
+}
+
+.call-step-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.7;
+}
+
+.call-step[data-status="active"] .call-step-state {
+  opacity: 1;
+}
+
+.call-step[data-status="error"] .call-step-state {
+  color: hsl(var(--destructive));
+  font-size: 12px;
+  opacity: 1;
+}
+
+.call-activity-toggle {
+  margin-left: -6px;
+  border-radius: 6px;
+  padding: 0 7px 0 5px;
+  color: inherit;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.call-activity-toggle:hover {
+  background: hsl(var(--secondary));
+  color: hsl(var(--foreground));
+}
+
+.call-activity-toggle:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
+
+/* Thinking: three dots where the step's icon would stand. */
+.call-think-dots {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+}
+
+.call-think-dots > span {
+  width: 3px;
+  height: 3px;
+  border-radius: 9999px;
+  background-color: hsl(var(--accent));
+  animation: call-think 1.25s ease-in-out infinite;
+}
+
+.call-think-dots > span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.call-think-dots > span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+/* The way back to the newest line, while the reader is further up. */
+.call-jump {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 4;
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid hsl(var(--border-strong));
+  border-radius: 9999px;
+  background: hsl(var(--card));
+  color: hsl(var(--muted-foreground));
+  animation: call-jump-in 160ms ease-out both;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.call-jump:hover {
+  background: hsl(var(--secondary));
+  color: hsl(var(--foreground));
+}
+
+.call-jump:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
+
+/* A narrow card has no room for a column of names: they stand above. */
+@container (max-width: 400px) {
+  .call-conversation {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 16px;
+  }
+
+  .call-who-sizer {
+    display: none;
+  }
+
+  .call-line-who,
+  .call-line,
+  .call-activity {
+    grid-column: 1;
+  }
+
+  .call-line-who + .call-line[data-lead="true"] {
+    padding-top: 0;
+  }
+}
+
 @keyframes call-window-in {
   from {
     opacity: 0;
@@ -131,8 +463,44 @@
   }
 }
 
+@keyframes call-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes call-jump-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes call-think {
+  0%,
+  70%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  35% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .call-window,
+  .call-step,
+  .call-jump,
+  .call-think-dots > span,
   .call-speaker-bars[data-active="true"] > span {
     animation: none;
   }

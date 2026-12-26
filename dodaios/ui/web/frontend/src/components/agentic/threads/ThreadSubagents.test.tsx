@@ -65,7 +65,7 @@ describe("thread sub-agents", () => {
       <ThreadTimeline items={[turn([spawn("a1"), spawn("a2", { description: "Write tests", status: "done", summary: "Added 4 tests." }), spawn("a3", { description: "Check docs", status: "failed" })])]} sessionId="s1" bottomInset={0} />
     </OpenSubagent.Provider>);
     expect(screen.getAllByTestId("thread-subagent-run")).toHaveLength(1);
-    expect(screen.getByTestId("thread-subagent-run-label").textContent).toBe("Running 3 sub-agents");
+    expect(screen.getByTestId("thread-subagent-run-label").textContent).toBe("3 sub-agents · 1 working · 1 failed · 1 done");
     expect(screen.getByTestId("thread-subagent-run").textContent).toContain("1 failed");
     fireEvent.click(screen.getByTestId("thread-subagent-run-toggle"));
     const rows = screen.getAllByTestId("thread-subagent-row");
@@ -127,13 +127,20 @@ describe("thread sub-agents", () => {
     expect(screen.queryByTestId("thread-subagent-dock")).toBeNull();
   });
 
-  it("opens with the task it was given and a way back", () => {
+  it("opens with a compact breadcrumb header and a way back", () => {
     const [entry] = listSubagents([turn([spawn("a1")])]);
     const onOpen = vi.fn();
     render(<SubagentHeader entry={entry} path={[entry]} onOpen={onOpen} />);
-    expect(screen.getByRole("region", { name: "Task" }).textContent).toContain("Find where tokens are checked.");
+    expect(screen.getByTestId("thread-subagent-header").textContent).toContain("Explore the auth code");
     fireEvent.click(screen.getByTestId("thread-subagent-back"));
     expect(onOpen).toHaveBeenCalledWith(null);
+  });
+
+  it("hides the unstreamed notice when the runner discovers transcripts on disk", () => {
+    const block: ToolBlock = { kind: "tool", callId: "c1", name: "spawn_agent", input: { description: "Campus" }, output: null, isError: false, durationMs: null, approval: null, startedMs: 1 };
+    const [entry] = listSubagents([turn([block], "running")]);
+    render(<SubagentHeader entry={entry} path={[entry]} onOpen={() => {}} canDiscover />);
+    expect(screen.queryByTestId("thread-subagent-unstreamed")).toBeNull();
   });
 
   it("says so when the CLI reports only the task and the answer", () => {
@@ -141,5 +148,15 @@ describe("thread sub-agents", () => {
     const [entry] = listSubagents([turn([block], "done")]);
     render(<SubagentHeader entry={entry} path={[entry]} onOpen={() => {}} />);
     expect(screen.getByTestId("thread-subagent-unstreamed")).toBeTruthy();
+  });
+
+  it("explains when the model runtime encrypted the orchestrator prompt", () => {
+    const [encrypted] = listSubagents([turn([spawn("a1", { prompt: "", promptEncrypted: true })])]);
+    const { rerender } = render(<SubagentHeader entry={encrypted} path={[encrypted]} onOpen={() => {}} canDiscover />);
+    expect(screen.getByTestId("thread-subagent-prompt-encrypted")).toBeTruthy();
+
+    const [plain] = listSubagents([turn([spawn("a1", { prompt: "Check layout", promptEncrypted: true })])]);
+    rerender(<SubagentHeader entry={plain} path={[plain]} onOpen={() => {}} canDiscover />);
+    expect(screen.queryByTestId("thread-subagent-prompt-encrypted")).toBeNull();
   });
 });

@@ -81,6 +81,68 @@ class RuntimeJob:
 
 _JOBS: dict[str, RuntimeJob] = {}
 _TASKS: dict[str, asyncio.Task[None]] = {}
+_STATUS_CACHE: tuple[float, list[dict[str, Any]]] | None = None
+_STATUS_REFRESH_TASK: asyncio.Task[list[dict[str, Any]]] | None = None
+_STATUS_CACHE_TTL_S: Final[float] = 30.0
+_COLD_PROBE_WAIT_S: Final[float] = 0.25
+
+
+def _attach_jobs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for base_row in rows:
+        row = dict(base_row)
+        current = _JOBS.get(str(row.get("runtime", "")))
+        row["job"] = current.to_dict() if current is not None else None
+        out.append(row)
+    return out
+
+
+def _pending_rows() -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for name in RUNTIME_NAMES:
+        label = getattr(driver(name), "label", name)
+        rows.append(
+            RuntimeStatus(
+                runtime=name,
+                label=label,
+                installed=False,
+                ready=False,
+                problem="Checking runtime availability...",
+                problem_kind="checking",
+            ).to_dict()
+        )
+    return _attach_jobs(rows)
+
+
+async def _probe_all_parallel(*, refresh: bool) -> list[dict[str, Any]]:
+    global _STATUS_CACHE
+
+    def _detect_one(name: str) -> dict[str, Any]:
+        return driver(name).detect(refresh=refresh).to_dict()
+
+    rows = list(
+        await asyncio.gather(*(asyncio.to_thread(_detect_one, name) for name in RUNTIME_NAMES))
+    )
+    _STATUS_CACHE = (time.monotonic(), rows)
+    return _attach_jobs(rows)
+
+
+def _ensure_background_refresh(*, refresh: bool) -> asyncio.Task[list[dict[str, Any]]]:
+    global _STATUS_REFRESH_TASK
+    if _STATUS_REFRESH_TASK is None or _STATUS_REFRESH_TASK.done():
+        _STATUS_REFRESH_TASK = asyncio.get_running_loop().create_task(
+            _probe_all_parallel(refresh=refresh)
+        )
+        _STATUS_REFRESH_TASK.add_done_callback(_consume_refresh_error)
+    return _STATUS_REFRESH_TASK
+
+
+def _consume_refresh_error(task: asyncio.Task[Any]) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        log.debug("agent_runtimes: background status probe failed: %s", exc)
 
 
 def _log_path(runtime: str) -> Path:
@@ -102,15 +164,27 @@ def job(runtime: str) -> RuntimeJob | None:
 
 
 async def statuses(*, refresh: bool = False) -> list[dict[str, Any]]:
-    """Every runtime's status plus its running or last setup job."""
-    out: list[dict[str, Any]] = []
-    for name in RUNTIME_NAMES:
-        status = await asyncio.to_thread(driver(name).detect, refresh=refresh)
-        row = status.to_dict()
-        current = _JOBS.get(name)
-        row["job"] = current.to_dict() if current is not None else None
-        out.append(row)
-    return out
+    """Every runtime's status plus its running or last setup job.
+
+    Probes run in parallel across runtimes with a 30s stale-while-revalidate
+    cache so opening the create dialog never stalls behind slow CLI probes.
+    """
+    if refresh:
+        return await _probe_all_parallel(refresh=True)
+    now = time.monotonic()
+    if _STATUS_CACHE is not None:
+        cached_at, cached_rows = _STATUS_CACHE
+        if now - cached_at >= _STATUS_CACHE_TTL_S:
+            _ensure_background_refresh(refresh=False)
+        return _attach_jobs(cached_rows)
+    started_now = _STATUS_REFRESH_TASK is None or _STATUS_REFRESH_TASK.done()
+    task = _ensure_background_refresh(refresh=False)
+    if not started_now:
+        return _pending_rows()
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=_COLD_PROBE_WAIT_S)
+    except TimeoutError:  # cold probe continues in background; return pending status now
+        return _pending_rows()
 
 
 def _command(target: Any, kind: JobKind) -> tuple[list[str], dict[str, str] | None] | None:
@@ -216,6 +290,8 @@ async def _run_job(current: RuntimeJob, argv: list[str], env: dict[str, str] | N
                 "It is tried again when they are done."
             )
     finally:
+        global _STATUS_CACHE
+        _STATUS_CACHE = None
         _TASKS.pop(current.runtime, None)
 
 

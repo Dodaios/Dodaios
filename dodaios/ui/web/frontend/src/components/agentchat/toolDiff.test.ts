@@ -197,6 +197,99 @@ describe("every runner's editing tools", () => {
     }
   });
 
+  it("paints Antigravity edits and writes when before/after or content fields are present", () => {
+    const edited = toolDiff("edit_file", { Path: "src/a.py", Target: "x = 1", Replacement: "x = 2" });
+    expect(edited?.[0]).toMatchObject({ path: "src/a.py", added: 1, removed: 1 });
+    const multi = toolDiff("edit_file", {
+      Path: "src/a.py",
+      Edits: [{ Target: "a", Replacement: "A" }, { Target: "b", Replacement: "B" }],
+    });
+    expect(multi).toHaveLength(2);
+    const written = toolDiff("write_file", { Path: "src/new.py", Content: "line1\nline2\n" });
+    expect(written?.[0]).toMatchObject({ path: "src/new.py", added: 2, created: true });
+    const replaced = toolDiff("replace_file_content", {
+      TargetFile: "src/b.py", TargetContent: "old", ReplacementContent: "new",
+    });
+    expect(replaced?.[0]).toMatchObject({ path: "src/b.py", added: 1, removed: 1 });
+  });
+
+  it("paints Kimi StrReplaceFile and ACP structured diff results", () => {
+    const kimi = toolDiff("StrReplaceFile", { path: "src/k.py", edit: { old: "foo", new: "bar" } });
+    expect(kimi?.[0]).toMatchObject({ path: "src/k.py", added: 1, removed: 1 });
+    const acp = toolDiff(
+      "fs_custom_edit",
+      { path: "src/acp.py" },
+      JSON.stringify({ diffs: [{ path: "src/acp.py", oldText: "a = 1", newText: "a = 2" }] }),
+    );
+    expect(acp?.[0]).toMatchObject({ path: "src/acp.py", added: 1, removed: 1 });
+  });
+
+  it("prefers complete tool-call Edits over a legacy 6,000-char truncated ACP output snapshot", () => {
+    const truncated = "x".repeat(6_000);
+    const files = toolDiff(
+      "edit_file",
+      {
+        Path: "C:/wt/feat/src/chatFileDiff.test.ts",
+        Edits: [
+          { Target: "import { a } from './x';", Replacement: "import { a, b } from './x';" },
+          { Target: "});", Replacement: "  it('adds', () => {\n    expect(1).toBe(1);\n  });\n});" },
+        ],
+      },
+      JSON.stringify({
+        diffs: [{ path: "/C:/wt/feat/src/chatFileDiff.test.ts", oldText: "x".repeat(5_728), newText: truncated }],
+      }),
+    );
+    expect(files).not.toBeNull();
+    expect(diffStat(files!)).toEqual({ added: 4, removed: 1 });
+  });
+
+  it("drops legacy 6,000-char truncated ACP snapshots when input carries no diff lines", () => {
+    const res = toolDiff(
+      "fs_custom_edit",
+      { path: "src/large.ts" },
+      JSON.stringify({ diffs: [{ path: "/C:/Repo/src/large.ts", oldText: "a".repeat(6_000), newText: "b".repeat(6_000) }] }),
+    );
+    expect(res).toBeNull();
+  });
+
+  it("parses unified patch ACP diff results with exact counts and normalized Windows paths", () => {
+    const patch = [
+      "--- a/C:/Repo/src/big.ts",
+      "+++ b/C:/Repo/src/big.ts",
+      "@@ -1,3 +1,4 @@",
+      " line1",
+      "-old",
+      "+new1",
+      "+new2",
+      " line3",
+    ].join("\n");
+    const files = toolDiff(
+      "fs_custom_edit",
+      { path: "src/big.ts" },
+      JSON.stringify({
+        diffs: [{ path: "/C:/Repo/src/big.ts", patch, added: 21, removed: 1, truncated: 19 }],
+      }),
+    );
+    expect(files).toHaveLength(1);
+    expect(files![0]).toMatchObject({ path: "C:/Repo/src/big.ts", added: 21, removed: 1, truncated: 19 });
+  });
+
+  it("uses an untruncated ACP overwrite diff for write_file on an existing file, and keeps input Content for new files", () => {
+    const overwrite = toolDiff(
+      "write_file",
+      { Path: "src/existing.ts", Content: "a\nB\nc\n", Overwrite: true },
+      JSON.stringify({ diffs: [{ path: "src/existing.ts", oldText: "a\nb\nc\n", newText: "a\nB\nc\n" }] }),
+    );
+    expect(overwrite?.[0]).toMatchObject({ path: "src/existing.ts", added: 1, removed: 1, created: false });
+
+    const created = toolDiff(
+      "write_file",
+      { Path: "src/new.ts", Content: "one\ntwo\nthree\n" },
+      JSON.stringify({ diffs: [{ path: "src/new.ts", oldText: "", newText: "z".repeat(6_000) }] }),
+    );
+    expect(created?.[0]).toMatchObject({ path: "src/new.ts", added: 3, removed: 0, created: true });
+  });
+
   it("leaves those runners' reading tools alone", () => {
     for (const name of ["read_file", "view_file", "grep_search", "run_command", "list_dir"]) expect(isDiffTool(name)).toBe(false);
   });

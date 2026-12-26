@@ -40,6 +40,7 @@ import { CheckDetail, LessonDetail, PastDetail } from "./folio/Records";
 import { ReviewDetail, WorkDetail, openRunPr } from "./folio/Runs";
 import { COLUMN, Count, ErrorLine, TextLink } from "./folio/parts";
 import { inbox, itemOf, projectKinds, projectPage, waitingFor, type InboxItem } from "./folio/words";
+import { useNavState } from "@/store/viewHistory";
 
 export function FolioView() {
   const ready = useLocaleChunk("folio");
@@ -266,7 +267,7 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
   const kinds = projectKinds(page);
   const list = inbox(page, kinds.includes(kind) ? kind : "");
   // The row whose detail is open over the list, and the row the person last came back from.
-  const [opened, setOpened] = useState<string | null>(null);
+  const [opened, setOpened] = useNavState<string | null>("folio", "folio-open", null);
   const [left, setLeft] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   // A detail whose row left the list (approved, merged, discarded) gives way to the list.
@@ -288,8 +289,8 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
   };
   /**
    * What a click on a row does: a run that already has a GitHub pull request
-   * opens that PR directly in the embedded IDE browser (or externally outside
-   * the desktop app). Proposals, local branches, and runs without a PR open
+   * opens that PR directly in the IDE's Pull request tab. Proposals, local
+   * branches, and runs without a PR open
    * their own detail over the list.
    */
   const open = (item: InboxItem) => {

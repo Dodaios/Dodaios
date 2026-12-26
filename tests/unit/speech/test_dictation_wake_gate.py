@@ -27,8 +27,6 @@ import time
 
 import pytest
 
-from dodaios.core.bus import EventBus
-from dodaios.core.events import WakeCandidateDetected
 from dodaios.speech.pipeline import PipelineState, SpeechPipeline
 
 
@@ -244,51 +242,3 @@ async def test_the_state_loop_names_the_dictation_instead_of_guessing(
                 await task
             except asyncio.CancelledError:
                 pass
-
-
-# --------------------------------------------------------------------------
-# The bar must not flicker out of its dictation look
-# --------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_the_optimistic_wake_candidate_is_suppressed_during_dictation() -> None:
-    """A dictation leaves ``_state`` at IDLE, so this needs its own clause."""
-    pipe = _gate_pipeline()
-    assert pipe._should_show_optimistic_candidate() is True
-
-    pipe._dictation_task = asyncio.create_task(_blocking_task())
-    pipe._dictation_wake_block_until = time.time() + 300.0
-    try:
-        assert pipe._should_show_optimistic_candidate() is False
-    finally:
-        pipe._dictation_task.cancel()
-
-
-@pytest.mark.asyncio
-async def test_an_early_vosk_candidate_is_suppressed_but_a_retract_still_passes() -> None:
-    bus = EventBus()
-    seen: list[WakeCandidateDetected] = []
-
-    async def _collect(event: WakeCandidateDetected) -> None:
-        seen.append(event)
-
-    bus.subscribe(WakeCandidateDetected, _collect)
-
-    pipe = _gate_pipeline()
-    pipe._bus = bus
-    pipe._begin_wake_preroll = lambda: None  # type: ignore[method-assign]
-    pipe._discard_wake_preroll = lambda: None  # type: ignore[method-assign]
-    pipe._dictation_task = asyncio.create_task(_blocking_task())
-    pipe._dictation_wake_block_until = time.time() + 300.0
-    try:
-        await pipe._vosk_early_candidate_listener(True)
-        assert seen == [], "a dictation owns the bar; no wake look may flash"
-
-        # A retract must ALWAYS pass through, or a bar shown before the
-        # dictation started could stay stuck in the wake look.
-        await pipe._vosk_early_candidate_listener(False)
-        assert len(seen) == 1
-        assert seen[0].active is False
-    finally:
-        pipe._dictation_task.cancel()

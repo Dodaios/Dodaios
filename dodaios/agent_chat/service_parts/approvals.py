@@ -104,29 +104,9 @@ class ApprovalsMixin(_HostBase):
             )
             self._deny_feedback[(session_id, call_id)] = _s.DEFER_NOTICE
             return "deny"
-        changed: dict[str, dict[str, str]] = {}
-        if edits and decision in ("allow", "allow_always"):
-            from dodaios.agent_chat.approval_preview import EditRejected, apply_edits
-            from dodaios.trust.hooks import before_execute as _gate
-
-            try:
-                new_args, changed = apply_edits(name, args, edits)
-                gate = _gate(name, new_args)
-            except EditRejected as exc:
-                _s.log.info("agent chat: inline edit of %s rejected: %s", name, exc)
-                decision, changed = "deny", {}
-                self._deny_feedback[(session_id, call_id)] = f"The edit was rejected: {exc}."
-            else:
-                if gate.blocked:
-                    decision, changed = "deny", {}
-                    self._deny_feedback[(session_id, call_id)] = (
-                        f"The edited version was blocked: {gate.block_reason()}."
-                    )
-                elif changed:
-                    # The runner that asked sends these very arguments on: the
-                    # edit is what runs (and the executor checks it again).
-                    args.clear()
-                    args.update(new_args)
+        decision, changed = self._apply_ask_edits(
+            session_id, call_id, name, args, edits, decision
+        )
         if decision == "allow_always":
             from dodaios.trust.hard_limits import NO_RULE_LIMITS, hard_limit_for
 
@@ -292,16 +272,8 @@ class ApprovalsMixin(_HostBase):
         fut = self._approvals.get(approval_id)
         if fut is None or fut.done():
             return False
-        if edits and decision in ("allow", "allow_always"):
-            from dodaios.agent_chat.approval_preview import EditRejected, apply_edits
-
-            call = self._approval_call.get(approval_id)
-            try:
-                if call is not None:
-                    apply_edits(call[0], call[1], edits)
-            except EditRejected as exc:
-                raise ValueError(str(exc)) from exc
-            self._approval_edits[approval_id] = dict(edits)
+        if not self._validate_resolve_action(approval_id, decision, edits):
+            return False
         if decision == "allow_always" and scope:
             self._approval_choice[approval_id] = (scope, breadth or "action", narrow)
         if decision == "deny" and feedback.strip():
@@ -309,13 +281,78 @@ class ApprovalsMixin(_HostBase):
         fut.set_result(decision)
         return True
 
+    def _apply_ask_edits(
+        self,
+        session_id: str,
+        call_id: str,
+        name: str,
+        args: dict[str, Any],
+        edits: dict[str, Any] | None,
+        decision: str,
+    ) -> tuple[str, dict[str, dict[str, str]]]:
+        """Apply inline card edits and rewrite action for ``save_draft``."""
+        changed: dict[str, dict[str, str]] = {}
+        if edits and decision in ("allow", "allow_always", "save_draft"):
+            from dodaios.agent_chat.approval_preview import EditRejected, apply_edits
+            from dodaios.trust.hooks import before_execute as _gate
+
+            try:
+                new_args, changed = apply_edits(name, args, edits)
+                gate = _gate(name, new_args)
+            except EditRejected as exc:
+                _s.log.info("agent chat: inline edit of %s rejected: %s", name, exc)
+                self._deny_feedback[(session_id, call_id)] = f"The edit was rejected: {exc}."
+                return "deny", {}
+            if gate.blocked:
+                self._deny_feedback[(session_id, call_id)] = (
+                    f"The edited version was blocked: {gate.block_reason()}."
+                )
+                return "deny", {}
+            if changed:
+                args.clear()
+                args.update(new_args)
+        if decision == "save_draft":
+            args["action"] = "create_draft"
+        return decision, changed
+
+    def _validate_resolve_action(
+        self, approval_id: str, decision: str, edits: dict[str, Any] | None
+    ) -> bool:
+        """Validate ``save_draft`` and inline edits before settling the waiting future."""
+        call = self._approval_call.get(approval_id)
+        if decision == "save_draft":
+            if call is None:
+                return False
+            from dodaios.agent_chat.approval_preview import build_preview
+
+            preview = build_preview(call[0], call[1], recipients_known=lambda _r: True)
+            if not ((preview or {}).get("draft") or {}).get("can_save_draft"):
+                raise ValueError("save_draft is not supported for this action")
+        if edits and decision in ("allow", "allow_always", "save_draft") and call is not None:
+            from dodaios.agent_chat.approval_preview import EditRejected, apply_edits
+            from dodaios.trust.hooks import before_execute
+
+            try:
+                new_args, _ = apply_edits(call[0], call[1], edits)
+            except EditRejected as exc:
+                raise ValueError(str(exc)) from exc
+            gate = before_execute(call[0], new_args)
+            if gate.blocked:
+                raise ValueError(f"The edited version was blocked: {gate.block_reason()}.")
+            self._approval_edits[approval_id] = dict(edits)
+        return True
+
     def _answer_deferred(
         self, approval_id: str, decision: str, edits: dict[str, Any] | None
     ) -> bool:
         """The person answers a card that was set aside while they wrote on."""
-        from dodaios.agent_chat.approval_preview import EditRejected, apply_edits
+        from dodaios.agent_chat.approval_preview import EditRejected, apply_edits, build_preview
 
         item = self.deferred_approvals.get(approval_id)
+        if decision == "save_draft":
+            preview = build_preview(item.name, item.args, recipients_known=lambda _r: True)
+            if not ((preview or {}).get("draft") or {}).get("can_save_draft"):
+                raise ValueError("save_draft is not supported for this action")
         new_args: dict[str, Any] = dict(item.args)
         changed: dict[str, dict[str, str]] = {}
         if edits and decision != "deny":
@@ -328,6 +365,9 @@ class ApprovalsMixin(_HostBase):
             gate = before_execute(item.name, new_args)
             if gate.blocked:
                 raise ValueError(f"The edited version was blocked: {gate.block_reason()}.")
+        if decision == "save_draft":
+            new_args["action"] = "create_draft"
+            changed["_saved_as_draft"] = {"before": "send", "after": "draft"}
         return self.deferred_approvals.answer(approval_id, decision, changed, new_args)
 
     def defer_open_approvals(self, session_id: str) -> int:

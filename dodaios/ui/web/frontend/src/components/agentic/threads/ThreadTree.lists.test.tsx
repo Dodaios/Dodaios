@@ -1,7 +1,11 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { loadDeferredLocalePartition, loadLocaleChunk } from "@/i18n";
+import CodeReviewView from "@/views/codeReview/CodeReviewView";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
+import { useReviewFocus } from "@/store/reviewFocus";
 import { useEventStore } from "@/store/events";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
@@ -9,6 +13,7 @@ import { useThreadSearchStore } from "@/store/threadSearch";
 import { startCodingChat, startTeamChat } from "./startCodingChat";
 import { THREAD_DRAG_MIME, useThreadChatStore } from "./threadModel";
 
+vi.mock("@/views/codeReview/ReviewChat", () => ({ ReviewChat: () => null }));
 vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
   useTeamThreads: () => ({ data: [] }),
@@ -58,16 +63,109 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useReviewFocus.setState({ current: null });
   vi.unstubAllGlobals();
 });
 
-it("groups the list: Pinned, Projects, Terminals — no rows that start things, and no second list of the same threads", () => {
+function review(thread: string) {
+  act(() => useReviewFocus.setState({ current: {
+    id: "thread:" + thread, title: "Repeated title", thread, agent: "runner", label: "Runner",
+  } }));
+}
+
+it("moves the actual sidebar highlight with the review selection and keeps the conversation closed", async () => {
+  await Promise.all([loadLocaleChunk("agent_reviews", "en"), loadDeferredLocalePartition("ide", "en")]);
+  useEventStore.setState({ activeSection: "code-review" });
   useIdeThreadsStore.setState({ pinned: { old: 1 } });
+  const sessions = useThreadChatStore.getState().sessions;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const path = new URL(url, "https://local.test").pathname;
+    const body = path.endsWith("/threads") ? { sessions, more: false }
+      : path.endsWith("/inbox") ? { rows: [], login: "tester", total: 0 }
+      : path.endsWith("/panes") ? { panes: [] } : {};
+    return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+  }));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <ThreadTree/>
+    <CodeReviewView/>
+  </QueryClientProvider>);
+  const inbox = within(screen.getByTestId("code-review"));
+  const older = await inbox.findByRole("button", { name: /Old work/ });
+  expect(older.isConnected).toBe(true);
+  fireEvent.click(older);
+  expect(useReviewFocus.getState().current?.thread).toBe("old");
+  expect(opener("thread-pinned-row-old").getAttribute("aria-current")).toBe("true");
+  fireEvent.click(inbox.getByRole("button", { name: /Rename the module/ }));
+  expect(opener("thread-row-asks").getAttribute("aria-current")).toBe("true");
+  expect(opener("thread-pinned-row-old").hasAttribute("aria-current")).toBe(false);
+  fireEvent.click(inbox.getByRole("button", { name: /Changes/ }));
+  expect(opener("thread-row-asks").getAttribute("aria-current")).toBe("true");
+  expect(useThreadChatStore.getState().activeSessionId).toBeNull();
+  expect(useEventStore.getState().activeSection).toBe("code-review");
+});
+
+it("tracks the reviewed session without opening it, changing the chat or marking it read", () => {
+  useEventStore.setState({ activeSection: "code-review" });
+  useThreadChatStore.setState({ sessions: [
+    session("one", "Repeated title", "p1", 1), session("two", "Repeated title", "p1", 2),
+  ], activeSessionId: "one" });
+  useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "one" }, seen: { two: 1 } });
+  render(<ThreadTree/>);
+  review("two");
+  expect(opener("thread-row-two").getAttribute("aria-current")).toBe("true");
+  expect(opener("thread-row-one").hasAttribute("aria-current")).toBe(false);
+  expect(screen.getByTestId("thread-row-two").querySelector('[data-status="unseen"]')).toBeTruthy();
+  expect(useIdeThreadsStore.getState().selection.sessionId).toBe("one");
+  expect(useThreadChatStore.getState().activeSessionId).toBe("one");
+  expect(useEventStore.getState().activeSection).toBe("code-review");
+  review("one");
+  expect(document.querySelectorAll("[data-review-current]")).toHaveLength(1);
+  expect(opener("thread-row-two").hasAttribute("aria-current")).toBe(false);
+  act(() => useEventStore.setState({ activeSection: "chats" }));
+  expect(document.querySelector("[data-review-current]")).toBeNull();
+});
+
+it("reveals an older review without persisting the folder change or mounting every session", () => {
+  useEventStore.setState({ activeSection: "code-review" });
+  useThreadChatStore.setState({ sessions: Array.from({ length: 60 }, (_, i) => session("r" + i, "Work", "p1", i)) });
+  render(<ThreadTree/>);
+  fireEvent.click(screen.getByRole("button", { name: "Collapse App" }));
+  const before = localStorage.getItem("jarvis.ide.threadExpansion.v2");
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  review("r57");
+  expect(screen.getByTestId("thread-row-r57").getAttribute("data-review-current")).toBe("thread:r57");
+  expect(screen.queryByTestId("thread-row-r58")).toBeNull();
+  expect(screen.getByText("Show 39 more")).toBeTruthy();
+  expect(scroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+  scroll.mockRestore();
+  review("r58");
+  expect(screen.queryByTestId("thread-row-r57")).toBeNull();
+  expect(localStorage.getItem("jarvis.ide.threadExpansion.v2")).toBe(before);
+  act(() => useReviewFocus.setState({ current: null }));
+  expect(screen.queryByTestId("thread-project-rows-p1")).toBeNull();
+});
+
+it("locates pinned and archived reviews and has a fallback for filtered or detached rows", () => {
+  useEventStore.setState({ activeSection: "code-review" });
+  useIdeThreadsStore.setState({ pinned: { old: 1 }, archived: { news: 1 } });
+  render(<ThreadTree/>);
+  review("old");
+  expect(screen.getByTestId("thread-pinned-row-old").getAttribute("data-review-current")).toBe("thread:old");
+  review("news");
+  expect(screen.getByTestId("thread-archived-row-news").getAttribute("data-review-current")).toBe("thread:news");
+  review("outside");
+  expect(document.querySelectorAll("[data-review-current]")).toHaveLength(1);
+  expect(document.querySelector('[data-review-current="thread:outside"]')?.textContent).toContain("Repeated title");
+  expect(useIdeThreadsStore.getState().archived).toEqual({ news: 1 });
+});
+
+it("groups the list: Pinned, Projects in Chat mode and switches cleanly to Grid workspaces", () => {
+  useIdeThreadsStore.setState({ pinned: { old: 1 }, layout: "threads" });
   render(<ThreadTree />);
-  const order = ["thread-tree-pinned", "thread-tree-projects", "sidebar-terminals"].map((id) => screen.getByTestId(id));
-  for (let i = 1; i < order.length; i += 1) {
-    expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  }
+  const order = ["thread-tree-pinned", "thread-tree-projects"].map((id) => screen.getByTestId(id));
+  expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByTestId("sidebar-chat-list").hidden).toBe(false);
+  expect(screen.getByTestId("sidebar-grid-list").hidden).toBe(true);
   // A "Recent" group listed every thread a second time; it is gone.
   expect(screen.queryByTestId("thread-tree-recent")).toBeNull();
   expect(screen.getByTestId("ide-thread-tree").querySelector('[data-testid^="thread-recent-row-"]')).toBeNull();
@@ -75,6 +173,10 @@ it("groups the list: Pinned, Projects, Terminals — no rows that start things, 
   for (const gone of ["thread-tree-new-thread", "thread-tree-search", "thread-tree-new-team", "thread-tree-voice"]) expect(screen.queryByTestId(gone), gone).toBeNull();
   // Each thread stands once: under its project.
   expect(screen.getAllByText("Review the pull request")).toHaveLength(1);
+  // Switching to Grid keeps both lists mounted and reveals the Grid workspaces without flicker.
+  act(() => { useIdeThreadsStore.setState({ layout: "grid" }); });
+  expect(screen.getByTestId("sidebar-chat-list").hidden).toBe(true);
+  expect(screen.getByTestId("sidebar-grid-list").hidden).toBe(false);
 });
 
 it("opens every folder that has threads until the person shuts it, and remembers a folder shut by hand", () => {
@@ -116,13 +218,115 @@ it("shows on each row what the thread is doing, from the session itself", () => 
   render(<ThreadTree />);
   const status = (id: string) => screen.getByTestId(`thread-row-${id}`).querySelector("[data-status]")?.getAttribute("data-status") ?? null;
   expect(status("busy")).toBe("running");
+  const ring = screen.getByTestId("thread-row-busy").querySelector('svg[data-status="running"]');
+  expect(ring?.classList.contains("animate-spin")).toBe(true);
+  expect(ring?.getAttribute("aria-label")).toBeTruthy();
+  expect(ring?.querySelector("circle")?.getAttribute("pathLength")).toBe("100");
   expect(status("asks")).toBe("question");
   // Changed since it was last looked at.
   expect(status("news")).toBe("unseen");
   expect(status("old")).toBeNull();
   // A folder shut by hand still says that one of its threads is working.
   fireEvent.click(screen.getByRole("button", { name: "Collapse Site" }));
-  expect(within(screen.getByTestId("thread-project-header-p2")).getByLabelText("1 working")).toBeTruthy();
+  const folded = within(screen.getByTestId("thread-project-header-p2")).getByLabelText("1 working");
+  expect(folded.classList.contains("thread-spinner")).toBe(true);
+  expect(folded.getAttribute("aria-hidden")).toBeNull();
+});
+
+it("writes out at a row's end only what waits for the person; work keeps its spinner and news its dot", () => {
+  useThreadChatStore.setState({ sessions: [
+    session("approve", "Run the migration", "p1", 1, { running: true, pending_approvals: ["a"] }),
+    session("ask", "Choose a name", "p1", 2, { running: true, pending_questions: ["q"] }),
+    session("plan", "Plan the importer", "p1", 3, { needs: "plan" }),
+    session("key", "Deploy the site", "p1", 4, { running: true, needs: "credential" }),
+    session("wait", "Run the tests", "p1", 5, { running: true, waiting_on: ["npm test"] }),
+    session("fail", "Fix the build", "p1", 6, { needs: "failed" }),
+    session("work", "Write the parser", "p1", 7, { running: true }),
+    session("fresh", "Review the diff", "p1", 8),
+    session("rest", "Rename a file", "p1", 9, { needs: "reply" }),
+  ] });
+  useIdeThreadsStore.setState({ seen: { fresh: NOW - 60 * 60_000, rest: NOW, fail: NOW } });
+  render(<ThreadTree />);
+  const mark = (id: string) => screen.getByTestId(`thread-row-${id}`).querySelector("[data-status]");
+  const words = (id: string) => [mark(id)?.getAttribute("data-status"), mark(id)?.textContent];
+  expect(words("approve")).toEqual(["approval", "Needs approval"]);
+  expect(words("ask")).toEqual(["question", "Needs answer"]);
+  expect(words("plan")).toEqual(["plan", "Plan ready"]);
+  expect(words("key")).toEqual(["access", "Needs access"]);
+  // A plan to decide on wears the colour of something ready, the requests the warning colour.
+  expect(mark("plan")?.getAttribute("data-tone")).toBe("ready");
+  for (const id of ["approve", "ask", "key"]) expect(mark(id)?.getAttribute("data-tone")).toBe("ask");
+  // An agent that works keeps the spinner, also while it waits for its own background tasks: it does not wait for the person.
+  expect(words("work")).toEqual(["running", ""]);
+  expect(words("wait")).toEqual(["running", ""]);
+  // News since the last look is the dot, without a word.
+  expect(words("fresh")).toEqual(["unseen", ""]);
+  expect(mark("fresh")?.getAttribute("aria-label")).toBe("New activity");
+  // A failed turn and a closing question mark are a thread at rest.
+  expect(mark("fail")).toBeNull();
+  expect(mark("rest")).toBeNull();
+  // The short word carries its full sentence on hover.
+  expect(mark("approve")?.getAttribute("title")).toBe("Waiting for your approval");
+  // What needs the person stays beside the row's actions; the rest gives them its place.
+  for (const id of ["approve", "ask", "plan", "key"]) expect(mark(id)?.parentElement?.className).not.toContain("hidden");
+  for (const id of ["wait", "fresh", "work"]) expect(mark(id)?.parentElement?.className).toContain("group-hover/thread:hidden");
+  // A folder shut by hand names the most pressing need of its threads.
+  fireEvent.click(screen.getByRole("button", { name: "Collapse App" }));
+  const header = screen.getByTestId("thread-project-header-p1");
+  expect(header.querySelector("[data-status]")?.textContent).toBe("Needs answer");
+  // While the folder's actions show, the word gives them its place and a dot of its colour stays: the name keeps its room.
+  expect(header.querySelector("[data-status]")?.className).toContain("group-hover:hidden");
+  const dot = within(header).getByRole("img", { name: "Needs answer" });
+  expect(dot.className).toContain("hidden group-hover:block");
+  // The actions unfold on hover or when one of them is focused, not because the folder's own button holds the focus.
+  expect(screen.getByTestId("thread-new-p1").parentElement?.className).not.toContain("group-focus-within:w-auto");
+  // Only threads that work on their own count as working.
+  expect(within(header).getByLabelText("2 working")).toBeTruthy();
+});
+
+it("keeps a pinned question visible alongside actions until it is answered", () => {
+  const waiting = session("ask", "Choose a name", "p1", 1, { running: true, pending_questions: ["q"] });
+  useThreadChatStore.setState({ sessions: [waiting] });
+  useIdeThreadsStore.setState({ pinned: { ask: 1 } });
+  render(<ThreadTree />);
+  const row = screen.getByTestId("thread-pinned-row-ask");
+  fireEvent.mouseEnter(row);
+  const mark = row.querySelector('[data-status="question"]');
+  expect(mark).toBeTruthy();
+  expect(mark?.parentElement?.className).not.toContain("hidden");
+  expect(row.querySelector('[data-status="running"]')).toBeNull();
+  act(() => useThreadChatStore.setState({ sessions: [{ ...waiting, pending_questions: [] }] }));
+  expect(row.querySelector('[data-status="question"]')).toBeNull();
+  expect(row.querySelector('[data-status="running"]')).toBeTruthy();
+});
+
+it("surfaces older deferred questions and marks a collapsed project until answered", () => {
+  const recent = Array.from({ length: 22 }, (_, i) => session("r" + i, "Recent " + i, "p1", i));
+  const waiting = session("older", "Choose a file", "p1", 90, { needs: "question" });
+  useThreadChatStore.setState({ sessions: [...recent, waiting] });
+  render(<ThreadTree />);
+  expect(screen.getByTestId("thread-row-older").querySelector('[data-status="question"]')).toBeTruthy();
+  expect(screen.getByText("Show 2 more")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Collapse App" }));
+  const header = screen.getByTestId("thread-project-header-p1");
+  expect(header.querySelector('[data-status="question"]')).toBeTruthy();
+  act(() => useThreadChatStore.setState({ sessions: [...recent, { ...waiting, needs: "" }] }));
+  expect(header.querySelector('[data-status="question"]')).toBeNull();
+});
+
+it("shows the question mark for deferred end-of-turn jarvis-ask questions and keeps it visible when the row is focused", () => {
+  useThreadChatStore.setState({
+    sessions: [
+      session("deferred-ask", "Waiting on confirmation", "p1", 1, { running: false, pending_questions: [], needs: "question" }),
+    ],
+  });
+  render(<ThreadTree />);
+  const row = screen.getByTestId("thread-row-deferred-ask");
+  const mark = row.querySelector('[data-status="question"]');
+  expect(mark).toBeTruthy();
+  // Clicking the row to open it focuses the row button; the status slot must not hide on focus-within.
+  expect(mark?.parentElement?.className).not.toContain("group-focus-within/thread:hidden");
+  expect(screen.getByTestId("thread-actions-deferred-ask").className).not.toContain("group-focus-within/thread:");
 });
 
 it("opens a thread in the main area from any page, and marks it only while it is on screen", () => {
@@ -148,11 +352,16 @@ it("opens a thread in the main area from any page, and marks it only while it is
   expect(screen.getByTestId("thread-row-news").querySelector('[data-status="unseen"]')).toBeTruthy();
 });
 
-it("leaves the terminal grid for the thread view when a thread is clicked", () => {
+it("shows Grid workspaces while in grid layout and leaves grid when a thread is opened", () => {
   act(() => { useEventStore.setState({ activeSection: "agentic-ide-classic" }); useIdeThreadsStore.setState({ layout: "grid" }); });
   render(<ThreadTree />);
-  // While the grid is on screen no thread is "the one on screen".
+  // While the grid is on screen the Grid workspace list is visible and no thread is "the one on screen".
+  expect(screen.getByTestId("sidebar-grid-list").hidden).toBe(false);
+  expect(screen.getByTestId("sidebar-chat-list").hidden).toBe(true);
   expect(screen.getByTestId("thread-tree-projects").querySelector('[aria-current="page"]')).toBeNull();
+  act(() => { useIdeThreadsStore.setState({ layout: "threads" }); });
+  expect(screen.getByTestId("sidebar-chat-list").hidden).toBe(false);
+  expect(screen.getByTestId("sidebar-grid-list").hidden).toBe(true);
   fireEvent.click(opener("thread-row-old"));
   expect(useIdeThreadsStore.getState().layout).toBe("threads");
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");

@@ -1,9 +1,26 @@
 # Agent done gate
 
-A coding agent ends its turn only when its work has landed. Hooks enforce
-this, not instructions: every coding CLI's Stop event runs
+A coding agent ends its turn only when its work is handed off cleanly or landed.
+Hooks enforce this, not instructions: every coding CLI's Stop event runs
 `scripts/agent_done_gate.py`, and while the answer is WAIT or FIX the agent is
 sent back to work with one imperative next step.
+
+## Merge consent
+
+A clear chat instruction to merge the current PR or a confirmed merge in
+Feature reviews authorizes the reviewed scope. A failed check still yields FIX.
+Use `--repair "reason"` for a correction that preserves that scope. If consent
+exists but the head is not queued yet, the gate directs the agent to
+`--resume`, without a new approval prompt. Use `--new-review` for material changes.
+
+## Two phases of a pull request
+
+1. **Awaiting approval**. A labelled draft or unapproved ready PR needs a clean,
+   pushed worktree, resolved issue references, no conflict, successful CI gate, CodeQL and applicable workflow checks
+   and current Dev evidence for UI changes. Missing checks yield WAIT, failures
+   yield FIX. DONE keeps tracking the branch. Unlabelled drafts remain on HOLD.
+2. **Approved**. After explicit approval, mark ready and request the queue.
+   Follow merge and main CI. Only fast-forward the shared checkout.
 
 ## Done
 
@@ -11,20 +28,20 @@ sent back to work with one imperative next step.
 |---|-----------|
 | D1 | the branch's worktree has no uncommitted changes (generated paths in `ignore_dirty` excepted) |
 | D2 | every local commit of the branch is on the remote |
-| D3 | the branch's pull request is merged into `main` |
-| D4 | the `main_workflows` are green on `main` for the merge commit (or for a later `main` commit that contains it) |
-| D5 | the local `main` checkout contains the merge commit; the gate fast-forwards it (never killed on a short timer), and a checkout with local edits, or with an `index.lock` (another git command is writing it), is left alone and noted |
+| D3 | (once approved) the branch's pull request is merged into `main` |
+| D4 | (once approved) the `main_workflows` are green on `main` for the merge commit (or for a later `main` commit that contains it) |
+| D5 | after merge only, fast-forward local `main` when possible |
 | D6 | every issue the pull request fixes is closed: GitHub closes an issue the PR body names with `Fixes #<n>` when the PR merges, and the gate asks the agent to close one that stayed open |
 
 ## Verdicts
 
 | Verdict | Meaning | Stop? |
 |---------|---------|-------|
-| DONE | D1–D6 hold | yes |
+| DONE | D1+D2, green CI and applicable UI evidence hold before approval, or D1–D6 hold after an approved PR merges | yes |
 | NONE | no branch work in this session | yes |
 | HOLD | draft PR, opt-out label (`wip`, `needs-human`, `do-not-merge`, `no-auto-merge`), or `--hold` | yes |
-| WAIT | CI running, PR queued, merge freeze, main CI running | no |
-| FIX | red checks, conflicts, unpushed commits, auto-merge missing, parked CI run, red main CI for the merge commit, an open issue the PR names without `Fixes #<n>` or `Refs #<n>`, a fixed issue still open after the merge | no |
+| WAIT | approved PR's CI running, PR queued, merge freeze, or main CI running | no |
+| FIX | uncommitted work, unpushed commits, branch not integrated into local `main`, undecided issue mention, or (on an approved PR) red checks, conflicts, missing auto-merge request, parked CI run, red main CI, or an unclosed fixed issue | no |
 | STUCK | WAIT longer than `wait_budget_hours` or the same FIX more than `fix_budget_blocks` times | yes, with a report |
 
 The gate fails open: if it cannot check (no `gh`, no network, a bug), the

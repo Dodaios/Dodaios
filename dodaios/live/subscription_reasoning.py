@@ -11,11 +11,12 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from dodaios.core.http_pool import HttpClientPool
 from dodaios.core.protocols import BrainDelta, BrainRequest
+from dodaios.live import subscription_voice_status as voice_status
 from dodaios.live.subscription_auth import SubscriptionAuthError, SubscriptionCredentials
 
 _BASE_URL = "https://chatgpt.com/backend-api/codex"
@@ -216,6 +217,39 @@ async def _http_failure(response: Any) -> SubscriptionReasoningError:
     return failure
 
 
+def _annotate_priority(rows: list[Any], models: list[dict[str, Any]]) -> set[str]:
+    """Expose only the exact tier the account offers for each visible model."""
+    eligible: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict) or row.get("visibility", "list") != "list":
+            continue
+        tiers = row.get("service_tiers")
+        slug = row.get("slug")
+        if isinstance(slug, str) and isinstance(tiers, list) and any(
+            isinstance(tier, dict) and tier.get("id") == "priority" for tier in tiers
+        ):
+            eligible.add(slug)
+    for model in models:
+        if model["id"] in eligible:
+            model["fast_available"] = True
+    return eligible
+
+
+def _observe_speed(
+    speed: str | None,
+    credentials: SubscriptionCredentials,
+    body: dict[str, Any],
+    event: dict[str, Any],
+) -> None:
+    if speed == "fast" and event.get("type") == "response.completed":
+        voice_status.record_speed(
+            voice_status.identity(credentials.account_id, credentials.plan),
+            body["model"],
+            requested="service_tier" in body,
+            actual=event.get("response", {}).get("service_tier"),
+        )
+
+
 class SubscriptionReasoning:
     """Streaming text/image inference and function calls, without side effects."""
 
@@ -230,6 +264,7 @@ class SubscriptionReasoning:
         self._pool = http_pool or HttpClientPool(timeout_s=60.0)
         self._session_id = session_id or str(uuid4())
         self._model_efforts: dict[str, tuple[str, ...]] = {}
+        self._priority_models: set[str] | None = None
         self._catalog_slugs: frozenset[str] = frozenset()
 
     def _headers(self, credentials: SubscriptionCredentials) -> dict[str, str]:
@@ -317,9 +352,26 @@ class SubscriptionReasoning:
                 ):
                     model["default_effort"] = default
                 models.append(model)
+            self._priority_models = _annotate_priority(rows, models)
             self._model_efforts = model_efforts
             return models
         raise _failure(401)
+
+    async def _voice_tier(self, model: str, speed: str | None) -> dict[str, str]:
+        if speed is None:
+            return {}  # Non-voice callers do not affect the last voice result.
+        voice_status.clear_speed()
+        if speed != "fast":
+            return {}
+        if self._priority_models is None:
+            try:
+                await self.list_models()
+            except SubscriptionReasoningError:
+                log.info("Voice speed catalog unavailable, using standard subscription routing.")
+                return {}
+        if self._priority_models and model in self._priority_models:
+            return {"service_tier": "priority"}
+        return {}
 
     async def stream(
         self,
@@ -329,6 +381,7 @@ class SubscriptionReasoning:
         instructions: str,
         tools: list[dict[str, Any]],
         reasoning_effort: str = "",
+        voice_speed: Literal["standard", "fast"] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         import httpx
 
@@ -340,6 +393,7 @@ class SubscriptionReasoning:
             raise _invalid_request("Subscription reasoning accepts only Dodaios function tools.")
         if reasoning_effort and not _SAFE_EFFORT.fullmatch(reasoning_effort):
             raise _invalid_request("The subscription thinking effort is invalid.")
+        tier = await self._voice_tier(model, voice_speed)
         if reasoning_effort in {"none", "minimal"}:
             reasoning_effort = await self._lightest_effort(model, reasoning_effort)
         if reasoning_effort and reasoning_effort not in _KNOWN_EFFORTS:
@@ -371,6 +425,7 @@ class SubscriptionReasoning:
             "include": ["reasoning.encrypted_content"],
             "reasoning": reasoning,
         }
+        body.update(tier)
         for attempt in range(2):
             credentials = await self._credentials(force_refresh=bool(attempt))
             try:
@@ -397,6 +452,7 @@ class SubscriptionReasoning:
                             )
                         raise failure
                     async for event in self._events(response):
+                        _observe_speed(voice_speed, credentials, body, event)
                         yield event
                     return
             except httpx.HTTPError as exc:
@@ -463,6 +519,29 @@ class SubscriptionReasoning:
         return next((e for e in _LIGHTEST_FIRST[start:] if e in supported), "")
 
     async def _events(self, response: Any) -> AsyncIterator[dict[str, Any]]:
+        """Keep a streamed answer in the next turn even with an empty final snapshot."""
+        chunks: list[str] = []
+        has_item = False
+        async for event in self._read_events(response):
+            kind = event["type"]
+            if kind == "response.output_text.delta" and event.get("delta"):
+                chunks.append(str(event["delta"]))
+            elif kind == "response.output_item.done":
+                has_item |= (event.get("item") or {}).get("type") in {"message", "function_call"}
+            elif kind == "response.completed" and chunks and not has_item:
+                result = event.setdefault("response", {})
+                output = result.get("output") or []
+                if not any(item.get("type") in {"message", "function_call"} for item in output):
+                    # Only a validated completion can turn text into history.
+                    # Never synthesize a call from deltas or duplicate a final item.
+                    result["output"] = [*output, {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "".join(chunks)}],
+                    }]
+            yield event
+
+    async def _read_events(self, response: Any) -> AsyncIterator[dict[str, Any]]:
         parts: list[str] = []
         size = 0
         completed = False

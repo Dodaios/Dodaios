@@ -79,7 +79,7 @@ def _make_pipeline(
     player: FakePlayer,
 ) -> SpeechPipeline:
     """SpeechPipeline wired with fakes — no real audio I/O."""
-    pipeline = SpeechPipeline(tts=tts, bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=tts, bus=bus)
     pipeline._player = player  # type: ignore[assignment]
     return open_classic_voice_session(pipeline)
 

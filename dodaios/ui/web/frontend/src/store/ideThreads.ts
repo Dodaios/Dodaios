@@ -1,5 +1,8 @@
 import { create } from "zustand";
 
+import { forgetPlaces, notePlace, registerPlacePart } from "@/store/viewHistory";
+import { useWorkspacePanesStore } from "@/store/workspacePanes";
+
 /**
  * How the Agentic IDE is laid out, and which thread the thread layout shows.
  *
@@ -80,6 +83,7 @@ const SEEN_KEY = "jarvis.agenticIde.threadSeen.v1";
 const ARCHIVED_KEY = "jarvis.agenticIde.threadArchived.v1";
 const PINNED_KEY = "jarvis.agenticIde.threadPinned.v1";
 const ORDER_KEY = "jarvis.agenticIde.threadOrder.v1";
+const ORDER_AT_KEY = "jarvis.agenticIde.threadOrderAt.v1";
 const SPLIT_KEY = "jarvis.agenticIde.threadSplit.v1";
 /** Bounds on the two maps kept in storage — oldest entries go first. */
 const MAX_REMEMBERED = 400;
@@ -182,6 +186,8 @@ interface IdeThreadsState {
   pinned: Record<string, number>;
   /** The manual row order, stored only for projects whose list has been rearranged. */
   threadOrder: Record<string, string[]>;
+  /** When each project's manual order was last saved; prompts newer than this float to the top. */
+  threadOrderAt: Record<string, number>;
   /** Bumped to ask the thread view to focus its composer. */
   focusNonce: number;
   /** What was on screen before the team start form opened; its cancel goes back there. */
@@ -221,7 +227,7 @@ interface IdeThreadsState {
   restoreThread: (sessionId: string) => void;
   /** Keep a thread under "Pinned" at the top of the sidebar, or let it go again. */
   setPinned: (sessionId: string, pinned: boolean) => void;
-  setThreadOrder: (projectId: string, ids: string[] | null) => void;
+  setThreadOrder: (projectId: string, ids: string[] | null, orderedAt?: number) => void;
   /**
    * Show a thread in its own column at `index` among all columns, the main one
    * included. A thread already in a side column moves there; `replace` swaps
@@ -242,6 +248,12 @@ function withoutSplit(state: Pick<IdeThreadsState, "split" | "mainAt">, sessionI
   return next;
 }
 
+/** What Back returns to here: the grid, or the thread and the agent in front of it. */
+type ThreadPlace = { layout: IdeLayout } & Partial<Pick<IdeThreadsState, "selection" | "pane">>;
+const THREAD_PLACE = "ide-thread";
+/** Set while a draft becomes a thread: still the same step for Back. */
+let adopting = false;
+
 export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
   layout: "threads",
   selection: read(SELECTION_KEY, parseSelection, { projectId: "", sessionId: null }),
@@ -251,6 +263,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
   archived: read(ARCHIVED_KEY, parseNumberMap, {}),
   pinned: read(PINNED_KEY, parseNumberMap, {}),
   threadOrder: read(ORDER_KEY, parseThreadOrder, {}),
+  threadOrderAt: read(ORDER_AT_KEY, parseNumberMap, {}),
   focusNonce: 0,
   beforeTeamDraft: null,
   ...read(SPLIT_KEY, parseSplit, { split: [], mainAt: 0 }),
@@ -300,7 +313,9 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     const projectOf = projectId ? bounded({ ...get().projectOf, [sessionId]: projectId }) : get().projectOf;
     write(SELECTION_KEY, selection);
     write(PROJECT_OF_KEY, projectOf);
+    adopting = true;
     set({ selection, projectOf, ...withoutSplit(get(), sessionId) });
+    adopting = false;
   },
   rememberProject: (sessionId, projectId) => {
     const projectOf = bounded({ ...get().projectOf, [sessionId]: projectId });
@@ -326,7 +341,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     for (const [projectId, ids] of Object.entries(get().threadOrder)) {
       if (ids.includes(sessionId)) {
         const remaining = ids.filter((id) => id !== sessionId);
-        get().setThreadOrder(projectId, remaining.length ? remaining : null);
+        get().setThreadOrder(projectId, remaining.length ? remaining : null, get().threadOrderAt[projectId] ?? 0);
       }
     }
     const selection = get().selection.sessionId === sessionId
@@ -334,12 +349,16 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
       : get().selection;
     write(SELECTION_KEY, selection);
     set({ projectOf, seen, archived, pinned, selection, ...withoutSplit(get(), sessionId) });
+    forgetPlaces<ThreadPlace>(THREAD_PLACE, (place) => place.selection?.sessionId === sessionId);
   },
-  setThreadOrder: (projectId, ids) => set((state) => {
+  setThreadOrder: (projectId, ids, orderedAt) => set((state) => {
     const { [projectId]: _previous, ...rest } = state.threadOrder;
+    const { [projectId]: _previousAt, ...restAt } = state.threadOrderAt;
     const threadOrder = ids === null ? rest : { ...rest, [projectId]: ids };
+    const threadOrderAt = ids === null ? restAt : { ...restAt, [projectId]: orderedAt ?? Date.now() };
     write(ORDER_KEY, threadOrder);
-    return { threadOrder };
+    write(ORDER_AT_KEY, threadOrderAt);
+    return { threadOrder, threadOrderAt };
   }),
   archiveThread: (sessionId) => {
     const { [sessionId]: _previous, ...rest } = get().archived;
@@ -405,3 +424,31 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     get().openThread(heir.sessionId, heir.projectId);
   },
 }));
+
+registerPlacePart<ThreadPlace>({
+  name: THREAD_PLACE,
+  window: "agentic-ide",
+  withoutPress: true,
+  read: () => {
+    const { layout, selection, pane } = useIdeThreadsStore.getState();
+    return layout === "grid" ? { layout } : { layout, selection, pane };
+  },
+  key: ({ layout, selection, pane }) =>
+    JSON.stringify([layout, pane?.historyId, selection?.sessionId ?? selection?.team ?? `draft:${selection?.projectId}`]),
+  sameStep: () => adopting,
+  gone: ({ pane }) => {
+    const { loaded, panes } = useWorkspacePanesStore.getState();
+    return Boolean(pane) && loaded && !panes.some((row) => row.history_id === pane?.historyId);
+  },
+  show: ({ layout, selection, pane }) => {
+    if (!selection) {
+      useIdeThreadsStore.setState({ layout });
+      return;
+    }
+    write(SELECTION_KEY, selection);
+    useIdeThreadsStore.setState((state) => ({ layout, selection, pane: pane ?? null, ...withoutSplit(state, selection.sessionId) }));
+  },
+});
+useIdeThreadsStore.subscribe((state, previous) => {
+  if (state.layout !== previous.layout || state.selection !== previous.selection || state.pane !== previous.pane) notePlace();
+});

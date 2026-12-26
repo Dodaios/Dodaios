@@ -348,6 +348,166 @@ async def test_live_electron_shell_selection_controls_and_cdp_isolation(
 
         surfaces = host.list_browser_surfaces()
         assert any(s.get("surfaceId") == "ide-browser" for s in surfaces)
+
+        # 9. Reloading the main window immediately hides native browser surfaces
+        #    while preserving their tabs so they never linger over loading screens.
+        reload_res = host.reload_windows()
+        assert reload_res.get("ok") is True
+        reloaded_surfaces = host.list_browser_surfaces()
+        ide_surface = next(
+            (s for s in reloaded_surfaces if s.get("surfaceId") == "ide-browser"), None
+        )
+        assert ide_surface is not None
+        assert ide_surface.get("visible") is False
+        assert len(ide_surface.get("tabs") or []) == 1
+
+        # 10. A renderer-initiated location.reload() (not via /window/reload)
+        #     also triggers did-start-navigation and hides the native view.
+        host_target: dict | None = None
+        deadline = time.monotonic() + 5.0
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            while time.monotonic() < deadline:
+                resp = await client.get(f"{host.cdp_url}/json/list")
+                resp.raise_for_status()
+                host_target = next(
+                    (
+                        t
+                        for t in resp.json()
+                        if t.get("type") == "page" and "/host" in str(t.get("url") or "")
+                    ),
+                    None,
+                )
+                if host_target is not None:
+                    break
+                await asyncio.sleep(0.1)
+        assert host_target is not None
+        assert (
+            host._rpc(
+                "POST",
+                "/browser/bounds",
+                {
+                    "surface_id": "ide-browser",
+                    "bounds": {"x": 20, "y": 40, "width": 960, "height": 640},
+                    "visible": True,
+                    "occluded": False,
+                },
+            ).get("ok")
+            is True
+        )
+        async with websockets.connect(
+            str(host_target["webSocketDebuggerUrl"]), max_size=4 * 1024 * 1024
+        ) as host_ws:
+            await _cdp_call(host_ws, 1, "Runtime.evaluate", {"expression": "location.reload()"})
+        hidden_after_js_reload = False
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            cur = next(
+                (
+                    s
+                    for s in host.list_browser_surfaces()
+                    if s.get("surfaceId") == "ide-browser"
+                ),
+                None,
+            )
+            if cur is not None and cur.get("visible") is False:
+                hidden_after_js_reload = True
+                break
+            await asyncio.sleep(0.1)
+        assert hidden_after_js_reload is True
+    finally:
+        host.shutdown()
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or not _has_display_and_electron(),
+    reason="Windows-only live Win32 AppUserModelID verification against Electron",
+)
+def test_live_electron_shell_stamps_windows_app_user_model_id(tmp_path: Path) -> None:
+    """Prove main + detached Electron windows carry the configured AUMID & relaunch info."""
+    import ctypes
+    from ctypes import wintypes
+
+    pywintypes = pytest.importorskip("pywintypes")
+    propsys_mod = pytest.importorskip("win32com.propsys.propsys")
+
+    from dodaios.ui.icon_utils import project_icon_path
+
+    ico = project_icon_path()
+    assert ico.is_file()
+    test_aumid = "PersonalJarvis.PersonalJarvis.E2EProbe"
+    test_cmd = f'"{sys.executable}" -m dodaios.ui.web.launcher'
+    test_name = "Dodaios E2E"
+
+    server = _ThreadingServer(("127.0.0.1", 0), _TestHandler)
+    port = int(server.server_address[1])
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    host = ElectronDesktopHost(
+        ElectronLaunchConfig(
+            app_url=f"http://127.0.0.1:{port}/host",
+            window_title=test_name,
+            theme_background="#111111",
+            session_token=secrets.token_hex(12),
+            broker_token=secrets.token_hex(12),
+            user_data_dir=tmp_path / "electron-profile-aumid",
+            icon_path=ico,
+            frameless=False,
+            allow_cdp=False,
+            app_name=test_name,
+            app_user_model_id=test_aumid,
+            relaunch_command=test_cmd,
+            relaunch_display_name=test_name,
+        )
+    )
+    try:
+        host.start(timeout_s=25.0)
+        assert host._proc is not None
+        electron_pid = host._proc.pid
+
+        det = host.open_detached_window(
+            "appshot-editor", title="Dodaios E2E — Detached", url_path="/host"
+        )
+        assert det["ok"] is True
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def _visible_hwnds_for_pid(target_pid: int) -> list[int]:
+            found: list[int] = []
+
+            def _cb(hwnd: int, _lparam: int) -> bool:
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                wp = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wp))
+                if wp.value == target_pid:
+                    found.append(int(hwnd))
+                return True
+
+            user32.EnumWindows(enum_proc(_cb), 0)
+            return found
+
+        hwnds: list[int] = []
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            hwnds = _visible_hwnds_for_pid(electron_pid)
+            if len(hwnds) >= 2:
+                break
+            time.sleep(0.1)
+        assert len(hwnds) >= 2, f"Expected main + detached Electron HWNDs, found {hwnds}"
+
+        fmtid = pywintypes.IID("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}")
+        for hwnd in hwnds:
+            store = propsys_mod.SHGetPropertyStoreForWindow(
+                hwnd, propsys_mod.IID_IPropertyStore
+            )
+            assert store.GetValue((fmtid, 5)).GetValue() == test_aumid
+            assert store.GetValue((fmtid, 2)).GetValue() == test_cmd
+            assert store.GetValue((fmtid, 4)).GetValue() == test_name
+            assert store.GetValue((fmtid, 3)).GetValue() == f"{ico},0"
     finally:
         host.shutdown()
         server.shutdown()

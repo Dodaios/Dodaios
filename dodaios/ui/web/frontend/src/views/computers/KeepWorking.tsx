@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { useT } from "@/i18n";
+import { fill, useT } from "@/i18n";
 import type { Computer } from "@/lib/computersApi";
 import { SettingsSelect } from "@/views/settings/SettingsLayout";
 import { Row } from "./surface";
@@ -20,6 +20,7 @@ const OFF = "__off__";
 export function KeepWorking({ computers }: { computers: Computer[] }) {
   const t = useT();
   const [value, setValue] = useState<string | null>(null);
+  const [last, setLast] = useState<{ moved: number; unconfirmed: number; at: number } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,14 +28,15 @@ export function KeepWorking({ computers }: { computers: Computer[] }) {
   useEffect(() => {
     let alive = true;
     void fetch(ENDPOINT)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body: { computer_id?: string | null } | null) => {
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+      .then((body: { computer_id?: string | null; last_run?: typeof last } | null) => {
         if (!alive) return;
+        setLast(body?.last_run ?? null);
         setValue(body?.computer_id ?? null);
         setLoaded(true);
       })
       .catch(() => {
-        if (alive) setLoaded(true);
+        if (alive) setError(t("computers.load_failed"));
       });
     return () => {
       alive = false;
@@ -93,6 +95,9 @@ export function KeepWorking({ computers }: { computers: Computer[] }) {
         />
       }
     >
+      {last && <p role="status" className={last.unconfirmed ? "pb-1 text-xs text-amber-600" : "pb-1 text-xs text-muted-foreground"}>
+        {fill(t("computers.last_offload"), { moved: last.moved, unconfirmed: last.unconfirmed, when: new Date(last.at * 1000).toLocaleString() })}
+      </p>}
       {error && <p role="alert" className="pb-1 text-sm text-destructive">{error}</p>}
     </Row>
   );

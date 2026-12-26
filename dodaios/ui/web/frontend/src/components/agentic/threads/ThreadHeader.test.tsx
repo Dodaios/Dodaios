@@ -50,9 +50,13 @@ describe("ThreadHeader", () => {
     }
   });
 
-  it("reviews the changes in the thread's folder", () => {
+  it("opens the review tab directly and keeps the folder dialog in the menu", async () => {
     render(<ThreadHeader session={SESSION} projectId="p1" folder="/repo/wt" workspaceId="w1" />);
     fireEvent.click(screen.getByTestId("thread-header-review-changes"));
+    expect(useIdeSidePanelStore.getState().active).toBe("changes");
+    expect(screen.queryByTestId("thread-changes")).toBeNull();
+    fireEvent.click(screen.getByTestId("thread-header-more"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Review changes" }));
     expect(screen.getByTestId("thread-changes").getAttribute("data-folder")).toBe("/repo/wt");
   });
 
@@ -82,10 +86,10 @@ describe("ThreadHeader", () => {
     expect((screen.getByTestId("thread-header-close") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("names the thread the way the sidebar does: the coding CLI's own title", () => {
+  it("names the thread the way the sidebar does: the coding CLI's own title", async () => {
     useThreadChatStore.setState({ sessions: [{ ...SESSION, cli_title: "Thread header polish" } as AgentChatSession] });
     render(<ThreadHeader session={{ ...SESSION, title: "Hello, I would like you to ..." } as AgentChatSession} projectId="p1" folder="/repo" workspaceId="w1" />);
-    expect(screen.getByTestId("thread-header-title").textContent).toBe("Thread header polish");
+    await waitFor(() => expect(screen.getByTestId("thread-header-title").textContent).toBe("Thread header polish"));
   });
 
   it("shows the thread's code and copies it for Dodaios", async () => {

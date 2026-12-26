@@ -2,9 +2,9 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { SectionNavButtons } from "./SectionNavButtons";
-import { resetSectionHistory } from "@/hooks/useSectionHistory";
 import { useEventStore } from "@/store/events";
 import { useNavSidebarStore } from "@/store/navSidebar";
+import { resetViewHistory } from "@/store/viewHistory";
 
 function backButton(): HTMLButtonElement {
   return screen.getByTestId("section-nav-back") as HTMLButtonElement;
@@ -15,7 +15,7 @@ function forwardButton(): HTMLButtonElement {
 }
 
 beforeEach(() => {
-  resetSectionHistory();
+  resetViewHistory();
   useEventStore.setState({ activeSection: "chats", solo: false });
 });
 
@@ -66,13 +66,13 @@ describe("SectionNavButtons", () => {
     }
   });
 
-  it.each(["memory", "agentic-ide", "profile"] as const)("leaves a freshly opened %s section for the front page", (section) => {
+  it.each(["memory", "agentic-ide", "profile"] as const)("has nowhere to go back to in a freshly opened %s section", (section) => {
     useEventStore.setState({ activeSection: section });
+    resetViewHistory();
     render(<SectionNavButtons />);
 
-    expect(backButton().disabled).toBe(false);
-    fireEvent.click(backButton());
-    expect(useEventStore.getState().activeSection).toBe("chats");
+    // Never a jump to the front page the person did not come from.
+    expect(backButton().disabled).toBe(true);
   });
 
   it("is Home in a section that fills the window, which has no sidebar", () => {
@@ -89,7 +89,7 @@ describe("SectionNavButtons", () => {
     expect(useNavSidebarStore.getState().collapsed).toBe(false);
   });
 
-  it.each(["plugins", "mcps", "skills", "settings", "profile"] as const)(
+  it.each(["settings", "profile"] as const)(
     "is Home in full-window overlay section %s so the sidebar cannot be collapsed behind it",
     (section) => {
       useNavSidebarStore.setState({ collapsed: false, narrow: false, widenNonce: 0 });
@@ -101,6 +101,29 @@ describe("SectionNavButtons", () => {
       fireEvent.click(home);
       expect(useEventStore.getState().activeSection).toBe("chats");
       expect(useNavSidebarStore.getState().collapsed).toBe(false);
+    },
+  );
+
+  it.each(["plugins", "mcps", "skills"] as const)(
+    "keeps the sidebar toggle on %s and toggles the Extensions sidebar without touching the chat sidebar",
+    (section) => {
+      useNavSidebarStore.setState({
+        collapsed: false,
+        narrow: false,
+        widenNonce: 0,
+        extensionsCollapsed: false,
+      });
+      useEventStore.setState({ activeSection: section });
+      render(<SectionNavButtons />);
+      expect(screen.queryByTestId("section-nav-home")).toBeNull();
+      const button = screen.getByTestId("section-nav-sidebar");
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.click(button);
+      expect(useNavSidebarStore.getState().extensionsCollapsed).toBe(true);
+      expect(useNavSidebarStore.getState().collapsed).toBe(false);
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(button);
+      expect(useNavSidebarStore.getState().extensionsCollapsed).toBe(false);
     },
   );
 
@@ -117,19 +140,23 @@ describe("SectionNavButtons", () => {
     expect(useEventStore.getState().activeSection).toBe("profile");
   });
 
-  it("leaves Settings in one click after switching tabs and reopens the last tab on forward", () => {
+  it("walks back through the Settings pages one by one", () => {
     useEventStore.setState({ activeSection: "dictation" });
+    resetViewHistory();
     render(<SectionNavButtons />);
 
     act(() => useEventStore.getState().setActiveSection("profile"));
     act(() => useEventStore.getState().setActiveSection("languages"));
     act(() => useEventStore.getState().setActiveSection("costs"));
 
-    fireEvent.click(backButton());
-    expect(useEventStore.getState().activeSection).toBe("dictation");
+    for (const section of ["languages", "profile", "dictation"]) {
+      fireEvent.click(backButton());
+      expect(useEventStore.getState().activeSection).toBe(section);
+    }
+    expect(backButton().disabled).toBe(true);
 
     fireEvent.click(forwardButton());
-    expect(useEventStore.getState().activeSection).toBe("costs");
+    expect(useEventStore.getState().activeSection).toBe("profile");
   });
 
   it("enables forward only after going back, and only for visited sections", () => {

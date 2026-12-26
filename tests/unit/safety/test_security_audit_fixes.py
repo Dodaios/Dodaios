@@ -129,7 +129,10 @@ def test_narrow_matches_blocks_symlink_escape(tmp_path: Path) -> None:
     approved.mkdir()
     outside.mkdir()
     link = approved / "escape"
-    link.symlink_to(outside)
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this machine cannot create symlinks")
 
     rule = {"kind": "folder", "tool": "Write", "value": str(approved)}
     assert narrow_matches(rule, "Write", {"file_path": str(approved / "ok.txt")}) is True

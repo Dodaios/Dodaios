@@ -56,6 +56,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+#: Tasks of one coding thread, by ``created_by``, which is also their first tag.
+_THREAD_TASKS = ("thread-loop", "thread-limit-resume")
+
 
 # ----------------------------------------------------------------------
 # Protocol stubs for dependency injection
@@ -395,14 +398,30 @@ class TaskRunner:
                 task_id, "log", {"event": "workflow_dispatched", "run_id": run_id}
             )
         elif action.kind == "agent":
-            tags = tuple(str(t) for t in (getattr(spec, "tags", None) or ()))
-            await self._run_agent(task_id, action, cancel_token, ctx, tags=tags)
+            await self._dispatch_agent(task_id, spec, cancel_token, ctx)
         else:  # pragma: no cover — the schema does not allow anything else
             raise RuntimeError(f"Unknown action kind: {action.kind}")
 
     # ------------------------------------------------------------------
     # Action handlers
     # ------------------------------------------------------------------
+
+    async def _dispatch_agent(
+        self, task_id: str, spec: Any, cancel_token: CancelToken | None, ctx: dict[str, Any]
+    ) -> None:
+        action = spec.action
+        tags = tuple(str(t) for t in (getattr(spec, "tags", None) or ()))
+        owner = getattr(spec, "created_by", "")
+        if owner in _THREAD_TASKS or (tags and tags[0] in _THREAD_TASKS):
+            # Dispatch the literal prompt only to its thread. Never fall back to
+            # a generic brain or expand event templates in a saved instruction.
+            if self._owned_agent_runner is None or tags[:1] != (owner,):
+                raise RuntimeError("Thread runner unavailable")
+            self._check_cancel(cancel_token)
+            outcome = await self._owned_agent_runner(task_id, tags, action.prompt, cancel_token)
+            await self._store.append_step(task_id, "log", {"event": outcome})
+        else:
+            await self._run_agent(task_id, action, cancel_token, ctx, tags=tags)
 
     async def _run_harness_dispatch(
         self,

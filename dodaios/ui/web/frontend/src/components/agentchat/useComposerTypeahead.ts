@@ -10,22 +10,69 @@ import {
   activeToken,
   applyPick,
   filterItems,
+  filterMentionItems,
   isStaticTrigger,
   knownTokenSpans,
   rememberMention,
   tokenNames,
-  toolTypeaheadItems,
   type ActiveToken,
   type TokenSpan,
   type TypeaheadItem,
 } from "@/components/agentchat/typeahead";
 
-/** How long the box waits after a keystroke before asking for `@` matches. */
-const MENTION_DEBOUNCE_MS = 120;
-/** One fetched `/` or `$` list stands this long before it is read again. */
-const STATIC_LIST_TTL_MS = 15_000;
+/** Short debounce for backend `@` refinement when the repo is truncated beyond the cached snapshot. */
+const MENTION_REFINE_DEBOUNCE_MS = 25;
+/** One fetched `/` or `$` list is fresh for this long before background revalidation. */
+const STATIC_FRESH_TTL_MS = 30_000;
+/** Stale `/` or `$` lists still render instantaneously while revalidating in the background. */
+const STATIC_STALE_TTL_MS = 300_000;
+/** Cached `@` snapshots follow the same stale-while-revalidate cadence. */
+const MENTION_FRESH_TTL_MS = 30_000;
+const MENTION_STALE_TTL_MS = 300_000;
 /** A `/` or `$` list is read whole and filtered here, however long the CLI's list is. */
 const STATIC_LIST_LIMIT = 1000;
+/** Initial `@` snapshot size prefetched per folder so `@` opens in <1ms with instant local filtering. */
+const MENTION_BASE_LIMIT = 200;
+/** Cap rendered `@` rows to match backend limit and keep Chrome DOM paint under 5ms. */
+const MENTION_DISPLAY_LIMIT = 40;
+/** Gentle idle delay after mount/seat switch before prefetching, so thread switches stay smooth. */
+const PREFETCH_IDLE_DELAY_MS = 180;
+/** Bounded module-level cache limits so switching threads/repos stays instant without unbounded RAM. */
+const MAX_STATIC_CACHE = 32;
+const MAX_MENTION_CACHE = 96;
+
+interface StaticCacheEntry {
+  at: number;
+  items: TypeaheadItem[];
+}
+
+interface MentionCacheEntry {
+  at: number;
+  items: TypeaheadItem[];
+  truncated: boolean;
+}
+
+const staticCache = new Map<string, StaticCacheEntry>();
+const staticInflight = new Map<string, Promise<TypeaheadItem[]>>();
+const mentionCache = new Map<string, MentionCacheEntry>();
+const mentionInflight = new Map<string, Promise<MentionCacheEntry>>();
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  if (map.has(key)) map.delete(key);
+  else if (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+/** Drop all module-level typeahead caches (used by unit tests for clean isolation). */
+export function resetTypeaheadCache(): void {
+  staticCache.clear();
+  staticInflight.clear();
+  mentionCache.clear();
+  mentionInflight.clear();
+}
 
 export interface ComposerTypeahead {
   open: boolean;
@@ -63,10 +110,6 @@ interface Seat {
 }
 
 /**
- * The Jarvis chat's `@` list: the agents the backend names, then the plugins
- * and tools the Add menu offers. Either half failing leaves the other.
- */
-/**
  * The node types as `@` rows ("Dodaios Slides"), matched by name like the Add
  * menu's "Nodes" section. A pick sets the type's chip, not a word.
  */
@@ -93,26 +136,79 @@ async function jarvisMentions(seat: Seat, query: string, signal: AbortSignal): P
   ]);
   if (signal.aborted) throw new DOMException("aborted", "AbortError");
   if (agents.status === "rejected" && tools.status === "rejected") throw agents.reason;
+  const toolItems =
+    tools.status === "fulfilled"
+      ? (await import("./toolTypeahead")).toolTypeaheadItems(tools.value.items, query)
+      : [];
+  if (signal.aborted) throw new DOMException("aborted", "AbortError");
   return [
     ...(agents.status === "fulfilled" ? agents.value.items : []),
     ...(seat.nodes ? nodeTypeMentions(query) : []),
-    ...(tools.status === "fulfilled" ? toolTypeaheadItems(tools.value.items, query) : []),
+    ...toolItems,
   ];
+}
+
+function readStaticShared(wanted: Seat, staticTrigger: string, key: string): Promise<TypeaheadItem[]> {
+  const cached = staticCache.get(key);
+  if (cached && Date.now() - cached.at < STATIC_FRESH_TTL_MS) return Promise.resolve(cached.items);
+  const running = staticInflight.get(key);
+  if (running) return running;
+  const request = fetchTypeahead({
+    surface: wanted.surface,
+    provider: wanted.provider,
+    cwd: wanted.cwd,
+    trigger: staticTrigger,
+    q: "",
+    limit: STATIC_LIST_LIMIT,
+  })
+    .then((res) => {
+      setBounded(staticCache, key, { at: Date.now(), items: res.items }, MAX_STATIC_CACHE);
+      return res.items;
+    })
+    .finally(() => {
+      staticInflight.delete(key);
+    });
+  staticInflight.set(key, request);
+  return request;
+}
+
+function readMentionBaseShared(wanted: Seat, seatKey: string): Promise<MentionCacheEntry> {
+  const key = `@|${seatKey}|`;
+  const cached = mentionCache.get(key);
+  if (cached && Date.now() - cached.at < MENTION_FRESH_TTL_MS) return Promise.resolve(cached);
+  const running = mentionInflight.get(key);
+  if (running) return running;
+  const request = fetchTypeahead({
+    surface: wanted.surface,
+    provider: wanted.provider,
+    cwd: wanted.cwd,
+    trigger: "@",
+    q: "",
+    limit: MENTION_BASE_LIMIT,
+  })
+    .then((res) => {
+      const entry: MentionCacheEntry = { at: Date.now(), items: res.items, truncated: res.truncated };
+      setBounded(mentionCache, key, entry, MAX_MENTION_CACHE);
+      return entry;
+    })
+    .finally(() => {
+      mentionInflight.delete(key);
+    });
+  mentionInflight.set(key, request);
+  return request;
 }
 
 /**
  * The typeahead's state machine for one text box.
  *
- * The caret decides everything: whenever it sits in a token a trigger opens
- * (`typeahead.ts`), the list for that trigger is shown, filtered by what was
- * typed after it. `/` and `$` lists are read once per seat and folder and
- * filtered here; `@` asks the backend per keystroke, because the folder's
- * file list is too large to ship. The same `/` and `$` lists say which words
- * of the draft are real commands (`tokenSpans`), so a draft that already holds
- * one reads its list without waiting for the caret. On the Jarvis surface `@` also reads the
- * tool catalog, and picking a tool writes its chip, not a bare word. Escape dismisses the list for THIS token
- * only — a `/` typed on purpose as text must not keep re-opening, and the
- * next token opens as usual.
+ * Module-level stale-while-revalidate caches keep `/` , `$` and `@` instant
+ * (<10ms) across every provider and thread switch:
+ * - On idle after seat/folder mount, `/` , `$` and `@` (top 200 entries) are
+ *   quietly prefetched so the first keystroke already hits warm RAM.
+ * - Cached lists are read synchronously during render (zero "Looking…" flash).
+ * - Typing after `@` filters the cached snapshot synchronously in <1ms; when
+ *   the folder has more files than the snapshot (`truncated: true`), a fast
+ *   25ms background request refines from the warm backend index.
  */
 export function useComposerTypeahead(
   textareaRef: RefObject<HTMLTextAreaElement | null>,
@@ -124,17 +220,16 @@ export function useComposerTypeahead(
   onNodeType?: (type: NodeType) => void,
 ): ComposerTypeahead {
   const [token, setToken] = useState<ActiveToken | null>(null);
-  const [rawItems, setRawItems] = useState<TypeaheadItem[]>([]);
+  const [fetched, setFetched] = useState<{ key: string; items: TypeaheadItem[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [cacheVersion, setCacheVersion] = useState(0);
   const dismissedStart = useRef<number | null>(null);
-  const staticCache = useRef(new Map<string, { at: number; items: TypeaheadItem[] }>());
-  const staticInflight = useRef(new Map<string, Promise<TypeaheadItem[]>>());
-  /** The `/` and `$` lists read so far, by `trigger|seat` (what `tokenSpans` knows). */
-  const [staticLists, setStaticLists] = useState<Record<string, TypeaheadItem[]>>({});
   const abortRef = useRef<AbortController | null>(null);
   const seatRef = useRef(seat);
   seatRef.current = seat;
+
+  const bumpCache = useCallback(() => setCacheVersion((v) => v + 1), []);
 
   const refresh = useCallback(() => {
     const draft = fieldRef?.current?.getDraft();
@@ -165,34 +260,93 @@ export function useComposerTypeahead(
   }, [value, refresh]);
 
   const seatKey = `${seat.surface}|${seat.provider}|${seat.cwd}|${seat.model ?? ""}|${seat.stance ?? ""}`;
+  const triggersKey = seat.triggers.join(",");
   const trigger = token?.trigger ?? null;
   const query = token?.query ?? "";
+  const requestKey = trigger ? `${trigger}|${seatKey}|${isStaticTrigger(trigger) ? "" : query}` : "";
 
-  /** One seat's whole `/` or `$` list: the cached one while it is fresh, else one request. */
-  const readStatic = useCallback((wanted: Seat, staticTrigger: string, key: string): Promise<TypeaheadItem[]> => {
-    const cached = staticCache.current.get(key);
-    if (cached && Date.now() - cached.at < STATIC_LIST_TTL_MS) return Promise.resolve(cached.items);
-    const running = staticInflight.current.get(key);
-    if (running) return running;
-    const request = fetchTypeahead({
-      surface: wanted.surface,
-      provider: wanted.provider,
-      cwd: wanted.cwd,
-      trigger: staticTrigger,
-      q: "",
-      limit: STATIC_LIST_LIMIT,
-    })
-      .then((res) => {
-        staticCache.current.set(key, { at: Date.now(), items: res.items });
-        setStaticLists((prev) => (prev[key] === res.items ? prev : { ...prev, [key]: res.items }));
-        return res.items;
-      })
-      .finally(() => {
-        staticInflight.current.delete(key);
-      });
-    staticInflight.current.set(key, request);
-    return request;
-  }, []);
+  const readStatic = useCallback(
+    (wanted: Seat, staticTrigger: string, key: string): Promise<TypeaheadItem[]> =>
+      readStaticShared(wanted, staticTrigger, key).then((items) => {
+        bumpCache();
+        return items;
+      }),
+    [bumpCache],
+  );
+
+  // Idle prefetch: warm static lists ("/", "$") and the base "@" snapshot
+  // shortly after a thread or provider becomes active so the first keystroke
+  // hits RAM in <1ms without competing with thread switch rendering.
+  useEffect(() => {
+    if (!triggersKey) return;
+    const wanted = seatRef.current;
+    if (!wanted.triggers.length) return;
+    const timer = window.setTimeout(() => {
+      for (const t of wanted.triggers) {
+        if (isStaticTrigger(t)) {
+          const key = `${t}|${seatKey}`;
+          const cached = staticCache.get(key);
+          if (!cached || Date.now() - cached.at >= STATIC_FRESH_TTL_MS) {
+            readStaticShared(wanted, t, key)
+              .then(() => bumpCache())
+              .catch(() => undefined);
+          }
+        } else if (t === "@" && wanted.surface !== "jarvis") {
+          const baseKey = `@|${seatKey}|`;
+          const cached = mentionCache.get(baseKey);
+          if (!cached || Date.now() - cached.at >= MENTION_FRESH_TTL_MS) {
+            readMentionBaseShared(wanted, seatKey)
+              .then(() => bumpCache())
+              .catch(() => undefined);
+          }
+        }
+      }
+    }, PREFETCH_IDLE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [seatKey, triggersKey, bumpCache]);
+
+  // Synchronous cache lookup during render: zero-frame hit when warm or stale.
+  const immediate = useMemo((): { items: TypeaheadItem[]; complete: boolean; fresh: boolean } | null => {
+    // Depend on cacheVersion so background completions immediately refresh render.
+    void cacheVersion;
+    if (!trigger) return null;
+    const now = Date.now();
+    if (isStaticTrigger(trigger)) {
+      const cached = staticCache.get(`${trigger}|${seatKey}`);
+      if (cached && now - cached.at < STATIC_STALE_TTL_MS) {
+        return {
+          items: filterItems(cached.items, query),
+          complete: true,
+          fresh: now - cached.at < STATIC_FRESH_TTL_MS,
+        };
+      }
+      return null;
+    }
+    if (trigger === "@") {
+      const exactKey = `@|${seatKey}|${query}`;
+      const exact = mentionCache.get(exactKey);
+      if (exact && now - exact.at < MENTION_STALE_TTL_MS) {
+        return {
+          items: exact.items,
+          complete: true,
+          fresh: now - exact.at < MENTION_FRESH_TTL_MS,
+        };
+      }
+      if (query) {
+        const base = mentionCache.get(`@|${seatKey}|`);
+        if (base && now - base.at < MENTION_STALE_TTL_MS) {
+          const filtered = filterMentionItems(base.items, query);
+          const complete = !base.truncated && seat.surface !== "jarvis";
+          return {
+            items: filtered,
+            complete,
+            fresh: complete && now - base.at < MENTION_FRESH_TTL_MS,
+          };
+        }
+      }
+    }
+    return null;
+  }, [trigger, query, seatKey, seat.surface, cacheVersion]);
 
   useEffect(() => {
     if (!trigger) {
@@ -201,74 +355,129 @@ export function useComposerTypeahead(
       return;
     }
     const wanted = seatRef.current;
-    const key = `${trigger}|${seatKey}`;
+    const now = Date.now();
+
     if (isStaticTrigger(trigger)) {
-      const cached = staticCache.current.get(key);
-      if (cached && Date.now() - cached.at < STATIC_LIST_TTL_MS) {
-        setRawItems(cached.items);
+      const key = `${trigger}|${seatKey}`;
+      const cached = staticCache.get(key);
+      if (cached && now - cached.at < STATIC_FRESH_TTL_MS) {
         setLoading(false);
         return;
       }
+      const hasStale = Boolean(cached && now - cached.at < STATIC_STALE_TTL_MS);
+      const controller = new AbortController();
+      abortRef.current?.abort();
+      abortRef.current = controller;
+      if (!hasStale) setLoading(true);
+      readStatic(wanted, trigger, key)
+        .then((rows) => {
+          if (controller.signal.aborted) return;
+          setFetched({ key: requestKey, items: rows });
+          setLoading(false);
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          if (!hasStale) setFetched({ key: requestKey, items: [] });
+          setLoading(false);
+        });
+      return () => {
+        controller.abort();
+      };
     }
+
+    // Mention ("@") trigger
+    const exactKey = `@|${seatKey}|${query}`;
+    const exact = mentionCache.get(exactKey);
+    if (exact && now - exact.at < MENTION_FRESH_TTL_MS) {
+      setLoading(false);
+      return;
+    }
+    const base = mentionCache.get(`@|${seatKey}|`);
+    const baseFresh = Boolean(base && now - base.at < MENTION_FRESH_TTL_MS);
+    const baseUsable = Boolean(base && now - base.at < MENTION_STALE_TTL_MS);
+    if (query && baseUsable && base && !base.truncated && wanted.surface !== "jarvis") {
+      // Entire folder is already in RAM; no backend call needed for filtering.
+      setLoading(false);
+      if (!baseFresh) {
+        readMentionBaseShared(wanted, seatKey)
+          .then(() => bumpCache())
+          .catch(() => undefined);
+      }
+      return;
+    }
+
+    const hasInstantPreview =
+      Boolean(exact && now - exact.at < MENTION_STALE_TTL_MS) ||
+      Boolean(query && baseUsable && base && filterMentionItems(base.items, query).length > 0);
+
     const controller = new AbortController();
     abortRef.current?.abort();
     abortRef.current = controller;
-    setLoading(true);
-    const timer = window.setTimeout(
-      () => {
-        const request: Promise<TypeaheadItem[]> = isStaticTrigger(trigger)
-          ? readStatic(wanted, trigger, key)
-          : wanted.surface === "jarvis" && trigger === "@"
-            ? jarvisMentions(wanted, query, controller.signal)
+    if (!hasInstantPreview) setLoading(true);
+
+    // Empty "@" or empty local preview fires immediately (0ms);
+    // typed queries with instant local hits use a short 25ms debounce for refinement.
+    const delay = query && hasInstantPreview ? MENTION_REFINE_DEBOUNCE_MS : 0;
+    const timer = window.setTimeout(() => {
+      const request: Promise<MentionCacheEntry> =
+        wanted.surface === "jarvis" && trigger === "@"
+          ? jarvisMentions(wanted, query, controller.signal).then((items) => ({
+              at: Date.now(),
+              items,
+              truncated: false,
+            }))
+          : !query
+            ? readMentionBaseShared(wanted, seatKey)
             : fetchTypeahead(
                 { surface: wanted.surface, provider: wanted.provider, cwd: wanted.cwd, trigger, q: query },
                 controller.signal,
-              ).then((res) => res.items);
-        request
-          .then((rows) => {
-            if (controller.signal.aborted) return;
-            setRawItems(rows);
-            setLoading(false);
-          })
-          .catch(() => {
-            // An aborted request is the caller's doing; anything else leaves
-            // the list empty — the box still works, only the list is gone.
-            if (controller.signal.aborted) return;
-            setRawItems([]);
-            setLoading(false);
-          });
-      },
-      isStaticTrigger(trigger) ? 0 : MENTION_DEBOUNCE_MS,
-    );
+              ).then((res) => ({ at: Date.now(), items: res.items, truncated: res.truncated }));
+      request
+        .then((entry) => {
+          if (controller.signal.aborted) return;
+          setBounded(mentionCache, exactKey, entry, MAX_MENTION_CACHE);
+          setFetched({ key: requestKey, items: entry.items });
+          setLoading(false);
+          bumpCache();
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          if (!hasInstantPreview) setFetched({ key: requestKey, items: [] });
+          setLoading(false);
+        });
+    }, delay);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [trigger, query, seatKey, readStatic]);
+  }, [trigger, query, seatKey, requestKey, readStatic, bumpCache]);
 
   // A draft that already opens with a command (restored after a thread
   // switch, dictated, pasted) reads the list too, so the command is known
   // without the caret ever sitting in it.
   const opensWithSlash = seat.triggers.includes("/") && /^\s*\/\S/.test(value);
   const namesSkill = seat.triggers.includes("$") && /(^|\s)\$\S/.test(value);
+  const slashList = staticCache.get(`/|${seatKey}`)?.items;
+  const skillList = staticCache.get(`$|${seatKey}`)?.items;
   // While a needed list is still missing, every change of the text asks
   // again: a first read can fail (the CLI starting up) and must not leave the
   // command uncoloured for good.
-  const missing = (opensWithSlash && !staticLists[`/|${seatKey}`]) || (namesSkill && !staticLists[`$|${seatKey}`]);
+  const missing = (opensWithSlash && !slashList) || (namesSkill && !skillList);
   const retryOn = missing ? value : null;
   useEffect(() => {
     const wanted = seatRef.current;
-    for (const [needed, staticTrigger] of [[opensWithSlash, "/"], [namesSkill, "$"]] as const) {
+    for (const [needed, staticTrigger] of [
+      [opensWithSlash, "/"],
+      [namesSkill, "$"],
+    ] as const) {
       if (!needed) continue;
       readStatic(wanted, staticTrigger, `${staticTrigger}|${seatKey}`).catch(() => undefined);
     }
   }, [opensWithSlash, namesSkill, seatKey, readStatic, retryOn]);
 
-  const slashList = staticLists[`/|${seatKey}`];
-  const skillList = staticLists[`$|${seatKey}`];
   const known = useMemo(
     () => ({ slash: tokenNames(slashList ?? []), skills: tokenNames(skillList ?? []) }),
-    [slashList, skillList],
+    [slashList, skillList, cacheVersion],
   );
   const triggers = seat.triggers;
   const tokenSpans = useCallback(
@@ -276,10 +485,23 @@ export function useComposerTypeahead(
     [triggers, known],
   );
 
-  const items = useMemo(
-    () => (trigger && isStaticTrigger(trigger) ? filterItems(rawItems, query) : rawItems),
-    [trigger, rawItems, query],
-  );
+  const items = useMemo(() => {
+    if (!trigger) return [];
+    if (immediate) {
+      return trigger === "@" && immediate.items.length > MENTION_DISPLAY_LIMIT
+        ? immediate.items.slice(0, MENTION_DISPLAY_LIMIT)
+        : immediate.items;
+    }
+    if (fetched && fetched.key === requestKey) {
+      if (isStaticTrigger(trigger)) return filterItems(fetched.items, query);
+      return trigger === "@" && fetched.items.length > MENTION_DISPLAY_LIMIT
+        ? fetched.items.slice(0, MENTION_DISPLAY_LIMIT)
+        : fetched.items;
+    }
+    return [];
+  }, [trigger, immediate, fetched, requestKey, query]);
+
+  const effectiveLoading = Boolean(trigger) && loading && !immediate?.complete && items.length === 0;
 
   // A new query starts at the top; a longer list never leaves the highlight past its end.
   useEffect(() => {
@@ -337,10 +559,10 @@ export function useComposerTypeahead(
         if (item.kind === "folder") refresh();
       });
     },
-    [token, textareaRef, fieldRef, value, setValue, refresh],
+    [token, textareaRef, fieldRef, value, setValue, refresh, onNodeType],
   );
 
-  const open = Boolean(token) && (loading || items.length > 0 || query.length > 0);
+  const open = Boolean(token) && (effectiveLoading || items.length > 0 || query.length > 0);
 
   const onKeyDown = useCallback(
     (ev: KeyboardEvent<HTMLElement>): boolean => {
@@ -383,7 +605,7 @@ export function useComposerTypeahead(
     open,
     token,
     items,
-    loading,
+    loading: effectiveLoading,
     activeIndex,
     setActiveIndex,
     refresh,

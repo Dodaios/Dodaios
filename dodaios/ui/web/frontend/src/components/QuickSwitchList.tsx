@@ -42,7 +42,7 @@ import {
   type QuickSwitchEntry,
 } from "@/lib/quickSwitch";
 import { folderName, rankItems } from "@/lib/quickSwitchSources";
-import { searchSettingsOptions } from "@/views/settings/settingsSearch";
+import { searchSettingsOptions, useSettingsSearchLocale } from "@/views/settings/settingsSearch";
 import { cn } from "@/lib/utils";
 
 /** Resolve a label, falling back when the key is missing (the resolver echoes it). */
@@ -178,6 +178,7 @@ export function QuickSwitchList({
   const t = useT();
   const label = useLabel();
   const language = useUiLanguage();
+  const searchLocaleRevision = useSettingsSearchLocale(language);
   const activeSection = useEventStore((s) => s.activeSection);
   const setActiveSection = useEventStore((s) => s.setActiveSection);
   const setSurface = useHomeStore((s) => s.setSurface);
@@ -202,7 +203,7 @@ export function QuickSwitchList({
   }).filter((row) => row.prefix || normalizeQuery(query).length > SHORT_QUERY);
   const settingsMatches = useMemo(
     () => strongSettingsMatches(query, searchSettingsOptions(language, query, t)),
-    [query, language, t],
+    [query, language, t, searchLocaleRevision],
   );
   const chatHits = rankItems(
     query,

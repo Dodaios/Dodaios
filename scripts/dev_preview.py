@@ -1,15 +1,9 @@
 #!/usr/bin/env python3
 """Load a pull request or a branch into the Dodaios Dev app.
 
-The person's own Dodaios app always runs ``main`` from the main checkout.
-Pull requests and branches are tried in the Dev app (``--instance dev``), a
-second desktop app with its own data and ports, started from ONE reused
-preview worktree. Loading the next pull request replaces the previous one.
-
-    python scripts/dev_preview.py 1423       # pull request #1423
-    python scripts/dev_preview.py feat/x     # a branch on origin
-    python scripts/dev_preview.py main       # current origin/main
-    python scripts/dev_preview.py --stop     # close the Dev app
+A numeric PR prints the link. Launch requires --browser or --desktop. --center prints the
+personal review link. --tested records the walkthrough and releases the
+agent slot. Only --legacy-desktop can replace the shared desktop preview.
 
 Loading a pull request runs its code on this machine: its npm scripts, its
 build and its app, with the accounts of whoever runs this. So a pull request
@@ -189,13 +183,18 @@ def stop_dev_app() -> int:
     """Stop the Dev app and its helper hosts. Returns how many processes ended."""
     import psutil
 
-    victims = []
-    for proc in psutil.process_iter(["pid", "cmdline"]):
-        try:
-            if proc.pid != os.getpid() and is_dev_process(proc.info["cmdline"] or []):
-                victims.append(proc)
-        except (psutil.Error, TypeError):
-            continue
+    # The desktop command owns only the PID recorded by the legacy Dev app.
+    # Never enumerate and terminate unrelated Dev instances or helper hosts.
+    meta = _read_meta(main_checkout(Path.cwd()) / DEV_DATA_DIR)
+    try:
+        proc = psutil.Process(int(meta["pid"]))
+        if abs(proc.create_time() - float(meta["started_at"])) > 300:
+            return 0
+        if not is_dev_process(proc.cmdline()) or proc.pid == os.getpid():
+            return 0
+    except (psutil.Error, KeyError, TypeError, ValueError):
+        return 0  # No verifiable desktop owner.
+    victims = [proc]
     tree = []
     for proc in victims:
         try:
@@ -227,10 +226,23 @@ def prepare_worktree(
     out, unless ``run_untrusted`` says a person decided otherwise; then
     ``trusted`` is False. A branch of ``origin`` is always trusted.
     """
-    _git("fetch", "--quiet", "origin", fetch_spec(target), cwd=repo)
-    sha = _git("rev-parse", PREVIEW_REF, cwd=repo)
     trusted = True
     number = pull_request_number(target)
+    branch_name = target.strip().removeprefix("refs/heads/")
+    if not number and branch_name.startswith(QUEUE_BRANCH_PREFIX.removeprefix("refs/heads/")):
+        if not run_untrusted:
+            raise SystemExit(
+                f"branch {target!r} is a GitHub merge-queue branch and may hold fork code.\n"
+                f"Only a person who has read every changed file may pass {UNTRUSTED_FLAG}; "
+                "an agent never does (docs/dev-preview.md)."
+            )
+        trusted = False
+        print(
+            f"WARNING: branch {target!r} is a merge-queue branch. "
+            "Its code runs on this machine now."
+        )
+    _git("fetch", "--quiet", "origin", fetch_spec(target), cwd=repo)
+    sha = _git("rev-parse", PREVIEW_REF, cwd=repo)
     if number:
         why = refusal(
             sha, on_branch=on_origin_branch(repo, sha), facts=pull_request_facts(repo, number)
@@ -489,9 +501,26 @@ def launch(repo: Path, wt: Path, exe: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("target", nargs="?", help="pull request number, branch name, or main")
-    parser.add_argument("--stop", action="store_true", help="close the Dev app")
+    parser.add_argument("--stop", action="store_true", help="release this PR agent slot")
+    parser.add_argument("--center", action="store_true", help="start the local review center")
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--browser",action="store_true",help="start a browser-only test backend")
+    mode.add_argument("--desktop",action="store_true",help="explicitly open the native Dev app")
+    parser.add_argument("--browser-proof",action="store_true",help="attach browser evidence")
+    parser.add_argument("--agent", default="", help="name visible to the reviewer")
+    parser.add_argument("--head", default="", help="exact PR commit")
+    parser.add_argument("--view", default="chats", help="initial app section")
+    parser.add_argument("--tested", help="publish short walkthrough steps and result")
+    parser.add_argument("--capture", metavar="SECTION", help="save local draft PNGs")
+    parser.add_argument("--screenshot", nargs=2, action="append", default=[],
+                        metavar=("PNG", "CAPTION"), help="attach a reviewed PNG locally")
+    parser.add_argument("--status", action="store_true")
+    parser.add_argument("--legacy-desktop", action="store_true", help="single desktop instance")
     parser.add_argument("--no-build", action="store_true", help="skip the frontend build")
     parser.add_argument(
         UNTRUSTED_FLAG,
@@ -501,6 +530,23 @@ def main(argv: list[str] | None = None) -> int:
         "an agent never passes it.",
     )
     args = parser.parse_args(argv)
+    if args.browser_proof and not args.tested:
+        parser.error("--browser-proof requires --tested and reviewed screenshots")
+    if args.legacy_desktop and not (args.stop or args.desktop):
+        parser.error("The legacy app requires explicit --desktop")
+    number = pull_request_number(args.target) if args.target else None
+    if args.center or (not args.legacy_desktop and number):
+        if args.run_untrusted_code or args.no_build:
+            parser.error("Pooled previews require a trusted head and a verified build")
+        if str(Path(__file__).resolve().parents[1]) not in sys.path:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from scripts.previews import client
+
+        if args.target:
+            args.target = number
+        return client.cli(args)
+    if not args.legacy_desktop:
+        parser.error("Specify the PR number, or --center. Desktop mode requires --legacy-desktop.")
     if not args.stop and not args.target:
         parser.error("name a pull request or a branch, or pass --stop")
 

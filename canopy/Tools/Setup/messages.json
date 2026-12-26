@@ -1,0 +1,52 @@
+{
+  "en": {
+    "title": "Setting up Canopy",
+    "progress": "Preparing the local launcher…",
+    "verify": "Checking the offline package…",
+    "changed": "Canopy could not verify this setup file. Get a fresh copy from its original source.",
+    "failed": "Close Canopy and try again. Check available disk space and access to your local application folder.",
+    "busy": "Canopy is still running. Choose “Quit Canopy” on the welcome screen and run setup again. If your version has no quit button, run setup before opening Canopy the next time you sign in to Windows.",
+    "startup": "Canopy could not start. Close other Canopy windows, then open the desktop shortcut again.",
+    "shortcut": "The launcher is ready. Could not create the desktop shortcut. You can open Canopy from"
+  },
+  "de": {
+    "title": "Canopy einrichten",
+    "progress": "Lokale Startanwendung wird vorbereitet…",
+    "verify": "Offline-Paket wird geprüft…",
+    "changed": "Canopy konnte die Installationsdatei nicht verifizieren. Besorge dir eine neue Kopie aus der ursprünglichen Quelle.",
+    "failed": "Schließe Canopy und versuche es erneut. Prüfe den freien Speicherplatz und die Zugriffsrechte für den lokalen Anwendungsordner.",
+    "busy": "Canopy läuft noch. Wähle auf dem Startbildschirm „Canopy beenden“ und starte die Installation erneut. Fehlt diese Schaltfläche, starte die Installation nach der nächsten Windows-Anmeldung, bevor du Canopy öffnest.",
+    "startup": "Canopy konnte nicht starten. Schließe andere Canopy-Fenster und öffne die Desktop-Verknüpfung erneut.",
+    "shortcut": "Die Startanwendung ist bereit. Die Desktop-Verknüpfung konnte nicht erstellt werden. Du findest Canopy unter"
+  },
+  "es": {
+    "title": "Configurar Canopy",
+    "progress": "Preparando el iniciador local…",
+    "verify": "Verificando el paquete sin conexión…",
+    "changed": "Canopy no pudo verificar este instalador. Obtén una copia nueva de la fuente original.",
+    "failed": "Cierra Canopy y vuelve a intentarlo. Comprueba el espacio disponible y los permisos de la carpeta de aplicaciones locales.",
+    "busy": "Canopy sigue en ejecución. Selecciona «Salir de Canopy» en la pantalla de inicio y vuelve a ejecutar el instalador. Si tu versión no tiene ese botón, ejecuta el instalador antes de abrir Canopy la próxima vez que inicies sesión en Windows.",
+    "startup": "No se pudo iniciar Canopy. Cierra las demás ventanas de Canopy y vuelve a abrir el acceso directo del escritorio.",
+    "shortcut": "El iniciador está listo. No se pudo crear el acceso directo del escritorio. Puedes abrir Canopy desde"
+  },
+  "pt": {
+    "title": "Configurar o Canopy",
+    "progress": "A preparar o iniciador local…",
+    "verify": "A verificar o pacote offline…",
+    "changed": "O Canopy não conseguiu verificar o instalador. Obtém outra cópia da fonte original.",
+    "failed": "Fecha o Canopy e tenta novamente. Verifica o espaço disponível e o acesso à pasta de aplicações locais.",
+    "busy": "O Canopy ainda está em execução. Seleciona «Sair do Canopy» no ecrã inicial e volta a executar o instalador. Se a tua versão não tiver esse botão, executa o instalador antes de abrir o Canopy da próxima vez que iniciares sessão no Windows.",
+    "startup": "Não foi possível iniciar o Canopy. Fecha as outras janelas do Canopy e volta a abrir o atalho no ambiente de trabalho.",
+    "shortcut": "O iniciador está pronto. Não foi possível criar o atalho no ambiente de trabalho. Podes abrir o Canopy a partir de"
+  },
+  "zh": {
+    "title": "设置 Canopy",
+    "progress": "正在准备本地启动器…",
+    "verify": "正在验证离线安装包…",
+    "changed": "Canopy 无法验证此安装文件。请从原始来源重新获取。",
+    "failed": "请关闭 Canopy 后重试，并检查磁盘可用空间及本地应用程序文件夹的访问权限。",
+    "busy": "Canopy 仍在运行。请在欢迎界面选择“退出 Canopy”，然后重新运行安装程序。如果当前版本没有退出按钮，请在下次登录 Windows 后先运行安装程序，再打开 Canopy。",
+    "startup": "无法启动 Canopy。请关闭其他 Canopy 窗口，然后重新打开桌面快捷方式。",
+    "shortcut": "启动器已就绪，但无法创建桌面快捷方式。你可以从以下位置打开 Canopy"
+  }
+}

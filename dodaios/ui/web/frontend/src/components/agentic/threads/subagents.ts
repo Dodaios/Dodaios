@@ -1,4 +1,4 @@
-import { EMPTY_TIMELINE, reduceEvents, type SubagentState, type SubagentStatus, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type TurnStatus } from "@/components/agentchat/reduce";
+import { EMPTY_TIMELINE, reduceEvents, type SubagentState, type SubagentStatus, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type TurnStatus, type UserItem } from "@/components/agentchat/reduce";
 import type { AgentChatEvent } from "@/lib/agentChatApi";
 
 /**
@@ -45,6 +45,8 @@ export interface SubagentEntry {
   /** The model it runs on, readable ("Haiku 5.5"); "" when the CLI does not say. */
   model: string;
   prompt: string;
+  /** True when the model runtime encrypted the delegated prompt so no plain text exists locally. */
+  promptEncrypted?: boolean;
   status: SubagentStatus;
   summary: string;
   activity: string;
@@ -129,10 +131,28 @@ function waitsForPerson(blocks: TurnBlock[]): boolean {
   ));
 }
 
+/** Only delegated input fields are safe to show. A title, result or parent chat is not the task. */
+function taskPrompt(input: Record<string, unknown>): string {
+  const direct = pick(input, "prompt", "message", "task", "instructions", "goal", "objective", "input");
+  if (direct) return direct;
+  // Some runners represent a task as a sequence of typed content parts.
+  const lowered = new Map(Object.entries(input).map(([key, value]) => [key.trim().toLowerCase(), value]));
+  for (const key of ["prompt", "message", "items"]) {
+    const parts = lowered.get(key);
+    if (!Array.isArray(parts)) continue;
+    const value = parts.map((part) => {
+      const row = record(part);
+      return (row.type === "text" || row.type === "input_text") && typeof row.text === "string" ? row.text : null;
+    }).filter((part) => part !== null).join("\n").trim();
+    if (value) return value;
+  }
+  return "";
+}
+
 /** A sub-agent read from a spawn call the CLI did not report on. */
 function derived(block: ToolBlock, turnStatus: TurnStatus): SubagentState {
   const input = record(block.input);
-  const prompt = pick(input, "prompt", "message", "task", "instructions", "goal", "objective");
+  const prompt = taskPrompt(input);
   const description = pick(input, "description", "title", "name", "role", "label", "summary");
   const rawType = pick(input, "subagent_type", "agent_type", "typename", "type_name", "agent", "role");
   const agentType = rawType === description && !pick(input, "subagent_type", "agent_type", "typename", "type_name", "agent") ? "" : rawType;
@@ -163,7 +183,8 @@ function derived(block: ToolBlock, turnStatus: TurnStatus): SubagentState {
 function entryOf(block: ToolBlock, turn: TurnItem, depth: number, parentId: string | null): SubagentEntry {
   const sub = block.subagent ?? derived(block, turn.status);
   const input = record(block.input);
-  const title = sub.description || pick(input, "description", "title", "name", "role") || firstLine(sub.prompt) || sub.agentType || "Sub-agent";
+  const prompt = text(sub.prompt) || taskPrompt(input);
+  const title = sub.description || pick(input, "description", "title", "name", "role") || firstLine(prompt) || sub.agentType || "Sub-agent";
   return {
     id: block.callId,
     turnId: turn.id,
@@ -172,7 +193,8 @@ function entryOf(block: ToolBlock, turn: TurnItem, depth: number, parentId: stri
     title,
     agentType: sub.agentType || pick(input, "subagent_type", "agent_type", "typename", "type_name"),
     model: modelName(sub.model || pick(input, "model", "model_id")),
-    prompt: sub.prompt || pick(input, "prompt", "message", "task", "instructions"),
+    prompt,
+    promptEncrypted: !prompt && Boolean(sub.promptEncrypted),
     status: sub.status,
     summary: sub.summary,
     activity: sub.activity,
@@ -182,7 +204,7 @@ function entryOf(block: ToolBlock, turn: TurnItem, depth: number, parentId: stri
     startedMs: sub.startedMs,
     finishedMs: sub.finishedMs,
     background: sub.background,
-    waiting: block.approval?.decision === null || waitsForPerson(sub.blocks),
+    waiting: sub.status === "running" && (block.approval?.decision === null || waitsForPerson(sub.blocks)),
     blocks: sub.blocks,
     streamed: sub.blocks.length > 0,
     block,
@@ -215,7 +237,9 @@ export function subagentPath(entries: readonly SubagentEntry[], id: string): Sub
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const path: SubagentEntry[] = [];
   let at = byId.get(id);
-  while (at) {
+  const visited = new Set<string>();
+  while (at && !visited.has(at.id)) {
+    visited.add(at.id);
     path.unshift(at);
     at = at.parentId ? byId.get(at.parentId) : undefined;
   }
@@ -244,14 +268,18 @@ const TURN_STATUS: Record<SubagentStatus, TurnStatus> = { running: "running", do
 export function subagentTurn(entry: SubagentEntry): TurnItem {
   const running = entry.status === "running";
   const endsInText = entry.blocks.length > 0 && entry.blocks[entry.blocks.length - 1].kind === "text";
-  const answer: TextBlock[] = !running && !endsInText && entry.summary.trim()
+  // File-backed summaries include the last real assistant message. Show
+  // that while the first detailed read is pending, keeping the turn live.
+  // Its own streamed blocks replace the preview without duplicating text.
+  const preview = running && !!entry.block.subagent?.threadId && entry.blocks.length === 0;
+  const answer: TextBlock[] = (!running || preview) && !endsInText && entry.summary.trim()
     ? [{ kind: "text", id: `answer:${entry.id}`, text: entry.summary }]
     : [];
   return {
     type: "turn",
     id: `agent:${entry.id}`,
     provider: "",
-    model: "",
+    model: entry.model,
     effort: "",
     runner: "",
     status: TURN_STATUS[entry.status],
@@ -263,6 +291,31 @@ export function subagentTurn(entry: SubagentEntry): TurnItem {
     costUsd: null,
     error: entry.status === "failed" ? firstLine(entry.summary, 300) || null : null,
   };
+}
+
+/**
+ * A sub-agent's conversation as a normal thread timeline: the task prompt as
+ * a user message (when present) followed by the sub-agent's turn.
+ */
+export function subagentTimeline(entry: SubagentEntry, awaitingHistory = false): TimelineItem[] {
+  const prompt = entry.prompt.trim();
+  const items: TimelineItem[] = [];
+  if (prompt) {
+    const user: UserItem = {
+      type: "user",
+      id: `prompt:${entry.id}`,
+      text: prompt,
+      attachments: [],
+      tsMs: entry.startedMs,
+    };
+    items.push(user);
+  }
+  // A file read that is pending or unavailable says nothing about whether
+  // a completed agent produced an answer. Keep any known output and task.
+  if (!awaitingHistory || entry.blocks.length || entry.summary.trim()) {
+    items.push(subagentTurn(entry));
+  }
+  return items;
 }
 
 /** "23.4k tokens" — a count the way a dense line says it. */
@@ -281,6 +334,7 @@ export interface DiscoveredAgent {
   role: string;
   path: string;
   prompt?: string;
+  prompt_encrypted?: boolean;
   model?: string;
   runner?: string;
   started_ms: number;
@@ -291,8 +345,13 @@ export interface DiscoveredAgent {
 }
 
 /** The sub-agents a thread's CLI filed on its own; empty for a CLI that streams them. */
-export async function fetchDiscoveredAgents(sessionId: string): Promise<DiscoveredAgent[]> {
-  const res = await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/subagents`);
+export async function fetchDiscoveredAgents(
+  sessionId: string, signal?: AbortSignal, selection?: "summary" | { threadId: string } | { known: string[] },
+): Promise<DiscoveredAgent[]> {
+  const suffix = !selection ? "" : selection === "summary" ? "?summary=true"
+    : "known" in selection ? `?summary=true&known=${encodeURIComponent(selection.known.join(","))}`
+    : `?thread_id=${encodeURIComponent(selection.threadId)}`;
+  const res = await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/subagents${suffix}`, { signal });
   if (!res.ok) throw new Error(`sub-agents unavailable (${res.status})`);
   const body = (await res.json()) as { agents?: DiscoveredAgent[] };
   return Array.isArray(body.agents) ? body.agents : [];
@@ -310,13 +369,44 @@ function pathTitle(path: string): string {
 
 /** A discovered agent's own steps, folded by the same reducer as the thread. */
 function discoveredBlocks(agent: DiscoveredAgent): TurnBlock[] {
+  if (!agent.events?.length) return [];
+  const previous = reduced.get(agent.events);
+  if (previous) return previous;
   const scratch = "discovered";
   const events: AgentChatEvent[] = [
     { seq: 0, ts_ms: agent.started_ms, kind: "turn_started", payload: { turn_id: scratch } } as AgentChatEvent,
     ...agent.events.map((event) => ({ ...event, seq: 0, payload: { ...event.payload, turn_id: scratch } })),
   ];
   const turn = reduceEvents(EMPTY_TIMELINE, events).items.find((item): item is TurnItem => item.type === "turn");
-  return turn?.blocks ?? [];
+  const blocks = turn?.blocks ?? [];
+  reduced.set(agent.events, blocks);
+  return blocks;
+}
+
+// Re-use the same immutable transcript when its parent streams another token.
+const reduced = new WeakMap<AgentChatEvent[], TurnBlock[]>();
+
+/** Attach a transcript only while its owner is on screen. Keep nested agents
+ * and live approvals even when the file only contains the agent's own steps. */
+export function withTranscript(entry: SubagentEntry | null, full?: DiscoveredAgent | null): SubagentEntry | null {
+  if (!entry || !full || !full.thread_id || entry.block.subagent?.threadId !== full.thread_id) return entry;
+  const history = discoveredBlocks(full);
+  const extras = entry.blocks.filter((block) => block.kind === "tool" && (block.subagent || block.approval || block.question || block.credential));
+  const known = new Set(extras.map((block) => block.kind === "tool" ? block.callId : ""));
+  const blocks = history.length >= entry.blocks.length - extras.length && history.length
+    ? [...history.filter((block) => block.kind !== "tool" || !known.has(block.callId)), ...extras]
+    : entry.blocks;
+  const prompt = entry.prompt || text(full.prompt);
+  return {
+    ...entry, blocks,
+    prompt,
+    promptEncrypted: !prompt && Boolean(entry.promptEncrypted || full.prompt_encrypted),
+    model: entry.model || modelName(full.model ?? ""),
+    summary: entry.summary || full.summary,
+    streamed: blocks.length > 0,
+    toolUses: entry.toolUses ?? blocks.filter((block) => block.kind === "tool").length,
+    finishedMs: entry.finishedMs ?? (entry.status === "running" ? null : full.updated_ms),
+  };
 }
 
 function findThread(blocks: TurnBlock[], threadId: string): boolean {
@@ -364,6 +454,7 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
       const turn = next[turnIndex] as TurnItem;
       const patched = patchThread(turn.blocks, agent.thread_id, (b) => {
         const sub = b.subagent!;
+        const prompt = text(sub.prompt) || taskPrompt(record(b.input)) || text(agent.prompt);
         return {
           ...b,
           subagent: {
@@ -371,10 +462,13 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
             description: sub.description || pathTitle(agent.path) || agent.nickname,
             agentType: sub.agentType || (agent.role && agent.role !== "default" ? agent.role : ""),
             model: sub.model || agent.model || "",
-            prompt: sub.prompt || agent.prompt || "",
+            prompt,
+            promptEncrypted: !prompt && Boolean(sub.promptEncrypted || agent.prompt_encrypted),
             blocks: blocks.length >= sub.blocks.length ? blocks : sub.blocks,
             summary: agent.summary || sub.summary,
-            status: sub.status === "running" && status !== "running" ? status : sub.status,
+            status: (sub.status === "running" && status !== "running")
+              || (sub.status === "stopped" && (status === "done" || status === "failed"))
+              ? status : sub.status,
             finishedMs: sub.finishedMs ?? (status === "running" ? null : agent.updated_ms || null),
           },
         };
@@ -393,7 +487,9 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
       isError: false, durationMs: null, approval: null, startedMs: agent.started_ms,
       subagent: {
         description, agentType, model: agent.model ?? "",
-        prompt: agent.prompt ?? "", background: true, threadId: agent.thread_id, status, summary: agent.summary,
+        prompt: agent.prompt ?? "",
+        promptEncrypted: !text(agent.prompt) && Boolean(agent.prompt_encrypted),
+        background: true, threadId: agent.thread_id, status, summary: agent.summary,
         activity: "", lastTool: "", tokens: null, toolUses: null, durationMs: null,
         startedMs: agent.started_ms, finishedMs: status === "running" ? null : agent.updated_ms || null, blocks,
       },

@@ -25,6 +25,7 @@ without git gets ``git_available=False`` from :func:`inspect` and a readable
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -106,7 +107,13 @@ def _run(
     env["GIT_TERMINAL_PROMPT"] = "0"
     env.setdefault("GIT_EDITOR", "true")
     env["GH_PROMPT_DISABLED"] = "1"
-    command = [program, *args] if program != "git" else ["git", "-c", "core.quotepath=off", *args]
+    from dodaios.core.git_safe import safe_git_prefix
+
+    command = (
+        [program, *args]
+        if program != "git"
+        else [*safe_git_prefix(allow_network=True), *args]
+    )
     try:
         return subprocess.run(
             command,
@@ -125,6 +132,17 @@ def _run(
         raise GitError(f"{name} is not installed.", code="missing") from exc
     except subprocess.TimeoutExpired as exc:
         raise GitError(f"{program} did not answer in time.", code="timeout") from exc
+
+
+def local_only(root: Path) -> bool:
+    """A missing setting permits normal operation. Invalid settings fail closed."""
+    result = _run(["config", "--bool", "--get", "dodaios.localOnly"], root)
+    return result.returncode != 1 and (result.returncode != 0 or result.stdout.strip() != "false")
+
+
+def require_remote_access(root: Path) -> None:
+    if local_only(root):
+        raise GitError("Remote operations are disabled for this repository.", code="local_only")
 
 
 def _reason(result: subprocess.CompletedProcess[str]) -> str:
@@ -216,6 +234,7 @@ class RepoInfo:
     git_available: bool = True
     gh_available: bool = False
     is_repo: bool = False
+    local_only: bool = False
     root: str = ""
     # The main checkout (the one that owns ``.git``) — equal to ``root`` unless
     # the folder is inside a linked worktree.
@@ -279,12 +298,48 @@ def _common_dir(folder: Path) -> Path | None:
     return Path(text) if result.returncode == 0 and text else None
 
 
+def _common_dir_on_disk(folder: Path) -> Path | None:
+    """The shared git dir of a checkout ROOT, read from the files git wrote there.
+
+    Asking ``rev-parse`` costs a process start per folder, tens of milliseconds
+    on Windows, and opening a workspace on a fresh worktree asked twice before
+    its grid could be drawn. Only the two layouts git itself writes are read: a
+    ``.git`` directory (a main checkout), or a ``.git`` file naming the
+    checkout's own git dir, whose ``commondir`` names the shared one (a linked
+    worktree; without it, as for a submodule, that dir is the shared one). A
+    subfolder of a checkout, or anything else, answers None and git is asked.
+    """
+    dot_git = folder / ".git"
+    try:
+        if dot_git.is_dir():
+            common = dot_git
+        elif dot_git.is_file():
+            pointer = dot_git.read_text(encoding="utf-8").strip()
+            if not pointer.startswith("gitdir:"):
+                return None
+            # An absolute target replaces ``folder`` in the join.
+            common = folder / pointer[len("gitdir:") :].strip()
+            shared = common / "commondir"
+            if shared.is_file():
+                common = common / shared.read_text(encoding="utf-8").strip()
+        else:
+            return None
+        return common if (common / "objects").is_dir() else None
+    except (OSError, ValueError):  # unreadable or not text: git decides instead
+        return None
+
+
 def same_repository(folder: str | Path, other: str | Path) -> bool:
     """True when both folders are checkouts of ONE repository (e.g. a worktree of it)."""
     a, b = Path(folder).expanduser(), Path(other).expanduser()
-    if not a.is_dir() or not b.is_dir() or not git_available():
+    if not a.is_dir() or not b.is_dir():
         return False
-    common_a, common_b = _common_dir(a), _common_dir(b)
+    common_a, common_b = _common_dir_on_disk(a), _common_dir_on_disk(b)
+    if common_a is None or common_b is None:
+        if not git_available():
+            return False
+        common_a = common_a or _common_dir(a)
+        common_b = common_b or _common_dir(b)
     return common_a is not None and common_b is not None and _same_path(common_a, common_b)
 
 
@@ -384,6 +439,7 @@ def inspect(folder: str | Path) -> RepoInfo:
         return info
     info.is_repo = True
     info.root = str(root)
+    info.local_only = local_only(root)
 
     # No optional locks: this is read while agents run their own git here.
     status = _run(
@@ -403,30 +459,7 @@ def inspect(folder: str | Path) -> RepoInfo:
             info.insertions = int(plus.group(1)) if plus else 0
             info.deletions = int(minus.group(1)) if minus else 0
 
-    refs = _run(
-        [
-            "for-each-ref",
-            "--sort=-committerdate",
-            f"--count={_MAX_BRANCHES}",
-            "--format=%(refname:short)%09%(upstream:short)%09%(committerdate:unix)%09%(worktreepath)",
-            "refs/heads",
-        ],
-        root,
-    )
-    if refs.returncode == 0:
-        for line in refs.stdout.splitlines():
-            name, upstream, stamp, tree = ([*line.split("\t"), "", "", ""])[:4]
-            if not name:
-                continue
-            info.branches.append(
-                Branch(
-                    name=name,
-                    current=name == info.branch,
-                    upstream=upstream,
-                    committed_at=int(stamp) if stamp.isdigit() else 0,
-                    worktree=str(Path(tree)) if tree else "",
-                )
-            )
+    info.branches = _local_branches(root, info.branch)
     remote_refs = _run(
         ["for-each-ref", f"--count={_MAX_BRANCHES}", "--format=%(refname:short)", "refs/remotes"],
         root,
@@ -441,16 +474,71 @@ def inspect(folder: str | Path) -> RepoInfo:
     if remotes.returncode == 0:
         info.remotes = remotes.stdout.split()
 
+    _read_worktrees(root, info)
+    info.default_branch = _default_branch(root, info.branches, info.branch)
+    info.suggested_branch = suggest_branch_name(root)
+    info.worktree_dir = str(worktree_path(Path(info.main_root), info.suggested_branch))
+    info.github_repo = _detect_github_repo(root)
+    return info
+
+
+def _local_branches(root: Path, current: str) -> list[Branch]:
+    """The newest local branches, each with the checkout it is open in, if any."""
+    refs = _run(
+        [
+            "for-each-ref",
+            "--sort=-committerdate",
+            f"--count={_MAX_BRANCHES}",
+            "--format=%(refname:short)%09%(upstream:short)%09%(committerdate:unix)%09%(worktreepath)",
+            "refs/heads",
+        ],
+        root,
+    )
+    branches: list[Branch] = []
+    if refs.returncode == 0:
+        for line in refs.stdout.splitlines():
+            name, upstream, stamp, tree = ([*line.split("\t"), "", "", ""])[:4]
+            if not name:
+                continue
+            branches.append(
+                Branch(
+                    name=name,
+                    current=name == current,
+                    upstream=upstream,
+                    committed_at=int(stamp) if stamp.isdigit() else 0,
+                    worktree=str(Path(tree)) if tree else "",
+                )
+            )
+    return branches
+
+
+def _read_worktrees(root: Path, info: RepoInfo) -> None:
+    """Fill ``info``'s worktree list, main checkout and whether ``root`` is linked."""
     trees = _run(["worktree", "list", "--porcelain"], root)
     if trees.returncode == 0:
         info.worktrees = _parse_worktrees(trees.stdout, root)
     main = next((tree for tree in info.worktrees if tree.main), None)
     info.main_root = main.path if main else str(root)
     info.is_worktree = main is not None and not _same_path(main.path, root)
-    info.default_branch = _default_branch(root, info.branches, info.branch)
-    info.suggested_branch = suggest_branch_name(root)
-    info.worktree_dir = str(worktree_path(Path(info.main_root), info.suggested_branch))
-    info.github_repo = _detect_github_repo(root)
+
+
+def _layout(root: Path) -> RepoInfo:
+    """The part of :func:`inspect` that :func:`prepare` reads: branches and checkouts.
+
+    ``inspect`` serves the Git panel, so it also walks the whole working tree
+    (``status``), diffs it and asks for remotes, the default branch and a free
+    branch name: ten git processes, about 0.1 s on a 20 000-file repository
+    before the worktree itself was even started, and far more on Windows,
+    where every process start is slow. A new workspace on a worktree waited
+    for all of it in front of its dialog; three of those processes answer this.
+    """
+    info = RepoInfo(folder=str(root), is_repo=True, root=str(root))
+    head = _run(["symbolic-ref", "--quiet", "--short", "HEAD"], root)
+    # Detached (or unreadable) reads as no branch, as ``status`` reports it.
+    info.branch = head.stdout.strip() if head.returncode == 0 else ""
+    info.detached = not info.branch
+    info.branches = _local_branches(root, info.branch)
+    _read_worktrees(root, info)
     return info
 
 
@@ -537,6 +625,24 @@ def _valid_branch(root: Path, branch: str) -> str:
 def worktree_path(main_root: Path, branch: str) -> Path:
     """``<repo>/.worktrees/<branch with / as ->`` — one level, never nested."""
     return main_root / WORKTREE_DIR / normalize_branch(branch).replace("/", "-")
+
+
+def _new_worktree_target(root: Path, branch: str) -> Path:
+    """Create checkouts only in the repository's own worktree directory."""
+    from dodaios.platform.approved_paths import approved_path
+
+    try:
+        checkout = root.resolve(strict=True)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise GitError("Cannot resolve the worktree directory.", code="invalid") from exc
+    parent = checkout / WORKTREE_DIR
+    proposed = worktree_path(checkout, branch)
+    if proposed.parent != parent:
+        raise GitError("Invalid worktree directory.", code="invalid")
+    target = approved_path(proposed, (checkout,), allow_missing=True)
+    if target is None or target != proposed:
+        raise GitError("Invalid worktree directory.", code="invalid")
+    return target
 
 
 def _exclude_worktree_dir(root: Path) -> None:
@@ -631,7 +737,84 @@ def _require_commit(root: Path) -> None:
         )
 
 
-def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: str = "") -> Prepared:
+def _read_active_preview_registry(main_root: Path) -> dict[str, Any] | None:
+    """Return the local-preview registry when ``main`` matches its managed tip, else ``None``."""
+    common = _run(["rev-parse", "--path-format=absolute", "--git-common-dir"], main_root)
+    if common.returncode != 0 or not common.stdout.strip():
+        return None
+    git_dir = Path(common.stdout.strip())
+    if not git_dir.is_absolute():
+        return None
+    try:
+        directory = git_dir.resolve(strict=True)
+        reg_path = (directory / "dodaios-local-main.json").resolve(strict=True)
+        if reg_path.parent != directory or not reg_path.is_file():
+            return None
+        reg = json.loads(reg_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None  # Most repositories have no managed previews.
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.debug(
+            "Agentic IDE git: ignoring unreadable preview registry in {}: {}", git_dir, exc
+        )
+        return None
+    if not isinstance(reg, dict) or not reg.get("branches"):
+        return None
+    managed_tip = str(reg.get("managed_tip") or "")
+    main_head = _run(["rev-parse", "--verify", "--quiet", "refs/heads/main"], main_root)
+    if not managed_tip or main_head.returncode != 0 or main_head.stdout.strip() != managed_tip:
+        return None
+    return reg
+
+
+def _first_valid_commit(main_root: Path, candidates: tuple[str, ...]) -> str | None:
+    for candidate in candidates:
+        if not candidate:
+            continue
+        probe = _run(["rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}"], main_root)
+        if probe.returncode == 0:
+            return candidate
+    return None
+
+
+def _managed_preview_worktree_base(main_root: Path, info: RepoInfo, base_ref: str) -> str:
+    """Cut new IDE worktrees off ``origin/main`` when local ``main`` holds active preview merges.
+
+    Without this, starting a second parallel worktree chat from ``main`` while
+    ``dodaios-local-main.json`` tracks unapproved preview merges would bake chat 1's
+    unapproved commits into chat 2's pull request.
+    """
+    fallback = base_ref or "HEAD"
+    wants_main = base_ref == "main" or (base_ref in ("", "HEAD") and info.branch == "main")
+    if not wants_main:
+        return fallback
+    if local_only(main_root):
+        return fallback
+    reg = _read_active_preview_registry(main_root)
+    if reg is None:
+        return fallback
+    resolved = _first_valid_commit(main_root, ("origin/main", str(reg.get("base_sha") or "")))
+    return resolved or fallback
+
+
+def _worktree_setup_message(target: Path, main_root: Path, name: str) -> str:
+    from dodaios.agentic_ide.project_scripts import run_worktree_setup
+
+    setup_res = run_worktree_setup(target, source_root=main_root)
+    if setup_res.source and setup_res.steps:
+        if setup_res.ok:
+            return f"Created a worktree for {name} and ran setup from {setup_res.source}."
+        return (
+            f"Created a worktree for {name}, but setup from {setup_res.source} "
+            "exited with an error."
+        )
+    return f"Created a worktree for {name}."
+
+
+def prepare(
+    folder: str | Path, mode: PrepareMode, *, branch: str = "", base: str = "",
+    run_setup: bool = True,
+) -> Prepared:
     """Do the git half of opening a workspace/agent in ``folder``; say where to run it."""
     path = _folder(folder)
     if mode == "current":
@@ -647,7 +830,7 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
 
     if mode == "open_worktree":
         # `branch` names the worktree's branch, or `base` its path.
-        info = inspect(root)
+        info = _layout(root)
         wanted = normalize_branch(branch)
         for tree in info.worktrees:
             if (wanted and tree.branch == wanted) or (base and _same_path(tree.path, base)):
@@ -686,7 +869,7 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
 
     if mode == "new_worktree":
         _require_commit(root)
-        info = inspect(root)
+        info = _layout(root)
         main_root = Path(info.main_root or root)
         existing = next((b for b in info.branches if b.name == name), None)
         if existing and existing.worktree:
@@ -697,7 +880,7 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
                 branch=name,
                 message=f"{name} is already checked out in {target} — opened that.",
             )
-        target = worktree_path(main_root, name)
+        target = _new_worktree_target(main_root, name)
         if target.exists():
             raise GitError(
                 f"The folder {target} already exists — pick another name.", code="exists"
@@ -707,14 +890,15 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
         if existing:
             args = ["worktree", "add", str(target), name]
         else:
-            args = ["worktree", "add", "-b", name, str(target), base_ref or "HEAD"]
+            start_ref = _managed_preview_worktree_base(main_root, info, base_ref)
+            args = ["worktree", "add", "-b", name, str(target), start_ref]
         _ok(args, main_root, what="create the worktree")
         logger.info("Agentic IDE git: created worktree {} on {}", target, name)
         return Prepared(
             folder=str(_sub_folder(path, root, target)),
             branch=name,
             created=True,
-            message=f"Created a worktree for {name}.",
+            message=_worktree_setup_message(target, main_root, name) if run_setup else "",
         )
     raise GitError(f"Unknown git option {mode!r}.", code="invalid")
 
@@ -745,6 +929,7 @@ def push(folder: str | Path, branch: str = "") -> str:
     info = inspect(path)
     if not info.is_repo:
         raise GitError(f"{path.name} is not a git repository.", code="not_repo")
+    require_remote_access(path)
     other = normalize_branch(branch)
     if other and other != info.branch:
         return _push_other(info, other)
@@ -805,6 +990,7 @@ def pull(folder: str | Path, *, rebase: bool = False) -> str:
             f"{info.branch} has no branch on the remote to pull from.", code="no_upstream"
         )
     root = Path(info.root)
+    require_remote_access(root)
     if not rebase:
         # --no-rebase: a configured pull.rebase must not turn this into a rewrite.
         result = _run(["pull", "--ff-only", "--no-rebase"], root, timeout=_NETWORK_TIMEOUT_S)
@@ -1002,16 +1188,20 @@ def fetch(folder: str | Path) -> None:
     root = repo_root(path)
     if root is None:
         raise GitError(f"{path.name} is not a git repository.", code="not_repo")
+    require_remote_access(root)
     _ok(["fetch", "--all", "--prune"], root, timeout=_NETWORK_TIMEOUT_S, what="fetch")
 
 
-def create_pull_request(folder: str | Path, *, title: str = "", draft: bool = False) -> str:
+def create_pull_request(
+    folder: str | Path, *, title: str = "", body: str = "", draft: bool = False
+) -> str:
     """Push if needed, then open a PR with the GitHub CLI. Returns its URL."""
+    path = _folder(folder)
+    require_remote_access(path)
     if not gh_available():
         raise GitError(
             "Install the GitHub CLI (gh) to open pull requests from here.", code="missing"
         )
-    path = _folder(folder)
     info = inspect(path)
     if not info.is_repo or not info.branch:
         raise GitError("Check out a branch before opening a pull request.", code="detached")
@@ -1022,7 +1212,14 @@ def create_pull_request(folder: str | Path, *, title: str = "", draft: bool = Fa
     if not info.upstream or info.ahead:
         push(path)
     args = ["pr", "create", "--base", info.default_branch, "--head", info.branch]
-    args += ["--title", title.strip(), "--body", ""] if title.strip() else ["--fill"]
+    clean_title = title.strip()
+    clean_body = body.strip()
+    if clean_title:
+        args += ["--title", clean_title, "--body", clean_body]
+    elif clean_body:
+        args += ["--fill", "--body", clean_body]
+    else:
+        args += ["--fill"]
     if draft:
         args.append("--draft")
     result = _run(args, Path(info.root), timeout=_NETWORK_TIMEOUT_S, program="gh")

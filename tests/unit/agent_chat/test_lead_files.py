@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -13,6 +14,11 @@ from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.ui.web.agent_chat_routes import router
+
+
+@pytest.fixture(autouse=True)
+def _approved_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [tmp_path])
 
 
 def _file(folder: Path, name: str, mtime: int, body: str = "x") -> Path:
@@ -67,7 +73,7 @@ def test_a_vanished_file_is_not_replaced_by_one_of_the_same_name(
 ) -> None:
     elsewhere = _file(tmp_path, "report.pdf", 1_000)
     # The opener would find a file of that name in the person's folders.
-    monkeypatch.setattr(lead_files, "prepare_chat_open", lambda raw: elsewhere)
+    monkeypatch.setattr(lead_files, "prepare_chat_open", lambda raw, **kwargs: elsewhere)
     assert lead_files.handed_over([(1, "[report](/gone/away/report.pdf)")]) == []
 
 

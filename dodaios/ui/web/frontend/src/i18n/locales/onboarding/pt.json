@@ -10,10 +10,8 @@
     },
     "name": {
       "pill": "Nome",
-      "title": "Olá! Como gostarias de me chamar?",
-      "lede": "Escolhe o nome que quiseres. É também a minha palavra de ativação: diz-a em voz alta e eu fico a ouvir. Podes alterá-lo a qualquer momento nas Definições.",
-      "label": "Nome do assistente",
-      "placeholder": "Escreve um nome…"
+      "title": "Conheça o Dodaios",
+      "lede": "Diga “Dodaios” para iniciar uma conversa. Ative a detecção local na etapa de voz ou use o atalho de chamada."
     },
     "connect": {
       "pill": "Ligar",
@@ -87,7 +85,7 @@
         "voice": "Preferes falar? Isto é o chat de voz. Clica na barra, diz a tua palavra de ativação ou prime o teu atalho de Chamada e depois fala. A onda mostra quem está a falar.",
         "ide": "O IDE agêntico executa agentes de programação como o Claude Code e o Codex em terminais reais, nos teus próprios projetos. Escreve-lhes diretamente ou deixa {name} orientá-los por voz.",
         "plugins": "Os plugins ligam {name} às aplicações que usas: email, calendário, notas, casa inteligente e muito mais. Cada um torna-se uma nova ferramenta, e tudo o que envia ou altera algo pede-te autorização primeiro.",
-        "wake": "A tua palavra de ativação está aqui nas Definições. Diz \"Olá {name}\" e {name} fica a ouvir. Altera a palavra, escolhe o idioma ou testa-a a qualquer momento.",
+        "wake": "Ativa aqui a deteção local e diz «Dodaios» para iniciar uma conversa. Também podes verificar o modelo e o microfone.",
         "done": "E a visita termina aqui! Fala com {name} sempre que quiseres e, se alguma vez ficares sem saber o que fazer, basta perguntar. Definições → Aplicação repete este guia."
       }
     },

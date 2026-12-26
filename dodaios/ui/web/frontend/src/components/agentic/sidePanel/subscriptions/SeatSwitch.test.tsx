@@ -4,12 +4,17 @@ import {
   fetchAgentAccounts,
   fetchAgentUsage,
   fetchAutoSwitch,
+  fetchLimitResume,
   fetchModelFallback,
+  fetchProviderFailover,
   switchSeat,
   updateAutoSwitch,
+  updateLimitResume,
   updateModelFallback,
+  updateProviderFailover,
   type AgentAccount,
   type AutoSwitchState,
+  type ProviderFailoverState,
 } from "@/lib/agentAccountsApi";
 import { useEventStore } from "@/store/events";
 import { SubscriptionsTab } from "./SubscriptionsTab";
@@ -21,10 +26,14 @@ vi.mock("@/lib/agentAccountsApi", async () => {
     fetchAgentAccounts: vi.fn(),
     fetchAgentUsage: vi.fn(),
     fetchAutoSwitch: vi.fn(),
+    fetchLimitResume: vi.fn(),
     fetchModelFallback: vi.fn(),
+    fetchProviderFailover: vi.fn(),
     switchSeat: vi.fn(),
     updateAutoSwitch: vi.fn(),
+    updateLimitResume: vi.fn(),
     updateModelFallback: vi.fn(),
+    updateProviderFailover: vi.fn(),
   };
 });
 
@@ -74,12 +83,60 @@ const STATE: AutoSwitchState = {
   ],
 };
 
+const FAILOVER_STATE: ProviderFailoverState = {
+  enabled: false,
+  order: ["codex", "claude"],
+  thresholds: { codex: 90, claude: 95 },
+  weekly_thresholds: {},
+  return_policy: "stay",
+  wait_if_reset_under_s: 180,
+  platforms: [
+    {
+      platform: "codex",
+      runner: "codex-cli",
+      display_name: "Codex",
+      connected_subscription: true,
+      spent_percent: 42,
+      weekly_percent: 20,
+      threshold: 90,
+      weekly_threshold: null,
+      exhausted_until: null,
+      available: true,
+    },
+    {
+      platform: "claude",
+      runner: "claude-cli",
+      display_name: "Claude Code",
+      connected_subscription: true,
+      spent_percent: 15,
+      weekly_percent: 10,
+      threshold: 95,
+      weekly_threshold: null,
+      exhausted_until: null,
+      available: true,
+    },
+  ],
+  preview: [
+    {
+      from_platform: "codex",
+      from_label: "Codex",
+      next_platform: "claude",
+      next_label: "Claude Code",
+      next_model: "claude-fable-5-2",
+      next_spent_percent: 15,
+    },
+  ],
+  events: [],
+};
+
 beforeEach(() => {
   useEventStore.setState({ activeSection: "agentic-ide" });
   vi.mocked(fetchAgentAccounts).mockResolvedValue(ACCOUNTS);
   vi.mocked(fetchAgentUsage).mockResolvedValue({ accounts: [], ttl_seconds: 60, generated_at: 0 });
   vi.mocked(fetchAutoSwitch).mockResolvedValue(STATE);
+  vi.mocked(fetchLimitResume).mockResolvedValue({ enabled: false });
   vi.mocked(fetchModelFallback).mockResolvedValue({ enabled: true, chains: { "claude-cli": ["claude-fable-5-2", "claude-opus-5-5"] } });
+  vi.mocked(fetchProviderFailover).mockResolvedValue(FAILOVER_STATE);
 });
 
 afterEach(() => {
@@ -89,6 +146,8 @@ afterEach(() => {
   vi.mocked(fetchAutoSwitch).mockReset();
   vi.mocked(switchSeat).mockReset();
   vi.mocked(updateAutoSwitch).mockReset();
+  vi.mocked(fetchProviderFailover).mockReset();
+  vi.mocked(updateProviderFailover).mockReset();
 });
 
 async function rows() {
@@ -155,6 +214,27 @@ describe("seat switching in the Subscriptions tab", () => {
     fireEvent.click(toggle);
     await waitFor(() => expect(updateModelFallback).toHaveBeenCalledWith(false));
     await waitFor(() => expect(screen.getByTestId("model-fallback-toggle").getAttribute("aria-checked")).toBe("false"));
+  });
+
+  it("lets limited threads go on by themselves", async () => {
+    vi.mocked(updateLimitResume).mockResolvedValue({ enabled: true });
+    await rows();
+    fireEvent.click(await screen.findByTestId("limit-resume-toggle"));
+    await waitFor(() => expect(updateLimitResume).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(screen.getByTestId("limit-resume-toggle").getAttribute("aria-checked")).toBe("true"));
+  });
+
+  it("enables cross-provider failover and renders per-provider thresholds and preview", async () => {
+    vi.mocked(updateProviderFailover).mockResolvedValue({ ...FAILOVER_STATE, enabled: true });
+    await rows();
+    const toggle = await screen.findByTestId("provider-failover-toggle");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(updateProviderFailover).toHaveBeenCalledWith({ enabled: true }));
+    await screen.findByTestId("provider-failover-details");
+    expect(screen.getByTestId("provider-threshold-row-codex")).toBeTruthy();
+    expect(screen.getByTestId("provider-threshold-row-claude")).toBeTruthy();
+    expect(screen.getByTestId("provider-failover-preview").textContent).toContain("Codex → Claude Code");
   });
 
   it("draws no switching UI on a backend without the feature", async () => {

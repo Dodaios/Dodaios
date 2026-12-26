@@ -26,6 +26,7 @@ import { AlertTriangle, CheckCircle2, CircleHelp, PowerOff, X } from "lucide-rea
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useDocumentVisible } from "@/hooks/useDocumentVisible";
+import { useSocketAwarePoll } from "@/lib/socketAwarePoll";
 import {
   fetchPaneNotifications,
   type PaneNotification,
@@ -40,6 +41,9 @@ import {
  * as a bug long before anyone worked out it was only slower.
  */
 export const NOTICE_POLL_MS = 5_000;
+
+/** Backend notices that mean the notification list changed. */
+const NOTICE_TOPICS = ["ide_notifications"] as const;
 
 /** Waved away by hand — kept out of the DOM, kept in the bell. */
 const dismissedIds = new Set<string>();
@@ -96,13 +100,12 @@ export function VoiceBubbleNotice({
   const [dismissals, setDismissals] = useState(0);
   const documentVisible = useDocumentVisible();
 
-  useEffect(() => {
-    if (!documentVisible) return;
-    let cancelled = false;
-    const read = async () => {
+  // Every 5 s while the socket is down; while it is live the backend says when
+  // the list changed (ADR-0049, item 7) and this reads at most every 30 s.
+  const readNow = useSocketAwarePoll(
+    async () => {
       try {
         const state = await fetchPaneNotifications();
-        if (cancelled) return;
         // Newest first, so the first survivor of the two filters IS the newest
         // thing the user has not seen.
         setEntry(
@@ -111,16 +114,15 @@ export function VoiceBubbleNotice({
       } catch {
         // A warming backend or a dropped request keeps whatever is on screen.
         // Blinking an error at somebody who is mid-sentence would be worse
-        // than being five seconds behind, and the next tick corrects it.
+        // than being a few seconds behind, and the next read corrects it.
       }
-    };
-    void read();
-    const timer = window.setInterval(() => void read(), NOTICE_POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [documentVisible, dismissals]);
+    },
+    { fastMs: NOTICE_POLL_MS, enabled: documentVisible, topics: NOTICE_TOPICS },
+  );
+  // A dismissal lets the next entry, if any, take the slot at once.
+  useEffect(() => {
+    if (dismissals > 0) readNow();
+  }, [dismissals, readNow]);
 
   const dismiss = useCallback(() => {
     setEntry((current) => {

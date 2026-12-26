@@ -10,14 +10,14 @@ const roster = (): RosterData => ({
 });
 
 describe("withLeadName", () => {
-  it("names the lead after the wake phrase and leaves others alone", () => {
+  it("uses the supplied lead label and leaves others alone", () => {
     const names = withLeadName(roster(), "George").agents.map((a) => a.name);
     expect(names).toEqual(["George", "Mailer"]);
   });
 
-  it("keeps the row name while only the neutral fallback is known", () => {
+  it("replaces legacy names with Dodaios before the first response", () => {
     const data = roster();
-    expect(withLeadName(data, "Assistant")).toBe(data);
-    expect(withLeadName(data, "  ")).toBe(data);
+    expect(withLeadName(data, "Assistant").agents[0].name).toBe("Dodaios");
+    expect(withLeadName(data, "  ").agents[0].name).toBe("Dodaios");
   });
 });
