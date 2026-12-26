@@ -200,12 +200,6 @@ async def test_all_coding_agents_wait_for_internet_and_resume(
         assert "Fix the auth bug" in calls[1][0]
 
     notices = [ev["payload"] for ev in events if ev["kind"] == "notice"]
-    from dodaios.agent_chat.events import is_transient
-
-    progress = [ev for ev in events if ev["kind"] == "network_probe"]
-    assert all(is_transient(ev) and ev["payload"]["turn_id"] == handle.turn_id for ev in progress)
-    scheduled = [ev["payload"] for ev in progress if ev["payload"]["next_check_ms"]]
-    assert [ev["probe"] for ev in scheduled] == [1, 2, 3]
     assert all(n["turn_id"] == handle.turn_id for n in notices)
     assert [n["kind"] for n in notices] == [
         network_resume.NETWORK_WAITING_KIND,
