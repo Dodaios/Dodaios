@@ -1,18 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentChatProvider, AgentChatSession } from "@/lib/agentChatApi";
+import type { AgentChatProvider } from "@/lib/agentChatApi";
 import type { CloudCapability } from "@/lib/agentCloudApi";
 import type { NoticeItem } from "@/components/agentchat/reduce";
-
-const cloudApi = vi.hoisted(() => ({
-  fetchSessionCloudStatus: vi.fn(),
-  fetchSessionCloudDiff: vi.fn(),
-  applySessionCloudResult: vi.fn(),
-}));
-vi.mock("@/lib/agentCloudApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/agentCloudApi")>()),
-  ...cloudApi,
-}));
 
 const computers = vi.hoisted(() => ({ rows: [] as unknown[] }));
 vi.mock("@/hooks/useComputers", async (importOriginal) => ({
@@ -20,7 +10,7 @@ vi.mock("@/hooks/useComputers", async (importOriginal) => ({
   useComputerChoiceList: () => ({ computers: computers.rows, loaded: true }),
 }));
 
-import { ThreadCloudBar } from "./ThreadCloudBar";
+import { computersApi } from "@/lib/computersApi";
 import { MOVE_HERE, ThreadMachineChip } from "./ThreadMachineChip";
 import { THREAD_MOVED_KIND, ThreadMovedLine, threadMovedText } from "./ThreadNoticeLines";
 
@@ -35,27 +25,9 @@ const CLOUD: CloudCapability = {
   continues_locally: true,
 };
 
-const CLOUD_ONLY: CloudCapability = { ...CLOUD, label: "Task Cloud", continues_locally: false };
-
 function provider(cloud: CloudCapability | null): Pick<AgentChatProvider, "id" | "cloud"> {
   return { id: "agent", cloud };
 }
-
-const session = {
-  session_id: "s-1",
-  title: "Cloud thread",
-  provider: "agent",
-  model: "",
-  effort: "",
-  cwd: "/repo",
-  permission_mode: "",
-  computer_id: "cloud",
-  vendor_session: "session_01ABC",
-  created_ms: 0,
-  updated_ms: 0,
-  message_count: 2,
-  preview: "",
-} as AgentChatSession;
 
 function notice(data: Record<string, unknown>): NoticeItem {
   return {
@@ -71,9 +43,6 @@ beforeEach(() => {
     { id: "vps-1", name: "Build box", enabled: true, health: { status: "online" } },
     { id: "vps-2", name: "GPU box", enabled: true, health: { status: "online" } },
   ];
-  cloudApi.fetchSessionCloudStatus.mockReset().mockResolvedValue({ status: "ready", can_diff: false, can_apply: true });
-  cloudApi.fetchSessionCloudDiff.mockReset();
-  cloudApi.applySessionCloudResult.mockReset();
 });
 
 afterEach(() => cleanup());
@@ -120,28 +89,6 @@ describe("ThreadMachineChip while the agent works", () => {
   });
 });
 
-describe("ThreadCloudBar continue here", () => {
-  it("offers to continue the cloud session on this computer when the cloud allows it", () => {
-    const onContinueHere = vi.fn();
-    render(<ThreadCloudBar session={session} cloud={CLOUD} onContinueHere={onContinueHere} />);
-    fireEvent.click(screen.getByTestId("thread-cloud-continue-here"));
-    expect(onContinueHere).toHaveBeenCalledTimes(1);
-    // The teleport command stays available as an icon button.
-    expect(screen.getByTestId("thread-cloud-apply").getAttribute("aria-label")).toBe("Copy teleport");
-  });
-
-  it("is off while a move already waits", () => {
-    render(<ThreadCloudBar session={{ ...session, pending_move: MOVE_HERE }} cloud={CLOUD} onContinueHere={vi.fn()} />);
-    expect((screen.getByTestId("thread-cloud-continue-here") as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it("is not offered for a cloud whose session cannot come here", () => {
-    render(<ThreadCloudBar session={session} cloud={CLOUD_ONLY} onContinueHere={vi.fn()} />);
-    expect(screen.queryByTestId("thread-cloud-continue-here")).toBeNull();
-    expect(screen.getByTestId("thread-cloud-apply").textContent).toContain("Copy teleport");
-  });
-});
-
 describe("thread_moved notice", () => {
   it("says where the thread runs now and what became of the conversation", () => {
     expect(threadMovedText(notice({ phase: "moved", conversation: "kept", to_kind: "computer", to_name: "Build box" }), t))
@@ -168,4 +115,20 @@ describe("thread_moved notice", () => {
   it("falls back to the backend text for data it does not know", () => {
     expect(threadMovedText(notice({ phase: "moved", conversation: "something-new" }), t)).toBe("Moved (backend text).");
   });
+});
+
+it("checks the selected provider before choosing an automatic thread target", async () => {
+  const options = vi.spyOn(computersApi, "placement").mockResolvedValue({ enabled: true, local_weight: 2 });
+  const choose = vi.spyOn(computersApi, "pickPlacement").mockResolvedValue("vps-2");
+  const change = vi.fn();
+  try {
+    render(<ThreadMachineChip computerId="" onChange={change} draft locked={false} className="" provider={provider(CLOUD)} />);
+    fireEvent.click(screen.getByTestId("thread-machine"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Automatic/ }));
+    await waitFor(() => expect(change).toHaveBeenCalledWith("vps-2"));
+    expect(choose).toHaveBeenCalledWith({ provider: provider(CLOUD).id });
+  } finally {
+    choose.mockRestore();
+    options.mockRestore();
+  }
 });

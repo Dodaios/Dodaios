@@ -81,7 +81,7 @@ describe("ActionLinkCards", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("uses localized fallback titles when the link has no descriptive markdown label", () => {
+  it("omits GitHub PR links because pull requests render natively inline in responses", () => {
     const url = "https://github.com/Dodaios/Dodaios/pull/2223";
     const turn = makeTurn([
       {
@@ -97,10 +97,32 @@ describe("ActionLinkCards", () => {
       },
     ]);
 
+    const { container } = render(<ActionLinkCards turn={turn} />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("renders a compact chip for GitLab merge requests", () => {
+    const url = "https://gitlab.com/acme/web/-/merge_requests/19";
+    const turn = makeTurn([
+      {
+        kind: "tool",
+        callId: "c1",
+        name: "Bash",
+        input: { command: "glab mr create --fill" },
+        output: url,
+        isError: false,
+        durationMs: 100,
+        approval: null,
+        startedMs: 1,
+      },
+    ]);
+
     render(<ActionLinkCards turn={turn} />);
     const card = screen.getByTestId("action-link-card");
-    expect(card.textContent).toContain("#2223");
-    expect(card.textContent).toContain("Dodaios/Dodaios");
+    expect(card.querySelector("article")).toBeNull();
+    expect(card.tagName).toBe("SPAN");
+    expect(card.textContent).toContain("#19");
+    expect(card.textContent).toContain("acme/web");
     fireEvent.click(screen.getByTestId("action-link-open"));
     expect(openExternalUrl).toHaveBeenCalledWith(url);
   });

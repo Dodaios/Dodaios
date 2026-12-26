@@ -242,6 +242,7 @@ export function PageCard({ item, mode = "preview" }: { item: NoticeItem; mode?: 
   const status = liveNode?.step || t("nodes.live.card_building").replace("{name}", () => builder);
   // The page as the agent last left it: a new version draws the preview again.
   const version = liveNode && !building ? `&lv=${liveNode.version}` : "";
+  const revision = item.pageRevision ? `&revision=${encodeURIComponent(item.pageRevision)}` : "";
   const openLabel = `${t("reports.open")}: ${page.title}`;
   const fileName = page.path.split("/").pop() || "page.html";
   return (
@@ -266,7 +267,7 @@ export function PageCard({ item, mode = "preview" }: { item: NoticeItem; mode?: 
             <LazyNodeSkeleton type={nodeType ?? "docs"} />
           </div>
         ) : (
-          <PagePreview src={`${artifactPageUrl(page.slug, page.path)}?theme=${theme}${touched ? `&v=${touched}` : ""}${version}`} title={page.title} />
+          <PagePreview src={`${artifactPageUrl(page.slug, page.path)}?theme=${theme}${touched ? `&v=${touched}` : ""}${version}${revision}`} title={page.title} />
         )}
       </button>
       <footer className="flex items-center gap-3 border-t border-border px-4 py-3">

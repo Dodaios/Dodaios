@@ -110,7 +110,7 @@ def who_asks(args: dict[str, Any]) -> tuple[str, str, str]:
         return WRITER_LEAD, str(turn.session_id or ""), words
     return (
         WRITER_VOICE,
-        str(args.get("_dispatch_scope") or ""),
+        str(args.get("_conversation_scope") or args.get("_dispatch_scope") or ""),
         str(args.get(WORDS_KEY) or ""),
     )
 
@@ -172,11 +172,20 @@ async def check(
     ``recipients`` are the agents that would receive the brief; the first one
     stands for the order in the record. Never raises.
     """
+    from dodaios.core.chat_turn import current_chat_turn
+
     config = settings_module.current()
     first = recipients[0] if recipients else Recipient()
     order = order_from(args, first, writer=writer, session=session)
+    # A CLI's tool calls can each have a different trace within one request.
+    # Keep revisions conversation-scoped, but reuse a pass only for this input.
+    turn = current_chat_turn.get()
+    retry_scope = str(
+        args.get("_creation_scope") or (turn.turn_id if turn else "") or args.get("_dispatch_scope")
+        or ""
+    )
 
-    gave_up = threading.Event()
+    claim = gate.Claim()
 
     def run(read_repository: bool) -> gate.Decision:
         return gate.review(
@@ -187,18 +196,37 @@ async def check(
             standing=config.standing_rules,
             record=config.record,
             read_repository=read_repository,
-            abandoned=gave_up if read_repository else None,
+            claim=claim if read_repository else None,
+            retry_scope=retry_scope,
         )
 
+    if args.get("_skip_repo_lookup"):
+        # A spoken turn's clock: check the brief on its wording alone without
+        # blocking on repository indexing, git grep, or file peeks.
+        return await asyncio.to_thread(run, False)
+
+    slow = asyncio.ensure_future(asyncio.to_thread(run, True))
     try:
-        return await asyncio.wait_for(asyncio.to_thread(run, True), PASS_DEADLINE_S)
+        # Shielded: the deadline stops the waiting, not the pass, whose answer
+        # may still be the one that counts (below).
+        return await asyncio.wait_for(asyncio.shield(slow), PASS_DEADLINE_S)
     except TimeoutError:
+        if not claim.abandon():
+            # The pass already had its answer and may have taken the brief this
+            # one revises off the waiting list; only it can say so.
+            return await slow
         # The repository could not be read in time (a huge folder, a machine
         # under load). The hand-off does not wait: the brief is checked on its
         # wording alone, and the slow pass, when it ends, counts for nothing.
-        gave_up.set()
+        slow.add_done_callback(_observe_abandoned)
         log.warning("brief hand-off: repository look-up took too long; checking wording only")
         return await asyncio.to_thread(run, False)
+
+
+def _observe_abandoned(done: asyncio.Future[gate.Decision]) -> None:
+    """Log a fault of a pass nobody waits for, instead of an unretrieved-exception warning."""
+    if not done.cancelled() and (error := done.exception()) is not None:
+        log.warning("brief hand-off: an abandoned pass failed", exc_info=error)
 
 
 async def synthesize(
@@ -206,6 +234,7 @@ async def synthesize(
     recipient: Recipient,
     *,
     conversation: Sequence[tuple[str, str]] = (),
+    decisions: Sequence[str] = (),
     attachments: Sequence[str] = (),
     wishes: str = "",
     brain: Any | None = None,
@@ -217,6 +246,7 @@ async def synthesize(
         folder=recipient.folder,
         recipient=recipient,
         conversation=tuple(conversation),
+        decisions=tuple(decisions),
         attachments=tuple(attachments),
         wishes=wishes,
     )
@@ -292,6 +322,11 @@ def delivery_for(
         text = assemble_module.assemble(decision.order, profile, kind=decision.kind)
     if max_chars and len(text) > max_chars:
         text = decision.order.draft.text()
+    advice = decision.kit.advice
+    if advice and advice not in text and (
+        not max_chars or len(text) + len(advice) + 2 <= max_chars
+    ):
+        text = f"{advice}\n\n{text}" if profile.task_last else f"{text}\n\n{advice}"
     choice = effort or decision.kit.effort
     return Delivery(
         text=text,

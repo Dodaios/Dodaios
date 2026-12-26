@@ -480,6 +480,10 @@ def _agentic_ide_history_in_tmp(tmp_path_factory, monkeypatch):  # noqa: ANN001
     monkeypatch.setattr(prompt_history, "_store_dir", lambda: root / "prompt_history")
     monkeypatch.setattr(pane_sessions, "_state_dir", lambda: root / "pane_sessions")
     monkeypatch.setattr(recents, "_temp_roots", list)
+    # Saves the registry staged but had not written yet belong to the test
+    # that made them; left queued they would be written into the next one.
+    with resume_store._PENDING_LOCK:
+        resume_store._PENDING.clear()
     yield root
 
 

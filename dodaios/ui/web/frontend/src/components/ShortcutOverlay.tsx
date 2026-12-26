@@ -81,8 +81,10 @@ function comboTokens(combo: string): string[] {
 function ShortcutRow({ shortcut, isMac }: { shortcut: Shortcut; isMac: boolean }) {
   const t = useT();
   const { config } = useKeybinds();
-  const quickSwitch = useQuickSwitchSettings();
-  const appZoom = useAppZoomSettings();
+  const quickSwitchEnabled = useQuickSwitchSettings((s) => s.enabled);
+  const quickSwitchCombo = useQuickSwitchSettings((s) => s.combo);
+  const appZoomEnabled = useAppZoomSettings((s) => s.enabled);
+  const appZoomBindings = useAppZoomSettings((s) => s.bindings);
   const appChords = useAppChordSettings((s) => s.bindings);
 
   let chord: React.ReactNode;
@@ -90,12 +92,12 @@ function ShortcutRow({ shortcut, isMac }: { shortcut: Shortcut; isMac: boolean }
     // A per-device setting: show what this machine uses, or that it is off.
     const zoomIntent = APP_ZOOM_SETTING_INTENT[shortcut.setting];
     const appChordId = shortcut.setting in appChords ? (shortcut.setting as AppChordId) : null;
-    const on = appChordId ? true : zoomIntent ? appZoom.enabled : quickSwitch.enabled;
+    const on = appChordId ? true : zoomIntent ? appZoomEnabled : quickSwitchEnabled;
     const combo = appChordId
       ? appChords[appChordId]
       : zoomIntent
-        ? appZoom.bindings[zoomIntent]
-        : quickSwitch.combo;
+        ? appZoomBindings[zoomIntent]
+        : quickSwitchCombo;
     chord = on && combo ? (
       zoomIntent || appChordId ? (
         <Chord keys={appZoomCaps(combo)} isMac={false} />

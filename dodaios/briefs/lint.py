@@ -1,17 +1,11 @@
 """The check every brief passes before it leaves.
 
-The rules for a good brief were in the writers' prompts all along, and the
-briefs still carried step lists, suspected causes stated as facts and a "done"
-that named no check: a rule in a prompt is a wish. This check is the same
-rules as code. It reads a finished brief and returns findings; a finding of
-severity ``revise`` goes back to the writer once before the brief is sent
-(``dodaios.briefs.gate``), a ``note`` is only recorded.
-
-Each check is deliberately narrow. A false finding costs the writer one
-revision; a missed fault costs an agent run, which is the case the prompts
-already failed to prevent. Nothing here reads meaning: a check fires on a
-shape (a numbered list of commands, a path that is not on disk, capitals), and
-the message says what to do about it.
+Only real structural and scope hazards hold a brief back once for revision
+(``SEVERITY_REVISE``): missing file paths, unresolved pointers into a
+conversation the agent cannot see, unasked git brakes, and accidental
+read-only/edit inversions. Style and phrasing observations (numbered steps,
+vague words, missing done-when, shouting, etc.) are recorded passively as
+``SEVERITY_NOTE`` so frontier models are never bounced on regex style policing.
 
 The German words below are speech input vocabulary and words a brief may
 carry over from the person, matching data and not prose.
@@ -32,7 +26,7 @@ from dodaios.agentic_ide.task_kind import (
     KIND_REVIEW,
     classify,
 )
-from dodaios.briefs import done, lenses, terms
+from dodaios.briefs import done, terms
 from dodaios.briefs.model import (
     SEVERITY_NOTE,
     SEVERITY_REVISE,
@@ -51,7 +45,11 @@ _LONG_BRIEF_CHARS: Final[int] = 4_500
 
 _POINTER = re.compile(
     r"(?i)\b(?:as (?:we )?(?:discussed|agreed|talked about)|as (?:i|you) (?:said|mentioned|wrote)"
-    r"|as mentioned (?:earlier|before)|(?:see|from|in) (?:the|our) (?:chat|conversation|discussion)"
+    r"|as mentioned (?:earlier|before)"
+    r"|(?:see|from|in) (?:the|our) (?:chat(?!\s+(?:message|messages|view|ui|window|panel|timeline"
+    r"|bubble|bubbles|composer|input|box|screen|header|footer|sidebar|thread|threads|list|history"
+    r"|area|feed|stream|drawer|tab|mode|client|app|page|component|card|cards|bar|chip|chips"
+    r"|layout|viewport|screenshot|screenshots)\b)|conversation|discussion)"
     r"|like (?:yesterday|last time)|(?:same|other) (?:one|thing) as (?:before|yesterday)"
     r"|(?:the|that) (?:bug|issue|problem|thing|idea) (?:from (?:earlier|before|yesterday)"
     r"|we (?:talked|spoke) about)"
@@ -96,6 +94,16 @@ _GIT_BRAKE = re.compile(
 _READ_ONLY = re.compile(
     r"(?i)\b(?:read[- ]only|change nothing|do not change (?:any|the) (?:code|files?)"
     r"|report only|analysis only|make no changes|no (?:code )?changes)\b"
+)
+# Scope clauses can stand alone in a dictated correction. A feature name
+# such as "add an analysis-only tab" must still describe a change.
+_ANALYSIS_ONLY = re.compile(
+    r"(?i)(?:^|[.!?;:,]\s*)(?:"
+    r"(?:analysis|review|report)[- ]only(?=\s*(?:$|[.!?;:,]))"
+    r"|(?:please )?only (?:analy[sz]e|investigate)\b"
+    r"|(?:bitte )?nur (?:analyse|analysieren|untersuchen)\b"  # i18n-allow: input vocab
+    r"|(?:s[oó]lo|apenas|s[oó]) (?:an[aá]lis[ei]s?|analiza|analisa)\b"  # i18n-allow
+    r")"
 )
 # What in the person's words or wishes makes a limit theirs.
 _PERSON_LIMIT = re.compile(
@@ -194,6 +202,8 @@ def kind_of(order: Order) -> str:
         # Without the person's words the draft's own opening verb is all there is.
         return classify(order.draft.task)
     kind = classify(said)
+    if _ANALYSIS_ONLY.search(said):
+        return kind if kind in (KIND_REVIEW, KIND_QUESTION) else KIND_INVESTIGATE
     if kind == KIND_NEUTRAL:
         kind = classify(order.draft.task)
     if (
@@ -320,8 +330,9 @@ def _check_scope_guards(
     add: Any,
 ) -> None:
     """Shared scope guardrails: unasked git brakes and edit/read-only inversions."""
+    limited = _PERSON_LIMIT.search(theirs) or _ANALYSIS_ONLY.search(person)
     brake = _GIT_BRAKE.search(brief)
-    if brake is not None and not _PERSON_LIMIT.search(theirs):
+    if brake is not None and not limited:
         add(
             "git_brake",
             "This holds the agent back from shipping, and neither the person's words nor "
@@ -330,12 +341,14 @@ def _check_scope_guards(
             note=not person,
         )
 
-    read_only = _READ_ONLY.search(brief)
+    # "Invalid input leaves no changes" in a check is a data invariant.
+    # Only the assignment can change the requested mode of work.
+    read_only = _READ_ONLY.search(order.draft.task)
     if (
         read_only is not None
         and person
         and classify(person) == KIND_IMPLEMENT
-        and not _PERSON_LIMIT.search(theirs)
+        and not limited
     ):
         add(
             "read_only_added",
@@ -347,7 +360,7 @@ def _check_scope_guards(
     if (
         person
         and kind in (KIND_INVESTIGATE, KIND_REVIEW, KIND_QUESTION)
-        and _PERSON_LIMIT.search(theirs)
+        and limited
         and read_only is None
         and (ordered := _ORDERS_A_CHANGE.search(order.draft.task))
     ):
@@ -436,6 +449,7 @@ def check(
             "English, and a brief in another language pulls them after it. The agent "
             "answers the person in their language by itself, and their own words are "
             "added verbatim.",
+            note=True,
         )
 
     _check_pointer_and_paths(brief, facts=facts, follow_up=follow_up, add=add)
@@ -453,18 +467,12 @@ def check(
             and not _names_a_start(body, facts)
         ):
             shown = ", ".join(p.path for p in facts.starting_points[:3])
-            # Work on what exists (a defect, a speed problem, a restructuring, a
-            # cause to find) starts somewhere in the code. A new feature may not.
-            about_existing = kind == KIND_INVESTIGATE or any(
-                lens.key in ("defect", "speed", "restructure")
-                for lens in lenses.pick(f"{person}\n{order.draft.task}", kind=kind)
-            )
             add(
                 "no_starting_point",
                 "The brief names no file to start from, and the repository has files that "
                 f"fit the request: {shown}. Name the ones that fit, with the symbol when you "
                 "know it, or write 'Starting point unknown'.",
-                note=not about_existing,
+                note=True,
             )
 
     script = "" if follow_up else _step_script(brief)
@@ -475,6 +483,7 @@ def check(
             "choose the route; keep an order of steps only where the order itself is a "
             "requirement, and say so.",
             script,
+            note=True,
         )
 
     for sentence in terms.unlabelled_guesses(brief)[:2]:
@@ -484,6 +493,7 @@ def check(
             "direction it is handed. Give the symptom, and mark the suspicion as an "
             "unverified hypothesis or leave it out.",
             sentence,
+            note=True,
         )
 
     passage = done.done_part(order.draft.task + "\n\n" + order.draft.context, order.draft.criteria)
@@ -493,12 +503,12 @@ def check(
     if follow_up:
         pass  # the order it continues named the end
     elif kind == KIND_IMPLEMENT and not passage:
-        # A change must say how its end is checked; a question or a review ends in a report.
         add(
             "no_done",
             "The brief does not say when the work is done. Name what the agent can check "
             "itself: the failing case that must pass, the behaviour that must be visible, "
             f"a command and what it shows.{own_check}",
+            note=True,
         )
     elif passage and kind in (KIND_IMPLEMENT, KIND_NEUTRAL) and done.is_generic(passage):
         add(
@@ -507,6 +517,7 @@ def check(
             "the case that fails today and must pass, or what must be visible in the "
             f"running app.{own_check}",
             passage,
+            note=True,
         )
 
     shouted = _SHOUT.findall(brief)
@@ -516,6 +527,7 @@ def check(
             "Capital-letter rules make current models over-apply them. Write each as a "
             "plain sentence with its reason.",
             ", ".join(dict.fromkeys(shouted)),
+            note=True,
         )
 
     reasoning = _REASONING.search(brief)
@@ -525,6 +537,7 @@ def check(
             "Asking a model to show its reasoning can make it refuse or fall back to a "
             "weaker model. Ask for the findings and the evidence for them.",
             reasoning.group(0),
+            note=True,
         )
 
     _check_scope_guards(order, brief, kind=kind, person=person, theirs=theirs, add=add)
@@ -537,6 +550,7 @@ def check(
                 "The receiving model can stop early when it is asked for a plan or status "
                 "updates first. Leave the request out.",
                 plan.group(0),
+                note=True,
             )
 
     vague = terms.vague_left(brief)
@@ -547,7 +561,7 @@ def check(
             "These words leave the agent to guess what is meant: say the fact instead "
             "(which fault, which property, which value).",
             ", ".join(strong[:5]),
-            note=follow_up,
+            note=True,
         )
     elif vague:
         add("left_open", "Say what the list continues with.", ", ".join(vague), note=True)

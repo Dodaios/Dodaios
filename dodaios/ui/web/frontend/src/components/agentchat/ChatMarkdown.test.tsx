@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatMarkdown, mediaKind, normalizeMediaMarkup, safeMediaUrl } from "./ChatMarkdown";
-import { isRemoteMedia, PictureDisplayContext } from "./MediaPreview";
+import { isRemoteMedia, PictureDisplayContext, PictureLayoutContext } from "./MediaPreview";
 
 // The diagram library needs a real layout engine; what it is asked to draw is checked here.
 const renderMermaid = vi.hoisted(() => vi.fn());
@@ -14,14 +14,22 @@ afterEach(() => {
   renderMermaid.mockReset();
 });
 
+async function requestPreview() {
+  const button = await screen.findByTestId("visual-preview");
+  expect(screen.queryByTestId("inline-html-frame")).toBeNull();
+  fireEvent.click(button);
+}
+
 describe("chat visual fences", () => {
   it.each(["HTML", "htm", "text/html"])("previews %s instead of leaving source", async language => {
     render(<ChatMarkdown text={`\`\`\`${language}\n<div>Visual card</div>\n\`\`\``} />);
+    await requestPreview();
     expect((await screen.findByTestId("inline-html-frame")).getAttribute("srcdoc")).toContain("Visual card");
   });
 
   it.each(["SVG", "xml", "image/svg+xml", ""])("previews SVG with the %s label", async language => {
     render(<ChatMarkdown text={`\`\`\`${language}\n<svg width="80" height="40"><rect width="80" height="40"/></svg>\n\`\`\``} />);
+    await requestPreview();
     const frame = await screen.findByTestId("inline-html-frame");
     // Drawn in the sandboxed frame, and able to scale down to the conversation's width.
     expect(frame.getAttribute("srcdoc")).toContain('<svg viewBox="0 0 80 40" width="80" height="40">');
@@ -39,6 +47,7 @@ describe("chat visual fences", () => {
     expect(screen.queryByTestId("inline-html-frame")).toBeNull();
     expect(screen.queryByText(/chart\.png/)).toBeNull();
     rerender(<ChatMarkdown text={text + marker} />);
+    await requestPreview();
     expect((await screen.findByTestId("inline-html-frame")).getAttribute("srcdoc")).toContain(code);
     expect(screen.queryByTestId("rendered-fence-pending")).toBeNull();
   });
@@ -47,6 +56,7 @@ describe("chat visual fences", () => {
     const done = "```svg\n<svg viewBox=\"0 0 4 4\"><title>Done</title></svg>\n```";
     render(<ChatMarkdown text={`${done}\n\nNext:\n\n\`\`\`html\n<div>half`} />);
     expect(await screen.findByTestId("rendered-fence-pending")).toBeTruthy();
+    await requestPreview();
     expect((await screen.findAllByTestId("rendered-fence")).map(fence => fence.getAttribute("data-language"))).toEqual(["svg"]);
   });
 
@@ -57,7 +67,17 @@ describe("chat visual fences", () => {
     expect(screen.queryByTestId("inline-html-frame")).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
     vi.useRealTimers();
+    await requestPreview();
     expect((await screen.findByTestId("inline-html-frame")).getAttribute("srcdoc")).toContain("Never closed");
+  });
+
+  it("requires another click when the markup changes", async () => {
+    const { rerender } = render(<ChatMarkdown text={"```html\n<div>First</div>\n```"} />);
+    await requestPreview();
+    expect(await screen.findByTestId("inline-html-frame")).toBeTruthy();
+    rerender(<ChatMarkdown text={"```html\n<div>Second</div>\n```"} />);
+    expect(screen.queryByTestId("inline-html-frame")).toBeNull();
+    expect(screen.getByTestId("visual-preview")).toBeTruthy();
   });
 
   it("draws a mermaid block as a diagram, with its text behind Source", async () => {
@@ -138,10 +158,38 @@ describe("shared chat media", () => {
     expect(screen.getByRole("link", {name:"Download"})).toBeTruthy();
   });
 
-  it("opens images in an accessible viewer", () => {
-    render(<ChatMarkdown text="![Photo](/api/media/photo.png)" />);
-    fireEvent.click(screen.getByRole("button", {name:"Enlarge Photo"}));
-    expect(within(screen.getByRole("dialog")).getByRole("img").getAttribute("src")).toBe("/api/media/photo.png");
+  it("opens images in an accessible viewer with hover and lightbox download icons instead of a bottom text link", () => {
+    const url = "/api/outputs/chat-media-1/files/tasks/chat/artifacts/files/shot.png/download?disposition=inline";
+    render(<ChatMarkdown text={`![Compact Chat/Grid dropdown card](<${url}>)`} />);
+    const media = screen.getByTestId("chat-media");
+    expect(media.textContent).not.toContain("Download ·");
+    const hoverDownload = screen.getByTestId("chat-media-download");
+    expect(hoverDownload.getAttribute("href")).toBe(url);
+    expect(hoverDownload.getAttribute("download")).toBe("");
+    expect(hoverDownload.getAttribute("aria-label")).toBe("Download · Compact Chat/Grid dropdown card");
+    expect(hoverDownload.className).toContain("not-prose");
+    expect(hoverDownload.textContent).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Enlarge Compact Chat/Grid dropdown card" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("img").getAttribute("src")).toBe(url);
+    const viewerDownload = within(dialog).getByTestId("chat-media-viewer-download");
+    expect(viewerDownload.getAttribute("href")).toBe(url);
+    expect(viewerDownload.getAttribute("download")).toBe("");
+    expect(viewerDownload.getAttribute("aria-label")).toBe("Download · Compact Chat/Grid dropdown card");
+  });
+
+  it("restores the fallback link when a rendered image fails to load and gives data-URL images a clean filename", () => {
+    const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const { rerender } = render(<ChatMarkdown text={`![Chart preview](${pixel})`} />);
+    expect(screen.getByTestId("chat-media-download").getAttribute("download")).toBe("media.png");
+    rerender(<ChatMarkdown text="![Photo](/api/media/photo.png)" />);
+    fireEvent.click(screen.getByRole("button", { name: "Enlarge Photo" }));
+    expect(within(screen.getByRole("dialog")).getByTestId("chat-media-viewer-download").getAttribute("href")).toBe("/api/media/photo.png");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    fireEvent.error(screen.getByRole("img"));
+    expect(screen.queryByTestId("chat-media-actions")).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("cannot be loaded or played");
+    expect(screen.getByRole("link", { name: /Open file/ }).getAttribute("href")).toBe("/api/media/photo.png");
   });
 
   it("lists a picture as its download link where the transcript lists files, and still plays a video", () => {
@@ -323,6 +371,8 @@ describe("a page an answer shows", () => {
     const fetched = vi.fn(async () => new Response(page));
     vi.stubGlobal("fetch", fetched);
     const { container } = render(<ChatMarkdown text={`Here it is:\n\n![Latency report](<${stored}>)`} />);
+    expect(fetched).not.toHaveBeenCalled();
+    await requestPreview();
     const frame = await screen.findByTestId("inline-html-frame");
     expect(fetched).toHaveBeenCalledWith(stored);
     expect(frame.getAttribute("srcdoc")).toContain("<h1>Latency</h1>");
@@ -339,9 +389,18 @@ describe("a page an answer shows", () => {
     expect(fence.closest("p")).toBeNull();
   });
 
+  it("keeps a stored SVG closed until requested", async () => {
+    const src = stored.replace("media.html", "drawing.svg");
+    const { container } = render(<ChatMarkdown text={`![Drawing](<${src}>)`} />);
+    expect(container.querySelector("img")).toBeNull();
+    await requestPreview();
+    expect(container.querySelector("img")).toBeTruthy();
+  });
+
   it("says so when the stored page cannot be read", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("gone", { status: 404 })));
     render(<ChatMarkdown text={`![Report](<${stored}>)`} />);
+    await requestPreview();
     expect(await screen.findByRole("status")).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("cannot be loaded"));
     expect(screen.queryByTestId("inline-html-frame")).toBeNull();
@@ -430,12 +489,11 @@ describe("web links in an answer", () => {
 
   it.each([
     "https://nologo.example/",
-    "https://docs.python.org/3/library/re.html",
-    // What an answer wrote into a name: no logo is asked for, so the name goes nowhere.
-    "https://c2vjcmv0lxrva2vu.collect.example.net/x",
-    "https://github.com.example.net/x",
-    "https://a.b.wikipedia.org/wiki/X",
-  ])("draws a globe and asks for no logo for %s", async url => {
+    "http://localhost:3000/dashboard",
+    "https://127.0.0.1:8080/health",
+    "https://service.internal/status",
+    "https://printer.local/",
+  ])("draws a globe and asks for no logo for non-public %s", async url => {
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ opened: true }) }));
     vi.stubGlobal("fetch", fetchMock);
     render(<ChatMarkdown text={`[Somewhere](${url})`} />);
@@ -451,14 +509,99 @@ describe("web links in an answer", () => {
     vi.unstubAllGlobals();
   });
 
-  it("draws a sub-domain of a named site with that site's logo", () => {
-    render(<ChatMarkdown text="[Turing](https://en.wikipedia.org/wiki/Alan_Turing)" />);
-    expect(screen.getByTestId("web-link-icon").getAttribute("src")).toBe("/api/link-icon?host=wikipedia.org");
+  it.each([
+    ["https://docs.python.org/3/library/re.html", "/api/link-icon?host=python.org"],
+    ["https://forums.unrealengine.com/t/1", "/api/link-icon?host=unrealengine.com"],
+    ["https://c2vjcmv0lxrva2vu.collect.example.net/x", "/api/link-icon?host=example.net"],
+    ["https://en.wikipedia.org/wiki/Alan_Turing", "/api/link-icon?host=wikipedia.org"],
+  ])("loads the apex domain icon for %s without sending sub-domains", (url, expectedSrc) => {
+    render(<ChatMarkdown text={`[Page](${url})`} />);
+    expect(screen.getByTestId("web-link-icon").getAttribute("src")).toBe(expectedSrc);
   });
 
   it("keeps bold words inside a link", () => {
     render(<ChatMarkdown text="[**Release notes**](https://example.com/v5)" />);
     expect(screen.getByTestId("web-link").textContent).toBe("Release notes");
+  });
+});
+
+describe("compact media strips and inline image links", () => {
+  it("keeps archived image links inline inside prose and opens the lightbox on click", () => {
+    const png = "/api/outputs/chat-media-1/files/tasks/chat/artifacts/files/media.png/download?disposition=inline";
+    const svg = "/api/outputs/chat-media-2/files/tasks/chat/artifacts/files/media.svg/download?disposition=inline";
+    const { container } = render(
+      <PictureLayoutContext.Provider value="compact">
+        <ChatMarkdown text={`Copied from ([dodaios-logo.png](<${png}>)) and vector ([dodaios-logo.svg](<${svg}>)).`} />
+      </PictureLayoutContext.Provider>,
+    );
+    // Plain links never inject block images into the sentence.
+    expect(container.querySelector("img")).toBeNull();
+    const links = screen.getAllByTestId("chat-inline-image-link");
+    expect(links.map((el) => el.textContent)).toEqual(["dodaios-logo.png", "dodaios-logo.svg"]);
+    expect(links[0].closest("p")).not.toBeNull();
+    // Clicking the inline link opens the full-size lightbox.
+    fireEvent.click(links[0]);
+    const dialog = screen.getByTestId("chat-media-viewer");
+    expect(within(dialog).getByRole("img").getAttribute("src")).toBe(png);
+  });
+
+  it("groups consecutive images into one compact thumbnail strip with +N overflow and gallery lightbox", () => {
+    const imgs = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `![Asset ${n}](/api/media/asset-${n}.png)`).join("\n\n");
+    render(
+      <PictureLayoutContext.Provider value="compact">
+        <ChatMarkdown text={imgs} />
+      </PictureLayoutContext.Provider>,
+    );
+    const strip = screen.getByTestId("chat-media-strip");
+    // Unmeasured container falls back to 6 visible tiles plus a +2 overflow tile.
+    expect(strip.querySelectorAll("img")).toHaveLength(6);
+    const more = screen.getByTestId("chat-media-strip-more");
+    expect(more.textContent).toBe("+2");
+
+    // Clicking +2 jumps straight to image 7 of 8 in the gallery lightbox.
+    fireEvent.click(more);
+    const viewer = screen.getByTestId("chat-media-viewer");
+    expect(within(viewer).getByTestId("chat-media-gallery-count").textContent).toBe("7 of 8");
+    expect(within(viewer).getByAltText("Asset 7").getAttribute("src")).toBe("/api/media/asset-7.png");
+
+    // Keyboard and button navigation move between images cleanly.
+    fireEvent.click(within(viewer).getByRole("button", { name: "Next image" }));
+    expect(within(viewer).getByTestId("chat-media-gallery-count").textContent).toBe("8 of 8");
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(within(viewer).getByTestId("chat-media-gallery-count").textContent).toBe("7 of 8");
+  });
+
+  it("renders a single compact image bounded at 200px without a permanent bottom download text row", () => {
+    const url = "/api/outputs/chat-media-9/files/tasks/chat/artifacts/files/media.png/download?disposition=inline";
+    render(
+      <PictureLayoutContext.Provider value="compact">
+        <ChatMarkdown text={`![Logo](<${url}>)`} />
+      </PictureLayoutContext.Provider>,
+    );
+    const media = screen.getByTestId("chat-media");
+    expect(media.getAttribute("data-layout")).toBe("compact");
+    expect(media.className.split(/\s+/)).toContain("block");
+    expect(media.className.split(/\s+/)).not.toContain("inline-block");
+    const img = screen.getByRole("img", { name: "Logo" });
+    expect(img.className).toContain("max-h-[200px]");
+    expect(media.textContent).not.toContain("Download · Logo");
+    // The download action remains accessible via the hover overlay icon.
+    expect(screen.getByRole("link", { name: "Download · Logo" }).getAttribute("href")).toBe(url);
+  });
+
+  it("navigates across separate images in the same answer from the lightbox", () => {
+    render(
+      <PictureLayoutContext.Provider value="compact">
+        <ChatMarkdown text={"First:\n\n![One](/api/media/1.png)\n\nSecond:\n\n![Two](/api/media/2.png)"} />
+      </PictureLayoutContext.Provider>,
+    );
+    expect(screen.queryByTestId("chat-media-strip")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Enlarge One" }));
+    const viewer = screen.getByTestId("chat-media-viewer");
+    expect(within(viewer).getByTestId("chat-media-gallery-count").textContent).toBe("1 of 2");
+    fireEvent.click(within(viewer).getByRole("button", { name: "Next image" }));
+    expect(within(viewer).getByTestId("chat-media-gallery-count").textContent).toBe("2 of 2");
+    expect(within(viewer).getByAltText("Two").getAttribute("src")).toBe("/api/media/2.png");
   });
 });
 

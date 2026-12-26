@@ -126,28 +126,31 @@ def test_the_wording_in_effect_is_the_one_the_message_carries() -> None:
     assert dodaios_harness.BRIEF_LINE in shipped
 
 
-def test_every_wording_keeps_what_no_domain_measures() -> None:
+def test_every_non_empty_wording_keeps_safety_and_shipping_invariants() -> None:
     texts = dodaios_harness.BRIEF_LINE_WORDINGS
-    assert texts[0] == dodaios_harness.BRIEF_LINE and len(texts) == 3
-    rest = "in English unless their brief wishes name another language"
-    for text in texts:
-        tail = text[text.index(rest) :]
-        assert tail == texts[0][texts[0].index(rest) :]  # word for word
+    assert texts[0] == dodaios_harness.BRIEF_LINE and len(texts) == 4
+    assert texts[3] == ""  # off: lets RSI test dropping the per-message brief line
+    for text in texts[:3]:
         assert "no payments" in text and "agent-briefs-set" in text
-    assert all(a not in b for a in texts for b in texts if a is not b)
+    assert all(a not in b for a in texts[:3] for b in texts[:3] if a is not b)
+    assert "options.prepare" not in texts[0]
+    assert "options.prepare" in texts[1]
     assert "options.prepare" not in texts[2]
     param = params.INDEX.by_name(WORDING)
     assert (param.default, param.low, param.high) == (0, 0, len(texts) - 1)
     assert param.domains == ("brief",)
 
 
-def test_a_recorded_message_takes_another_wording_and_a_message_without_one_has_no_place() -> None:
+def test_a_recorded_message_takes_another_wording_and_can_drop_and_restore_it() -> None:
     shipped = dodaios_harness.lead_message(
         "Fix it", continuation=False, brief=dodaios_harness.brief_line
     )
     lean = lines.apply(shipped, {WORDING: 2})
     assert lean is not None and dodaios_harness.BRIEF_LINE_NO_LOOK in lean
     assert lines.apply(lean, {WORDING: 0}) == shipped
+    dropped = lines.apply(shipped, {WORDING: 3})
+    assert dropped is not None and dodaios_harness.BRIEF_LINE not in dropped
+    assert lines.apply(dropped, {WORDING: 0}) == shipped
     bare = {FIRST: False}  # only the wording is asked about here
     assert lines.apply("/project list", {**bare, WORDING: 0}) == "/project list"  # no change
     assert lines.apply("/project list", {**bare, WORDING: 1}) is None
@@ -462,8 +465,8 @@ def test_the_shared_budget_stops_both_domains(tmp_path: Path) -> None:
 
 
 def test_only_the_lines_a_domain_can_see_are_offered_there() -> None:
-    assert lines.alternatives(WORDING, 0) == [1, 2]
-    assert lines.alternatives(WORDING, 1) == [2]  # back to the shipped wording is an undo
+    assert lines.alternatives(WORDING, 0) == [1, 2, 3]
+    assert lines.alternatives(WORDING, 1) == [2, 3]  # back to the shipped wording is an undo
     assert lines.alternatives(FIRST, True) == [False] and lines.alternatives(FIRST, False) == []
     tried: list[dict[str, Any]] = []
 
@@ -472,7 +475,7 @@ def test_only_the_lines_a_domain_can_see_are_offered_there() -> None:
         return Trial(0.5, 100.0, 12)
 
     LineLearner().propose({WORDING: 0}, try_values)
-    assert tried == [{}, {WORDING: 1}, {WORDING: 2}]
+    assert tried == [{}, {WORDING: 1}, {WORDING: 2}, {WORDING: 3}]
     tried.clear()
     LineLearner().propose({FIRST: True}, try_values)
     assert tried == [{}, {FIRST: False}]
@@ -551,7 +554,7 @@ def test_a_harmless_change_that_shortens_briefs_is_let_in_as_good_and_cheaper(br
     (change,) = box.registry.learned()
     assert change.state is State.TRIAL and change.author == nights.LINES
     assert len(lead.calls) == len(set(lead.calls))  # nothing paid for twice
-    assert {wording for _, wording in lead.calls} <= {0, 1, 2}
+    assert {wording for _, wording in lead.calls} <= {0, 1, 2, 3}
     box.registry.rollback(change.id, "owner")
     assert params.get(WORDING) == 0
 

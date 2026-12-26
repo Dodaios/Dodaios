@@ -75,16 +75,9 @@ scipy>=1.14
 # Browser voice shares the telephony resampler. Python 3.13 removed stdlib
 # audioop, so the backport is a conditional base dependency, not telephony-only.
 audioop-lts; python_version>='3.13'
-# Always-on neural wake word — BASE (2026-07-04). The pretrained ONNX models ship
-# in every wheel already; openwakeword + CPU onnxruntime are the tiny (~15 MB),
-# torch-free runtime that runs them, so "Hey Jarvis" fires out-of-the-box on any
-# machine incl. a headless CPU VPS. CPU onnxruntime is universal and NOT on the
-# lockfile forbidden list (only torch/ctranslate2/faster-whisper/onnxruntime-gpu
-# are). See pyproject.toml note.
-openwakeword>=0.6; sys_platform != 'linux' and (sys_platform != 'darwin' or (python_version < '3.14' and platform_machine == 'arm64'))
-openwakeword>=0.6; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.12'
+# The bundled Dodaios wake model needs only NumPy.
 # macOS 3.11-3.13 uses the last branch compatible with the supported deployment
-# floor. macOS 3.14 uses Vosk/energy; other operating systems use current ONNX.
+# floor. Other operating systems use current ONNX for the VAD.
 # arm64-only on macOS: onnxruntime stopped shipping Intel-mac wheels (the last
 # x86_64 builds also require older Pythons), so a pinned version bricked the
 # whole base install on Intel Macs. Silero VAD degrades to WebRTC VAD there
@@ -92,12 +85,6 @@ openwakeword>=0.6; sys_platform == 'linux' and platform_machine == 'x86_64' and 
 # energy endpointing.
 onnxruntime>=1.17,<1.24; sys_platform == 'darwin' and python_version < '3.14' and platform_machine == 'arm64'
 onnxruntime>=1.17; sys_platform != 'darwin'
-# Any-word wake keyword spotting (vosk_kws engine, 2026-07-05): torch-free,
-# Apache-2.0, CPU wheels on macOS/Linux and Windows x86/x64; per-language model
-# fetched at setup, not bundled. Windows ARM64 has no upstream wheel and skips
-# this engine in favor of the ONNX/browser/cloud paths. CAP below 0.3.45: that
-# release ships NO macOS wheel (AP-23).
-vosk>=0.3.44,<0.3.45; sys_platform != 'win32' or platform_machine != 'ARM64'
 # The bundled Silero VAD uses CPU onnxruntime declared above. The redundant
 # silero-vad package is intentionally absent from every profile because its
 # loader pulls torch. WebRTC VAD and faster-whisper remain in the pyproject.toml

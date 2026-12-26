@@ -48,7 +48,11 @@
  */
 
 import { fill, translate } from "@/i18n";
-import { mintWsTicket } from "@/lib/ws";
+import {
+  handshakeNeedsTicket,
+  mintWsTicket,
+  rememberHandshakeNeedsTicket,
+} from "@/lib/ws";
 import {
   jitteredDelay,
   requestConnect,
@@ -110,6 +114,19 @@ function askForFreshState(reason: string): void {
   );
 }
 
+/**
+ * Every pane socket alive in this window, told when one of them gets in.
+ *
+ * A pane that is let in proves its workspace is open — which is exactly what
+ * every other pane of that workspace waiting on "not yet" is waiting to find
+ * out. Each of them used to find out on its own backoff, and after a restart
+ * that took long enough for them to settle into the half-minute knock, the
+ * last pane of a 12-pane grid surfaced its agent up to 39 s after its first
+ * sibling had (measured with the restart taking 20 s). One knock per
+ * workspace is enough evidence for all of them.
+ */
+const siblings = new Set<(workspaceId: string | null) => void>();
+
 const MIN_BACKOFF = 500;
 const MAX_BACKOFF = 8_000;
 
@@ -163,6 +180,17 @@ export interface PaneSocketOptions {
    * only answer correctly if it knows what the pane looks like.
    */
   appearance?: string | null;
+  /**
+   * Whether this pane is on screen right now, asked each time it reconnects.
+   *
+   * A reconnect waits its turn in the shared connect budget, and that line
+   * used to be first come, first served: the panes the user was looking at
+   * queued behind every pane of every workspace kept warm in the background.
+   * On screen, a pane goes to the front of the line instead (the ceiling on
+   * how many connect per second does not change). Omitted, a pane is an
+   * ordinary caller.
+   */
+  onScreen?: () => boolean;
 }
 
 /**
@@ -289,6 +317,8 @@ export function openPaneSocket(
   let ws: WebSocket | null = null;
   /** Cancels the reconnect waiting in the shared connect budget. */
   let cancelPending: (() => void) | null = null;
+  /** The waiting reconnect was already pulled to the fast end (`pullForward`). */
+  let pulledForward = false;
   /** Set once nothing further should happen on this pane, for any reason. */
   let stopped = false;
   /** The agent reported its own exit — a later close is not a lost wire. */
@@ -296,8 +326,16 @@ export function openPaneSocket(
   let attempts = 0;
   /** Consecutive "not yet" answers — waiting, which is not failing. */
   let waits = 0;
+  /** The last attempt was told "not yet" (4503) rather than losing its wire. */
+  let waitingOnWorkspace = false;
+  /** A sibling already pulled this streak's retry forward (`onSiblingReady`). */
+  let siblingWakeSpent = false;
   let ticketRetries = 0;
   let pendingTicket: string | null = null;
+  /** Whether the attempt in flight presented a ticket (see `authRetry`). */
+  let lastAttemptCarriedTicket = false;
+  /** Every socket this pane has opened, refused or not. */
+  let attemptsMade = 0;
   /**
    * The last reason the SERVER gave, kept for the close that follows it.
    *
@@ -318,19 +356,59 @@ export function openPaneSocket(
    * exact delay means twenty sockets in the same millisecond. On top of that,
    * `requestConnect` caps how many any client may open per second — the panes
    * of one window are only ever a fraction of what wakes at once (BUG-215).
+   *
+   * A pane's FIRST connect does not come through here, and neither does the
+   * ticketed attempt that completes it when the handshake turned out to need
+   * one (see `authRetry`): a pane being shown is the user asking for it, once.
    */
   const schedule = (delay: number) => {
     if (cancelPending !== null || stopped) return;
-    cancelPending = requestConnect(() => {
-      cancelPending = null;
-      if (!stopped) open();
-    }, delay);
+    cancelPending = requestConnect(
+      () => {
+        cancelPending = null;
+        pulledForward = false;
+        if (!stopped) connect();
+      },
+      delay,
+      { urgent: onScreen },
+    );
+  };
+
+  /** On screen in a window someone can see — the user is waiting on it. */
+  const onScreen = (): boolean => {
+    if (typeof document !== "undefined" && document.hidden) return false;
+    try {
+      return opts.onScreen?.() === true;
+    } catch {
+      // A pane that cannot tell is treated as an ordinary caller: it still
+      // reconnects, merely without going ahead of anyone.
+      return false;
+    }
+  };
+
+  /**
+   * Pull a waiting retry forward to the fast end of the backoff.
+   *
+   * Only ever a retry that is already waiting: a pane with nothing scheduled
+   * is connected, connecting or finished, and none of those wants a second
+   * socket. Still through the budget, and still jittered — a wake-up reaches
+   * every pane of a workspace in the same millisecond.
+   */
+  const pullForward = () => {
+    // Once is enough. A grid coming back hears one wake-up per sibling that
+    // gets in, and re-drawing the delay each time would put a pane that
+    // already holds a place in the budget's line back at its end.
+    if (stopped || cancelPending === null || pulledForward) return;
+    unschedule();
+    schedule(jitteredDelay(0, MIN_BACKOFF / 5, MIN_BACKOFF));
+    pulledForward = true;
   };
 
   /** Drop a reconnect waiting in the budget, if there is one. */
   const unschedule = () => {
     cancelPending?.();
     cancelPending = null;
+    pulledForward = false;
   };
 
   /**
@@ -364,6 +442,55 @@ export function openPaneSocket(
     document.addEventListener("visibilitychange", onDocumentVisible);
   }
 
+  /**
+   * The server announced a change to this pane's workspace — try now.
+   *
+   * A pane set up on another computer waits on "not yet" while its folder is
+   * copied there, and a copy of minutes has long pushed it to the half-minute
+   * knock: without this the agent started up to thirty seconds after the copy
+   * was done. Only the SERVER's announcement counts (it names a workspace);
+   * the "re-read your state" a pane asks for itself would wake every waiting
+   * pane at once for nothing. Pulls a waiting retry forward and nothing else.
+   *
+   * Whatever the pane is waiting on. An announcement arrived over the app's own
+   * socket, so the backend is evidently reachable, and a pane still backing off
+   * from a lost connection is waiting on stale evidence too. This is also how
+   * a warm workspace the user switches back to comes back at once: bringing it
+   * to the front is itself announced ("activated"), and its panes would
+   * otherwise have sat out the rest of a wait of up to three quarters of a
+   * minute in front of the user.
+   */
+  const onWorkspaceChanged = (event: Event) => {
+    if (stopped || cancelPending === null) return;
+    const detail = (event as CustomEvent<{ session_id?: unknown }>).detail;
+    const announced = typeof detail?.session_id === "string" ? detail.session_id : "";
+    if (!announced || (opts.workspaceId && announced !== opts.workspaceId)) return;
+    pullForward();
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener(WORKSPACE_CHANGED_EVENT, onWorkspaceChanged);
+  }
+
+  /**
+   * Another pane was let in — stop waiting, if that is what this one waits for.
+   *
+   * Any pane getting in proves the backend answers, which is all a pane that
+   * lost its wire is waiting to learn. "Not yet" is about one workspace, so
+   * only a pane of that same workspace getting in ends that wait. See
+   * {@link siblings}.
+   */
+  const onSiblingReady = (workspaceId: string | null) => {
+    if (siblingWakeSpent || cancelPending === null || pulledForward) return;
+    if (waitingOnWorkspace && workspaceId !== (opts.workspaceId ?? null)) return;
+    // One wake-up per streak. A pane that is turned away even after a sibling
+    // got in has a problem of its own, and a neighbour stuck in a let-in,
+    // dropped, let-in-again loop must not drag it along at that pace — its own
+    // backoff resumes until it gets in itself.
+    siblingWakeSpent = true;
+    pullForward();
+  };
+  siblings.add(onSiblingReady);
+
   const giveUp = (message: string) => {
     stopped = true;
     handlers.onTrouble(message, false);
@@ -388,11 +515,27 @@ export function openPaneSocket(
     ticketRetries += 1;
     // The cookie IS sent on plain HTTP, so this proves the session even on the
     // engines that withhold it from the handshake.
+    const refusedWithoutTicket = !lastAttemptCarriedTicket;
+    const refusedFirstAttempt = attemptsMade === 1;
     const ticket = await mintWsTicket();
     if (stopped) return;
     if (ticket) pendingTicket = ticket;
+    // The cookie was turned away on the wire and accepted over HTTP: this
+    // engine withholds it from handshakes, and every pane opened after this
+    // one can skip the refusal. A refused TICKET proves nothing of the kind
+    // (it may simply have expired), so only a cookie-only attempt counts.
+    if (ticket !== null && refusedWithoutTicket) rememberHandshakeNeedsTicket();
     if (ticket !== null && ticketRetries <= MAX_TICKET_RETRIES) {
       handlers.onTrouble(translate("ide_panes.socket.authorizing"), true);
+      if (refusedFirstAttempt) {
+        // Still the pane's FIRST connect, which never waits in the budget:
+        // the refusal only told it which credential to bring. This happens
+        // at most once per pane, and only until the engine has been found out
+        // — after that the ticket comes first (`connect`) and nothing is
+        // refused — so it cannot grow into a storm.
+        open();
+        return;
+      }
       // Fixed short delay: the very next attempt carries a fresh credential,
       // so escalating the backoff would only postpone a working terminal.
       schedule(jitteredDelay(0, MIN_BACKOFF, MIN_BACKOFF));
@@ -402,6 +545,7 @@ export function openPaneSocket(
   };
 
   const handleDrop = (code: number) => {
+    waitingOnWorkspace = code === CLOSE_NOT_READY;
     if (code === CLOSE_STALE_WORKSPACE) {
       // Not this pane's fault and not worth a red badge: the view is simply
       // showing a workspace that has been closed. Stop, and ask for the real
@@ -468,9 +612,36 @@ export function openPaneSocket(
     );
   };
 
+  /**
+   * Start one attempt: fetch its ticket first when this engine needs one.
+   *
+   * On an engine that withholds the cookie from handshakes (see
+   * `handshakeNeedsTicket`) a cookie-only attempt is refused every time, so
+   * making it anyway only buys the refusal, the ticket, and a second socket
+   * that then waited its turn in the connect budget — on the FIRST connect of
+   * a pane just shown, which is the one the user is watching. The ticket is
+   * fetched here, as part of the attempt, rather than ahead of a wait: it is
+   * single-use and expires within a minute.
+   */
+  function connect(): void {
+    if (pendingTicket !== null || !handshakeNeedsTicket()) {
+      open();
+      return;
+    }
+    void mintWsTicket().then((ticket) => {
+      if (stopped) return;
+      // No ticket (a dead session, a backend that is down) still makes the
+      // attempt: its close code is what tells the pane which of those it is.
+      pendingTicket = ticket;
+      open();
+    });
+  }
+
   function open(): void {
     const ticket = pendingTicket;
     pendingTicket = null;
+    lastAttemptCarriedTicket = ticket !== null;
+    attemptsMade += 1;
     let socket: WebSocket;
     try {
       socket = new WebSocket(paneUrl(opts, ticket));
@@ -523,6 +694,13 @@ export function openPaneSocket(
         ticketRetries = 0;
         attempts = 0;
         waits = 0;
+        siblingWakeSpent = false;
+        // This pane's workspace is open and the backend answers — news for
+        // every sibling still waiting to find that out on its own backoff.
+        const workspace = opts.workspaceId ?? null;
+        for (const wake of [...siblings]) {
+          if (wake !== onSiblingReady) wake(workspace);
+        }
         handlers.onReady({
           resumed: Boolean(msg.resumed),
           reattached: Boolean(msg.reattached),
@@ -594,7 +772,7 @@ export function openPaneSocket(
     });
   }
 
-  open();
+  connect();
 
   return {
     send(payload: unknown): boolean {
@@ -610,8 +788,12 @@ export function openPaneSocket(
     },
     close(): void {
       stopped = true;
+      siblings.delete(onSiblingReady);
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onDocumentVisible);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener(WORKSPACE_CHANGED_EVENT, onWorkspaceChanged);
       }
       unschedule();
       try {

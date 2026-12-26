@@ -48,7 +48,7 @@ describe("the assistant's row", () => {
   it("is calm while nothing runs and nothing is new", () => {
     render(<AssistantRow />);
     expect(activity()).toBeNull();
-    expect(screen.getByTestId("sidebar-assistant-name").textContent).toBe("George");
+    expect(screen.getByTestId("sidebar-assistant-name").textContent).toBe("Dodaios");
   });
 
   it("shows a running turn, on the conversation's page and away from it", () => {

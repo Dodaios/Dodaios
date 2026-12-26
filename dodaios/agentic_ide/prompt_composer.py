@@ -1,56 +1,10 @@
-"""Turn a spoken instruction into a prompt a coding agent can actually work on.
+"""Compose an addressed terminal order from speech, attachments and project evidence.
 
-This is the part that makes the Agentic IDE worth having. Speaking at an agent
-and speaking at a *transcript relay* are very different products: dictated
-words arrive as one unpunctuated run of filler, pronouns and self-corrections
-("kannst du mal schnell, also ähm, das Wake-Ding angucken ob da was kaputt
-ist"), and pasting that into Claude Code produces a confused agent that starts
-by asking what you meant. What the user asked for is that *Jarvis* does the
-prompt engineering: it knows the repo, so it turns that sentence into a briefed
-task with the relevant files already attached.
-
-The prompt's SHAPE lives in ``prompt_blueprint`` and the guardrails it carries
-are chosen by ``task_kind``; this module is the orchestration around them:
-which files to offer, what to read of them, which model writes it, and what
-happens when any of that is unavailable.
-
-What the composed prompt contains, and why each part earns its place:
-
-* **A briefed task in markdown**, not the raw transcript. The task, the
-  neighbouring ``@files``, and a ``## Done when`` only when the user stated
-  one — dropping any section it cannot ground rather than padding it. The
-  agent opens those files; the brief does not narrate them.
-* **File references in the agent's own syntax** (``@path``), inside the Key
-  files list with a reason each. Both supported CLIs read ``@`` as "pull this
-  file into context", which removes the agent's entire opening round of blind
-  searching. Paths come from the workspace file index — never invented, and
-  every one is verified to exist before it ships.
-* **A look inside the top files** (``file_peek``): their outline plus the
-  lines that mention the task, so the writer picks the file that really holds
-  the behaviour and names a real symbol (``_fuse_ranked()`` instead of "the
-  ranking logic") without pasting the module. How deep it looks follows the
-  task kind. House rules stay out: the receiving agent already has them.
-
-Two-layer construction, because the product must work for a downloader with no
-API key at all (§3):
-
-1. **Composed** — a bounded call to the writer ``dodaios.agentic_ide.writer``
-   chose. Deliberately NOT the full frontier chain: that chain ends in small,
-   fast models so a core path never dies, and a prompt written by one of those
-   looks fine while being materially worse. Here the output IS the product, so
-   nothing below the quality tier writes a brief.
-   A writer that accepts the job and dies inside it (a depleted key answering
-   429, a CLI printing its own flag error, a hang) hands the brief to the next
-   rung instead of ending the composition — one dead credential must not cost
-   the feature while another provider is signed in and idle (AP-22). Every
-   attempt shares one budget, and the user is told which writer took over.
-2. **Deterministic fallback** — the same markdown skeleton filled by regex,
-   used when no provider qualifies, or when every writer in the chain fails,
-   times out, or comes back empty. It is *always* better than the raw
-   transcript, so the feature never depends on a model being available.
-
-The composer is honest about which layer produced the result (``composed_by``),
-because the readback the user hears should not claim more than happened.
+The task keeps the person's constraints. ``prompt_blueprint`` gives a
+writer the kind of work and, for substantial changes, specialist guidance.
+The fallback uses the same reference index as a direct coding thread.
+Only checked in-project files keep an active @ reference. A terminal order
+that cannot fit whole raises a session error before any text is typed.
 
 **On latency (maintainer decision 2026-08-19, supersedes 2026-08-18).** The
 job is: clean the spoken sentence, point at the neighbouring ``@files`` from
@@ -596,6 +550,23 @@ def _clean_speech(text: str) -> str:
     return " ".join(cleaned.split())
 
 
+def _pane_context(session, name: str):  # noqa: ANN001, ANN202
+    """A remote pane has no local files. A pane worktree can differ from its workspace."""
+    from types import SimpleNamespace
+
+    for term in getattr(session, "terminals", ()):
+        if getattr(term, "name", "") != name:
+            continue
+        folder = getattr(session, "folder", "")
+        if getattr(term, "computer_id", ""):
+            folder = ""
+        elif callable(getattr(term, "cwd", None)):
+            folder = term.cwd(folder)
+        if not folder or folder != session.folder:
+            return SimpleNamespace(folder=folder, profile=None)
+    return session
+
+
 def _existing(root: str, candidates: list[str]) -> list[str]:
     """Candidate paths that really exist under ``root``, in the given order.
 
@@ -603,25 +574,22 @@ def _existing(root: str, candidates: list[str]) -> list[str]:
     spends a turn recovering. The index can also be stale (a file was renamed
     after the walk), so existence is re-checked here rather than assumed.
     """
-    base = Path(root)
+    from dodaios.briefs.repo_reader import project_root, safe_path
+
+    base = project_root(root)
+    if base is None:
+        return []
     out: list[str] = []
     for rel in candidates:
-        # Reject anything trying to leave the workspace — a composed path is
-        # model output on the happy path, and it only ever legitimately points
-        # inside the folder the user opened.
-        if rel.startswith(("/", "\\")) or ".." in rel.split("/") or ":" in rel[:3]:
-            continue
-        try:
-            if (base / rel).is_file():
-                out.append(rel)
-        except OSError:
-            continue
+        path = safe_path(base, rel)
+        if path is not None and path.is_file():
+            out.append(rel)
     return out
 
 
 def _file_candidates(session, instruction: str, limit: int) -> list[str]:  # noqa: ANN001
     """Repo-relative files the instruction plausibly points at."""
-    index = cached_index(session.folder)
+    index = cached_index(session.folder) if session.folder else None
     if index is None:
         # Still building (or never primed): ship without references rather than
         # make the user wait for a directory walk.
@@ -645,7 +613,10 @@ def _gather_files(
     pool = _file_candidates(session, instruction, max(limit, plan_for(kind).pool))
     if not pool:
         return [], {}
-    looked = peek(session.folder, instruction, pool, kind)
+    from dodaios.briefs.repo_facts import DiskFiles
+
+    disk = DiskFiles(Path(session.folder))
+    looked = peek(session.folder, instruction, pool, kind, read_text=disk.source)
     return (looked.ranked or pool)[:limit], looked.excerpts
 
 
@@ -690,6 +661,7 @@ def _rescue_writer(tried: Sequence[str]):  # noqa: ANN202 - (Brain | None, str)
         cli_timeout_s=COMPOSE_TIMEOUT_S,
         exclude=tuple(tried),
         allow_subscription=False,
+        respect_pin=True,
     )
 
 
@@ -757,12 +729,17 @@ async def _read_context(
     rendering the map is in-memory. File excerpts come from ``_gather_files``,
     which already ran before the writer's budget was fixed.
     """
+    from dodaios.briefs.repo_reader import project_root
+
     from .file_index import cached_index
 
-    index = cached_index(getattr(session, "folder", "") or "")
+    folder = getattr(session, "folder", "")
+    if not await asyncio.to_thread(project_root, folder):
+        return "", {}
+    index = cached_index(folder)
     if index is None:
         return "", {}
-    return index.render_map(instruction), {}
+    return await asyncio.to_thread(index.render_map, instruction), {}
 
 
 async def _compose_once(
@@ -808,23 +785,35 @@ async def _compose_once(
         ),
     )
 
+    from dodaios.briefs import engineering, settings
+    from dodaios.briefs.repo_reader import safe_text
+
+    detailed = settings.current().check != "off" and bool(engineering.depth(base_instruction))
+    evidence = ""
+    if detailed:
+        evidence = await asyncio.to_thread(engineering.evidence, session.folder, base_instruction)
     return await _llm_compose(
         brain=brain,
-        system_prompt=blueprint.system_prompt(kind),
-        user_block=blueprint.user_block(
+        system_prompt=blueprint.system_prompt(kind, detailed=detailed),
+        user_block=safe_text(blueprint.user_block(
+            evidence=evidence,
             utterance=said,
             instruction=base_instruction,
             terminal_name=terminal_name,
             agent_display=agent_display,
-            profile_lines=session.profile.summary_lines(),
+            profile_lines=[
+                line for line in session.profile.summary_lines()
+                if not line.startswith(("Folder:", "Top-level folders:", "Git repository on"))
+            ] if session.profile and not evidence else [],
             candidates=candidates,
             skeletons=outlines,
             house_rules="",
             attachments=attachments,
             conversation=conversation,
             tree=tree,
-            wishes=_brief_wishes(),
-        ),
+            wishes=await asyncio.to_thread(_brief_wishes),
+            field_of_work=await asyncio.to_thread(_field_of_work, said),
+        )),
         on_first_delta=lambda: notify(
             STAGE_DRAFTING,
             _variant(_DRAFTING_PHRASES, base_instruction or said).format(name=terminal_name),
@@ -841,6 +830,13 @@ def _brief_wishes() -> str:
     except Exception:  # noqa: BLE001 - wishes never break a composition
         logger.opt(exception=True).info("Agentic IDE: brief wishes unavailable")
         return ""
+
+
+def _field_of_work(said: str) -> str:
+    """The field the spoken request belongs to and its terms, for the writer."""
+    from dodaios.briefs import field_terms
+
+    return field_terms.reading_for(said).for_writer()
 
 
 def _through_brief_check(
@@ -896,6 +892,25 @@ def _discard(task: asyncio.Task) -> None:
     task.add_done_callback(lambda done: done.cancelled() or done.exception())
 
 
+def _source_for(
+    said: str, instruction: str, use_llm: bool, attached: bool, has_context: bool
+) -> tuple[str, bool]:
+    """Protect literals and avoid replacing a request longer than the quote budget."""
+    from dodaios.briefs import engineering, settings
+    from dodaios.briefs.assemble import MAX_QUOTE_CHARS
+
+    original = (instruction or said).strip()
+    simple = settings.current().check != "off" and not engineering.depth(original)
+    raw = (
+        not use_llm or len(original) > MAX_QUOTE_CHARS
+        or engineering.private_request(said) or engineering.private_request(original)
+        or (simple and not attached and not has_context and engineering.simple_edit(original))
+    )
+    if "\n" in original or "`" in original or (simple and not instruction and not attached):
+        return original, raw
+    return _clean_speech(original) or original, raw
+
+
 async def compose(
     utterance: str,
     *,
@@ -940,20 +955,22 @@ async def compose(
     no notices at all — nothing is being written there, and a progress line
     about an instant operation is noise.
 
-    Never raises: every failure path lands on the deterministic prompt, because
-    "the agent got a rougher prompt" is a far better outcome than "your
-    instruction vanished".
+    Writer failures use the deterministic prompt. An oversized payload
+    raises SessionError before delivery so the person can choose a thread.
     """
     from . import prompt_blueprint as blueprint
     from .task_kind import classify
 
+    session = _pane_context(session, terminal_name)
     said = (utterance or "").strip()
-    base_instruction = _clean_speech(instruction or said) or (instruction or said).strip()
     attached = list(attachments or [])
     spoken_before = tuple(conversation or ())
     if not said:
         return ComposedPrompt(text="", composed_by="raw", note="empty instruction")
 
+    base_instruction, raw = _source_for(
+        said, instruction or "", use_llm, bool(attached), bool(spoken_before)
+    )
     subject = base_instruction or said
     kind = classify(base_instruction)
 
@@ -967,24 +984,31 @@ async def compose(
         composed_by: str, note: str = "", candidates: list[str] | None = None
     ) -> ComposedPrompt:
         chosen = (candidates or [])[:max_files]
+        from dodaios.briefs import engineering, settings
+
+        body = blueprint.render_fallback(base_instruction, chosen, attached)
+        if settings.current().check != "off":
+            advice = engineering.format_notes(engineering.local_pairs(base_instruction))
+            if advice and len(body) + len(advice) + 2 <= MAX_PROMPT_CHARS:
+                body += "\n\n" + advice
         return ComposedPrompt(
             text=sanitize_prompt(
                 _through_brief_check(
-                    blueprint.render_fallback(base_instruction, chosen, attached),
+                    body,
                     utterance, session, terminal_name, agent_display,
                 ),
-                keep_newlines=True,
-            )[:MAX_PROMPT_CHARS],
+                keep_newlines=True, strict=True,
+            ),
             files=chosen,
             composed_by=composed_by,
             note=note,
         )
 
-    if not use_llm:
+    if raw:
         found, _excerpts = await asyncio.to_thread(
             _gather_files, session, subject, kind, max_files * 2
         )
-        return _deterministic("raw", candidates=found)
+        return await asyncio.to_thread(_deterministic, "raw", candidates=found)
 
     started = time.monotonic()
     notify(STAGE_START, _start_message(kind, subject, terminal_name))
@@ -1012,6 +1036,39 @@ async def compose(
         _live_composes -= 1
 
 
+def _finish_brief(
+    composed: str, said: str, session: object, terminal_name: str, agent_display: str
+) -> tuple[str, list[str], str]:
+    # Keep only the references that survive an existence check — the model may
+    # echo a candidate that was renamed, or invent one outright. A dead @path
+    # costs the agent a turn; the bare path costs it nothing.
+    from dodaios.briefs import engineering
+    from dodaios.briefs.repo_reader import safe_text
+
+    from . import prompt_blueprint as blueprint
+
+    if safe_text(composed) != composed or engineering.escalates(composed, said):
+        return "", [], "writer introduced sensitive material or an external action"
+    written = _extract_referenced(composed)
+    referenced = _existing(getattr(session, "folder", ""), written)
+    for bad in (r for r in written if r not in referenced):
+        composed = composed.replace(f"@{bad}", bad)
+
+    if blueprint.ends_on_reference(composed):
+        # A trailing @path or /command holds the completion popup open, and the
+        # Enter that follows picks a suggestion instead of submitting.
+        composed = f"{composed}\n\nStart there; search further if needed."
+
+    composed = _through_brief_check(composed, said, session, terminal_name, agent_display)
+    if len(composed) > MAX_PROMPT_CHARS:
+        return "", [], "writer exceeded the pane limit"
+    final = sanitize_prompt(composed, keep_newlines=True, strict=True)
+    if not final:
+        return "", [], "composer returned nothing usable"
+
+    return final, referenced, ""
+
+
 async def _compose_after_start(
     *,
     said: str,
@@ -1029,7 +1086,6 @@ async def _compose_after_start(
     deterministic: Callable[..., ComposedPrompt],
     started: float,
 ) -> ComposedPrompt:
-    from . import prompt_blueprint as blueprint
 
     # The writer probe goes first and runs on its own: it is the one piece of
     # preparation that can take seconds (a config load plus a sign-in probe per
@@ -1052,9 +1108,9 @@ async def _compose_after_start(
             _discard(writer_task)
         raise
 
-    def degrade(note: str) -> ComposedPrompt:
+    async def degrade(note: str) -> ComposedPrompt:
         notify(STAGE_FALLBACK, f"{terminal_name} gets the plain brief instead: {note}.")
-        return deterministic("fallback", note, candidates=candidates)
+        return await asyncio.to_thread(deterministic, "fallback", note, candidates=candidates)
 
     # The tree is in-memory (the walk already ran when the folder opened).
     context_task = asyncio.create_task(_read_context(session, subject))
@@ -1075,7 +1131,7 @@ async def _compose_after_start(
         # and quietly worse. Surviving a chosen writer is a different question,
         # answered by the loop below.
         _discard(context_task)
-        return degrade("no quality-tier provider reachable")
+        return await degrade("no quality-tier provider reachable")
 
     # A writer that accepts the job and then dies inside it — a depleted key
     # answering 429, a CLI printing its own flag error to stdout, a provider
@@ -1151,7 +1207,7 @@ async def _compose_after_start(
 
     if not _spawn_attempt(writer, writer_source):
         _discard(context_task)
-        return degrade(f"composer timed out after {budget_s:g}s")
+        return await degrade(f"composer timed out after {budget_s:g}s")
 
     try:
         while attempts and not composed:
@@ -1266,27 +1322,13 @@ async def _compose_after_start(
     _cancel_attempts()
     if not composed:
         _discard(context_task)
-        return degrade(reason or f"composer timed out after {budget_s:g}s")
+        return await degrade(reason or f"composer timed out after {budget_s:g}s")
 
-    # Keep only the references that survive an existence check — the model may
-    # echo a candidate that was renamed, or invent one outright. A dead @path
-    # costs the agent a turn; the bare path costs it nothing.
-    written = _extract_referenced(composed)
-    referenced = _existing(session.folder, written)
-    for bad in (r for r in written if r not in referenced):
-        composed = composed.replace(f"@{bad}", bad)
-
-    if blueprint.ends_on_reference(composed):
-        # A trailing @path or /command holds the completion popup open, and the
-        # Enter that follows picks a suggestion instead of submitting.
-        composed = f"{composed}\n\nStart there; search further if needed."
-
-    composed = await asyncio.to_thread(
-        _through_brief_check, composed, said, session, terminal_name, agent_display
+    final, referenced, defect = await asyncio.to_thread(
+        _finish_brief, composed, said, session, terminal_name, agent_display
     )
-    final = sanitize_prompt(composed, keep_newlines=True)[:MAX_PROMPT_CHARS]
-    if not final:
-        return degrade("composer returned nothing usable")
+    if defect:
+        return await degrade(defect)
 
     notify(
         STAGE_READY,

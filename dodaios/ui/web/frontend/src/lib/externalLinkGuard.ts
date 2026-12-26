@@ -1,11 +1,11 @@
-import { openExternalUrl } from "@/lib/openExternal";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 
 /**
  * What a click on a link does when no component handled it.
  *
  * `leave`    the browser's own behaviour is right (an address of this app, a
  *            download, a mail link);
- * `external` a web address elsewhere: it opens in the person's browser;
+ * `external` a web address elsewhere: it opens where the person opens links;
  * `block`    anything else that would replace this window.
  */
 export type UnhandledLinkAction = "leave" | "external" | "block";
@@ -59,7 +59,7 @@ export function safeWebUrl(href: string | null | undefined, base?: string): stri
  * description. Several views render it as plain Markdown, where a link is an
  * ordinary link, and one click loaded that site in place of the app. The
  * desktop window has no address bar, so the page shown there could pass for
- * the app. Chat links already opened in the person's browser; this makes
+ * the app. Chat links already opened outside this window; this makes
  * every link that no component handles behave the same.
  *
  * Runs after the components' own click handlers (they sit below `document`),
@@ -73,7 +73,7 @@ export function installExternalLinkGuard(target: Document = document): () => voi
     const action = unhandledLinkAction(anchor);
     if (action === "leave") return;
     event.preventDefault();
-    if (action === "external") void openExternalUrl(anchor.href);
+    if (action === "external") void openLink(anchor.href);
   };
   target.addEventListener("click", onClick);
   return () => target.removeEventListener("click", onClick);

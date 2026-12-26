@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatMarkdown } from "./ChatMarkdown";
-import { ChatFileIcon, ChatPathOpener, fileRefInCode, pathInCode } from "./chatPaths";
+import { ChatFileIcon, ChatFileStat, ChatPathDrag, ChatPathOpener, fileRefInCode, pathInCode } from "./chatPaths";
+import { WORKSPACE_PATH_TYPE, extractPaneDrop } from "@/components/agentic/paneDrop";
 
 afterEach(cleanup);
 
@@ -140,5 +141,102 @@ describe("a name written without its folder", () => {
     </ChatPathOpener.Provider>);
     fireEvent.click(screen.getByText("logo.png"));
     expect(open).toHaveBeenCalledWith("logo.png", undefined, ["C:/Users/me/Downloads/logo"]);
+  });
+
+  it("shows green +N and red −M counts behind changed files, omitting unchanged files and folders", () => {
+    const stats = vi.fn((path: string) => {
+      if (path === "src/app.ts") return { added: 14, removed: 3 };
+      if (path === "src/new.ts") return { added: 8, removed: 0 };
+      if (path === "src/old.ts") return { added: 0, removed: 5 };
+      if (path === "src/same.ts") return { added: 0, removed: 0 };
+      return null;
+    });
+    render(
+      <ChatPathOpener.Provider value={vi.fn()}>
+        <ChatFileStat.Provider value={stats}>
+          <ChatMarkdown
+            text={"Edited `src/app.ts`, added [new.ts](src/new.ts), trimmed `src/old.ts`, checked `src/same.ts` in `src/`."}
+          />
+        </ChatFileStat.Provider>
+      </ChatPathOpener.Provider>,
+    );
+    const links = screen.getAllByTestId("chat-path-link");
+    expect(links).toHaveLength(5);
+
+    const appStat = links[0].querySelector("[data-testid=chat-path-stat]");
+    expect(appStat?.textContent).toBe("+14−3");
+    expect(appStat?.querySelector(".text-success")?.textContent).toBe("+14");
+    expect(appStat?.querySelector(".text-destructive")?.textContent).toBe("−3");
+
+    const newStat = links[1].querySelector("[data-testid=chat-path-stat]");
+    expect(newStat?.textContent).toBe("+8");
+    expect(newStat?.querySelector(".text-destructive")).toBeNull();
+
+    const oldStat = links[2].querySelector("[data-testid=chat-path-stat]");
+    expect(oldStat?.textContent).toBe("−5");
+    expect(oldStat?.querySelector(".text-success")).toBeNull();
+
+    expect(links[3].querySelector("[data-testid=chat-path-stat]")).toBeNull();
+    expect(links[4].querySelector("[data-testid=chat-path-stat]")).toBeNull();
+  });
+});
+
+describe("dragging files out of chat output", () => {
+  function dragTransfer() {
+    const data = new Map<string, string>();
+    return {
+      effectAllowed: "",
+      setData: (type: string, value: string) => { data.set(type, value); },
+      getData: (type: string) => data.get(type) ?? "",
+      get types() { return [...data.keys()]; },
+      files: [],
+    };
+  }
+
+  it("starts a workspace file drag when dragging a FileRefChip from inline code or a markdown link", () => {
+    const resolveDrag = vi.fn((path: string, folders?: string[]) => ({
+      path: `C:/Repo/${path}`,
+      chatRef: { rawPath: path, folder: "C:/Repo", ...(folders?.length ? { answerFolders: folders } : {}) },
+    }));
+    render(
+      <ChatPathOpener.Provider value={vi.fn()}>
+        <ChatPathDrag.Provider value={resolveDrag}>
+          <ChatMarkdown text={"See [ThreadTree-wQvvjHd6.js](dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js) and `openPathBeside.ts`."} />
+        </ChatPathDrag.Provider>
+      </ChatPathOpener.Provider>,
+    );
+    const [linked, inline] = screen.getAllByTestId("chat-path-link");
+    expect(linked.getAttribute("draggable")).toBe("true");
+    expect(inline.getAttribute("draggable")).toBe("true");
+
+    const dt1 = dragTransfer();
+    fireEvent.dragStart(linked, { dataTransfer: dt1 });
+    expect(dt1.types).toContain(WORKSPACE_PATH_TYPE);
+    expect(dt1.effectAllowed).toBe("copy");
+    expect(extractPaneDrop(dt1 as unknown as DataTransfer)).toEqual({
+      paths: ["C:/Repo/dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js"],
+      files: [],
+      chatRef: { rawPath: "dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js", folder: "C:/Repo" },
+    });
+
+    const dt2 = dragTransfer();
+    fireEvent.dragStart(inline, { dataTransfer: dt2 });
+    expect(extractPaneDrop(dt2 as unknown as DataTransfer)).toEqual({
+      paths: ["C:/Repo/openPathBeside.ts"],
+      files: [],
+      chatRef: { rawPath: "openPathBeside.ts", folder: "C:/Repo" },
+    });
+  });
+
+  it("allows dragging an absolute local file link even without a thread drag context", () => {
+    render(<ChatMarkdown text={"See [the notes](<C:/Users/me/notes.md>)."} />);
+    const link = screen.getByText("the notes").closest("a")!;
+    expect(link.getAttribute("draggable")).toBe("true");
+    const dt = dragTransfer();
+    fireEvent.dragStart(link, { dataTransfer: dt });
+    expect(extractPaneDrop(dt as unknown as DataTransfer)).toEqual({
+      paths: ["C:/Users/me/notes.md"],
+      files: [],
+    });
   });
 });

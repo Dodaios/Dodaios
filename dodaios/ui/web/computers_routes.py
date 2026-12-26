@@ -290,10 +290,33 @@ def put_placement(body: PlacementBody) -> dict[str, Any]:
     return _placement_view()
 
 
+class PlacementRequest(BaseModel):
+    agents: list[str] = Field(default_factory=list, max_length=32)
+    provider: str = Field(default="", max_length=128)
+
+
 @router.post("/placement/pick")
-def pick_placement() -> dict[str, Any]:
+async def pick_placement(body: PlacementRequest | None = None) -> dict[str, Any]:
     """Where "Automatic" sends the next new workspace (``null`` = this PC)."""
-    return {"computer_id": placement.pick(placement.load(), get_service().all())}
+    settings = placement.load()
+    if not settings.enabled:
+        return {"computer_id": None}
+    if body is None:
+        # Legacy clients ask for a weighted draw without specifying a runner.
+        return {"computer_id": placement.pick(settings, get_service().all())}
+    if body.provider:
+        from dodaios.agent_chat.runner_cli.base import CLI_BINARIES
+        from dodaios.agent_chat.service import resolve_runner
+
+        binaries = CLI_BINARIES.get(resolve_runner(body.provider, surface="agent"))
+        if not binaries or not binaries[0]:
+            return {"computer_id": None}
+        commands = {binaries[0]: binaries[0]}
+    else:
+        from dodaios.agentic_ide.pane_launch import remote_commands
+
+        commands = remote_commands(body.agents)
+    return {"computer_id": await placement.pick_live(settings, get_service(), commands)}
 
 
 @router.get("/providers")
@@ -435,9 +458,23 @@ def get_computer(computer_id: str) -> dict[str, Any]:
 
 
 @router.patch("/{computer_id}")
-def update_computer(computer_id: str, body: UpdateBody) -> dict[str, Any]:
+async def update_computer(computer_id: str, body: UpdateBody) -> dict[str, Any]:
+    import asyncio
+
     try:
-        return _row(get_service().update(computer_id, **body.model_dump(exclude_none=True)))
+        service = get_service()
+        before = service.get(computer_id)
+        after = await asyncio.to_thread(
+            service.update, computer_id, **body.model_dump(exclude_none=True)
+        )
+        if not after.enabled or (before.host, before.port, before.username) != (
+            after.host, after.port, after.username
+        ):
+            from dodaios.computers import remote_os, remote_terminal
+
+            remote_terminal.forget_pool(computer_id)
+            remote_os.forget(computer_id)
+        return _row(after)
     except ComputerError as exc:
         raise _fail(exc) from exc
 

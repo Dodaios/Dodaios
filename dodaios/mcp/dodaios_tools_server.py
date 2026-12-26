@@ -334,11 +334,12 @@ def mcp_max_output_chars() -> int:
 def _render(result: Any) -> str:
     """A ToolResult as the text the model reads back, within the receiver's limit."""
     from dodaios.core.bounded_json import bound_json, bound_text
+    from dodaios.core.tool_images import strip_output_image
 
     limit = mcp_max_output_chars()
     if result is None:
         return "The tool returned nothing."
-    output = getattr(result, "output", None)
+    output, _ = strip_output_image(getattr(result, "output", None))
     error = getattr(result, "error", None)
     prefix = ""
     if not getattr(result, "success", False):
@@ -366,35 +367,17 @@ _MCP_MAX_IMAGES: Final[int] = 4
 
 
 def _image_contents(result: Any) -> list[tuple[str, str]]:
-    """The image artifacts of a ToolResult as ``(mime, base64)`` pairs.
+    """The image payloads of a ToolResult as ``(mime, base64)`` pairs.
 
-    Tools such as the screenshot tool return the picture as an artifact
-    (``{"type": "image", "mime": ..., "data": <base64>}``) next to a short
-    text output. Without this the MCP client only saw "Screenshot captured"
-    and never the image (#1072). Anything that is not a well-formed image
-    artifact is ignored, and every image is capped to a vision budget.
+    Extracts both ``output["_image"]`` (``computer``, ``screen_snapshot``) and
+    ``artifacts`` (``{"type": "image", "mime": ..., "data": <base64>}``), then
+    caps every image to the vision byte budget.
     """
-    if result is None or not getattr(result, "success", False):
-        return []
-    artifacts = getattr(result, "artifacts", None)
-    if not isinstance(artifacts, (list, tuple)):
-        return []
+    from dodaios.core.tool_images import collect_tool_result_images
     from dodaios.vision.image_budget import cap_image_b64
 
-    images: list[tuple[str, str]] = []
-    for artifact in artifacts:
-        if len(images) >= _MCP_MAX_IMAGES:
-            break
-        if not isinstance(artifact, dict) or artifact.get("type") != "image":
-            continue
-        data = artifact.get("data")
-        mime = artifact.get("mime") or artifact.get("mimeType") or "image/png"
-        if not isinstance(data, str) or not data or not isinstance(mime, str):
-            continue
-        if not mime.startswith("image/"):
-            continue
-        images.append(cap_image_b64(mime, data, _MCP_IMAGE_MAX_BYTES))
-    return images
+    raw_images = collect_tool_result_images(result, max_images=_MCP_MAX_IMAGES)
+    return [cap_image_b64(mime, data, _MCP_IMAGE_MAX_BYTES) for mime, data in raw_images]
 
 
 def build_server() -> Any:

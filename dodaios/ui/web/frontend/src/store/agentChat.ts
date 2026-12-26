@@ -1,17 +1,20 @@
+import { connectionFor, readCatalogSnapshot, readLeadSessionId, writeCatalogSnapshot, writeLeadSessionId } from "./agentChatCache";
+export { readLeadSessionId } from "./agentChatCache";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
-import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
+import { resetSpeedOnChange, clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
+import { chatHistory, reduceHistory, TimelineCache } from "./chatHistory";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
+import { adoptListedConversation, applySessionPatch, currentPlacementRow, isTitlePatch, mergeSessionRow } from "./agentChatRows";
+import { bumpSessionMessageMs, isPromptEvent, patchPromptedSessions } from "./agentChatRowOrder";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
-import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
+import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/heldFiles";
 
 import {
   AgentChatApiError,
-  agentChatSocketUrl,
   cancelAgentChatTurn,
   createAgentChatSession,
   deleteAgentChatSession,
   fetchAgentChatCatalog,
-  fetchAgentChatSession,
   fetchAgentChatSessions,
   fetchAgentConnections,
   fetchLeadSession,
@@ -20,6 +23,7 @@ import {
   isApiRunner,
   invalidateAgentChatSessions,
   patchAgentChatSession,
+  switchAgentChatRunner,
   resolveAgentChatApproval,
   saveAgentChatApprovalRule,
   answerAgentChatQuestion,
@@ -45,18 +49,21 @@ import {
   type ApprovalRuleChoice,
   type ApprovalRuleRequest,
   type ChatAttachment,
+  type ReplyToPayload,
   type SendDelivery,
   type CuratedModel,
   type PatchSessionInput,
   type ProviderHealth,
 } from "@/lib/agentChatApi";
-import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswering, noteApprovalRule, reduceEvent, reduceEvents, runningTurn, settleApproval, type Timeline, type TurnItem } from "@/components/agentchat/reduce";
+import { reconcileParkedWaiting } from "@/components/agentchat/backgroundWork";
+import { replyMetaFromPayload } from "@/components/agentchat/replyTo";
+import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswering, noteApprovalRule, reduceEvent, runningTurn, settleApproval, waitsInBackground, type Timeline, type TurnItem } from "@/components/agentchat/reduce";
 import { isClearCommand } from "@/lib/threadClear";
 import { markAnswered } from "@/components/society/attention/attentionStore";
 import { openQuestionOf } from "@/components/agentchat/questions/questionModel";
 import { jitteredDelay, requestConnect } from "../lib/connectBudget";
 import { HISTORY_CHANGED, reuseHistoryRows } from "@/lib/historyRequests";
-import { outboxEntry, recordedEntries, type OutboxEntry } from "@/components/agentchat/outbox";
+import { outboxEntry, outboxPatienceMs, settleOutbox, type OutboxEntry } from "@/components/agentchat/outbox";
 import { bestModelId } from "@/lib/modelRanking";
 import { onLadder } from "@/lib/effortLadder";
 import { catalogRereads } from "@/lib/catalogRereads";
@@ -108,12 +115,6 @@ export const FRAME_IDLE_MS = 45_000;
 export const TURN_START_GRACE_MS = 60_000;
 /** Wait before asking again for a session list whose reads were all invalidated. */
 const LIST_RETRY_MS = 750;
-/**
- * A sent message whose own `user_message` never came back (the backend wrote
- * it differently, or the socket missed it) stops being drawn after this long;
- * the next read of the conversation shows what was recorded.
- */
-const OUTBOX_GIVE_UP_MS = 30_000;
 /** Focus and visibility events closer together than this resync only once. */
 const WAKE_RESYNC_MIN_MS = 3_000;
 
@@ -167,6 +168,7 @@ export interface AgentChatStore {
   activeSessionId: string | null;
   activeSession: AgentChatSession | null;
   timeline: Timeline;
+  recent?: Timeline["items"];
   /**
    * The conversation that belongs on stage is still on its way: the lead's
    * id is being asked for, or an opened session's transcript has not arrived
@@ -205,6 +207,7 @@ export interface AgentChatStore {
   loadHealth: (refresh?: boolean) => Promise<void>;
   providerById: (id: string) => ProviderOption | null;
   setDraft: (patch: Partial<ComposerDraft>) => Promise<void>;
+  switchRunner: (provider: string, model?: string) => Promise<void>;
   setPlan: (on: boolean) => Promise<void>;
   /**
    * A blank page. `voiceSessionId` = an archived voice chat goes on stage
@@ -220,7 +223,7 @@ export interface AgentChatStore {
   preloadSession: (sessionId: string) => void;
   removeSession: (sessionId: string) => Promise<void>;
   /** Send the sentence, with whatever files the composer is holding for it. */
-  send: (text: string, attachments?: ChatAttachment[], toolChoices?: string[], onSessionCreated?: (session: AgentChatSession) => void, delivery?: SendDelivery) => Promise<void | "sent" | "failed" | "stale">;
+  send: (text: string, attachments?: ChatAttachment[], toolChoices?: string[], onSessionCreated?: (session: AgentChatSession) => void, delivery?: SendDelivery, replyTo?: ReplyToPayload | null) => Promise<void | "sent" | "failed" | "stale">;
   /** Stop the running turn; `via` names the control that asked, for the log. */
   cancel: (via?: string) => Promise<void>;
   /**
@@ -263,73 +266,8 @@ export interface AgentChatStore {
   disconnect: () => void;
 }
 
-/**
- * Where the id of the lead's one conversation is kept between starts, so the
- * front page opens it at once instead of waiting for `/api/agent-chat/lead`,
- * which answers slowly while the backend is busy starting up (seen 1.1 s).
- * The route still answers and corrects a stale id.
- */
-const LEAD_SESSION_KEY = "jarvis.agentChat.leadSession.v1";
-
-export function readLeadSessionId(): string | null {
-  try {
-    return window.localStorage.getItem(LEAD_SESSION_KEY) || null;
-  } catch {
-    return null; // storage blocked: wait for the route
-  }
-}
-
-function writeLeadSessionId(sessionId: string): void {
-  try {
-    window.localStorage.setItem(LEAD_SESSION_KEY, sessionId);
-  } catch {
-    /* storage blocked: the next start waits for the route */
-  }
-}
-
-/** Where the last catalog a surface read is kept between starts. */
-function catalogCacheKey(surface: AgentChatSurface): string {
-  return `jarvis.agentChat.catalog.${surface}.v1`;
-}
-
-interface CatalogSnapshot {
-  catalog: AgentChatCatalog;
-  connections: AgentConnectionRow[];
-}
-
-function readCatalogSnapshot(surface: AgentChatSurface): CatalogSnapshot | null {
-  try {
-    const raw = window.localStorage.getItem(catalogCacheKey(surface));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CatalogSnapshot>;
-    if (!parsed.catalog || !Array.isArray(parsed.catalog.providers)) return null;
-    return {
-      catalog: parsed.catalog,
-      connections: Array.isArray(parsed.connections) ? parsed.connections : [],
-    };
-  } catch {
-    return null; // storage blocked or a damaged copy — wait for the route
-  }
-}
-
-function writeCatalogSnapshot(surface: AgentChatSurface, snapshot: CatalogSnapshot): void {
-  try {
-    window.localStorage.setItem(catalogCacheKey(surface), JSON.stringify(snapshot));
-  } catch {
-    /* storage blocked or full — the next start just waits for the route */
-  }
-}
-
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-/** Which `/api/jarvis-agent/status` row speaks for a catalog provider. */
-function connectionFor(
-  provider: AgentChatProvider,
-  rows: AgentConnectionRow[],
-): AgentConnectionRow | undefined {
-  return rows.find((r) => r.jarvis === provider.id);
 }
 
 /**
@@ -392,11 +330,6 @@ export function planReturnMode(draft: Pick<ComposerDraft, "buildMode">, provider
   if (offered.length === 0) return picked;
   return picked && offered.includes(picked) ? picked : offered[0];
 }
-
-/** How many left-behind transcripts the store keeps for an instant switch-back. */
-const TIMELINE_CACHE_LIMIT = 24;
-/** Threads read ahead at once (`preloadSession`). */
-const PRELOAD_LIMIT = 2;
 
 /**
  * What `running` should say for the session this timeline belongs to.
@@ -528,6 +461,7 @@ export function createAgentChatStore(
   let selectionWrite: Promise<unknown> = Promise.resolve();
   let socket: WebSocket | null = null;
   let socketSession: string | null = null;
+  let receivedFrame = false;
   /** Cancels the reconnect waiting in the shared connect budget. */
   let cancelReconnect: (() => void) | null = null;
   /** Consecutive failed reconnects — the exponent under the jitter. */
@@ -539,9 +473,7 @@ export function createAgentChatStore(
    * so the column never shows another conversation, and a return visit
    * paints immediately while the socket refreshes.
    */
-  const timelineCache = new Map<string, Timeline>();
-  /** Transcripts being read ahead of an open (`preloadSession`); null when the read failed. */
-  const preloads = new Map<string, Promise<Timeline | null>>();
+  const timelineCache = new TimelineCache();
   /** When this window last sent into a session whose next turn has not started yet. */
   const sentAt = new Map<string, number>();
   /** Drops a socket that stopped delivering frames without closing. */
@@ -559,17 +491,6 @@ export function createAgentChatStore(
   function clearFrameWatchdog(): void {
     if (frameWatchdog !== null) clearTimeout(frameWatchdog);
     frameWatchdog = null;
-  }
-
-  function rememberTimeline(sessionId: string, timeline: Timeline): void {
-    if (timeline.lastSeq <= 0 && timeline.items.length === 0) return;
-    timelineCache.delete(sessionId);
-    timelineCache.set(sessionId, timeline);
-    while (timelineCache.size > TIMELINE_CACHE_LIMIT) {
-      const oldest = timelineCache.keys().next().value;
-      if (oldest === undefined) break;
-      timelineCache.delete(oldest);
-    }
   }
 
   function closeSocket(): void {
@@ -639,14 +560,20 @@ export function createAgentChatStore(
       if (outbox.some((entry) => entry.id === id)) set({ outbox: outbox.filter((entry) => entry.id !== id) });
     }
 
+    function amendOutgoing(id: string, patch: Partial<OutboxEntry>): void {
+      set({ outbox: (get().outbox ?? []).map((entry) => entry.id === id ? { ...entry, ...patch } : entry) });
+    }
+
     function connect(sessionId: string, afterSeq: number): void {
       if (typeof WebSocket === "undefined") return;
       closeSocket();
       joinPeers(peer);
       socketSession = sessionId;
-      set({ socketState: "connecting" });
-      const ws = new WebSocket(agentChatSocketUrl(sessionId, afterSeq));
+      set({ socketState: "connecting", recent: undefined });
+      const replay = chatHistory(sessionId, afterSeq);
+      const ws = new WebSocket(replay.url);
       socket = ws;
+      receivedFrame = false;
       armFrameWatchdog(ws, sessionId);
       ws.onopen = () => {
         if (socket !== ws) return;
@@ -658,12 +585,19 @@ export function createAgentChatStore(
       };
       ws.onmessage = (msg) => {
         if (socket !== ws) return;
-        // Every frame counts as life, pings included.
+        receivedFrame = true; // An older HTTP preload must never replace a socket frame.
         armFrameWatchdog(ws, sessionId);
-        let frame: { type?: string; session?: AgentChatSession; events?: AgentChatEvent[]; event?: AgentChatEvent };
+        let page;
         try {
-          frame = JSON.parse(String(msg.data));
+          page = replay.read(String(msg.data), get().activeSession?.cleared_seq);
         } catch {
+          ws.close(); // Discard any partial replay and resume from the last published cursor.
+          return;
+        }
+        if (!page) return;
+        const { frame, history } = page;
+        if (frame.type === "recent" && afterSeq === 0 && get().opening) {
+          set({ recent: reduceHistory(EMPTY_TIMELINE, frame.events ?? [], get().activeSession?.cleared_seq).items });
           return;
         }
         if (frame.type === "snapshot" && frame.session) {
@@ -677,17 +611,22 @@ export function createAgentChatStore(
             connect(sessionId, 0);
             return;
           }
-          const base = afterSeq > 0 ? prev.timeline : EMPTY_TIMELINE;
-          const tl = reduceEvents(base, frame.events ?? []);
-          const session = aligned(frame.session, tl);
-          const sessions = prev.sessions.map((row) => {
-            if (row.session_id !== session.session_id) return row;
-            return surface === "agent" ? { ...row, ...session } : aligned(row, tl);
-          });
+          const base = afterSeq > 0 ? prev.timeline : history;
+          const clearedSeq = Math.max(prev.activeSession?.cleared_seq ?? 0, frame.session.cleared_seq ?? 0);
+          const tl = reconcileParkedWaiting(
+            reduceHistory(base, frame.events ?? [], clearedSeq),
+            frame.session.parked_waiting,
+            frame.session.running,
+          );
+          const existing = prev.sessions.find((row) => row.session_id === frame.session!.session_id) ?? (prev.activeSession?.session_id === frame.session!.session_id ? prev.activeSession : undefined);
+          const incoming = clearedSeq > (frame.session.cleared_seq ?? 0)
+            ? { ...frame.session, cleared_seq: clearedSeq } : frame.session;
+          const session = aligned(mergeSessionRow(existing, incoming), tl);
+          const sessions = prev.sessions.map((row) => (row.session_id !== session.session_id ? row : surface === "agent" ? session : aligned(row, tl)));
           set({
             activeSession: session,
             sessions: sessions.some((row, index) => row !== prev.sessions[index]) ? sessions : prev.sessions,
-            timeline: { ...tl, sessionPatch: null },
+            timeline: { ...tl, sessionPatch: null }, recent: undefined,
             opening: false,
             draft: draftFromSession(session),
           });
@@ -696,12 +635,15 @@ export function createAgentChatStore(
           if (prev.activeSession?.account_id !== frame.session.account_id) void get().loadCatalog();
           return;
         }
-        if (frame.type === "event" && frame.event) get().ingest(frame.event);
+        if (frame.type === "event" && frame.event) {
+          // Live deltas use seq 0 and are not part of the persisted history.
+          if (!frame.event.seq || frame.event.seq >= (get().activeSession?.cleared_seq ?? 0)) get().ingest(frame.event);
+        }
       };
       ws.onclose = () => {
         if (socket !== ws) return;
         socket = null;
-        set({ socketState: "closed" });
+        set({ socketState: "closed", recent: undefined });
         // Reconnect while this session is still the open one; the backend
         // replays what was missed from the last seq.
         // Jittered, escalating and paid for out of the shared connect budget.
@@ -746,6 +688,11 @@ export function createAgentChatStore(
 
     const peer: StorePeer = {
       surface,
+      backendReady: () => {
+        // The boot server accepts and closes sockets while HTTP waits for
+        // handoff. Retry only a still-missing first frame in backoff.
+        if (!socket && cancelReconnect && get().opening) resync();
+      },
       patchRunning: patchRowRunning,
       noteRows: (rows) => {
         if (runningMismatch(rows) === "resync") resync();
@@ -926,8 +873,19 @@ export function createAgentChatStore(
           // update never makes a person's chats vanish until the restart.
           const sessions = rows.filter((row) => row.surface === undefined || row.surface === surface);
           const mismatch = runningMismatch(sessions);
+          const current = get();
+          const refreshed = current.activeSessionId
+            ? sessions.find((row) => row.session_id === current.activeSessionId) : undefined;
+          const cleared = (refreshed?.cleared_seq ?? 0) > Math.max(current.activeSession?.cleared_seq ?? 0, current.timeline.lastSeq);
           set((state) => {
             const sid = state.activeSessionId;
+            if (cleared && refreshed) {
+              return {
+                sessions: reuseHistoryRows(state.sessions, sessions, (row) => row.session_id),
+                activeSession: refreshed, draft: draftFromSession(refreshed),
+                opening: true, timeline: EMPTY_TIMELINE, recent: undefined,
+              };
+            }
             // The open thread's timeline is ahead of this poll: a finished
             // turn must not be marked working again, and one still running
             // must not drop its mark because the list has not caught up.
@@ -936,8 +894,9 @@ export function createAgentChatStore(
             const align = (row: AgentChatSession) => mismatch !== "trust"
               ? aligned(row, state.timeline)
               : row.running === false ? row : { ...row, running: false };
+            const open = state.activeSession;
             const next = sid
-              ? sessions.map((row) => row.session_id === sid ? align(row) : row)
+              ? sessions.map((row) => row.session_id === sid ? align(currentPlacementRow(open, row)) : row)
               : sessions;
             const shared = reuseHistoryRows(state.sessions, next, (row) => row.session_id);
             // A linked thread can open before either its list row or its
@@ -946,14 +905,24 @@ export function createAgentChatStore(
               ? shared.find((row) => row.session_id === sid) : undefined;
             if (opening) return { sessions: shared, activeSession: opening, draft: draftFromSession(opening) };
             const active = state.activeSession && state.activeSession.session_id === sid
-              ? align(state.activeSession)
+              ? align(adoptListedConversation(state.activeSession, shared.find((row) => row.session_id === sid)))
               : state.activeSession;
             if (shared === state.sessions && active === state.activeSession) return state;
+            if (active && open && !patchQueues.has(active.session_id) && (
+              active.computer_id !== open.computer_id || active.cloud_repo !== open.cloud_repo ||
+              active.cloud_branch !== open.cloud_branch
+            )) {
+              const draft = { ...state.draft, computerId: active.computer_id ?? "",
+                cloudRepo: active.cloud_repo ?? "", cloudBranch: active.cloud_branch ?? "" };
+              return { sessions: shared, activeSession: active, draft };
+            }
             return { sessions: shared, activeSession: active };
           });
           // A disagreement means the socket may be behind: read it again now
           // rather than trusting a timeline that may never hear the end.
-          if (mismatch === "resync") resync();
+          // A cold socket is already reading from the start. Restart only a
+          // stream that had published a cursor before the clear.
+          if (mismatch === "resync" || (cleared && current.timeline.lastSeq > 0)) resync();
           tellPeers(peer, (other) => other.noteRows(sessions));
         } catch (err) {
           // Offline / headless — keep the list as-is. A read every response of
@@ -1006,9 +975,9 @@ export function createAgentChatStore(
         const st = get();
         const changesSelection = patch.provider !== undefined || patch.model !== undefined || patch.effort !== undefined;
         if (changesSelection) ++selectionRevision;
+        patch = resetSpeedOnChange(st.draft, patch);
         let draft: ComposerDraft = { ...st.draft, ...patch };
-        // A provider change re-seats model / effort / permission on the new
-        // provider's defaults unless the caller set them explicitly.
+        // A provider change uses its defaults unless explicitly overridden.
         if (patch.provider && patch.provider !== st.draft.provider) {
           const p = st.providerById(patch.provider);
           if (p) {
@@ -1070,14 +1039,10 @@ export function createAgentChatStore(
             set((s) => {
               const latest = patchRevisions.get(sid) === revision;
               const active = s.activeSessionId === sid && latest;
-              if (active) reconciledDraft = draftFromSession(session);
-              return {
-                activeSession: active ? session : s.activeSession,
-                draft: reconciledDraft ?? s.draft,
-                sessions: latest
-                  ? s.sessions.map((x) => (x.session_id === sid ? { ...x, ...session } : x))
-                  : s.sessions,
-              };
+              const existing = s.sessions.find((x) => x.session_id === sid) ?? (s.activeSession?.session_id === sid ? s.activeSession : undefined);
+              const merged = mergeSessionRow(existing, session);
+              if (active) reconciledDraft = draftFromSession(merged);
+              return { activeSession: active ? merged : s.activeSession, draft: reconciledDraft ?? s.draft, sessions: latest ? s.sessions.map((x) => (x.session_id === sid ? merged : x)) : s.sessions };
             });
             if (reconciledDraft) writeDraft(DRAFT_KEY, reconciledDraft);
           } catch (err) {
@@ -1091,6 +1056,55 @@ export function createAgentChatStore(
               patchQueues.delete(sid);
               patchRevisions.delete(sid);
             }
+          }
+        }
+      },
+
+      switchRunner: async (provider, model = "") => {
+        const st = get();
+        const sid = st.activeSessionId;
+        if (!sid) {
+          await st.setDraft({ provider, model });
+          return;
+        }
+        ++selectionRevision;
+        const p = st.providerById(provider);
+        const nextModel = model || p?.default_model || "";
+        const draft: ComposerDraft = p
+          ? {
+              ...st.draft,
+              provider,
+              model: nextModel,
+              accountId: "",
+              effort: p.default_effort,
+              speed: "",
+              permissionMode: p.default_permission_mode,
+              buildMode: p.default_permission_mode,
+              ...clearUnsupportedCloud(st.draft, Boolean(p.cloud)),
+            }
+          : { ...st.draft, provider, model: nextModel };
+        set({ draft });
+        writeDraft(DRAFT_KEY, draft);
+        void get().loadModels(provider);
+        try {
+          const res = await switchAgentChatRunner(sid, provider, nextModel);
+          if (res.session) {
+            const session = res.session;
+            let reconciledDraft: ComposerDraft | null = null;
+            set((s) => {
+              const active = s.activeSessionId === sid;
+              const existing = s.sessions.find((x) => x.session_id === sid) ?? (s.activeSession?.session_id === sid ? s.activeSession : undefined);
+              const merged = mergeSessionRow(existing, session);
+              if (active) reconciledDraft = draftFromSession(merged);
+              return { activeSession: active ? merged : s.activeSession, draft: reconciledDraft ?? s.draft, sessions: s.sessions.map((x) => (x.session_id === sid ? merged : x)) };
+            });
+            if (reconciledDraft) writeDraft(DRAFT_KEY, reconciledDraft);
+          }
+        } catch (err) {
+          if (get().activeSessionId === sid) {
+            const back = get().activeSession?.session_id === sid ? draftFromSession(get().activeSession!) : null;
+            set({ lastError: errorText(err), ...(back ? { draft: back } : {}) });
+            if (back) writeDraft(DRAFT_KEY, back);
           }
         }
       },
@@ -1119,7 +1133,7 @@ export function createAgentChatStore(
         // and it then paints at once instead of reading it all again. Other
         // surfaces really leave for a blank page.
         const left = get();
-        if (surface === "jarvis" && left.activeSessionId) rememberTimeline(left.activeSessionId, left.timeline);
+        if (surface === "jarvis" && left.activeSessionId) timelineCache.remember(left.activeSessionId, left.timeline);
         closeSocket();
         newChatLane = emptySendLane();
         resetBlankComposerDraftTarget(chatStore);
@@ -1130,7 +1144,7 @@ export function createAgentChatStore(
           activeSessionId: null,
           activeSession: null,
           busy: false,
-          timeline: EMPTY_TIMELINE,
+          timeline: EMPTY_TIMELINE, recent: undefined,
           opening: false,
           socketState: "idle",
           lastError: null,
@@ -1153,16 +1167,15 @@ export function createAgentChatStore(
         if (get().activeSessionId === sessionId && socket) return;
         const prev = get();
         if (prev.activeSessionId && prev.activeSessionId !== sessionId) {
-          rememberTimeline(prev.activeSessionId, prev.timeline);
+          timelineCache.remember(prev.activeSessionId, prev.timeline);
         }
-        // The transcript this window already holds for the session: the one
-        // left behind on a switch, or the one still on screen when the same
-        // session opens again after its socket was dropped.
-        const known = timelineCache.get(sessionId)
-          ?? (prev.activeSessionId === sessionId ? prev.timeline : null);
-        const timeline = known ?? EMPTY_TIMELINE;
         const row = prev.sessions.find((s) => s.session_id === sessionId)
           ?? (prev.activeSession?.session_id === sessionId ? prev.activeSession : null);
+        // Never paint a cached visit from before another window cleared this chat.
+        const cached = prev.activeSessionId === sessionId && !prev.opening ? prev.timeline : timelineCache.get(sessionId);
+        timelineCache.delete(sessionId);
+        const known = cached && cached.lastSeq >= (row?.cleared_seq ?? 0) ? cached : null;
+        const timeline = known ?? EMPTY_TIMELINE;
         set({
           activeSessionId: sessionId,
           // The list row may be from before the cached turn ended (or began).
@@ -1170,9 +1183,9 @@ export function createAgentChatStore(
           // A thread opened from the list already has a runner and model
           // before its transcript arrives. Never paint the previous seat.
           ...(surface === "agent" && {
-            draft: row ? draftFromSession(row) : { ...prev.draft, provider: "", model: "" },
+            draft: row ? draftFromSession(row) : { ...prev.draft, provider: "", model: "", computerId: "", cloudRepo: "", cloudBranch: "" },
           }),
-          timeline,
+          timeline, recent: undefined,
           opening: known === null,
           busy: (sendLanes.get(sessionId)?.pending ?? 0) > 0,
           lastError: null,
@@ -1182,35 +1195,22 @@ export function createAgentChatStore(
         // Only what happened since the cached transcript; the snapshot folds
         // it on, and reads everything when the cache cannot be resumed.
         connect(sessionId, timeline.lastSeq);
-        const loading = known ? undefined : preloads.get(sessionId);
-        if (!loading) return;
-        // The thread is already being read over HTTP, which answers well
-        // before the socket's full first frame for a long one. Whichever
-        // lands first shows: a read that wins streams again from its end.
+        const loading = timelineCache.takePreload(sessionId);
+        if (known || !loading) return;
+        // A small complete read may beat the socket. Only that read can
+        // seed a reconnect cursor. Larger threads stay on the original socket.
         const socketAtOpen = socket;
         void loading.then((read) => {
           const st = get();
-          if (!read || st.activeSessionId !== sessionId || socket !== socketAtOpen) return;
+          if (!read || receivedFrame || st.activeSessionId !== sessionId || socket !== socketAtOpen) return;
+          if (read.lastSeq < (st.activeSession?.cleared_seq ?? 0)) return;
           if (st.timeline.lastSeq > 0 || st.timeline.items.length > 0) return; // the snapshot was first
           set({ timeline: read, opening: false, activeSession: st.activeSession ? aligned(st.activeSession, read) : null });
           connect(sessionId, read.lastSeq);
         });
       },
 
-      preloadSession: (sessionId) => {
-        if (get().activeSessionId === sessionId || timelineCache.has(sessionId) || preloads.has(sessionId)) return;
-        // A sweep down the list reads one or two threads, not every one it crosses.
-        if (preloads.size >= PRELOAD_LIMIT) return;
-        const loading = fetchAgentChatSession(sessionId)
-          .then(({ events }) => reduceEvents(EMPTY_TIMELINE, events))
-          .catch(() => null);
-        preloads.set(sessionId, loading);
-        void loading.then((read) => {
-          preloads.delete(sessionId);
-          // Opened meanwhile: the open takes it from here.
-          if (read && get().activeSessionId !== sessionId) rememberTimeline(sessionId, read);
-        });
-      },
+      preloadSession: (sessionId) => timelineCache.preload(sessionId, get),
 
       removeSession: async (sessionId) => {
         try {
@@ -1218,6 +1218,7 @@ export function createAgentChatStore(
         } catch (err) {
           set({ lastError: errorText(err) });
         }
+        timelineCache.takePreload(sessionId);
         timelineCache.delete(sessionId);
         patchQueues.delete(sessionId);
         patchRevisions.delete(sessionId);
@@ -1226,7 +1227,7 @@ export function createAgentChatStore(
         void get().loadSessions();
       },
 
-      send: async (text, attachments = [], toolChoices = [], onSessionCreated, delivery) => {
+      send: async (text, attachments = [], toolChoices = [], onSessionCreated, delivery, replyTo) => {
         const content = text.trim();
         // A message may be files alone — dropping a screenshot and pressing
         // Enter is a complete gesture — but never nothing at all.
@@ -1251,7 +1252,9 @@ export function createAgentChatStore(
         lane.pending += 1;
         // The message shows in the chat now, not when the backend has
         // prepared its turn and the socket brought it back a second later.
-        const outgoing = isVisible() && !clears ? outboxEntry(lane.sessionId, content, attachments, Date.now()) : null;
+        const outgoing = isVisible() && !clears ? outboxEntry(lane.sessionId, content, attachments, Date.now(), replyMetaFromPayload(replyTo), st.timeline.lastSeq) : null;
+        const live = runningTurn(st.timeline);
+        if (outgoing && surface === "agent" && live && !waitsInBackground(live)) outgoing.waits = true;
         set({ busy: true, lastError: null, ...(outgoing ? { outbox: [...(get().outbox ?? []), outgoing] } : {}) });
         // Serialize transport admission, not agent execution. A second send
         // shares an unfinished session creation and reaches the server in order.
@@ -1282,10 +1285,7 @@ export function createAgentChatStore(
             }
             lane.sessionId = session.session_id;
             sendLanes.set(session.session_id, lane);
-            if (outgoing) {
-              outgoing.sessionId = session.session_id;
-              set({ outbox: (get().outbox ?? []).map((entry) => entry.id === outgoing.id ? { ...outgoing } : entry) });
-            }
+            if (outgoing) amendOutgoing(outgoing.id, { sessionId: session.session_id });
             set({ sessions: [session, ...get().sessions.filter((s) => s.session_id !== session.session_id)] });
             onSessionCreated?.(session);
             if (visible) {
@@ -1297,11 +1297,10 @@ export function createAgentChatStore(
           const sid = lane.sessionId;
           await (patchQueues.get(sid) ?? Promise.resolve()).catch(() => undefined);
           await stopping.get(sid);
-          const sent = await sendAgentChatMessage(sid, content, attachments, toolChoices, delivery);
-          // A message steered into the running turn, answered beside it or
-          // waiting in a queue is drawn there, never as a message of its own.
-          if (outgoing && (sent.ritual || sent.steered || sent.queued || sent.side_thread || sent.aside)) dropOutgoing(outgoing.id);
-          else if (outgoing) setTimeout(() => dropOutgoing(outgoing.id), OUTBOX_GIVE_UP_MS);
+          const sent = await sendAgentChatMessage(sid, content, attachments, toolChoices, delivery, replyTo);
+          const patience = outgoing ? outboxPatienceMs(outgoing, sent) : 0;
+          if (outgoing && patience) setTimeout(() => dropOutgoing(outgoing.id), patience);
+          else if (outgoing) dropOutgoing(outgoing.id);
           if (sent.ritual || sent.aside || sent.cleared) {
             // The message was a ritual's phrase, a side question (/btw) or a
             // thread's /clear: its card (or the emptied thread) is the answer
@@ -1315,23 +1314,19 @@ export function createAgentChatStore(
           // `turn_started` cleared the mark, and one set now would keep the
           // finished turn "working" for the whole grace (stop control and
           // spinner up to a minute after the answer).
+          const promptedAt = Date.now();
           const started = Boolean(sent.turn_id) && get().activeSessionId === sid
             && !turnsBefore.has(sent.turn_id)
             && get().timeline.items.some((item) => item.type === "turn" && item.id === sent.turn_id);
-          if (!started) sentAt.set(sid, Date.now());
-          if (get().activeSessionId === sid) {
-            set((state) => {
-              const active = state.activeSession ? aligned(state.activeSession, state.timeline) : null;
-              const sessions = state.sessions.map((row) => row.session_id === sid ? aligned(row, state.timeline) : row);
-              return {
-                activeSession: active,
-                ...(sessions.some((row, index) => row !== state.sessions[index]) ? { sessions } : {}),
-              };
-            });
-          }
+          if (!started) sentAt.set(sid, promptedAt);
+          if (outgoing && started) dropOutgoing(outgoing.id);
+          else if (outgoing && sent.turn_id) amendOutgoing(outgoing.id, { turnId: sent.turn_id });
+          set((state) => patchPromptedSessions(state, sid, promptedAt, (row) => aligned(row, state.timeline)));
           announceRunning(sid, true);
           if (surface === "jarvis") writeDraft(DRAFT_KEY, st.draft);
-          if (get().activeSessionId === sid) void get().loadSessions();
+          invalidateAgentChatSessions();
+          void get().loadSessions();
+          tellPeers(peer, (other) => other.refresh());
           return isVisible() ? "sent" as const : "stale" as const;
         } catch (err) {
           // The composer puts the words back in the box; the chat does not keep a copy.
@@ -1483,22 +1478,24 @@ export function createAgentChatStore(
         if (tl !== st.timeline) patch.timeline = tl;
         let session = st.activeSession;
         if (patch.timeline && tl.sessionPatch && session) {
-          session = { ...session, ...tl.sessionPatch } as AgentChatSession;
+          session = applySessionPatch(session, tl.sessionPatch);
           patch.activeSession = session;
           patch.draft = draftFromSession(session);
           if (surface !== "jarvis") writeDraft(DRAFT_KEY, patch.draft);
         }
         const sid = st.activeSessionId;
+        const prompted = isPromptEvent(event);
+        const promptedAt = prompted ? (event.ts_ms || Date.now()) : 0;
         if (sid && event.kind === "turn_started") sentAt.delete(sid);
         if (sid) {
           if (session && session.session_id === sid) {
-            const next = aligned(session, tl);
+            const next = aligned(bumpSessionMessageMs(session, promptedAt), tl);
             if (next !== session) patch.activeSession = next;
           }
           const sessions = st.sessions.map((row) => {
             if (row.session_id !== sid) return row;
-            const updated = surface === "agent" && tl.sessionPatch ? { ...row, ...tl.sessionPatch } : row;
-            return aligned(updated, tl);
+            const updated = surface === "agent" && tl.sessionPatch ? applySessionPatch(row, tl.sessionPatch) : row;
+            return aligned(bumpSessionMessageMs(updated, promptedAt), tl);
           });
           if (sessions.some((row, index) => row !== st.sessions[index])) patch.sessions = sessions;
         }
@@ -1508,25 +1505,25 @@ export function createAgentChatStore(
           const running = runningForTimeline(tl, true, { sentAtMs: sentAt.get(sid) }) === true;
           announceRunning(sid, running);
         }
-        // A cleared thread may have given up the title its first message gave it.
-        if (event.kind === "turn_finished" || event.kind === "user_message" || event.kind === CONVERSATION_CLEARED) {
+        const titleChanged = isTitlePatch(event.kind, tl.sessionPatch);
+        const questionChanged = event.kind === "question_required" || event.kind === "question_resolved";
+        if (event.kind === "turn_finished" || prompted || event.kind === CONVERSATION_CLEARED || titleChanged || questionChanged) {
           invalidateAgentChatSessions();
-          void st.loadSessions();
-          // Every other list of this surface (the thread list, when this is a
-          // side column's store) reads again too; one shared request serves them.
-          if (event.kind === "turn_finished" || event.kind === CONVERSATION_CLEARED) tellPeers(peer, (other) => other.refresh());
+          if (!titleChanged) void st.loadSessions();
+          tellPeers(peer, (other) => other.refresh());
         }
       },
 
       disconnect: () => {
         closeSocket();
+        timelineCache.cancelPreloads();
         // A side column's store goes away with its column; it rejoins on its
         // next connect or list read if it is used again.
         leavePeers(peer);
         if (listRetry !== null) clearTimeout(listRetry);
         listRetry = null;
         rereads.stop();
-        set({ socketState: "idle" });
+        set({ socketState: "idle", recent: undefined });
       },
     };
   });
@@ -1534,8 +1531,8 @@ export function createAgentChatStore(
   chatStore.subscribe((state, before) => {
     const sid = state.activeSessionId;
     if (state.timeline === before.timeline || !sid || !state.outbox?.length) return;
-    const done = recordedEntries(state.outbox.filter((entry) => entry.sessionId === sid), state.timeline.items);
-    if (done.size) chatStore.setState({ outbox: state.outbox.filter((entry) => !done.has(entry.id)) });
+    const outbox = settleOutbox(state.outbox, sid, state.timeline);
+    if (outbox !== state.outbox) chatStore.setState({ outbox });
   });
   return chatStore;
 }

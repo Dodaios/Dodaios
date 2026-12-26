@@ -67,8 +67,8 @@ def test_work_beside_the_agent_is_named_while_it_still_writes() -> None:
     ]
     assert _beside(lines) == [
         [("Run the full test suite", "shell")],
-        [("Run the full test suite", "shell"), ("Watch the deploy", "task")],
-        [("Watch the deploy", "task")],
+        [("Run the full test suite", "shell"), ("Watch the deploy", "monitor")],
+        [("Watch the deploy", "monitor")],
         [],
     ]
     # The agent never ended its message: nothing waits.
@@ -117,7 +117,7 @@ def test_a_command_the_agent_waits_for_does_not_run_beside_it() -> None:
 def test_overview_task_snapshots_follow_concurrent_shells(status: str) -> None:
     foreground = {"id": "fg", "text": "Build", "kind": "shell"}
     background = {"id": "bg", "text": "Test", "kind": "shell"}
-    monitor = {"id": "watch", "text": "Watch", "kind": "task"}
+    monitor = {"id": "watch", "text": "Watch", "kind": "monitor"}
     steps = [
         (_task("task_started", "fg", task_type="local_bash", description="Build",
                is_backgrounded=False), []),
@@ -171,7 +171,7 @@ def test_a_background_agent_names_the_call_that_opens_its_conversation() -> None
     ]
     assert listed[-1] == [
         {"id": "a1", "text": "Read the docs", "kind": "agent", "agent_id": "toolu_spawn"},
-        {"id": "b1", "text": "pytest", "kind": "shell"},
+        {"id": "b1", "text": "pytest", "kind": "shell", "call_id": "toolu_bash"},
     ]
 
 
@@ -324,9 +324,9 @@ def test_grok_background_work_is_named_as_it_starts_and_ends() -> None:
     ]
     assert _beside(lines, _grok_state()) == [
         [("Run tests", "shell")],
-        [("Run tests", "shell"), ("Watch CI", "task")],
-        [("Run tests", "shell"), ("Watch CI", "task"), ("Review the diff", "agent")],
-        [("Watch CI", "task"), ("Review the diff", "agent")],
+        [("Run tests", "shell"), ("Watch CI", "monitor")],
+        [("Run tests", "shell"), ("Watch CI", "monitor"), ("Review the diff", "agent")],
+        [("Watch CI", "monitor"), ("Review the diff", "agent")],
         [],
     ]
 
@@ -485,3 +485,116 @@ def test_a_tool_use_summary_becomes_the_runs_title():
     # Nothing to title, no event.
     empty = {"type": "tool_use_summary", "summary": "", "preceding_tool_use_ids": ["x"]}
     assert translate_claude_line(empty, st) == []
+
+
+@pytest.mark.parametrize("runner", ["claude-cli", "glm-cli"])
+def test_monitor_outcome_is_scoped_redacted_and_replay_safe(runner: str) -> None:
+    st = _ClaudeState(turn_id="t1", runner=runner)
+    start = _task(
+        "task_started", "m", task_type="local_monitor", description="Watch password=examplevalue",
+        tool_use_id="watch-call",
+    )
+    end = _task("task_updated", "m", patch={"status": "failed", "exit_code": 7})
+    snapshots = [
+        ev["payload"]
+        for line in [start, start, end, end, start]
+        for ev in translate_claude_line(line, st)
+        if ev["kind"] == "background_tasks"
+    ]
+    assert len(snapshots) == 2
+    assert snapshots[0]["tasks"] == [
+        {
+            "id": "m", "text": "Watch password=<redacted:labelled_secret>",
+            "kind": "monitor", "call_id": "watch-call",
+        }
+    ]
+    assert snapshots[1] == {
+        "turn_id": "t1", "tasks": [],
+        "ended": [{"id": "m", "status": "failed", "exit_code": 7}],
+    }
+    assert not st.open_tasks
+
+
+def test_child_monitor_is_scoped_to_its_own_agent_even_when_task_ids_overlap() -> None:
+    st = _ClaudeState(turn_id="t1")
+    start = _task("task_started", "m", task_type="monitor")
+    translate_claude_line(start, st)
+    child = translate_claude_line({**start, "parent_tool_use_id": "child"}, st)
+    assert child[0]["payload"]["agent_id"] == "child"
+    end = _task("task_notification", "m", status="cancelled", parent_tool_use_id="child")
+    result = translate_claude_line(end, st)
+    assert result[0]["payload"] == {
+        "turn_id": "t1", "agent_id": "child", "tasks": [],
+        "ended": [{"id": "m", "status": "cancelled"}],
+    }
+    assert st.open_tasks == {"m": "monitor"}
+    assert not st.agents["child"].open_tasks
+
+
+def test_three_shells_and_a_monitor_keep_ids_across_mixed_outcomes() -> None:
+    st = _grok_state()
+    for call_id in ["a", "b", "c"]:
+        _waits([
+            _grok_call(call_id, "run_terminal_command", description="Test"),
+            _grok_result(call_id, f"<task-id>task-{call_id}</task-id>"),
+        ], st)
+    _waits([_grok_call("watch", "monitor", description="Watch")], st)
+    receipt = _grok_result("watch", "Monitor started (task m, timeout 1ms).")
+    snapshots = [
+        ev["payload"]
+        for line in [
+            receipt,
+            _grok_result("poll", "=== Task task-b ===\nStatus: paused_for_input"),
+            _grok_result("poll2", 'Background task "task-a" completed (exit code: 0).\n'
+                         'Background task "task-b" failed (exit code: 5).\n'
+                         'Background task "m" stopped'),
+            receipt,
+            {"type": "result", "subtype": "success", "result": "Done."},
+        ]
+        for ev in translate_claude_line(line, st)
+        if ev["kind"] == "background_tasks"
+    ]
+    assert len(snapshots) == 3
+    assert [row["call_id"] for row in snapshots[0]["tasks"]] == ["a", "b", "c", "watch"]
+    assert snapshots[0]["tasks"][-1]["kind"] == "monitor"
+    assert snapshots[1]["ended"] == [
+        {"id": "task-a", "status": "finished", "exit_code": 0},
+        {"id": "task-b", "status": "failed", "exit_code": 5},
+        {"id": "m", "status": "cancelled"},
+    ]
+    assert snapshots[2]["ended"] == [{"id": "task-c", "status": "unknown"}]
+
+
+def test_nested_agent_completion_does_not_finish_the_parent() -> None:
+    st = _ClaudeState(turn_id="t1")
+    start = _task(
+        "task_started", "a", task_type="local_agent", is_backgrounded=True,
+        tool_use_id="inner", parent_tool_use_id="outer",
+    )
+    end = _task("task_notification", "a", status="completed", parent_tool_use_id="outer")
+    events = [ev for line in (start, end) for ev in translate_claude_line(line, st)]
+    assert [ev["payload"]["agent_id"] for ev in events] == ["inner", "outer", "inner", "outer"]
+    assert events[2]["payload"]["parent_agent_id"] == "outer"
+    assert events[2]["kind"] == "subagent_finished"
+
+
+def test_task_status_wait_and_timeout_preserve_reported_output() -> None:
+    lines = [
+        _task("task_started", "c", task_type="local_bash", description="Check", status="pending"),
+        _task("task_updated", "c", patch={"status": "waiting", "waiting_for": "Build"}),
+        _task("task_updated", "c", patch={"status": "running", "percent": 52}),
+        _task("task_notification", "c", status="timed_out", stderr="deadline"),
+    ]
+    state = _ClaudeState(turn_id="t")
+    updates = [
+        event["payload"]
+        for line in lines
+        for event in translate_claude_line(line, state)
+        if event["kind"] == "background_tasks"
+    ]
+    assert updates[0]["tasks"][0]["status"] == "queued"
+    assert updates[1]["tasks"][0]["waiting_for"] == "Build"
+    assert "waiting_for" not in updates[2]["tasks"][0]
+    assert updates[2]["tasks"][0]["progress"] == 52
+    assert updates[3]["ended"][0]["status"] == "timeout"
+    assert updates[3]["ended"][0]["stderr"] == "deadline"

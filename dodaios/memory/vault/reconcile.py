@@ -58,7 +58,12 @@ _SYSTEM: Final[str] = (
     "numbers the user never said. Health, religion, politics and sexuality only when "
     'the user asked to remember them, then with sensitivity "sensitive".\n'
     "Prefer update over add when a stored memory is on the same subject; use "
-    "invalidate only when the user said a stored memory is no longer true.\n"
+    "invalidate only when the user said a stored memory is no longer true. "
+    "When the user changes, reverses, or revokes a stored preference or "
+    "standing instruction (even with different words, e.g. switching from "
+    "detailed to brief answers or allowing emojis again), ALWAYS update "
+    "(supersede) or invalidate the existing memory id instead of adding a "
+    "second contradictory preference.\n"
     'A correction of the assistant or a standing rule ("never ...", "always ...", '
     '"no, I meant ...") is kind procedural with "pin": true; it then rides '
     'along in every conversation. A plan, deadline or appointment gets "due": '
@@ -133,6 +138,12 @@ def nearest(
     how-to, and the review then adds it a second time (seen 2026-11-12: two
     notes about the same tool timeout, two hours apart). The hits of the two
     searches take turns, so neither crowds the other out of ``limit``.
+
+    Active preferences and standing procedural rules (never how-to notes) are
+    also included so a user reversing a preference with completely different
+    words (e.g. "keep answers short" vs. stored "prefers detailed answers")
+    still shows the old preference and lets the review supersede or invalidate
+    it instead of adding a conflicting duplicate.
     """
     found: dict[str, Memory] = {}
     for row in said:
@@ -142,7 +153,37 @@ def nearest(
             for hits in (by_words, by_trace):
                 if index < len(hits):
                     found.setdefault(hits[index].memory.id, hits[index].memory)
-    return list(found.values())[:limit]
+    standing = [
+        m
+        for kind in ("preference", "procedural")
+        for m in vault.list(kind=kind)
+        if m.id not in found and lessons.note_of(m) != lessons.HOW_TO
+    ]
+    if not standing:
+        return list(found.values())[:limit]
+    standing.sort(
+        key=lambda m: (m.pinned, m.origin == "user", m.recorded_at),
+        reverse=True,
+    )
+    # Reserve up to a third of larger limits for active preferences/standing rules
+    # so keyword hits cannot crowd them out of reconciliation.
+    reserve = min(len(standing), 5, limit // 3) if limit >= 6 else 0
+    chosen = list(found.values())[: max(0, limit - reserve)]
+    seen = {m.id for m in chosen}
+    for m in standing:
+        if len(chosen) >= limit:
+            break
+        if m.id not in seen:
+            chosen.append(m)
+            seen.add(m.id)
+    # If standing preferences did not fill the reserved slots, top up with remaining hits.
+    for m in found.values():
+        if len(chosen) >= limit:
+            break
+        if m.id not in seen:
+            chosen.append(m)
+            seen.add(m.id)
+    return chosen[:limit]
 
 
 def build_prompt(said: list[dict[str, str]], memories: list[Memory]) -> str:

@@ -10,10 +10,8 @@
     },
     "name": {
       "pill": "Name",
-      "title": "Hey! Wie möchtest du mich nennen?",
-      "lede": "Such dir einen Namen aus. Er ist auch mein Weckwort: Sag ihn laut, und ich höre zu. Du kannst ihn jederzeit in den Einstellungen ändern.",
-      "label": "Name des Assistenten",
-      "placeholder": "Namen eingeben…"
+      "title": "Lerne Dodaios kennen",
+      "lede": "Sag „Dodaios“, um ein Gespräch zu starten. Du kannst die lokale Erkennung bei der Spracheinrichtung einschalten oder das Tastenkürzel für Anrufe nutzen."
     },
     "connect": {
       "pill": "Verbinden",
@@ -87,7 +85,7 @@
         "voice": "Lieber reden? Das ist der Sprach-Chat. Klick auf die Leiste, sag dein Weckwort oder drück dein Anruf-Tastenkürzel und sprich einfach los. Die Welle zeigt, wer gerade spricht.",
         "ide": "Die Agentic IDE lässt Coding-Agents wie Claude Code und Codex in echten Terminals an deinen eigenen Projekten arbeiten. Schreib ihnen direkt, oder lass {name} sie per Stimme steuern.",
         "plugins": "Plugins verbinden {name} mit den Apps, die du nutzt: Mail, Kalender, Notizen, Smart Home und mehr. Jedes wird zu einem neuen Werkzeug, und alles, was etwas sendet oder ändert, fragt dich vorher.",
-        "wake": "Dein Weckwort findest du hier in den Einstellungen. Sag „Hey {name}“, und {name} hört zu. Ändere das Wort, wähle seine Sprache oder teste es jederzeit.",
+        "wake": "Schalte hier die lokale Erkennung ein und sag „Dodaios“, um ein Gespräch zu starten. Hier kannst du auch das Modell und das Mikrofon prüfen.",
         "done": "Das war der Rundgang! Sprich mit {name}, wann immer du willst, und wenn du mal nicht weiterweißt, frag einfach. Unter Einstellungen → App startest du diese Einführung erneut."
       }
     },

@@ -128,6 +128,7 @@ beforeEach(() => {
   useIdeProjectsStore.setState({ projects: [project], activeWorkspaceId: null });
   useIdeThreadsStore.setState({ layout: "threads", selection: { projectId: "p1", sessionId: null }, projectOf: {}, seen: {}, archived: {}, focusNonce: 0 });
   useThreadChatStore.getState().newChat();
+  useThreadChatStore.setState({ outbox: [] });
 });
 
 afterEach(() => {

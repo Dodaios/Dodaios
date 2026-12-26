@@ -86,11 +86,11 @@ async def test_failing_layers_never_cost_the_turn(monkeypatch):
 
 def test_the_compact_cut_keeps_the_addendum_whole():
     long_text = ("a line of soul\n" * 3000) + "\n\n" + dodaios_harness.SYSTEM_PREAMBLE
-    # A budget above the addendum's own length (about 7,700 characters), far
+    # A budget above the addendum's own length (about 8,300 characters), far
     # below the body's: the body is what gets trimmed.
-    assert len(dodaios_harness.SYSTEM_PREAMBLE) < 7800
-    compact = dodaios_harness.compact_identity(long_text, max_chars=8000)
-    assert len(compact) <= 8100
+    assert len(dodaios_harness.SYSTEM_PREAMBLE) < 8500
+    compact = dodaios_harness.compact_identity(long_text, max_chars=8800)
+    assert len(compact) <= 8900
     assert compact.endswith(dodaios_harness.SYSTEM_PREAMBLE)
     assert "…" in compact
 

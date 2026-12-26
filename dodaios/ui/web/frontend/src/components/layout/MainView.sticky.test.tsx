@@ -142,8 +142,16 @@ describe("MainView — the classic terminal grid is sticky", () => {
     await screen.findByTestId("ide-stub");
 
     // Two live copies of a workspace would fight over every pane's output
-    // stream, so the ordinary switch must render nothing at all here.
-    expect(screen.queryByTestId("chats-stub")).toBeNull();
+    // stream, so only one IDE instance exists. Chats stays hidden & inert in
+    // the LRU keep-alive pool for instant return; heavy non-cached sections
+    // like Visualization are not mounted.
+    expect(screen.getAllByTestId("ide-stub")).toHaveLength(1);
+    const chatsStub = screen.queryByTestId("chats-stub");
+    if (chatsStub) {
+      const hiddenFrame = chatsStub.closest('[aria-hidden="true"]');
+      expect(hiddenFrame).not.toBeNull();
+      expect(hiddenFrame?.className).toContain("hidden");
+    }
     expect(screen.queryByTestId("artifacts-stub")).toBeNull();
   });
 });

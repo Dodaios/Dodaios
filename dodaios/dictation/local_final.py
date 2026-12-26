@@ -52,6 +52,13 @@ from typing import Any
 
 from dodaios.core.protocols import Transcript
 from dodaios.dictation.idle_release import DEFAULT_IDLE_MINUTES, IdleRelease
+from dodaios.dictation.recognition_io import (
+    DecodeReader,
+    dispatch_decode,
+    observe_abandoned,
+    prepare_reader,
+    run_recovery,
+)
 
 log = logging.getLogger(__name__)
 
@@ -216,6 +223,7 @@ class LocalFinalSTT:
         #: True while a background measurement holds the call lock.
         self._probe_running = False
         self._worker: Any = None
+        self._reader: DecodeReader | None = None
         self._device = ""
         self._engine_compute = ""
         self._spawn_lock = threading.Lock()
@@ -270,7 +278,7 @@ class LocalFinalSTT:
         (``FallbackSTT.__getattr__``) to tell a slow FIRST load from a hung
         provider. Without it a cold load looked like a wedge: the lane gave up
         at its 20 s ceiling, cancelled the warm-up and rebuilt the chain — and
-        since cancelling ``asyncio.to_thread`` does not stop the running thread,
+        since cancelling a waiter does not stop the running thread,
         the fresh instance spawned a SECOND multi-gigabyte worker onto a card
         already loading one (the BUG-204 shape).
         """
@@ -308,13 +316,34 @@ class LocalFinalSTT:
         turn a full card into a warning nobody can act on.
         """
         self._idle.touch()  # a dictation is starting: this is use
-        self._ensure_worker()
+        # A previous press can still be building the same worker. A second
+        # warm-up must leave capacity for the next press's language resolution.
+        if self._worker is not None or not self._spawn_lock.acquire(blocking=False):
+            return
+        try:
+            self._spawn_worker_locked()
+        finally:
+            self._spawn_lock.release()
 
     def recover(self) -> None:
         """Drop the worker so the next call starts a fresh one (AP-24)."""
         with self._spawn_lock:
             self._drop_worker_locked()
             self._next_attempt_at = 0.0
+
+    async def _recover_reader(self) -> None:
+        """A queued recovery must not kill a newer worker."""
+        worker = self._worker
+        if worker is None:
+            return
+
+        def retire() -> None:
+            with self._spawn_lock:
+                if self._worker is worker:
+                    self._drop_worker_locked()
+                    self._next_attempt_at = 0.0
+
+        await run_recovery(retire)
 
     def _release_idle_worker(self) -> bool:
         """Idle-watch callback: put the unused worker down. ``False`` = busy.
@@ -333,6 +362,7 @@ class LocalFinalSTT:
                 if self._idle.due_in() > 0:
                     return False  # used between the watch's look and this lock
                 worker, self._worker = self._worker, None
+                self._retire_reader()
                 if worker is None:
                     return True
                 self._device = ""
@@ -382,8 +412,16 @@ class LocalFinalSTT:
             )
         acquired = self._call_lock.acquire(blocking=False)
         if not acquired and self._releasing:
-            # The idle release holds the lock for the swap of one reference.
-            acquired = self._call_lock.acquire(timeout=0.2)
+            # Allow the idle swap to finish without pausing input on the loop.
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 0.2
+            while self._releasing and loop.time() < deadline:
+                await asyncio.sleep(0.005)
+                if self._call_lock.acquire(blocking=False):
+                    acquired = True
+                    break
+            if not acquired:
+                raise LocalEngineUnavailable("the idle dictation worker is being released")
         if not acquired:
             if self._probe_running:
                 # Only ever set while the card is busy and a cloud is behind.
@@ -392,7 +430,7 @@ class LocalFinalSTT:
                 )
             if self.is_loading:
                 raise LocalEngineUnavailable("the local dictation engine is still starting")
-            await asyncio.to_thread(self.recover)
+            await self._recover_reader()
             raise LocalEngineUnavailable(
                 "a previous call is still waiting on the dictation worker; "
                 "it was replaced — this call goes to the next provider"
@@ -405,37 +443,37 @@ class LocalFinalSTT:
         decoding = threading.Event()
         #: Set here when the caller stopped waiting for this call.
         abandoned = threading.Event()
+        # Either the reader starts and owns the guard, or an early cancellation
+        # releases it before dispatch. The handoff can only happen once.
+        claimed = threading.Lock()
 
         def read() -> Transcript:
+            if not claimed.acquire(blocking=False):
+                raise asyncio.CancelledError
             try:
+                if abandoned.is_set():
+                    raise LocalEngineUnavailable("cancelled before the local read started")
                 return self._transcribe_blocking(
                     pcm_bytes, language, decoding=decoding, abandoned=abandoned
                 )
             finally:
+                decoding.clear()
                 guard.release()
 
-        work = asyncio.create_task(asyncio.to_thread(read))
         try:
+            work = dispatch_decode(self._reader, read)
             return await asyncio.shield(work)
         except asyncio.CancelledError:
             abandoned.set()
-            # Keep a build single-flight: a reader that is still waiting for
-            # the worker to start has sent nothing, and sees ``abandoned``
-            # before it does. An active decoder, however, must be killed so
-            # its blocked pipe reader can finish.
-            if self._worker is not None and decoding.is_set():
-                await asyncio.to_thread(self.recover)
-
-            def consume(done: asyncio.Task) -> None:
-                try:
-                    done.result()
-                except asyncio.CancelledError:
-                    pass  # Loop shutdown cancels this detached observer.
-                except Exception:
-                    log.debug("Abandoned dictation reader finished", exc_info=True)
-
-            work.add_done_callback(consume)
+            work.add_done_callback(observe_abandoned)
+            # A starting reader sees the abandonment before sending audio.
+            # Only an active decoder needs to be killed to free its pipe.
+            if decoding.is_set():
+                await self._recover_reader()
             raise
+        finally:
+            if claimed.acquire(blocking=False):
+                guard.release()
 
     def _transcribe_blocking(
         self,
@@ -457,10 +495,6 @@ class LocalFinalSTT:
         worker = self._ensure_worker(blocking=False)
         if worker is None:
             raise LocalEngineUnavailable(self._last_refusal or "no local dictation worker")
-        if abandoned is not None and abandoned.is_set():
-            # The caller left while the worker was starting. Decoding now would
-            # hold the call lock against the next press for nobody.
-            raise LocalEngineUnavailable("the caller stopped waiting for the local engine")
         import numpy as np
 
         samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
@@ -469,6 +503,10 @@ class LocalFinalSTT:
         started = time.perf_counter()
         if decoding is not None:
             decoding.set()
+        # Announce the exchange before this final check so cancellation can
+        # never miss a reader that is about to send audio to the worker.
+        if abandoned is not None and abandoned.is_set():
+            raise LocalEngineUnavailable("the caller stopped waiting for the local engine")
         try:
             segments, info = worker.transcribe(samples, language=asked_for, beam_size=beam_size)
         except Exception as exc:  # noqa: BLE001 — classified as crossable below
@@ -670,6 +708,7 @@ class LocalFinalSTT:
                 else "",
             )
             return None
+        self._reader = prepare_reader()
         self._worker = worker
         self._device = device
         self._engine_compute = str(getattr(worker, "compute", "") or "")
@@ -727,7 +766,14 @@ class LocalFinalSTT:
             "provider takes this dictation"
         )
 
+    def _retire_reader(self) -> None:
+        reader, self._reader = self._reader, None
+        if reader is not None:
+            # A failed exchange can itself retire the reader.
+            reader.close()
+
     def _drop_worker_locked(self) -> None:
+        self._retire_reader()
         worker, self._worker = self._worker, None
         self._device = ""
         self._engine_compute = ""

@@ -43,7 +43,7 @@ ROWS = [
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def client(monkeypatch: pytest.MonkeyPatch, approved_chat_folder) -> TestClient:
     async def seats() -> list[dict]:
         return [dict(row) for row in ROWS]
 
@@ -141,6 +141,74 @@ def test_one_prompt_starts_the_default_team_and_ends_in_one_thread(
     # Only what is new since the reader's last entry.
     last = thread["entries"][-1]["seq"]
     assert client.get(f"/api/team-threads/{team_id}?after={last}").json()["entries"] == []
+
+
+@pytest.mark.parametrize("mode", ["peers", "planner_builder"])
+def test_local_engineering_notes_reach_each_member_once_and_leave_the_task_intact(
+    client: TestClient, tmp_path: Path, briefs_on, monkeypatch: pytest.MonkeyPatch, mode: str,
+) -> None:
+    from dodaios.briefs import Recipient, engineering
+
+    task = "Build a collaborative document editor where people can edit text together offline."
+    looked_up: list[str] = []
+    translate = engineering.translate
+
+    async def observed(request: str, recipient: Recipient, *, local_only: bool) -> str:
+        assert local_only and request == task and Path(recipient.folder) == tmp_path
+        looked_up.append(request)
+        return await translate(request, recipient, local_only=local_only)
+
+    monkeypatch.setattr(engineering, "translate", observed)
+    started = client.post(
+        "/api/team-threads", json={"task": task, "mode": mode, "cwd": str(tmp_path)}
+    )
+    assert started.status_code == 201, started.text
+    team_id = started.json()["team_id"]
+    client.portal.call(client.app.state.team_threads.settled, team_id)
+    thread = client.get(f"/api/team-threads/{team_id}").json()
+    assert thread["state"] == "done"
+    assert thread["task"] == task and thread["entries"][0]["payload"] == {"text": task}
+    assert looked_up == [task]
+    for seat in thread["members"]:
+        calls = [
+            row for row in client.app.state.turns.asked if row.provider == seat["provider"]
+        ]
+        assert calls[0].prompt.count(engineering.MARK) == 1
+        assert task in calls[0].prompt
+        assert all(engineering.MARK not in row.prompt for row in calls[1:])
+
+
+def test_team_preserves_late_corrections_when_a_member_first_reads_the_task_after_resume(
+    client: TestClient, tmp_path: Path, briefs_on,
+) -> None:
+    from dodaios.briefs import engineering
+
+    turns = client.app.state.turns
+    turns.cost_usd = 1.0  # Stop after the scripted planner, before the other two seats.
+    task = "Allow several people to edit our shared document together offline and sync later."
+    started = client.post(
+        "/api/team-threads",
+        json={"task": task, "mode": "planner_builder", "cwd": str(tmp_path),
+              "limits": {"max_cost_usd": 1.0}},
+    )
+    team_id = started.json()["team_id"]
+    path = f"/api/team-threads/{team_id}"
+    client.portal.call(client.app.state.team_threads.settled, team_id)
+    assert client.get(path).json()["reason"] == "limit_cost"
+    (first,) = turns.asked
+    assert first.prompt.count(engineering.MARK) == 1
+    correction = "Limit the first release to text files."
+    assert client.post(f"{path}/message", json={"text": correction}).status_code == 200
+    turns.cost_usd = 0.0
+    assert client.post(f"{path}/resume").status_code == 200
+    client.portal.call(client.app.state.team_threads.settled, team_id)
+    assert client.get(path).json()["state"] == "done"
+    for seat in started.json()["members"]:
+        calls = [row for row in turns.asked if row.provider == seat["provider"]]
+        assert sum(row.prompt.count(engineering.MARK) for row in calls) == 1
+        assert sum(row.prompt.count(correction) for row in calls) == 1
+        if seat["provider"] != first.provider:
+            assert calls[0].prompt.index(engineering.MARK) < calls[0].prompt.index(correction)
 
 
 def test_the_person_picks_the_members_and_the_bounds(client: TestClient, tmp_path: Path) -> None:
@@ -294,3 +362,10 @@ def test_a_mode_or_role_the_team_does_not_know_is_refused(
     assert start(mode="planner_builder", seats=[
         {"provider": "gemini", "role": "builder"}, {"provider": "openai", "role": "builder"},
     ]) == 409
+
+
+def test_team_cannot_start_outside_the_selected_project(client, tmp_path):
+    response = client.post(
+        "/api/team-threads", json={"task": "Check the folder", "cwd": str(tmp_path.parent)}
+    )
+    assert response.status_code == 403

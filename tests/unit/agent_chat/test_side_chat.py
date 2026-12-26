@@ -223,7 +223,7 @@ async def test_the_chat_is_told_how_to_answer_and_nothing_about_a_workspace(
 
 
 def test_a_plain_chat_ignores_a_folder_that_no_longer_exists(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approved_chat_folder
 ) -> None:
     """A client that still remembers a deleted folder must not lose the chat."""
     from fastapi import FastAPI

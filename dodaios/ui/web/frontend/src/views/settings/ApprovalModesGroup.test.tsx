@@ -9,7 +9,7 @@ afterEach(() => {
 
 function mockApi() {
   const calls: { url: string; method: string; body: unknown }[] = [];
-  let modes = { app_mode: "bypass", agent_mode: "bypass" };
+  let modes = { app_mode: "bypass", agent_mode: "bypass", confirm_reversibles: false };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
     const method = init?.method ?? "GET";
@@ -32,6 +32,18 @@ describe("the permission modes settings", () => {
     const app = screen.getByRole("radiogroup", { name: "App actions" });
     await act(async () => { fireEvent.click(app.querySelector("[role=radio]:nth-child(2)") as HTMLElement); });
     expect(calls.at(-1)).toEqual({ url: "/api/settings/approval-modes", method: "PUT", body: { app_mode: "ask" } });
+  });
+
+  it("saves the reversible-changes confirmation switch", async () => {
+    const calls = mockApi();
+    render(<ApprovalModesGroup />);
+    await waitFor(() => expect(screen.getByTestId("approvals-confirm-reversibles-switch")).toBeTruthy());
+    await act(async () => { fireEvent.click(screen.getByTestId("approvals-confirm-reversibles-switch")); });
+    expect(calls.at(-1)).toEqual({
+      url: "/api/settings/approval-modes",
+      method: "PUT",
+      body: { confirm_reversibles: true },
+    });
   });
 
   it("applies the agent mode to every agent and says how many kept theirs", async () => {

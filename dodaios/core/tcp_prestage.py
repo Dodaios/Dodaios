@@ -14,6 +14,10 @@ import threading
 import time
 
 _PROXY_ENV_VARS = (
+    "SOCKS_PROXY",
+    "socks_proxy",
+    "WSS_PROXY",
+    "wss_proxy",
     "HTTPS_PROXY",
     "https_proxy",
     "HTTP_PROXY",
@@ -27,7 +31,7 @@ _STAGED_TCP_MAX_AGE_S = 10.0
 
 
 def has_proxy_env() -> bool:
-    """True when an outbound HTTP/HTTPS/ALL proxy is configured in the environment."""
+    """True when an outbound SOCKS/WSS/HTTP/HTTPS/ALL proxy is configured in the environment."""
     return any(os.environ.get(name) for name in _PROXY_ENV_VARS)
 
 
@@ -43,6 +47,14 @@ def close_socket_quietly(sock: socket.socket | None) -> None:
 
 def open_tcp_socket_sync(host: str, port: int, timeout: float = 5.0) -> socket.socket:
     """Establish a non-blocking bare TCP connection with TCP_NODELAY enabled."""
+    # Windows and macOS can supply a proxy without environment variables.
+    # Resolve system settings on this worker. A supplied socket would prevent
+    # the WebSocket client from applying proxy selection and bypass rules.
+    from urllib.request import getproxies
+
+    proxies = getproxies()
+    if any(proxies.get(scheme) for scheme in ("wss", "socks", "https")):
+        raise OSError("Leave proxy selection to the WebSocket connector")
     sock = socket.create_connection((host, port), timeout=timeout)
     try:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)

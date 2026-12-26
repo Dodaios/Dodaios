@@ -1,10 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-import { CallWindow, formatCallElapsed, selectFocusedTurn } from "@/components/home/CallWindow";
+import { CallWindow, formatCallElapsed } from "@/components/home/CallWindow";
 import { clearApiKeysTabRequest, requestedApiKeysTab } from "@/lib/apiKeysTab";
+import type { TranscriptLine } from "@/lib/homeTranscript";
+import type { ThinkingStep } from "@/lib/thinkingSteps";
+import { clearVoiceInputLevel, setVoiceInputLevel } from "@/lib/voiceInputLevel";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
+
+function step(id: string, patch: Partial<ThinkingStep>): ThinkingStep {
+  return { id, kind: "tool", labelKey: "thinking.step_tool", status: "done", startedTs: 0, durationMs: 100, ...patch };
+}
+
+function steps(id: string, ts: number, rows: ThinkingStep[], live = false): TranscriptLine {
+  return { id, who: "steps", text: "", ts, steps: rows, live, startedTs: ts, lastTs: ts, ...(live ? {} : { durationMs: 900 }) };
+}
 
 describe("CallWindow (docked voice call card)", () => {
   let micMuted = false;
@@ -33,10 +44,12 @@ describe("CallWindow (docked voice call card)", () => {
     useEventStore.setState({ voiceState: "idle", assistantName: "Dodaios", transcription: "", transcriptionFinal: true });
     useHomeStore.setState({ transcript: [], liveReply: "", callPending: false, callProblem: null, callNotice: null, callStartedMs: null, ringing: null });
     clearApiKeysTabRequest();
+    clearVoiceInputLevel();
   });
 
   afterEach(() => {
     clearApiKeysTabRequest();
+    clearVoiceInputLevel();
     cleanup();
     vi.unstubAllGlobals();
   });
@@ -45,12 +58,35 @@ describe("CallWindow (docked voice call card)", () => {
     useEventStore.setState({ voiceState: "speaking", transcription: "", assistantName: "Dodaios" });
     const caption = { id: "live:call:a0", ts: 1, who: "assistant" as const, text: "Seven plus five", estimatedSpokenChars: 0 };
     useHomeStore.setState({ transcript: [caption], liveReply: "", callProblem: null });
-    render(<CallWindow />);
+    const { container } = render(<CallWindow />);
     expect(screen.getByTestId("call-speaker-name").textContent).toBe("Dodaios");
     expect(screen.getByTestId("unspoken-part").textContent).toBe(caption.text);
+    expect(container.querySelector("[data-spoken-caret='true']")).toBeTruthy();
     act(() => useHomeStore.setState({ transcript: [{ ...caption, estimatedSpokenChars: 5 }] }));
     expect(screen.getByTestId("spoken-part").textContent).toBe("Seven");
     expect(screen.getByTestId("unspoken-part").textContent).toBe(" plus five");
+    expect(container.querySelector("[data-spoken-caret='true']")).toBeTruthy();
+    act(() => useHomeStore.setState({ transcript: [{ ...caption, estimatedSpokenChars: caption.text.length }] }));
+    expect(screen.getByTestId("spoken-part").textContent).toBe("Seven plus five");
+    expect(screen.getByTestId("unspoken-part").textContent).toBe("");
+    expect(container.querySelector("[data-spoken-caret='true']")).toBeNull();
+  });
+
+  it("renders long multi-line user transcripts completely without single-line truncation", () => {
+    useEventStore.setState({ voiceState: "listening", transcription: "", transcriptionFinal: true });
+    const longParagraph = Array.from({ length: 65 }, (_, i) => `Word${i + 1}`).join(" ");
+    useHomeStore.setState({
+      transcript: [{ id: "live:call:u0", ts: 1, who: "user", text: longParagraph }],
+      liveReply: "",
+      callProblem: null,
+    });
+    render(<CallWindow />);
+    const line = screen.getByTestId("transcript-line");
+    expect(line.textContent).toContain("Word1 ");
+    expect(line.textContent).toContain(" Word65");
+    expect(line.className).toContain("whitespace-pre-wrap");
+    expect(line.className).not.toContain("truncate");
+    expect(line.className).not.toContain("line-clamp-1");
   });
 
   it("shows the assistant thinking while the question is still attributed to the user", () => {
@@ -81,8 +117,8 @@ describe("CallWindow (docked voice call card)", () => {
     for (const id of ["call-settings", "call-mute", "call-speaker", "call-hang-up"]) {
       expect(within(call).getByTestId(id)).toBeTruthy();
     }
-    // A call that is still connecting cannot be hung up twice.
-    expect((within(call).getByTestId("call-hang-up") as HTMLButtonElement).disabled).toBe(true);
+    // Once the host has armed capture, a slow connection can be cancelled.
+    expect((within(call).getByTestId("call-hang-up") as HTMLButtonElement).disabled).toBe(false);
 
     // Once connected, the elapsed timer appears cleanly beside the speaker name.
     act(() => {
@@ -103,17 +139,15 @@ describe("CallWindow (docked voice call card)", () => {
     expect(screen.getByTestId("call-window").getAttribute("data-state")).toBe("speaking");
   });
 
-  it("focuses on the active speaker and switches cleanly between user and assistant", () => {
-    // Assistant replied with two paragraphs after the user spoke: only the
-    // assistant's current turn shows (ignoring tool steps and earlier user turn).
+  it("keeps the whole conversation in the card while the header follows who is speaking", () => {
     useEventStore.setState({ voiceState: "speaking", transcription: "", transcriptionFinal: true });
     useHomeStore.setState({
       transcript: [
         { id: "u1", who: "user", text: "What is on today?", ts: 1 },
-        { id: "s1", who: "steps", text: "", ts: 2, steps: [], live: false, durationMs: 900 },
+        steps("s1", 2, []),
         { id: "a1", who: "assistant", text: "One meeting at ten.", ts: 3 },
         { id: "a2", who: "assistant", text: "Nothing else this afternoon.", ts: 4 },
-      ] as never,
+      ],
       liveReply: "",
     });
     const { rerender } = render(<CallWindow />);
@@ -121,12 +155,18 @@ describe("CallWindow (docked voice call card)", () => {
     expect(call.getAttribute("data-speaker")).toBe("assistant");
     expect(within(call).getByTestId("call-speaker-name").textContent).toBe("Dodaios");
     const words = screen.getByTestId("call-transcript");
+    // The question stays where it was asked, above the answer.
+    expect(words.textContent).toContain("What is on today?");
     expect(words.textContent).toContain("One meeting at ten.");
     expect(words.textContent).toContain("Nothing else this afternoon.");
-    expect(words.textContent).not.toContain("What is on today?");
     expect(screen.queryByTestId("call-waiting")).toBeNull();
+    // A turn that did nothing worth a row leaves no row.
+    expect(screen.queryByTestId("call-activity")).toBeNull();
+    // A speaker is named once per turn, on the first line.
+    const lines = screen.getAllByTestId("transcript-line");
+    expect(lines.map((line) => line.dataset.lead ?? "")).toEqual(["true", "true", ""]);
 
-    // The moment the user starts talking, the header and body switch to You.
+    // The moment the user starts talking, the header switches and the words join the same conversation.
     act(() => {
       useEventStore.setState({ voiceState: "listening", transcription: "and tomorrow", transcriptionFinal: false });
     });
@@ -134,7 +174,250 @@ describe("CallWindow (docked voice call card)", () => {
     expect(screen.getByTestId("call-window").getAttribute("data-speaker")).toBe("user");
     expect(screen.getByTestId("call-speaker-name").textContent).toBe("You");
     expect(screen.getByTestId("transcript-live").textContent).toContain("and tomorrow");
-    expect(screen.getByTestId("call-transcript").textContent).not.toContain("One meeting at ten.");
+    expect(screen.getByTestId("call-transcript").textContent).toContain("One meeting at ten.");
+  });
+
+  it("shows this call only: what was said or typed before it stays in the chat above", () => {
+    const before: TranscriptLine[] = [
+      { id: "old-u", who: "user", text: "An earlier typed question", ts: 1_000 },
+      { id: "old-a", who: "assistant", text: "An earlier answer", ts: 2_000 },
+    ];
+    // Asked for, not connected yet: nothing was said in this call.
+    useHomeStore.setState({ transcript: before, callPending: true });
+    const { rerender } = render(<CallWindow />);
+    expect(screen.getByTestId("call-waiting")).toBeTruthy();
+    expect(screen.queryByTestId("call-transcript")).toBeNull();
+
+    act(() => {
+      useEventStore.setState({ voiceState: "listening" });
+      useHomeStore.setState({
+        callPending: false,
+        callStartedMs: 10_000,
+        transcript: [...before, { id: "u1", who: "user", text: "Said in the call", ts: 11_000 }],
+      });
+    });
+    rerender(<CallWindow />);
+    const words = screen.getByTestId("call-transcript").textContent ?? "";
+    expect(words).toContain("Said in the call");
+    expect(words).not.toContain("An earlier");
+  });
+
+  it("shows what a running turn is doing on one line that changes in place", () => {
+    const question: TranscriptLine = { id: "u1", who: "user", text: "Which agents are running?", ts: 1000 };
+    const turn = (rows: ThinkingStep[]) => act(() => {
+      useHomeStore.setState({ transcript: [question, steps("s1", 1100, rows, true)] });
+    });
+    const running = (id: string, command: string, startedTs: number) =>
+      step(id, { detail: "run_shell", args: { command }, status: "active", startedTs, durationMs: undefined });
+    const done = (id: string, command: string, startedTs: number) =>
+      step(id, { detail: "run_shell", args: { command }, startedTs });
+
+    useEventStore.setState({ voiceState: "thinking" });
+    useHomeStore.setState({ transcript: [question] });
+    const { rerender } = render(<CallWindow />);
+
+    // The first command runs: one line, and it says so itself.
+    turn([running("t1", "agents list", 1200)]);
+    rerender(<CallWindow />);
+    expect(screen.getAllByTestId("call-step")).toHaveLength(1);
+    expect(screen.getByTestId("call-step").dataset.status).toBe("active");
+    expect(screen.getByTestId("call-step").textContent).toContain("agents list");
+    expect(screen.queryByTestId("call-thinking")).toBeNull();
+
+    // Between two steps the line is the thinking. The finished step does not stay beside it.
+    turn([done("t1", "agents list", 1200)]);
+    rerender(<CallWindow />);
+    expect(screen.queryByTestId("call-step")).toBeNull();
+    expect(screen.getByTestId("call-thinking").textContent).toContain("Thinking");
+
+    // Five commands later there is still one line: the one that runs now.
+    turn([
+      done("t1", "agents list", 1200), done("t2", "agents stop build", 1400), done("t3", "agents start build", 1600),
+      done("t4", "git status", 1800), running("t5", "npm test", 2000),
+    ]);
+    rerender(<CallWindow />);
+    expect(screen.getAllByTestId("call-step")).toHaveLength(1);
+    expect(screen.getByTestId("call-step").textContent).toContain("npm test");
+    expect(screen.queryByTestId("call-thinking")).toBeNull();
+    expect(screen.queryByTestId("call-activity-toggle")).toBeNull();
+    expect(screen.getByTestId("call-activity").children).toHaveLength(1);
+
+    // The assistant says something while the turn is still open: the line is the step just finished.
+    act(() => useEventStore.setState({ voiceState: "speaking" }));
+    turn([done("t1", "agents list", 1200), step("t2", { detail: "wiki-recall", status: "error", error: "No such page", startedTs: 1400 })]);
+    rerender(<CallWindow />);
+    expect(screen.getAllByTestId("call-step")).toHaveLength(1);
+    expect(screen.getByTestId("call-step").dataset.status).toBe("error");
+    expect(screen.getByTestId("call-step").textContent).toContain("Failed");
+  });
+
+  it("says the assistant is thinking before a turn has a step to show", () => {
+    useEventStore.setState({ voiceState: "thinking" });
+    useHomeStore.setState({ transcript: [{ id: "u", ts: 1, who: "user", text: "How many?" }] });
+    render(<CallWindow />);
+    expect(screen.getByTestId("call-thinking")).toBeTruthy();
+    expect(screen.queryByTestId("call-step")).toBeNull();
+  });
+
+  it("leaves one line for finished work: the step itself, or a summary that opens on a click", () => {
+    useEventStore.setState({ voiceState: "listening" });
+    const rows = [1, 2, 3, 4].map((n) => step(`t${n}`, { detail: "search_web", args: { query: `query ${n}` }, startedTs: 1000 + n * 500, durationMs: 400 }));
+    const finished = (count: number) => act(() => {
+      useHomeStore.setState({
+        transcript: [
+          { id: "u1", who: "user", text: "Look it up.", ts: 900 },
+          steps("s1", 1000, rows.slice(0, count)),
+          { id: "a1", who: "assistant", text: "Here is what I found.", ts: 4000 },
+        ],
+      });
+    });
+    const { rerender } = render(<CallWindow />);
+
+    // One step is its own line.
+    finished(1);
+    rerender(<CallWindow />);
+    expect(screen.getAllByTestId("call-step")).toHaveLength(1);
+    expect(screen.getByTestId("call-step").dataset.status).toBe("done");
+    expect(screen.queryByTestId("call-activity-toggle")).toBeNull();
+
+    // Several steps are one line that counts them.
+    finished(2);
+    rerender(<CallWindow />);
+    expect(screen.queryByTestId("call-step")).toBeNull();
+    expect(screen.getByTestId("call-activity-toggle").textContent).toContain("2 steps");
+
+    finished(4);
+    rerender(<CallWindow />);
+    expect(screen.queryByTestId("call-step")).toBeNull();
+    expect(screen.getByTestId("call-activity").children).toHaveLength(1);
+    const toggle = screen.getByTestId("call-activity-toggle");
+    expect(toggle.textContent).toContain("4 steps");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    // Whoever wants to read them opens the line.
+    fireEvent.click(toggle);
+    expect(screen.getAllByTestId("call-step")).toHaveLength(4);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("call-step")).toBeNull();
+  });
+
+  it("draws the call's state on the rim: a meter of the voice, a running light, a breath, a red line", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    let now = performance.now();
+    /** Run animation frames; `level` is what the microphone hears meanwhile. */
+    const run = (count: number, level?: number) => act(() => {
+      for (let i = 0; i < count; i++) {
+        now += 16;
+        if (level !== undefined) setVoiceInputLevel(level, "native", now);
+        for (const callback of frames.splice(0)) callback(now);
+      }
+    });
+    /** How much of each half of the rim the meter lights, in percent of the rim. */
+    const reach = () => Number((rim.querySelector('[data-rim="meter"]')?.getAttribute("stroke-dasharray") ?? "0").split(" ")[0]);
+    const shown = (name: string) => Number(rim.querySelector(`[data-rim="${name}"]`)?.getAttribute("opacity") ?? "0");
+
+    useEventStore.setState({ voiceState: "listening" });
+    const { rerender } = render(<CallWindow />);
+    const rim = screen.getByTestId("call-rim");
+    expect(rim.dataset.mode).toBe("listening");
+    // The rim is a closed path round the card, starting in the middle of the top edge.
+    expect(rim.querySelector('[data-rim="base"]')?.getAttribute("d")).toMatch(/^M 300 /);
+
+    // Listening and hearing nothing: the faint line of an open microphone, no meter.
+    run(40, 0);
+    expect(rim.dataset.mic).toBe("quiet");
+    expect(shown("base")).toBeGreaterThan(0.1);
+    expect(shown("meter")).toBe(0);
+
+    // How far the light reaches is how loud the voice is.
+    run(40, 0.3);
+    expect(rim.dataset.mic).toBe("speaking");
+    const quiet = reach();
+    run(40, 0.55);
+    const normal = reach();
+    run(40, 0.9);
+    const loud = reach();
+    expect(quiet).toBeGreaterThan(5);
+    expect(normal).toBeGreaterThan(quiet + 8);
+    expect(loud).toBeGreaterThan(normal + 8);
+    expect(loud).toBeLessThanOrEqual(50);
+    expect(shown("meter")).toBeGreaterThan(0.9);
+
+    // Silence: the meter sinks back to nothing.
+    run(140, 0);
+    expect(rim.dataset.mic).toBe("quiet");
+    expect(reach()).toBeLessThan(0.5);
+    expect(shown("meter")).toBe(0);
+
+    // Thinking: a light runs round the card, and keeps moving.
+    act(() => useEventStore.setState({ voiceState: "thinking" }));
+    rerender(<CallWindow />);
+    expect(rim.dataset.mode).toBe("thinking");
+    run(40);
+    expect(rim.dataset.mic).toBeUndefined();
+    expect(shown("comet")).toBeGreaterThan(0.9);
+    const head = rim.querySelector('[data-rim="comet"] path[data-head="true"]');
+    const before = head?.getAttribute("stroke-dashoffset");
+    run(10);
+    expect(head?.getAttribute("stroke-dashoffset")).not.toBe(before);
+
+    // Answering: the light goes, the whole rim breathes.
+    act(() => useEventStore.setState({ voiceState: "speaking" }));
+    rerender(<CallWindow />);
+    expect(rim.dataset.mode).toBe("speaking");
+    run(80);
+    expect(shown("comet")).toBe(0);
+    expect(shown("pulse")).toBeGreaterThan(0.2);
+
+    // A muted microphone hears nobody: a still line in the fault colour, no meter.
+    act(() => useEventStore.setState({ voiceState: "listening" }));
+    rerender(<CallWindow />);
+    fireEvent.click(screen.getByTestId("call-mute"));
+    await waitFor(() => expect(screen.getByTestId("call-mute").getAttribute("aria-pressed")).toBe("true"));
+    expect(rim.dataset.mode).toBe("muted");
+    run(120, 0.9);
+    expect(rim.dataset.mic).toBeUndefined();
+    expect(shown("meter")).toBe(0);
+    expect(shown("pulse")).toBe(0);
+    expect(shown("base")).toBeGreaterThan(0.4);
+    // A rim that stands still asks for no more frames.
+    expect(frames).toHaveLength(0);
+
+    // Back on, and the meter is back: the switch is shared by every test here.
+    fireEvent.click(screen.getByTestId("call-mute"));
+    await waitFor(() => expect(screen.getByTestId("call-mute").getAttribute("aria-pressed")).toBe("false"));
+    expect(rim.dataset.mode).toBe("listening");
+    run(40, 0.6);
+    expect(rim.dataset.mic).toBe("speaking");
+  });
+
+  it("runs the rim's light in grey while the call connects, and puts it out when the call is over", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    let now = performance.now();
+    const run = (count: number) => act(() => {
+      for (let i = 0; i < count; i++) {
+        now += 16;
+        for (const callback of frames.splice(0)) callback(now);
+      }
+    });
+    useEventStore.setState({ voiceState: "connecting" });
+    const { rerender } = render(<CallWindow />);
+    const rim = screen.getByTestId("call-rim");
+    expect(rim.dataset.mode).toBe("connecting");
+    run(40);
+    expect(Number(rim.querySelector('[data-rim="comet"]')?.getAttribute("opacity"))).toBeGreaterThan(0.9);
+
+    act(() => useEventStore.setState({ voiceState: "idle" }));
+    rerender(<CallWindow />);
+    expect(screen.getByTestId("call-window").dataset.state).toBe("ended");
+    expect(rim.dataset.mode).toBe("off");
+    run(200);
+    expect(Number(rim.querySelector('[data-rim="comet"]')?.getAttribute("opacity"))).toBe(0);
+    expect(frames).toHaveLength(0);
   });
 
   it("says in its own words when the chosen provider refused and the call went on another way", () => {
@@ -327,21 +610,21 @@ describe("CallWindow (docked voice call card)", () => {
     expect(formatCallElapsed(2478)).toBe("41:18");
   });
 
-  it("marks only the latest assistant line playback-eligible in selectFocusedTurn", () => {
-    const turn = selectFocusedTurn({
-      lines: [
-        { id: "u1", who: "user", text: "hi", ts: 1 },
-        { id: "a1", who: "assistant", text: "First.", ts: 2 },
-        { id: "a2", who: "assistant", text: "Second.", ts: 3 },
-      ],
-      liveLine: "",
-      liveAnswer: "",
-      active: true,
-    });
-    expect(turn.speaker).toBe("assistant");
-    expect(turn.items.map((x) => [x.id, x.playbackEligible])).toEqual([
-      ["a1", false],
-      ["a2", true],
-    ]);
+  it("highlights live AssistantTextDelta replies word-by-word across desktop and TTS engines", () => {
+    useEventStore.setState({ voiceState: "speaking" });
+    useHomeStore.getState().ingest(
+      "AssistantTextDelta",
+      {
+        channel: "realtime",
+        text: "Every voice provider highlights cleanly.",
+        estimated_spoken_chars: 11,
+        line_id: "rt:s1:t1",
+      },
+      100,
+    );
+    const { container } = render(<CallWindow />);
+    expect(screen.getByTestId("spoken-part").textContent).toBe("Every voice");
+    expect(screen.getByTestId("unspoken-part").textContent).toBe(" provider highlights cleanly.");
+    expect(container.querySelector("[data-spoken-caret='true']")).not.toBeNull();
   });
 });

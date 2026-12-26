@@ -465,3 +465,48 @@ def test_the_pause_around_a_place_is_measured_to_both_sides(speech_by_loudness: 
     assert mapper.pause_around(_samples(0.5)) == 0.0
     # At the end it is the silence so far.
     assert mapper.pause_around(_samples(2.7)) == pytest.approx(0.3, abs=2 * _FRAME_S)
+
+
+def test_non_blocking_mapper_skips_sync_model_load_and_reuses_shared_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live dictation never blocks the event loop loading Silero ONNX."""
+    import dodaios.dictation.speech_map as sm
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def run(self, _outputs: object, inputs: dict[str, object]) -> tuple[np.ndarray, np.ndarray]:
+            self.calls += 1
+            return np.array([[0.9]], dtype=np.float32), np.zeros((2, 1, 128), dtype=np.float32)
+
+    fake = _FakeSession()
+    loads = 0
+
+    def _fake_load() -> _FakeSession:
+        nonlocal loads
+        loads += 1
+        sm._SHARED_SESSION = fake
+        return fake
+
+    monkeypatch.setattr(sm, "_SHARED_SESSION", None)
+    monkeypatch.setattr(sm, "_SHARED_SESSION_FAILED", False)
+    monkeypatch.setattr(sm, "load_shared_speech_model", _fake_load)
+
+    mapper = SpeechMapper(allow_sync_load=False)
+    mapper.feed(_loud(0.1))
+    assert loads == 0
+    assert mapper.heard_speech is True
+
+    # Once the background thread caches the session, the same mapper and new
+    # mappers attach to it immediately without loading a second session.
+    sm._SHARED_SESSION = fake
+    mapper.feed(_loud(0.1))
+    assert fake.calls > 0
+    assert loads == 0
+
+    second = SpeechMapper(allow_sync_load=False)
+    second.feed(_loud(0.1))
+    assert loads == 0
+    assert second._session is fake

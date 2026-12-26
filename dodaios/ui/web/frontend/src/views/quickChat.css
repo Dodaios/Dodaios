@@ -1,0 +1,245 @@
+/* Reveal the panel from the native pill, keeping every line at its final
+   width throughout the motion. There is no scaled or reflowing transcript. */
+.quick-chat {
+  --pill-w: min(100%, var(--bar-width, 158px));
+  --pill-h: min(100%, var(--bar-height, 34px));
+  --pill-left: clamp(0px, var(--bar-x, calc((100% - var(--pill-w)) / 2)), 100% - var(--pill-w));
+  --pill-top: clamp(0px, var(--bar-y, calc(100% - var(--pill-h))), 100% - var(--pill-h));
+  --pill-mask: inset(var(--pill-top) calc(100% - var(--pill-left) - var(--pill-w))
+    calc(100% - var(--pill-top) - var(--pill-h)) var(--pill-left) round 100px);
+  --panel-mask: inset(0 round 22px);
+  --panel: hsl(var(--background));
+  --quiet: color-mix(in srgb, hsl(var(--foreground)) 58%, var(--panel));
+  --line: color-mix(in srgb, hsl(var(--foreground)) 10%, transparent);
+  position: fixed;
+  inset: 0;
+  isolation: isolate;
+  overflow: hidden;
+  color: hsl(var(--foreground));
+  border-radius: 22px;
+  background: var(--panel);
+  font-size: 13px;
+  line-height: 1.5;
+}
+/* A browser preview has room around the bar. A native window already
+   has the right dimensions and can be resized by the person. */
+.quick-chat[data-browser] {
+  width: min(100%, 424px);
+  height: min(100%, 476px);
+  inset: auto 0 clamp(0px, 100% - 476px, 24px);
+  margin-inline: auto;
+}
+html:has(.quick-chat[data-browser]) {
+  background: color-mix(in srgb, hsl(var(--foreground)) 6%, hsl(var(--background)));
+}
+.quick-chat[data-browser][data-phase="open"] {
+  box-shadow: 0 16px 55px -18px rgb(0 0 0 / 28%), 0 3px 10px rgb(0 0 0 / 6%);
+}
+.dark .quick-chat {
+  --panel: color-mix(in srgb, hsl(var(--card)) 70%, hsl(var(--background)));
+}
+
+.quick-chat-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border-radius: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  background: linear-gradient(170deg, color-mix(in srgb, currentColor 3%, transparent), transparent 40%);
+}
+.quick-chat-caption {
+  display: flex;
+  align-items: center;
+  height: 46px;
+  flex-shrink: 0;
+  padding: 0 9px 0 14px;
+  gap: 5px;
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+}
+.quick-chat-brand {
+  display: flex;
+  flex: 1;
+  height: 100%;
+  align-items: center;
+  gap: 8px;
+  font-weight: 610;
+  letter-spacing: -0.02em;
+}
+.quick-chat-brand > * { pointer-events: none; }
+.quick-chat-brand img { width: 22px; border-radius: 7px; }
+.quick-chat-caption button {
+  display: flex;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 6px;
+  color: var(--quiet);
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  transition: color 140ms, background 140ms;
+}
+.quick-chat-caption button:hover, .quick-chat-caption button:focus-visible {
+  color: inherit;
+  background: var(--line);
+}
+.quick-chat-caption svg { width: 16px; height: 16px; stroke-width: 1.75; }
+.quick-chat-main svg { width: 14px; height: 14px; }
+.quick-chat-caption::after {
+  content: "";
+  width: 1px;
+  height: 13px;
+  background: var(--line);
+  order: 1;
+}
+.quick-chat-caption button:last-child { order: 2; }
+
+/* Use the home chat's own bubbles, grouping, replies and working status.
+   Only the available space and type scale change in the bar. */
+.quick-chat .dodaios-chat-root {
+  background: transparent;
+  font-size: 13px;
+}
+.quick-chat .dodaios-chat-column[data-select-all] {
+  padding: 14px;
+  gap: 12px;
+}
+.quick-chat .dodaios-chat-root[data-empty="false"] > .dodaios-chat-column {
+  padding: 6px 10px 10px;
+}
+.quick-chat .dodaios-chat-root[data-empty="true"] {
+  overflow-y: auto;
+  justify-content: safe center;
+  padding: 14px 10px;
+}
+.quick-chat [data-testid="home-greeting"] h1 { font-size: 18px; line-height: 24px; }
+.quick-chat .dodaios-user-bubble,
+.quick-chat .dodaios-assistant-bubble {
+  min-width: 0;
+  padding: 8px 13px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.quick-chat .dodaios-prose { font-size: 13px; }
+/* The home chat centers its popovers on the hover buttons. At bar width
+   they need the whole row as their containing block to fit at either edge. */
+.quick-chat .dodaios-msg-line { position: relative; }
+.quick-chat .dodaios-msg-actions { position: static; gap: 0; padding-inline: 0; }
+.quick-chat .dodaios-msg-popover.top-full { top: calc(50% + 14px); }
+.quick-chat .dodaios-msg-popover.bottom-full { bottom: calc(50% + 14px); }
+.quick-chat .dodaios-msg-action-btn { width: 25px; height: 26px; }
+.quick-chat .dodaios-status-shimmer { font-size: 13px; }
+.quick-chat .dodaios-composer-textarea {
+  font-size: 13px;
+  line-height: 20px;
+  padding: 10px 13px 4px;
+  min-height: 36px;
+  max-height: min(28vh, 156px);
+}
+.quick-chat [data-testid="dodaios-composer-bar"] {
+  padding: 3px 7px 7px;
+  gap: 4px;
+}
+.quick-chat [data-testid="dodaios-composer-bar"] > div { gap: 2px; }
+.quick-chat [data-testid="dodaios-composer-bar"] button {
+  height: 28px;
+  font-size: 11.5px;
+}
+.quick-chat [data-testid="dodaios-composer-bar"] > :first-child { flex-shrink: 0; }
+.quick-chat [data-testid="dodaios-composer-bar"] > :first-child button,
+.quick-chat [data-testid="dodaios-composer-send"] { width: 28px; }
+.quick-chat .dodaios-composer-controls {
+  gap: 2px;
+}
+.quick-chat .dodaios-composer-controls button {
+  padding-inline: 5px;
+  gap: 3px;
+}
+.quick-chat .dodaios-composer-controls [data-testid="composer-speed"] svg,
+.quick-chat .dodaios-composer-controls [data-testid="dodaios-composer-effort"] svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* No second bar. Even the last frame before the native window hides
+   must be fully clear, including while the desktop command is in flight. */
+.quick-chat[data-phase="closed"] {
+  visibility: hidden;
+  pointer-events: none;
+  background: transparent;
+}
+.quick-chat[data-phase="closed"]:not([data-browser]) { opacity: 0; }
+
+/* Only an ordinary browser tab lacks the native bar. Give it a small
+   handle to reopen the still-mounted draft, without imitation controls. */
+.quick-chat[data-browser] .quick-chat-reopen {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 64px;
+  height: 24px;
+  pointer-events: auto;
+  visibility: visible;
+}
+.quick-chat-reopen::before {
+  content: "";
+  display: block;
+  width: 44px;
+  height: 9px;
+  margin: auto;
+  border-radius: 99px;
+  background: hsl(var(--foreground) / 0.6);
+}
+
+.quick-chat[data-phase="opening"] { animation: bar-unfold 320ms cubic-bezier(.2,.82,.22,1) both; }
+.quick-chat[data-phase="closing"] { animation: bar-unfold 210ms cubic-bezier(.3,0,.65,.25) reverse both; }
+.quick-chat[data-phase="opening"] .quick-chat-panel { animation: bar-content 300ms ease-out both; }
+.quick-chat[data-phase="closing"] .quick-chat-panel { animation: bar-content 170ms reverse both; }
+@keyframes bar-unfold {
+  from { clip-path: var(--pill-mask); opacity: 0; }
+  30% { opacity: 1; }
+  to { clip-path: var(--panel-mask); opacity: 1; }
+}
+@keyframes bar-content {
+  0%, 36% { opacity: 0; transform: translateY(6px); }
+  100% { opacity: 1; transform: none; }
+}
+/* The opaque Windows window owns its outline and clips the client at
+   the system radius. A second inset mask would expose the window behind
+   it, including mid-transition. Keep the panel's one-pixel layout inset,
+   and paint html/body in the same surface so interactive resizes never
+   reveal a black backing gap. */
+html:has(.quick-chat[data-native-frame]),
+html:has(.quick-chat[data-native-frame]) body {
+  background: hsl(var(--background));
+}
+html.dark:has(.quick-chat[data-native-frame]),
+html.dark:has(.quick-chat[data-native-frame]) body {
+  background: color-mix(in srgb, hsl(var(--card)) 70%, hsl(var(--background)));
+}
+.quick-chat[data-native-frame] { border-radius: 0; }
+.quick-chat[data-native-frame] .quick-chat-panel {
+  border-color: transparent;
+  animation: none;
+}
+.quick-chat[data-native-frame]:is([data-phase="opening"], [data-phase="closing"]) {
+  animation-name: bar-fade;
+}
+@keyframes bar-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* The global 1ms transition on inherited visibility can blur the composer
+     just after the bar returns focus. Show the whole panel in one frame. */
+  .quick-chat[data-phase],
+  .quick-chat .quick-chat-panel,
+  .quick-chat .quick-chat-panel * { transition-property: none; }
+  .quick-chat[data-phase], .quick-chat[data-phase] .quick-chat-panel {
+    animation-duration: 1ms;
+    animation-delay: 0ms;
+  }
+}

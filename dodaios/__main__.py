@@ -62,6 +62,13 @@ if len(sys.argv) >= 2 and sys.argv[1] == "--turn-host":
 
     raise SystemExit(_turn_host_main(sys.argv[2:]))
 
+# The status reader's evidence worker of a frozen build, same reason
+# (see agentic_ide.evidence_worker.FROZEN_FLAG). It ends with the app.
+if len(sys.argv) >= 2 and sys.argv[1] == "--evidence-worker":
+    from dodaios.agentic_ide.evidence_worker import main as _evidence_worker_main
+
+    raise SystemExit(_evidence_worker_main(sys.argv[2:]))
+
 # A frozen build is no Python: a stored plugin command such as
 # ``<this exe> -m dodaios.plugins.tool.connected_server youtube_studio`` would
 # start a second app window instead of the server, and the plugin showed no
@@ -163,18 +170,11 @@ def _build_parser() -> argparse.ArgumentParser:
              "Used by the installer so the first launch has nothing left to fetch.",
     )
     parser.add_argument(
-        "--prefetch-all-wake-languages",
-        action="store_true",
-        dest="prefetch_all_wake_languages",
-        help="With --prefetch, cache wake models for every supported onboarding "
-             "language. Used by the full desktop installer.",
-    )
-    parser.add_argument(
         "--verify-models",
         action="store_true",
         dest="verify_models",
         help="Check which voice models are actually on disk and print a per-model "
-             "report (wake word, end-of-speech, custom-wake, local speech), then "
+             "report (wake word, end-of-speech, local speech), then "
              "exit. Read-only; exits non-zero when a required model is missing.",
     )
     parser.add_argument(
@@ -648,9 +648,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.prefetch:
         from dodaios.setup.prefetch import prefetch_all
 
-        return prefetch_all(
-            all_wake_languages=bool(args.prefetch_all_wake_languages),
-        )
+        return prefetch_all()
     if args.verify_models:
         from dodaios.setup.model_report import (
             format_report,

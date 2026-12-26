@@ -29,9 +29,11 @@ class _SlowStore(AgentChatStore):
         self.hold = threading.Event()
         self.hold.set()
         self.writer_threads: list[int] = []
+        self.entered = threading.Event()
 
     def append_event(self, session_id: str, event: dict[str, Any]) -> dict[str, Any]:
         self.writer_threads.append(threading.get_ident())
+        self.entered.set()
         if not self.hold.wait(timeout=5):
             raise AssertionError("the test never released the write")
         return super().append_event(session_id, event)
@@ -89,3 +91,51 @@ def test_the_chat_database_does_not_wait_for_the_disk_at_each_commit(tmp_path: P
     store = AgentChatStore(tmp_path / "agent_chat.db")
     level = store._conn.execute("PRAGMA synchronous").fetchone()[0]
     assert level == 1  # NORMAL
+
+
+@pytest.mark.asyncio
+async def test_completion_runs_history_and_commit_off_loop_but_delivers_on_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.agent_chat import token_efficiency
+
+    store = _SlowStore()
+    svc = AgentChatService(store)
+    session = svc.create_session(provider="openai-codex", cwd=str(tmp_path))
+    sid = session.session_id
+    reads = []
+    deliveries = []
+    monkeypatch.setattr(
+        token_efficiency, "annotate_turn_finished",
+        lambda _store, _sid, event: reads.append(threading.get_ident()) or event,
+    )
+    svc._event_listeners = [lambda *_args: deliveries.append(threading.get_ident())]
+    event = make_event("turn_finished", {"turn_id": "turn1", "status": "cancelled"})
+    await svc._publish_event_off_loop(sid, event)
+    await svc._publish_event_off_loop(sid, event)
+    assert len(reads) == 1
+    assert threading.get_ident() not in reads
+    assert threading.get_ident() not in store.writer_threads
+    assert deliveries == [threading.get_ident()]
+    assert store.turn_terminal(sid, "turn1") is not None
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_final_commit_keeps_exactly_one_delivery(tmp_path: Path) -> None:
+    store = _SlowStore()
+    svc = AgentChatService(store)
+    sid = svc.create_session(provider="openai-codex", cwd=str(tmp_path)).session_id
+    inbox = svc.subscribe(sid)
+    store.hold.clear()
+    event = make_event("turn_finished", {"turn_id": "turn1", "status": "cancelled"})
+    task = asyncio.create_task(svc._publish_event_off_loop(sid, event))
+    try:
+        assert await asyncio.to_thread(store.entered.wait, 4)
+        task.cancel()
+    finally:
+        store.hold.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await svc._publish_event_off_loop(sid, event)
+    assert inbox.get_nowait()["kind"] == "turn_finished"
+    assert inbox.empty()

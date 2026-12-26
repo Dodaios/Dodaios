@@ -18,6 +18,7 @@ frame; the main process applies them to the real, privacy-filtered capture
 from __future__ import annotations
 
 import base64
+import functools
 import math
 from collections.abc import Callable
 
@@ -29,6 +30,7 @@ from PySide6.QtGui import (
     QGuiApplication,
     QIcon,
     QImage,
+    QImageWriter,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -843,7 +845,7 @@ def render_overlay(shapes: list[mm.Shape], sel: QRectF, scale: float) -> str:
     data = QByteArray()
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    image.save(buffer, "PNG")
+    QImageWriter(buffer, QByteArray(b"png")).write(image)
     buffer.close()
     return base64.b64encode(bytes(data.data())).decode("ascii")
 
@@ -879,6 +881,7 @@ def _icon_pixmap(draw: Callable[[QPainter, QColor], None], colour: QColor, dpr: 
     return pixmap
 
 
+@functools.cache
 def _glyphs() -> dict[str, Callable[[QPainter, QColor], None]]:  # noqa: C901 - one glyph table
     def area(p: QPainter, c: QColor) -> None:
         # Four corner marks around a dashed frame: "choose this part".
@@ -1108,6 +1111,27 @@ def _glyphs() -> dict[str, Callable[[QPainter, QColor], None]]:  # noqa: C901 - 
     }
 
 
+@functools.lru_cache(maxsize=128)
+def _tool_icon(name: str, rgba: int, dpr: float) -> QIcon:
+    """Reuse only toolbar artwork, keyed by theme colour and screen scale.
+
+    Standby paints the toolbar once. No screen pixels, widgets, signals or
+    edits are held here across picks.
+    """
+    icon = QIcon()
+    draw = _glyphs()[name]
+    normal = QColor.fromRgba(rgba)
+    disabled = QColor(normal)
+    disabled.setAlpha(80)
+    for tint, mode, state in (
+        (normal, QIcon.Mode.Normal, QIcon.State.Off),
+        (QColor(255, 255, 255), QIcon.Mode.Normal, QIcon.State.On),
+        (disabled, QIcon.Mode.Disabled, QIcon.State.Off),
+    ):
+        icon.addPixmap(_icon_pixmap(draw, tint, dpr), mode, state)
+    return icon
+
+
 class Toolbar(QFrame):
     """The floating marking toolbar, centred at the top of its screen.
 
@@ -1137,7 +1161,6 @@ class Toolbar(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._labels = labels_for(language)
         self._dpr = max(1.0, dpr)
-        self._glyphs = _glyphs()
         dark = _dark_hud()
         self._fg = QColor(236, 236, 240) if dark else QColor(28, 28, 32)
         bg = "rgba(28, 28, 31, 242)" if dark else "rgba(250, 250, 252, 245)"
@@ -1224,18 +1247,7 @@ class Toolbar(QFrame):
 
     # -- building ------------------------------------------------------------
     def _icon(self, name: str, colour: QColor | None = None) -> QIcon:
-        icon = QIcon()
-        draw = self._glyphs[name]
-        normal = colour or self._fg
-        disabled = QColor(normal)
-        disabled.setAlpha(80)
-        for tint, mode, state in (
-            (normal, QIcon.Mode.Normal, QIcon.State.Off),
-            (QColor(255, 255, 255), QIcon.Mode.Normal, QIcon.State.On),
-            (disabled, QIcon.Mode.Disabled, QIcon.State.Off),
-        ):
-            icon.addPixmap(_icon_pixmap(draw, tint, self._dpr), mode, state)
-        return icon
+        return _tool_icon(name, (colour or self._fg).rgba(), self._dpr)
 
     def _button(
         self,

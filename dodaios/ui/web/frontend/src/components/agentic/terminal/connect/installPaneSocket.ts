@@ -61,6 +61,9 @@ export function installPaneSocket(p: PanePorts, s: PaneState, a: ReturnType<type
         return connectSize().rows;
       },
       appearance: appearanceRef.current,
+      // A reconnect of the grid on screen goes ahead of panes kept warm in
+      // the background (see `PaneSocketOptions.onScreen`).
+      onScreen: () => activeRef.current || Boolean(s.presentedHost),
       // Decided per connect as well, and remembered: `onOpen` settles
       // ownership from what THIS handshake claimed.
       get claimOwner() {

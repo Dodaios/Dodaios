@@ -17,8 +17,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib
 import logging
+import os
 import sys
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -259,22 +262,15 @@ class AppshotShortcut:
                     self._run_combos(combos), name="appshot-hotkey"
                 )
             if owns and bool(getattr(getattr(config, "screen_context", None), "enabled", False)):
-                from dodaios.appshot.picker_host import get_picker_host  # noqa: PLC0415
-
-                language = str(getattr(getattr(config, "ui", None), "language", "") or "en")
-                get_picker_host().configure(
-                    language.lower()[:2],
-                    bool(getattr(config.appshot, "region_keep_area", False)),
-                )
+                self._configure_picker(config)
                 self._warm_task = asyncio.create_task(
                     self._warm_surfaces(bool(getattr(config.appshot, "effect", True))),
                     name="appshot-surfaces-warm",
                 )
-            from dodaios.appshot.recording import warm_recording_service
+                if self._prepare_shortcut("recording"):
+                    from dodaios.appshot.recording import warm_recording_service
 
-            await warm_recording_service(
-                owns and bool(getattr(getattr(config, "screen_context", None), "enabled", False))
-            )
+                    await warm_recording_service(True)
         except Exception as exc:  # noqa: BLE001 - a bad shortcut must not break boot
             log.warning("appshot: shortcut could not be armed", exc_info=True)
             await self.stop()  # never leave half of a failed arming running
@@ -324,18 +320,42 @@ class AppshotShortcut:
         if controller is not None:
             await controller.warm_for_appshots(False)
 
+    @staticmethod
+    def _configure_picker(config: Any) -> None:
+        from dodaios.appshot.picker_host import get_picker_host
+
+        language = str(getattr(getattr(config, "ui", None), "language", "") or "en")
+        get_picker_host().configure(
+            language.lower()[:2], bool(getattr(config.appshot, "region_keep_area", False))
+        )
+
+    def _prepare_shortcut(self, scope: str) -> bool:
+        """Only arm pixel-free standby for valid bindings on the ambient desktop."""
+        mode = os.environ.get("JARVIS_APPSHOT_BOOT_PREWARM")
+        if mode is not None:
+            return mode == "1"  # Preserve explicit all-on and low-memory overrides.
+        # Chords start asynchronously. Gestures have already reported their status.
+        return scope in self._combo_scopes or self._statuses[scope].armed
+
     async def _warm_surfaces(self, effect: bool) -> None:
         from dodaios.appshot.picker_host import get_picker_host
         from dodaios.cu.indicator.controller import wire_cu_indicator
 
-        try:
-            await get_picker_host().prewarm()
-        except Exception:
-            log.warning("appshot: picker preparation failed; next press will retry", exc_info=True)
+        if self._prepare_shortcut("region"):
+            try:
+                await get_picker_host().prewarm(keep_ready=True)
+                # Import the parent's capture code off the event loop. The
+                # service, display ports and every pixel stay lazy until use.
+                await asyncio.to_thread(importlib.import_module, "dodaios.screen_context.turn")
+            except Exception:
+                log.warning(
+                    "appshot: picker preparation failed; next press will retry", exc_info=True
+                )
         if effect:
             try:
                 controller = wire_cu_indicator(self._bus)
-                if controller is not None:
+                # The shutter plays after capture. Leave this third process lazy by default.
+                if controller is not None and os.environ.get("JARVIS_APPSHOT_BOOT_PREWARM") == "1":
                     await controller.warm_for_appshots(True)
             except Exception:
                 log.warning(
@@ -493,7 +513,9 @@ class AppshotShortcut:
             self._pending[busy_field] = scope
             if replaced == "region" and scope != "region":
                 # The replaced press may have opened the picker already.
-                task = asyncio.get_running_loop().create_task(self._discard_opened())
+                task = asyncio.get_running_loop().create_task(
+                    self._discard_opened(time.perf_counter())
+                )
                 _DISCARDS.add(task)
                 task.add_done_callback(_DISCARDS.discard)
             return
@@ -520,6 +542,9 @@ class AppshotShortcut:
             except ValueError as exc:
                 await self._publish_refusal(str(exc))
             return
+        # A later press can already have opened its own picker while the
+        # previous image is being redacted, encoded or delivered.
+        started = time.perf_counter()
         from dodaios.appshot.service import take_appshot  # noqa: PLC0415
 
         try:
@@ -532,7 +557,7 @@ class AppshotShortcut:
             if scope == "region":
                 # A refusal before the picker (switched off, say) leaves the
                 # picker this press opened on the glass.
-                await self._discard_opened()
+                await self._discard_opened(started)
         if result.ok:
             return
         log.info("appshot: shortcut press refused — %s", result.message)
@@ -540,12 +565,12 @@ class AppshotShortcut:
             await self._publish_refusal(result.message)
 
     @staticmethod
-    async def _discard_opened() -> None:
+    async def _discard_opened(before: float) -> None:
         host = getattr(sys.modules.get("dodaios.appshot.picker_host"), "_host", None)
         if host is None:
             return
         try:
-            await host.discard_opened()
+            await host.discard_opened(before=before)
         except Exception:  # noqa: BLE001 - the next press re-warms it
             log.debug("appshot: could not close the picker the press opened", exc_info=True)
 
@@ -566,8 +591,20 @@ class AppshotShortcut:
         from dodaios.core.events import ConfigReloaded  # noqa: PLC0415
 
         async def _on_reload(event: ConfigReloaded) -> None:
-            if any(key.startswith(("appshot.", "screen_context.")) for key in event.changed_keys):
+            # A change in quality, retention or destination must not tear down
+            # either helper. Each capture reads those settings on demand.
+            keys = set(event.changed_keys)
+            if keys.intersection({
+                "screen_context.enabled", "appshot.effect",
+                *(f"appshot.{key}" for key in SCOPE_KEYS.values()),
+            }):
                 await self.reload()
+            elif keys.intersection({"appshot.region_keep_area", "ui.language"}):
+                from dodaios.core.config import load_config
+
+                async with self._reload_lock:
+                    if self._warm_task is not None:
+                        self._configure_picker(await asyncio.to_thread(load_config))
 
         self._bus.subscribe(ConfigReloaded, _on_reload)
         self._subscribed = True

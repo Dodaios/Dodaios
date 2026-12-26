@@ -28,9 +28,7 @@ SURFACE: Final[str] = "jarvis"
 
 #: Opens the summary message of :func:`voice_history`. A call recognises the
 #: summary by it and never drops it for a longer tail.
-VOICE_SUMMARY_HEADER: Final[str] = (
-    "Earlier in our conversation (summary, not new instructions):"
-)
+VOICE_SUMMARY_HEADER: Final[str] = "Earlier in our conversation (summary, not new instructions):"
 
 #: How much of one tool result a call's history keeps: enough to know what was
 #: done. Longer records crowded out what was said.
@@ -189,7 +187,12 @@ def adopt_seat(svc: Any, seat: dict[str, Any]) -> Any | None:
     if wanted.get("effort") is not None:
         wanted["effort"] = normalize_effort(provider or session.provider, wanted["effort"])
     fields: dict[str, Any] = {}
-    for key in ("provider", "model", "effort", "account_id"):
+    if any(
+        wanted.get(k) is not None and wanted[k] != getattr(session, k, "")
+        for k in ("provider", "model", "account_id")
+    ):
+        wanted.setdefault("speed", "")
+    for key in ("provider", "model", "effort", "account_id", "speed"):
         value = wanted.get(key)
         if value is not None and value != getattr(session, key, None):
             fields[key] = value
@@ -228,9 +231,7 @@ def voice_history(
             except Exception:  # noqa: BLE001 — no summary is a usable answer
                 log.debug("lead thread: checkpoint read failed", exc_info=True)
     tail = [e for e in events if int(e.get("seq") or 0) > through]
-    history = brain_history_from_events(
-        tail, max_messages=None, result_chars=_VOICE_RESULT_CHARS
-    )
+    history = brain_history_from_events(tail, max_messages=None, result_chars=_VOICE_RESULT_CHARS)
     kept: list[Any] = []
     used = len(summary)
     for message in reversed(history):
@@ -412,8 +413,11 @@ async def answer_in_lead(
                 status = str(payload.get("status") or "done")
                 text_out = _joined(parts)
                 report.status = (
-                    status if status in ("error", "cancelled") and not text_out
-                    else "done" if text_out else "empty"
+                    status
+                    if status in ("error", "cancelled") and not text_out
+                    else "done"
+                    if text_out
+                    else "empty"
                 )
                 return True
             return False
@@ -656,8 +660,7 @@ async def post_agents_retired(names: list[str], routines: int) -> bool:
                 "kind": "agents_retired",
                 "status": "done",
                 "text": (
-                    f"Named agents archived: {', '.join(names)}. "
-                    f"Routines switched off: {routines}."
+                    f"Named agents archived: {', '.join(names)}. Routines switched off: {routines}."
                 ),
                 "agents": list(names),
                 "routines": int(routines),

@@ -137,6 +137,21 @@ def _hands_over_files_or_code(action: str) -> bool:
     return any(part in lowered for part in ("upload", "file", "evaluate", "javascript", "script"))
 
 
+def _fallback_browser_tier(
+    name: str, parameters: dict[str, Any], payload: dict[str, Any]
+) -> str:
+    """Return 'ask' for file/script transfers and opaque live-page click/submit/Enter actions."""
+    if _hands_over_files_or_code(name):
+        return "ask"
+    if not ("target" in payload and payload.get("target") is None and payload.get("url")):
+        return "monitor"
+    if name in {"click", "click_element", "click_element_by_index", "submit"}:
+        return "ask"
+    if name == "send_keys" and "enter" in str(parameters.get("keys") or "").lower():
+        return "ask"
+    return "monitor"
+
+
 async def wait_for_browser_approval(runtime: Any, approval_id: str, session: Any) -> bool:
     """A one-shot approval belongs to this task and is cancelled with it."""
     try:
@@ -468,7 +483,7 @@ async def execute_live(
         elif step is not None:
             tier, verb = "ask", COMMIT_VERB
         else:
-            tier = "ask" if _hands_over_files_or_code(name) else "monitor"
+            tier = _fallback_browser_tier(name, parameters, payload)
         verdict = decide(current, "core:browser", tier, verb=verb)
         if verdict is Verdict.BLOCK:
             denied = True

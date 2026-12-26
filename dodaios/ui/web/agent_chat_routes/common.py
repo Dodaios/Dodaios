@@ -60,6 +60,9 @@ _HEALTH_SWEEP_S: Final[float] = 20.0
 #: saved or deleted — through whichever path — drop the sweep at once.
 _health_cache: dict[str, tuple[float, tuple[int, int], list[ProviderHealthRow]]] = {}
 
+#: Surfaces whose first read of this run was already answered (health_seed).
+_health_seeded: set[str] = set()
+
 
 #: Vendor CLI runners. Their credential is a subscription login, not a key,
 #: so the API-Keys one-token probe is the wrong check: the dual Claude row

@@ -39,11 +39,13 @@ from dodaios.agent_chat.runner_cli.claude_cloud_stream import (
 from dodaios.agent_chat.runner_cli.cloud import (
     CodexEnvResolution,
     _env_matches_repo,
+    _github_numeric_repo_id,
     cloud_capability,
     cloud_session_url,
     provision_codex_wham_environment,
     resolve_codex_environment,
 )
+from dodaios.agent_chat.runner_cli.cloud_patch import saved_turn_patch
 from dodaios.agent_chat.runner_cli.cloud_prompts import (
     answer_pty_prompt,
     choose_cloud_environment,
@@ -64,7 +66,9 @@ from dodaios.agent_chat.runner_cli.codex_cloud_wham import (
 )
 from dodaios.agent_chat.runner_cli.codex_cloud_ws import (
     codex_cloud_ws_enabled,
+    is_cloud_environment_config,
     is_durable_codex_thread_id,
+    read_ws_turn,
     run_codex_cloud_ws_turn,
 )
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
@@ -78,7 +82,6 @@ _ACTION_TIMEOUT_S: Final[float] = 60.0
 _EXEC_TIMEOUT_S: Final[float] = 120.0
 _POLL_INITIAL_S: Final[float] = 3.0
 _POLL_MAX_S: Final[float] = 10.0
-_POLL_LIMIT_S: Final[float] = 21600.0
 _DIFF_PREVIEW_CHARS: Final[int] = 12_000
 _WIN_ARGV_MAX_CHARS: Final[int] = 28_000
 
@@ -102,6 +105,7 @@ class CloudTurnResult(tuple[str, str | None, str | None]):
         obj.usage = dict(usage or {})
         obj.cost_usd = cost_usd
         return obj
+
 
 _CLAUDE_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:Session ID:\s*|claude\.ai/code/)([A-Za-z0-9_-]{8,})"
@@ -710,10 +714,11 @@ async def _poll_codex_task(
     (including PENDING, APPLIED and ERROR), so stdout is always parsed before
     treating exit code 1 as a transport failure.
     """
-    deadline = asyncio.get_running_loop().time() + _POLL_LIMIT_S
     delay = _POLL_INITIAL_S
     last_output = ""
-    while asyncio.get_running_loop().time() < deadline:
+    while True:
+        if cancel is not None and cancel.is_set():
+            return "cancelled", last_output, True
         code, stdout, stderr, cancelled = await _run_subproc(
             [*base_argv, "cloud", "status", task_id],
             cwd=cwd,
@@ -725,21 +730,18 @@ async def _poll_codex_task(
             return "cancelled", last_output, True
         raw_out = _strip_ansi(stdout).strip()
         raw_err = _strip_ansi(stderr).strip()
-        if raw_out and raw_out != last_output:
-            # The task reports something new: it still works, so the limit
-            # counts from here (a long cloud task keeps the turn open).
-            deadline = asyncio.get_running_loop().time() + _POLL_LIMIT_S
         last_output = raw_out or raw_err
         if raw_out:
             state = _classify_codex_status(raw_out)
             if state in ("ready", "applied", "failed"):
                 return state, last_output, False
-        elif code != 0 and raw_err and "not found" in raw_err.lower():
+        elif code != 0 and any(
+            reason in raw_err.lower() for reason in ("not found", "unauthorized", "forbidden")
+        ):
             return "failed", raw_err, False
         if await _sleep_cancellable(delay, cancel):
             return "cancelled", last_output, True
         delay = min(delay * 1.4, _POLL_MAX_S)
-    return "pending", last_output, False
 
 
 def _resolve_codex_env_or_error(
@@ -915,6 +917,9 @@ async def _continue_codex_task(
     prompt: str,
     env: dict[str, str],
     language: str,
+    model: str = "",
+    effort: str = "",
+    fallback_reason: str = "",
 ) -> tuple[str, str | None, str]:
     parent = await asyncio.to_thread(get_wham_task_details, task_id, env=env)
     if handle.cancel.is_set():
@@ -935,6 +940,9 @@ async def _continue_codex_task(
         return "error", receipt.error, task_id
     if receipt is None or receipt.task_id != task_id:
         return "error", t("clis.cloud.unconfirmed", language), task_id
+    await _note_codex_default_model(
+        handle, model=model, effort=effort, reason=fallback_reason, language=language
+    )
     started_at = time.time()
     on_progress = _codex_progress_tracker(
         handle,
@@ -1081,13 +1089,18 @@ async def _try_codex_ws_first(
     account_id: str,
     explicit_caas_env: str,
     repo: str,
+    branch: str,
     caas_envs: tuple[dict[str, str], ...],
     permission_mode: str,
     model: str,
     effort: str,
     cancel: asyncio.Event | None,
-) -> tuple[str, str | None, str | None] | None:
-    """Attempt the experimental Codex Cloud WS path; return result tuple if terminal."""
+) -> tuple[tuple[str, str | None, str | None] | None, str]:
+    """Attempt the Codex Cloud WS path.
+
+    Returns ``(result, fallback_reason)``: the turn's result when the WebSocket
+    admitted it, else ``None`` and why it fell back to WHAM.
+    """
     ws_env_id, caas_cancelled = await _pick_caas_environment_id(
         handle,
         explicit_caas_env=explicit_caas_env,
@@ -1095,7 +1108,14 @@ async def _try_codex_ws_first(
         caas_envs=caas_envs,
     )
     if caas_cancelled:
-        return "cancelled", None, None
+        return ("cancelled", None, None), ""
+    selected = next((e for e in caas_envs if e["id"] == ws_env_id), {})
+    repository_ids = selected.get("repository_ids", "").split(",")
+    checkout = None
+    if branch and repo and (selected.get("repository_ids") or explicit_caas_env):
+        numeric_id = await asyncio.to_thread(_github_numeric_repo_id, repo)
+        if numeric_id and (explicit_caas_env or f"github-{numeric_id}" in repository_ids):
+            checkout = {"repositoryId": f"github-{numeric_id}", "ref": branch}
     ws_res = await run_codex_cloud_ws_turn(
         handle,
         prompt=prompt,
@@ -1103,15 +1123,43 @@ async def _try_codex_ws_first(
         account_id=account_id,
         resume=None,
         environment_id=ws_env_id,
+        checkout=checkout,
         permission_mode=permission_mode,
         model=model,
         effort=effort,
         cancel=cancel,
     )
     if ws_res.admitted:
-        return ws_res.status, ws_res.error, ws_res.thread_id
+        return (ws_res.status, ws_res.error, ws_res.thread_id), ""
     log.info("codex cloud ws fell back to WHAM: %s", ws_res.fallback_reason)
-    return None
+    return None, ws_res.fallback_reason
+
+
+async def _note_codex_default_model(
+    handle: Any, *, model: str, effort: str, reason: str, language: str
+) -> None:
+    """Say in the thread that this turn runs on Codex Cloud's default model.
+
+    Only the App-Server WebSocket takes a model and an effort; a turn that goes
+    through WHAM runs whatever the cloud is set to. A thread that picked
+    neither has nothing to be told.
+    """
+    if not model and not effort:
+        return
+    picked = " · ".join(part for part in (model, effort) if part)
+    key = "clis.cloud.codex_default_model_reason" if reason else "clis.cloud.codex_default_model"
+    await handle.emit(
+        make_event(
+            "notice",
+            {
+                "kind": "cloud_model_default",
+                "turn_id": handle.turn_id,
+                "text": t(key, language, model=picked, reason=reason[:200]),
+                "model": model,
+                "effort": effort,
+            },
+        )
+    )
 
 
 async def _run_codex_wham_or_cli_turn(
@@ -1126,6 +1174,9 @@ async def _run_codex_wham_or_cli_turn(
     env: dict[str, str],
     cancel: asyncio.Event | None,
     language: str,
+    model: str = "",
+    effort: str = "",
+    fallback_reason: str = "",
 ) -> tuple[str, str | None, str | None]:
     await handle.emit(
         make_event(
@@ -1143,6 +1194,9 @@ async def _run_codex_wham_or_cli_turn(
     if submit_err:
         return "error", submit_err, None
     _persist_conversation(handle, task_id)
+    await _note_codex_default_model(
+        handle, model=model, effort=effort, reason=fallback_reason, language=language
+    )
     started_at = time.time()
     on_progress = _codex_progress_tracker(
         handle,
@@ -1189,6 +1243,34 @@ async def _run_codex_wham_or_cli_turn(
     return "done", None, task_id
 
 
+async def _reattach_ws_turn(
+    handle: Any,
+    task_id: str,
+    state: dict[str, Any],
+    env: dict[str, str],
+    wake: asyncio.Event | None,
+) -> CloudTurnResult:
+    """Retry offline boots without ever falling back to a second submission."""
+    cancel = getattr(handle, "cancel", None)
+    remote_id = str(state.get("remote_turn_id") or "").strip()
+    if not remote_id:
+        return CloudTurnResult("error", "Missing remote turn identifier.", task_id)
+    delay = 1.0
+    while True:
+        access, account_id = await asyncio.to_thread(codex_cloud_wham._codex_auth_tokens, env)
+        outcome = await run_codex_cloud_ws_turn(
+            handle, prompt="", access_token=access, account_id=account_id,
+            resume=task_id, existing_turn=remote_id, cancel=cancel,
+        )
+        if outcome.admitted:
+            return CloudTurnResult(outcome.status, outcome.error, task_id)
+        if not outcome.retryable:
+            return CloudTurnResult("error", outcome.fallback_reason, task_id)
+        if await codex_cloud_wham._sleep_wait(delay, cancel, wake):
+            return CloudTurnResult("cancelled", None, task_id)
+        delay = min(60.0, delay * 2)
+
+
 async def resume_codex_cloud_turn(
     handle: Any,
     state: dict[str, Any],
@@ -1203,6 +1285,8 @@ async def resume_codex_cloud_turn(
     language = str(state.get("language") or getattr(handle, "output_language", "") or "en")
     cancel = getattr(handle, "cancel", None)
     started_at = float(state.get("started_at") or time.time())
+    if state.get("transport") == "websocket":
+        return await _reattach_ws_turn(handle, task_id, state, env, wake)
     used_wham = bool(state.get("used_wham", True))
     remote_state = dict(state)
     remote_state.setdefault("runner", "codex-cli")
@@ -1276,7 +1360,12 @@ async def _resume_codex_cloud_turn(
         if ws_res.admitted:
             return ws_res.status, ws_res.error, ws_res.thread_id or resume
         log.info("codex cloud ws follow-up fell back to WHAM: %s", ws_res.fallback_reason)
-    return await _continue_codex_task(handle, resume, prompt, env, language)
+        reason = ws_res.fallback_reason
+    else:
+        reason = ""
+    return await _continue_codex_task(
+        handle, resume, prompt, env, language, model=model, effort=effort, fallback_reason=reason
+    )
 
 
 async def _run_codex_cloud_turn(
@@ -1318,8 +1407,8 @@ async def _run_codex_cloud_turn(
     repo = (cloud_repo or "").strip() or await asyncio.to_thread(_detect_github_repo, work)
     branch = await asyncio.to_thread(_remote_cloud_branch, work, cloud_branch)
     cleaned_env = (cloud_env or "").strip()
-    explicit_wham_env = bool(cleaned_env) and not cleaned_env.startswith("asenvcfg_")
-    explicit_caas_env = cleaned_env if cleaned_env.startswith("asenvcfg_") else ""
+    explicit_wham_env = bool(cleaned_env) and not is_cloud_environment_config(cleaned_env)
+    explicit_caas_env = cleaned_env if is_cloud_environment_config(cleaned_env) else ""
 
     resolution = (
         CodexEnvResolution()
@@ -1327,8 +1416,9 @@ async def _run_codex_cloud_turn(
         else await asyncio.to_thread(resolve_codex_environment, repo, work, auto_provision=False)
     )
 
+    ws_reason = ""
     if not explicit_wham_env and access and codex_cloud_ws_enabled():
-        ws_done = await _try_codex_ws_first(
+        ws_done, ws_reason = await _try_codex_ws_first(
             handle,
             prompt=prompt,
             access=access,
@@ -1336,6 +1426,7 @@ async def _run_codex_cloud_turn(
             explicit_caas_env=explicit_caas_env,
             repo=repo,
             caas_envs=resolution.caas_environments,
+            branch=branch,
             permission_mode=permission_mode,
             model=model,
             effort=effort,
@@ -1361,6 +1452,9 @@ async def _run_codex_cloud_turn(
         return "error", env_err, None
     return await _run_codex_wham_or_cli_turn(
         handle,
+        model=model,
+        effort=effort,
+        fallback_reason=ws_reason,
         resolved_env=resolved_env,
         env_label=env_label,
         repo=repo,
@@ -1540,9 +1634,34 @@ def _run_sync(argv: list[str], cwd: Path, env: dict[str, str]) -> subprocess.Com
     )
 
 
+def _cloud_details(sid: str, env: dict[str, str]) -> CodexTaskDetails | None:
+    if not is_durable_codex_thread_id(sid):
+        return get_wham_task_details(sid, env=env)
+    turn = read_ws_turn(sid, *codex_cloud_wham._codex_auth_tokens(env))
+    status = str(turn.get("status") or "")
+    state = {"completed": "ready", "failed": "failed", "interrupted": "cancelled"}.get(
+        status, "pending"
+    )
+    messages = tuple(
+        str(item["text"])
+        for item in turn.get("items") or []
+        if isinstance(item, dict) and item.get("type") == "agentMessage" and item.get("text")
+    )
+    return CodexTaskDetails(
+        task_id=sid,
+        state=state,
+        turn_status=status,
+        title="",
+        assistant_messages=messages,
+        worklog_steps=(),
+        diff=saved_turn_patch(turn),
+        error="",
+    )
+
+
 def _read_codex_status(sid: str, cwd: Path, cap: Any, url: str) -> dict[str, Any]:
     env = _rc._account_env("codex")
-    details = get_wham_task_details(sid, env=env)
+    details = _cloud_details(sid, env)
     if details is not None:
         summary = (
             details.assistant_messages[-1] if details.assistant_messages else details.title
@@ -1621,7 +1740,7 @@ def read_cloud_diff(runner: str, vendor_session: str, cwd: Path) -> dict[str, An
     if cap is None or not cap.supports_diff or not sid:
         raise ValueError("Cloud diff is not available for this thread.")
     env = _rc._account_env("codex")
-    details = get_wham_task_details(sid, env=env)
+    details = _cloud_details(sid, env)
     if details is not None:
         return {"task_id": sid, "diff": details.diff}
     proc = _run_sync([*_rc.codex_argv_prefix(), "cloud", "diff", sid], cwd, env)
@@ -1632,6 +1751,25 @@ def read_cloud_diff(runner: str, vendor_session: str, cwd: Path) -> dict[str, An
     return {"task_id": sid, "diff": proc.stdout}
 
 
+def _apply_live_patch(sid: str, env: dict[str, str], cwd: Path) -> dict[str, Any]:
+    details = _cloud_details(sid, env)
+    if not details or details.state != "ready" or not details.diff:
+        raise ValueError("No completed cloud patch is available.")
+    if not cwd.is_dir():
+        raise ValueError("The target directory is unavailable.")
+    ok, output = apply_diff_with_git(details.diff, cwd)
+    if not ok:
+        raise RuntimeError(output or "Could not apply cloud patch.")
+    return {
+        "ok": True,
+        "applied": True,
+        "task_id": sid,
+        "output": output,
+        "command": "git apply",
+        "url": cloud_session_url("codex-cli", sid),
+    }
+
+
 def apply_cloud_result(runner: str, vendor_session: str, cwd: Path) -> dict[str, Any]:
     """Apply a finished cloud task locally or return its teleport command."""
     cap = cloud_capability(runner)
@@ -1640,6 +1778,8 @@ def apply_cloud_result(runner: str, vendor_session: str, cwd: Path) -> dict[str,
         raise ValueError("Applying cloud changes is not supported for this thread.")
     if runner == "codex-cli":
         env = _rc._account_env("codex")
+        if is_durable_codex_thread_id(sid):
+            return _apply_live_patch(sid, env, cwd)
         output = ""
         try:
             proc = _run_sync([*_rc.codex_argv_prefix(), "cloud", "apply", sid], cwd, env)
@@ -1655,7 +1795,7 @@ def apply_cloud_result(runner: str, vendor_session: str, cwd: Path) -> dict[str,
                 }
         except CliUnavailable as exc:
             log.debug("codex CLI apply unavailable, trying WHAM git apply: %s", exc)
-        details = get_wham_task_details(sid, env=env)
+        details = _cloud_details(sid, env)
         if details is not None and details.diff:
             ok, git_out = apply_diff_with_git(details.diff, _safe_cwd(cwd))
             if ok:

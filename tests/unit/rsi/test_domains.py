@@ -85,6 +85,15 @@ def test_paths_named_in_a_brief_are_found_once_and_in_order():
     ]
 
 
+def test_multi_dot_bare_filenames_are_extracted_whole():
+    brief = "Update `DodaiosChatView.test.tsx`, `vite.config.ts`, and `Button.spec.ts`."
+    assert domains.paths_in_text(brief) == [
+        "DodaiosChatView.test.tsx",
+        "vite.config.ts",
+        "Button.spec.ts",
+    ]
+
+
 def test_a_brief_is_tagged_from_its_paths_before_it_runs():
     found, main, source = domains.pre_classify(
         "Make the button in src/components/Send.tsx and src/components/Bar.tsx larger."

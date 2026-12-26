@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -20,11 +21,14 @@ from dodaios.agent_chat.permissions import (
     default_permission,
     ladder_key,
     permission_modes,
+    safest_mode,
 )
 from dodaios.agent_chat.subagent_transcripts import supports_subagent_discovery
 from dodaios.agent_chat.surface_kits import kit_for
 from dodaios.agent_chat.tools import shell_label
+from dodaios.core.swr_cache import SwrCache
 from dodaios.ui.web import agent_chat_routes as _r
+from dodaios.ui.web.agent_chat_routes import health_seed
 from dodaios.ui.web.agent_chat_routes.models import (
     ProviderHealthResponse,
     ProviderHealthRow,
@@ -36,6 +40,92 @@ router = APIRouter()
 
 
 # ------------------------------------------------------------------ catalog
+
+
+_SHELL_LABEL_SWR: SwrCache[tuple[str, str, object], str] = SwrCache(maxsize=8, name="shell-label")
+_SHELL_LABEL_STALE_S = 60.0
+_SHELL_LABEL_EXPIRE_S = 3600.0
+
+
+def _cached_shell_label() -> str:
+    key = (os.environ.get("PATH", ""), os.environ.get("SHELL", ""), shell_label)
+    return _SHELL_LABEL_SWR.get_or_compute(
+        key,
+        shell_label,
+        stale_after_s=_SHELL_LABEL_STALE_S,
+        hard_expire_s=_SHELL_LABEL_EXPIRE_S,
+    )
+
+
+_CATALOG_ROWS_SWR: SwrCache[tuple[Any, ...], list[dict[str, Any]]] = SwrCache(
+    maxsize=32, name="chat-catalog-rows"
+)
+_CATALOG_ROWS_STALE_S = 15.0
+_CATALOG_ROWS_EXPIRE_S = 600.0
+
+
+def _catalog_rows_cached(
+    surface: str, live_models: dict[str, list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    from dodaios.agent_chat import agent_provider_prefs
+    from dodaios.core.config import secret_generation
+
+    prefs = agent_provider_prefs.load()
+    live_sig = tuple((k, tuple(m.get("id", "") for m in v)) for k, v in sorted(live_models.items()))
+    cache_key = (
+        surface,
+        secret_generation(),
+        os.environ.get("PATH", ""),
+        repr(prefs),
+        live_sig,
+        # Keep the actual callbacks in the bounded cache. A released function's
+        # numeric ID can be reused by an unrelated probe while its row is fresh.
+        _r.resolve_runner,
+        _r._cli_installed,
+        _r._catalog_rows,
+    )
+    return _CATALOG_ROWS_SWR.get_or_compute(
+        cache_key,
+        lambda: _r._catalog_rows(surface, live_models),
+        stale_after_s=_CATALOG_ROWS_STALE_S,
+        hard_expire_s=_CATALOG_ROWS_EXPIRE_S,
+    )
+
+
+def _catalog_sync_bundle(
+    svc: Any, surface: str, live_models: dict[str, list[dict[str, Any]]]
+) -> tuple[list[dict[str, Any]], str, dict[str, Any] | None]:
+    rows = _catalog_rows_cached(surface, live_models)
+    shell = _cached_shell_label()
+    selection_obj = svc.store.chat_selection() if surface == "jarvis" else None
+    selection = selection_obj.to_dict() if selection_obj is not None else None
+    return rows, shell, selection
+
+
+_LIVE_MODELS_SWR: SwrCache[tuple[Any, ...], dict[str, list[dict[str, Any]]]] = SwrCache(
+    maxsize=32, name="chat-live-models"
+)
+_LIVE_MODELS_STALE_S = 15.0
+_LIVE_MODELS_EXPIRE_S = 600.0
+
+
+async def _live_cli_models_cached(
+    surface: str, account_id: str, folder: str
+) -> tuple[dict[str, list[dict[str, Any]]], bool]:
+    key = (surface, account_id, folder, os.environ.get("PATH", ""), _r._live_cli_models)
+    if _LIVE_MODELS_SWR.peek(key) is not None:
+        live_models = await _LIVE_MODELS_SWR.get_or_compute_async(
+            key,
+            _r._live_cli_models,
+            stale_after_s=_LIVE_MODELS_STALE_S,
+            hard_expire_s=_LIVE_MODELS_EXPIRE_S,
+        )
+        return live_models, False
+    live_models = await _r._live_cli_models()
+    loading = reads_running()
+    if not loading:
+        _LIVE_MODELS_SWR.put(key, live_models)
+    return live_models, loading
 
 
 @router.get("/catalog")
@@ -76,37 +166,88 @@ async def get_catalog(
 
         if agent_accounts.resolve(account_id) is None:
             raise HTTPException(status_code=400, detail="Unknown subscription account")
-    folder = _r._folder_for(surface, cwd)
-    with cli_catalog_scope(
-        account_id=account_id,
-        cwd=Path(folder) if folder else None,
-        ignore_user_config=kit_for(surface).brain_runner and cli_seats,
-    ):
-        live_models = await _r._live_cli_models() if cli_seats else {}
-        models_loading = cli_seats and reads_running()
-    # Off the event loop: every CLI row resolves its binary on PATH, and that
-    # many ``shutil.which`` walks cost ~0.3 s on a Windows PATH — a stall the
-    # whole app shared on every composer open (AP-26 spirit, async-def freeze).
-    rows = await asyncio.to_thread(_r._catalog_rows, surface, live_models)
+    folder = await asyncio.to_thread(_r._folder_for, surface, cwd)
+    if cli_seats:
+        with cli_catalog_scope(
+            account_id=account_id,
+            cwd=Path(folder) if folder else None,
+            ignore_user_config=kit_for(surface).brain_runner and cli_seats,
+        ):
+            live_models, models_loading = await _live_cli_models_cached(
+                surface, account_id, folder or ""
+            )
+    else:
+        live_models, models_loading = {}, False
+    rows, shell, selection = await asyncio.to_thread(
+        _catalog_sync_bundle, svc, surface, live_models
+    )
     return {
         "providers": rows,
         # A CLI is still listing its models (``agy models`` can take half a
         # minute): the composer reads the catalog again shortly.
         "models_loading": models_loading,
-        "default_cwd": svc.default_cwd(surface),
-        "shell": shell_label(),
+        "default_cwd": await asyncio.to_thread(_r.chat_default_folder, svc, surface),
+        "shell": shell,
         # This backend takes a plan's review with its answer (plan_review.py).
         # A window newer than its backend reads the missing flag and keeps the
         # plan read-only, instead of sending edits that would be dropped.
         "plan_review": True,
         # Portable context handover across coding-agent runners and models.
         "context_handover": True,
-        "selection": (
-            selection.to_dict()
-            if surface == "jarvis" and (selection := svc.store.chat_selection()) is not None
-            else None
-        ),
+        "selection": selection,
     }
+
+
+def _enrich_model_defaults(
+    provider_id: str,
+    models: Any,
+    row_efforts: Any,
+) -> list[dict[str, Any]]:
+    """Attach resolved per-model ``default_effort`` without mutating cached rows."""
+    from dodaios.agent_chat.effort import default_effort_for_model
+
+    efforts = list(row_efforts or [])
+    enriched: list[dict[str, Any]] = []
+    for model in models or []:
+        if not isinstance(model, dict):
+            continue
+        model_id = str(model.get("id") or "")
+        ladder = model["efforts"] if "efforts" in model else efforts
+        resolved = default_effort_for_model(
+            provider_id,
+            model_id,
+            ladder,
+            explicit=str(model.get("default_effort") or ""),
+        )
+        enriched.append(
+            {**model, "default_effort": resolved}
+            if resolved and model.get("default_effort") != resolved
+            else model
+        )
+    return enriched
+
+
+def _apply_coding_harness(
+    d: dict[str, Any], surface: str, row: Any, runner: str, ladder: str, prefs: Any
+) -> None:
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    if surface == "agent" and row.id in OLLAMA_IDS:
+        d.update(
+            harness="Dodaios" if runner == "api" else row.label,
+            model_source_id="ollama",
+            harness_agent=row.harness_agent,
+            default_harness=row.default_harness,
+            models_source="curated",
+            curated_models=[],
+            label="Ollama",
+            default_permission_mode=safest_mode(ladder),
+            speed_picker=False,
+            cloud=None,
+            hidden_models=list(prefs.hidden("ollama")),
+            effort_levels=d["effort_levels"] if runner == "api" else [],
+            default_effort="",
+        )
 
 
 def _catalog_rows(
@@ -117,17 +258,20 @@ def _catalog_rows(
     from dodaios.core.config import get_provider_secret
     from dodaios.missions.worker_runtime.provider_map import JARVIS_TO_WORKER_SLUG
 
-    # Every surface's rows carry the models hidden on the API Keys page, and
-    # every model picker leaves them out. The on/off switch is the agents'
-    # own: other surfaces keep every seat.
     prefs = agent_provider_prefs.load()
+    from dodaios.agent_chat.catalog import OLLAMA_SEATS
+
     agents = surface == agent_provider_prefs.AGENT_SURFACE
     plain = kit_for(surface).plain
     rows: list[dict[str, Any]] = []
-    for row in rows_for(surface):
+    seats = OLLAMA_SEATS if surface == "agent" else ()
+    for row in (*rows_for(surface), *seats):
         d = row.to_dict()
         runner = _r.resolve_runner(row.id, surface=surface)
+        from dodaios.agent_chat.speed_access import PLATFORMS
+
         d["runner"] = runner
+        d["speed_picker"] = runner in PLATFORMS
         d["cli_installed"] = _r._cli_installed(runner) if runner not in ("api", "brain") else None
         if runner in ("api", "brain") and not row.keyless and row.id not in JARVIS_TO_WORKER_SLUG:
             d["api_key_set"] = bool(get_provider_secret(row.id))
@@ -151,6 +295,11 @@ def _catalog_rows(
                 d["models_source"] = "live"
                 # "Ultracode" is a Claude Code switch; the API has no such step.
                 d["effort_levels"] = [lvl for lvl in d["effort_levels"] if lvl != "ultracode"]
+        d["curated_models"] = _enrich_model_defaults(
+            row.id,
+            d.get("curated_models"),
+            d.get("effort_levels"),
+        )
         # The permission ladder is the RUNNER's (Claude Code's modes when the
         # CLI answers, the API runner's when only a key is there), so the
         # composer shows the words the thing that runs actually understands —
@@ -165,18 +314,48 @@ def _catalog_rows(
         d["typeahead"] = [] if plain else list(typeahead.triggers_for(runner, surface))
         d["subagent_discovery"] = supports_subagent_discovery(runner)
         from dodaios.agent_chat.context_handover import capability_for_runner
+        from dodaios.agent_chat.context_window import (
+            capability_for_runner as context_window_capability,
+        )
         from dodaios.agent_chat.runner_cli.cloud import cloud_capability_dict
+        from dodaios.agent_chat.thread_sessions import fork_capability_for_runner
 
         d["cloud"] = cloud_capability_dict(runner) if surface == "agent" else None
         d["context_handover"] = capability_for_runner(runner)
+        d["context_window"] = context_window_capability(runner)
+        d["thread_fork"] = fork_capability_for_runner(runner) if surface == "agent" else None
         if agents:
             d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))
+        _apply_coding_harness(d, surface, row, runner, ladder, prefs)
         rows.append(d)
     return rows
 
 
 # ----------------------------------------------------------- typeahead
+
+
+@router.get("/coding-models/ollama", openapi_extra={"x-jarvis-readonly": True})
+async def get_ollama_coding_models() -> list[dict[str, Any]]:
+
+    from dodaios.agent_chat.ollama_coding import available, coding_root
+    from dodaios.brain.ollama_inventory import OllamaServerError, coding_models
+
+    try:
+        models = await coding_models(coding_root())
+    except OllamaServerError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return [
+        dict(
+            id=m.name,
+            label=m.name,
+            cloud=m.cloud,
+            tools=available(m),
+            vision="vision" in m.capabilities,
+            thinking="thinking" in m.capabilities,
+        )
+        for m in models
+    ]
 
 
 @router.get("/tools", openapi_extra={"x-jarvis-readonly": True})
@@ -201,7 +380,7 @@ async def get_composer_tools(
             model=model,
             query=q,
             category=category,
-            cwd=_r._validate_cwd(cwd) or svc.default_cwd("jarvis"),
+            cwd=await asyncio.to_thread(_r.chat_working_folder, svc, "jarvis", cwd),
             stance=stance,
         )
     )
@@ -228,6 +407,7 @@ async def get_typeahead(
     q: str = Query("", max_length=200),
     limit: int = Query(40, ge=1, le=1000),
     session_id: str = "",
+    include_ignored: bool = False,
 ) -> dict[str, Any]:
     """What the composer lists after ``/``, ``@`` or ``$`` on one seat.
 
@@ -241,7 +421,7 @@ async def get_typeahead(
     """
     svc = await _r._async_service(request)
     runner = _r.resolve_runner(provider, surface=surface) if provider else "api"
-    folder = _r._validate_cwd(cwd) or svc.default_cwd(surface)
+    folder = await asyncio.to_thread(_r.chat_working_folder, svc, surface, cwd)
     # A society chat completes its own teammates, capabilities and learned
     # skills, so the list needs to know WHICH agent is typing.
     agent_id = ""
@@ -258,7 +438,20 @@ async def get_typeahead(
         limit=limit,
         surface=surface,
         agent_id=agent_id,
+        include_ignored=include_ignored,
+        nonblocking=True,
     )
+
+
+@router.get("/speeds")
+async def get_speeds(
+    provider: str, model: str, surface: SurfaceName = "agent", account_id: str = ""
+) -> list[dict[str, str]]:
+    """Read only the chosen subscription. Never try another provider or key."""
+    from dodaios.agent_chat.runner_cli.plans import subscription_speeds
+
+    runner = _r.resolve_runner(provider, surface=surface, account_id=account_id)
+    return await subscription_speeds(runner, model, account_id)
 
 
 def _cli_auth_status(runner: str) -> Any | None:
@@ -392,6 +585,49 @@ async def _one_provider_health(cfg: Any, provider_id: str, *, surface: str) -> P
     )
 
 
+#: This run's own sweeps that follow a seeded answer; held so they are not collected.
+_RESWEEPS: set[asyncio.Task[None]] = set()
+
+
+async def _sweep_provider_health(cfg: Any, surface: str) -> list[ProviderHealthRow]:
+    """One row per provider of ``surface``; a check past the ceiling is ``unknown``."""
+    ids = [row.id for row in rows_for(surface)]
+    tasks = {
+        pid: asyncio.create_task(_r._one_provider_health(cfg, pid, surface=surface)) for pid in ids
+    }
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(*tasks.values(), return_exceptions=True), timeout=_r._HEALTH_SWEEP_S
+        )
+    except TimeoutError:
+        _r.log.info("agent chat: provider health sweep hit its %.0fs ceiling", _r._HEALTH_SWEEP_S)
+    rows: list[ProviderHealthRow] = []
+    for pid, task in tasks.items():
+        if task.done() and not task.cancelled():
+            exc = task.exception()
+            if exc is None:
+                rows.append(task.result())
+                continue
+        task.cancel()
+        rows.append(
+            ProviderHealthRow(
+                provider=pid, status="unknown", reason="timeout", detail="No answer in time"
+            )
+        )
+    return rows
+
+
+async def _sweep_after_start(cfg: Any, surface: str, seed_dir: Path) -> None:
+    """Replace a seeded answer with this run's own, once the start is over."""
+    await asyncio.sleep(health_seed.RESWEEP_AFTER_S)
+    from dodaios.brain.provider_health_ledger import ledger_version
+    from dodaios.core.config import secret_generation
+
+    rows = await _sweep_provider_health(cfg, surface)
+    _r._health_cache[surface] = (time.monotonic(), (ledger_version(), secret_generation()), rows)
+    await asyncio.to_thread(health_seed.save, seed_dir, surface, [row.model_dump() for row in rows])
+
+
 @router.get("/provider-health")
 async def get_provider_health(
     request: Request, surface: SurfaceName = "agent", refresh: bool = False
@@ -431,28 +667,24 @@ async def get_provider_health(
     from dodaios.ui.web.provider_routes import _resolve_cfg
 
     cfg = _resolve_cfg(request)
-    ids = [row.id for row in rows_for(surface)]
-    tasks = {
-        pid: asyncio.create_task(_r._one_provider_health(cfg, pid, surface=surface)) for pid in ids
-    }
-    try:
-        await asyncio.wait_for(
-            asyncio.gather(*tasks.values(), return_exceptions=True), timeout=_r._HEALTH_SWEEP_S
-        )
-    except TimeoutError:
-        _r.log.info("agent chat: provider health sweep hit its %.0fs ceiling", _r._HEALTH_SWEEP_S)
-    rows: list[ProviderHealthRow] = []
-    for pid, task in tasks.items():
-        if task.done() and not task.cancelled():
-            exc = task.exception()
-            if exc is None:
-                rows.append(task.result())
-                continue
-        task.cancel()
-        rows.append(
-            ProviderHealthRow(
-                provider=pid, status="unknown", reason="timeout", detail="No answer in time"
+    seed_dir = getattr(request.app.state, "provider_health_seed_dir", None)
+    if seed_dir is not None and not refresh and surface not in _r._health_seeded:
+        # The first read after a start: last run's rows now, this run's sweep later.
+        _r._health_seeded.add(surface)
+        saved = health_seed.load(Path(seed_dir), surface, [row.id for row in rows_for(surface)])
+        if saved is not None:
+            seeded = [ProviderHealthRow(**row) for row in saved]
+            _r._health_cache[surface] = (now, version, seeded)
+            task = asyncio.get_running_loop().create_task(
+                _sweep_after_start(cfg, surface, Path(seed_dir)), name="provider-health-resweep"
             )
-        )
+            _RESWEEPS.add(task)
+            task.add_done_callback(_RESWEEPS.discard)
+            return ProviderHealthResponse(providers=seeded, checked_at=now, cached=True)
+    rows = await _sweep_provider_health(cfg, surface)
     _r._health_cache[surface] = (now, version, rows)
+    if seed_dir is not None:
+        await asyncio.to_thread(
+            health_seed.save, Path(seed_dir), surface, [row.model_dump() for row in rows]
+        )
     return ProviderHealthResponse(providers=rows, checked_at=now, cached=False)

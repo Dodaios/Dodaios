@@ -177,6 +177,18 @@ describe("useAppZoom", () => {
     await waitFor(() => expect(sentFactors(fetchMock)).toEqual([1.25]));
   });
 
+  it("takes the start level of the screen an Electron window was moved to", async () => {
+    const setZoom = vi.fn(async () => ({ ok: true }));
+    (window as Host).dodaiosDesktop = { shell: "electron", setZoom };
+    renderHook(() => useAppZoom());
+    await waitFor(() => expect(setZoom).toHaveBeenLastCalledWith(1));
+
+    vi.stubGlobal("screen", { width: 2560, height: 1440 });
+    fireEvent(window, new Event("resize"));
+    await waitFor(() => expect(setZoom).toHaveBeenLastCalledWith(1.1));
+    expect(useZoomIndicator.getState().open).toBe(false);
+  });
+
   it("yields to a terminal pane that claimed the chord first", async () => {
     vi.stubGlobal("fetch", answer({ ok: true, zoom: 1 }));
     const terminal = (event: Event) => event.stopPropagation();

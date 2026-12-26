@@ -1,0 +1,9 @@
+-r requirements.txt
+aiortc==1.15.0
+# Match the host's tested DTLS runtime. The 51.0.1 pairing stalls before
+# the first video frame in the two-peer loopback recording test.
+cryptography==50.0.2
+av>=14,<18
+ifaddr==0.2.0
+psutil>=5.9,<8
+ruff>=0.12

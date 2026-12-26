@@ -1,10 +1,16 @@
 import { useState } from "react";
-import { Monitor, Moon, Sun, Zap } from "lucide-react";
+import { AppWindow, ExternalLink, MessageCircleQuestion, Monitor, Moon, Sun, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useAutostart } from "@/hooks/useAutostart";
+import { useKeepAwake } from "@/hooks/useKeepAwake";
 import { useTheme, type ThemePreference } from "@/hooks/useTheme";
 import { useEventStore } from "@/store/events";
+import {
+  canOpenLinksInApp,
+  useLinkChoiceStore,
+  type LinkOpening,
+} from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { useT } from "@/i18n";
 import {
   SettingsCard,
@@ -27,6 +33,8 @@ export function AppSettingsGroup() {
       <SettingsCard>
         <AppearanceRow />
         <AutostartRow />
+        <KeepAwakeRow />
+        {canOpenLinksInApp() && <LinksRow />}
       </SettingsCard>
     </SettingsSection>
   );
@@ -73,6 +81,37 @@ function AppearanceRow() {
           onChange={setPreference}
           ariaLabel={t("settings_view.appearance.title")}
           options={THEME_OPTIONS.map(({ value, icon: Icon, labelKey }) => ({
+            value,
+            label: t(labelKey),
+            icon: <Icon aria-hidden />,
+          }))}
+        />
+      }
+    />
+  );
+}
+
+const LINK_OPTIONS: ReadonlyArray<{ value: LinkOpening; icon: typeof Sun; labelKey: string }> = [
+  { value: "ask", icon: MessageCircleQuestion, labelKey: "settings_view.links.ask" },
+  { value: "app", icon: AppWindow, labelKey: "settings_view.links.app" },
+  { value: "browser", icon: ExternalLink, labelKey: "settings_view.links.browser" },
+];
+
+/** Where a clicked web link opens; "Ask" brings back the choice a link click offers. */
+function LinksRow() {
+  const t = useT();
+  const preference = useLinkChoiceStore((state) => state.preference);
+  const setPreference = useLinkChoiceStore((state) => state.setPreference);
+  return (
+    <SettingsRow
+      title={t("settings_view.links.title")}
+      description={t("settings_view.links.description")}
+      control={
+        <SettingsSegmented
+          value={preference}
+          onChange={setPreference}
+          ariaLabel={t("settings_view.links.title")}
+          options={LINK_OPTIONS.map(({ value, icon: Icon, labelKey }) => ({
             value,
             label: t(labelKey),
             icon: <Icon aria-hidden />,
@@ -197,6 +236,58 @@ function AutostartRow() {
             </p>
           )}
         </>
+      )}
+    </SettingsRow>
+  );
+}
+
+/**
+ * Prevent the host computer from sleeping while at least one coding-agent turn
+ * is actively running. Persists to ``[agentic_ide] keep_awake`` and applies live.
+ */
+function KeepAwakeRow() {
+  const t = useT();
+  const { status, loading, error, setEnabled } = useKeepAwake();
+  const pushToast = useEventStore((s) => s.pushToast);
+  const [saving, setSaving] = useState(false);
+
+  const supported = status?.supported ?? true;
+  const enabled = status?.enabled ?? false;
+
+  async function onToggle(next: boolean) {
+    setSaving(true);
+    try {
+      const res = await setEnabled(next);
+      if (next && res.supported) {
+        pushToast("success", t("settings_view.keep_awake.enabled_toast"));
+      } else if (next && !res.supported) {
+        pushToast("warning", t("settings_view.keep_awake.unsupported"));
+      } else {
+        pushToast("success", t("settings_view.keep_awake.disabled_toast"));
+      }
+    } catch (e) {
+      pushToast("error", (e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <SettingsRow
+      title={t("settings_view.keep_awake.title")}
+      description={t("settings_view.keep_awake.description")}
+      control={
+        <Switch
+          checked={enabled}
+          disabled={loading || saving || !supported}
+          aria-label={t("settings_view.keep_awake.title")}
+          onCheckedChange={onToggle}
+        />
+      }
+    >
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      {!supported && !loading && (
+        <p className="text-sm text-foreground">{t("settings_view.keep_awake.unsupported")}</p>
       )}
     </SettingsRow>
   );

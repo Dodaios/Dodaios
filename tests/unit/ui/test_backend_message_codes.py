@@ -22,7 +22,6 @@ from dodaios.codex_auth import CODEX_STATUS_MESSAGE_CODES
 from dodaios.google_cli.auth_service import GOOGLE_CLI_STATUS_MESSAGE_CODES
 from dodaios.marketplace.amd_mcp import AMD_UNAVAILABLE_REASONS, amd_unavailable_reason_code
 from dodaios.mcp.state import CLAUDE_DESKTOP_IMPORT_NOTE_CODES
-from dodaios.speech.wake_phrase import WAKE_PLAN_MESSAGE_CODES, resolve_wake_plan
 from dodaios.trigger.hotkey import MOUSE_HOTKEY_REASONS, mouse_hotkeys_reason_code
 from dodaios.ui.web.settings_routes import WAKE_HINT_CODES, WAKE_MESSAGE_CODES
 
@@ -53,7 +52,7 @@ def _fill(template: str, params: dict[str, str]) -> str:
 
 
 _TABLES: list[tuple[str, tuple[str, ...]]] = [
-    ("settings_view.wake_word.msg", WAKE_PLAN_MESSAGE_CODES + WAKE_MESSAGE_CODES),
+    ("settings_view.wake_word.msg", WAKE_MESSAGE_CODES),
     ("settings_view.wake_word.hint", WAKE_HINT_CODES),
     ("settings_view.keybinds.mouse_reason", tuple(MOUSE_HOTKEY_REASONS)),
     ("apikeys_codex.status_msg", CODEX_STATUS_MESSAGE_CODES),
@@ -123,38 +122,3 @@ def test_seed_catalog_longevity_notes_are_translated_verbatim() -> None:
         assert set(table) == set(notes), lang
     en = _lookup(_locale("en"), "plugins_view.longevity_note")
     assert en == notes
-
-
-class _WakeCfg:
-    def __init__(self, phrase: str) -> None:
-        self.phrase = phrase
-        self.engine = "auto"
-        self.custom_model_path = ""
-        self.fuzzy_match_ratio = 0.8
-
-
-@pytest.mark.parametrize(
-    ("phrase", "whisper", "language", "code"),
-    [
-        ("Hey Nova", False, "de", "needs_local_model"),
-        ("", False, "de", "needs_local_model_no_phrase"),
-        ("Hey Nova", True, "de", "stt_match_unreliable"),
-        ("Hey Nova", True, None, "stt_match_unreliable_any_language"),
-    ],
-)
-def test_wake_plan_codes_render_the_backend_sentence(
-    phrase: str, whisper: bool, language: str | None, code: str
-) -> None:
-    """The ``en`` template filled with the plan's params reads exactly like the
-    plan's own English message."""
-    plan = resolve_wake_plan(
-        _WakeCfg(phrase),
-        local_whisper_available=whisper,
-        language=language,
-        vosk_available=False,
-    )
-    if not phrase and plan.message_code != code:
-        pytest.skip("an empty phrase resolves to the default wake phrase here")
-    assert plan.message_code == code
-    template = _lookup(_locale("en"), f"settings_view.wake_word.msg.{code}")
-    assert _fill(template, dict(plan.message_params)) == plan.message

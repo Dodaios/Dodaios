@@ -16,6 +16,7 @@ import asyncio
 import logging
 import subprocess
 import time
+import urllib.error
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,20 +25,20 @@ from typing import Any, Final
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_cli.cloud import (
     _WHAM_BASE,
-    _chatgpt_get_json,
     _chatgpt_post_json,
     _codex_auth_tokens,
 )
+from dodaios.agent_chat.runner_cli.cloud import (
+    _get_cloud_json as _chatgpt_get_json,
+)
+from dodaios.agent_chat.runner_cli.title_writes import persist_title
+from dodaios.core.native_title import clean_native_title
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.codex_cloud_wham")
 
 _POLL_INITIAL_S: Final[float] = 2.5
 _POLL_MAX_S: Final[float] = 6.0
-#: How long a task may sit without progress (no new worklog step and not
-#: reported in progress) before the thread stops waiting for it. A task the
-#: cloud reports working keeps the turn open, however long it runs.
-_POLL_LIMIT_S: Final[float] = 1800.0
 _POLL_OFFLINE_MAX_S: Final[float] = 15.0
 _GIT_APPLY_TIMEOUT_S: Final[float] = 60.0
 
@@ -183,6 +184,23 @@ def _extract_reasoning_item(item: dict[str, Any]) -> list[str]:
     return out
 
 
+_WORKLOG_REASONING_TYPES = frozenset({"thoughts", "thought", "reasoning", "reasoning_recap"})
+
+
+def _worklog_assistant_parts(msg: dict[str, Any]) -> list[str]:
+    """Return non-reasoning assistant text parts from one WHAM worklog message."""
+    author = msg.get("author")
+    role = str(author.get("role") if isinstance(author, dict) else "").lower()
+    if role != "assistant":
+        return []
+    content = msg.get("content")
+    if not isinstance(content, dict):
+        return []
+    if str(content.get("content_type") or "").lower() in _WORKLOG_REASONING_TYPES:
+        return []
+    return _extract_content_texts(content.get("parts"))
+
+
 def _extract_turn_texts(turns: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
     """Return ``(assistant_messages, worklog_steps)`` deduplicated in order."""
     assistant_msgs: list[str] = []
@@ -219,14 +237,9 @@ def _extract_turn_texts(turns: list[dict[str, Any]]) -> tuple[list[str], list[st
             for msg in msgs:
                 if not isinstance(msg, dict):
                     continue
-                author = msg.get("author")
-                role = str(author.get("role") if isinstance(author, dict) else "").lower()
-                content = msg.get("content")
-                parts = content.get("parts") if isinstance(content, dict) else None
-                if role == "assistant":
-                    for text in _extract_content_texts(parts):
-                        _add_asst(text)
-                for text in _extract_worklog_content(content):
+                for text in _worklog_assistant_parts(msg):
+                    _add_asst(text)
+                for text in _extract_worklog_content(msg.get("content")):
                     _add_step(text)
     return assistant_msgs, worklog_steps
 
@@ -254,7 +267,7 @@ def _extract_diff(turns: list[dict[str, Any]]) -> str:
 
 
 def _extract_status(data: dict[str, Any]) -> tuple[str, str]:
-    task = data.get("task") if isinstance(data.get("task"), dict) else {}
+    task = _as_dict(data.get("task"))
     display = data.get("task_status_display")
     if not isinstance(display, dict):
         display = task.get("task_status_display")
@@ -297,7 +310,7 @@ def parse_wham_task_details(
 ) -> CodexTaskDetails:
     """Parse a raw ``GET /backend-api/wham/tasks/{id}`` JSON payload."""
     state, turn_status = _extract_status(data)
-    task = data.get("task") if isinstance(data.get("task"), dict) else {}
+    task = _as_dict(data.get("task"))
     title = str(task.get("title") or "").strip()
     assistant = _as_dict(data.get("current_assistant_turn"))
     user = _as_dict(data.get("current_user_turn"))
@@ -335,7 +348,13 @@ def get_wham_task_details(
     if not access or not clean_id:
         return None
     url = f"{_WHAM_BASE}/tasks/{urllib.parse.quote(clean_id, safe='')}"
-    data = _chatgpt_get_json(url, access, account_id)
+    try:
+        data = _chatgpt_get_json(url, access, account_id)
+    except urllib.error.HTTPError as exc:
+        if current_turn_only and exc.code in (401, 403, 404, 410):
+            raise
+        log.debug("cloud task probe returned HTTP %s", exc.code)
+        return None
     if not isinstance(data, dict):
         return None
     return parse_wham_task_details(clean_id, data, current_turn_only=current_turn_only)
@@ -466,6 +485,23 @@ async def _emit_wham_worklog(
     return next_seen, last_reasoning
 
 
+async def _sync_wham_cli_title(handle: Any, kept_title: list[str], candidate: str) -> None:
+    """Persist and broadcast the native Codex Cloud task title on coding threads."""
+    session = getattr(handle, "session", None)
+    if session is None or getattr(session, "surface", "") != "agent":
+        return
+    named = clean_native_title(candidate)
+    if not named or named == kept_title[0]:
+        return
+    svc = getattr(handle, "control_service", None)
+    store = getattr(svc, "store", None)
+    set_cli = getattr(store, "set_cli_title", None)
+    if callable(set_cli) and not await persist_title(set_cli, session.session_id, named):
+        return
+    kept_title[0] = named
+    await handle.emit(make_event("session_updated", {"cli_title": named, "title_pending": False}))
+
+
 async def poll_wham_task(
     handle: Any,
     task_id: str,
@@ -481,14 +517,13 @@ async def poll_wham_task(
     started_at: float | None = None,
 ) -> tuple[CodexTaskDetails | None, bool]:
     """Poll WHAM task details while emitting setup steps and persisted reasoning traces."""
-    loop = asyncio.get_running_loop()
     started_wall = started_at if started_at is not None else time.time()
-    deadline = loop.time() + _POLL_LIMIT_S
     delay = _POLL_INITIAL_S
     seen_worklog = max(0, int(initial_seen_worklog or 0))
     last_reasoning = _existing_codex_reasoning(handle) if reattach else ""
     emitted_steps: set[str] = set()
     last_details: CodexTaskDetails | None = None
+    kept_title = [clean_native_title(getattr(getattr(handle, "session", None), "cli_title", ""))]
 
     async def _emit_step(step: str, **extra: str) -> None:
         if not parent_id and not reattach and step not in emitted_steps:
@@ -498,19 +533,23 @@ async def poll_wham_task(
             )
 
     await _emit_step("fetch", host="github.com")
-    while loop.time() < deadline:
+    while True:
         if cancel is not None and cancel.is_set():
             return last_details, True
-        details = await asyncio.to_thread(
-            get_wham_task_details, task_id, env=env, current_turn_only=True
-        )
+        try:
+            details = await asyncio.to_thread(
+                get_wham_task_details, task_id, env=env, current_turn_only=True
+            )
+        except urllib.error.HTTPError as exc:
+            log.warning("Cloud task monitoring stopped after HTTP %s", exc.code)
+            return CodexTaskDetails(
+                task_id, "failed", "failed", "", (), (), "", f"HTTP {exc.code}"
+            ), False
         if details is not None and (
             not parent_id or details.matches_followup(parent_id, submitted_id)
         ):
             last_details = details
-            if details.turn_status == "in_progress" or len(details.worklog_steps) > seen_worklog:
-                # Still working: the limit counts from the last sign of life.
-                deadline = loop.time() + _POLL_LIMIT_S
+            await _sync_wham_cli_title(handle, kept_title, details.title)
             delay = _POLL_INITIAL_S if delay > _POLL_MAX_S else delay
             if details.turn_status == "in_progress":
                 await _emit_step("start", cli="Codex")
@@ -524,13 +563,12 @@ async def poll_wham_task(
             )
             if details.state in ("ready", "applied", "failed"):
                 return details, False
-        elif details is None and reattach:
+        elif details is None:
             delay = min(max(delay, _POLL_INITIAL_S) * 1.5, _POLL_OFFLINE_MAX_S)
         if await _sleep_wait(delay, cancel, wake):
             return last_details, True
-        cap = _POLL_OFFLINE_MAX_S if details is None and reattach else _POLL_MAX_S
+        cap = _POLL_OFFLINE_MAX_S if details is None else _POLL_MAX_S
         delay = min(delay * 1.25, cap)
-    return last_details, False
 
 
 
@@ -542,11 +580,8 @@ def apply_diff_with_git(diff_text: str, cwd: Path) -> tuple[bool, str]:
         proc = subprocess.run(  # noqa: S603 — fixed git argv, no shell
             ["git", "apply", "--whitespace=nowarn", "-"],
             cwd=str(cwd),
-            input=diff_text,
+            input=diff_text.encode("utf-8"),
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=_GIT_APPLY_TIMEOUT_S,
             creationflags=NO_WINDOW_CREATIONFLAGS,
             check=False,
@@ -554,5 +589,5 @@ def apply_diff_with_git(diff_text: str, cwd: Path) -> tuple[bool, str]:
     except (OSError, subprocess.SubprocessError) as exc:
         log.debug("git apply failed for %s: %s", cwd, exc)
         return False, str(exc)
-    out = (proc.stdout or proc.stderr or "").strip()
+    out = (proc.stdout or proc.stderr or b"").decode("utf-8", errors="replace").strip()
     return proc.returncode == 0, out

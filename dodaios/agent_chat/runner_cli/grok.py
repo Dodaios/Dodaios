@@ -194,6 +194,17 @@ def _effort_choices(levels: Any) -> list[str]:
     return ["", *ordered] if ordered else []
 
 
+def _default_effort_choice(info: dict[str, Any]) -> str:
+    """The model's declared default effort from ``models_cache.json``, else ``""``."""
+    for entry in info.get("reasoning_efforts") or []:
+        if isinstance(entry, dict) and entry.get("default") is True:
+            val = str(entry.get("value") or entry.get("id") or "").strip().lower()
+            if val:
+                return val
+    raw = info.get("reasoning_effort") or info.get("default_reasoning_effort")
+    return raw.strip().lower() if isinstance(raw, str) and raw.strip() else ""
+
+
 def _cached_model_row(entry: Any) -> dict[str, Any] | None:
     """One ``models_cache.json`` entry as a picker row; ``None`` when not offered."""
     if not isinstance(entry, dict):
@@ -209,6 +220,9 @@ def _cached_model_row(entry: Any) -> dict[str, Any] | None:
         "label": str(info.get("name") or slug),
         "efforts": _effort_choices(info.get("reasoning_efforts")),
     }
+    default_eff = _default_effort_choice(info)
+    if default_eff:
+        row["default_effort"] = default_eff
     note = str(info.get("description") or "").strip()
     if note:
         row["note"] = note

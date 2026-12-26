@@ -7,6 +7,8 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
+from .transcript import screen_of
+
 READY_TIMEOUT_S = 45.0
 READY_POLL_S = 0.25
 #: How long after its colour question was answered such a CLI gets to read the
@@ -139,34 +141,38 @@ def input_line_visible(term: Any, spec: Any | None = None) -> bool:
     if transcript is None:
         return False
     try:
-        # Read the visible bottom of the current screen when it is available.
-        # Transcript history can contain old prompt sigils from the conversation
-        # being resumed; treating one of those as the new input box is the same
-        # early-write bug with a more convincing false positive.
-        screen = getattr(transcript, "screen", None)
-        display = getattr(screen, "display", None)
-        lines = display()[-10:] if callable(display) else transcript.tail(10)
-    except Exception:  # noqa: BLE001 - a test double may expose no real buffer
+        # One still screen for every look below: the rows and the cursor must
+        # come from the same batch of output (see ``Transcript.reading``).
+        with screen_of(transcript) as screen:
+            return _shows_input_line(screen, transcript, spec)
+    except Exception:  # noqa: BLE001 - a test double or malformed extension fails closed
         return False
+
+
+def _shows_input_line(screen: Any, transcript: Any, spec: Any | None) -> bool:
+    """:func:`input_line_visible` on a screen that holds still."""
+    # Read the visible bottom of the current screen when it is available.
+    # Transcript history can contain old prompt sigils from the conversation
+    # being resumed; treating one of those as the new input box is the same
+    # early-write bug with a more convincing false positive.
+    display = getattr(screen, "display", None)
+    lines = display()[-10:] if callable(display) else transcript.tail(10)
     markers = (spec.input_markers if spec else ()) or _INPUT_MARKERS
     if spec is not None and spec.requires_visible_input_cursor:
         # Codex renders the same sigil when its composer is disabled, but its
         # Ratatui frame hides the cursor in that state. The visible cursor is
         # placed back on the editable row only when key events are accepted.
-        try:
-            visible_cursor = getattr(screen, "visible_cursor", None)
-            row_text = getattr(screen, "row_text", None)
-            if visible_cursor is None or not callable(row_text):
-                return False
-            row, column = visible_cursor
-            line = row_text(row)
-        except Exception:  # noqa: BLE001 - malformed extensions fail closed
+        visible_cursor = getattr(screen, "visible_cursor", None)
+        row_text = getattr(screen, "row_text", None)
+        if visible_cursor is None or not callable(row_text):
             return False
+        row, column = visible_cursor
+        line = row_text(row)
         stripped = line.lstrip()
         for marker in markers:
             if stripped.startswith(marker):
                 marker_column = len(line) - len(stripped)
-                return column > marker_column
+                return bool(column > marker_column)
         return False
     return any(line.strip().startswith(markers) for line in lines)
 

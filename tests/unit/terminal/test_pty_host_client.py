@@ -464,6 +464,42 @@ def test_a_state_file_only_counts_for_a_live_pty_host() -> None:
     assert client.host_is_alive({"pid": 2**22 + 12345}) is False
 
 
+@pytest.mark.parametrize("module", ["dodaios.terminal.pty_host", "dodaios.agent_chat.turn_host"])
+@pytest.mark.parametrize("correction", [-6.516, 120.0])
+def test_clock_correction_keeps_the_same_host_but_rejects_reused_pids(
+    monkeypatch: pytest.MonkeyPatch, module: str, correction: float
+) -> None:
+    import psutil
+
+    from dodaios.terminal import pty_host_client as client
+
+    monkeypatch.setattr(psutil.Process, "cmdline", lambda self: ["python", "-m", module])
+    monkeypatch.setattr(client, "_current_boot_time", lambda: 1000.0 + correction)
+    monkeypatch.setattr(psutil.Process, "create_time", lambda self: 1050.0)
+    state = {"pid": os.getpid(), "started_at": 1051.0, "boot_time": 1000.0}
+    # A running host may predate the update that records process creation time.
+    assert client.host_is_alive(state, module=module)
+    assert client.host_is_alive({**state, "create_time": 1050.0}, module=module)
+    assert not client.host_is_alive({**state, "create_time": 1049.0}, module=module)
+    assert not client.host_is_alive({**state, "started_at": 1049.0}, module=module)
+    assert not client.host_is_alive({"pid": os.getpid(), "boot_time": 1000.0}, module=module)
+
+
+def test_packaged_chat_host_is_recognized_only_by_its_own_entry_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psutil
+
+    from dodaios.agent_chat import turn_host_client
+    from dodaios.terminal import pty_host_client
+
+    argv = ["app", "--turn-host", "--state", "state.json"]
+    monkeypatch.setattr(psutil.Process, "cmdline", lambda self: argv)
+    state = {"pid": os.getpid(), "create_time": psutil.Process().create_time()}
+    assert turn_host_client._host_alive(state)
+    assert not pty_host_client.host_is_alive(state)
+
+
 async def test_a_live_host_that_does_not_answer_raises_and_starts_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

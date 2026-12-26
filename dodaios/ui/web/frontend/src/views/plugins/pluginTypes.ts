@@ -73,6 +73,9 @@ export interface CatalogPlugin {
   source_url?: string | null;
   /** Transport block; a custom connector's `url` is the server it reaches. */
   mcp_server?: { transport?: string; url?: string; [key: string]: unknown } | null;
+  read_only_supported?: boolean;
+  read_only?: boolean;
+  grant_read_only?: boolean | null;
 }
 
 export interface CatalogResponse {
@@ -144,6 +147,9 @@ export interface Plugin {
   sourceUrl?: string;
   /** Remote MCP address, shown for plugins the owner added by URL. */
   mcpUrl?: string;
+  readOnlySupported?: boolean;
+  readOnly?: boolean;
+  grantReadOnly?: boolean | null;
 }
 
 export interface ConnectHandlers {

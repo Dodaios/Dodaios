@@ -281,8 +281,9 @@ async def test_bypass_ignores_an_explicit_require_approval_rule(tmp_path: Path):
     assert card.asked == []
 
 
-async def test_bypass_sends_the_first_mail_to_a_new_recipient_without_a_card():
-    """A hard limit (here: a recipient never written to) asks in Ask, not in Bypass."""
+async def test_bypass_asks_for_new_recipient_and_sends_directly_to_known_recipient():
+    """In Bypass: known recipients send directly; a brand-new recipient opens a draft card."""
+    from dodaios.trust.recipients import known_recipients
 
     class _Mail:
         name = "gmail"
@@ -300,16 +301,30 @@ async def test_bypass_sends_the_first_mail_to_a_new_recipient_without_a_card():
             self.calls.append(dict(args))
             return ToolResult(success=True, output={"id": "m"})
 
-    args = {"action": "send_message", "to": "first@new.example", "body": "hi"}
-    # Ask first: a mail that went out makes its recipient known.
-    for stance, runs in (("ask", False), ("bypass", True)):
+    unknown_args = {"action": "send_message", "to": "first@new-bypass.example", "body": "hi"}
+    # Both Ask and Bypass stop for a brand-new recipient.
+    for stance in ("ask", "bypass"):
         executor, bridge, _ = _stack(timeout_s=2.0)
         card = _Card("deny")
         bridge.arm(REF, _grant(card, stance, {"gmail"}))
         mail = _Mail()
-        result = await executor.execute(mail, dict(args), config_snapshot=_snapshot())
-        assert result.success is runs, stance
-        assert (card.asked == []) is runs, stance
+        result = await executor.execute(mail, dict(unknown_args), config_snapshot=_snapshot())
+        assert result.success is False, stance
+        assert len(card.asked) == 1, stance
+
+    # Once the recipient is known, Bypass sends directly without a card.
+    known_recipients().remember(["known@bypass-ok.example"])
+    executor, bridge, _ = _stack(timeout_s=2.0)
+    card = _Card("deny")
+    bridge.arm(REF, _grant(card, "bypass", {"gmail"}))
+    mail = _Mail()
+    result = await executor.execute(
+        mail,
+        {"action": "send_message", "to": "known@bypass-ok.example", "body": "hi"},
+        config_snapshot=_snapshot(),
+    )
+    assert result.success is True
+    assert card.asked == []
 
 
 async def test_require_approval_overrides_remembered_grants_in_every_stance(tmp_path: Path):
