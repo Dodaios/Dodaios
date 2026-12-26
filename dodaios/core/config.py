@@ -2711,6 +2711,8 @@ class VoiceEngineConfig(BaseModel):
     #: Voice backend: ``pocket`` (natural, CPU) or ``piper`` (floor). An
     #: unknown value falls back to ``pocket`` instead of failing the config.
     tts: str = "pocket"
+    #: Optional local history bound in messages. Keep the worker default when unset.
+    max_history_messages: int | None = Field(default=None, ge=1, le=128)
     #: Ollama tag the engine answers with. Empty = automatic: the model setup
     #: picked (installed models first), else the machine-class default.
     llm_model: str = ""

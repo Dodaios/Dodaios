@@ -424,3 +424,33 @@ async def test_stop_also_cancels_a_direct_prespawn_handshake(
     await engine.stop()
     assert launch.cancelled() and client.closed
     assert engine._client is None and engine.phase == "stopped"
+
+
+@pytest.mark.parametrize("limit", [None, 1, 24, 64, 128])
+def test_local_history_limit_reaches_worker_only_when_set(limit: int | None) -> None:
+    from dodaios.voice_engine.runtime import RuntimeConfig
+
+    cfg = JarvisConfig(voice_engine=VoiceEngineConfig(max_history_messages=limit))
+    message = EngineSettings.from_config(cfg).configure_message()
+    if limit is None:
+        assert "turn" not in message
+    else:
+        assert message["turn"] == {"max_history_messages": limit}
+    assert RuntimeConfig.from_message(message).engine.max_history_messages == (limit or 24)
+
+
+@pytest.mark.parametrize("limit", [-1, 0, 129])
+def test_invalid_local_history_limit_is_rejected(limit: int) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="max_history_messages"):
+        VoiceEngineConfig(max_history_messages=limit)
+
+
+def test_local_history_from_toml(tmp_path: Path) -> None:
+    from dodaios.core.config import load_config
+
+    config = tmp_path / "voice.toml"
+    config.write_text("[voice_engine]\nmax_history_messages = 64\n", encoding="utf-8")
+    settings = EngineSettings.from_config(load_config(config))
+    assert settings.configure_message()["turn"] == {"max_history_messages": 64}

@@ -113,6 +113,7 @@ class EngineSettings:
     tts_options: dict[str, Any] = field(default_factory=dict)
     llm_model: str = DEFAULT_LLM
     llm_base_url: str = "http://127.0.0.1:11434"
+    max_history_messages: int | None = None
 
     @classmethod
     def from_config(cls, cfg: Any) -> EngineSettings:
@@ -141,14 +142,20 @@ class EngineSettings:
             languages=list(pick("languages", ["de", "en"])),
             tts=str(pick("tts", "pocket")),
             tts_options=dict(pick("tts_options", {})),
+            max_history_messages=pick("max_history_messages", None),
             llm_model=str(pick("llm_model", recorded.get("llm_model") or DEFAULT_LLM)),
             llm_base_url=str(pick("llm_base_url", _ollama_root())),
         )
 
     def configure_message(self) -> dict[str, Any]:
-        return {"type": "configure", "languages": self.languages, "tts": self.tts,
-                "tts_options": self.tts_options,
-                "llm": {"model": self.llm_model, "base_url": self.llm_base_url}}
+        message: dict[str, Any] = {
+            "type": "configure", "languages": self.languages, "tts": self.tts,
+            "tts_options": self.tts_options,
+            "llm": {"model": self.llm_model, "base_url": self.llm_base_url},
+        }
+        if self.max_history_messages is not None:
+            message["turn"] = {"max_history_messages": self.max_history_messages}
+        return message
 
 
 def _engine_home(home: str | None) -> Path:
