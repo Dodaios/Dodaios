@@ -92,10 +92,16 @@ UPDATE_MANIFEST_ASSETS = (
     "installers-update-manifest.json",
     "installers-update-manifest.json.sig",
 )
+#: Current-name SLSA L3 provenance copy published alongside the earlier
+#: ``personal-jarvis.intoto.jsonl`` with identical bytes (issue #859 step 1.3).
+#: Required for every new release; older published releases only carry the
+#: earlier name, so ``published_errors`` verifies it only when present.
+LEGACY_PROVENANCE_ASSET = "personal-jarvis.intoto.jsonl"
+PROVENANCE_ALIAS_ASSETS = ("dodaios.intoto.jsonl",)
 DESKTOP_ASSETS = INSTALLERS | {"installers-SHA256SUMS.txt", *UPDATE_MANIFEST_ASSETS}
-SIGNING_ASSETS = REQUIRED_ASSETS - DESKTOP_ASSETS
+SIGNING_ASSETS = (REQUIRED_ASSETS - DESKTOP_ASSETS) | set(PROVENANCE_ALIAS_ASSETS)
 #: What a draft must carry before finalization publishes it.
-FINALIZE_ASSETS = REQUIRED_ASSETS | set(UPDATE_MANIFEST_ASSETS)
+FINALIZE_ASSETS = REQUIRED_ASSETS | set(UPDATE_MANIFEST_ASSETS) | set(PROVENANCE_ALIAS_ASSETS)
 PLATFORM_INSTALLERS = {
     platform: names & INSTALLERS
     for platform, names in {
@@ -384,6 +390,27 @@ def alias_errors(digests: dict[str, str]) -> list[str]:
     ]
 
 
+def provenance_alias_errors(assets: list[dict], *, required: bool) -> list[str]:
+    """Verify the current-name provenance copy matches the earlier asset's bytes."""
+    by_name = {asset["name"]: asset for asset in assets}
+    legacy_digest = by_name.get(LEGACY_PROVENANCE_ASSET, {}).get("digest")
+    errors: list[str] = []
+    for name in PROVENANCE_ALIAS_ASSETS:
+        asset = by_name.get(name)
+        if asset is None:
+            if required:
+                errors.append(f"missing or incomplete asset: {name}")
+            continue
+        if asset.get("size", 0) <= 0 or asset.get("state") != "uploaded":
+            errors.append(f"missing or incomplete asset: {name}")
+            continue
+        if legacy_digest and asset.get("digest") != legacy_digest:
+            errors.append(
+                f"provenance names differ in content: {name} and {LEGACY_PROVENANCE_ASSET}"
+            )
+    return errors
+
+
 def finalize(repo: str, tag: str, sha: str, wait_minutes: int) -> int:
     deadline = time.monotonic() + wait_minutes * 60
     while True:
@@ -427,6 +454,7 @@ def finalize(repo: str, tag: str, sha: str, wait_minutes: int) -> int:
             )
             manifests[name] = (folder / name).read_text(encoding="utf-8")
         errors = asset_errors(assets, manifests)
+        errors.extend(provenance_alias_errors(assets, required=True))
         present = {asset["name"] for asset in assets}
         if missing := [name for name in UPDATE_MANIFEST_ASSETS if name not in present]:
             errors.extend(f"missing or incomplete asset: {name}" for name in missing)
@@ -533,6 +561,7 @@ def published_errors(repo: str, tag: str) -> list[str]:
             for name in ("checksums.txt", "installers-SHA256SUMS.txt", "source-SHA256SUMS.txt")
         }
         errors = asset_errors(assets, manifests)
+        errors.extend(provenance_alias_errors(assets, required=False))
         present = {asset["name"] for asset in assets}
         if all(name in present for name in UPDATE_MANIFEST_ASSETS):
             manifest, signature = (_download(repo, tag, n, folder) for n in UPDATE_MANIFEST_ASSETS)
