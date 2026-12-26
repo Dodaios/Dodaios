@@ -22,8 +22,9 @@ reads "Build it", and the list of settled runs is the "History".
 
 Folio also learns from its own work, by counting: it keeps a record of how
 its runs ended, rests a source of proposals that keeps being turned down,
-sets itself goals that can be measured, and starts next the kind of work it
-knows least about. See "What Folio learns from its own work" below.
+sets itself goals that can be measured, and starts next what an open goal
+needs, else the kind of work it learns the most from, one start in five by
+lot. See "What Folio learns from its own work" below.
 
 ## Nothing runs before the first visit
 
@@ -247,7 +248,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `charters` | per project: the confirmed charter, what waits for the person, and what the last draft read (`charter.py` owns this table) |
 | `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
-| `runs` | branch, thread, checks, critic verdict, pull request |
+| `runs` | branch, thread, checks, critic verdict, pull request; `explored` when the run was drawn by lot |
 | `journal` | one dated line per step of a run |
 | `checks` | reusable checks |
 | `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
@@ -323,10 +324,22 @@ rejected, failed, declined, and the median number of follow-up orders.
 **Learning progress** of a cell compares how many of its last 4 settled runs
 were merged unchanged with the 4 before. With fewer than 8 settled runs the
 answer is "too few runs to say", with the number of runs. Every number on the
-page is "x of n".
+page is "x of n". The choice of the next run reads the same counts in either
+direction, a fall like a rise, and with fewer than 8 runs compares the newest
+half of them with the half before.
 
-A cell is **mastered** once 4 of its last 5 settled runs were merged
-unchanged (and it has 5).
+A cell is **mastered** while 4 of its last 5 settled runs were merged
+unchanged, the newest of them too (and it has 5). A cell that was mastered
+just before one of its last 5 settled runs and is not mastered now is
+**losing ground**: its clean merges fell.
+
+A cell whose last 6 settled runs hold no clean merge (`CELL_REST_AFTER`)
+**rests**, like a source: for 14 days from the newest of them Folio starts
+none of its proposals by itself. They still show, and the person can seal
+them; a clean merge ends the rest at once. Six: a kind of work that merges
+one time in five at first and better with every run fails six times in a
+row about one time in twenty, and a kind that never merges is let go after
+six tries instead of being tried again and again.
 
 Per **source** of proposals (issue, scout, idea, team talk, the person) the
 record counts what was proposed, started, declined by the agent, discarded by
@@ -396,9 +409,9 @@ started"), and when one of them last changed. Its detail has every count
 while it rests, since when, why and until when.
 
 "Losing ground" and "resting" are shown only when the backend reports them
-for a cell, as `standing: "losing"` or `standing: "resting"`. `record.py` does
-not send `standing` yet, so today those two states never appear; the page
-works neither out by itself.
+for a cell, as `standing: "losing"` or `standing: "resting"` (`Cell.standing`
+in `record.py`; `""` otherwise, and a rest goes before losing ground). The
+page works neither out by itself.
 
 ### A source rests
 
@@ -479,23 +492,50 @@ metric over the window so far or at the end). A goal from a `folio.db` written
 before this reads with the fields empty; the file is migrated in one step when
 it is opened and loses nothing.
 
-A goal changes nothing by itself. It is a measurement Folio commits to before
-the runs happen.
+A goal is a measurement Folio commits to before the runs happen. What it
+changes is the choice of the next run: a proposal that counts toward an open
+goal of its project starts first (below).
 
 ### Which run starts next (`choice.py`)
 
-What the person sealed always starts first. Among the proposals Folio may
-start by itself, it prefers the kind of work it knows least about:
+What the person sealed always starts first. Folio starts by itself only what
+it may: nothing from a rested source, nothing of a resting kind of work,
+nothing above the project's level. Among those it chooses:
 
-1. nothing from a rested source;
-2. a mastered cell is skipped while any other choice exists;
-3. the cell with the fewest settled runs first;
-4. among equals, the cell whose outcome is the least certain: the share of
-   clean merges nearest to one half;
-5. then the order it always had: the project, the source, the oldest first.
+1. **By lot**, one start in five (`LOT_ONE_IN`): each of them equally likely,
+   so that no kind of work is left out for good, also one the order below
+   would never reach. The run is marked `explored` and its journal says it was
+   drawn. The lot is seeded with the number of runs Folio has opened, so the
+   same record draws the same way; with a single proposal nothing is drawn.
+2. Otherwise a proposal that **counts toward an open goal** of its project
+   goes first: a level goal counts the runs at its level, a source goal the
+   proposals of its source, a goal for fewer follow-up orders every run.
+3. Among those (or among all, when none counts toward a goal), the kind of
+   work Folio **learns the most from**, by where it stands:
+   1. *new*: tried fewer than 2 times (`TRY_FIRST`), the fewest runs first;
+   2. *losing ground* (see the record);
+   3. *due*: mastered, and no run of it ended for 12 days (`LOOK_AGAIN_MS`). A
+      skill left alone can slip, and only a run shows it. The one left alone
+      the longest first;
+   4. *learning*: by its learning progress in either direction (the clean
+      merges among its newest 4 runs, or the newest half while it has fewer
+      than 8, against as many before), plus a doubt of 1 divided by the
+      square root of its runs (`DOUBT`), plus 0.5 for every 12 days it waited
+      (`WAIT_WEIGHT`), so a slow one is not left alone for good;
+   5. *mastered*: the one left alone the longest first;
+   6. *flat*: every run of it was declined, or it has 10 runs or more
+      (`FLAT_AFTER`), is not mastered, and the clean merges of its newest 4
+      runs differ from those of the 4 before by fewer than 2 (`FLAT_GAIN`), up
+      or down: a fall of 2 or more keeps it *learning* like a rise. Only the
+      lot reaches it while anything else may start.
+4. Then the order it always had: the project, the source, the oldest first.
 
 The first line of every run's journal says why it was started ("Chosen
-because no run of this kind of work has finished here yet.").
+because no run of this kind of work has finished here yet.", "Drawn by lot
+among the 3 proposals that may start by themselves right now: ...", "Chosen
+because it counts toward the open goal to reach level 2."). What these
+numbers do on a simulated project, against the lot and the old order:
+[folio-verification.md](folio-verification.md).
 
 ## The capability map (`capabilities.py`)
 
@@ -699,23 +739,22 @@ force for nothing.
   lines are not checked for instruction-like wording either; the person reads
   every line before it counts.
 - Folio does not change its own rules. The thresholds above (3 in a row, 14
-  days, 4 of 5, the goal targets) are fixed in code; a missed goal leaves a
-  lesson and nothing else.
+  days, 4 of 5, 6 without a clean merge, one start in five, the goal targets)
+  are fixed in code; a missed goal leaves a lesson and nothing else. The
+  choice's numbers were set against a simulated project, not measured on real
+  ones.
 - A goal's prediction is stored and shown, but not yet scored: nothing compares
   predictions with results over many goals.
 - No setting switches a single source off. A `source` goal is given up when
   its project is switched off or its source leaves the list Folio answers for.
-- A goal does not steer anything by itself. What acts on the record is the
-  choice of the next run, the rest of a source, and the lessons a later
+- A goal steers only the choice of the next run. What acts on the record is
+  that choice, the rests of sources and kinds of work, and the lessons a later
   coding agent and the idea step read. The scouts are plain Python and do not
   read lessons: a scout that proposes badly is rested, not improved.
 - No proof of improvement beyond the counts shown. "Getting better" compares
   4 runs with the 4 before, in one cell; that is too few to rule out chance,
   and nothing is controlled for (harder proposals, another coding agent, a
   changed project).
-- The choice of the next run is a fixed order, not a measured learning
-  progress: it prefers what has few runs and an uncertain outcome. It does not
-  yet prefer the cell where the record is improving fastest.
 
 ## Tests
 

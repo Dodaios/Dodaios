@@ -37,26 +37,36 @@ def _seeds(name: str) -> list[Trace]:
 # ------------------------------------------------------------------ choice (#2346)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2346: choice by learning progress")
 def test_runs_go_to_learnable_cells_and_leave_noise_alone() -> None:
     """#2346. Of the runs the rule chooses, the learnable cells get clearly more than the
-    cells that are a coin flip (:data:`.claims.LEARN_OVER_NOISE`). On ``main`` the rule
-    prefers the least certain cell, so it feeds the coin flips."""
+    cells that are a coin flip (:data:`.claims.LEARN_OVER_NOISE`). The rule of December
+    2026 preferred the least certain cell, so it fed the coin flips."""
     assert _all(claims.learnable_over_noise, _seeds("learn_or_noise")) == []
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2346: decaying work returns")
 def test_decaying_work_is_returned_to() -> None:
-    """#2346. A skill that slips while left alone is practised again before it is lost. On
-    ``main`` a mastered cell is skipped for good while anything else is free."""
+    """#2346. A skill that slips while left alone is practised again before it is lost. The
+    rule of December 2026 skipped a mastered cell for good while anything else was free."""
     assert claims.decay_returned_to(worlds.run("mixed", worlds.BASELINE_SEEDS[0])) == []
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2346: one start in five by lot")
 def test_about_one_start_in_five_is_drawn_by_lot() -> None:
     """#2346. Of the runs Folio starts by itself, one in five is drawn by lot and marked
     ``explored``, within :data:`.claims.LOT_TOLERANCE`."""
     assert claims.lot_share(worlds.run("mixed", worlds.BASELINE_SEEDS[0])) == []
+
+
+def test_a_resting_kind_of_work_is_never_chosen() -> None:
+    """#2346. A kind of work whose newest 6 runs never merged as built rests for 14 days,
+    and nothing of it starts by itself meanwhile, by the rule or by the lot.
+
+    Folio's rule leaves work that shows no progress to the lot, so on a seed it may never
+    run one kind six times in a row without a clean merge (seed 1: no rest at all). The
+    case must occur on the scenario seeds together; the claim is judged on each."""
+    traces = [worlds.run("mixed", seed) for seed in worlds.SCENARIO_SEEDS]
+    rested = sum(claims.cells_rested(trace) for trace in traces)
+    assert rested > 0, "no kind of work ever rested: vacuous"
+    assert _all(claims.resting_cells_never_chosen, traces) == []
 
 
 def test_a_resting_source_is_never_chosen() -> None:
