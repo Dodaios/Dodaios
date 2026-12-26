@@ -180,7 +180,7 @@ TTS_CATALOG: dict[str, tuple[str, list[ModelInfo]]] = {
     # file from the turn's output language. Both sets are listed; the masculine
     # set is what the install downloads, and the feminine one is fetched on
     # demand (Piper has no feminine European Portuguese voice, so Tugão serves
-    # both profiles for pt). Kept in sync with SHERPA_BUNDLES in dodaios/speech/local_models.py.
+    # both profiles for pt, and Siwis is the only French one). Kept in sync with SHERPA_BUNDLES in dodaios/speech/local_models.py.
     "piper-local": (
         "voice",
         _curated(
@@ -192,6 +192,7 @@ TTS_CATALOG: dict[str, tuple[str, list[ModelInfo]]] = {
                 ("vits-piper-de_DE-ramona-low", "Ramona — German, feminine"),
                 ("vits-piper-en_US-amy-medium", "Amy — English, feminine"),
                 ("vits-piper-es_ES-sharvard-medium", "Sharvard — Spanish, feminine"),
+                ("vits-piper-fr_FR-siwis-medium", "Siwis — French, feminine"),
             ]
         ),
     ),

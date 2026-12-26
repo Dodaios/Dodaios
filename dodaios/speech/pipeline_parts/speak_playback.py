@@ -15,6 +15,8 @@ import numpy as np
 
 from dodaios.core.events import AssistantTextDelta
 from dodaios.core.speech_sync import PlaybackCursorTracker
+from dodaios.core.turn_language import DEFAULT_LOCALE, detect_text_language
+from dodaios.i18n.locales import is_supported_locale
 from dodaios.speech import pipeline as _pl
 
 if TYPE_CHECKING:
@@ -456,6 +458,19 @@ class SpeakPlaybackMixin(_HostBase):
             return None
         return cls._BCP47.get(raw) or cls._BCP47.get(raw.split("-", 1)[0])
 
+    @classmethod
+    def _voice_bcp47(cls, lang: object, text: str) -> str | None:
+        """:meth:`_bcp47` for the voice that speaks *text*.
+
+        French has no translated system phrases, so a French conversation hears
+        the fixed ones in English. Those need the English voice (#2010).
+        """
+        locale = cls._bcp47(lang)
+        if locale and not is_supported_locale(locale):
+            if detect_text_language(text) == DEFAULT_LOCALE:
+                return cls._BCP47[DEFAULT_LOCALE]
+        return locale
+
     def _output_language(self, stt_language: object, text: str) -> str:
         """Resolve THIS turn's output language for EVERY spoken/written layer.
 
@@ -665,7 +680,7 @@ class SpeakPlaybackMixin(_HostBase):
                 "turn (no double-answer)."
             )
             return False
-        lang_code = self._bcp47(language)
+        lang_code = self._voice_bcp47(language, text)
         # Echo-guard reference (BUG-084): whatever we voice may come back
         # through the mic as speaker echo.
         self._register_assistant_speech(text)

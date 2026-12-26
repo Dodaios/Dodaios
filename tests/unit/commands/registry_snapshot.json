@@ -471,7 +471,7 @@
   "worker_allowed": false,
   "ui_section": "languages",
   "description_sha256": "e52723cb82b41a486b090d7efcdfe9ea4d17a87b3ba982020d07085a9a2f7a29",
-  "params_sha256": "b01c60d288f4c545d4f2eb357d1bc39131b8bc17b03b27a91efee22aa0f03d5c",
+  "params_sha256": "fe69c687667cf36d38a773fdef6ca0289d78c894bc09eb9ea2f78de1a602adb0",
   "voice_aliases": {
    "de": "1f2f5abdd45e952dd08e105d7172517372079bd9295a6646b61acc197f40d46f",
    "en": [

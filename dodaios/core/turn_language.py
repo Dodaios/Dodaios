@@ -413,14 +413,24 @@ _OTHER_TOKENS: dict[str, frozenset[str]] = {
             "est je vous nous pas une au aux avec pour dans ce cette qui "  # i18n-allow
             "quoi pourquoi bonjour salut merci oui très tres où c'est j'ai "  # i18n-allow
             "suis sont avez peux faire fais fait moi toi ça aujourd'hui "  # i18n-allow
+            "mon et quand combien chez après cet puis tous toutes elle votre "  # i18n-allow
+            "ouvrir ferme fermer mets mettre joue jouer lance lancer allume "  # i18n-allow
+            "allumer éteins éteindre baisse baisser monte augmente cherche "  # i18n-allow
+            "chercher trouve trouver ajoute ajouter supprime supprimer dis "  # i18n-allow
+            "donne donnez rappelle rappeler appelle appeler lis raconte "  # i18n-allow
+            "vérifie écoute écouter veux pouvez veuillez besoin aime "  # i18n-allow
+            "j'aimerais matin soir jour jours semaine mois heures lundi "  # i18n-allow
+            "mardi mercredi jeudi vendredi samedi dimanche deux trois quatre "  # i18n-allow
+            "cinq huit dix vingt musique chanson lumière lumières réunion "  # i18n-allow
+            "événement réveil rappel courses calendrier nouvelles nouveau "  # i18n-allow
+            "nouvelle dernier dernières prochain prochaine blague "  # i18n-allow
             "demain fichier ouvre montre s'il plaît plait qu'est voudrais "  # i18n-allow
             "savoir marche quel quelle quels quelles temps heure parle "  # i18n-allow
             "parlez réponds reponds français francais beaucoup bientôt "  # i18n-allow
             "bientot maintenant arrête arrete être etre fenêtre fenetre "  # i18n-allow
             "météo meteo envoie regarde résultat resultat dernière "  # i18n-allow
-            "derniere explique différence difference voici question "  # i18n-allow
-            "plaisir actuellement midi beau maison grande chat table gare "  # i18n-allow
-            "droite tout vais vérifier verifier résumé resume n'est vu "  # i18n-allow
+            "derniere différence voici plaisir actuellement midi beau maison "  # i18n-allow
+            "gare droite tout vérifier verifier résumé n'est vu "  # i18n-allow
             "d'accord peux-tu explique-moi fait-il "  # i18n-allow
         ),
         "it": (
@@ -458,6 +468,17 @@ _OTHER_TOKENS: dict[str, frozenset[str]] = {
     }.items()
 }
 
+# French words that German, English, Spanish, Portuguese or Italian use as well.
+# Counting "la" for Spanish alone made "Ouvre la porte" Spanish and "du" alone
+# made "acheter du pain" German (#2010). They prove nothing by themselves, so
+# they only count next to a word of the French list above.
+_FR_SHARED_TOKENS: frozenset[str] = frozenset(
+    (
+        "la le les un du des sur ma me te tu se ne y il comment difference "  # i18n-allow
+        "explique question grande chat table vais resume "  # i18n-allow
+    ).split()
+)
+
 # Unambiguous single-word markers unique to one non-catalog language (awarded +2
 # so single-word greetings/thanks like "Bonjour", "Merci", "Günaydın",  # i18n-allow
 # "Köszönöm" resolve cleanly without needing 2 tokens).  # i18n-allow
@@ -483,7 +504,7 @@ _FR_ELISION_RE = re.compile(r"^(?:d|l|qu|j|n|c|s|m|t)'(.{4,})$", re.IGNORECASE)
 
 def _prose_for_input(text: str) -> str:
     """Normalize input to NFC and strip code/URLs/paths before language scoring."""
-    prose = unicodedata.normalize("NFC", text or "")
+    prose = unicodedata.normalize("NFC", text or "").replace("\u2019", "'")
     prose = _CODE_FENCE_RE.sub(" ", prose)
     prose = _INLINE_CODE_RE.sub(" ", prose)
     prose = _URL_RE.sub(" ", prose)
@@ -541,8 +562,12 @@ def _detect_script_language(text: str) -> str:
     return ""
 
 
-def _other_language_scores(text: str, tokens: set[str]) -> dict[str, int]:
+def _other_language_scores(
+    text: str, tokens: set[str], *, count_shared: bool
+) -> dict[str, int]:
     scores = {code: len(tokens & vocabulary) for code, vocabulary in _OTHER_TOKENS.items()}
+    if count_shared and scores["fr"]:
+        scores["fr"] += len(tokens & _FR_SHARED_TOKENS)
     for code, strong in _OTHER_STRONG_TOKENS.items():
         if tokens & strong:
             scores[code] = scores.get(code, 0) + 1
@@ -562,12 +587,14 @@ def _add_exclusive_script_scores(text: str, scores: dict[str, int]) -> None:
         scores["pt"] += 2
 
 
-def _detect_other_language(text: str) -> tuple[str, int]:
+def _detect_other_language(text: str, *, count_shared: bool = True) -> tuple[str, int]:
     """``(code, evidence)`` when *text* is in a language without translated
     phrases, else ``("", 0)``.
 
     It must beat every supported language on the same text, so a German
-    sentence that mentions "Łukasz" or "Istanbul" stays German.
+    sentence that mentions "Łukasz" or "Istanbul" stays German. A caller whose
+    verdict overrules an established language passes ``count_shared=False``:
+    a French title ("La vie en rose") is no French sentence.
     """
     t = _prose_for_input(text)
     if not t:
@@ -579,16 +606,20 @@ def _detect_other_language(text: str) -> tuple[str, int]:
     if _detect_gross_vietnamese_output(t, words):
         return "vi", 10
     tokens = set(words)
-    other = _other_language_scores(t, tokens)
+    other = _other_language_scores(t, tokens, count_shared=count_shared)
     best_code, best = max(other.items(), key=lambda kv: kv[1])
     if best < 2 or sum(1 for value in other.values() if value == best) > 1:
         return "", 0
-    supported_vocab = {code: len(tokens & vocab) for code, vocab in _SETS}
+    french = best_code == "fr"
+    rivals = tokens - _FR_SHARED_TOKENS if french else tokens
+    supported_vocab = {code: len(rivals & vocab) for code, vocab in _SETS}
     supported_vocab_best = max(supported_vocab.values())
     supported = dict(supported_vocab)
     _add_exclusive_script_scores(t, supported)
     supported_best = max(supported.values())
-    if best <= supported_best:
+    # A German or English word next to the French ones is a request that names
+    # a French title ("Spiel Je veux von Zaz"), so the lead has to be clear.
+    if best <= supported_best + (1 if french and supported_best else 0):
         return "", 0
     if supported_vocab_best and not (tokens & _OTHER_TOKENS.get(best_code, frozenset())):
         # Only a letter, inside a sentence with supported words: a name
@@ -756,7 +787,7 @@ def validate_output_language(
             if _detect_gross_vietnamese_output(prose, tokens):
                 detected = "vi"
             else:
-                other, evidence = _detect_other_language(prose)
+                other, evidence = _detect_other_language(prose, count_shared=False)
                 if (
                     other
                     and other != "vi"
@@ -901,7 +932,10 @@ def _has_language_switch_evidence(text: str, detected: str) -> bool:
     if not prose:
         return False
     if detected not in SUPPORTED_LOCALES:
-        return detected != "unknown" and _detect_other_language(prose)[0] == detected
+        return (
+            detected != "unknown"
+            and _detect_other_language(prose, count_shared=False)[0] == detected
+        )
     tokens = set(_extract_tokens(prose))
     scores = {code: len(tokens & vocabulary) for code, vocabulary in _SETS}
     score = scores.get(detected, 0)

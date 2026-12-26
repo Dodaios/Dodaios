@@ -116,7 +116,7 @@ async def test_happy_path_announcement_handler_calls_tts_once() -> None:
         _last_interrupt_announcement_ts=None,   # incoherence guard (2026-05-26)
         _output_language=lambda lang, text: lang,  # language resolver
         _emit_spoken=lambda *a, **kw: None,         # session-log hook
-        _bcp47=lambda lang: lang,                   # BCP-47 converter
+        _voice_bcp47=lambda lang, _text: lang,      # voice language of the text
         _is_agent_reply=SpeechPipeline._is_agent_reply,
         _deliver_announcement_via_realtime=_not_delivered_via_realtime,
         _live_call=lambda: None,
