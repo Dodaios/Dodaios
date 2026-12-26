@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Reproducible cold-boot timing harness for the Personal Jarvis **desktop** app.
+"""Reproducible cold-boot timing harness for the Dodaios **desktop** app.
 
 Why this is separate from ``measure_boot.py``
 ---------------------------------------------

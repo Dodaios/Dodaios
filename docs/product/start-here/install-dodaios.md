@@ -48,7 +48,7 @@ is optional. A graphics processor is also optional.
 |---|---|---|---|
 | One-line desktop installer | Full app, local voice support, launcher, and managed environment | In-app published releases | Most users |
 | One-line `--headless` installer | Smaller browser-based server | Manual restart and maintenance | Linux without a display |
-| PyPI with `pipx` | Isolated base package and `dodaios serve` | `pipx upgrade personal-jarvis` | Existing `pipx` users |
+| PyPI with `pipx` | Isolated base package and `dodaios serve` | `pipx upgrade dodaios` | Existing `pipx` users |
 | Manual clone or environment | Source and profile you choose | Your Git and Python workflow | Contributors and custom hosts |
 
 Only the official one-line installer marks its checkout as managed. Package and
@@ -114,19 +114,19 @@ If you already have `pipx`, install the smaller browser-based server without a
 managed source checkout:
 
 ```bash
-pipx install personal-jarvis
+pipx install dodaios
 dodaios serve
 ```
 
 Open the printed local address. This option has no native desktop launcher or
-in-app updater. Upgrade it with `pipx upgrade personal-jarvis`.
+in-app updater. Upgrade it with `pipx upgrade dodaios` (the earlier `personal-jarvis` package name stays available as a thin alias).
 
 On **Intel macOS 13 or later** and **Windows ARM64**, supply the project's
 native package index when installing or upgrading:
 
 ```bash
-pipx install personal-jarvis --pip-args="--find-links https://dodaios.github.io/Dodaios/native-crypto/50.0.2-1/simple/cryptography/"
-pipx upgrade personal-jarvis --pip-args="--find-links https://dodaios.github.io/Dodaios/native-crypto/50.0.2-1/simple/cryptography/"
+pipx install dodaios --pip-args="--find-links https://dodaios.github.io/Dodaios/native-crypto/50.0.2-1/simple/cryptography/"
+pipx upgrade dodaios --pip-args="--find-links https://dodaios.github.io/Dodaios/native-crypto/50.0.2-1/simple/cryptography/"
 ```
 
 This provides current cryptography without installing a compiler. The
@@ -172,7 +172,7 @@ Wiki content separately.
 
 For other installation types:
 
-- `pipx` follows PyPI through `pipx upgrade personal-jarvis`;
+- `pipx` follows PyPI through `pipx upgrade dodaios`;
 - manual clones follow your Git and Python workflow; and
 - headless Linux needs a maintenance window because it cannot complete the
   desktop restart flow.
@@ -195,9 +195,7 @@ For other installation types:
 ## Check That It Works
 
 For desktop, confirm the installer's ready message, then close and reopen the
-app from Windows Search, Spotlight, or the Linux application menu. Until the
-next installer, those launchers and macOS dialogs still list the app as
-**Personal Jarvis**.
+app from Windows Search, Spotlight, or the Linux application menu as **Dodaios**.
 
 For headless or `pipx`, open the printed local address and confirm the setup
 guide loads. Do not expose that administration address directly to the internet.

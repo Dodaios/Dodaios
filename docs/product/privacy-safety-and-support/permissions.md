@@ -30,8 +30,7 @@ connected-account access, and Dodaios safety approvals remain separate.
 
 ## Before You Start
 
-- On macOS, use the installed **Dodaios** app, which macOS still lists as
-  **Personal Jarvis**. The app from the installer
+- On macOS, use the installed **Dodaios** app. The app from the installer
   and the app from the downloaded disk image both count; each is its own app to
   macOS, with its own permissions. Do not grant access to Terminal, Python, or a
   copied app bundle. If Dodaios was started from a terminal, it does not ask on
@@ -120,7 +119,7 @@ dodaios permissions reset microphone --yes
 ```
 
 If the terminal says `dodaios: command not found` (the downloaded app does not put it on
-your path), run `"/Applications/Personal Jarvis.app/Contents/MacOS/jarvis"` instead, or
+your path), run `"/Applications/Dodaios.app/Contents/MacOS/dodaios"` instead, or
 use `tccutil reset Microphone ai.personaljarvis.desktop` (installer's app:
 `com.personal-jarvis.desktop`); [Troubleshooting](troubleshooting) has the rest.
 

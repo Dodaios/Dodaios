@@ -4,7 +4,7 @@ macOS 15 enforces that the Text Input Source Services APIs
 (``TISCopyCurrentKeyboardInputSource`` / ``TSMGetInputSourceProperty``,
 HIToolbox) run on the MAIN thread: called from any other thread they trip
 ``dispatch_assert_queue`` and the OS kills the whole process with an
-uncatchable SIGILL ("Personal Jarvis quit unexpectedly"). ``pynput`` calls
+uncatchable SIGILL ("Dodaios quit unexpectedly"). ``pynput`` calls
 exactly these functions off-main — ``keyboard.Listener._run`` enters
 ``keycode_context()`` on the listener thread, and ``keyboard.Controller()``
 builds its keycode map on whatever thread constructs it (the jarvis backend

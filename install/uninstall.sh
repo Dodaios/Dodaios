@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Personal Jarvis — macOS / Linux uninstaller
+# Dodaios — macOS / Linux uninstaller
 #
 # Usage (from any POSIX shell), on a machine where Jarvis is installed:
 #   bash ~/.dodaios/install/uninstall.sh

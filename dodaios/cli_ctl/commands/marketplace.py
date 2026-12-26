@@ -341,7 +341,7 @@ def browse() -> None:
                 mark = "[green]installed[/green]" if entry.get("installed") else "available"
                 render.line(f"  {name:<28} {mark}")
         render.line()
-        render.line("Install one with: jarvis marketplace install <name>")
+        render.line("Install one with: dodaios marketplace install <name>")
         render.line()
     finally:
         client.close()

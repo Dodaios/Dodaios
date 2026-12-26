@@ -16,7 +16,7 @@ client unless the request carries the client secret, even with PKCE
 (`invalid_request: "client_secret is missing."`). A secret inside an
 installable app is not a secret, so the app never holds it. Instead, the two
 token calls for the shared client go to the project's token broker at
-`https://token.personaljarvis.ai/oauth/google/token`. That small service adds
+`https://token.dodaios.ai/oauth/google/token` (legacy alias `token.personaljarvis.ai`). That small service adds
 the client id and secret, forwards the call to Google, and hands Google's
 answer back unchanged. It accepts only:
 
@@ -39,7 +39,7 @@ The routing follows the grant, not today's settings: a grant made with the
 shared client keeps refreshing through the broker even if you later add your
 own client, and vice versa. It works the same for every install type
 (desktop app, `pip`, CLI) and on every OS. It needs network access to
-`token.personaljarvis.ai` at connect and refresh time.
+`token.dodaios.ai` (or legacy `token.personaljarvis.ai` for older grants) at connect and refresh time.
 
 **Status:** the broker is live and was checked with made-up codes: Google
 answers `invalid_grant`, which shows the secret is attached. A full sign-in

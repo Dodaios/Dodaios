@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Reproducible cold-boot timing harness for the Personal Jarvis headless app.
+"""Reproducible cold-boot timing harness for the Dodaios headless app.
 
 Why this exists
 ---------------

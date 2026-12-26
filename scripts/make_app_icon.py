@@ -1,4 +1,4 @@
-"""Render every Personal Jarvis app icon from the vector logo.
+"""Render every Dodaios app icon from the vector logo.
 
     python scripts/make_app_icon.py
 

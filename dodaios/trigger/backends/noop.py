@@ -8,7 +8,7 @@ answers, which is why :func:`explain_unavailable` measures rather than assumes:
   (the compositor owns input routing). Nothing the user installs changes that;
   the fix is a compositor-level shortcut pointing at the CLI.
 * **X11 without ``pynput``** — the far more common case, and entirely fixable:
-  ``pip install 'personal-jarvis[desktop-linux]'``. It is a separate opt-in
+  ``pip install 'dodaios[desktop-linux]'``. It is a separate opt-in
   extra because pynput hard-requires ``evdev``, which is source-only and
   compiles against the kernel headers — pulling it into ``[full]`` would break
   the advertised install on a stock slim image.
@@ -77,7 +77,7 @@ def explain_unavailable() -> str:
             )
         return (
             "the pynput package is not installed. On an X11 desktop, "
-            "`pip install 'personal-jarvis[desktop-linux]'` enables global "
+            "`pip install 'dodaios[desktop-linux]'` enables global "
             "shortcuts (it builds evdev, so a C compiler and the kernel "
             "headers are required). Until then, use the wake word, the Dodaios "
             f"Bar, or `{CLI_COMMAND_NAME} api dictation start`."
@@ -92,7 +92,7 @@ def explain_unavailable() -> str:
 
     return (
         "the global-hotkeys package is not installed. `pip install "
-        "'personal-jarvis[desktop]'` enables the shortcuts; voice still works "
+        "'dodaios[desktop]'` enables the shortcuts; voice still works "
         "via the wake word."
     )
 

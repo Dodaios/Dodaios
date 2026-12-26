@@ -329,7 +329,7 @@ class WindowsMediaSession:
             True,
             "media-keys",
             "Reading what plays needs the desktop extras "
-            "(`pip install \"personal-jarvis[desktop]\"` adds the winrt "
+            "(`pip install \"dodaios[desktop]\"` adds the winrt "
             "packages); until then play/pause is a blind toggle via the media keys.",
         )
 

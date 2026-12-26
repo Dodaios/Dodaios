@@ -164,7 +164,7 @@ async def test_posix_unavailable_backend_reports_actionable_message(
         raise ActuationUnavailable(
             "Cannot control mouse/keyboard: no input backend is installed. "
             "Install the desktop extras (pip install "
-            "'personal-jarvis[desktop]') to get pynput/pyautogui."
+            "'dodaios[desktop]') to get pynput/pyautogui."
         )
 
     monkeypatch.setattr("dodaios.cu.actuate.base.get_actuator", _unavailable)

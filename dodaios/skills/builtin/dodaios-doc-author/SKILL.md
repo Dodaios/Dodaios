@@ -3,7 +3,7 @@ schema_version: "1"
 name: dodaios-doc-author
 version: "1.0.0"
 description: >-
-  Authoritative skill for writing internal Personal-Jarvis docs under
+  Authoritative skill for writing internal Dodaios docs under
   ``docs/`` and sibling directories. Enforces a Diataxis-compliant
   classification (concept/how-to/tutorial/reference/troubleshooting/adr),
   a uniform YAML frontmatter schema, a style canon (active voice,
@@ -11,7 +11,7 @@ description: >-
   quadrant mixing, no filler intros, no "Click here"). Use when writing
   or fundamentally reworking any Markdown doc under ``docs/``.
 when_to_use: >-
-  Use when the user or a worker creates a new Jarvis doc, reworks an
+  Use when the user or a worker creates a new Dodaios doc, reworks an
   existing one, writes an ADR, or produces a phase/test report — even
   without the word "doc" ("dokumentier mal X", "schreib eine Anleitung",
   "fass das als ADR zusammen", "write me a Phase 7 report"). Not for code
@@ -124,7 +124,7 @@ one is ``ADR-0013``.
 
 ### 3. Fill in the frontmatter schema
 
-Every Jarvis doc carries a YAML frontmatter with **7 mandatory fields**:
+Every Dodaios doc carries a YAML frontmatter with **7 mandatory fields**:
 
 ```yaml
 ---
@@ -207,7 +207,7 @@ frontmatter + first 20 lines of body, ask once, then write.
 
 ## What the skill deliberately omits
 
-Kept deliberately small — Personal-Jarvis is a single-user project. The following
+Kept deliberately small — Dodaios is a single-user project. The following
 is **not** the job of this skill:
 
 - **Multi-version docs / i18n.** All new docs are English (project policy); no translation workflow, no version switch.
@@ -227,7 +227,7 @@ file whose topic is currently being asked about — not all of them on spec.
 
 - ``references/diataxis-quadrants.md`` — deep definition of the 4 quadrants,
   tutorial-vs-how-to test, reference-vs-explanation test, mapping onto
-  Jarvis modules.
+  Dodaios modules.
 - ``references/frontmatter-schema.md`` — all frontmatter fields (mandatory
   and optional), rationale, examples per doc type, slug rules.
 - ``references/templates.md`` — complete skeletons for all 6 doc types,
