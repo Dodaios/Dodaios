@@ -83,6 +83,7 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("POST", "/api/agent-chat/sessions/{session_id}/queue/{queue_id}/send-now"),
     ("POST", "/api/agent-chat/sessions/{session_id}/side-threads/{side_id}/stop"),
     ("POST", "/api/agent-chat/sessions/{session_id}/side-threads/{side_id}/to-main"),
+    ("POST", "/api/agent-chat/sessions/{session_id}/limit-resume"),
     ("GET", "/api/agent-chat/sessions/{session_id}/loop"),
     ("POST", "/api/agent-chat/sessions/{session_id}/loop"),
     ("POST", "/api/agent-chat/sessions/{session_id}/approvals/{approval_id}"),

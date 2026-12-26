@@ -8529,6 +8529,14 @@
       "here": "这台电脑",
       "cloud": "云端",
       "computer": "另一台电脑"
+    },
+    "limit_resume": {
+      "at": "{time} 继续",
+      "now": "立即继续",
+      "scheduled": "将在 {time} 自动继续",
+      "cancel": "不继续",
+      "failed": "操作未成功，请重试。",
+      "continued": "限额已重置，已自动继续。"
     }
   },
   "work_trace": {
@@ -9421,6 +9429,8 @@
         "auto_tip": "当某个订阅额度将尽或达到上限时，正在运行的智能体会迁移到剩余额度最多的订阅并继续工作。",
         "model_fallback": "达到上限时切换模型",
         "model_fallback_tip": "编程线程的模型达到用量或速率上限时，同一线程会改用下一个模型继续（Claude Code：Fable 5.2 → Opus 5.5 → Sonnet 5.5）。",
+        "limit_resume": "限额重置后继续",
+        "limit_resume_tip": "当用量限额让编程线程停下且没有其他模型或服务可以接手时，线程会在限额重置后自动继续。如果届时应用已关闭，则在下次启动时继续。",
         "threshold": "切换时机",
         "at_left": "剩余 {left}% 时",
         "at_limit": "仅在达到上限时",
@@ -10190,7 +10200,8 @@
         "needs_plan": "计划待审阅",
         "needs_access": "需要访问权限",
         "auto_merge": "将自动合并",
-        "open": "拉取请求已打开"
+        "open": "拉取请求已打开",
+        "resumes": "限额重置后继续"
       },
       "finished": "已完成",
       "show_older": "显示较早的 {count} 个",
@@ -11858,7 +11869,7 @@
     "connect_folder": "连接文件夹",
     "build_in": "我们要在 {project} 中构建什么？",
     "runs_on": "运行于",
-    "runs_on_computer": "运行于 {computer}",
+    "runs_on_computer": "在 {computer} 上运行",
     "machine_local": "本地",
     "machine_cloud": "云端",
     "cloud_live": "实时",
@@ -11897,7 +11908,6 @@
     "forked_thread": "分叉对话",
     "forked_from": "分叉自 {thread}",
     "runs_in_cloud": "在服务商的云端运行",
-    "runs_on_computer": "在 {computer} 上运行",
     "open_cloud_session": "在 {cloud} 中打开",
     "pr_state_open": "打开",
     "pr_state_draft": "草稿",
@@ -12111,6 +12121,14 @@
       "thread_created": "远程线程已启动",
       "thread_failed": "无法启动远程线程",
       "unreachable": "主机无法访问"
+    },
+    "find": {
+      "label": "在对话中查找",
+      "count": "第 {n} 条，共 {count} 条",
+      "none": "无匹配",
+      "older": "更早的消息 (Enter)",
+      "newer": "更晚的消息 (Shift+Enter)",
+      "close": "关闭 (Esc)"
     }
   },
   "plan_review": {
