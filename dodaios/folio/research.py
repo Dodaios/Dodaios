@@ -1,4 +1,9 @@
-"""One resumable, read-only research step at a time until a build order is justified."""
+"""One resumable, read-only research step at a time until a build order is justified.
+
+Its second kind of investigation is the opportunity round (:mod:`.opportunities`):
+capabilities the project does not have yet, from outside its code. It takes the
+slot of a discovery when one is due.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +15,7 @@ from loguru import logger
 
 from . import explore, sources
 from . import investigate as inv
+from . import opportunities as opp
 from .context import Deps
 from .store import Investigation, Project, new_id, now_ms
 from .words import lang_of
@@ -29,6 +35,10 @@ class Research:
         self.store = deps.store
         self.read = read
         self.occupied_seats = occupied_seats
+        #: The second kind of investigation; it reads what ``self.read`` reads at the time.
+        self.opportunities = opp.Opportunities(
+            deps, read=lambda subject: self.read(subject), occupied_seats=occupied_seats
+        )
 
     async def ask(self, instruction: str, data: Any) -> dict[str, Any]:
         config = self.deps.config()
@@ -325,6 +335,8 @@ class Research:
         for proposal in self.store.proposals(project=project.key, states=("proposed",)):
             if proposal.dedupe.startswith("idea:") and self.store.adopt_idea(proposal, rev):
                 return
+        if await self.opportunities.step(project, threads, room=room):
+            return
         await self.discover(project, rev, threads, await team())
 
 
