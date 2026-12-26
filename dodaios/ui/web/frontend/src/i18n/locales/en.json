@@ -12141,6 +12141,7 @@
       "hint": "Each model gets a thread and a git worktree of its own",
       "remove": "Remove {model}",
       "more_access": "This agent has no mode as strict as the one you picked, so it asks less",
+      "access_unknown": "Access unknown",
       "starting": "Also starting: {models}",
       "failed": "{model} did not start: {reason}"
     }

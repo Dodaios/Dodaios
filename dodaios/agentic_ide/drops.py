@@ -377,6 +377,58 @@ def dereference(reference: str) -> str:
     return value.strip().replace("\\", "/")
 
 
+def _attached_in(checkouts: list[Path], path: Path) -> Path | None:
+    """The attached file in the first checkout that has it, never one a link leads out to."""
+    for checkout in checkouts:
+        found = checkout / path
+        if found.is_file() and found.resolve().is_relative_to(checkout.resolve()):
+            return found
+    return None
+
+
+def bring_along(folder: str | Path, references: list[str]) -> None:
+    """Give a worktree the attached files that only another checkout of its repository has.
+
+    A new thread's files are attached while its composer still points at the
+    project's checkout; its worktree is made when the message is sent, without
+    them. Each is copied to the same place inside ``folder``. A file no connected
+    checkout has is left alone. Raises :class:`DropError` when a copy fails.
+    Blocking (git and disk).
+    """
+    from dodaios.agentic_ide import git_ops
+    from dodaios.agentic_ide.thread_folders import allowed_thread_folder
+
+    here = Path(folder).resolve()
+    missing = [
+        path
+        for path in (Path(dereference(reference)) for reference in references)
+        if path.parts and not path.is_absolute() and ".." not in path.parts
+        if not (here / path).exists()
+    ]
+    root = git_ops.repo_root(here) if missing else None
+    if root is None:
+        return
+    inside = here.relative_to(root.resolve())
+    checkouts = [Path(tree.path) / inside for tree in git_ops.inspect(root).worktrees]
+    connected = [place for one in checkouts if (place := allowed_thread_folder(one)) is not None]
+    for path in missing:
+        found = _attached_in(connected, path)
+        if found is None:
+            continue
+        target = here / path
+        try:
+            if path.as_posix().startswith(f"{DROP_DIRNAME}/"):
+                drop_dir(here)  # hides itself from git
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.parent.resolve().is_relative_to(here):
+                raise DropError(f"{path.name} would land outside the thread's folder.")
+            _ensure_room(target.parent, found.stat().st_size)
+            _write(found, target)
+        except OSError as exc:
+            target.unlink(missing_ok=True)
+            raise DropError(f"Could not copy {path.name} into the new worktree: {exc}") from exc
+
+
 def within_workspace(path: str, workspace: str | Path) -> str | None:
     """``path`` as a workspace-relative posix path, or ``None`` if it is outside.
 
@@ -398,6 +450,7 @@ def within_workspace(path: str, workspace: str | Path) -> str | None:
 __all__ = [
     "DROP_DIRNAME",
     "KEEP_SECONDS",
+    "bring_along",
     "DISK_RESERVE_BYTES",
     "MIN_DISK_RESERVE_BYTES",
     "MAX_ANALYSIS_BYTES",

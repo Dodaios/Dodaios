@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { shortModelLabel } from "@/components/agentchat/brainValue";
 import { fill, useT } from "@/i18n";
-import type { AgentChatSession, ChatAttachment } from "@/lib/agentChatApi";
+import type { ChatAttachment } from "@/lib/agentChatApi";
 import { fetchSiblingAccess, startSibling, type SiblingAccess } from "@/lib/threadSiblingsApi";
 import { cn } from "@/lib/utils";
 import { joinProviderOptions } from "@/store/agentChat";
@@ -25,8 +25,8 @@ const NONE: readonly Pick[] = [];
 export interface FanOut {
   /** The plus beside the composer's own model pick. */
   add: ReactNode;
-  /** The first model has the message: now the others get it. True when there are others. */
-  send: (text: string, attachments: ChatAttachment[]) => boolean;
+  /** Thread `sessionId` of the first model has the message: now the others get it. True when there are others. */
+  send: (sessionId: string | null, text: string, attachments: ChatAttachment[]) => boolean;
 }
 
 /**
@@ -40,7 +40,7 @@ export function useAlsoModels({ enabled, project, base }: {
   project: { id: string; path: string } | null;
   /** The branch the worktrees start from; "" = the current one. */
   base: string;
-}): FanOut & { count: number; tray: ReactNode; created: (session: AgentChatSession) => void } {
+}): FanOut & { count: number; tray: ReactNode } {
   const t = useT();
   const chat = useThreadChat();
   const draft = chat((state) => state.draft);
@@ -48,26 +48,29 @@ export function useAlsoModels({ enabled, project, base }: {
   const connections = chat((state) => state.connections);
   const liveModels = chat((state) => state.liveModels);
   const agents = useMemo(() => threadAgents(catalog ? joinProviderOptions(catalog.providers, connections) : []), [catalog, connections]);
-  const [chosen, setChosen] = useState<readonly Pick[]>(NONE);
-  const picks = enabled ? chosen : NONE;
-  const first = useRef<string | null>(null);
-  const created = useCallback((session: AgentChatSession) => { first.current = session.session_id; }, []);
-  // The next new thread starts with one model again.
-  useEffect(() => { if (!enabled) setChosen(NONE); }, [enabled]);
+  // Kept like the draft's words until they are sent: a refused message comes back with its models.
+  const projectId = project?.id ?? "";
+  const [chosen, setChosen] = useState<{ projectId: string; picks: readonly Pick[] }>({ projectId: "", picks: NONE });
+  const picks = enabled && chosen.projectId === projectId ? chosen.picks : NONE;
+  const choose = (next: readonly Pick[]) => setChosen({ projectId, picks: next });
 
   // What each may do without asking. Not every agent has a mode as strict as the one picked.
-  const [access, setAccess] = useState<Record<string, SiblingAccess>>({});
+  const [access, setAccess] = useState<Record<string, SiblingAccess> | null>({});
   const asked = picks.map((pick) => pick.provider).sort().join("\n");
   useEffect(() => {
     setAccess({});
     if (!asked || !draft.provider) return;
     const controller = new AbortController();
-    const first = { provider: draft.provider, permissionMode: draft.permissionMode, accountId: draft.accountId };
+    const first = { provider: draft.provider, permissionMode: draft.permissionMode, buildMode: draft.buildMode, accountId: draft.accountId };
     fetchSiblingAccess(first, asked.split("\n"), controller.signal)
       .then(setAccess)
-      .catch((error: unknown) => { if (!controller.signal.aborted) console.debug("sibling access: unavailable", error); });
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        console.debug("sibling access: unavailable", error);
+        setAccess(null);
+      });
     return () => controller.abort();
-  }, [asked, draft.provider, draft.permissionMode, draft.accountId]);
+  }, [asked, draft.provider, draft.permissionMode, draft.buildMode, draft.accountId]);
 
   const nameOf = (pick: Pick): string => {
     const agent = agents.find((row) => row.id === pick.provider);
@@ -76,9 +79,9 @@ export function useAlsoModels({ enabled, project, base }: {
     return model ? shortModelLabel(model, agentName(agent)) : agentName(agent);
   };
 
-  const send = (text: string, attachments: ChatAttachment[]): boolean => {
-    const sessionId = first.current;
+  const send = (sessionId: string | null, text: string, attachments: ChatAttachment[]): boolean => {
     if (!picks.length || !project || !sessionId) return false;
+    choose(NONE);
     const { pushToast } = useEventStore.getState();
     pushToast("info", fill(t("ide_threads.also.starting"), { models: picks.map(nameOf).join(", ") }));
     void Promise.all(picks.map(async (pick) => {
@@ -87,7 +90,7 @@ export function useAlsoModels({ enabled, project, base }: {
         const threads = useIdeThreadsStore.getState();
         threads.rememberProject(thread.session_id, project.id);
         // Beside the first one, while the person still looks at it.
-        if (chat.getState().activeSessionId === sessionId) {
+        if (chat.getState().activeSessionId === sessionId && !threads.selection.team) {
           threads.placeColumn({ sessionId: thread.session_id, projectId: project.id }, threads.split.length + 1);
         }
       } catch (error) {
@@ -101,7 +104,7 @@ export function useAlsoModels({ enabled, project, base }: {
   const add = enabled && picks.length < MAX_ALSO && agents.some((agent) => agent.connected)
     ? <AgentModelPicker providers={agents} liveModels={liveModels} draft={{ ...draft, provider: "", model: "" }} lockedProvider={null}
       adding={t("ide_threads.also.add")} testId="thread-also-add" onOpen={() => chat.getState().refreshCatalog()}
-      onPick={(provider, model) => setChosen([...picks, { provider, model }])} />
+      onPick={(provider, model) => choose([...picks, { provider, model }])} />
     : null;
 
   const tray = picks.length > 0 ? <div data-testid="thread-also"
@@ -109,15 +112,16 @@ export function useAlsoModels({ enabled, project, base }: {
     <span title={t("ide_threads.also.hint")}>{t("ide_threads.also.label")}</span>
     {picks.map((pick, index) => {
       const agent = agents.find((row) => row.id === pick.provider);
-      const may = access[pick.provider];
+      // An access that could not be read is said, never left out.
+      const may = access ? access[pick.provider] : { label: t("ide_threads.also.access_unknown"), description: "", more: true };
       const name = nameOf(pick);
       return <span key={index} data-testid="thread-also-model" className="flex h-6 min-w-0 items-center gap-1.5 rounded-md bg-secondary pl-1.5 text-foreground">
         {agent && <ProviderMark provider={agent} />}
         <span className="truncate" title={agent ? `${agentName(agent)} · ${name}` : name}>{name}</span>
-        {may && <span title={may.more ? t("ide_threads.also.more_access") : t("ide_threads.access_aria")}
+        {may && <span title={[may.more && access && t("ide_threads.also.more_access"), may.description].filter(Boolean).join("\n")}
           className={cn("shrink-0", may.more ? "text-warning" : "text-muted-foreground")}>{may.label}</span>}
         <button type="button" aria-label={fill(t("ide_threads.also.remove"), { model: name })} title={fill(t("ide_threads.also.remove"), { model: name })}
-          onClick={() => setChosen(picks.filter((_, at) => at !== index))}
+          onClick={() => choose(picks.filter((_, at) => at !== index))}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <X aria-hidden className="h-3 w-3" />
         </button>
@@ -125,5 +129,5 @@ export function useAlsoModels({ enabled, project, base }: {
     })}
   </div> : null;
 
-  return { count: picks.length, add, tray, created, send };
+  return { count: picks.length, add, tray, send };
 }

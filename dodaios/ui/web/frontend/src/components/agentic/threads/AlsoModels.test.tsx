@@ -72,7 +72,8 @@ beforeEach(() => {
   git.prepareGit.mockReset().mockResolvedValue({ folder: "/repo/.worktrees/first", branch: "agent/first", message: "" });
   siblings.startSibling.mockReset().mockImplementation(async (_first: string, input: { model: string }) => row(`also-${input.model}`));
   siblings.fetchSiblingAccess.mockReset().mockResolvedValue({
-    "openai-codex": { label: "Full access", more: true }, "claude-api": { label: "Ask first", more: false },
+    "openai-codex": { label: "Full access", description: "Nothing asks.", more: true },
+    "claude-api": { label: "Ask first", description: "Edits wait for you.", more: false },
   });
   useEventStore.setState({ toasts: [] });
   useIdeProjectsStore.setState({ projects: [project], activeWorkspaceId: null, loaded: true });
@@ -132,7 +133,15 @@ describe("one first message for several models", () => {
     const [first, providers] = siblings.fetchSiblingAccess.mock.calls[0];
     expect([first, providers]).toMatchObject([{ provider: "claude-api", permissionMode: "default" }, ["openai-codex"]]);
     expect(access.title).toContain("asks less");
+    expect(access.title).toContain("Nothing asks.");
     expect(access.className).toContain("text-warning");
+  });
+
+  it("says when the access of a model could not be read", async () => {
+    siblings.fetchSiblingAccess.mockRejectedValue(new Error("offline"));
+    render(<ThreadView onScreen />);
+    await pick("openai-codex", "GPT-6.2 Astra");
+    expect((await screen.findByText("Access unknown")).className).toContain("text-warning");
   });
 
   it("starts no other model when the first message did not go out, and keeps the picks", async () => {
@@ -144,6 +153,55 @@ describe("one first message for several models", () => {
     expect(siblings.startSibling).not.toHaveBeenCalled();
     expect(screen.getAllByTestId("thread-also-model")).toHaveLength(1);
     expect((screen.getByTestId("thread-composer-input") as HTMLTextAreaElement).value).toBe("Fix the login");
+  });
+
+  it("starts no other model when the first one's thread exists but refuses the message", async () => {
+    api.sendAgentChatMessage.mockRejectedValue(new Error("not signed in"));
+    render(<ThreadView onScreen />);
+    await pick("openai-codex", "GPT-6.2 Astra");
+    await write("Fix the login");
+    await waitFor(() => expect(api.sendAgentChatMessage).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(siblings.startSibling).not.toHaveBeenCalled();
+    // The words come back into the project's draft, and so do the models.
+    act(() => useIdeThreadsStore.getState().newThread("p1"));
+    expect(await screen.findAllByTestId("thread-also-model")).toHaveLength(1);
+  });
+
+  it("gives the others the thread their message went to, not the one sent after it", async () => {
+    let accept = (_sent: { turn_id: string }) => {};
+    api.sendAgentChatMessage.mockImplementationOnce(() => new Promise((resolve) => { accept = resolve; }));
+    render(<ThreadView onScreen />);
+    await pick("openai-codex", "GPT-6.2 Astra");
+    await write("Task A");
+    await waitFor(() => expect(api.sendAgentChatMessage).toHaveBeenCalledTimes(1));
+    api.createAgentChatSession.mockResolvedValue(row("second"));
+    act(() => useIdeThreadsStore.getState().newThread("p1"));
+    await write("Task B");
+    await waitFor(() => expect(api.sendAgentChatMessage).toHaveBeenCalledTimes(2));
+    await act(async () => { accept({ turn_id: "t1" }); });
+    await waitFor(() => expect(siblings.startSibling).toHaveBeenCalled());
+    for (const [first, input] of siblings.startSibling.mock.calls) expect([first, input.text]).toEqual(["first", "Task A"]);
+  });
+
+  it("starts the next new thread with one model, and Escape does not take the message back", async () => {
+    render(<ThreadView onScreen />);
+    await pick("openai-codex", "GPT-6.2 Astra");
+    await write("Fix the login");
+    await waitFor(() => expect(siblings.startSibling).toHaveBeenCalled());
+    // The agent has the message and only thinks: a single thread would give it back now.
+    act(() => {
+      const { ingest } = useThreadChatStore.getState();
+      ingest({ seq: 1, ts_ms: Date.now(), kind: "user_message", payload: { text: "Fix the login" } });
+      ingest({ seq: 2, ts_ms: Date.now(), kind: "turn_started", payload: { turn_id: "t1", provider: "claude-api", model: "opus", runner: "claude-cli" } });
+    });
+    const cancel = vi.spyOn(useThreadChatStore.getState(), "cancel");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(cancel).not.toHaveBeenCalled();
+    expect((screen.getByTestId("thread-composer-input") as HTMLTextAreaElement).value).toBe("");
+    act(() => useIdeThreadsStore.getState().newThread("p1"));
+    await screen.findByTestId("thread-also-add");
+    expect(screen.queryByTestId("thread-also")).toBeNull();
   });
 
   it("names the model that did not start and lets the others work", async () => {

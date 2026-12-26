@@ -10,16 +10,22 @@ chat), so ``GET /sibling-access`` says beforehand which one a sibling gets.
 from __future__ import annotations
 
 import asyncio
-import threading
+from functools import partial
+from pathlib import Path
 from typing import Annotated, Any
 
+from anyio import CapacityLimiter
+from anyio.lowlevel import RunVar
+from anyio.to_thread import run_sync
 from fastapi import APIRouter, HTTPException, Query, Request
 from loguru import logger
 
 from dodaios.agent_chat.catalog import offers
 from dodaios.agent_chat.permissions import (
+    PLAN_MODES,
     allows_more,
     ladder_key,
+    mode_after_plan,
     normalize_permission,
     permission_modes,
 )
@@ -29,8 +35,19 @@ from dodaios.ui.web.agent_chat_routes.threads import post_message
 
 router = APIRouter()
 
-#: ``git worktree add`` locks the repository, and the siblings are asked for at once.
-_one_worktree = threading.Lock()
+#: The siblings are asked for at once, but ``git worktree add`` fails while another one
+#: holds the repository's config: one at a time. The project's setup can take minutes
+#: and runs side by side. Neither takes any of the app's shared worker threads.
+_limiters: RunVar[tuple[CapacityLimiter, CapacityLimiter]] = RunVar("sibling_limiters")
+
+
+def _turns() -> tuple[CapacityLimiter, CapacityLimiter]:
+    """This event loop's (worktree, setup) limiters, made on first use."""
+    pair = _limiters.get(None)
+    if pair is None:
+        pair = (CapacityLimiter(1), CapacityLimiter(4))
+        _limiters.set(pair)
+    return pair
 
 
 def _runner(provider: str, source: str, account: str) -> str:
@@ -42,22 +59,21 @@ def _runner(provider: str, source: str, account: str) -> str:
     return str(_r.resolve_runner(provider, surface="agent", account_id=seat))
 
 
-def _own_worktree(folder: str, base: str) -> str:
-    from dodaios.ui.web.agentic_ide_git_routes import PrepareRequest, prepare_checkout
+async def _own_worktree(folder: str, base: str) -> str:
+    from dodaios.ui.web.agentic_ide_git_routes import PrepareRequest, prepared_checkout
 
-    with _one_worktree:
-        made = prepare_checkout(
-            PrepareRequest(folder=folder, mode="new_worktree", branch="", base=base)
-        )
-    return str(made["folder"])
+    wanted = PrepareRequest(folder=folder, mode="new_worktree", branch="", base=base)
+    make = partial(prepared_checkout, wanted, run_setup=False)
+    return (await run_sync(make, limiter=_turns()[0])).folder
 
 
-def _drop_worktree(folder: str, path: str) -> None:
-    """Take back a worktree no agent has worked in."""
-    from dodaios.agentic_ide.git_ops import GitError, remove_worktree
+def _drop_worktree(folder: str, cwd: str) -> None:
+    """Take back a worktree no agent has worked in, with what its setup left there."""
+    from dodaios.agentic_ide.git_ops import GitError, remove_worktree, repo_root
 
     try:
-        remove_worktree(folder, path, delete_branch=True)
+        # A project can be a folder inside its repository; the worktree is the whole of it.
+        remove_worktree(folder, repo_root(Path(cwd)) or cwd, force=True, delete_branch=True)
     except GitError as exc:
         logger.warning("Sibling thread: its unused worktree stays: {}", exc)
 
@@ -71,16 +87,29 @@ def sibling_access(
     source: str,
     mode: str,
     provider: Annotated[list[str], Query(max_length=16)],
+    build: str = "",
     account: str = "",
 ) -> dict[str, dict[str, Any]]:
-    """Per provider the mode's ``label``, and whether it does ``more`` unasked than ``mode``."""
+    """Per provider the mode's own words, and whether it does ``more`` unasked than ``mode``.
+
+    In Plan that covers both steps: the plan, and the mode it is built in (``build``).
+    """
     first = ladder_key("agent", _runner(source, source, account))
     found: dict[str, dict[str, Any]] = {}
     for name in provider:
         ladder = ladder_key("agent", _runner(name, source, account))
-        picked = normalize_permission(ladder, mode, source=first)
-        label = next((row.label for row in permission_modes(ladder) if row.id == picked), picked)
-        found[name] = {"label": label, "more": allows_more(ladder, picked, first, mode)}
+        steps = [(normalize_permission(ladder, mode, source=first), mode)]
+        if steps[0][0] in PLAN_MODES:
+            then = normalize_permission(ladder, build, source=first) if build else ""
+            steps.append(
+                (mode_after_plan(ladder, "plan", then), mode_after_plan(first, "plan", build))
+            )
+        words = {row.id: row for row in permission_modes(ladder)}
+        found[name] = {
+            "label": " · ".join(words[picked].label for picked, _ in steps),
+            "description": "\n".join(words[picked].description for picked, _ in steps),
+            "more": any(allows_more(ladder, picked, first, than) for picked, than in steps),
+        }
     return found
 
 
@@ -91,6 +120,7 @@ def sibling_access(
 )
 async def start_sibling(session_id: str, body: SiblingBody, request: Request) -> dict[str, Any]:
     from dodaios.agent_chat.mid_thread_switch import carried_permissions
+    from dodaios.agentic_ide.git_ops import setup_worktree
 
     svc = await _r._async_service(request)
     source = svc.store.get_session(session_id)
@@ -106,23 +136,25 @@ async def start_sibling(session_id: str, body: SiblingBody, request: Request) ->
         _runner(source.provider, source.provider, source.account_id),
         _runner(provider, source.provider, source.account_id),
     )
-    cwd = await asyncio.to_thread(_own_worktree, body.folder, body.base)
-    sibling = await asyncio.to_thread(
-        svc.create_session,
-        provider=provider,
-        model=body.model.strip(),
-        effort=source.effort,
-        cwd=cwd,
-        permission_mode=permission,
-        build_mode=build,
-        surface="agent",
-        account_id=source.account_id if provider == source.provider else "",
-    )
+    cwd = await _own_worktree(body.folder, body.base)
+    sibling = None
     try:
+        await run_sync(setup_worktree, cwd, limiter=_turns()[1])
+        sibling = await asyncio.to_thread(
+            svc.create_session,
+            provider=provider,
+            model=body.model.strip(),
+            effort=source.effort,
+            cwd=cwd,
+            permission_mode=permission,
+            build_mode=build,
+            surface="agent",
+            account_id=source.account_id if provider == source.provider else "",
+        )
         sent = await post_message(sibling.session_id, body, request)
-    except HTTPException:
-        # No agent has seen it, so there is nothing to keep.
-        await asyncio.to_thread(svc.store.delete_session, sibling.session_id)
+    except Exception:  # broad-except: whatever it was goes on up; no agent has seen the thread
+        if sibling is not None:
+            await asyncio.to_thread(svc.store.delete_session, sibling.session_id)
         await asyncio.to_thread(_drop_worktree, body.folder, cwd)
         raise
     d: dict[str, Any] = sibling.to_dict()

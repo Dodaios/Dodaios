@@ -11,7 +11,7 @@ Prefix ``/api/agent-chat``:
     PATCH  /sessions/{id}                    title/provider/model/effort/cwd/permission_mode
     DELETE /sessions/{id}
     POST   /sessions/{id}/messages           {text, attachments} -> starts a turn
-    GET    /sibling-access?source=&mode=&account=&provider=  the access mode each
+    GET    /sibling-access?source=&mode=&build=&account=&provider=  the access mode each
                                              sibling would get
     POST   /sessions/{id}/siblings           {provider, model, folder, base, text,
                                              attachments} -> the same first message for

@@ -143,11 +143,9 @@ export function ThreadView({ onScreen, column }: {
   const originatingProject = project?.id;
   const also = useAlsoModels({ enabled: isDraft && inRepo && !draft.computerId, project, base });
   const ownWorktree = also.count > 0 || checkout === "worktree";
-  const noteFirst = also.created;
   const rememberCreated = useCallback((created: AgentChatSession) => {
-    noteFirst(created);
     if (originatingProject) useIdeThreadsStore.getState().rememberProject(created.session_id, originatingProject);
-  }, [originatingProject, noteFirst]);
+  }, [originatingProject]);
 
   // The terminal drawer and its caption toggle open shells in this folder.
   useEffect(() => { if (!column && !covered && onScreen) useThreadTerminalsStore.getState().setFolder(folder); }, [column, covered, onScreen, folder]);

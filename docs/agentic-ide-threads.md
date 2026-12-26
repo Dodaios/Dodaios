@@ -406,15 +406,19 @@ marks the pull request ready or merges it.
 - **One message, several models:** the plus beside a new thread's model pick
   adds up to three further models, also the same one again. A bar above the
   composer lists them. Sending starts one thread per model, each in a git
-  worktree of its own from the same branch, and shows them side by side; every
-  one is an ordinary thread from then on. The first model's thread starts
-  first: when that fails, no other starts and the words come back. A further
+  worktree of its own from the same branch, and shows them side by side as far
+  as columns are free (four in all; the list holds every one). Each is an
+  ordinary thread from then on. Attached files are copied into each worktree.
+  The first model's thread starts first: when that fails, no other starts, and
+  the words come back with the picked models. A further
   model that cannot start leaves neither thread nor worktree, and a message
   names it. The backend starts them, so closing the window afterwards loses
   none. They take over the first thread's effort and its access mode, or the
   closest one their agent has. Not every coding CLI has one as strict (some
   cannot ask back in a chat), so the bar says which one each gets, in amber
-  when it does more without asking than the one picked. Escape does not take
+  when it does more without asking than the one picked, whatever the mode is
+  called, or when its access could not be read. In Plan it names the plan and
+  the mode it is built in. Escape does not take
   back a message that went to several. Offered in a Git repository on this
   computer only; it works for every coding agent, whatever its CLI
   (`agent_chat_routes/siblings.py`, `threads/AlsoModels.tsx`).

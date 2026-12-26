@@ -15,6 +15,8 @@ export interface SiblingInput {
 /** The access mode a further model gets for the one picked, and whether it does more without asking. */
 export interface SiblingAccess {
   label: string;
+  /** What the mode does, in the words of the access menu. */
+  description: string;
   more: boolean;
 }
 
@@ -36,8 +38,8 @@ export async function startSibling(sessionId: string, input: SiblingInput): Prom
 }
 
 export async function fetchSiblingAccess(
-  first: { provider: string; permissionMode: string; accountId?: string }, providers: readonly string[], signal?: AbortSignal,
+  first: { provider: string; permissionMode: string; buildMode?: string; accountId?: string }, providers: readonly string[], signal?: AbortSignal,
 ): Promise<Record<string, SiblingAccess>> {
-  const query = new URLSearchParams([["source", first.provider], ["mode", first.permissionMode], ["account", first.accountId ?? ""], ...providers.map((id) => ["provider", id])]);
+  const query = new URLSearchParams([["source", first.provider], ["mode", first.permissionMode], ["build", first.buildMode ?? ""], ["account", first.accountId ?? ""], ...providers.map((id) => ["provider", id])]);
   return read(await fetch(`/api/agent-chat/sibling-access?${query}`, { cache: "no-store", signal }));
 }

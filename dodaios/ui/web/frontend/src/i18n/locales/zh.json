@@ -12141,6 +12141,7 @@
       "hint": "每个模型都有自己的线程和自己的 Git worktree",
       "remove": "移除 {model}",
       "more_access": "该智能体没有与所选模式同样严格的模式，因此询问较少",
+      "access_unknown": "访问权限未知",
       "starting": "同时启动：{models}",
       "failed": "{model} 未启动：{reason}"
     }

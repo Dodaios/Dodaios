@@ -811,6 +811,13 @@ def _worktree_setup_message(target: Path, main_root: Path, name: str) -> str:
     return f"Created a worktree for {name}."
 
 
+def setup_worktree(folder: str | Path) -> None:
+    """Run the project's setup in a worktree that :func:`prepare` made without it."""
+    root = repo_root(_folder(folder))
+    if root is not None:
+        _worktree_setup_message(root, Path(_layout(root).main_root or root), root.name)
+
+
 def prepare(
     folder: str | Path, mode: PrepareMode, *, branch: str = "", base: str = "",
     run_setup: bool = True,

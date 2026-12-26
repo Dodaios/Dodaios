@@ -12141,6 +12141,7 @@
       "hint": "Cada modelo recebe seu próprio thread e seu próprio worktree do Git",
       "remove": "Remover {model}",
       "more_access": "Este agente não tem um modo tão restrito quanto o escolhido, por isso pergunta menos",
+      "access_unknown": "Acesso desconhecido",
       "starting": "Também iniciando: {models}",
       "failed": "{model} não iniciou: {reason}"
     }
