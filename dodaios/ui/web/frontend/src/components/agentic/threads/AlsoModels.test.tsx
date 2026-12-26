@@ -137,6 +137,14 @@ describe("one first message for several models", () => {
     expect(access.className).toContain("text-warning");
   });
 
+  it("asks for both steps of a plan", async () => {
+    render(<ThreadView onScreen />);
+    await screen.findByTestId("thread-also-add");
+    await act(async () => { await useThreadChatStore.getState().setDraft({ permissionMode: "plan", buildMode: "default" }); });
+    await pick("openai-codex", "GPT-6.2 Astra");
+    await waitFor(() => expect(siblings.fetchSiblingAccess.mock.lastCall?.[0]).toMatchObject({ permissionMode: "plan", buildMode: "default" }));
+  });
+
   it("says when the access of a model could not be read", async () => {
     siblings.fetchSiblingAccess.mockRejectedValue(new Error("offline"));
     render(<ThreadView onScreen />);
@@ -182,6 +190,60 @@ describe("one first message for several models", () => {
     await act(async () => { accept({ turn_id: "t1" }); });
     await waitFor(() => expect(siblings.startSibling).toHaveBeenCalled());
     for (const [first, input] of siblings.startSibling.mock.calls) expect([first, input.text]).toEqual(["first", "Task A"]);
+  });
+
+  it("sends the next new thread's message to nobody the person did not pick for it", async () => {
+    let accept = (_sent: { turn_id: string }) => {};
+    api.sendAgentChatMessage.mockImplementationOnce(() => new Promise((resolve) => { accept = resolve; }));
+    render(<ThreadView onScreen />);
+    await pick("openai-codex", "GPT-6.2 Astra");
+    await write("Task A");
+    await waitFor(() => expect(api.sendAgentChatMessage).toHaveBeenCalledTimes(1));
+    api.createAgentChatSession.mockResolvedValue(row("second"));
+    act(() => useIdeThreadsStore.getState().newThread("p1"));
+    expect(screen.queryByTestId("thread-also")).toBeNull();
+    await write("Task B");
+    await waitFor(() => expect(api.sendAgentChatMessage).toHaveBeenCalledTimes(2));
+    expect(siblings.startSibling).not.toHaveBeenCalled();
+    await act(async () => { accept({ turn_id: "t1" }); });
+    await waitFor(() => expect(siblings.startSibling).toHaveBeenCalledTimes(1));
+    expect(siblings.startSibling.mock.calls[0]).toMatchObject(["first", { text: "Task A" }]);
+  });
+
+  it.each([["accepted", true], ["refused", false]])("keeps what was picked meanwhile for the next thread when the first message is %s", async (_how, accepted) => {
+    const other = { ...project, id: "p2", path: "/other", name: "Other" } as IdeProject;
+    useIdeProjectsStore.setState({ projects: [project, other] });
+    let settle = () => {};
+    api.sendAgentChatMessage.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      settle = () => (accepted ? resolve({ turn_id: "t1" }) : reject(new Error("not signed in")));
+    }));
+    render(<ThreadView onScreen />);
+    await pick("openai-codex", "GPT-6.2 Astra");
+    await write("Task A");
+    await waitFor(() => expect(api.sendAgentChatMessage).toHaveBeenCalledTimes(1));
+    act(() => useIdeThreadsStore.getState().newThread("p2"));
+    await pick("claude-api", "Sonnet 5.6");
+    await act(async () => { settle(); });
+    expect(screen.getAllByTestId("thread-also-model").map((chip) => chip.textContent)).toEqual([expect.stringContaining("Sonnet 5.6")]);
+    expect(screen.getByTestId("thread-worktree-toggle").getAttribute("aria-pressed")).toBe("true");
+    // They belong to that project's draft.
+    act(() => useIdeThreadsStore.getState().newThread("p1"));
+    await waitFor(() => expect(git.inspectGit).toHaveBeenLastCalledWith("/repo", expect.anything()));
+    await screen.findByTestId("thread-also-add");
+    // The refused message's own model is back only where nothing was picked since.
+    expect(screen.queryByText("Sonnet 5.6")).toBeNull();
+  });
+
+  it("opens no column beside a team thread", async () => {
+    let arrive = (_thread: AgentChatSession) => {};
+    siblings.startSibling.mockImplementation(() => new Promise<AgentChatSession>((resolve) => { arrive = resolve; }));
+    render(<ThreadView onScreen />);
+    await pick("openai-codex", "GPT-6.2 Astra");
+    await write("Fix the login");
+    await waitFor(() => expect(siblings.startSibling).toHaveBeenCalled());
+    act(() => useIdeThreadsStore.getState().openTeam("team-1", "p1"));
+    await act(async () => { arrive(row("also-gpt")); });
+    expect(useIdeThreadsStore.getState().split).toEqual([]);
   });
 
   it("starts the next new thread with one model, and Escape does not take the message back", async () => {

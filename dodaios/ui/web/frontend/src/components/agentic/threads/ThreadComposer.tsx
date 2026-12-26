@@ -344,8 +344,7 @@ export function ThreadComposer({
   tray,
   handover,
   subagentModel = "",
-  onScreen = true,
-  fanOut,
+  onScreen = true, fanOut,
 }: {
   /** Which thread the box is typing for — the session id, or `draft:<project>`. */
   threadKey: string;
@@ -745,8 +744,9 @@ export function ThreadComposer({
     const before = chat.getState();
     const message: SentMessage = { text: typedText, quotes: takenQuotes, browserAnnotations: takenAnnotations, fileComments: takenFileComments, debugContext: takenDebug, files: held, sentMs: Date.now(), sessionId: before.activeSessionId, afterSeq: before.timeline.lastSeq };
     keepSent(message);
+    const others = fanOut?.take();
     const sent = await dispatch(text, attachments, message);
-    if (sent && fanOut?.send(message.sessionId, text, attachments)) keepSent(null); // Escape cannot take it back from several agents.
+    if (others?.(sent, message.sessionId, text, attachments)) keepSent(null); // Escape cannot take it back from several agents.
     if (!sent) {
       // It never reached the agent: the words, quotes, annotations, and files come back, in
       // a new thread's draft and in an open thread alike.

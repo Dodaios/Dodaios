@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import time
 from collections.abc import Iterator
@@ -357,6 +358,29 @@ def test_a_failed_start_never_takes_somebody_elses_worktree(
     chat.ask(chat.first(), repo / "web", "openai-codex", base="crafted")
     assert (theirs / "web" / "unsaved.txt").read_text(encoding="utf-8") == "their work"
     assert git(repo, "worktree", "list").count("\n") == 1
+
+
+def test_every_worktree_gets_the_projects_setup(chat: Chat, repo: Path) -> None:
+    """A sibling's worktree is set up like one made with the "New worktree" switch."""
+    (repo / "dodaios.json").write_text(
+        json.dumps({"setup": ["git config --worktree setup.ran yes"]}), encoding="utf-8"
+    )
+    git(repo, "config", "extensions.worktreeConfig", "true")
+    git(repo, "add", "dodaios.json")
+    git(repo, "commit", "-q", "-m", "setup")
+    switched = git_routes.prepare_checkout(NEW_WORKTREE(folder=str(repo)))["folder"]
+    sibling = chat.ask(chat.first(), repo, "openai-codex").json()["cwd"]
+    for folder in (switched, sibling):
+        assert git(Path(folder), "config", "--worktree", "setup.ran") == "yes"
+
+
+def test_a_thread_on_another_computer_gets_no_local_file(chat: Chat, repo: Path) -> None:
+    (repo / "notes.txt").write_text("mine", encoding="utf-8")
+    worktree = git_routes.prepare_checkout(NEW_WORKTREE(folder=str(repo)))["folder"]
+    away = chat.first(cwd=worktree, computer_id="build-box")
+    message = {"text": "Read it", "attachments": [{"reference": "@notes.txt", "folder": str(repo)}]}
+    chat.http.post(f"/api/agent-chat/sessions/{away}/messages", json=message)
+    assert not (Path(worktree) / "notes.txt").exists()
 
 
 def test_worktrees_are_made_one_at_a_time(

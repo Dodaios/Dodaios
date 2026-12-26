@@ -933,7 +933,7 @@ def _bring_files_along(svc: Any, session_id: str, attachments: list[dict[str, An
         return
     try:
         bring_along(session.cwd, attachments)
-    except DropError as exc:
+    except (DropError, OSError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 

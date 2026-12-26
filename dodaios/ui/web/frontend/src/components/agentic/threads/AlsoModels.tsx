@@ -25,9 +25,18 @@ const NONE: readonly Pick[] = [];
 export interface FanOut {
   /** The plus beside the composer's own model pick. */
   add: ReactNode;
-  /** Thread `sessionId` of the first model has the message: now the others get it. True when there are others. */
-  send: (sessionId: string | null, text: string, attachments: ChatAttachment[]) => boolean;
+  /**
+   * The message goes out: its further models leave the draft with its words, so
+   * the next new thread starts without them. The answer is told how it went.
+   */
+  take: () => Settle;
 }
+
+/**
+ * `sent`: thread `sessionId` of the first model has the message, now the others
+ * get it; true when there are others. Otherwise they come back into the draft.
+ */
+type Settle = (sent: boolean, sessionId: string | null, text: string, attachments: ChatAttachment[]) => boolean;
 
 /**
  * The same first message for several models. Each further model gets a thread
@@ -48,7 +57,6 @@ export function useAlsoModels({ enabled, project, base }: {
   const connections = chat((state) => state.connections);
   const liveModels = chat((state) => state.liveModels);
   const agents = useMemo(() => threadAgents(catalog ? joinProviderOptions(catalog.providers, connections) : []), [catalog, connections]);
-  // Kept like the draft's words until they are sent: a refused message comes back with its models.
   const projectId = project?.id ?? "";
   const [chosen, setChosen] = useState<{ projectId: string; picks: readonly Pick[] }>({ projectId: "", picks: NONE });
   const picks = enabled && chosen.projectId === projectId ? chosen.picks : NONE;
@@ -79,9 +87,18 @@ export function useAlsoModels({ enabled, project, base }: {
     return model ? shortModelLabel(model, agentName(agent)) : agentName(agent);
   };
 
-  const send = (sessionId: string | null, text: string, attachments: ChatAttachment[]): boolean => {
+  const take = (): Settle => {
+    if (picks.length) choose(NONE);
+    return (sent, ...message) => {
+      if (sent) return start(...message);
+      // Never over models picked since.
+      if (picks.length) setChosen((now) => (now.picks.length ? now : { projectId, picks }));
+      return false;
+    };
+  };
+
+  const start = (sessionId: string | null, text: string, attachments: ChatAttachment[]): boolean => {
     if (!picks.length || !project || !sessionId) return false;
-    choose(NONE);
     const { pushToast } = useEventStore.getState();
     pushToast("info", fill(t("ide_threads.also.starting"), { models: picks.map(nameOf).join(", ") }));
     void Promise.all(picks.map(async (pick) => {
@@ -129,5 +146,5 @@ export function useAlsoModels({ enabled, project, base }: {
     })}
   </div> : null;
 
-  return { count: picks.length, add, tray, send };
+  return { count: picks.length, add, tray, take };
 }
