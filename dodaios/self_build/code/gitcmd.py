@@ -36,9 +36,10 @@ def run(
     *,
     timeout: float = GIT_TIMEOUT_S,
     env: Mapping[str, str] | None = None,
+    stdin: str | None = None,
 ) -> Result:
-    """Run ``argv`` in ``cwd``. Never raises: a missing program or a timeout is a
-    non-zero :class:`Result` whose ``err`` says which."""
+    """Run ``argv`` in ``cwd``, with ``stdin`` as its input when given. Never raises: a
+    missing program or a timeout is a non-zero :class:`Result` whose ``err`` says which."""
     child = dict(os.environ if env is None else env)
     # Never wait on a credential or editor prompt nobody can see.
     child["GIT_TERMINAL_PROMPT"] = "0"
@@ -56,6 +57,7 @@ def run(
             check=False,
             env=child,
             creationflags=NO_WINDOW_CREATIONFLAGS,
+            input=stdin,
         )
     except FileNotFoundError:  # reported in the Result, which every caller checks
         return Result(127, "", f"{argv[0]} is not installed")
@@ -66,15 +68,20 @@ def run(
     return Result(done.returncode, done.stdout or "", done.stderr or "")
 
 
-def git(args: Sequence[str], cwd: str | Path, *, timeout: float = GIT_TIMEOUT_S) -> Result:
+def git(
+    args: Sequence[str],
+    cwd: str | Path,
+    *,
+    timeout: float = GIT_TIMEOUT_S,
+    stdin: str | None = None,
+) -> Result:
     # core.longpaths: a worktree under a deep project folder holds paths past
     # Windows' 260 characters (a test run's __pycache__); without it git could
     # not remove the worktree. Other platforms ignore the setting.
-    return run(
-        ["git", "-c", "core.quotepath=off", "-c", "core.longpaths=true", *args],
-        cwd,
-        timeout=timeout,
-    )
+    argv = ["git", "-c", "core.quotepath=off", "-c", "core.longpaths=true", *args]
+    if stdin is None:
+        return run(argv, cwd, timeout=timeout)
+    return run(argv, cwd, timeout=timeout, stdin=stdin)
 
 
 def out(args: Sequence[str], cwd: str | Path) -> str:

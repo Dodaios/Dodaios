@@ -153,6 +153,18 @@ def test_declared_commands_per_language(
     assert reachable.declared_commands(tree) == [Surface("command", path, expected)]
 
 
+def test_a_ruby_command_is_a_desc_that_opens_its_line(tmp_path: Path) -> None:
+    """A command-line program in Ruby names a command with ``desc`` at the start of a
+    line. ``long_desc`` and a ``desc`` in a comment hold the same words and name none."""
+    lines = [
+        '  desc "export FILE", "Export the notes"',
+        '  long_desc "Writes every note to FILE"',
+        '  # desc "hidden", "An old command"',
+    ]
+    tree = tree_of(tmp_path, {"cli.rb": "\n".join(lines) + "\n"})
+    assert reachable.declared_commands(tree) == [Surface("command", "cli.rb", "export")]
+
+
 def test_settings_are_the_top_level_names_of_settings_files(tmp_path: Path) -> None:
     tree = tree_of(
         tmp_path,
@@ -320,6 +332,75 @@ def test_a_git_failure_is_never_read_as_nothing_found(
     monkeypatch.undo()
     # No match at all is an answer, and an empty one.
     assert reachable.routes(Tree(tree.folder, tree.rev).within(["a.md"])) == []
+
+
+#: A README and a guide (read whole and by git grep), a route, and a file no collector reads.
+PARTIAL = {
+    "README.md": "# Tool\n\n```sh\ntool export --all\n```\n",
+    "docs/guide.md": "# Guide\n",
+    "main.go": 'mux.HandleFunc("GET /boards", b)\n',
+    "assets/logo.svg": "<svg/>\n",
+}
+
+
+def drop_object(tree: Tree, path: str) -> None:
+    """Delete the blob of ``path`` from the store, as a partial clone lacks it until it
+    is fetched, or a damaged store lost it."""
+    oid = tree.oid(path)
+    loose = Path(tree.folder) / ".git" / "objects" / oid[:2] / oid[2:]
+    loose.chmod(0o644)  # git writes its objects read-only
+    loose.unlink()
+
+
+def test_a_file_git_cannot_read_is_unreadable_only_when_a_collector_needs_it(
+    tmp_path: Path,
+) -> None:
+    """Read as "too large" or "no line matched", a README or a guide git could not read
+    declared nothing, and every claim on it went stale. A blob no collector reads costs
+    nothing."""
+    tree = tree_of(tmp_path, PARTIAL)
+    everything = reachable.collect(tree)
+    assert texts(everything) == ["tool export --all", "GET /boards", "Tool", "Guide"]
+    drop_object(tree, "assets/logo.svg")
+    assert reachable.collect(Tree(tree.folder, tree.rev)) == everything
+
+    drop_object(tree, "docs/guide.md")  # git grep reads it, and goes on with the others
+    lacking = Tree(tree.folder, tree.rev)
+    with pytest.raises(Unreadable, match="git grep"):
+        reachable.doc_headings(lacking)
+    with pytest.raises(Unreadable, match="git grep"):
+        reachable.declared_in(lacking, ["docs/guide.md"])
+    assert texts(reachable.routes(lacking)) == ["GET /boards"]
+
+    drop_object(tree, "README.md")  # read whole
+    with pytest.raises(Unreadable, match="README.md"):
+        reachable.readme_commands(Tree(tree.folder, tree.rev))
+
+
+def test_only_the_files_a_collector_reads_are_asked_for_their_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """git reads a blob to tell its size, and fetches one a partial clone lacks: the
+    listing of the tree asks for no size, and a file no collector reads is never sized."""
+    tree = tree_of(tmp_path, PARTIAL)
+    asked: list[tuple[list[str], str]] = []
+    real = gitcmd.git
+
+    def watched(args: list[str], cwd: Any, **kwargs: Any) -> gitcmd.Result:
+        asked.append((list(args), str(kwargs.get("stdin") or "")))
+        return real(args, cwd, **kwargs)
+
+    monkeypatch.setattr(gitcmd, "git", watched)
+    assert texts(reachable.collect(Tree(tree.folder, tree.rev))) == [
+        "tool export --all",
+        "GET /boards",
+        "Tool",
+        "Guide",
+    ]
+    listings = [args for args, _ in asked if "ls-tree" in args]
+    assert len(listings) == 1 and not {"-l", "--long"} & set(listings[0])
+    sized = {oid for args, stdin in asked if "--batch-check" in args for oid in stdin.split()}
+    assert sized == {tree.oid(path) for path in ("README.md", "docs/guide.md", "main.go")}
 
 
 def test_a_manifest_nested_too_deep_declares_nothing_and_stops_nothing(tmp_path: Path) -> None:

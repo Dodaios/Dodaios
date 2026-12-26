@@ -42,7 +42,7 @@ import asyncio
 import json
 import math
 import re
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -334,9 +334,37 @@ def _words(text: str) -> frozenset[str]:
     return frozenset(found)
 
 
-#: Where a sentence or a line ends: a full stop, question or exclamation mark before a
-#: space, the same marks as Chinese and Japanese write them, or a line break.
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+|(?<=[\u3002\uff01\uff1f])|\n")
+#: Where a sentence or a line may end: a full stop, question or exclamation mark before
+#: a space (:func:`_ends` tells whether it does), the same marks as Chinese and Japanese
+#: write them, or a line break.
+_SENTENCE_END = re.compile(r"[.!?]\s+|[\u3002\uff01\uff1f]|\n")
+#: The end of a word written with a stop after each letter ("e.g", "z.B"), up to its
+#: last stop: an abbreviation, whatever follows it.
+_DOTTED = re.compile(r"(?:^|\W)[^\W\d_]\.[^\W\d_]$")
+
+
+def _ends(text: str, mark: re.Match[str]) -> bool:
+    """Whether ``mark`` ends a sentence. A stop before a space does unless the next word
+    starts with a small letter ("e.g. the team lead", "etc. from the trash") or it closes
+    a dotted abbreviation ("z.B. Notizen"); a line break always does."""
+    found = mark.group()
+    if found[0] not in ".!?" or "\n" in found:
+        return True
+    if text[mark.end() : mark.end() + 1].islower():
+        return False
+    stop = mark.start()
+    return found[0] != "." or not _DOTTED.search(text[max(0, stop - 4) : stop])
+
+
+def _sentences(text: str) -> Iterator[str]:
+    """The sentences and lines of ``text`` in order, each with its closing mark, read
+    once from the start: a sentence costs only the text up to its end."""
+    start = 0
+    for mark in _SENTENCE_END.finditer(text):
+        if _ends(text, mark):
+            yield text[start : mark.start() + len(mark.group().rstrip())]
+            start = mark.end()
+    yield text[start:]
 
 
 def _job_sentence(text: str) -> str:
@@ -346,7 +374,7 @@ def _job_sentence(text: str) -> str:
     A title, a candidate's opening sentence, one line: what is proposed comes first.
     What a page goes on to mention in passing ("share it with the team, export it to
     a file") is not what it proposes, and a page holds such words for many entries."""
-    for sentence in _SENTENCE_END.split(text):
+    for sentence in _sentences(text):
         sentence = " ".join(sentence.split())
         if len(sentence) > JOB_LIMIT:  # cut at a space where there is one
             head = sentence[: JOB_LIMIT + 1]
@@ -430,13 +458,17 @@ class CapabilityMap:
             aliases=[str(x) for x in _loads(row[11], []) if isinstance(x, str)],
         )
 
-    def entries(self, project: str, *, states: tuple[str, ...] = LISTED) -> list[Entry]:
-        """A project's entries in ``states``, by area and then in the order they were found."""
+    def entries(
+        self, project: str, *, states: tuple[str, ...] = LISTED, by_area: bool = True
+    ) -> list[Entry]:
+        """A project's entries in ``states`` in the order they were added, by area first
+        unless ``by_area`` is false."""
         marks = ", ".join("?" for _ in states)
+        order = "area, n" if by_area else "n"
         with self._lock:
             rows = self._conn.execute(
                 f"SELECT {_COLS} FROM capabilities WHERE project = ? AND state IN ({marks})"  # noqa: S608 - fixed columns, bound values
-                " ORDER BY area, n",
+                f" ORDER BY {order}",
                 (project, *states),
             ).fetchall()
         return [self._entry(row) for row in rows]
@@ -464,15 +496,17 @@ class CapabilityMap:
         entry holds a lot, and one no entry holds (what a new job brings) the most: so
         a sentence about a new job that mentions an existing one in passing is far from
         it, and a short entry the sentence holds in full is not a match for that alone.
-        Equal scores keep the entry found first in front, so a check of a later
-        revision never reorders them. Scored in Python over the project's list, so
+        Equal scores keep the entry added first in front, whatever its area or its time
+        says (two added in one millisecond have equal times, and a clock can step back),
+        so a check of a later revision never reorders them. Scored in Python, so
         every SQLite build answers the same. Current and stale entries are both
         returned (``state`` tells them apart): whether a vanished capability still
         counts is the caller's decision."""
         query = _words(_job_sentence(text))
         if not query or limit <= 0:
             return []
-        bags = [(entry, _words(f"{entry.job} {entry.area}")) for entry in self.entries(project)]
+        entries = self.entries(project, by_area=False)
+        bags = [(entry, _words(f"{entry.job} {entry.area}")) for entry in entries]
         held: dict[str, int] = {}
         for _, bag in bags:
             for word in bag:
@@ -492,8 +526,7 @@ class CapabilityMap:
             score = 2 * sum(weight(w) for w in shared) / (asked + sum(weight(w) for w in bag))
             if score >= NEAREST_FLOOR:
                 found.append(Near(entry, round(score, 3)))
-        # Stable: equal scores and times stay in the list's order (area, then as found).
-        found.sort(key=lambda near: (-near.score, near.entry.created_ms))
+        found.sort(key=lambda near: -near.score)  # stable: equal scores as they were added
         return found[: int(limit)]
 
     # ------------------------------------------------------------ writing

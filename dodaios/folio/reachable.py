@@ -13,9 +13,11 @@ language no pattern knows yields a shorter list, never an error.
 
 Only the committed tree is read, through ``git ls-tree``, ``git grep`` and
 ``git cat-file`` at a fixed revision: never the person's working tree, and no
-file is read whole unless it is a README or a manifest. When git cannot read
-the tree (a timeout, a missing object, no git at all) :class:`Unreadable` is
-raised: an empty answer always means "nothing there", never "could not look".
+file is read whole unless it is a README or a manifest. Only a file a collector
+may read is asked for its size, never every file of the tree. When git cannot
+read what a collector needs (a timeout, a missing object, no git at all)
+:class:`Unreadable` is raised: an empty answer always means "nothing there",
+never "could not look".
 
 What one survey holds in memory is bounded whatever the repository commits: a
 file larger than :data:`FILE_BYTES` is not read, nor one in which more than
@@ -70,6 +72,8 @@ _ARGS_CHARS: Final[int] = 24_000
 _BINARY_PROBE: Final[int] = 8_000
 _TEXT_LIMIT: Final[int] = 140
 _SHA = re.compile(r"[0-9a-f]{40,64}")
+#: A line git prints on standard error when it could not do part of what it was asked.
+_GIT_ERROR = re.compile(r"^(error|fatal):", re.MULTILINE)
 
 #: Folders whose files are not the product: dependencies, build output, tests.
 _SKIPPED_DIRS: Final[frozenset[str]] = frozenset(
@@ -128,9 +132,11 @@ class Tree:
     def __init__(self, folder: str | Path, rev: str) -> None:
         self.folder = str(folder)
         self.rev = rev if _SHA.fullmatch(rev) else ""
-        #: Every entry of the tree, tests and all: path -> (object type, object id, size
-        #: in bytes; -1 where git gives none, as for a submodule).
-        self._listing: dict[str, tuple[str, str, int]] | None = None
+        #: Every entry of the tree, tests and all: path -> (object type, object id).
+        self._listing: dict[str, tuple[str, str]] | None = None
+        #: Object id -> size in bytes, of the files a collector may read only
+        #: (:meth:`_sized`); a view shares it with the tree it was made from.
+        self._sizes: dict[str, int] = {}
         self._paths: list[str] | None = None
         #: A view on some files only (:meth:`within`); ``None`` is the whole tree.
         self._scope: frozenset[str] | None = None
@@ -140,21 +146,52 @@ class Tree:
         self._list()
         return self
 
-    def _list(self) -> dict[str, tuple[str, str, int]]:
+    def _list(self) -> dict[str, tuple[str, str]]:
         if self._listing is None:
-            listing: dict[str, tuple[str, str, int]] = {}
+            listing: dict[str, tuple[str, str]] = {}
             if self.rev:
-                result = gitcmd.git(["ls-tree", "-r", "-l", "-z", self.rev], self.folder)
+                # No sizes here (``-l``): git would read every blob of the tree for them,
+                # fetch each one a partial clone lacks, and print a size for none it lacks.
+                result = gitcmd.git(["ls-tree", "-r", "-z", self.rev], self.folder)
                 if not result.ok:
                     raise Unreadable(f"git ls-tree {self.rev[:12]}: {result.tail(300)}")
                 for row in result.out.split("\0"):
                     meta, tab, path = row.partition("\t")
                     parts = meta.split()
-                    if tab and path and len(parts) == 4:
-                        size = int(parts[3]) if parts[3].isdigit() else -1
-                        listing[path] = (parts[1], parts[2], size)
+                    if tab and path and len(parts) == 3:
+                        listing[path] = (parts[1], parts[2])
             self._listing = listing
         return self._listing
+
+    def _sized(self, paths: Iterable[str]) -> dict[str, int]:
+        """Path -> size in bytes of each file of ``paths``, read in one ``git cat-file
+        --batch-check`` for those not yet known. Only files a collector may read are
+        sized: a blob git does not hold (a partial clone, a damaged store) is
+        :class:`Unreadable` when a collector needs it, and costs nothing otherwise."""
+        listing = self._list()
+        blobs = {path: listing[path][1] for path in paths if self._blob(path)}
+        unknown = sorted({oid for oid in blobs.values() if oid not in self._sizes})
+        if unknown:
+            result = gitcmd.git(
+                ["cat-file", "--batch-check"], self.folder, stdin="".join(f"{o}\n" for o in unknown)
+            )
+            if not result.ok:
+                raise Unreadable(f"git cat-file at {self.rev[:12]}: {result.tail(300)}")
+            for line in result.out.splitlines():
+                oid, kind, size = (line.split(" ") + ["", ""])[:3]
+                if kind == "blob" and size.isdigit():
+                    self._sizes[oid] = int(size)
+            lost = sorted(path for path, oid in blobs.items() if oid not in self._sizes)
+            if lost:
+                raise Unreadable(
+                    f"git cannot read {', '.join(lost[:3])} at {self.rev[:12]}: {result.tail(300)}"
+                )
+        return {path: self._sizes[oid] for path, oid in blobs.items()}
+
+    def _blob(self, path: str) -> bool:
+        """Whether ``path`` is a file (not a submodule) of the view."""
+        in_view = self._scope is None or path in self._scope
+        return in_view and self._list().get(path, ("", ""))[0] == "blob"
 
     @property
     def paths(self) -> list[str]:
@@ -163,7 +200,7 @@ class Tree:
             scope = self._scope
             self._paths = sorted(
                 path
-                for path, (kind, _, _) in self._list().items()
+                for path, (kind, _) in self._list().items()
                 if kind == "blob" and product_path(path) and (scope is None or path in scope)
             )
         return self._paths
@@ -175,14 +212,12 @@ class Tree:
     def oid(self, path: str) -> str:
         """The object id of ``path`` at this revision, ``""`` when it is not there. Equal
         ids mean equal bytes: what a file declared, it still declares."""
-        return self._list().get(path, ("", "", -1))[1]
+        return self._list().get(path, ("", ""))[1]
 
     def readable(self, path: str) -> bool:
         """Whether ``path`` is a file of the view small enough to be read
         (:data:`FILE_BYTES`). A larger one is still a file of the tree."""
-        kind, _, size = self._list().get(path, ("", "", -1))
-        in_view = self._scope is None or path in self._scope
-        return kind == "blob" and in_view and 0 <= size <= FILE_BYTES
+        return self._blob(path) and self._sized([path])[path] <= FILE_BYTES
 
     def within(self, paths: Iterable[str]) -> Tree:
         """The same revision, seen through ``paths`` only: every collector run on the view
@@ -193,6 +228,7 @@ class Tree:
             raise ValueError(f"a view holds at most {FILES_READ} files, not {len(scope)}")
         view = Tree(self.folder, self.rev)
         view._listing = self._list()
+        view._sizes = self._sizes
         view._scope = scope
         return view
 
@@ -230,15 +266,17 @@ class Tree:
 
     def _git_grep(self, mode: str, pattern: str, specs: Sequence[str], literal: bool) -> str:
         """The output of ``git grep`` in ``mode`` (``-c`` counts, ``-n`` lines); ``""``
-        when no line matched, :class:`Unreadable` when git failed."""
+        when no line matched, :class:`Unreadable` when git failed, also on a file it could
+        not read while it went on with the others (an error, not a warning, said so)."""
         prefix = ["--literal-pathspecs"] if literal else []
         result = gitcmd.git(
             [*prefix, "grep", mode, "-I", "-z", "-E", "-e", pattern, self.rev, "--", *specs],
             self.folder,
         )
-        if result.code == 1 and not result.out:  # git grep's "no line matched"
+        failed = _GIT_ERROR.search(result.err)
+        if result.code == 1 and not result.out and not failed:  # git grep's "no line matched"
             return ""
-        if not result.ok:
+        if not result.ok or failed:
             raise Unreadable(f"git grep at {self.rev[:12]}: {result.tail(300)}")
         return result.out
 
@@ -257,19 +295,19 @@ class Tree:
 
     def _chosen(self, counts: dict[str, int]) -> list[str]:
         """The files of ``counts`` (path -> matching lines) that are read."""
+        sizes = self._sized(path for path, n in counts.items() if n <= FILE_LINES)
         fit = sorted(
-            (path for path, n in counts.items() if n <= FILE_LINES and self.readable(path)),
+            (path for path, size in sizes.items() if size <= FILE_BYTES),
             key=lambda path: (path.count("/"), path),
         )
         if self._scope is not None:  # at most FILES_READ files of FILE_BYTES: never cut
             return fit
-        listing = self._list()
         kept: list[str] = []
         lines = held = 0
         for path in fit:
             lines += counts[path]
             # at most the whole file, and before each line the revision, path and number
-            held += listing[path][2] + counts[path] * (len(self.rev) + len(path) + _ROW_BYTES)
+            held += sizes[path] + counts[path] * (len(self.rev) + len(path) + _ROW_BYTES)
             if lines > TREE_LINES or held > TREE_BYTES:
                 break
             kept.append(path)
@@ -279,8 +317,9 @@ class Tree:
         """The whole text of a few small files (a README, a manifest), by path: those of
         ``paths`` that may be read (:meth:`readable`) and are not binary."""
         found: dict[str, str] = {}
-        for path in paths:
-            if not (self.readable(path) and product_path(path)):
+        sizes = self._sized(path for path in paths if product_path(path))
+        for path, size in sizes.items():
+            if size > FILE_BYTES:
                 continue
             result = gitcmd.git(["cat-file", "blob", self.oid(path)], self.folder)
             if not result.ok:

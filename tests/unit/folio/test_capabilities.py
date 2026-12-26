@@ -998,6 +998,33 @@ async def test_evidence_that_is_there_is_never_dropped(store: FolioStore, tmp_pa
     true_to_the_tree(cmap, project)
 
 
+async def test_past_the_cap_what_is_there_stays_and_nothing_that_is_gone(
+    store: FolioStore, tmp_path: Path
+) -> None:
+    """More items there than the cap holds leave no room for what is gone: 26 headings
+    there and 10 gone are 26 items, not 34."""
+    folder = tmp_path / "guide"
+    count = capabilities.EVIDENCE_LIMIT + 12
+    commit(folder, {"docs/a.md": "".join(f"## Heading {n}\n" for n in range(count))})
+    project = Project(key="guide", folder=str(folder), name="guide")
+    cmap, model = CapabilityMap(store), Model()
+    model.script = [by_jobs(("read the guide", "docs", ("Heading",)))]
+    await build(cmap, project, model)
+    (entry,) = cmap.entries("guide")
+    assert len(entry.evidence) == count
+
+    there = capabilities.EVIDENCE_LIMIT + 2
+    commit(folder, {"docs/a.md": "".join(f"## Heading {n}\n" for n in range(there))})
+    await build(cmap, project, model)
+    kept = cmap.get(entry.id)
+    assert kept and kept.state == "current"
+    assert sorted(item["text"] for item in kept.evidence) == sorted(
+        f"Heading {n}" for n in range(there)
+    )
+    assert not any(item.get("gone") for item in kept.evidence)
+    true_to_the_tree(cmap, project)
+
+
 # ------------------------------------------------------------ rules of the map
 
 
@@ -1314,6 +1341,62 @@ def test_equal_scores_keep_the_entry_found_first_whatever_was_touched_since(
         "export notes to a file",
         "import notes from a file",
     ]
+
+
+def test_equal_scores_keep_the_entry_added_first_whatever_its_area_or_its_time(
+    store: FolioStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The map lists by area, and two entries added in one millisecond carry the same
+    time, or a later one an earlier time once the clock stepped back: neither decides
+    which of two equally near entries comes first. The one added first does."""
+    tree = Tree(tmp_path / "t", commit(tmp_path / "t", {"README.md": "# T\n"}))
+    cmap = CapabilityMap(store)
+    clock = [5_000]
+    monkeypatch.setattr(capabilities, "now_ms", lambda: clock[0])
+    first = cmap.add("t", "export notes to a file", "zeta", ["README.md"], tree)
+    clock[0] = 1_000  # the clock stepped back
+    second = cmap.add("t", "import notes from a file", "alpha", ["README.md"], tree)
+    for n in range(8):
+        cmap.add("t", f"filler job number{n} words{n}", f"area{n}", ["README.md"], tree)
+    assert first.created_ms > second.created_ms
+    listed = [e.job for e in cmap.entries("t")]  # by area: alpha first, zeta last
+    assert listed[0] == second.job and listed[-1] == first.job
+    near = cmap.nearest("t", "export and import notes to and from a file")
+    assert near[0].score == near[1].score
+    assert [n.entry.job for n in near] == [first.job, second.job]
+
+
+@pytest.mark.parametrize(
+    ("text", "sentence"),
+    [
+        (
+            "Let a manager, e.g. the team lead, export notes to a file. Then share them.",
+            "Let a manager, e.g. the team lead, export notes to a file.",
+        ),
+        ("Let people (i.e. anyone) export notes", "Let people (i.e. anyone) export notes"),
+        ("Restore a deleted note etc. from the trash", "Restore a deleted note etc. from the trash"),
+        ("Notizen z.B. Einkaufslisten exportieren. Dann teilen", "Notizen z.B. Einkaufslisten exportieren."),  # i18n-allow: input vocabulary
+        ("Mr. Smith exports notes. Then shares them.", "Smith exports notes."),
+        ("Export notes! Then share them.", "Export notes!"),
+        ("Export notes e.g.\nShare them.", "Export notes e.g."),
+    ],
+)
+def test_the_job_sentence_runs_on_past_an_abbreviation(text: str, sentence: str) -> None:
+    """A stop ends a sentence unless the next word starts with a small letter or the stop
+    closes a dotted abbreviation; a line break always ends one. Cut at "e.g.", the job of
+    a manager exporting notes read "Let a manager, e.g." and was near no entry."""
+    assert capabilities._job_sentence(text) == sentence
+
+
+def test_a_job_with_an_abbreviation_in_it_finds_its_entry(
+    store: FolioStore, tmp_path: Path
+) -> None:
+    cmap = notes_map(store, tmp_path)
+    for text, job in (
+        ("Let a manager, e.g. the team lead, export notes to a file", "export notes to a file"),
+        ("Turn a recorded memo, e.g. a voice note, into written text", TRANSCRIBE),
+    ):
+        assert cmap.nearest("notes", text)[0].entry.job == job, text
 
 
 @pytest.mark.parametrize("size", [10, 40])
