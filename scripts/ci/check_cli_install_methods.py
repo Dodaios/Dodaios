@@ -33,6 +33,7 @@ METHOD_FIELDS: tuple[tuple[str, str], ...] = (
     ("scoop", "scoop_package"),
     ("npm", "npm_package"),
     ("pip", "pip_package"),
+    ("uv", "uv_package"),
     ("cargo", "cargo_package"),
     ("script", "script_url"),
 )
@@ -70,7 +71,7 @@ def main() -> int:
         print("\n".join(failures))
         print(
             "\nGive the entry a real install method (winget_id / scoop_package / "
-            "npm_package / pip_package / cargo_package / script_url). A "
+            "npm_package / pip_package / uv_package / cargo_package / script_url). A "
             "documentation link is not an install method."
         )
         return 1

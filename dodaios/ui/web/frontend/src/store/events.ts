@@ -147,6 +147,9 @@ export type SectionId =
   // Factory: a walkable works where every coding thread's current order is a
   // piece on a production line (docs/factory.md).
   | "factory"
+  // Subscriptions: what the person's AI plans include and how to switch it on,
+  // with Google Colab (docs/subscriptions.md). A Settings-hub page.
+  | "subscriptions"
   // Trust & privacy: what runs without asking (standing rules, revocable),
   // what is known and where it goes. A Settings-hub page.
   | "trust";
@@ -199,6 +202,7 @@ export const SECTION_IDS = [
   "self-improvement",
   "folio",
   "factory",
+  "subscriptions",
   "trust",
 ] as const satisfies readonly SectionId[];
 

@@ -236,6 +236,7 @@ export type LocaleChunk =
   | "local_models"
   | "society"
   | "computers"
+  | "subscriptions"
   | "onboarding"
   | "appshot_editor"
   | "providers"
@@ -329,6 +330,13 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     es: () => import("./locales/computers/es.json"),
     zh: () => import("./locales/computers/zh.json"),
     pt: () => import("./locales/computers/pt.json"),
+  },
+  subscriptions: {
+    en: () => import("./locales/subscriptions/en.json"),
+    de: () => import("./locales/subscriptions/de.json"),
+    es: () => import("./locales/subscriptions/es.json"),
+    zh: () => import("./locales/subscriptions/zh.json"),
+    pt: () => import("./locales/subscriptions/pt.json"),
   },
   onboarding: {
     en: () => import("./locales/onboarding/en.json"),

@@ -40,6 +40,7 @@ export const CLI_VENDOR_LOGOS: Record<string, CliVendorLogo> = {
 export const CLI_VENDORS: Record<string, string> = {
   aws: "aws",
   az: "azure",
+  colab: "google",
   docker: "docker",
   firebase: "firebase",
   flyctl: "fly",

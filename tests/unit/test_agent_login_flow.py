@@ -9,6 +9,7 @@ account directory — never by trusting the transcript.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from pathlib import Path
@@ -290,3 +291,21 @@ def test_success_stamps_the_onboarding_marker_into_the_account_config(
     _wait_for(lambda: _state(state["flow_id"])["status"] == "success")
     doc = json.loads((tmp_path / "seat" / ".claude.json").read_text(encoding="utf-8"))
     assert doc["hasCompletedOnboarding"] is True
+
+
+# ------------------------------------------------- a tool that is no account
+
+
+def test_a_tool_login_is_done_when_the_tool_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    handle = FakeHandle(["To authorize, visit " + _URL + "\r\nEnter the authorization code: "])
+    monkeypatch.setattr("dodaios.terminal.backend.make_pty_backend", lambda: FakeBackend(handle))
+    signed_in = re.compile(r"^Email:\s+\S+@\S+", re.MULTILINE)
+    flow_id = agent_login_flow.start_tool_flow("tool", "Tool", ["tool", "whoami"], {}, signed_in)[
+        "flow_id"
+    ]
+    _wait_for(lambda: _state(flow_id)["code_expected"])
+    assert _state(flow_id)["status"] == "awaiting_input"
+
+    handle.feed("\r\nEmail:         someone@example.com\r\n")
+    _wait_for(lambda: _state(flow_id)["finished"])
+    assert _state(flow_id)["status"] == "success"

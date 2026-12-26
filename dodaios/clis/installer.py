@@ -1,4 +1,4 @@
-"""``CliInstaller`` — dispatches install commands to 6 different package managers.
+"""``CliInstaller`` — dispatches install commands to 7 different package managers.
 
 Each job runs as an asyncio task with its own UUID. Stdout lines are forwarded
 via an ``on_line`` callback (the desktop app streams these as WebSocket events
@@ -23,7 +23,7 @@ from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger(__name__)
 
-InstallMethod = Literal["winget", "scoop", "npm", "pip", "cargo", "script", "manual"]
+InstallMethod = Literal["winget", "scoop", "npm", "pip", "uv", "cargo", "script", "manual"]
 
 INSTALL_TIMEOUT_S = 600.0
 
@@ -95,6 +95,14 @@ def _build_script_download_command(url: str) -> list[str]:
     return ["sh", "-c", f"{fetch} | sh"]
 
 
+def _uv_binary() -> str:
+    """``uv`` from PATH, else the verified copy the app downloads once."""
+    from dodaios.core.paths import user_data_dir
+    from dodaios.society.browser.bootstrap import ensure_uv
+
+    return ensure_uv(user_data_dir() / "uv")
+
+
 class CliInstaller:
     def __init__(self) -> None:
         self._jobs: dict[str, InstallJob] = {}
@@ -121,6 +129,8 @@ class CliInstaller:
             return ["npm", "install", "-g", i.npm_package, "--loglevel=http", "--no-fund"]
         if method == "pip" and i.pip_package:
             return ["pip", "install", "--upgrade", i.pip_package]
+        if method == "uv" and i.uv_package:
+            return ["uv", "tool", "install", "--upgrade", i.uv_package]
         if method == "cargo" and i.cargo_package:
             return ["cargo", "install", i.cargo_package]
         if method == "script" and i.script_url:
@@ -160,6 +170,11 @@ class CliInstaller:
     def get(self, job_id: str) -> InstallJob | None:
         return self._jobs.get(job_id)
 
+    def latest_for(self, cli_name: str) -> InstallJob | None:
+        """The newest install of a CLI, running or finished."""
+        jobs = [j for j in self._jobs.values() if j.cli_name == cli_name]
+        return max(jobs, key=lambda j: j.started_at_ms, default=None)
+
     def active_for(self, cli_name: str) -> InstallJob | None:
         for j in self._jobs.values():
             if j.cli_name == cli_name and not j.done:
@@ -195,8 +210,11 @@ class CliInstaller:
         on_done: Callable[[InstallJob], None] | None,
     ) -> InstallResult:
         try:
+            argv = job.command
+            if job.method == "uv":
+                argv = [await asyncio.to_thread(_uv_binary), *argv[1:]]
             proc = await asyncio.create_subprocess_exec(
-                *job.command,
+                *argv,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 creationflags=NO_WINDOW_CREATIONFLAGS,

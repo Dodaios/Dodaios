@@ -35,6 +35,7 @@ export type HubTabId =
   | "socials"
   | "apikeys"
   | "computers"
+  | "subscriptions"
   | "costs"
   | "feedback"
   | "plugins";
@@ -109,6 +110,7 @@ export const HUB_GROUPS: readonly { id: string; labelKey: string; entries: reado
     labelKey: "design.settings.group_agents",
     entries: [
       { kind: "tab", id: "apikeys" },
+      { kind: "tab", id: "subscriptions" },
       { kind: "tab", id: "computers" },
       { kind: "tab", id: "agent-instructions" },
       { kind: "link", id: "memory", labelKey: "design.settings.memory", icon: WikiIcon },
@@ -164,6 +166,7 @@ export function resolveHubTab(
     case "agent-instructions":
     case "socials":
     case "computers":
+    case "subscriptions":
     case "appshots":
     case "shortcuts":
     case "designs":

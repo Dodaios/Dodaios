@@ -1,0 +1,52 @@
+{
+  "subscriptions": {
+    "title": "订阅",
+    "subtitle": "你的 AI 套餐除了聊天还包含什么。开始使用后打开对应的开关。",
+    "count": "已使用 {used}/{total}",
+    "signed_in": "已登录",
+    "connect": "连接",
+    "open": "打开",
+    "used": "已使用",
+    "ends": "截至 {date}",
+    "footer": "信息来自各服务商页面，2026 年 12 月。套餐会变动，以链接页面为准。",
+    "benefit": {
+      "google_credits": "Google Cloud 额度",
+      "google_credits_body": "每月 Pro 10 美元，Ultra 5x 40 美元，Ultra 20x 100 美元。预付至少 5 美元后，也可用于支付 Gemini API 密钥。需在 Google Developer Program 中领取一次，不会自动到账。",
+      "google_other_agents": "在其他编程智能体中使用 Gemini",
+      "google_other_agents_body": "在 Google 自家应用之外使用 Gemini 模型的额外月度额度。在 OpenCode 中输入 /connect，然后选择 Google AI Ultra。",
+      "google_other_agents_warning": "Google 可能会使用此额度中的提示和代码来改进其模型。请勿用于保密项目。",
+      "google_automations": "Google 云端的定期任务",
+      "google_automations_body": "按计划在 Google 的电脑上运行的编程任务，你的电脑关机时也会运行。它们与你的其他智能体共用限额。需要在 Google 设置，本应用无法启动它们。",
+      "chatgpt_cloud": "云端编程",
+      "chatgpt_cloud_body": "Codex 对话在服务商的电脑上工作，而不是你的电脑，并计入套餐限额。在对话的电脑菜单中选择云端。",
+      "chatgpt_review": "自动审查拉取请求",
+      "chatgpt_review_body": "GitHub 上的新拉取请求会得到审查，指出严重问题。需要为每个仓库单独开启。",
+      "chatgpt_images": "编程对话中的图片",
+      "chatgpt_images_body": "Codex 对话可以生成图片。一张图片消耗的套餐额度是普通消息的三到五倍。",
+      "claude_credits": "API 额度",
+      "claude_credits_body": "每月 Max 100 美元，Ultra 200 美元，用于 Claude API 密钥。需关联一次 Console 组织，最早在套餐开始七天后。剩余额度在计费周期结束时失效。",
+      "claude_cloud": "云端编程",
+      "claude_cloud_body": "Claude Code 对话在服务商的电脑上工作，而不是你的电脑，并计入套餐限额。在对话的电脑菜单中选择云端。"
+    },
+    "colab": {
+      "body": "为你的智能体提供带显卡的机器，例如训练模型或运行基准测试。每月 Pro 200 单位，Ultra 5x 1,000 单位，Ultra 20x 2,000 单位。",
+      "loading": "正在询问 Google…",
+      "installing": "正在设置…",
+      "set_up": "设置",
+      "retry": "重试",
+      "sign_in": "登录",
+      "refresh": "刷新",
+      "unsupported": "Google 的 Colab 命令只能在 macOS 和 Linux 上运行。在 Windows 上请使用浏览器中的 Colab。",
+      "error": "Google 没有响应。请稍后重试。新账号请先在浏览器中打开一次 Colab 并接受条款。",
+      "install_failed": "设置未完成。请检查网络连接后重试。",
+      "no_keyring": "登录成功，但这台电脑没有可保存登录的密码库。请设置密钥环（例如 GNOME Keyring），然后重新登录。",
+      "units": "剩余 {units} 单位",
+      "hourly": "每小时消耗 {units}",
+      "machines_unknown": "无法列出正在运行的机器。被遗忘的机器会继续消耗单位。",
+      "no_machines": "没有正在运行的机器。",
+      "unnamed": "未命名的机器",
+      "stop": "停止",
+      "stop_question": "确定停止？机器上的文件会丢失。"
+    }
+  }
+}

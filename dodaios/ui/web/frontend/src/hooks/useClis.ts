@@ -36,7 +36,7 @@ export interface CliSummary {
 }
 
 export interface InstallMethodInfo {
-  manager: "winget" | "scoop" | "npm" | "pip" | "cargo" | "script" | "manual";
+  manager: "winget" | "scoop" | "npm" | "pip" | "uv" | "cargo" | "script" | "manual";
   command: string;
   requires_admin: boolean;
   notes?: string | null;

@@ -101,6 +101,7 @@ class AppSetupMixin(_HostBase):
         from ..clip_routes import router as clip_router
         from ..clipboard_routes import router as clipboard_router
         from ..code_review_routes import router as code_review_router
+        from ..colab_routes import router as colab_router
         from ..commands_routes import router as commands_router
         from ..computer_use_routes import router as computer_use_router
         from ..computers_routes import router as computers_router
@@ -334,6 +335,8 @@ class AppSetupMixin(_HostBase):
         app.include_router(server_pairing_router)
         app.include_router(computers_router)
         app.include_router(environments_router)
+        # Settings -> Subscriptions: Google Colab units and machines.
+        app.include_router(colab_router)
         # Settings -> Phone: the paired phone's companion app and its pushes.
         app.include_router(mobile_router)
         # Desktop pets — the `pet` overlay style's pets, look and visibility.

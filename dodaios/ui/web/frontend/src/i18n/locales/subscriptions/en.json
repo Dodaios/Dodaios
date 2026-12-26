@@ -1,0 +1,52 @@
+{
+  "subscriptions": {
+    "title": "Subscriptions",
+    "subtitle": "What your AI plans include besides the chat. Switch a row on once you use it.",
+    "count": "{used} of {total} in use",
+    "signed_in": "Signed in",
+    "connect": "Connect",
+    "open": "Open",
+    "used": "In use",
+    "ends": "Until {date}",
+    "footer": "Taken from the providers' own pages in December 2026. Plans change; the linked page decides.",
+    "benefit": {
+      "google_credits": "Google Cloud credits",
+      "google_credits_body": "Every month $10 with Pro, $40 with Ultra 5x and $100 with Ultra 20x. They also pay for a Gemini API key, after a prepayment of at least $5. Claim them once in the Google Developer Program; they do not come by themselves.",
+      "google_other_agents": "Gemini in other coding agents",
+      "google_other_agents_body": "An extra monthly allowance for Gemini models outside Google's own apps. In OpenCode, type /connect and choose Google AI Ultra.",
+      "google_other_agents_warning": "Google may use prompts and code from this allowance to improve its models. Do not use it for confidential projects.",
+      "google_automations": "Recurring tasks in Google's cloud",
+      "google_automations_body": "Coding tasks that run on Google's computers on a schedule, also while yours is off. They count toward the same limits as your other agents. You set them up at Google; this app cannot start them.",
+      "chatgpt_cloud": "Coding in the cloud",
+      "chatgpt_cloud_body": "A Codex thread works on the provider's computers instead of yours, within the limits of the plan. Choose the cloud in the computer menu of the thread.",
+      "chatgpt_review": "Automatic pull request reviews",
+      "chatgpt_review_body": "New pull requests on GitHub get a review that points out serious problems. Switch it on for each repository.",
+      "chatgpt_images": "Pictures in coding threads",
+      "chatgpt_images_body": "Codex threads can create images. A picture uses three to five times as much of the plan as a normal message.",
+      "claude_credits": "API credits",
+      "claude_credits_body": "Every month $100 with Max and $200 with Ultra for a Claude API key. Link a Console organization once, seven days after the plan starts at the earliest. What is left expires at the end of the billing period.",
+      "claude_cloud": "Coding in the cloud",
+      "claude_cloud_body": "A Claude Code thread works on the provider's computers instead of yours, within the limits of the plan. Choose the cloud in the computer menu of the thread."
+    },
+    "colab": {
+      "body": "Machines with a graphics card for your agents, for example to train a model or run a benchmark. Every month 200 units with Pro, 1,000 with Ultra 5x and 2,000 with Ultra 20x.",
+      "loading": "Asking Google…",
+      "installing": "Setting up…",
+      "set_up": "Set up",
+      "retry": "Try again",
+      "sign_in": "Sign in",
+      "refresh": "Refresh",
+      "unsupported": "Google's Colab command runs on macOS and Linux only. On Windows, use Colab in the browser.",
+      "error": "Google did not answer. Try again in a moment. With a new account, open Colab in the browser once and accept its terms.",
+      "install_failed": "The setup did not finish. Check the internet connection and try again.",
+      "no_keyring": "The sign-in worked, but this computer has no password store to keep it. Set up a keyring, for example GNOME Keyring, and sign in again.",
+      "units": "{units} units left",
+      "hourly": "using {units} per hour",
+      "machines_unknown": "The running machines could not be listed. A forgotten machine keeps using units.",
+      "no_machines": "No machine is running.",
+      "unnamed": "Unnamed machine",
+      "stop": "Stop",
+      "stop_question": "Stop it? Files on it are lost."
+    }
+  }
+}

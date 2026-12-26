@@ -43,6 +43,8 @@ class InstallMethods:
     scoop_package: str | None = None
     npm_package: str | None = None
     pip_package: str | None = None
+    #: A Python CLI in an environment of its own (``uv tool install``).
+    uv_package: str | None = None
     cargo_package: str | None = None
     script_url: str | None = None
     manual_url: str = ""
@@ -63,6 +65,8 @@ class InstallMethods:
             out.append("npm")
         if self.pip_package:
             out.append("pip")
+        if self.uv_package:
+            out.append("uv")
         if self.cargo_package:
             out.append("cargo")
         if self.script_url:
@@ -150,6 +154,7 @@ class CliSpec:
                 scoop_package=model.install.scoop_package,
                 npm_package=model.install.npm_package,
                 pip_package=model.install.pip_package,
+                uv_package=model.install.uv_package,
                 cargo_package=model.install.cargo_package,
                 script_url=model.install.script_url,
                 manual_url=model.install.manual_url or "",
@@ -205,6 +210,7 @@ class InstallMethodsModel(BaseModel):
     scoop_package: str | None = None
     npm_package: str | None = None
     pip_package: str | None = None
+    uv_package: str | None = None
     cargo_package: str | None = None
     script_url: str | None = None
     manual_url: str = ""
@@ -269,7 +275,7 @@ class CliSpecModel(BaseModel):
     def _at_least_one_install_method(cls, v: InstallMethodsModel) -> InstallMethodsModel:
         if not any([
             v.winget_id, v.scoop_package, v.npm_package,
-            v.pip_package, v.cargo_package, v.script_url, v.manual_url,
+            v.pip_package, v.uv_package, v.cargo_package, v.script_url, v.manual_url,
         ]):
             raise ValueError(
                 "At least one install method or manual_url must be set."

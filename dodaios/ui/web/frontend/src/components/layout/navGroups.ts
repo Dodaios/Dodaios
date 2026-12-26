@@ -9,7 +9,7 @@
  * A second hand-written list anywhere would be the classic drift trap (AP-4):
  * a section added here would silently never appear on the deck.
  */
-import { Bell, GitPullRequest, KeyRound, Palette, ShieldCheck, Smartphone, type LucideIcon } from "lucide-react";
+import { Bell, Gift, GitPullRequest, KeyRound, Palette, ShieldCheck, Smartphone, type LucideIcon } from "lucide-react";
 import {
   AgentsIcon,
   NodesIcon,
@@ -314,6 +314,8 @@ export const SETTINGS_HUB_ONLY_ITEMS: NavItem[] = [
   // Phone: pair the companion app, see paired phones, the WhatsApp switch.
   { id: "phone", labelKey: "nav.phone", icon: Smartphone, fallbackLabel: "Phone" },
   { id: "notifications", labelKey: "nav.notifications", icon: Bell, fallbackLabel: "Notifications" },
+  // Subscriptions: what the person's AI plans include, and Google Colab.
+  { id: "subscriptions", labelKey: "nav.subscriptions", icon: Gift, fallbackLabel: "Subscriptions" },
   { id: "trust", labelKey: "trust.nav", icon: ShieldCheck, fallbackLabel: "Trust and privacy" },
 ];
 
@@ -347,4 +349,5 @@ export const SETTINGS_HUB_IDS: readonly SectionId[] = [
   "trust",
   "costs",
   "feedback",
+  "subscriptions",
 ];

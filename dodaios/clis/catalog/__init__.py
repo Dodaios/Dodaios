@@ -157,6 +157,7 @@ def _spec_to_json(spec: CliSpec) -> dict[str, Any]:
             "scoop_package": spec.install.scoop_package,
             "npm_package": spec.install.npm_package,
             "pip_package": spec.install.pip_package,
+            "uv_package": spec.install.uv_package,
             "cargo_package": spec.install.cargo_package,
             "script_url": spec.install.script_url,
             "manual_url": spec.install.manual_url,

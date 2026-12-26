@@ -94,6 +94,9 @@ KNOWN: frozenset[str] = frozenset(
         # Folio: work Dodaios proposes for the person's coding projects, the
         # runs it looks after and the changes that wait for review.
         "folio",
+        # Subscriptions: what the person's AI plans include, and Google Colab.
+        # A Settings-hub page.
+        "subscriptions",
         # Trust & privacy: what runs without asking, what is known and where
         # it goes. A Settings-hub page.
         "trust",
@@ -196,6 +199,15 @@ _ALIASES: dict[str, str] = {
     "notizen": "memory",
     "notiz": "memory",
     "wiki": "memory",
+    "subscription": "subscriptions",
+    "plans": "subscriptions",
+    "colab": "subscriptions",
+    "google colab": "subscriptions",
+    "abo": "subscriptions",  # i18n-allow: input vocab
+    "abos": "subscriptions",  # i18n-allow: input vocab
+    "abonnements": "subscriptions",  # i18n-allow: input vocab
+    "suscripciones": "subscriptions",  # i18n-allow: input vocab
+    "assinaturas": "subscriptions",  # i18n-allow: input vocab
     "computers": "computers",
     "servers": "computers",
     "vps": "computers",

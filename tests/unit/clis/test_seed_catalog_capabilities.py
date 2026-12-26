@@ -3,7 +3,7 @@ from dodaios.clis.capability_provider import DOMAIN_VOCAB
 from dodaios.clis.catalog import CliCatalog
 
 CURATED = {
-    "gws", "gh", "glab", "gcloud", "az", "aws", "wrangler", "vercel",
+    "gws", "gh", "glab", "gcloud", "colab", "az", "aws", "wrangler", "vercel",
     "netlify", "heroku", "railway", "flyctl", "render", "supabase",
     "firebase", "pscale", "neonctl", "stripe", "twilio", "docker", "kubectl",
 }

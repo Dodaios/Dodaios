@@ -48,5 +48,6 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   "self-improvement": "Self-improvement",
   folio: "Ideas & Implementation",
   factory: "Factory",
+  subscriptions: "Subscriptions",
   trust: "Trust and privacy",
 };

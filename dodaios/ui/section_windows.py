@@ -9,7 +9,7 @@ WINDOW_GROUPS: dict[str, tuple[str, ...]] = {
         "settings", "taskbar", "languages", "profile", "agent-instructions",
         "socials", "apikeys", "telephony", "telephony-setup", "computers",
         "appshots", "shortcuts", "voice-shortcuts", "designs", "phone",
-        "notifications", "trust", "costs", "feedback",
+        "notifications", "trust", "costs", "feedback", "subscriptions",
     ),
     "plugins": ("plugins", "mcps", "skills"),
     "clis": ("clis", "cli-test-hub"),

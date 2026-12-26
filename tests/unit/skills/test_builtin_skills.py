@@ -99,6 +99,7 @@ def test_expected_builtin_count() -> None:
         "skill-creator",
         "control-api",
         "cli-gcloud",
+        "cli-colab",
         "dodaios-doc-author",
         "agent-brief",
         "peer-build",

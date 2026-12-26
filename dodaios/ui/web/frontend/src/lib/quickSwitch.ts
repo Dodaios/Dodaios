@@ -93,6 +93,7 @@ const ALIASES: Partial<Record<string, readonly string[]>> = {
   dictionary: ["vocabulary", "words"],
   telephony: ["phone", "calls", "twilio"],
   languages: ["language", "locale", "translation"],
+  subscriptions: ["plans", "benefits", "credits", "colab", "gpu", "google ai ultra", "abo"],
   trust: ["vault", "secrets", "passwords", "logins", "privacy", "permissions"],
 };
 

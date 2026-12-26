@@ -36,13 +36,14 @@ def test_every_package_manager_shows_exactly_what_it_runs() -> None:
         scoop_package="acme",
         npm_package="@acme/cli",
         pip_package="acme-cli",
+        uv_package="acme-cli",
         cargo_package="acme-cli",
     )
     builder = CliInstaller()
     methods, _ = _install_methods_of(spec)
 
     shown = {m.manager: m.command for m in methods}
-    assert set(shown) == {"winget", "scoop", "npm", "pip", "cargo"}
+    assert set(shown) == {"winget", "scoop", "npm", "pip", "uv", "cargo"}
     for manager, command in shown.items():
         argv = builder.build_command(spec, manager)  # type: ignore[arg-type]
         assert argv is not None, manager

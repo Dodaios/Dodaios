@@ -74,6 +74,9 @@ const TelephonySetupTab = lazy(() =>
 const ComputersTab = lazy(() =>
   import("@/views/ComputersView").then((m) => ({ default: m.ComputersView })),
 );
+const SubscriptionsTab = lazy(() =>
+  import("@/views/SubscriptionsView").then((m) => ({ default: m.SubscriptionsView })),
+);
 const AppshotsTab = lazy(() =>
   import("@/views/AppshotsView").then((m) => ({ default: m.AppshotsView })),
 );
@@ -114,6 +117,7 @@ const TAB_CONTENT: Record<HubContent, LazyExoticComponent<ComponentType>> = {
   apikeys: ApiKeysTab,
   "telephony-setup": TelephonySetupTab,
   computers: ComputersTab,
+  subscriptions: SubscriptionsTab,
   phone: PhoneTab,
   appshots: AppshotsTab,
   shortcuts: ShortcutsTab,

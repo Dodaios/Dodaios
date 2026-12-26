@@ -64,6 +64,8 @@ BUILTIN_SKILL_NAMES: tuple[str, ...] = (
     # no voice triggers (a trigger would make the router pick run_skill over the
     # cli_gcloud tool — see control-api). Gated by requires_tools=[cli_gcloud].
     "cli-gcloud",
+    # cli-colab: when a rented Colab machine is worth it and how not to waste units.
+    "cli-colab",
     # dodaios-doc-author (2026-08-20): Diataxis rules for writing docs/ files.
     # Shipped on disk since it was authored but never listed, so it was never
     # copied to the user skills dir and never loaded — the same dead-bundle

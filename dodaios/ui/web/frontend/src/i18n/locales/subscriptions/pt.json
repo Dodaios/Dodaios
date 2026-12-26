@@ -1,0 +1,52 @@
+{
+  "subscriptions": {
+    "title": "Assinaturas",
+    "subtitle": "O que os seus planos de IA incluem além do chat. Ative uma linha quando a usar.",
+    "count": "{used} de {total} em uso",
+    "signed_in": "Sessão iniciada",
+    "connect": "Conectar",
+    "open": "Abrir",
+    "used": "Em uso",
+    "ends": "Até {date}",
+    "footer": "Dados das páginas dos fornecedores, dezembro de 2026. Os planos mudam; vale a página indicada.",
+    "benefit": {
+      "google_credits": "Créditos do Google Cloud",
+      "google_credits_body": "Todos os meses 10 $ com Pro, 40 $ com Ultra 5x e 100 $ com Ultra 20x. Também pagam uma chave de API do Gemini, após um pré-pagamento de pelo menos 5 $. Solicite uma vez no Google Developer Program; eles não chegam sozinhos.",
+      "google_other_agents": "Gemini em outros agentes de programação",
+      "google_other_agents_body": "Uma cota mensal extra para modelos Gemini fora dos aplicativos do Google. No OpenCode, digite /connect e escolha Google AI Ultra.",
+      "google_other_agents_warning": "O Google pode usar os pedidos e o código desta cota para melhorar os seus modelos. Não use em projetos confidenciais.",
+      "google_automations": "Tarefas recorrentes na nuvem do Google",
+      "google_automations_body": "Tarefas de programação que correm nos computadores do Google conforme um horário, mesmo com o seu desligado. Contam para os mesmos limites dos seus outros agentes. São configuradas no Google; este aplicativo não consegue iniciá-las.",
+      "chatgpt_cloud": "Programar na nuvem",
+      "chatgpt_cloud_body": "Uma conversa do Codex trabalha nos computadores do fornecedor em vez do seu, dentro dos limites do plano. Escolha a nuvem no menu de computadores da conversa.",
+      "chatgpt_review": "Revisão automática de pull requests",
+      "chatgpt_review_body": "Novos pull requests no GitHub recebem uma revisão que aponta problemas graves. Ative em cada repositório.",
+      "chatgpt_images": "Imagens em conversas de programação",
+      "chatgpt_images_body": "As conversas do Codex podem criar imagens. Uma imagem gasta de três a cinco vezes mais do plano do que uma mensagem normal.",
+      "claude_credits": "Créditos de API",
+      "claude_credits_body": "Todos os meses 100 $ com Max e 200 $ com Ultra para uma chave de API do Claude. Associe uma vez uma organização da Console, no mínimo sete dias após o início do plano. O que sobra expira no fim do período de cobrança.",
+      "claude_cloud": "Programar na nuvem",
+      "claude_cloud_body": "Uma conversa do Claude Code trabalha nos computadores do fornecedor em vez do seu, dentro dos limites do plano. Escolha a nuvem no menu de computadores da conversa."
+    },
+    "colab": {
+      "body": "Máquinas com placa gráfica para os seus agentes, por exemplo para treinar um modelo ou medir desempenho. Todos os meses 200 unidades com Pro, 1.000 com Ultra 5x e 2.000 com Ultra 20x.",
+      "loading": "Consultando o Google…",
+      "installing": "Configurando…",
+      "set_up": "Configurar",
+      "retry": "Tentar de novo",
+      "sign_in": "Iniciar sessão",
+      "refresh": "Atualizar",
+      "unsupported": "O comando do Colab do Google só funciona em macOS e Linux. No Windows, use o Colab no navegador.",
+      "error": "O Google não respondeu. Tente de novo daqui a pouco. Com uma conta nova, abra o Colab uma vez no navegador e aceite os termos.",
+      "install_failed": "A configuração não terminou. Verifique a ligação à internet e tente de novo.",
+      "no_keyring": "A sessão foi iniciada, mas este computador não tem um cofre de senhas para a guardar. Configure um chaveiro, por exemplo o GNOME Keyring, e inicie sessão de novo.",
+      "units": "Restam {units} unidades",
+      "hourly": "gasta {units} por hora",
+      "machines_unknown": "Não foi possível listar as máquinas ligadas. Uma máquina esquecida continua a gastar unidades.",
+      "no_machines": "Nenhuma máquina ligada.",
+      "unnamed": "Máquina sem nome",
+      "stop": "Parar",
+      "stop_question": "Parar? Os arquivos nela serão perdidos."
+    }
+  }
+}

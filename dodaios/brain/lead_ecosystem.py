@@ -43,6 +43,7 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "voice-api-keys": ("providers-list",),
     "agent-instructions": ("GET /api/settings/agent-instructions",),
     "trust": ("GET /api/trust/rules",),
+    "subscriptions": ("GET /api/agent-accounts", "GET /api/colab"),
     "notifications": ("GET /api/notify/settings",),
     "shortcuts": ("GET /api/settings/keybinds",),
     "voice-shortcuts": ("GET /api/settings/keybinds",),
@@ -174,9 +175,10 @@ AREAS: Final[tuple[Area, ...]] = (
     Area(
         "Look and settings",
         "providers and keys, language, notifications, shortcuts, taskbar, appshots, "
-        "designs (the app's colours and animated background)",
+        "designs (the app's colours and animated background), subscriptions (what the AI "
+        "plans include, Google Colab units and machines)",
         sections=("settings", "apikeys", "languages", "notifications", "shortcuts", "taskbar",
-                  "visualization", "appshots", "designs"),
+                  "subscriptions", "visualization", "appshots", "designs"),
         acts=("brain-switch", "set_config_value", "design-save"),
     ),
 )

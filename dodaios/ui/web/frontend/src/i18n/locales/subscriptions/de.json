@@ -1,0 +1,52 @@
+{
+  "subscriptions": {
+    "title": "Abos",
+    "subtitle": "Was in deinen KI-Abos neben dem Chat noch steckt. Schalte eine Zeile ein, sobald du sie nutzt.",
+    "count": "{used} von {total} genutzt",
+    "signed_in": "Angemeldet",
+    "connect": "Verbinden",
+    "open": "Öffnen",
+    "used": "Nutze ich",
+    "ends": "Bis {date}",
+    "footer": "Von den Seiten der Anbieter, Stand Dezember 2026. Abos ändern sich, es gilt die verlinkte Seite.",
+    "benefit": {
+      "google_credits": "Google-Cloud-Guthaben",
+      "google_credits_body": "Jeden Monat 10 $ mit Pro, 40 $ mit Ultra 5x und 100 $ mit Ultra 20x. Damit lässt sich auch ein Gemini-API-Schlüssel bezahlen, nach einer Vorauszahlung von mindestens 5 $. Einmal im Google Developer Program abholen, von selbst kommt es nicht.",
+      "google_other_agents": "Gemini in anderen Coding-Agents",
+      "google_other_agents_body": "Ein zusätzliches Monatskontingent für Gemini-Modelle außerhalb von Googles eigenen Apps. In OpenCode /connect eingeben und Google AI Ultra wählen.",
+      "google_other_agents_warning": "Google darf Prompts und Code aus diesem Kontingent zur Verbesserung seiner Modelle nutzen. Nicht für vertrauliche Projekte verwenden.",
+      "google_automations": "Wiederkehrende Aufgaben in Googles Cloud",
+      "google_automations_body": "Programmieraufgaben, die nach Zeitplan auf Googles Rechnern laufen, auch wenn deiner aus ist. Sie zählen zu denselben Limits wie deine anderen Agents. Du richtest sie bei Google ein, diese App kann sie nicht starten.",
+      "chatgpt_cloud": "Programmieren in der Cloud",
+      "chatgpt_cloud_body": "Ein Codex-Thread arbeitet auf den Rechnern des Anbieters statt auf deinem, im Rahmen der Abo-Limits. Wähle die Cloud im Computer-Menü des Threads.",
+      "chatgpt_review": "Automatische Pull-Request-Prüfung",
+      "chatgpt_review_body": "Neue Pull Requests auf GitHub bekommen eine Prüfung, die auf ernste Probleme hinweist. Für jedes Repository einzeln einschalten.",
+      "chatgpt_images": "Bilder in Coding-Threads",
+      "chatgpt_images_body": "Codex-Threads können Bilder erstellen. Ein Bild verbraucht drei- bis fünfmal so viel vom Abo wie eine normale Nachricht.",
+      "claude_credits": "API-Guthaben",
+      "claude_credits_body": "Jeden Monat 100 $ mit Max und 200 $ mit Ultra für einen Claude-API-Schlüssel. Einmal eine Console-Organisation verknüpfen, frühestens sieben Tage nach Beginn des Abos. Der Rest verfällt am Ende des Abrechnungszeitraums.",
+      "claude_cloud": "Programmieren in der Cloud",
+      "claude_cloud_body": "Ein Claude-Code-Thread arbeitet auf den Rechnern des Anbieters statt auf deinem, im Rahmen der Abo-Limits. Wähle die Cloud im Computer-Menü des Threads."
+    },
+    "colab": {
+      "body": "Rechner mit Grafikkarte für deine Agents, zum Beispiel um ein Modell zu trainieren oder einen Benchmark laufen zu lassen. Jeden Monat 200 Einheiten mit Pro, 1.000 mit Ultra 5x und 2.000 mit Ultra 20x.",
+      "loading": "Frage bei Google nach…",
+      "installing": "Wird eingerichtet…",
+      "set_up": "Einrichten",
+      "retry": "Erneut versuchen",
+      "sign_in": "Anmelden",
+      "refresh": "Aktualisieren",
+      "unsupported": "Googles Colab-Befehl läuft nur auf macOS und Linux. Unter Windows nutzt du Colab im Browser.",
+      "error": "Google hat nicht geantwortet. Versuche es gleich noch einmal. Mit einem neuen Konto öffne Colab einmal im Browser und stimme den Bedingungen zu.",
+      "install_failed": "Die Einrichtung wurde nicht fertig. Prüfe die Internetverbindung und versuche es erneut.",
+      "no_keyring": "Die Anmeldung hat geklappt, aber dieser Computer hat keinen Passwortspeicher dafür. Richte einen Schlüsselbund ein, zum Beispiel GNOME Keyring, und melde dich erneut an.",
+      "units": "Noch {units} Einheiten",
+      "hourly": "Verbrauch {units} pro Stunde",
+      "machines_unknown": "Die laufenden Rechner ließen sich nicht auflisten. Ein vergessener Rechner verbraucht weiter Einheiten.",
+      "no_machines": "Es läuft kein Rechner.",
+      "unnamed": "Rechner ohne Namen",
+      "stop": "Stoppen",
+      "stop_question": "Wirklich stoppen? Dateien darauf gehen verloren."
+    }
+  }
+}

@@ -326,6 +326,7 @@ def _install_methods_of(spec: CliSpec) -> tuple[list[InstallMethodInfo], str | N
         ("scoop", i.scoop_package),
         ("npm", i.npm_package),
         ("pip", i.pip_package),
+        ("uv", i.uv_package),
         ("cargo", i.cargo_package),
     ):
         if not declared:
@@ -546,7 +547,7 @@ def usage_stats(
 
 
 @router.post("/{name}/spawn-external", response_model=SpawnExternalResponse)
-def spawn_external(
+async def spawn_external(
     name: str,
     request: Request,
     body: SpawnExternalRequest,
@@ -605,12 +606,19 @@ def spawn_external(
         command = " ".join(spec.auth.login_command)
         title = f"Login: {spec.display_name}"
 
-    ok, method = spawn_external_terminal(command, cwd=None, title=title)
+    if body.method == "uv":
+        # Asks nothing, and the job fetches uv when the machine has none; a
+        # terminal would only say "command not found" there.
+        ok, method = False, "in-app"
+    else:
+        ok, method = await asyncio.to_thread(
+            spawn_external_terminal, command, cwd=None, title=title
+        )
     if ok:
         return SpawnExternalResponse(ok=True, method=method, command=command)
 
     if body.kind == "install" and body.method:
-        job = _start_install_job(reg, spec, name, body.method)
+        job = await _start_install_job(reg, spec, name, body.method)
         if job is not None:
             return SpawnExternalResponse(
                 ok=True,
@@ -627,8 +635,11 @@ def spawn_external(
     return SpawnExternalResponse(ok=False, method=method, error=reason)
 
 
-def _start_install_job(reg: Any, spec: CliSpec, name: str, method: str) -> Any:
+async def _start_install_job(reg: Any, spec: CliSpec, name: str, method: str) -> Any:
     """Run the install as a background job that streams its output over the bus.
+
+    Async because the job is a task on the server's event loop; a plain route
+    runs in a worker thread, where no loop exists.
 
     Used by POST /install directly, and by /spawn-external as its fallback when
     the machine has no terminal window to open — a headless server still has to
@@ -680,7 +691,7 @@ def _start_install_job(reg: Any, spec: CliSpec, name: str, method: str) -> Any:
 
 
 @router.post("/{name}/install", response_model=InstallStartResponse)
-def install_cli(
+async def install_cli(
     name: str,
     request: Request,
     body: InstallRequest,
@@ -690,7 +701,7 @@ def install_cli(
     if spec is None:
         raise HTTPException(status_code=404, detail=f"CLI '{name}' not in catalog")
 
-    job = _start_install_job(reg, spec, name, body.method)
+    job = await _start_install_job(reg, spec, name, body.method)
     if job is None:
         return InstallStartResponse(
             ok=False,

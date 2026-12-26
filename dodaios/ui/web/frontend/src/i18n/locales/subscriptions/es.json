@@ -1,0 +1,52 @@
+{
+  "subscriptions": {
+    "title": "Suscripciones",
+    "subtitle": "Lo que incluyen tus planes de IA además del chat. Activa una fila cuando la uses.",
+    "count": "{used} de {total} en uso",
+    "signed_in": "Sesión iniciada",
+    "connect": "Conectar",
+    "open": "Abrir",
+    "used": "En uso",
+    "ends": "Hasta el {date}",
+    "footer": "Datos de las páginas de los proveedores, diciembre de 2026. Los planes cambian; vale la página enlazada.",
+    "benefit": {
+      "google_credits": "Créditos de Google Cloud",
+      "google_credits_body": "Cada mes 10 $ con Pro, 40 $ con Ultra 5x y 100 $ con Ultra 20x. También pagan una clave API de Gemini, tras un prepago de al menos 5 $. Solicítalos una vez en el Google Developer Program; no llegan solos.",
+      "google_other_agents": "Gemini en otros agentes de programación",
+      "google_other_agents_body": "Un cupo mensual adicional para modelos Gemini fuera de las aplicaciones de Google. En OpenCode escribe /connect y elige Google AI Ultra.",
+      "google_other_agents_warning": "Google puede usar las peticiones y el código de este cupo para mejorar sus modelos. No lo uses en proyectos confidenciales.",
+      "google_automations": "Tareas periódicas en la nube de Google",
+      "google_automations_body": "Tareas de programación que se ejecutan según un horario en los ordenadores de Google, también con el tuyo apagado. Cuentan para los mismos límites que tus otros agentes. Se configuran en Google; esta aplicación no puede iniciarlas.",
+      "chatgpt_cloud": "Programar en la nube",
+      "chatgpt_cloud_body": "Un hilo de Codex trabaja en los ordenadores del proveedor en lugar del tuyo, dentro de los límites del plan. Elige la nube en el menú de ordenadores del hilo.",
+      "chatgpt_review": "Revisión automática de pull requests",
+      "chatgpt_review_body": "Los nuevos pull requests en GitHub reciben una revisión que señala problemas graves. Actívala en cada repositorio.",
+      "chatgpt_images": "Imágenes en hilos de programación",
+      "chatgpt_images_body": "Los hilos de Codex pueden crear imágenes. Una imagen gasta entre tres y cinco veces más del plan que un mensaje normal.",
+      "claude_credits": "Créditos de API",
+      "claude_credits_body": "Cada mes 100 $ con Max y 200 $ con Ultra para una clave API de Claude. Vincula una vez una organización de Console, como pronto siete días después de empezar el plan. Lo que sobra caduca al final del periodo de facturación.",
+      "claude_cloud": "Programar en la nube",
+      "claude_cloud_body": "Un hilo de Claude Code trabaja en los ordenadores del proveedor en lugar del tuyo, dentro de los límites del plan. Elige la nube en el menú de ordenadores del hilo."
+    },
+    "colab": {
+      "body": "Máquinas con tarjeta gráfica para tus agentes, por ejemplo para entrenar un modelo o medir el rendimiento. Cada mes 200 unidades con Pro, 1.000 con Ultra 5x y 2.000 con Ultra 20x.",
+      "loading": "Consultando a Google…",
+      "installing": "Configurando…",
+      "set_up": "Configurar",
+      "retry": "Reintentar",
+      "sign_in": "Iniciar sesión",
+      "refresh": "Actualizar",
+      "unsupported": "El comando de Colab de Google solo funciona en macOS y Linux. En Windows usa Colab en el navegador.",
+      "error": "Google no respondió. Inténtalo de nuevo en un momento. Con una cuenta nueva, abre Colab una vez en el navegador y acepta sus condiciones.",
+      "install_failed": "La configuración no terminó. Comprueba la conexión a internet e inténtalo de nuevo.",
+      "no_keyring": "La sesión se inició, pero este ordenador no tiene un almacén de contraseñas para guardarla. Configura un llavero, por ejemplo GNOME Keyring, e inicia sesión otra vez.",
+      "units": "Quedan {units} unidades",
+      "hourly": "gasta {units} por hora",
+      "machines_unknown": "No se pudieron listar las máquinas en marcha. Una máquina olvidada sigue gastando unidades.",
+      "no_machines": "No hay ninguna máquina en marcha.",
+      "unnamed": "Máquina sin nombre",
+      "stop": "Detener",
+      "stop_question": "¿Detenerla? Se pierden sus archivos."
+    }
+  }
+}

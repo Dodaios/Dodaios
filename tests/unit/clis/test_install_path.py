@@ -37,7 +37,7 @@ def test_every_seed_cli_has_a_runnable_install_method(entry: dict) -> None:
         field
         for field in (
             "winget_id", "scoop_package", "npm_package",
-            "pip_package", "cargo_package", "script_url",
+            "pip_package", "uv_package", "cargo_package", "script_url",
         )
         if install.get(field)
     ]
@@ -55,7 +55,8 @@ def test_recommended_method_is_actually_declared(entry: dict) -> None:
         return
     field = {
         "winget": "winget_id", "scoop": "scoop_package", "npm": "npm_package",
-        "pip": "pip_package", "cargo": "cargo_package", "script": "script_url",
+        "pip": "pip_package", "uv": "uv_package", "cargo": "cargo_package",
+        "script": "script_url",
     }[recommended]
     assert install.get(field), (
         f"{entry['name']}: recommended={recommended!r} has no {field} — the "

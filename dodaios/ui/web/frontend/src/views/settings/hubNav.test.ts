@@ -16,6 +16,7 @@ const LISTED_TABS = [
   "appshots",
   "recordings",
   "apikeys",
+  "subscriptions",
   "computers",
   "agent-instructions",
   "trust",

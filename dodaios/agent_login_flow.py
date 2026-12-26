@@ -106,6 +106,8 @@ class _Flow:
     handle: Any = None
     tree: Any = None
     stop: threading.Event = field(default_factory=threading.Event)
+    #: A tool without an account directory says itself that the login worked.
+    signed_in: re.Pattern[str] | None = None
     _raw: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -169,6 +171,13 @@ def _connected(account: AgentAccount) -> bool:
     except Exception as exc:  # noqa: BLE001 — a probe failure is "not yet"
         logger.debug("Guided login: describe() failed during verify: {}", exc)
         return False
+
+
+def _landed(flow: _Flow) -> bool:
+    if flow.signed_in is None:
+        return _connected(flow.account)
+    with flow.lock:
+        return bool(flow.signed_in.search(flow.tail))
 
 
 def _mark_onboarded(account: AgentAccount) -> None:
@@ -296,13 +305,13 @@ def _reader(flow: _Flow) -> None:
         # directory, not the process, is what says "done".
         if now - last_verify >= _VERIFY_EVERY_S:
             last_verify = now
-            if _connected(flow.account):
+            if _landed(flow):
                 _finish(flow, "success", "Signed in.")
                 return
     if flow.stop.is_set():
         return
     # The child exited by itself — the directory has the last word.
-    if _connected(flow.account):
+    if _landed(flow):
         _finish(flow, "success", "Signed in.")
         return
     with flow.lock:
@@ -334,12 +343,31 @@ def start_flow(account: AgentAccount) -> dict[str, Any]:
     command / unusable directory) and :class:`GuidedLoginUnavailable` (no PTY
     capability on this host) — each a distinct, actionable answer.
     """
-    from dodaios.core.process_tree import make_process_tree
-    from dodaios.terminal.backend import make_pty_backend
-
     argv, _title = agent_accounts.login_command(account)
     agent_accounts.ensure_config_dir(account)
-    env = agent_accounts.spawn_env(account.platform, account.id)
+    return _begin(account, argv, agent_accounts.spawn_env(account.platform, account.id))
+
+
+def start_tool_flow(
+    tool_id: str, label: str, argv: list[str], env: dict[str, str], signed_in: re.Pattern[str]
+) -> dict[str, Any]:
+    """The same sign-in for a command-line tool that is no agent account.
+
+    It keeps its login itself, so what it prints is the proof: the flow is done
+    when *signed_in* matches.
+    """
+    subject = AgentAccount(id=tool_id, platform=tool_id, label=label, config_dir=Path.home())
+    return _begin(subject, argv, env, signed_in)
+
+
+def _begin(
+    account: AgentAccount,
+    argv: list[str],
+    env: dict[str, str],
+    signed_in: re.Pattern[str] | None = None,
+) -> dict[str, Any]:
+    from dodaios.core.process_tree import make_process_tree
+    from dodaios.terminal.backend import make_pty_backend
 
     now = time.monotonic()
     _drop_finished(now)
@@ -366,7 +394,7 @@ def start_flow(account: AgentAccount) -> dict[str, Any]:
             "use the terminal-window sign-in instead."
         ) from exc
 
-    flow = _Flow(flow_id=uuid4().hex, account=account)
+    flow = _Flow(flow_id=uuid4().hex, account=account, signed_in=signed_in)
     flow.handle = handle
     flow.message = "Starting the sign-in…"
     flow.tree = make_process_tree(f"login:{account.id}")
@@ -440,5 +468,6 @@ __all__ = [
     "cancel_flow",
     "flow_state",
     "start_flow",
+    "start_tool_flow",
     "submit_code",
 ]

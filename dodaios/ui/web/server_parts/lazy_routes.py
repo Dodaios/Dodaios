@@ -562,6 +562,7 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         ("/api/computers/pairing",),
         (("dodaios.ui.web.server_pairing_routes", "router"),),
     ),
+    _GroupSpec("colab", ("/api/colab",), (("dodaios.ui.web.colab_routes", "router"),)),
     _GroupSpec("computers", ("/api/computers",), (("dodaios.ui.web.computers_routes", "router"),)),
     _GroupSpec(
         "environments",

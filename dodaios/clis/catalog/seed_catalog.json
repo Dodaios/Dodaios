@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "updated": "2026-06-22",
-  "note": "Curated seed catalog for the CLI integration. 21 entries across 7 categories (cloud/paas/baas/git/payments/container/workspace). All risk-tier defaults follow business impact: payments/prod-cluster -> ask, everything else -> monitor + blacklist.",
+  "note": "Curated seed catalog for the CLI integration. 23 entries across 7 categories (cloud/paas/baas/git/payments/container/workspace). All risk-tier defaults follow business impact: payments/prod-cluster -> ask, everything else -> monitor + blacklist.",
   "entries": [
     {
       "name": "gcloud",
@@ -139,6 +139,99 @@
             "services"
           ],
           "description": "Google Cloud: list/describe projects, compute instances, Cloud Run services, storage, billing accounts and budgets (cost overview)."
+        }
+      ]
+    },
+    {
+      "name": "colab",
+      "display_name": "Google Colab CLI",
+      "description": "Rent GPU, TPU and CPU machines on Google Colab and run code on them. Paid from the Colab units of a Google AI plan. macOS and Linux.",
+      "homepage": "https://github.com/googlecolab/google-colab-cli",
+      "binary_name": "colab",
+      "check_command": [
+        "colab",
+        "version"
+      ],
+      "version_parse_regex": "Version: (\\S+)",
+      "install": {
+        "winget_id": null,
+        "scoop_package": null,
+        "npm_package": null,
+        "pip_package": null,
+        "uv_package": "google-colab-cli",
+        "cargo_package": null,
+        "script_url": null,
+        "manual_url": "https://github.com/googlecolab/google-colab-cli#installation",
+        "recommended": "uv"
+      },
+      "auth": {
+        "type": "oauth_cli",
+        "login_command": [
+          "colab",
+          "whoami"
+        ],
+        "logout_command": [
+          "colab",
+          "logout"
+        ],
+        "status_command": [
+          "colab",
+          "whoami"
+        ],
+        "status_parse": "text_contains_email",
+        "secret_keys": [],
+        "env_vars": []
+      },
+      "risk": {
+        "default_tier": "ask",
+        "blacklist_patterns": [
+          "colab pay*"
+        ],
+        "whitelist_patterns": [
+          "colab usage*",
+          "colab sessions*",
+          "colab status*",
+          "colab version*",
+          "colab whoami*",
+          "colab --help*",
+          "colab help*"
+        ]
+      },
+      "tool_schema_examples": [
+        "colab usage",
+        "colab sessions",
+        "colab run --gpu T4 train.py",
+        "colab stop -s trainer"
+      ],
+      "icon": "google",
+      "category": "cloud",
+      "capabilities": [
+        {
+          "domains": [
+            "cloud"
+          ],
+          "verbs": [
+            "zeig",
+            "zeige",
+            "list",
+            "show",
+            "check",
+            "checke",
+            "run",
+            "start",
+            "starte",
+            "stop",
+            "stoppe"
+          ],
+          "objects": [
+            "colab",
+            "google colab",
+            "compute units",
+            "recheneinheiten",
+            "cloud gpu",
+            "colab gpu"
+          ],
+          "description": "Google Colab: units left, running machines, run a script on a rented GPU, TPU or CPU machine, stop a machine."
         }
       ]
     },

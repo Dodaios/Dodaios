@@ -50,5 +50,6 @@ export const SECTION_LABEL_KEYS: Record<SectionId, string> = {
   "self-improvement": "nav.self_improvement",
   folio: "nav.folio",
   factory: "nav.factory",
+  subscriptions: "nav.subscriptions",
   trust: "trust.nav",
 };
