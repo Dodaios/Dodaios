@@ -4564,6 +4564,9 @@
       "ru": {
         "label": "Русский (Ruso)",
         "description": "Reconocimiento de palabra de activación en ruso."
+      },
+      "fr": {
+        "label": "Français (Francés)"
       }
     },
     "reply_options": {
@@ -4571,7 +4574,8 @@
       "en": "{name} responde en inglés.",
       "de": "{name} responde en alemán.",
       "es": "{name} responde en español.",
-      "pt": "{name} responde en portugués."
+      "pt": "{name} responde en portugués.",
+      "fr": "{name} responde en francés. Los avisos fijos siguen en inglés."
     },
     "stt_options": {
       "auto": "Detecta automáticamente el idioma que hablas.",

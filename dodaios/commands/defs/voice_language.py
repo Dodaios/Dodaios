@@ -6,10 +6,10 @@ the assembled registry is pinned by tests/unit/commands/test_registry_snapshot.p
 from __future__ import annotations
 
 from dodaios.commands.registry import (
-    REPLY_LANGUAGES,
     AppCommand,
     _str_param,
 )
+from dodaios.i18n.locales import REPLY_LANGUAGE_CHOICES
 
 
 def build() -> tuple[AppCommand, ...]:
@@ -27,7 +27,7 @@ def build() -> tuple[AppCommand, ...]:
                 "type": "object",
                 "properties": {
                     "language": _str_param(
-                        "Reply language.", enum=list(REPLY_LANGUAGES)
+                        "Reply language.", enum=list(REPLY_LANGUAGE_CHOICES)
                     ),
                     "persist": {
                         "type": "boolean", "default": True,
