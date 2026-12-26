@@ -3,6 +3,7 @@ import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
 import { ThreadPromptRail } from "./ThreadPromptRail";
+import { ThreadFind } from "./ThreadFind";
 import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
 import { SkillIcon } from "@/components/icons/sectionIcons";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
@@ -22,7 +23,7 @@ import { OutboundDraftCard } from "@/components/agentchat/actionCard/OutboundDra
 import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
 import { SentFiles } from "./ThreadSentFiles";
 import { userAttachments } from "@/components/agentchat/userAttachment";
-import { ClearedLine, filterThreadTimelineItems, networkWorkLog, quietNoticeLine } from "./ThreadNoticeLines";
+import { ClearedLine, ContinuedLine, filterThreadTimelineItems, networkWorkLog, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { ImageActivityStrip, useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
@@ -33,13 +34,13 @@ import { dismissAside } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
 import { callPurpose, callWords, groupPurpose } from "./commandPurpose";
 import { ChatThought } from "./ChatThought";
+import { ErrorLine, TurnFailed } from "./LimitResume";
 import { PetMark } from "@/components/pets/PetMark";
 import { formatTokens, inputTokens, outputTokens } from "@/components/agentchat/toolView";
 import { answerText, buildThreadRows, foldFinished, isFailed, isSteerRow, joinStretches, thoughtGist, type Stretch, type StretchItem, type ThreadRow } from "./threadWork";
 import { flattenMarks } from "@/lib/plainMarks";
 import { CurrentSubagents, OpenSubagent, SubagentRun } from "./ThreadSubagents";
 import { listSubagents } from "./subagents";
-import { turnErrorText } from "@/components/agentchat/turnError";
 import { useSideFileStore } from "@/store/sideFile";
 import { prefetchBesideFile } from "@/components/agentic/sidePanel/file/sideFileWorkspace";
 import { useSideFileWarmup } from "./useSideFileWarmup";
@@ -999,7 +1000,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
       {draftCards}
       {!running && <>
         <ActionLinkCards turn={turn} />
-        {turn.status === "error" && turn.error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{turnErrorText(turn.error, t)}</p>}
+        <TurnFailed turn={turn} sessionId={sessionId} newest={false} />
         <div className="flex items-center gap-1.5 pt-1 text-xs text-muted-foreground" data-testid="thread-turn-closing">
           {ending && <span>{ending}</span>}
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
@@ -1049,7 +1050,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         ? <SetupLine steps={turn.setup!} since={turn.startedMs} />
         : <WorkingLine since={turn.startedMs} starting={turn.blocks.length === 0} turn={turn} usage={turn.liveUsage} />
       : <>
-        {turn.status === "error" && turn.error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{turnErrorText(turn.error, t)}</p>}
+        <TurnFailed turn={turn} sessionId={sessionId} newest={!isEarlierTurn} />
         <ChangedFiles turn={turn} sessionId={sessionId} undoDisabled={revertDisabled ?? forkDisabled} />
         <div className="-mt-3 flex items-center gap-1.5 text-xs text-muted-foreground empty:hidden" data-testid="thread-turn-closing">
           {!folded && closing && <span>{closing}</span>}
@@ -1067,10 +1068,6 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
       </>}
   </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider>;
 });
-
-function ErrorLine({ text }: { text: string }) {
-  return <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{text}</p>;
-}
 
 /** The thread the timeline shows, for the cards that act on it (a side question's Close). */
 export const ThreadSessionId = createContext<string | null>(null);
@@ -1131,7 +1128,7 @@ const FailedQueuedBubble = memo(function FailedQueuedBubble({ item }: { item: No
 
 /** One item of the conversation, drawn by its kind. */
 const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisabled, revertDisabled, canForkWorktree, isEarlierTurn }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans" | "onFork" | "forkDisabled" | "revertDisabled" | "canForkWorktree" | "isEarlierTurn">) {
-  if (item.type === "user") return <UserBubble item={item} />;
+  if (item.type === "user") return item.origin === "background" ? <ContinuedLine /> : <UserBubble item={item} />;
   if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} revertDisabled={revertDisabled} canForkWorktree={canForkWorktree} isEarlierTurn={isEarlierTurn} />;
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
@@ -1273,6 +1270,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
       </div>
     </div>
     <ThreadPromptRail items={timelineItems} shown={shown} scroller={scroller} pinned={pinned} revealIndex={revealIndex} />
+    <ThreadFind key={sessionId} items={timelineItems} shown={shown} scroller={scroller} pinned={pinned} revealIndex={revealIndex} rightInset={rightInset} />
     <SelectionActionBar containerRef={scroller} onQuote={onQuote} onAskSideChat={onAskSideChat} />
     {away && <button type="button" data-testid="thread-scroll-end" aria-label={scrollNewestLabel} title={scrollNewestLabel}
       onClick={jumpToEnd}

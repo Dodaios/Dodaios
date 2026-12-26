@@ -96,8 +96,12 @@ Kinds (``payload`` keys in brackets):
                         duration_ms?, error?] — the coding agent compacts its own
                         conversation: ``phase`` is started | done | failed, ``trigger``
                         auto | manual; one ``call_id`` per compaction
-``turn_finished``      [turn_id, status, duration_ms, usage, error, cost_usd]
-                        status: done | cancelled | error
+``turn_finished``      [turn_id, status, duration_ms, usage, error, cost_usd, usage_limit?]
+                        status: done | cancelled | error. ``usage_limit`` is
+                        {resets_at} (epoch seconds or null) when a spent allowance ended it
+``limit_resume``       [turn_id, state, at_ms?, attempt?] — the turn a usage limit ended
+                        goes on by itself (limit_resume.py). state: scheduled (at ``at_ms``) |
+                        started | cancelled
 ``turn_files``         [turn_id, files, undone, partial] — the files the finished turn
                         changed, read from Git just after ``turn_finished``
                         (turn_file_report.py); none when it changed nothing. ``files`` is
