@@ -78,3 +78,20 @@ def test_a_codex_process_that_died_after_a_failed_call_is_failed(
     _events, finished = _run(monkeypatch, tmp_path, _TIMED_OUT, exit_code=1)
     assert finished["status"] == "error"
     assert "request timed out" in finished["error"]
+
+
+def test_only_the_turn_result_settles_a_live_process() -> None:
+    state = runner_cli._CodexState(turn_id="turn")
+    for event in (
+        {"type": "turn.started"},
+        _TIMED_OUT,
+        _ANSWER,
+        {"type": "error", "message": "retry"},
+    ):
+        runner_cli.translate_codex_line(event, state)
+        assert not runner_cli._answer_settled(state)
+
+    runner_cli.translate_codex_line({"type": "turn.completed"}, state)
+    assert runner_cli._answer_settled(state)
+    runner_cli.translate_codex_line({"type": "turn.started"}, state)
+    assert not runner_cli._answer_settled(state)

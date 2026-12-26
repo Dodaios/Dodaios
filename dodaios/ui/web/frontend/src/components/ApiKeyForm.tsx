@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Eye, EyeOff, ExternalLink, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -94,7 +94,20 @@ export function ApiKeyForm({ secretKey, dashboardUrl, configured, credentialHelp
   const [pending, setPending] = useState(false);
   const [reveal, setReveal] = useState(false);
   const coveredByShared = !configured && Boolean(effectiveConfigured);
-  const [editing, setEditing] = useState(!configured && !effectiveConfigured);
+  const hasKey = configured || coveredByShared;
+  const [editing, setEditing] = useState(!hasKey);
+  const prevHasKeyRef = useRef(hasKey);
+  useEffect(() => {
+    const prevHasKey = prevHasKeyRef.current;
+    prevHasKeyRef.current = hasKey;
+    // When a key is saved or deleted on another tab (e.g. a shared family key),
+    // keep this form aligned unless the user is actively typing a replacement.
+    if (!prevHasKey && hasKey && value === "") {
+      setEditing(false);
+    } else if (prevHasKey && !hasKey) {
+      setEditing(true);
+    }
+  }, [hasKey, value]);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   // One key per provider family: when the family already holds a DIFFERENT
   // key, the backend writes nothing and hands back the question instead.

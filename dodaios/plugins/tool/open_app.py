@@ -263,12 +263,23 @@ def _needs_launch_confirmation(app_name: str, cli_args: str) -> bool:
         return False
     if _blocked_launch_reason(app_name, cli_args) is not None:
         return True
-    if "://" in app_name:
-        return False
-    base = os.path.basename(app_name.replace("\\", "/")).lower().removesuffix(".exe")
-    return base in _DESTRUCTIVE_LAUNCH_BINARIES or (
-        base in _RISKY_LAUNCH_BINARIES and bool(cli_args)
+    low = app_name.strip().lower()
+    if "://" in low:
+        return not low.startswith(("http://", "https://"))
+    is_path = (
+        any(sep in app_name for sep in (":\\", ":/", "/", "\\"))
+        or app_name.startswith(".")
     )
+    if is_path:
+        return True
+    base = os.path.basename(app_name.replace("\\", "/")).lower().removesuffix(".exe")
+    if base in _DESTRUCTIVE_LAUNCH_BINARIES:
+        return True
+    if base in _RISKY_LAUNCH_BINARIES:
+        return True
+    if bool(cli_args.strip()) and base not in KNOWN_APPS:
+        return True
+    return False
 
 
 def _validate_launch_args(app_name: str, cli_args: str) -> str | None:

@@ -85,6 +85,9 @@ function createControlServer({ token, handlers }) {
     }
   });
 
+  server.keepAliveTimeout = 60_000;
+  server.headersTimeout = 65_000;
+
   return {
     listen() {
       return new Promise((resolve, reject) => {
@@ -102,7 +105,14 @@ function createControlServer({ token, handlers }) {
     },
     close() {
       return new Promise((resolve) => {
+        // Drop idle keep-alive sockets immediately so shutdown never stalls.
+        if (typeof server.closeIdleConnections === "function") {
+          server.closeIdleConnections();
+        }
         server.close(() => resolve());
+        if (typeof server.closeAllConnections === "function") {
+          server.closeAllConnections();
+        }
       });
     },
   };

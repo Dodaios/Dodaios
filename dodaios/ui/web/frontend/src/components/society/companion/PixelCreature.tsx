@@ -1,5 +1,9 @@
 import { useEffect, useRef, type CSSProperties } from "react";
-import { useReducedMotion } from "framer-motion";
+import {
+  isWindowPaused,
+  subscribeWindowActivity,
+  usePrefersReducedMotion,
+} from "@/lib/windowActivity";
 import {
   creatureBody, creaturePose, CREATURE_STILL_FRAME, CREATURE_TICK_MS, GRID, STAGE_H, STAGE_W, STAGE_X, STAGE_Y,
   type CreatureLook, type CreatureState,
@@ -40,9 +44,9 @@ function tick(): void {
   cursor = 0;
 }
 
-/** Runs the timer exactly while someone listens and the window is visible. */
+/** Runs the timer exactly while someone listens and the window is active. */
 function syncClock(): void {
-  const run = listeners.size > 0 && !document.hidden;
+  const run = listeners.size > 0 && !document.hidden && !isWindowPaused();
   if (run && timer === undefined) timer = window.setInterval(tick, CREATURE_TICK_MS);
   else if (!run && timer !== undefined) {
     window.clearInterval(timer);
@@ -55,6 +59,7 @@ function onFrame(listener: (frame: number) => void): () => void {
   if (!watching) {
     watching = true;
     document.addEventListener("visibilitychange", syncClock);
+    subscribeWindowActivity(syncClock);
   }
   syncClock();
   return () => {
@@ -89,7 +94,7 @@ export function PixelCreature({ creature, size, state = "idle", busy = false }: 
   busy?: boolean;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const reduced = useReducedMotion() ?? false;
+  const reduced = usePrefersReducedMotion();
   const { seed, palette, eyes } = creature;
   useEffect(() => {
     const node = canvas.current;
@@ -161,7 +166,7 @@ const STAGE_DRAG_TURN = Math.PI * 1.5;
 export function CreatureStage({ creature, state = "idle" }: { creature: CreatureLook; state?: CreatureState }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const turn = useRef(0);
-  const reduced = useReducedMotion() ?? false;
+  const reduced = usePrefersReducedMotion();
   const { seed, palette, eyes } = creature;
   useEffect(() => {
     const node = canvas.current;
@@ -195,12 +200,30 @@ export function CreatureStage({ creature, state = "idle" }: { creature: Creature
       paintCreature(context, width, body, creaturePose(state, frame), yaw);
     };
     const loop = (now: number) => {
+      if (isWindowPaused() || document.hidden) {
+        frameRequest = 0;
+        return;
+      }
       paint(now);
       // Reduced motion paints once and again only after a drag.
       frameRequest = visible && !reduced ? requestAnimationFrame(loop) : 0;
     };
-    const start = () => { if (!frameRequest) frameRequest = requestAnimationFrame(loop); };
+    const start = () => {
+      if (!frameRequest && !isWindowPaused() && !document.hidden) {
+        frameRequest = requestAnimationFrame(loop);
+      }
+    };
     start();
+    const unsubActivity = subscribeWindowActivity(() => {
+      if (isWindowPaused() || document.hidden) {
+        if (frameRequest) {
+          cancelAnimationFrame(frameRequest);
+          frameRequest = 0;
+        }
+      } else if (visible) {
+        start();
+      }
+    });
 
     let dragFrom: number | null = null;
     const onDown = (event: PointerEvent) => { dragFrom = event.clientX; node.setPointerCapture(event.pointerId); };
@@ -220,6 +243,7 @@ export function CreatureStage({ creature, state = "idle" }: { creature: Creature
       : new IntersectionObserver((entries) => { visible = entries.some((entry) => entry.isIntersecting); if (visible) start(); });
     observer?.observe(node);
     return () => {
+      unsubActivity();
       observer?.disconnect();
       if (frameRequest) cancelAnimationFrame(frameRequest);
       node.removeEventListener("pointerdown", onDown);

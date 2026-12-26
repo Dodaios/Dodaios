@@ -67,7 +67,7 @@ class _NeverEndingPlayer:
 
 def _make_pipeline(tts, player) -> SpeechPipeline:
     bus = EventBus()
-    pipeline = SpeechPipeline(tts=tts, bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=tts, bus=bus)
     pipeline._player = player  # type: ignore[assignment]
     pipeline._latency_tracker = None
 

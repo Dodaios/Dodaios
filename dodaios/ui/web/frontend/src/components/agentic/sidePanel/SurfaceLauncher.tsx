@@ -14,6 +14,7 @@ export interface SurfaceAction {
   reason?: string;
   /** True when the tab is already open (the "+" menu ticks it). */
   isOpen?: boolean;
+  preload?: () => void;
   run: () => void;
 }
 
@@ -132,6 +133,8 @@ export function SurfaceLauncher({ actions, keysEnabled }: { actions: readonly Su
                 title={action.available ? undefined : action.reason}
                 aria-keyshortcuts={action.shortcut}
                 data-testid={`ide-side-panel-launch-${action.id}`}
+                onPointerEnter={action.preload}
+                onFocus={action.preload}
                 onClick={() => { if (action.available) action.run(); }}
                 onMouseEnter={() => action.available && setHighlight(available.indexOf(action))}
                 onMouseLeave={() => setHighlight((current) => (current === available.indexOf(action) ? -1 : current))}

@@ -4,8 +4,8 @@ Claude Code (and GLM, which runs its binary) can stop mid-turn and ask: its
 control protocol hands Jarvis ``AskUserQuestion`` and ``ExitPlanMode``, and the
 chat's cards answer them on stdin (``runner_cli``). Every other coding CLI —
 Codex, Antigravity, Grok Build, OpenCode, Kimi, Cursor, DeepSeek Harness — runs
-headless here, with no channel to ask on. Two end-of-turn prompts give all of
-them the same two moments, without any vendor cooperation:
+headless here, with no channel to ask on. Three end-of-turn prompts give all of
+them the same moments, without any vendor cooperation:
 
 * **Questions.** The agent is told (:data:`ASK_PROTOCOL`, in front of every
   prompt) to end its reply with one fenced ``jarvis-ask`` block when a decision
@@ -21,6 +21,11 @@ them the same two moments, without any vendor cooperation:
   is approved the session leaves plan mode, so no second card follows. Either
   answer can carry the person's review of the plan, their edits and comments
   (``plan_review``).
+* **The next message.** The agent is told (:data:`NEXT_PROTOCOL`) to end its
+  reply with one fenced ``jarvis-next`` block holding what the person would
+  most likely write next. :func:`take_next_message` takes the block out of the
+  reply before anyone reads it and turns it into the ``prompt_suggestion``
+  event Claude Code sends natively. It costs no model call of its own.
 
 Both cards are event-sourced. A card is open while its event has no closing
 event and no later turn started — a reopened chat, or an app restart, answers
@@ -35,6 +40,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from dodaios.agent_chat.events import prompt_suggestion_event
 from dodaios.agent_chat.questions import (
     DECLINED,
     DELEGATOR,
@@ -72,6 +78,22 @@ ASK_PROTOCOL: Final[str] = (
     "where several options may be picked. Then stop; the answers arrive as your next message.\n\n"
 )
 
+#: The fence language of a reply's guess at the person's next message. The
+#: frontend hides it while it streams in (``nextFence.ts``).
+NEXT_FENCE: Final[str] = "jarvis-next"
+
+#: For every runner whose CLI predicts no next message itself. One line without
+#: quotes: Claude Code on another vendor's endpoint gets it on argv.
+NEXT_PROTOCOL: Final[str] = (
+    "When you finish a turn and the person's next message is easy to guess, end your reply with "
+    f"one fenced {NEXT_FENCE} block that holds only that message: 2 to 12 words, first person, "
+    "in their language and style, as they would type it to you. It is offered greyed in their "
+    "message box and never sent by itself. If you end on a question, write the answer they would "
+    "most likely give; otherwise the obvious next step, such as running the tests. Do not mention "
+    "the block. Leave it out when nothing is obvious, after an error, next to a "
+    f"{ASK_FENCE} block, or when an exact output format was asked for."
+)
+
 #: The thread renders ordinary progress messages as soon as the runner emits them.
 PROGRESS_GUIDE: Final[str] = (
     "For multi-step work, send brief progress messages while you work, in the person's "
@@ -98,6 +120,47 @@ _FENCE_RE: Final[re.Pattern[str]] = re.compile(
     r"```[ \t]*" + re.escape(ASK_FENCE) + r"[ \t]*\r?\n(?P<body>.*?)\r?\n?```",
     re.DOTALL,
 )
+
+
+#: A finished reply: a block the model forgot to close ends with the text.
+_NEXT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\s*```[ \t]*" + re.escape(NEXT_FENCE) + r"\s+(?P<body>.*?)(?:```|\Z)", re.DOTALL
+)
+
+
+def split_next_message(text: str) -> tuple[str, str]:
+    """``(reply, guess)``: the reply without its ``jarvis-next`` blocks, and the last one's text."""
+    if NEXT_FENCE not in text:
+        return text, ""
+    bodies = [match.group("body").strip() for match in _NEXT_RE.finditer(text)]
+    return (_NEXT_RE.sub("", text), bodies[-1]) if bodies else (text, "")
+
+
+def take_next_message(event: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """``event`` without its ``jarvis-next`` block, and that block as its own event.
+
+    No guess is offered beside a question card, which asks for the answer
+    itself, nor from a sub-agent, which does not talk to the person.
+    """
+    payload = event.get("payload") or {}
+    if event.get("kind") != "assistant_text":
+        return event, None
+    text = str(payload.get("text") or "")
+    reply, guess = split_next_message(text)
+    if reply == text:
+        return event, None
+    event = {**event, "payload": {**payload, "text": reply}}
+    if payload.get("agent_id") or parse_ask_block(reply):
+        return event, None
+    return event, prompt_suggestion_event(guess, payload.get("turn_id"))
+
+
+def tell_claude_code(plan: Any, session: Any) -> None:
+    """Have a Claude Code thread write its own guess, unless ``plan`` asks the CLI for one."""
+    from dodaios.agent_chat.thread_visuals import tell_claude_code as tell
+
+    if "promptSuggestions" not in (plan.control_init or ""):
+        tell(plan.argv, session, NEXT_PROTOCOL)
 
 
 def parse_ask_block(text: str) -> tuple[QuestionSpec, ...] | None:
@@ -292,6 +355,8 @@ def answers_display(specs: Sequence[QuestionSpec], answers: Sequence[QuestionAns
 __all__ = [
     "ASK_FENCE",
     "ASK_PROTOCOL",
+    "NEXT_FENCE",
+    "NEXT_PROTOCOL",
     "PLAN_BUILD",
     "PLAN_DECISIONS",
     "PLAN_GO_AHEAD",
@@ -307,5 +372,8 @@ __all__ = [
     "open_plan",
     "parse_ask_block",
     "skipped",
+    "split_next_message",
+    "take_next_message",
+    "tell_claude_code",
     "turn_reply",
 ]

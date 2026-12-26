@@ -1,6 +1,6 @@
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { ComposerChipField, type ComposerChipFieldHandle } from "./ComposerChipField";
 import type { ToolChoice } from "./toolChoices";
@@ -18,6 +18,74 @@ const gmail: ToolChoice = {
 };
 
 describe("ComposerChipField", () => {
+  describe("with a suggested next message", () => {
+    function mount(suggestion: string | undefined, onDraftChange = vi.fn(), onSubmit = vi.fn()) {
+      const handle = createRef<ComposerChipFieldHandle>();
+      const view = render(
+        <ComposerChipField
+          ref={handle}
+          placeholder="Message"
+          suggestion={suggestion}
+          suggestionHint="⇥ Tab"
+          onSubmit={onSubmit}
+          onDraftChange={onDraftChange}
+        />,
+      );
+      return { handle, view, onDraftChange, onSubmit, field: screen.getByTestId("composer-chip-field") };
+    }
+
+    it.each(["Tab", "ArrowRight"])("offers it with the key hint and writes it into the box on %s, unsent", (key) => {
+      const { handle, field, onDraftChange, onSubmit } = mount("run the tests");
+      expect(field.dataset.suggestion).toBe("run the tests");
+      expect(field.dataset.suggestionHint).toBe("⇥ Tab");
+      expect(field.getAttribute("aria-placeholder")).toBe("run the tests (⇥ Tab)");
+
+      const notPrevented = fireEvent.keyDown(field, { key });
+      expect(notPrevented).toBe(false);
+      expect(field.textContent).toBe("run the tests");
+      expect(handle.current?.getDraft().text).toBe("run the tests");
+      expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ text: "run the tests" }));
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it.each(["Tab", "ArrowRight"])("leaves %s alone once something is typed, and with a modifier", (key) => {
+      const { handle, field } = mount("run the tests");
+      expect(fireEvent.keyDown(field, { key, shiftKey: true })).toBe(true);
+      expect(field.textContent).toBe("");
+      handle.current?.setText("a");
+      expect(fireEvent.keyDown(field, { key })).toBe(true);
+      expect(field.textContent).toBe("a");
+    });
+
+    it("is waved off with Escape, and Tab moves the focus again", () => {
+      const { field } = mount("run the tests");
+      expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
+      expect(field.dataset.suggestion).toBeUndefined();
+      expect(field.getAttribute("aria-placeholder")).toBe("Message");
+      expect(fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
+      expect(field.textContent).toBe("");
+    });
+
+    it("comes back when the typed text is deleted again", () => {
+      const { field } = mount("run the tests");
+      // What a browser leaves behind after the last character is deleted.
+      field.innerHTML = "<br>";
+      fireEvent.input(field);
+      expect(field.childNodes).toHaveLength(0);
+      fireEvent.keyDown(field, { key: "ArrowRight" });
+      expect(field.textContent).toBe("run the tests");
+    });
+
+    it("shows the plain placeholder and takes no key without one", () => {
+      const { field } = mount(undefined);
+      expect(field.dataset.suggestion).toBeUndefined();
+      expect(field.dataset.suggestionHint).toBeUndefined();
+      expect(field.getAttribute("aria-placeholder")).toBe("Message");
+      expect(fireEvent.keyDown(field, { key: "ArrowRight" })).toBe(true);
+      expect(field.textContent).toBe("");
+    });
+  });
+
   it("puts a plugin chip in the sentence at the caret", () => {
     const handle = createRef<ComposerChipFieldHandle>();
     render(

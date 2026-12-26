@@ -1,20 +1,9 @@
-"""Workspace layout for the persistent user-profile system.
+"""Workspace layout for the persistent Dodaios document (`Dodaios.md`).
 
-Inspired by the external `openclaw` worker CLI (`~/.openclaw/<agentId>/workspace/`), adapted for
-Jarvis: we use `data/workspace/` relative to the project root so that
-development and production share the same layout and the files can be
-versioned (or deliberately .gitignored).
-
-Files:
-
-- `USER.md`       — User profile (YAML frontmatter + Markdown)
-- `SOUL.md`       — Jarvis' own persona
-- `BOOTSTRAP.md`  — First-run interview (self-deleting)
-- `people/`       — Subdirectory with one Markdown file per person
-
-The separation of USER.md vs. people/<name>.md is **the central firewall**
-against subject confusion: the curator writes to exactly one file per fact,
-and file selection depends on the subject resolver (see `curator/validator.py`).
+Uses `data/workspace/Dodaios.md` as the single Markdown workspace document
+alongside the SQLite vault database (`vault.db`). Any legacy files
+(`USER.md`, `SOUL.md`, `BOOTSTRAP.md`, `people/*.md`) are migrated once into
+`Dodaios.md` and archived under `.legacy_migrated/`.
 """
 from __future__ import annotations
 
@@ -23,25 +12,30 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .template_defaults import clear_assumed
-from .templates import (
-    render_bootstrap_md,
-    render_soul_md,
-    render_user_md,
-)
+from .dodaios_doc import DODAIOS_MD_FILENAME, ensure_dodaios_doc
 
 log = logging.getLogger(__name__)
 
 
+DODAIOS_MD = DODAIOS_MD_FILENAME
 USER_MD = "USER.md"
 SOUL_MD = "SOUL.md"
 BOOTSTRAP_MD = "BOOTSTRAP.md"
 PEOPLE_DIR = "people"
 
 
-# Filename-safe slug: e.g. "Laura Müller" → "laura_mueller"  # i18n-allow: example name demonstrating umlaut-folding logic
-_UMLAUT_MAP = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss",  # i18n-allow: umlaut-folding lookup table used by person_slug()
-                             "Ä": "Ae", "Ö": "Oe", "Ü": "Ue"})  # i18n-allow: umlaut-folding lookup table used by person_slug()
+# Filename-safe slug: e.g. "Laura Müller" -> "laura_mueller"  # i18n-allow: umlaut folding
+_UMLAUT_MAP = str.maketrans(
+    {
+        "ä": "ae",  # i18n-allow: umlaut lookup
+        "ö": "oe",  # i18n-allow: umlaut lookup
+        "ü": "ue",  # i18n-allow: umlaut lookup
+        "ß": "ss",  # i18n-allow: umlaut lookup
+        "Ä": "Ae",  # i18n-allow: umlaut lookup
+        "Ö": "Oe",  # i18n-allow: umlaut lookup
+        "Ü": "Ue",  # i18n-allow: umlaut lookup
+    }
+)
 _NON_SAFE = re.compile(r"[^a-z0-9_-]+")
 
 
@@ -49,9 +43,9 @@ def person_slug(name: str) -> str:
     """Normalise a name to a safe filename slug.
 
     Examples:
-        "Laura Müller"  → "laura_mueller"  # i18n-allow: example name demonstrating umlaut-folding logic
-        "Dr. Paul O."   → "dr_paul_o"
-        "Anne-Marie"    → "anne-marie"
+        "Laura Müller"  -> "laura_mueller"  # i18n-allow: umlaut example
+        "Dr. Paul O."   -> "dr_paul_o"
+        "Anne-Marie"    -> "anne-marie"
     """
     s = name.strip().translate(_UMLAUT_MAP).lower()
     s = s.replace(" ", "_")
@@ -61,47 +55,29 @@ def person_slug(name: str) -> str:
 
 @dataclass
 class Workspace:
-    """Central path container. Creates default files on demand."""
+    """Central path container. Ensures ``Dodaios.md`` exists and migrates legacy files."""
 
     root: Path
 
     @classmethod
-    def ensure(cls, root: Path | str) -> Workspace:
-        """Ensure the workspace directory and default files exist.
+    def ensure(cls, root: Path | str, *, db_path: Path | str | None = None) -> Workspace:
+        """Ensure the workspace directory and ``Dodaios.md`` exist.
 
-        Called at desktop-app boot and by BrainManager.
-        Idempotent — existing files are not overwritten.
+        Migrates any legacy ``SOUL.md``, ``USER.md``, ``BOOTSTRAP.md``, or
+        ``people/*.md`` files once into ``Dodaios.md`` and archives them under
+        ``.legacy_migrated/``. Never recreates legacy files.
         """
         p = Path(root)
-        p.mkdir(parents=True, exist_ok=True)
-        (p / PEOPLE_DIR).mkdir(parents=True, exist_ok=True)
-
-        user = p / USER_MD
-        if not user.exists():
-            user.write_text(render_user_md(), encoding="utf-8")
-            log.info("USER.md created: %s", user)
-        else:
-            # A profile from before 2026-11 may still state the old template's
-            # language and time zone as if the person had said them.
-            clear_assumed(user)
-
-        soul = p / SOUL_MD
-        if not soul.exists():
-            soul.write_text(render_soul_md(), encoding="utf-8")
-            log.info("SOUL.md created: %s", soul)
-
-        boot = p / BOOTSTRAP_MD
-        # BOOTSTRAP is only created on the absolute first run (when USER.md
-        # is empty or identical to the template). See `is_bootstrap_needed`.
-        if not user.read_text(encoding="utf-8").strip():
-            if not boot.exists():
-                boot.write_text(render_bootstrap_md(), encoding="utf-8")
-
+        ensure_dodaios_doc(p, db_path=db_path)
         return cls(root=p)
 
     # ------------------------------------------------------------------
     # Paths
     # ------------------------------------------------------------------
+
+    @property
+    def dodaios_doc_path(self) -> Path:
+        return self.root / DODAIOS_MD
 
     @property
     def user_path(self) -> Path:
@@ -128,22 +104,13 @@ class Workspace:
         return sorted(p for p in self.people_dir.glob("*.md") if p.is_file())
 
     def is_bootstrap_needed(self) -> bool:
-        """True if the first-run interview has not yet been completed.
-
-        Heuristic: BOOTSTRAP.md exists (i.e. was created by ensure and
-        not yet consumed) OR USER.md has no name set.
-        """
+        """Return False once ``Dodaios.md`` is present (legacy bootstrap is retired)."""
         if self.bootstrap_path.exists():
             return True
-        try:
-            head = "\n".join(self.user_path.read_text(encoding="utf-8").splitlines()[:30])
-            # In the frontmatter head: identity.name still null → bootstrap required
-            return "name: null" in head
-        except FileNotFoundError:
-            return True
+        return not self.dodaios_doc_path.exists()
 
     def consume_bootstrap(self) -> None:
-        """Delete BOOTSTRAP.md after the first-run interview is complete."""
+        """Delete BOOTSTRAP.md if a legacy copy is present."""
         try:
             self.bootstrap_path.unlink()
         except FileNotFoundError:

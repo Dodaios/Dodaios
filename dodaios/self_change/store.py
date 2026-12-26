@@ -205,6 +205,9 @@ class ChangeStore:
         if self._conn is None:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(self._path, check_same_thread=False)
+            from dodaios.core.sqlite_tuning import tune_connection
+
+            tune_connection(conn)
             conn.row_factory = sqlite3.Row
             conn.executescript(_SCHEMA)
             have = {row[1] for row in conn.execute("PRAGMA table_info(changes)")}
@@ -487,17 +490,21 @@ class ChangeStore:
 
     def applied_ms(self, change_id: str) -> int:
         """When the change went into effect (its first move to trial or live); 0 if never."""
+        return self.first_application(change_id)[0]
+
+    def first_application(self, change_id: str) -> tuple[int, int]:
+        """Timestamp and history sequence of the first activation, or zeros if missing."""
         with self._lock:
             row = (
                 self._db()
                 .execute(
-                    "SELECT MIN(ts_ms) FROM history"
-                    " WHERE change_id=? AND dst IN ('trial', 'live')",
+                    "SELECT ts_ms, seq FROM history"
+                    " WHERE change_id=? AND dst IN ('trial', 'live') ORDER BY seq LIMIT 1",
                     (change_id,),
                 )
                 .fetchone()
             )
-        return int(row[0] or 0)
+        return (int(row[0]), int(row[1])) if row else (0, 0)
 
     def get(self, change_id: str) -> Change | None:
         with self._lock:

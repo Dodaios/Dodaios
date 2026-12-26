@@ -62,11 +62,14 @@ _SPEED: Final[Lens] = Lens(
     key="speed",
     title="a speed or resource problem",
     precise=(
-        "the measure (time to first response, frames per second, memory, request count)",
-        "its value now and how it was measured",
-        "the value it should reach",
+        "the representative workload and relevant metric with units",
+        "a reproducible baseline and evidence of the bottleneck",
+        "a target only if supplied by the person or project",
     ),
-    done="the same measurement, taken the same way, at or under the target",
+    done=(
+        "before and after under equal conditions show a repeatable improvement "
+        "or meet the stated target"
+    ),
 )
 _RESTRUCTURE: Final[Lens] = Lens(
     key="restructure",

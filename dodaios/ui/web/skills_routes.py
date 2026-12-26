@@ -28,11 +28,12 @@ from pydantic import BaseModel, Field
 
 from dodaios.core.admin_password import check_admin_pass
 from dodaios.core.paths import user_skills_dir
+from dodaios.core.swr_cache import SwrCache
 from dodaios.core.uploads import UploadRejected, stage_upload
 from dodaios.skills.builtin import BUILTIN_SKILL_NAMES
 from dodaios.skills.finder import SearchFilters, SkillFinder
 from dodaios.skills.loader import parse_skill
-from dodaios.skills.origin import read_origin
+from dodaios.skills.origin import RECEIPT_NAME, read_origin
 from dodaios.skills.schema import RESOURCE_KINDS, Skill, SkillLifecycleState
 from dodaios.ui.web.error_text import internal_error
 from dodaios.ui.web.upload_intake import (
@@ -88,39 +89,44 @@ def _is_builtin(name: str) -> bool:
     return name in BUILTIN_SKILL_NAMES
 
 
+_SUMMARY_SWR: SwrCache[tuple[Any, ...], dict[str, Any]] = SwrCache(
+    maxsize=512, name="skills-summary"
+)
+_SUMMARY_STALE_S, _SUMMARY_EXPIRE_S = 30.0, 600.0
+
+
 def _skill_to_summary(s: Skill) -> dict[str, Any]:
-    """Lean representation for ``GET /api/skills`` — without the body."""
-    fm = s.frontmatter
-    # resources as a plain dict with lists (instead of tuples) for JSON serialization
-    resources = {k: list(v) for k, v in s.resources.items()}
-    resource_count = sum(len(v) for v in resources.values())
-    # One stat per skill for the ones nobody installed (the common case); the
-    # read only happens for a skill that actually carries a receipt.
-    origin = read_origin(s.root)
-    return {
-        "name": s.name,
-        "state": s.state.value,
-        "is_builtin": _is_builtin(s.name),
-        "error": s.error,
-        "origin": origin.to_json() if origin is not None else None,
-        "description": fm.description if fm else "",
-        "category": fm.category if fm else "unknown",
-        "version": fm.version if fm else "",
-        "triggers": [t.model_dump() for t in fm.triggers] if fm else [],
-        "tags": list(fm.tags) if fm else [],
-        "resources": resources,
-        "resource_count": resource_count,
-        # Read through the portable adapter: a SKILL.md written for the open
-        # Agent Skills format, not for Jarvis. The ignored keys travel with it
-        # — the owner of the file has to be able to see what was dropped from
-        # it, which is the whole difference between tolerant and sloppy.
-        "portable": s.portable,
-        "ignored_fields": list(s.ignored_fields),
-        # When SKILL.md was last written, for the "Last updated" column of the
-        # desktop list. Null when the file cannot be stat-ed (a skill parsed
-        # from memory in tests, or one deleted between list and stat).
-        "updated_at": _skill_updated_at(s),
-    }
+    """Lean representation for ``GET /api/skills`` — without the body (SWR-cached per revision)."""
+    root = getattr(s, "root", None)
+    try:
+        st = (Path(root) / RECEIPT_NAME).stat() if root is not None else None
+        receipt_sig = (st.st_mtime_ns, st.st_size) if st is not None else (0, 0)
+    except OSError:  # missing receipt sidecar means no marketplace origin yet
+        receipt_sig = (0, 0)
+    cache_key = (id(s), s.body_hash, root, getattr(s, "path", None), receipt_sig, id(read_origin))
+
+    def _compute() -> dict[str, Any]:
+        fm = s.frontmatter
+        resources = {k: list(v) for k, v in s.resources.items()}
+        origin = read_origin(s.root)
+        return {
+            "name": s.name, "state": s.state.value, "is_builtin": _is_builtin(s.name),
+            "error": s.error, "origin": origin.to_json() if origin is not None else None,
+            "description": fm.description if fm else "",
+            "category": fm.category if fm else "unknown",
+            "version": fm.version if fm else "",
+            "triggers": [t.model_dump() for t in fm.triggers] if fm else [],
+            "tags": list(fm.tags) if fm else [], "resources": resources,
+            "resource_count": sum(len(v) for v in resources.values()),
+            "portable": s.portable, "ignored_fields": list(s.ignored_fields),
+            "updated_at": _skill_updated_at(s),
+        }
+
+    return dict(
+        _SUMMARY_SWR.get_or_compute(
+            cache_key, _compute, stale_after_s=_SUMMARY_STALE_S, hard_expire_s=_SUMMARY_EXPIRE_S
+        )
+    )
 
 
 def _skill_updated_at(s: Skill) -> str | None:

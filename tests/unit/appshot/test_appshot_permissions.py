@@ -328,6 +328,8 @@ def test_readiness_is_backend_support_and_does_not_request_consent(
     "enabled, patch, requests",
     [
         (True, {"hotkey": "ctrl+alt+a"}, 1),
+        (True, {"recording_hotkey": "ctrl+shift+9"}, 1),
+        (False, {"recording_hotkey": "ctrl+shift+9"}, 0),
         (True, {"hotkey": "ctrl+alt+a", "region_hotkey": "ctrl+shift+a"}, 1),
         (False, {"hotkey": "ctrl+alt+a"}, 0),
         (True, {"enabled": False}, 0),
@@ -412,6 +414,43 @@ class _IssueService:
 
     async def capture_permission_issue(self):
         return self.issue
+
+
+@pytest.mark.parametrize("fail", [False, True])
+async def test_area_button_opens_before_freezing_and_releases_on_failure(monkeypatch, fail):
+    events = []
+
+    async def freeze():
+        events.append("freeze")
+        if fail:
+            raise OSError("display removed")
+        return "frame"
+
+    async def discard(*, before):
+        assert before > 0
+        events.append("cleanup")
+
+    async def select(*_args, **_kwargs):
+        events.append("pick")
+        return "rect", "selection"
+
+    host = SimpleNamespace(
+        configure=lambda *_args: None,
+        open_now=lambda: events.append("open") or True,
+        prepare_layout=lambda: events.append("layout"),
+        discard_opened=discard,
+    )
+    monkeypatch.setattr("dodaios.appshot.picker_host.get_picker_host", lambda: host)
+    monkeypatch.setattr(appshot_service, "_pick_area", select)
+    service = SimpleNamespace(freeze_screens=freeze)
+    take = appshot_service._freeze_and_pick(service, _region_config(), "button", uuid4())
+    if fail:
+        with pytest.raises(OSError, match="display removed"):
+            await take
+        assert events == ["open", "layout", "freeze", "cleanup"]
+    else:
+        assert await take == ("frame", "rect", "selection")
+        assert events == ["open", "layout", "freeze", "pick", "cleanup"]
 
 
 def _region_config():

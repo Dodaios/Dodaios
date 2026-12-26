@@ -226,3 +226,74 @@ def test_the_clone_route_answers_with_the_folder_or_the_reason(
         routes.clone_github_repository(routes.CloneRequest(repo="octo/.."))
     assert exc.value.status_code == 422
     assert exc.value.detail["code"] == "bad_repo"
+
+
+def test_new_project_initializes_once() -> None:
+    target = github_clone.start_project(" My project ", remote=False)
+    assert target == github_clone.clone_home() / "My project"
+    assert _git(target, "branch", "--show-current") == "main"
+    (target / "notes").write_text("keep")
+    with pytest.raises(GitError) as error:
+        github_clone.start_project("My project", remote=False)
+    assert error.value.code == "exists"
+    assert (target / "notes").read_text() == "keep"
+
+
+@pytest.mark.parametrize("value", ["..", ".git", "../outside", "C:outside", "a/b", " "])
+def test_new_project_requires_one_name(value: str) -> None:
+    with pytest.raises(GitError):
+        github_clone.start_project(value, remote=False)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "file:///tmp/project",
+        "https://127.0.0.1/project",
+        "https://user@example.com/project",
+        "https://example.com/a/../project",
+        "https://example.com/repo?token=bad",
+    ],
+)
+def test_clone_rejects_non_public_sources(value: str) -> None:
+    with pytest.raises(GitError) as error:
+        github_clone.start_project(value, remote=True)
+    assert error.value.code == "bad_url"
+
+
+def test_public_clone_reserves_folder_and_cleans_failed_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = "https://example.org/group/repo.git"
+    target = github_clone.clone_home() / "repo"
+    monkeypatch.setattr(
+        github_clone.socket, "getaddrinfo", lambda *a, **kw: [(2, 1, 6, "", ("8.8.8.8", 443))]
+    )
+    results = iter([1, 0])
+
+    def run(args: list[str], cwd: Path, **kwargs: object) -> SimpleNamespace:
+        assert target.is_dir()
+        assert cwd == target.parent
+        assert args[-4:] == ["clone", "--", url, str(target)]
+        assert "http.curloptResolve=example.org:443:8.8.8.8" in args
+        assert "http.followRedirects=false" in args
+        return SimpleNamespace(returncode=next(results))
+
+    monkeypatch.setattr(git_ops, "_run", run)
+    with pytest.raises(GitError):
+        github_clone.start_project(url, remote=True)
+    assert not target.exists()
+    assert github_clone.start_project(url, remote=True) == target
+
+
+def test_project_source_route_returns_folder_or_validation_error() -> None:
+    from fastapi import HTTPException
+
+    from dodaios.ui.web import agentic_ide_git_routes as routes
+
+    body = routes.start_project(routes.ProjectSourceRequest(source="new", value="demo"))
+    assert Path(body["folder"]) == github_clone.clone_home() / "demo"
+    with pytest.raises(HTTPException) as exc:
+        routes.start_project(routes.ProjectSourceRequest(source="url", value="file:///demo"))
+    assert exc.value.status_code == 422
+    assert exc.value.detail["code"] == "bad_url"

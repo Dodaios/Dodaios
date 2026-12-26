@@ -721,8 +721,10 @@ async def test_every_open_workspace_is_remembered_in_tab_order(
     assert [w.folder for w in saved.workspaces] == [str(first), str(second)]
     assert saved.active_session_id == two.id
 
-    # Working in the other tab must not renumber the bar.
+    # Working in the other tab must not renumber the bar. A switch answers
+    # first and re-points the snapshot right after (see test_switch_latency).
     await registry.activate(one.id)
+    await registry.restore_point_settled()
     saved = resume_store.load()
     assert saved is not None
     assert [w.folder for w in saved.workspaces] == [str(first), str(second)]

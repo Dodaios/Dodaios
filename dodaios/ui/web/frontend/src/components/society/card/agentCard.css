@@ -16,6 +16,9 @@
  * decisions to the system.
  */
 
+@import "@fontsource/pixelify-sans/400.css";
+@import "@fontsource/pixelify-sans/600.css";
+
 .ac-card {
   --ac-gold: 42 88% 40%; /* the island's gold, darkened for a white ground */
 

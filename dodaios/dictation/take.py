@@ -1,10 +1,9 @@
 """One dictation from the first sample to the recognized words.
 
-A take records everything, and no text exists before the stop:
+A take records everything and delivers a final text after Stop.
 
-* **No text is shown and later corrected.** There is no live preview. What a
-  recognizer returned for a stretch of the recording is either the text of
-  that stretch or it is thrown away unseen.
+* **Live words are provisional.** An interactive composer can show a short
+  rolling preview. A preview of only part of a piece cannot become its final text.
 * **It is read while the person speaks.** An engine on this computer reads
   the open piece again and again: at every pause, and at the next gap between
   two words when somebody talks on without one. From such a reading the part
@@ -20,9 +19,8 @@ A take records everything, and no text exists before the stop:
   nothing to is the text of the last piece. Otherwise what was said since
   the last kept part is read once more, so the wait does not grow with the
   length of the dictation.
-* **A paid service is asked once.** It is never sent audio whose reading may
-  be thrown away. Its recordings are one request up to about half a minute
-  of speech and are cut at a long pause beyond that.
+* **Final readings are separate from previews.** A cloud recognizer can
+  supply interim text as well as read the completed recording.
 * **Silence is never sent.** A piece without speech makes no request, silence
   around the words is cut off and a long pause is shortened
   (:mod:`dodaios.dictation.speech_map`). That is what keeps a recognizer from
@@ -43,7 +41,7 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -253,6 +251,8 @@ class _Piece:
     in_gap: bool = False
     #: Whether it was looked at again once the speaker carried on.
     judged: bool = False
+    # Extra read at the end of a live phrase. Never escalate this to a service.
+    local_only: bool = False
 
 
 def _time_limit_s(recognizer: Recognizer, audio_s: float, *, has_stand_in: bool) -> float:
@@ -454,6 +454,68 @@ def _language_tag(value: Any) -> str:
     return head if 2 <= len(head) <= 3 and head.isalpha() else ""
 
 
+#: First live preview fires quickly after opening words; subsequent reads are
+#: paced so local CUDA/CPU never starves audio capture or floods the loop.
+_LIVE_PREVIEW_FIRST_SPEECH_S = 0.45
+_LIVE_PREVIEW_LOCAL_SPEECH_S = 0.70
+_LIVE_PREVIEW_MIN_INTERVAL_S = 0.65
+#: Minimum new speech (s) before triggering a live streaming preview on cloud STT.
+_LIVE_PREVIEW_CLOUD_SPEECH_S = 0.90
+#: Shorter cloud preview trigger when the speaker pauses briefly between phrases.
+_LIVE_PREVIEW_CLOUD_PAUSE_SPEECH_S = 0.50
+_LIVE_PREVIEW_CLOUD_PAUSE_S = 0.20
+#: Bounded timeout for a non-blocking cloud live preview request.
+_LIVE_PREVIEW_CLOUD_TIMEOUT_S = 4.0
+# A preview revisits a short span. The final pass keeps the original audio
+# and its natural pause boundaries, independent of these display windows.
+_PREVIEW_WINDOW = 6 * SAMPLE_RATE
+_PREVIEW_OVERLAP = SAMPLE_RATE
+
+
+def _normalize_word(word: str) -> str:
+    """Normalize a word for LocalAgreement prefix matching."""
+    return re.sub(r"[^\w]+", "", word.lower())
+
+
+def _split_stable_prefix(previous: str, current: str) -> tuple[str, str]:
+    """Split ``current`` into ``(committed, interim)`` via LocalAgreement-2.
+
+    Words that match ``previous`` at the same leading positions are considered
+    stable (committed); trailing words that are new or still changing stay
+    interim so the composer can render them live without jarring rewrites.
+    """
+    curr_words = current.split()
+    if not curr_words:
+        return "", ""
+    prev_words = previous.split()
+    matched = 0
+    for prev_w, curr_w in zip(prev_words, curr_words, strict=False):
+        if _normalize_word(prev_w) == _normalize_word(curr_w):
+            matched += 1
+        else:
+            break
+    committed = " ".join(curr_words[:matched]).strip()
+    interim = " ".join(curr_words[matched:]).strip()
+    return committed, interim
+
+
+def _join_segments(*parts: str) -> str:
+    return " ".join(p.strip() for p in parts if p and p.strip()).strip()
+
+
+def _join_preview(prefix: str, following: str) -> str:
+    """Match words in the shared second of two successive preview windows."""
+    if not prefix:
+        return following
+    left = [_normalize_word(w) for w in prefix.rsplit(maxsplit=12)[-12:]]
+    words = following.split()
+    right = [_normalize_word(w) for w in words[:12]]
+    for count in range(min(len(left), len(right)), 0, -1):
+        if left[-count:] == right[:count] and any(right[:count]):
+            return _join_segments(prefix, " ".join(words[count:]))
+    return _join_segments(prefix, following)
+
+
 class Take:
     """Record, cut at pauses, recognize each piece once."""
 
@@ -464,6 +526,8 @@ class Take:
         language: str = "auto",
         language_hint: str = "",
         read_ahead: bool = True,
+        allow_sync_speech_map: bool = True,
+        on_partial: Callable[[str, str], None] | None = None,
     ) -> None:
         # ``None`` means "not known yet": the recording starts at once and the
         # caller hands the recognizers over with ``set_recognizers`` while it
@@ -475,7 +539,7 @@ class Take:
         self._language = (language or "auto").strip().lower() or "auto"
         self._language_hint = (language_hint or "").strip().lower()
         self._audio = bytearray()
-        self._mapper = SpeechMapper()
+        self._mapper = SpeechMapper(allow_sync_load=allow_sync_speech_map)
         self._pieces: list[_Piece] = []
         self._piece_start = 0
         #: Seconds of speech the recording held when the open piece began.
@@ -485,9 +549,13 @@ class Take:
         self._set_aside: list[str] = []
         #: Recognizers that sat out their whole time limit in this take.
         self._timed_out: set[str] = set()
+        # A stalled speculative fallback must neither trigger repeated paid
+        # attempts nor disqualify that provider from the actual final pass.
+        self._preview_timeouts: set[str] = set()
         #: A single byte of a sample whose other byte has not arrived yet.
         self._half_sample = b""
         self._closed = False
+        self._previews_stopped = False
         self._cancelled = False
         self._calls = 0
         self._latency_s = 0.0
@@ -511,6 +579,17 @@ class Take:
         self._take_language = ""
         #: The recognizer a piece is with right now.
         self._reading: Recognizer | None = None
+        #: Optional live streaming callback receiving ``(committed, interim)``.
+        self._on_partial = on_partial
+        self._live_preview_task: asyncio.Task[None] | None = None
+        self._live_preview_mark = 0.0
+        self._preview_start = 0
+        self._preview_prefix = ""
+        self._live_last_open_text = ""
+        self._live_committed_open: list[str] = []
+        self._live_last_emitted: tuple[str, str] = ("", "")
+        self._live_last_trigger_at = 0.0
+        self._pause_read_at = -1.0
 
     # -- recording ---------------------------------------------------------- #
 
@@ -527,10 +606,22 @@ class Take:
     def heard_speech(self) -> bool:
         return self._mapper.heard_speech
 
-    def set_recognizers(self, recognizers: Sequence[Recognizer]) -> None:
+    def set_recognizers(
+        self,
+        recognizers: Sequence[Recognizer],
+        *,
+        language_hint: str | None = None,
+        recording: bool = False,
+    ) -> None:
         """Hand over the recognizers of a take that started without them."""
+        if language_hint is not None:
+            self._language_hint = language_hint.strip().lower()
         self._recognizers = list(recognizers)
         self._recognizers_known.set()
+        # A burst can finish while the provider is still resolving. There may
+        # be no further feed() until Stop. Use the same single-flight guards.
+        if recording and self._audio and self._on_partial is not None and not self._closed:
+            self._update_preview()
 
     def warm(self) -> None:
         """Start loading the first recognizer's model, if it has one to load."""
@@ -545,7 +636,15 @@ class Take:
 
         async def _load() -> None:
             try:
-                await asyncio.to_thread(loader)
+                from dodaios.dictation.recognition_io import run_recognizer_setup
+
+                await run_recognizer_setup(loader)
+                # Another press may own the one cold spawn. Its warm_up()
+                # returns immediately for later callers and exposes only a
+                # loading flag. Do not occupy a worker while it finishes.
+                if self._only_local():
+                    while getattr(provider, "is_loading", False) is True:  # noqa: ASYNC110
+                        await asyncio.sleep(0.05)
             except Exception as exc:  # noqa: BLE001 - the first piece reports it properly
                 log.debug("dictation recognizer warm-up failed: %s", exc)
 
@@ -554,8 +653,33 @@ class Take:
         except RuntimeError:  # no running loop: the first piece loads the model
             return
         self._warm_task = task
+        if self._only_local() and self._on_partial is not None:
+            task.add_done_callback(self._preview_after_warmup)
 
     _warm_task: asyncio.Task[None] | None = None
+
+    def _only_local(self) -> bool:
+        return len(self._recognizers) == 1 and self._recognizers[0].on_device
+
+    def _preview_after_warmup(self, task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and not self._closed and self._audio:
+            self._update_preview()
+
+    def _waiting_for_local(self) -> bool:
+        return self._only_local() and self._warm_task is not None and not self._warm_task.done()
+
+    def _timeout_reason(self) -> str:
+        return "engine_busy" if self._waiting_for_local() else "unavailable"
+
+    async def _read_when_ready(
+        self, recognizer: Recognizer, clip: bytes, language: str
+    ) -> Any:
+        # A cold start can outlast the entire recording. The normal call
+        # timeout covers both waiting and decoding. Keep fast failover when
+        # another recognizer can take this piece.
+        if self._waiting_for_local() and self._warm_task is not None:
+            await asyncio.shield(self._warm_task)
+        return await _transcribe(recognizer.provider, clip, language)
 
     def feed(self, pcm: bytes) -> None:
         """Add 16 kHz mono int16 audio from the microphone."""
@@ -574,6 +698,17 @@ class Take:
         self._audio.extend(data)
         self._mapper.feed(data)
         self._maybe_cut()
+        self._update_preview()
+
+    def stop_previews(self) -> None:
+        """Drain captured audio without queuing new provisional reads."""
+        self._previews_stopped = True
+        if self._live_preview_task is not None and not self._live_preview_task.done():
+            self._live_preview_task.cancel()
+
+    def _update_preview(self) -> None:
+        if self._previews_stopped or self._waiting_for_local():
+            return
         try:
             self._maybe_read_ahead()
         except Exception:  # noqa: BLE001 - reading ahead is a help, never a gate
@@ -581,6 +716,11 @@ class Take:
             # without any reading ahead.
             self._read_ahead = False
             log.warning("dictation: reading ahead failed and is off for this take", exc_info=True)
+        if self._on_partial is not None:
+            try:
+                self._maybe_live_preview()
+            except Exception:  # broad-except: live preview is best-effort, never a gate
+                log.debug("dictation: live preview trigger failed", exc_info=True)
 
     def _maybe_cut(self) -> None:
         # Speech decides, not the clock: a piece of silence has nothing to
@@ -603,7 +743,7 @@ class Take:
                 # piece, with or without a sentence end; nothing is read twice.
                 if ahead.settled is not None and not ahead.settled.is_set():
                     return
-                if ahead.read and not ahead.lost:
+                if ahead.read and not ahead.lost and ahead.start == self._piece_start:
                     self._keep(ahead)
                     return
             # Inside the pause, so both pieces keep some room tone.
@@ -619,6 +759,7 @@ class Take:
         self._pieces.append(piece)
         self._piece_start = end
         self._speech_before_piece = self._mapper.speech_so_far_s
+        self._reset_preview()
         # A reading made at a pause belonged to the piece that just closed.
         self._ahead = None
         self._ahead_mark = self._speech_before_piece
@@ -639,6 +780,52 @@ class Take:
             if recognizer.id not in self._set_aside:
                 return recognizer
         return self._recognizers[0] if self._recognizers else None
+
+    def _read_ahead_pause_needed(self, new_speech: float) -> float | None:
+        if self._on_partial is not None:
+            now = time.perf_counter()
+            elapsed_since_last = now - self._live_last_trigger_at
+            if self._live_last_trigger_at and elapsed_since_last < _LIVE_PREVIEW_MIN_INTERVAL_S:
+                return None
+            threshold = (
+                _LIVE_PREVIEW_FIRST_SPEECH_S
+                if self._reads_ahead == 0
+                else _LIVE_PREVIEW_LOCAL_SPEECH_S
+            )
+            if new_speech >= threshold:
+                self._live_last_trigger_at = now
+                return 0.0
+            return None
+        needed: float | None = None
+        for held, pause_needed in _AHEAD_LADDER:
+            if new_speech >= held:
+                needed = pause_needed
+        return needed
+
+    def _read_live_pause(self, pause: float, speech: float) -> bool:
+        """Read a complete local candidate once when a live preview missed the tail.
+
+        A rolling preview is display-only. The short gap before key-up can
+        instead pay for the same full reading the stop would have requested.
+        If speech resumes the ordinary final coverage checks still apply.
+        """
+        if self._on_partial is None or pause < 0.18 or speech <= self._pause_read_at:
+            return False
+        duration = speech - self._speech_before_piece
+        if duration < MIN_SPEECH_S or (duration > 10 and pause < AHEAD_PAUSE_S):
+            return False
+        ahead = self._ahead
+        if (
+            ahead is not None and ahead.in_gap and ahead.read and not ahead.lost
+            and ahead.start == self._piece_start and speech <= self._ahead_mark
+        ):
+            return False
+        lead = self._lead()
+        if lead is None or not lead.on_device or _slow_until.get(lead.id, 0) > time.perf_counter():
+            return False
+        self._pause_read_at = speech
+        self._queue_ahead(pause, speech, local_only=True)
+        return True
 
     def _maybe_read_ahead(self) -> None:
         """Read the open piece up to the pause the speaker is making.
@@ -670,24 +857,30 @@ class Take:
             ahead.judged = True
             if self._keepable(ahead):
                 self._keep(ahead)
-        new_speech = speech_now - self._ahead_mark
-        needed: float | None = None
-        for held, pause_needed in _AHEAD_LADDER:
-            if new_speech >= held:
-                needed = pause_needed
+        if self._read_live_pause(pause, speech_now):
+            return
+        needed = self._read_ahead_pause_needed(speech_now - self._ahead_mark)
         if needed is None or pause < needed:
             return
         lead = self._lead()
         if lead is None or not lead.on_device:
             return
-        if _slow_until.get(lead.id, 0.0) > time.perf_counter():
+        # Cooldown protects optional read-ahead. For a live composer it would
+        # suppress all further text, including after a single cold model load.
+        if self._on_partial is None and _slow_until.get(lead.id, 0.0) > time.perf_counter():
             return
+        self._queue_ahead(pause, speech_now, local_only=False)
+
+    def _queue_ahead(self, pause: float, speech_now: float, *, local_only: bool) -> None:
         end = self._mapper.total_samples - int(min(pause / 2, _CUT_BACK_S) * SAMPLE_RATE)
         if end <= self._piece_start:
             return
         piece = _Piece(
             index=len(self._pieces),
-            start=self._piece_start,
+            start=(
+                self._piece_start if local_only or self._on_partial is None else self._preview_start
+            ),
+            local_only=local_only,
             end=end,
             early=True,
             ahead=True,
@@ -716,6 +909,137 @@ class Take:
             return self._language
         return piece.language or self._take_language or self._language_hint
 
+    def _emit_live_partial(self, open_text: str) -> None:
+        """Emit monotonic ``(committed, interim)`` to ``on_partial`` without jitter."""
+        cb = self._on_partial
+        if cb is None or self._previews_stopped or self._closed or self._cancelled:
+            return
+        cleaned_open = open_text.strip()
+        if cleaned_open:
+            stable_str, interim_str = _split_stable_prefix(self._live_last_open_text, cleaned_open)
+            self._live_last_open_text = cleaned_open
+            stable_words = stable_str.split()
+            curr_words = cleaned_open.split()
+            # Keep the stable length across transient shorter readings, but
+            # allow a correction confirmed by two readings of the same length.
+            if len(stable_words) >= len(self._live_committed_open):
+                self._live_committed_open = stable_words
+            locked_count = len(self._live_committed_open)
+            if len(curr_words) > locked_count:
+                interim_open = " ".join(curr_words[locked_count:]).strip()
+            else:
+                interim_open = ""
+            stable_open = " ".join(self._live_committed_open).strip()
+            if not stable_open and not interim_open:
+                interim_open = interim_str
+        else:
+            stable_open = " ".join(self._live_committed_open).strip()
+            interim_open = ""
+        kept_text = _join_segments(*(p.text for p in self._pieces if p.text))
+        committed = _join_segments(kept_text, stable_open)
+        interim = interim_open
+        if (committed, interim) == self._live_last_emitted:
+            return
+        if not committed and not interim:
+            return
+        self._live_last_emitted = (committed, interim)
+        try:
+            cb(committed, interim)
+        except Exception:  # broad-except: observer callback must never break recording
+            log.debug("dictation: on_partial callback failed", exc_info=True)
+
+    def _reset_preview(self) -> None:
+        self._preview_start = self._piece_start
+        self._preview_prefix = ""
+        self._live_last_open_text = ""
+        self._live_committed_open = []
+        self._live_preview_mark = self._speech_before_piece
+
+    def _show_preview(self, text: str, end: int) -> None:
+        """Advance only on success, never based on a failed or stale reading."""
+        combined = _join_preview(self._preview_prefix, text)
+        self._emit_live_partial(combined)
+        if end - self._preview_start >= _PREVIEW_WINDOW:
+            self._preview_start = end - _PREVIEW_OVERLAP
+            self._preview_prefix = combined
+
+    def _maybe_live_preview(self) -> None:
+        """Trigger a single-flight live preview for cloud recognizers while speaking.
+
+        On-device recognizers stream through ``_maybe_read_ahead`` so the local
+        engine never runs two inferences at once. Cloud recognizers do not use
+        ``_maybe_read_ahead``, so this runs a lightweight non-blocking preview
+        of the open piece and reports ``(committed, interim)`` via
+        LocalAgreement-2 as soon as words are spoken.
+        """
+        if self._closed or self._cancelled or not self._recognizers_known.is_set():
+            return
+        lead = self._lead()
+        if lead is None or lead.on_device:
+            return
+        if self._live_preview_task is not None and not self._live_preview_task.done():
+            return
+        speech_now = self._mapper.speech_so_far_s
+        new_speech = speech_now - self._live_preview_mark
+        pause = self._mapper.silence_run_s()
+        ready = new_speech >= _LIVE_PREVIEW_CLOUD_SPEECH_S or (
+            new_speech >= _LIVE_PREVIEW_CLOUD_PAUSE_SPEECH_S
+            and pause >= _LIVE_PREVIEW_CLOUD_PAUSE_S
+        )
+        if not ready:
+            return
+        end = self._mapper.total_samples
+        if end <= self._piece_start:
+            return
+        self._live_preview_mark = speech_now
+        start = self._preview_start
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            log.debug("dictation: no running loop for cloud live preview")
+            return
+        self._live_preview_task = loop.create_task(
+            self._run_cloud_live_preview(lead, start, end),
+            name="dictation-live-preview",
+        )
+        self._live_preview_task.add_done_callback(self._catch_up_cloud)
+
+    def _catch_up_cloud(self, task: asyncio.Task[None]) -> None:
+        # Audio can arrive while a request is in flight. One fresh preview
+        # covers the entire backlog, even when no further frame arrives.
+        if self._live_preview_task is task and not task.cancelled() and not self._closed:
+            self._update_preview()
+
+    async def _run_cloud_live_preview(
+        self, recognizer: Recognizer, start: int, end: int
+    ) -> None:
+        if self._closed or self._cancelled or start != self._preview_start:
+            return
+        raw = bytes(self._audio[start * 2 : end * 2])
+        speech = self._mapper.map(start, end)
+        if speech.speech_s < MIN_SPEECH_S:
+            return
+        clip, _long_pauses = condense_marked(raw, speech, mark_pause_s=PARAGRAPH_PAUSE_S)
+        shortfall = int(_MIN_CLIP_S * SAMPLE_RATE) - len(clip) // 2
+        if shortfall > 0:
+            clip += b"\x00\x00" * shortfall
+        language = self._language_for(speech.speech_s)
+        try:
+            transcript = await asyncio.wait_for(
+                _transcribe(recognizer.provider, clip, language),
+                timeout=_LIVE_PREVIEW_CLOUD_TIMEOUT_S,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # broad-except: provider boundary, preview never affects final take
+            log.debug("dictation: cloud live preview failed", exc_info=True)
+            return
+        if self._closed or self._cancelled or start != self._preview_start:
+            return
+        text = spoken_text(transcript)
+        if text:
+            self._show_preview(text, end)
+
     def _keep(self, piece: _Piece) -> None:
         """Make a reading made at a pause the text of its piece."""
         piece.index = len(self._pieces)
@@ -730,6 +1054,7 @@ class Take:
         )
         self._ahead = None
         self._ahead_mark = self._speech_before_piece
+        self._reset_preview()
         self._reads_ahead_kept += 1
 
     def _ahead_settled(self, piece: _Piece) -> None:
@@ -737,13 +1062,26 @@ class Take:
             piece.settled.set()
         if self._closed or piece is not self._ahead:
             return  # the stop decides about it, or a cut went past it
+        if piece.read and not piece.lost and piece.text and self._on_partial is not None:
+            if piece.local_only:
+                self._preview_prefix = ""
+                self._preview_start = self._piece_start
+            self._show_preview(piece.text, piece.end)
+        if piece.start != self._piece_start:
+            # A rolling window is display-only. It cannot replace a full
+            # piece or move the boundary used by the final transcription.
+            self._ahead = None
+            return
         if self._keepable(piece):
             self._keep(piece)
+            if self._on_partial is not None:
+                self._emit_live_partial("")
         elif piece.lost:
             # Nobody read it. The next pause may try again with what follows.
             self._ahead = None
         else:
-            self._keep_finished(piece)
+            if self._keep_finished(piece) and self._on_partial is not None:
+                self._emit_live_partial("")
 
     def _keep_finished(self, piece: _Piece) -> bool:
         """Keep the earlier part of a reading that does not end a sentence.
@@ -834,9 +1172,12 @@ class Take:
         if ahead is None or ahead.settled is None:
             return
         await ahead.settled.wait()
-        if self._cancelled or not ahead.read or ahead.lost or ahead.start != self._piece_start:
+        if (
+            self._cancelled or not ahead.read or not ahead.text or ahead.lost
+            or ahead.start != self._piece_start
+        ):
             return
-        after = self._mapper.speech_between(ahead.end, total)
+        after = self._mapper.ending_speech(ahead.end, total)
         if ahead.in_gap and after < _NOTHING_AFTER_S:
             # Nothing was said after it: the reading is the piece.
             ahead.end = total
@@ -853,7 +1194,7 @@ class Take:
         last = self._pieces[-1]
         if not last.kept or last.end != self._piece_start:
             return
-        tail = self._mapper.speech_between(self._piece_start, total)
+        tail = self._mapper.ending_speech(self._piece_start, total)
         if _NOTHING_AFTER_S <= tail < _TAIL_ALONE_MIN_S:
             self._pieces.pop()
             self._piece_start = last.start
@@ -866,7 +1207,7 @@ class Take:
             piece = await self._queue.get()
             if piece is None:
                 return
-            if self._cancelled:
+            if self._cancelled or self._obsolete_preview(piece):
                 if piece.settled is not None:
                     piece.settled.set()
                 continue
@@ -883,6 +1224,8 @@ class Take:
             if piece.ahead:
                 try:
                     self._ahead_settled(piece)
+                    if self._on_partial is not None and not self._closed:
+                        self._update_preview()
                 except Exception:  # noqa: BLE001 - the stop reads the piece instead
                     if piece.settled is not None:
                         piece.settled.set()
@@ -910,6 +1253,50 @@ class Take:
         if self._first_error is None:
             self._first_error = (reason, detail)
 
+    def _attempts_for_piece(
+        self, piece: _Piece, order: list[Recognizer]
+    ) -> list[Recognizer]:
+        if piece.local_only:
+            return [r for r in order[:1] if r.on_device]
+        if piece.ahead and self._on_partial is not None:
+            return [r for r in order[:2] if r.id not in self._preview_timeouts]
+        return order[:1] if piece.ahead else list(order)
+
+    def _can_fallback_ahead(self, position: int, total_attempts: int) -> bool:
+        return self._on_partial is not None and position < total_attempts
+
+    @staticmethod
+    def _note_read_speed(recognizer: Recognizer, elapsed: float, clip_s: float) -> None:
+        if recognizer.on_device:
+            if elapsed > _AHEAD_SLOW_BASE_S + _AHEAD_SLOW_SHARE * clip_s:
+                if recognizer.id not in _slow_until:
+                    log.info(
+                        "dictation: %s needed %.1fs for %.1fs of audio; it is not "
+                        "read ahead with for now.",
+                        recognizer.id,
+                        elapsed,
+                        clip_s,
+                    )
+                _slow_until[recognizer.id] = time.perf_counter() + _AHEAD_SLOW_FOR_S
+            else:
+                _slow_until.pop(recognizer.id, None)
+
+    def _obsolete_preview(self, piece: _Piece) -> bool:
+        return (
+            piece.ahead
+            and self._on_partial is not None
+            and (self._previews_stopped or self._closed or self._ahead is not piece)
+        )
+
+    def _attempt_budget(
+        self, piece: _Piece, recognizer: Recognizer, clip_s: float, has_stand_in: bool
+    ) -> tuple[float, bool]:
+        """A remote fallback preview has the same ceiling as a direct preview."""
+        limit = _time_limit_s(recognizer, clip_s, has_stand_in=has_stand_in)
+        if piece.ahead and self._on_partial is not None and not recognizer.on_device:
+            return min(limit, _LIVE_PREVIEW_CLOUD_TIMEOUT_S), True
+        return limit, False
+
     async def _read_piece(self, piece: _Piece) -> None:
         await self._recognizers_known.wait()
         raw = bytes(self._audio[piece.start * 2 : piece.end * 2])
@@ -926,30 +1313,34 @@ class Take:
         language = self._language_for(speech.speech_s)
         order = [r for r in self._recognizers if r.id not in self._set_aside]
         order += [r for r in self._recognizers if r.id in self._set_aside]
-        # A reading made at a pause may be thrown away, so it asks the first
-        # recognizer only: the stand-in is for speech that would be lost.
-        attempts = order[:1] if piece.ahead else list(order)
+        attempts = self._attempts_for_piece(piece, order)
         retried = False
         position = 0
         while position < len(attempts):
             recognizer = attempts[position]
             has_stand_in = position < len(attempts) - 1
             position += 1
-            limit = _time_limit_s(recognizer, clip_s, has_stand_in=has_stand_in)
+            limit, remote_preview = self._attempt_budget(piece, recognizer, clip_s, has_stand_in)
             started = time.perf_counter()
             self._calls += 1
             timed_out = False
             self._reading = recognizer
             try:
                 transcript = await asyncio.wait_for(
-                    _transcribe(recognizer.provider, clip, language), timeout=limit
+                    self._read_when_ready(recognizer, clip, language), timeout=limit
                 )
             except asyncio.CancelledError:
                 raise
             except TimeoutError:  # noted and logged with this piece's other failures
+                if remote_preview:
+                    self._latency_s += time.perf_counter() - started
+                    self._preview_timeouts.add(recognizer.id)
+                    piece.lost = True
+                    log.debug("dictation: live fallback preview timed out (%s)", recognizer.id)
+                    return
                 timed_out = True
                 self._timed_out.add(recognizer.id)
-                reason = "unavailable"
+                reason = self._timeout_reason()
                 detail = (
                     f"{recognizer.id} did not answer within {limit:.0f}s "
                     f"for {clip_s:.1f}s of audio"
@@ -968,19 +1359,7 @@ class Take:
                 )
                 piece.language = _language_tag(getattr(transcript, "language", ""))
                 piece.read = True
-                if recognizer.on_device:
-                    if elapsed > _AHEAD_SLOW_BASE_S + _AHEAD_SLOW_SHARE * clip_s:
-                        if recognizer.id not in _slow_until:
-                            log.info(
-                                "dictation: %s needed %.1fs for %.1fs of audio; it is not "
-                                "read ahead with for now.",
-                                recognizer.id,
-                                elapsed,
-                                clip_s,
-                            )
-                        _slow_until[recognizer.id] = time.perf_counter() + _AHEAD_SLOW_FOR_S
-                    else:
-                        _slow_until.pop(recognizer.id, None)
+                self._note_read_speed(recognizer, elapsed, clip_s)
                 if piece.ahead:
                     piece.transcript = transcript
                     piece.ranges = tuple(condensed_ranges(speech))
@@ -1006,6 +1385,17 @@ class Take:
                 self._reading = None
             self._latency_s += time.perf_counter() - started
             if piece.ahead and not timed_out:
+                # A cut or stop may have overtaken the first provider. Do not
+                # spend another request on a preview nobody can use.
+                if self._obsolete_preview(piece):
+                    return
+                if self._can_fallback_ahead(position, len(attempts)):
+                    log.info(
+                        "dictation: live preview fell back past %s (%s).",
+                        recognizer.id,
+                        detail,
+                    )
+                    continue
                 # Nobody waits for this reading and no speech is lost with it:
                 # the same audio is read again at the next pause or the stop.
                 # An engine that was only still starting must stay the first
@@ -1077,6 +1467,7 @@ class Take:
         """Close the recording, read what is left, return the words."""
         stopped = time.perf_counter()
         self._closed = True
+        self.stop_previews()
         # A take that learns its recognizers only now has none.
         self._recognizers_known.set()
         total = self._mapper.total_samples
@@ -1167,7 +1558,7 @@ class Take:
             worker = None
         elif ahead is not None and ahead.settled is not None:
             ahead.settled.set()
-        for task in (worker, self._warm_task):
+        for task in (worker, self._warm_task, self._live_preview_task):
             if task is not None and not task.done():
                 task.cancel()
 

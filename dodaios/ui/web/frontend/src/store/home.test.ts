@@ -12,6 +12,29 @@ describe("why a call ended (the call window's note)", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it("keeps the call visible between capture and the supervisor's connecting event", () => {
+    useEventStore.setState({ voiceState: "idle" });
+    useHomeStore.setState({ callPending: true });
+    const gaps: boolean[] = [];
+    const observe = () => gaps.push(!useHomeStore.getState().callPending && useEventStore.getState().voiceState === "idle");
+    const stopHome = useHomeStore.subscribe(observe);
+    const stopEvents = useEventStore.subscribe(observe);
+    try {
+      const start = { session_id: "outgoing", connecting: true };
+      useHomeStore.getState().ingest("VoiceSessionStarted", start, 1000);
+      expect(useHomeStore.getState().callPending).toBe(false);
+      expect(useEventStore.getState().voiceState).toBe("connecting");
+      expect(gaps).not.toContain(true);
+      useEventStore.getState().setVoice("listening");
+      useHomeStore.getState().ingest("VoiceSessionStarted", start, 2000);
+      expect(useEventStore.getState().voiceState).toBe("listening");
+    } finally {
+      stopHome();
+      stopEvents();
+      useEventStore.setState({ voiceState: "idle" });
+    }
+  });
+
   it("notes a call that ended on an error, and keeps a named reason over an unnamed one", () => {
     const home = useHomeStore.getState();
     home.ingest("VoiceSessionStarted", { session_id: "call" }, 1);

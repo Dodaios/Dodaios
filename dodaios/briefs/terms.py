@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Final
 
 __all__ = [
+    "STOP_WORDS",
     "OpenPhrase",
     "open_phrases",
     "search_words",
@@ -181,6 +182,8 @@ _STOP_DE: Final[str] = (
     "über unter auf aus zum zur ins im am an in zu um als so"  # i18n-allow
 )
 _STOP: Final[frozenset[str]] = frozenset(f"{_STOP_EN} {_STOP_DE}".split())
+#: The common words of English and German, left out of every search.
+STOP_WORDS: Final[frozenset[str]] = _STOP
 _IDENTIFIER = re.compile(
     r"`([^`\n]{2,80})`"  # anything the person put in backticks
     # Dotted, slashed or dashed names and file names. The underscore is a word

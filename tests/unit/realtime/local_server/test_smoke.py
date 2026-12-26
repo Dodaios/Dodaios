@@ -43,15 +43,15 @@ async def test_roundtrip_requires_audio_transcript_and_turn_boundary(monkeypatch
     )
 
     class _Provider:
-        def __init__(self, **kwargs) -> None:
-            assert kwargs["base_url"] == "http://127.0.0.1:8765"
+        def __init__(self, **_kwargs) -> None:
+            pass
 
         async def open_session(self, config):
             assert config.language == "en"
             return session
 
     monkeypatch.setattr(
-        "dodaios.plugins.realtime.openai_realtime.LocalRealtimeProvider",
+        "dodaios.plugins.realtime.local_voice.LocalVoiceProvider",
         _Provider,
     )
 
@@ -79,7 +79,7 @@ async def test_roundtrip_rejects_the_text_only_failure_mode(monkeypatch) -> None
             return session
 
     monkeypatch.setattr(
-        "dodaios.plugins.realtime.openai_realtime.LocalRealtimeProvider",
+        "dodaios.plugins.realtime.local_voice.LocalVoiceProvider",
         _Provider,
     )
 

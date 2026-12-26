@@ -73,7 +73,15 @@ def oauth_client_family(plugin_id: str) -> str | None:
         return None
     if spec is None or trusted is None or getattr(spec, "source", None) != "seed":
         return None
-    for field in ("mode", "authorization_url", "token_url", "device_url", "verify_url"):
+    for field in (
+        "mode",
+        "authorization_url",
+        "token_url",
+        "refresh_url",
+        "revocation_url",
+        "device_url",
+        "verify_url",
+    ):
         if getattr(spec.auth, field, None) != getattr(trusted.auth, field, None):
             return None
     family = trusted.oauth_client_family or _OAUTH_CLIENT_FAMILY.get(plugin_id)
@@ -127,13 +135,17 @@ def build_pkce_config(plugin_id: str, auth: OAuthPkceLoopbackAuth) -> PkceLoopba
     """
     from dodaios.marketplace.auth import PkceLoopbackConfig
     from dodaios.marketplace.publisher_clients import broker_family_for_client
+    from dodaios.marketplace.read_only import effective_oauth_scopes
 
     client_id, client_secret = resolve_pkce_client(plugin_id, auth.client_id, auth.client_secret)
-    # Only the shipped client WITHOUT a secret goes through a broker — exactly
-    # the pair ``resolve_client`` yields at its shipped-client step. A client
-    # that carries its own secret (expert override, publisher secret) always
-    # talks to the provider directly.
-    broker = None if client_secret else broker_family_for_client(client_id)
+    # Only a seed-verified plugin whose effective client has no secret gets a
+    # token broker. Community manifests copying a shipped client_id cannot claim
+    # Dodaios's broker.
+    broker: str | None = None
+    if not client_secret:
+        candidate = broker_family_for_client(client_id)
+        if candidate and oauth_client_family(plugin_id) == candidate:
+            broker = candidate
     return PkceLoopbackConfig(
         plugin_id=plugin_id,
         authorization_url=auth.authorization_url,
@@ -142,7 +154,7 @@ def build_pkce_config(plugin_id: str, auth: OAuthPkceLoopbackAuth) -> PkceLoopba
         client_id=client_id,
         client_secret=client_secret,
         callback_port=auth.callback_port or 0,
-        scopes=list(auth.scopes),
+        scopes=effective_oauth_scopes(plugin_id, list(auth.scopes)),
         scope_separator=auth.scope_separator,
         # Slack-specific: PKCE-enabled apps must use user_scope= per
         # docs.slack.dev/authentication/using-pkce. When the catalog marks a

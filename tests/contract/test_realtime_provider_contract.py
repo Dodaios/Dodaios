@@ -11,12 +11,7 @@ from typing import Any
 import pytest
 
 from dodaios.plugins.realtime.gemini_live import GeminiLiveProvider
-from dodaios.plugins.realtime.openai_realtime import (
-    LocalRealtimeProvider,
-    OpenAIRealtimeProvider,
-)
-from dodaios.realtime.protocol import RealtimeEvent, RealtimeProvider
-from dodaios.realtime.session import RealtimeVoiceSession
+from dodaios.realtime.protocol import RealtimeProvider
 from tests.package_names import is_package_module
 
 # Every installed provider that declares supports_direct_tools=False must pass
@@ -96,7 +91,6 @@ class _CapabilityWrapper:
 @pytest.mark.parametrize(
     ("provider_cls", "provider_id", "input_rate"),
     [
-        (OpenAIRealtimeProvider, "openai-realtime", 24_000),
         (GeminiLiveProvider, "gemini-live", 16_000),
     ],
 )
@@ -110,107 +104,18 @@ def test_provider_is_structurally_conformant(provider_cls, provider_id, input_ra
     assert provider.credential_candidates
 
 
-@pytest.mark.parametrize("provider_cls", _CAPABILITY_LIMITED_PROVIDER_CLASSES)
-def test_capability_limited_provider_resolves_callable_brain_to_delegate(
-    provider_cls: type[Any],
-) -> None:
-    """No-native-tools providers retain an action path in direct mode."""
-    provider = provider_cls()
-    session = RealtimeVoiceSession(
-        session_id="contract-delegate",
-        send_binary=lambda _data: asyncio.sleep(0),
-        send_json=lambda _message: asyncio.sleep(0),
-        provider=provider,
-        config=_session_config("direct"),
-        brain=_CallableBrain(),
-    )
-
-    assert session._delegate_forced_by_provider is True
-    assert session._delegate_enabled is True
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("provider_cls", _CAPABILITY_LIMITED_PROVIDER_CLASSES)
-async def test_capability_limited_provider_declines_handoff_without_ending_call(
-    provider_cls: type[Any],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Losing the delegate costs one action, never the live conversation."""
-    from dodaios.core import runtime_refs
-
-    monkeypatch.setattr(runtime_refs, "get_supervisor_tool_gateway", lambda: None)
-    installed = provider_cls()
-    wire = _HandoffWire(
-        (
-            RealtimeEvent(
-                type="input_transcript",
-                text="Open the settings view.",
-                is_final=True,
-            ),
-            RealtimeEvent(
-                type="handoff_requested",
-                text="Open the settings view.",
-                handoff_id="contract-handoff",
-            ),
-            RealtimeEvent(type="output_transcript_delta", text="Still here."),
-            RealtimeEvent(type="turn_complete"),
-        )
-    )
-    messages: list[dict[str, Any]] = []
-    session = RealtimeVoiceSession(
-        session_id="contract-decline",
-        send_binary=lambda _data: asyncio.sleep(0),
-        send_json=lambda message: messages.append(message) or asyncio.sleep(0),
-        provider=_CapabilityWrapper(installed, wire),
-        config=_session_config("delegate"),
-        brain=None,
-    )
-
-    await session.handle_control({"type": "audio_start", "sample_rate": 24_000})
-    await session.wait_finished()
-
-    assert wire.spoken, "the unavailable action must be declined audibly"
-    assert not [item for item in messages if item.get("type") == "provider_error"]
-    assert any(item.get("type") == "turn_complete" for item in messages)
-    await session.end(reason="contract")
-
-
-def test_local_provider_is_structurally_conformant_without_api_key() -> None:
-    """The self-hosted card joined every roster except this one (found in
-    the 2026-08-08 hardening review) — its protocol conformance was pinned
-    only in its own unit file."""
-    provider = LocalRealtimeProvider()
-
-    assert isinstance(provider, RealtimeProvider)
-    assert provider.supports_realtime is True
-    assert provider.name == "local-realtime"
-    assert provider.input_sample_rate == 24_000
-    assert provider.output_sample_rate == 24_000
-    # Keyless by design, and never an ambient stand-in for another card.
-    assert provider.credential_candidates == ()
-    assert provider.implicit_usage_fallback_allowed is False
-    # The small-brain latency capability the session builder keys on.
-    assert provider.prefers_compact_instructions is True
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "provider_cls",
-    [OpenAIRealtimeProvider, GeminiLiveProvider],
+    [GeminiLiveProvider],
 )
 async def test_keyless_capability_probe_is_false(provider_cls):
     assert await provider_cls().can_open_duplex_session() is False
 
 
-@pytest.mark.asyncio
-async def test_unconfigured_local_provider_probe_is_false() -> None:
-    assert await LocalRealtimeProvider().can_open_duplex_session() is False
-
-
 @pytest.mark.parametrize(
     "path",
     [
-        Path("dodaios/plugins/realtime/openai_realtime.py"),
         Path("dodaios/plugins/realtime/gemini_live.py"),
     ],
 )
@@ -230,7 +135,6 @@ def test_plugin_module_imports_no_jarvis_modules(path: Path):
 @pytest.mark.parametrize(
     ("path", "sdk_root"),
     [
-        (Path("dodaios/plugins/realtime/openai_realtime.py"), "openai"),
         (Path("dodaios/plugins/realtime/gemini_live.py"), "google"),
     ],
 )

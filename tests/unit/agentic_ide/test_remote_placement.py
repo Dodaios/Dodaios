@@ -40,6 +40,9 @@ class RemotePool(FakePtyManager):
         self.commands.append(command)
         return 0, "", ""
 
+    async def confirm_running(self, terminal_id: str) -> None:
+        assert self.has(terminal_id)
+
     async def host(self) -> remote_os.RemoteHost:
         return remote_os.RemoteHost()
 
@@ -243,6 +246,124 @@ async def test_a_viewer_that_attaches_during_the_copy_is_told_to_wait(
     assert far.spawns[-1]["cwd"] == "/srv/app"
 
 
+async def test_a_workspace_placed_in_the_background_opens_at_once(
+    pools: tuple[FakePtyManager, RemotePool, list[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The window asked for a workspace and waited minutes on "Copying the
+    folder..." with nothing moving. It gets the workspace now; its panes wait
+    on the copy themselves and start once it is there."""
+    local, far, _moves = pools
+    release = asyncio.Event()
+
+    async def slow_push(_pool: object, folder: Path) -> remote.Placement:
+        await release.wait()
+        return remote.Placement("/srv/app", "a" * 40)
+
+    monkeypatch.setattr(remote, "push_code", slow_push)
+    heard: list[str | None] = []
+    done = asyncio.Event()
+
+    async def placed(_session: object, error: str | None) -> None:
+        heard.append(error)
+        done.set()
+
+    registry = ide.Registry(pty_manager=local)
+    session = await registry.start(
+        str(tmp_path),
+        [{"agent": "claude"}, {"agent": "claude"}],
+        computer_id="c_1",
+        on_placed=placed,
+    )
+
+    term = session.terminals[0]
+    assert all(t.placing and not t.remote_folder for t in session.terminals)
+    with pytest.raises(ide.SessionNotReady, match="Copying the folder"):
+        await registry.attach(term.key, 100, 30, _sink, _gone, workspace_id=session.id)
+    assert heard == []
+
+    release.set()
+    await asyncio.wait_for(done.wait(), 5)
+    assert heard == [None]
+    assert all(t.remote_folder == "/srv/app" and not t.placing for t in session.terminals)
+    await registry.attach(term.key, 100, 30, _sink, _gone, workspace_id=session.id)
+    assert local.spawns == [] and far.spawns[-1]["cwd"] == "/srv/app"
+
+
+async def test_a_background_placement_that_fails_closes_the_workspace_and_says_why(
+    pools: tuple[FakePtyManager, RemotePool, list[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local, far, moves = pools
+
+    async def run(command: str, *, timeout_s: float = 60.0) -> tuple[int, str, str]:
+        return 0, "missing:Claude Code\n", ""
+
+    monkeypatch.setattr(far, "run", run)
+    heard: list[str | None] = []
+    done = asyncio.Event()
+
+    async def placed(_session: object, error: str | None) -> None:
+        heard.append(error)
+        done.set()
+
+    registry = ide.Registry(pty_manager=local)
+    session = await registry.start(
+        str(tmp_path), [{"agent": "claude"}], computer_id="c_1", on_placed=placed
+    )
+    assert registry.sessions == [session]
+
+    await asyncio.wait_for(done.wait(), 5)
+    assert heard and heard[0] is not None and "not installed" in heard[0]
+    assert registry.sessions == [], "the workspace that could never start is closed"
+    assert _pushes(moves) == []
+
+    plain = await registry.start(str(tmp_path), [{"agent": "claude"}])
+    done.clear()
+    added = await registry.add_terminal(workspace_id=plain.id, computer_id="c_1", on_placed=placed)
+    assert added.placing
+    await asyncio.wait_for(done.wait(), 5)
+    assert len(plain.terminals) == 1, "the pane that could never start is gone"
+
+
+async def test_closing_a_workspace_while_its_folder_travels_stops_the_copy(
+    pools: tuple[FakePtyManager, RemotePool, list[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local, _far, _moves = pools
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def endless_push(_pool: object, folder: Path) -> remote.Placement:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(remote, "push_code", endless_push)
+    heard: list[str | None] = []
+
+    async def placed(_session: object, error: str | None) -> None:
+        heard.append(error)
+
+    registry = ide.Registry(pty_manager=local)
+    session = await registry.start(
+        str(tmp_path), [{"agent": "claude"}], computer_id="c_1", on_placed=placed
+    )
+    await asyncio.wait_for(started.wait(), 5)
+
+    await registry.end(session.id)
+
+    await asyncio.wait_for(cancelled.wait(), 5)
+    await asyncio.sleep(0)
+    assert heard == [], "a copy nobody wants any more reports nothing"
+
+
 async def test_new_panes_run_where_their_neighbours_run_unless_told(
     pools: tuple[FakePtyManager, RemotePool, list[Any]], tmp_path: Path
 ) -> None:
@@ -363,7 +484,13 @@ async def test_keep_working_on_quit_moves_running_workspaces(
     from dodaios.agentic_ide import offload_on_quit
 
     local, far, _moves = pools
-    monkeypatch.setattr(offload_on_quit, "target", lambda: "c_1")
+    from dodaios.computers.models import Computer
+    from dodaios.computers.store import ComputerStore
+
+    monkeypatch.setattr(offload_on_quit, "_path", lambda: tmp_path / "offload.json")
+    monkeypatch.setattr("dodaios.computers.store.default_path", lambda: tmp_path / "hosts.json")
+    ComputerStore().add(Computer(id="c_1", name="Host", host="example.test", created_at=1))
+    offload_on_quit.set_target("c_1")
     registry = ide.Registry(pty_manager=local)
     session = await registry.start(str(tmp_path), [{"agent": "claude"}])
     term = session.terminals[0]
@@ -540,3 +667,70 @@ async def test_a_fork_on_a_computer_is_a_fork_before_its_gate_opens(
 
     assert forked.computer_id == "c_1"
     assert seen and all(is_fork for _name, is_fork in seen), seen
+
+
+async def test_quit_never_moves_idle_panes_or_confirms_failed_launch(
+    pools, tmp_path, monkeypatch,
+):
+    from dodaios.agentic_ide import offload_on_quit
+    from dodaios.computers.models import Computer
+    from dodaios.computers.store import ComputerStore
+
+    monkeypatch.setattr(offload_on_quit, "_path", lambda: tmp_path / "quit.json")
+    monkeypatch.setattr("dodaios.computers.store.default_path", lambda: tmp_path / "hosts.json")
+    ComputerStore().add(Computer(id="c_1", name="Host", host="example.test", created_at=1))
+    offload_on_quit.set_target("c_1")
+    local, far, _ = pools
+    registry = ide.Registry(pty_manager=local)
+    session = await registry.start(str(tmp_path), [{"agent":"claude"}, {"agent":"claude"}])
+    live, idle = session.terminals
+    await registry.attach(live.key, 100, 30, _sink, _gone, workspace_id=session.id)
+    far.spawn_error = "startup failed"
+    assert await offload_on_quit.offload_before_quit(registry) == []
+    assert idle.computer_id == "" and not live.placing
+    assert offload_on_quit.last_run()["unconfirmed"] == 1
+    assert not live.pty_id and live.error
+
+
+async def test_group_readiness_failure_leaves_every_live_pane_here(pools, tmp_path, monkeypatch):
+    local, far, moves = pools
+    registry = ide.Registry(pty_manager=local)
+    session = await registry.start(str(tmp_path), [{"agent":"claude"}, {"agent":"codex"}])
+    first, second = session.terminals
+    await registry.attach(first.key, 100, 30, _sink, _gone, workspace_id=session.id)
+
+    async def missing(_pool, commands, _where):
+        assert len(commands) >= 3
+        raise remote.MoveError("missing a runner")
+
+    monkeypatch.setattr(remote, "preflight", missing)
+    with pytest.raises(ide.PlacementError, match="missing a runner"):
+        await registry.place_workspace(session.id, computer_id="c_1")
+    assert first.pty_id and not second.pty_id and not far.spawns and not moves
+    assert not first.computer_id and not second.computer_id
+
+
+async def test_quit_deadline_cancels_the_copy_and_records_the_failure(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from dodaios.agentic_ide import offload_on_quit
+    from dodaios.computers.models import Computer
+    from dodaios.computers.store import ComputerStore
+
+    monkeypatch.setattr(offload_on_quit, "_path", lambda: tmp_path / "offload.json")
+    monkeypatch.setattr("dodaios.computers.store.default_path", lambda: tmp_path / "hosts.json")
+    ComputerStore().add(Computer(id="c", name="Host", host="example.test", created_at=1))
+    offload_on_quit.set_target("c")
+    stopped = asyncio.Event()
+
+    async def stalled(*_args, **_kwargs):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    pane = SimpleNamespace(pty_id="p", computer_id="")
+    session = SimpleNamespace(id="s", terminals=[pane])
+    registry = SimpleNamespace(sessions=[session], place_workspace=stalled)
+    assert not await offload_on_quit.offload_before_quit(registry, timeout_s=0.01)
+    assert stopped.is_set() and offload_on_quit.last_run()["unconfirmed"] == 1

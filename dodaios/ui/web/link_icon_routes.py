@@ -1,25 +1,28 @@
 """The small logo the chat draws in front of a web link.
 
 Endpoint:
-    GET /api/link-icon?host=reddit.com -> the site's icon as a 64 px PNG
-                                          (404 when the site has none, or
-                                          is not one of the named websites)
+    GET /api/link-icon?host=epicgames.com -> the site's icon as a 64 px PNG
+                                             (404 when the site has none, or
+                                             the host is not a public website)
 
-A link in an answer is drawn as a short name with the logo of its website
-(``WebLink.tsx`` in the chat frontend). The logo is the site's own icon: the
-backend reads the icons the home page names (``<link rel="icon">``), falls
-back to ``/favicon.ico`` and the ``apple-touch-icon``, decodes the first one
-that is a real picture with Pillow and keeps it as a PNG under
+A link in an answer or the thread overview is drawn with the logo of its
+website (``WebLink.tsx`` in the chat frontend). The logo is the site's own
+icon: the backend reads the icons the home page names (``<link rel="icon">``),
+falls back to ``/favicon.ico`` and the ``apple-touch-icon``, decodes the first
+one that is a real picture with Pillow and keeps it as a PNG under
 ``<data>/link_icons`` (named by a hash of the host). So each site is asked
 once, the window never loads a third-party address itself, and nothing but a
 decoded PNG is served from the app's own origin (an SVG icon could carry
 script).
 
-Only the named websites are asked (:data:`KNOWN_SITES`). The host of a link
-comes from the text of an answer, and a request to it, or only the look-up of
-its name, tells whoever runs that host what the answer wrote. So a link to
-any other site is drawn with a globe and no request leaves this machine for
-it.
+Known websites (:data:`KNOWN_SITES`) keep their own entries (including named
+sub-domains like ``docs.google.com`` and ``news.ycombinator.com``). Every
+other public host is reduced to its registrable apex domain (``eTLD+1``, e.g.
+``forums.unrealengine.com`` -> ``unrealengine.com``, ``news.bbc.co.uk`` ->
+``bbc.co.uk``) before any look-up or request, so arbitrary sub-domains written
+in an answer never leave this machine. Local and reserved TLDs (``.local``,
+``.internal``, ``.localhost``, ``.example``, etc.) and bare public suffixes
+are refused without a request.
 
 Only public https hosts are reached (``dodaios.core.http_guard``), on the
 first request and on every redirect.
@@ -52,11 +55,10 @@ router = APIRouter(prefix="/api/link-icon", tags=["link-icon"])
 _HOST_RE = re.compile(
     r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$"
 )
-#: The websites that have a logo: the hosts the chat names (``SITE_NAMES`` in
+#: The websites that have a dedicated name (``SITE_NAMES`` in
 #: ``frontend/src/components/agentchat/webLinks.ts``; a test keeps both lists
-#: equal). No other host is ever asked for an icon, see the module text. A
-#: sub-domain of one of them is drawn with that site's logo by the frontend
-#: (``iconSite``), so its own name never reaches this route's fetch either.
+#: equal). Named sub-domains keep their own icon; every other public host is
+#: reduced to its registrable apex domain via :func:`icon_host`.
 KNOWN_SITES: Final[frozenset[str]] = frozenset(
     {
         "amazon.com",
@@ -103,6 +105,19 @@ KNOWN_SITES: Final[frozenset[str]] = frozenset(
         "youtube.com",
     }
 )
+#: Common two-label public suffixes (kept equal with ``webLinks.ts`` by a test).
+MULTI_PART_TLDS: Final[frozenset[str]] = frozenset(
+    (
+        "ac.at ac.jp ac.uk co.id co.il co.in co.jp co.kr co.nz co.th co.uk co.za "
+        "com.ar com.au com.br com.cn com.hk com.mx com.my com.ph com.pl com.sg com.tr com.tw "
+        "com.ua com.vn edu.au edu.cn go.jp gov.au gov.br gov.uk govt.nz gv.at ne.jp "
+        "net.au net.in or.at or.jp or.kr org.au org.br org.cn org.in org.nz org.uk org.za"
+    ).split()
+)
+#: Local and RFC 2606 / RFC 6761 reserved TLDs that never resolve to a public site.
+NON_PUBLIC_TLDS: Final[frozenset[str]] = frozenset(
+    "arpa example home internal invalid lan local localdomain localhost test".split()
+)
 #: The edge of the PNG kept per site; drawn at about 16 px, sharp on a Retina screen.
 ICON_SIZE = 64
 #: How long a found icon is kept before the site is asked again.
@@ -137,6 +152,35 @@ def normalize_host(raw: str) -> str | None:
     if host.startswith("www."):
         host = host[4:]
     return host if _HOST_RE.match(host) else None
+
+
+def apex_domain(host: str) -> str | None:
+    """The registrable apex domain (``eTLD+1``) of a normalized public ``host``, else None."""
+    labels = host.split(".")
+    if len(labels) < 2 or labels[-1] in NON_PUBLIC_TLDS:
+        return None
+    last_two = f"{labels[-2]}.{labels[-1]}"
+    if last_two in MULTI_PART_TLDS:
+        return f"{labels[-3]}.{last_two}" if len(labels) >= 3 else None
+    return last_two
+
+
+def icon_host(raw: str) -> str | None:
+    """The host whose icon is fetched for ``raw``, or None when ``raw`` is not a public website.
+
+    Named sites (and direct sub-domains of named sites) resolve to their named
+    entry; every other public host is reduced to its registrable apex domain so
+    arbitrary sub-domains never leave this machine.
+    """
+    host = normalize_host(raw)
+    if host is None:
+        return None
+    if host in KNOWN_SITES:
+        return host
+    parent = host.partition(".")[2]
+    if parent in KNOWN_SITES:
+        return parent
+    return apex_domain(host)
 
 
 class _IconLinks(HTMLParser):
@@ -328,31 +372,33 @@ def _fresh(path: Path, keep_s: int) -> bool:
 async def icon_for(host: str) -> bytes | None:
     """The kept icon of ``host``, fetched once when it is missing or old.
 
-    None for a host that is not one of :data:`KNOWN_SITES`: it is not asked,
-    and no icon kept for it earlier is read.
+    Resolves ``host`` through :func:`icon_host` (named site or registrable apex
+    domain). Returns None for non-public or invalid hosts without any network
+    request or cache look-up.
     """
-    if host not in KNOWN_SITES:
+    site = icon_host(host)
+    if site is None:
         return None
     folder = icon_dir()
     # Named by a hash, not by the host: no text from a request ends up in a path.
-    key = hashlib.sha256(host.encode("utf-8")).hexdigest()[:40]
+    key = hashlib.sha256(site.encode("utf-8")).hexdigest()[:40]
     found = folder / f"{key}.png"
     missing = folder / f"{key}.none"
     if _fresh(found, KEEP_FOUND_S):
         return found.read_bytes()
     if _fresh(missing, KEEP_MISSING_S):
         return None
-    lock = _locks.setdefault(host, asyncio.Lock())
+    lock = _locks.setdefault(site, asyncio.Lock())
     async with lock:
         if _fresh(found, KEEP_FOUND_S):
             return found.read_bytes()
         if _fresh(missing, KEEP_MISSING_S):
             return None
-        png = await fetch_icon(host)
+        png = await fetch_icon(site)
         # A named sub-domain without an icon of its own (news.ycombinator.com)
         # shows its parent's, when the parent is a named website too.
-        parent = host.partition(".")[2]
-        if png is None and parent in KNOWN_SITES:
+        parent = site.partition(".")[2]
+        if png is None and site in KNOWN_SITES and parent in KNOWN_SITES:
             png = await fetch_icon(parent)
         folder.mkdir(parents=True, exist_ok=True)
         if png is None:
@@ -368,11 +414,11 @@ async def icon_for(host: str) -> bytes | None:
 
 @router.get("", summary="The logo of a website, for a link in the chat")
 async def link_icon(host: str = Query(..., max_length=260)) -> Response:
-    """The site's icon as a PNG; 404 when the host is not a named website or has no icon."""
-    name = normalize_host(host)
-    if name is None or name not in KNOWN_SITES:
+    """The site's icon as a PNG; 404 when the host is not a public website or has no icon."""
+    site = icon_host(host)
+    if site is None:
         raise HTTPException(status_code=404, detail="no-icon")
-    png = await icon_for(name)
+    png = await icon_for(site)
     if png is None:
         raise HTTPException(status_code=404, detail="no-icon")
     return Response(content=png, media_type="image/png", headers=_CACHE_HEADERS)

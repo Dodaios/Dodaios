@@ -784,3 +784,28 @@ async def test_the_dark_web_is_refused_in_every_mode_without_a_card(rt, monkeypa
 def test_account_and_transfer_clicks_have_their_own_kind(label, kind):
     step = commit_step("click", {"index": 1}, _button(label), "https://bank.example/")
     assert step is not None and step.kind == kind
+
+
+async def test_busy_permissions_are_off_loop_and_rechecked_before_use(rt):
+    import threading
+
+    from dodaios.society.surface import browser_tool_for_session
+
+    session = SimpleNamespace(
+        session_id="scope", surface="jarvis", provider="p", model="m", permission_mode="bypass"
+    )
+    reads = []
+    override = ""
+
+    def lookup(_sid):
+        reads.append(threading.get_ident())
+        return override
+
+    store = SimpleNamespace(get_session=lambda _: session, permission_override=lookup)
+    rt.chat_service = lambda: SimpleNamespace(store=store)
+    tool = await browser_tool_for_session("scope")
+    assert tool is not None
+    override = "always_ask"
+    result = await tool.execute({"task": "Read"}, SimpleNamespace(approved_by="auto"))
+    assert not result.success and result.output["reason"] == "blocked_by_policy"
+    assert len(reads) == 2 and threading.get_ident() not in reads

@@ -8,9 +8,16 @@ the grid, and the handle that points back at its conversation.
 
 Same shape and the same discipline as ``recents.py``, which already proved the
 pattern in this feature: one small file under the per-user data directory (never
-in the repo, never in ``jarvis.toml``), atomic writes (temp file + ``os.replace``)
-and defensive reads. A truncated, hand-edited or newer-version file degrades to
-"there is nothing to resume" rather than breaking the view that reads it.
+in the repo, never in ``jarvis.toml``), atomic writes (temp file, fsync,
+``os.replace``) and defensive reads. A truncated, hand-edited or newer-version
+file degrades to "there is nothing to resume" rather than breaking the view that
+reads it.
+
+The registry does not write on every change. It STAGES a snapshot (``stage``,
+no disk access) and flushes a moment later off the event loop, so switching a
+workspace or dragging a seam never waits for the disk, and a burst of changes
+is one write. Readers in this process see staged saves at once: ``load`` and
+``forget`` write them first.
 
 Two rules worth stating outright:
 
@@ -41,6 +48,8 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from loguru import logger
 
+from dodaios.core import view_invalidation
+
 from .agent_sessions import ResumeHandle, has_conversation
 from .library import project_id_for
 from .work_timing import timestamp
@@ -49,6 +58,11 @@ from .work_timing import timestamp
 # be the one that lands rather than the one that happened to finish its rename
 # first.
 _WRITE_LOCK = threading.Lock()
+
+# Guards `_PENDING` only, and is held for a list operation at most — never
+# across a read or a write — so `stage`, which runs on the event loop, never
+# waits for the disk.
+_PENDING_LOCK = threading.Lock()
 
 # Bumped whenever the stored shape changes incompatibly. An unknown version
 # reads as "nothing to resume": half-understanding a newer build's file would
@@ -461,8 +475,104 @@ def _store_path() -> Path:
     return user_data_dir() / "agentic_ide" / f"last_session{suffix}.json"
 
 
+@dataclass(slots=True, frozen=True)
+class _Staged:
+    """One save waiting for :func:`flush`, and the file it belongs in."""
+
+    path: Path
+    snapshot: Snapshot
+    # The workspaces open in it, which decides whether a later save covers it
+    # (see `stage`). Raw (id, folder) pairs: resolving paths would be disk
+    # access on the event loop, and two spellings of one folder only cost a
+    # missed shortcut, never a wrong merge.
+    live: frozenset[tuple[str, str]]
+
+
+# Saves staged and not on disk yet, oldest first. Kept here rather than in the
+# registry so that every reader in this process sees them: `load` and `forget`
+# write them before they read, which means a workspace closed a moment after a
+# change and reopened from the sidebar comes back as it was left, not as the
+# disk last heard of it.
+_PENDING: list[_Staged] = []
+
+
+def stage(snapshot: Snapshot) -> None:
+    """Queue ``snapshot`` for the next :func:`flush`, without touching the disk.
+
+    What the registry calls on every workspace change, on the event loop, so a
+    request answers without waiting for a write (the registry flushes a moment
+    later, off the loop). The file is chosen now: a save belongs to the store
+    that was current when the workspace changed.
+
+    A save whose open workspaces include every one the previous staged save had
+    open REPLACES it instead of queueing behind it. Merging the newer one alone
+    remembers the same workspaces, so a burst — a workspace opening, then each
+    of its panes connecting — costs one write instead of one per change. A save
+    with a workspace fewer, because it closed in between, queues instead: the
+    closed one's last state still has to reach the file through the save
+    before it.
+
+    An empty snapshot stages nothing; withdrawing the offer is :func:`clear`.
+    """
+    if not snapshot.workspaces:
+        return
+    path = _store_path()
+    live = frozenset((w.session_id, w.folder) for w in snapshot.workspaces)
+    entry = _Staged(path, snapshot, live)
+    with _PENDING_LOCK:
+        last = _PENDING[-1] if _PENDING else None
+        if last is not None and last.path == path and last.live <= entry.live:
+            _PENDING[-1] = entry
+        else:
+            _PENDING.append(entry)
+
+
+def flush() -> None:
+    """Write everything :func:`stage` queued: oldest first, one write per file.
+
+    Blocking; call it off the event loop. Applying the queue in order is what
+    keeps the merge honest: each save updates the result of the one before it
+    exactly as it would have updated the file, so a workspace that closed
+    between two saves keeps the record the first one gave it.
+    """
+    with _WRITE_LOCK:
+        _flush_locked(None)
+
+
+def _flush_locked(only: Path | None) -> None:
+    """Write what is staged for ``only`` (every file when None). Caller holds ``_WRITE_LOCK``.
+
+    Taken off the queue under ``_WRITE_LOCK``, so a reader that takes the same
+    lock either finds a save still queued or waits for the write that took it.
+    """
+    with _PENDING_LOCK:
+        taken = [entry for entry in _PENDING if only is None or entry.path == only]
+        if not taken:
+            return
+        _PENDING[:] = [entry for entry in _PENDING if only is not None and entry.path != only]
+    by_path: dict[Path, list[Snapshot]] = {}
+    for entry in taken:
+        by_path.setdefault(entry.path, []).append(entry.snapshot)
+    for path, snapshots in by_path.items():
+        try:
+            merged = _stored_for_merge(path)
+            for snapshot in snapshots:
+                merged = _merged_with_stored(snapshot, merged)
+            if merged is not None:
+                _write_locked(merged, path)
+        except Exception as exc:  # broad-except: a reader calling `load` must still get an answer
+            # Not re-queued: a save that cannot be merged now would fail the
+            # same way on every retry. The next one carries every open
+            # workspace again, which is what a failed write always cost.
+            logger.warning("Agentic IDE: staged resume snapshot not written: {}", exc)
+
+
 def save(snapshot: Snapshot) -> None:
-    """Record ``snapshot`` as the workspace that can be resumed.
+    """Record ``snapshot`` as the workspace that can be resumed, now (blocking).
+
+    Whatever was staged before it lands first, in order. The registry stages
+    and flushes in the background instead (:func:`stage`); this is the
+    write-through form for everything that wants the file updated on return.
 
     Best-effort by design: a full disk or a locked file must never take down a
     workspace that is otherwise running perfectly. Failures are logged and
@@ -482,17 +592,27 @@ def save(snapshot: Snapshot) -> None:
         # would render as a card with no panes in it.
         clear()
         return
+    stage(snapshot)
     with _WRITE_LOCK:
-        _write_locked(_merged_with_stored(snapshot))
+        _flush_locked(_store_path())
 
 
-def _write_locked(snapshot: Snapshot) -> None:
+def _write_locked(snapshot: Snapshot, target: Path | None = None) -> None:
     """Replace the stored file with ``snapshot`` as-is. Caller holds ``_WRITE_LOCK``."""
-    target = _store_path()
+    target = target if target is not None else _store_path()
     tmp = target.with_name(f"{target.name}.tmp-{os.getpid()}-{uuid4().hex[:8]}")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_text(json.dumps(snapshot.to_dict(), indent=2), encoding="utf-8")
+        text = json.dumps(snapshot.to_dict(), indent=2)
+        with tmp.open("w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            # On disk BEFORE it replaces the old file. Renaming a file whose
+            # bytes are still only in the page cache can leave an empty store
+            # after a power cut, and `load` would then quarantine it: every
+            # remembered workspace gone. Affordable because writes are now
+            # coalesced and never on a request's path.
+            os.fsync(handle.fileno())
         os.replace(tmp, target)
     except OSError as exc:
         logger.warning("Agentic IDE: could not persist the resume snapshot: {}", exc)
@@ -514,7 +634,9 @@ def forget(*, session_ids: set[str] | None = None, project_id: str | None = None
     record goes; the folder on disk is never touched.
 
     A later ``save`` cannot bring a forgotten record back: the merge only keeps
-    what is still stored plus what is open at that moment.
+    what is still stored plus what is open at that moment. Nor can one staged
+    earlier: saves still queued were made while the doomed workspaces could be
+    open, so they land first and the removal covers them.
     """
     ids = session_ids or set()
 
@@ -525,16 +647,20 @@ def forget(*, session_ids: set[str] | None = None, project_id: str | None = None
             return False
         return project_id in (space.project_id, project_id_for(space.folder))
 
+    path = _store_path()
     with _WRITE_LOCK:
-        stored = load()
+        _flush_locked(path)
+        stored = _read(path)
         if stored is None:
             return 0
         kept = [space for space in stored.workspaces if not doomed(space)]
         removed = len(stored.workspaces) - len(kept)
         if removed == 0:
             return 0
+        # Closed rows in the project tree come from this file.
+        view_invalidation.invalidate(view_invalidation.TOPIC_IDE_PROJECTS)
         if not kept:
-            clear()
+            _unlink(path)
             return removed
         kept_ids = {space.session_id for space in kept}
         _write_locked(
@@ -544,7 +670,8 @@ def forget(*, session_ids: set[str] | None = None, project_id: str | None = None
                 active_session_id=(
                     stored.active_session_id if stored.active_session_id in kept_ids else ""
                 ),
-            )
+            ),
+            path,
         )
         return removed
 
@@ -555,7 +682,16 @@ def forget(*, session_ids: set[str] | None = None, project_id: str | None = None
 MAX_REMEMBERED_WORKSPACES = 20
 
 
-def _merged_with_stored(snapshot: Snapshot) -> Snapshot:
+def _stored_for_merge(path: Path) -> Snapshot | None:
+    """What ``path`` holds now, as the base a save merges into."""
+    try:
+        return _read(path)
+    except Exception as exc:  # broad-except: a broken file must not block the write
+        logger.warning("Agentic IDE: previous workspace snapshot could not be merged: {}", exc)
+        return None
+
+
+def _merged_with_stored(snapshot: Snapshot, stored: Snapshot | None) -> Snapshot:
     """Merge by workspace identity so closed siblings in one project survive.
 
     **The failure this exists for.** A save used to replace the file outright, so
@@ -572,14 +708,12 @@ def _merged_with_stored(snapshot: Snapshot) -> Snapshot:
 
     Ordered newest-first and trimmed, so the file cannot grow without limit and
     the offer leads with what was most recently worked in.
+
+    ``stored`` is what the file holds — or, while a queue of staged saves is
+    being written, what it WOULD hold after the ones before this (``flush``).
     """
     stamped = [w if w.saved_at else _restamp(w, snapshot.saved_at) for w in snapshot.workspaces]
     live_keys = {(w.session_id, folder_key(w.folder)) for w in stamped}
-    try:
-        stored = load()
-    except Exception as exc:  # noqa: BLE001 - a broken file must not block the write
-        logger.warning("Agentic IDE: previous workspace snapshot could not be merged: {}", exc)
-        stored = None
     kept = (
         [w for w in stored.workspaces if (w.session_id, folder_key(w.folder)) not in live_keys]
         if stored is not None
@@ -589,7 +723,15 @@ def _merged_with_stored(snapshot: Snapshot) -> Snapshot:
     # Folders remembered from earlier follow, most recently used first, and the
     # trim falls on the oldest of those rather than on anything open now.
     kept.sort(key=lambda w: w.saved_at, reverse=True)
-    merged = [*stamped, *kept[:MAX_REMEMBERED_WORKSPACES]]
+    # Separate saves can share a clock tick. Keep archived rows outside the
+    # live cohort's rounding tolerance without changing any live timestamp.
+    newest = max((w.saved_at for w in stamped), default=0.0)
+    archived = [
+        replace(w, saved_at=newest - 2 * _SAME_SAVE_EPSILON)
+        if newest > 0 and abs(newest - w.saved_at) <= _SAME_SAVE_EPSILON else w
+        for w in kept[:MAX_REMEMBERED_WORKSPACES]
+    ]
+    merged = [*stamped, *archived]
     return Snapshot(
         saved_at=snapshot.saved_at,
         workspaces=merged,
@@ -624,8 +766,45 @@ def folder_key(folder: str) -> str:
 
 
 def load() -> Snapshot | None:
-    """The stored workspace, or None when there is nothing usable to offer."""
+    """The stored workspace, or None when there is nothing usable to offer.
+
+    Saves staged in this process are written first, and a write already under
+    way is waited for, so a reader never sees the disk lag behind a change the
+    registry already answered for. With neither, it reads straight away, as it
+    always did. Blocking; call it off the event loop.
+    """
     path = _store_path()
+    # A save staged before this call is still queued, or held by the write that
+    # took it — which keeps `_WRITE_LOCK` until the file is replaced. Asking in
+    # THIS order means the two checks cannot both miss it.
+    if not _is_staged(path) and not _WRITE_LOCK.locked():
+        return _read(path)
+    with _WRITE_LOCK:
+        _flush_locked(path)
+        return _read(path)
+
+
+def settled_path() -> Path:
+    """The store's file, with every save staged in this process written to it.
+
+    For a reader that parses the file itself (the sidebar's memo, which skips
+    the parse while the bytes are unchanged): the same promise as :func:`load`,
+    that the disk never lags behind a change already answered for. Blocking.
+    """
+    path = _store_path()
+    if _is_staged(path) or _WRITE_LOCK.locked():
+        with _WRITE_LOCK:
+            _flush_locked(path)
+    return path
+
+
+def _is_staged(path: Path) -> bool:
+    with _PENDING_LOCK:
+        return any(entry.path == path for entry in _PENDING)
+
+
+def _read(path: Path) -> Snapshot | None:
+    """What ``path`` holds, read defensively; a damaged file is moved aside."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -685,8 +864,22 @@ def all_closed_at() -> float | None:
 
 
 def clear() -> bool:
-    """Withdraw the offer. True when something was actually removed."""
+    """Withdraw the offer. True when something was actually removed.
+
+    Saves still staged for it are dropped too: they would have been on disk by
+    now and withdrawn with it, so writing them afterwards would put the offer
+    straight back.
+    """
     path = _store_path()
+    with _WRITE_LOCK:
+        with _PENDING_LOCK:
+            dropped = any(entry.path == path for entry in _PENDING)
+            _PENDING[:] = [entry for entry in _PENDING if entry.path != path]
+        return _unlink(path) or dropped
+
+
+def _unlink(path: Path) -> bool:
+    """Remove the store file. Caller holds ``_WRITE_LOCK``."""
     try:
         path.unlink()
         return True
@@ -839,10 +1032,12 @@ __all__ = [
     "SnapshotTerminal",
     "SnapshotWorkspace",
     "clear",
+    "flush",
     "folder_key",
     "forget",
     "load",
     "offer",
     "save",
     "snapshot_now",
+    "stage",
 ]

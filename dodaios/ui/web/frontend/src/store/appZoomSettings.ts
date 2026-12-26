@@ -11,10 +11,12 @@
  * An unreadable value falls back to "on, platform default chords, the start
  * level for this screen" (`defaultAppZoomLevel`).
  *
- * The start level is settled ONCE per profile and then stored like a level the
- * person picked (`seeded`). It must not be worked out again on a later load:
- * the engine zoom shrinks the screen's CSS width, so a second reading on the
- * same monitor could come out on the other side of the line.
+ * The start level is stored beside the level only to tell the two apart: a
+ * stored level equal to its stored start was never picked, so it follows the
+ * screen the window is on and later changes of the rule. Any other level was
+ * picked by the person and stays. The engine zoom does not change
+ * `screen.width` / `height` (measured in Electron 45), so the start level can
+ * be read at any time.
  */
 import { create } from "zustand";
 import {
@@ -33,18 +35,13 @@ interface StoredAppZoom {
   /** "" means deliberately unassigned (the row's clear button). */
   bindings: AppZoomBindings;
   level: number;
-  /** The level this screen starts at, settled once; "Reset" goes back to it. */
+  /** The level this screen starts at; "Reset" goes back to it. */
   start: number;
-  /**
-   * The start level for this screen has been settled. Storage written before
-   * 2026-12-01 has no such mark; there, 100 % is taken as "never picked".
-   */
-  seeded: boolean;
 }
 
 function defaults(): StoredAppZoom {
   const start = defaultAppZoomLevel();
-  return { enabled: true, bindings: defaultAppZoomBindings(), level: start, start, seeded: false };
+  return { enabled: true, bindings: defaultAppZoomBindings(), level: start, start };
 }
 
 export function readAppZoomSettings(): StoredAppZoom {
@@ -58,18 +55,15 @@ export function readAppZoomSettings(): StoredAppZoom {
       const value = parsed.bindings?.[intent];
       if (typeof value === "string") bindings[intent] = value;
     }
-    const seeded = parsed.seeded === true;
+    const start = defaultAppZoomLevel();
     const stored = typeof parsed.level === "number" ? snapAppZoom(parsed.level) : null;
-    const start = typeof parsed.start === "number" ? snapAppZoom(parsed.start) : defaultAppZoomLevel();
-    // A level other than 100 % was picked by hand, with or without the mark.
-    const picked = stored !== null && (seeded || stored !== 1);
+    // Storage without a start level is from before 2026-12-01, when every window started at 100 %.
+    const unpicked = typeof parsed.start === "number" ? snapAppZoom(parsed.start) : 1;
     return {
       enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : true,
       bindings,
-      level: picked ? stored : start,
+      level: stored !== null && stored !== unpicked ? stored : start,
       start,
-      // Storage from the first day of `seeded` has no start level yet: settle it with the rest.
-      seeded: seeded && typeof parsed.start === "number",
     };
   } catch {
     return defaults();
@@ -93,21 +87,24 @@ interface AppZoomSettingsState extends StoredAppZoom {
 export const useAppZoomSettings = create<AppZoomSettingsState>((set, get) => {
   const persist = (patch: Partial<StoredAppZoom>) => {
     const { enabled, bindings, level, start } = { ...get(), ...patch };
-    write({ enabled, bindings, level, start, seeded: true });
-    set({ ...patch, seeded: true });
+    write({ enabled, bindings, level, start });
+    set(patch);
   };
-  const initial = readAppZoomSettings();
-  // Settle the start level now, while the window still stands at the engine's own 100 %.
-  if (!initial.seeded) write({ ...initial, seeded: true });
   return {
-    ...initial,
-    seeded: true,
+    ...readAppZoomSettings(),
     setEnabled: (enabled) => persist({ enabled }),
     setBinding: (intent, combo) =>
       persist({ bindings: { ...get().bindings, [intent]: combo.trim().toLowerCase() } }),
     setLevel: (level) => persist({ level: snapAppZoom(level) }),
   };
 });
+
+/** The window may be on another screen now: take that screen's start level over. */
+export function followScreenZoom(): void {
+  if (defaultAppZoomLevel() !== useAppZoomSettings.getState().start) {
+    useAppZoomSettings.setState(readAppZoomSettings());
+  }
+}
 
 // Another window changed it: take the new value over.
 if (typeof window !== "undefined") {

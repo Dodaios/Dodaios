@@ -45,8 +45,7 @@ def test_dev_instance_cannot_enable_the_wake_word_live(monkeypatch) -> None:
     pipe = _pipeline()
     pipe.set_wake_activation(True)
     assert pipe._wake_word_enabled is False
-    assert pipe._openwakeword_enabled is False
-    assert pipe._whisper_wake_enabled is False
+    assert pipe._wake_enabled is False
 
 
 def test_default_instance_wake_activation_is_unchanged(monkeypatch) -> None:

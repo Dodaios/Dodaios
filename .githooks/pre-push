@@ -54,6 +54,15 @@
 remote_name="$1"
 remote_url="$2"
 
+if [ "$(git config --bool dodaios.localOnly 2>/dev/null)" = "true" ]; then
+    echo ""
+    echo "pre-push BLOCKED: local-only mode is active (git config dodaios.localOnly=true)."
+    echo "  GitHub is temporarily paused. Keep work local and land onto local main with:"
+    echo "    python scripts/agent_land.py"
+    echo "  To resume GitHub pushes once unflagged: git config --local --unset dodaios.localOnly"
+    exit 1
+fi
+
 # Prefer the repository venv because the gates import the project's dev
 # dependencies. Cover POSIX and Windows layouts, then retain the historical
 # known-good Windows interpreter before falling back to PATH. No Python at all

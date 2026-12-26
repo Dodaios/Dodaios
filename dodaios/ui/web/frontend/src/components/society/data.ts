@@ -397,14 +397,10 @@ export async function warmSocietyLists(client: QueryClient): Promise<void> {
   if (roster && !roster.sample) await teams();
 }
 
-/**
- * The lead is the assistant itself, so it wears the name the user gave it
- * through the wake phrase ("George"), not the roster row's seeded name. The
- * neutral fallback never replaces a real row name while the seed is pending.
- */
+/** Legacy roster rows keep their stored IDs while the lead uses the public name. */
 export function withLeadName(data: RosterData, assistantName: string): RosterData {
-  const name = assistantName.trim();
-  if (!name || name === NEUTRAL_ASSISTANT_NAME) return data;
+  const resolved = assistantName.trim();
+  const name = resolved && resolved !== "Assistant" ? resolved : NEUTRAL_ASSISTANT_NAME;
   if (!data.agents.some((a) => a.tier === "lead" && a.name !== name)) return data;
   return { ...data, agents: data.agents.map((a) => (a.tier === "lead" ? { ...a, name } : a)) };
 }

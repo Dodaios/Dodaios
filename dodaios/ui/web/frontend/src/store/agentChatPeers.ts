@@ -1,5 +1,5 @@
 import type { AgentChatSession, AgentChatSurface } from "@/lib/agentChatApi";
-import { SUBSCRIPTION_CHANGED } from "@/lib/providerFamilies";
+import { SUBSCRIPTION_CHANGED } from "@/lib/subscriptionEvents";
 
 /**
  * What one store tells the other stores of its surface. The IDE's thread list
@@ -15,6 +15,8 @@ export interface StorePeer {
   noteRows: (rows: AgentChatSession[]) => void;
   /** The window came back (focus, visible, online): resync the open session now. */
   wake: () => void;
+  /** The full backend took over from the boot server that declined sockets. */
+  backendReady: () => void;
   /** A subscription was signed in or out: read again what can be picked. */
   credentialsChanged: () => void;
   refresh: () => void;
@@ -22,6 +24,10 @@ export interface StorePeer {
 
 const storePeers = new Set<StorePeer>();
 let wakeListening = false;
+
+export function resumeOpeningChats(): void {
+  for (const peer of storePeers) peer.backendReady();
+}
 
 function wakePeers(): void {
   if (typeof document !== "undefined" && document.visibilityState === "hidden") return;

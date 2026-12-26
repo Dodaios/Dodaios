@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 
 /**
  * A field of binary digits that lights up around the pointer, in the accent
@@ -117,8 +118,16 @@ function mountField(
   };
 
   const draw = (now: number) => {
-    // A resting pointer keeps a quiet halo, redrawn at a lower rate.
-    if (pointer && now - lastMove > IDLE_MS && now - last < IDLE_FRAME_MS) {
+    if (isWindowPaused()) {
+      frame = 0;
+      last = 0;
+      return;
+    }
+    const resting = pointer !== null && now - lastMove > IDLE_MS;
+    const settled = pointer !== null && now - lastMove > IDLE_SETTLE_MS;
+    // A resting pointer keeps a quiet halo briefly, redrawn at a lower rate,
+    // then decays completely to rest so the RAF loop stops at 0% CPU.
+    if (resting && !settled && now - last < IDLE_FRAME_MS) {
       frame = requestAnimationFrame(draw);
       return;
     }
@@ -130,7 +139,7 @@ function mountField(
     ctx.font = `${FONT_PX}px ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    if (pointer) {
+    if (pointer && !settled) {
       stamp(pointer.x, pointer.y, REST);
       if (glowLevel < REST) glowLevel = REST;
     }
@@ -185,7 +194,7 @@ function mountField(
   };
 
   const wake = () => {
-    if (!frame) frame = requestAnimationFrame(draw);
+    if (!frame && !isWindowPaused()) frame = requestAnimationFrame(draw);
   };
 
   const onMove = (e: PointerEvent) => {
@@ -226,7 +235,15 @@ function mountField(
   host.addEventListener("pointerenter", readHue);
   host.addEventListener("pointermove", onMove);
   host.addEventListener("pointerleave", onLeave);
+  const unsubscribeActivity = subscribeWindowActivity(() => {
+    if (isWindowPaused() && frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      last = 0;
+    }
+  });
   return () => {
+    unsubscribeActivity();
     ro.disconnect();
     host.removeEventListener("pointerenter", readHue);
     host.removeEventListener("pointermove", onMove);
@@ -250,5 +267,7 @@ const FADE_MS = 420;
 const REST = 0.5;
 /** After this long without movement the pointer counts as resting... */
 const IDLE_MS = 400;
-/** ...and the halo is redrawn about 16 times a second instead of every frame. */
+/** ...and after this long at rest the halo decays away and stops the RAF loop. */
+const IDLE_SETTLE_MS = 1_500;
+/** ...and while resting briefly, redraw at ~16 fps instead of every frame. */
 const IDLE_FRAME_MS = 60;

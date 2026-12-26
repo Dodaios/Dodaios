@@ -75,8 +75,28 @@ function shouldOpenAsAuthPopup(url, features) {
   }
 }
 
+/**
+ * A person's name for the app that handles web links, from what
+ * `app.getApplicationNameForProtocol` answers: macOS and Windows give the
+ * app's name, Linux its desktop entry ("google-chrome.desktop" reads
+ * "Google Chrome", "org.mozilla.firefox.desktop" reads "Firefox").
+ */
+function browserDisplayName(handler) {
+  const name = typeof handler === "string" ? handler.trim() : "";
+  if (!name.endsWith(".desktop")) return name;
+  return name
+    .slice(0, -".desktop".length)
+    .split(".")
+    .pop()
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
 module.exports = {
   sanitizeChromeUserAgent,
   isAllowedWebUrl,
   shouldOpenAsAuthPopup,
+  browserDisplayName,
 };

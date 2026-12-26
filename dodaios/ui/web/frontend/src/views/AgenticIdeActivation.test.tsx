@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useIdeProjectsStore } from "@/store/ideProjects";
+import { useIdeThreadsStore } from "@/store/ideThreads";
 import { AgenticIdeView } from "./AgenticIdeView";
 
 const api = vi.hoisted(() => ({
@@ -16,7 +17,11 @@ vi.mock("@/components/agentic/VoiceBubble", () => ({ VoiceBubble: () => null, st
 vi.mock("@/components/agentic/WorkspaceTerminalGrid", () => ({ WorkspaceTerminalGrid: ({ session }: { session: { id: string } }) => <div data-testid="live-grid">{session.id}</div> }));
 
 afterEach(cleanup);
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  // These tests exercise the terminal grid's workspace switching.
+  useIdeThreadsStore.setState({ layout: "grid" });
+});
 
 function deferred() {
   let resolve!: (value: unknown) => void;

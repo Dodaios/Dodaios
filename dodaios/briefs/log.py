@@ -25,10 +25,11 @@ import sqlite3
 import threading
 import time
 import uuid
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Final
 
-__all__ = ["BriefLog", "get_log", "new_brief_id", "reset_log"]
+__all__ = ["BriefLog", "confirmed_commands", "get_log", "new_brief_id", "reset_log"]
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +60,7 @@ CREATE TABLE IF NOT EXISTS briefs (
     sent_ms        INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_briefs_created ON briefs(created_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_briefs_folder_created ON briefs(folder, created_ms DESC);
 CREATE TABLE IF NOT EXISTS deliveries (
     job_id         TEXT PRIMARY KEY,
     brief_id       TEXT NOT NULL,
@@ -311,6 +313,62 @@ class BriefLog:
 
 _LOG: BriefLog | None = None
 _LOG_LOCK = threading.Lock()
+
+
+def confirmed_commands(folder: str) -> list[str]:
+    """Local matching only. Never put a historic command or its output in a prompt.
+
+    Check the exact checkout, even across restarts. A completed delivery with
+    no evidence, a stale order continued by a different job, or an open point
+    is insufficient. Opening read-only avoids creating a log just to query it.
+    """
+    from dodaios.briefs import settings
+    from dodaios.core.paths import runtime_data_dir
+
+    if not folder or not settings.current().record or not settings.current().acceptance:
+        return []
+    store = _LOG
+    path = store.path if store is not None else runtime_data_dir() / DB_NAME
+    if not path.is_file():
+        return []
+    try:
+        uri = path.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.05)) as db:
+            rows = db.execute(
+                "SELECT b.criteria_json, d.acceptance FROM briefs b "
+                "JOIN deliveries d USING (brief_id) WHERE b.folder = ? "
+                "AND b.created_ms >= ? AND d.outcome = 'completed' "
+                "AND length(b.criteria_json) BETWEEN 3 AND 8192 "
+                "AND length(d.acceptance) BETWEEN 3 AND 8192 "
+                "ORDER BY b.created_ms DESC LIMIT 16",
+                (folder, int((time.time() - 90 * 86_400) * 1000)),
+            ).fetchall()
+    except (OSError, sqlite3.Error):
+        log.debug("Prior brief checks unavailable")
+        return []
+    return _verified_commands(rows)
+
+
+def _verified_commands(rows: list[tuple[str, str]]) -> list[str]:
+    commands: list[str] = []
+    for criteria, acceptance in rows:
+        try:
+            points, results = json.loads(criteria), json.loads(acceptance)
+        except (ValueError, RecursionError):  # an unreadable record is not evidence
+            continue
+        if not isinstance(points, list) or not isinstance(results, list):
+            continue
+        if len(points) != len(results) or not all(
+            isinstance(p, dict) and isinstance(r, dict) and p.get("text")
+            and p["text"] == r.get("point") and r.get("verdict") == "confirmed"
+            for p, r in zip(points, results, strict=True)
+        ):
+            continue
+        commands.extend(
+            p["target"] for p in points
+            if p.get("kind") == "command" and isinstance(p.get("target"), str)
+        )
+    return commands
 
 
 def get_log() -> BriefLog | None:
