@@ -665,9 +665,12 @@ async def test_without_a_free_seat_or_an_answer_the_goal_is_not_examined(tmp_pat
         ('Here it is: {"cause": "bad luck"}', "no_cause"),
     ],
 )
-async def test_a_reply_that_holds_no_json_object_is_not_answered(reply: str, missing: str) -> None:
+async def test_a_reply_that_holds_no_json_object_is_not_answered(
+    reply: str, missing: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """``no_answer``: the reviewer did not answer with a JSON object. ``no_cause``: it did,
     and named none of the causes it may name."""
+    _builders_are_the_providers(monkeypatch)
     config = SimpleNamespace(ui=SimpleNamespace(language="en"))
     found = Case(goal={}, runs=(), stored={"w2": FAILED[2]}, providers=frozenset({BUILDER}))
 
@@ -703,7 +706,18 @@ async def test_a_goal_settled_twice_opens_one_follow_up(tmp_path: Path) -> None:
     assert len(store.lessons("k")) == 1
 
 
-async def test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs() -> None:
+def _builders_are_the_providers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The seats that built the runs are their providers. The real map also asks the chat
+    service which seat each provider's coding CLI answers for
+    (``test_the_seat_a_provider_ran_on_is_avoided_too``); the mutation gate runs these tests
+    without the chat service's packages."""
+    monkeypatch.setattr(autopsy, "builders", lambda providers: frozenset(providers))
+
+
+async def test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _builders_are_the_providers(monkeypatch)
     config = SimpleNamespace(ui=SimpleNamespace(language="en"))
     found = Case(goal={"kind": "level"}, runs=(), stored={}, providers=frozenset({BUILDER}))
     listed = [
