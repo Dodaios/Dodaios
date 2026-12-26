@@ -20,7 +20,7 @@ import { messageAuthor, parseReplyTo, type ReplyToMeta } from "./replyTo";
 import { parseTurnFiles, type TurnFiles } from "./turnFiles";
 import { foldSuggestion, type SuggestionState } from "./promptSuggestion";
 import { textBlock } from "./textBlock";
-import { limitOfTurn, resumeOfTurn, type TurnLimit } from "./turnLimit";
+import { afterLimit, limitOfTurn, resumeOfTurn, type AfterLimit, type TurnLimit } from "./turnLimit";
 
 export { parseReplyTo, userAttachments, type ReplyToMeta, type UserAttachment };
 
@@ -205,7 +205,7 @@ export type TurnBlock = TextBlock | ReasoningBlock | ToolBlock;
 
 export type TurnStatus = "running" | "done" | "cancelled" | "error";
 
-export interface UserItem {
+export interface UserItem extends AfterLimit {
   /**
    * Not typed by the person: "control" is a chat command's own turn,
    * "background" opens the result of an earlier request whose agents
@@ -1040,7 +1040,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             type: "user",
             id: `u-${seq || ev.ts_ms}`,
             ...(p.origin === "control" ? { origin: "control" as const } : {}),
-            ...(p.origin === "background" ? { origin: "background" as const } : {}),
+            ...(p.origin === "background" ? { origin: "background" as const, ...afterLimit(base.items) } : {}),
             ...(messageAuthor(p.author) ? { author: messageAuthor(p.author) } : {}),
             ...(teamEventOf(str(p.text)) ? { teamEvent: teamEventOf(str(p.text)) } : {}),
             ...(replyTo ? { replyTo } : {}),
