@@ -857,6 +857,8 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
     from dodaios.agent_chat.send_queue import QueueFull, send_or_queue, try_steer
 
     svc = await _r._async_service(request)
+    if body.attachments:
+        await asyncio.to_thread(_bring_files_along, svc, session_id, body.attachments)
     token = client_timezone.set(body.timezone)
     try:
         # A ritual's phrase typed into the assistant's conversation starts the
@@ -920,6 +922,19 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
         # "/clear" in a coding thread: the conversation started over, no turn runs.
         return {"turn_id": "", "session_id": session_id, "cleared": True}
     return {"turn_id": turn_id, "session_id": session_id}
+
+
+def _bring_files_along(svc: Any, session_id: str, attachments: list[dict[str, Any]]) -> None:
+    """A thread in a fresh worktree gets the files that were attached before it existed."""
+    from dodaios.agentic_ide.drops import DropError, bring_along
+
+    session = svc.store.get_session(session_id)
+    if session is None or session.surface != "agent" or session.computer_id or not session.cwd:
+        return
+    try:
+        bring_along(session.cwd, attachments)
+    except (DropError, OSError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 async def _ask_aside(svc: Any, session_id: str, text: str, *, has_files: bool) -> str:

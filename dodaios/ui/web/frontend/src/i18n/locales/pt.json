@@ -12134,6 +12134,16 @@
       "older": "Mensagem anterior (Enter)",
       "newer": "Mensagem posterior (Shift+Enter)",
       "close": "Fechar (Esc)"
+    },
+    "also": {
+      "add": "Enviar também para outro modelo",
+      "label": "Também para",
+      "hint": "Cada modelo recebe seu próprio thread e seu próprio worktree do Git",
+      "remove": "Remover {model}",
+      "more_access": "Este agente não tem um modo tão restrito quanto o escolhido, por isso pergunta menos",
+      "access_unknown": "Acesso desconhecido",
+      "starting": "Também iniciando: {models}",
+      "failed": "{model} não iniciou: {reason}"
     }
   },
   "plan_review": {

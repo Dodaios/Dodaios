@@ -1039,19 +1039,24 @@ def clone_github_repository(req: CloneRequest) -> dict:
         raise _fail(exc) from exc
 
 
-@router.post("/prepare", summary="Prepare a checkout for a new workspace or agent")
-def prepare_checkout(req: PrepareRequest) -> dict:
+def prepared_checkout(req: PrepareRequest, *, run_setup: bool = True) -> git_ops.Prepared:
     try:
         prepared = git_ops.prepare(
             _repository_folder(req.folder, main_checkout=req.mode == "new_worktree"),
             req.mode,
             branch=req.branch,
             base=req.base,
+            run_setup=run_setup,
         )
         _thread_folder(prepared.folder)
-        return prepared.to_dict()
+        return prepared
     except GitError as exc:
         raise _fail(exc) from exc
+
+
+@router.post("/prepare", summary="Prepare a checkout for a new workspace or agent")
+def prepare_checkout(req: PrepareRequest) -> dict:
+    return prepared_checkout(req).to_dict()
 
 
 @router.post("/commit", summary="Stage every change and commit it")
