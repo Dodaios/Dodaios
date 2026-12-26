@@ -153,7 +153,6 @@ TRANSIENT_KINDS: Final[frozenset[str]] = frozenset(
         "reasoning_started",
         "usage_delta",
         "subagent_progress",
-        "network_probe",
         "turn_resumed",
     }
 )

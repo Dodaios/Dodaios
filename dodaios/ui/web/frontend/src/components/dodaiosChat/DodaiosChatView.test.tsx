@@ -242,9 +242,9 @@ describe("DodaiosMessageRow", () => {
       agentName: "", agentId: "", status: "", tsMs: 1, data: {}, resolved: "",
     };
     const view = render(<DodaiosMessageRow item={item} onDecide={vi.fn()} />);
-    expect(screen.getByRole("status").textContent).toContain("waiting for internet");
+    expect(screen.getByRole("status").textContent).toContain("waiting for network");
     view.rerender(<DodaiosMessageRow item={{ ...item, kind: "network_resumed" }} onDecide={vi.fn()} />);
-    expect(screen.getByRole("status").textContent).toContain("continuing automatically");
+    expect(screen.getByRole("status").textContent).toContain("Reconnected");
   });
 
   it("renders side-thread notices as normal user and assistant bubbles instead of raw notice text", () => {

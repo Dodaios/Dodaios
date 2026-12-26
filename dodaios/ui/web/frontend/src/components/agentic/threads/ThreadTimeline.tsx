@@ -23,6 +23,7 @@ import { OutboundDraftCard } from "@/components/agentchat/actionCard/OutboundDra
 import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
 import { SentFiles } from "./ThreadSentFiles";
 import { userAttachments } from "@/components/agentchat/userAttachment";
+import { NetworkResumeLine } from "@/components/agentchat/NetworkResumeLine";
 import { ClearedLine, ContinuedLine, filterThreadTimelineItems, networkWorkLog, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { ImageActivityStrip, useImageActivity } from "@/components/agentchat/ImageActivityStrip";
@@ -915,7 +916,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   );
   const openAgent = useContext(OpenSubagent);
   const waitingOn = running ? turn.waitingOn ?? [] : [];
-  const { offline, extraRows } = networkWorkLog(turn.networkNotices, extras);
+  const { offline, extraRows } = networkWorkLog(running, turn.networkNotices, extras);
   // A turn that only compacted the conversation (`/compact`): its line is the whole turn.
   const onlyCompaction = turn.blocks.length > 0 && turn.blocks.every(isCompaction);
   const folded = !running && !onlyCompaction && (foldedWork.length > 0 || extraRows.length > 0);
@@ -998,6 +999,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
       {images.strip}
       {textRows.map(renderRow)}
       {draftCards}
+      {offline && <NetworkResumeLine item={offline} />}
       {!running && <>
         <ActionLinkCards turn={turn} />
         <TurnFailed turn={turn} sessionId={sessionId} newest={false} />
@@ -1042,9 +1044,9 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {draftCards}
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
     {images.strip}
-    <TurnActivities turn={turn} sessionId={sessionId} offline={offline} onOpenAgent={openAgent ?? undefined} />
+    <TurnActivities turn={turn} sessionId={sessionId} offline={offline !== null} onOpenAgent={openAgent ?? undefined} />
     {running
-      ? offline ? null : waitingOn.length > 0
+      ? offline ? <NetworkResumeLine item={offline} /> : waitingOn.length > 0
         ? <BackgroundWait tasks={waitingOn} since={turn.startedMs} />
         : turn.blocks.length === 0 && (turn.setup?.length ?? 0) > 0
         ? <SetupLine steps={turn.setup!} since={turn.startedMs} />
