@@ -14,6 +14,8 @@ from station.installer import Installer, release_is_bound
 
 log = logging.getLogger(__name__)
 NO_WINDOW_CREATIONFLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+# A person waits for this picture. Builds and renders in the background can wait.
+INTERACTIVE = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0)
 DIMENSIONS = {"4k": (3840, 2160), "1440": (2560, 1440), "1080": (1920, 1080)}
 PROFILES = {
     "eco": ("1080", 30),
@@ -21,6 +23,47 @@ PROFILES = {
     "ultra": ("4k", 60),
     "cinematic": ("4k", 30),
 }
+
+
+def prefer_graphics(pid: int) -> bool:
+    """Rank the game one step above other programs on a busy Windows graphics card."""
+    import ctypes
+
+    kernel = ctypes.windll.kernel32
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(kernel.OpenProcess(0x0200, False, pid))  # PROCESS_SET_INFORMATION
+    if not handle:
+        return False
+    # D3DKMT_SCHEDULINGPRIORITYCLASS_ABOVE_NORMAL needs no privilege.
+    status = ctypes.windll.gdi32.D3DKMTSetProcessSchedulingPriorityClass(handle, 3)
+    kernel.CloseHandle(handle)
+    return status == 0
+
+
+def ample_memory() -> bool:
+    """Tell whether a parked game can stay without pressing other programs."""
+    gib = 1024**3
+    if sys.platform == "win32":
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [
+                ("size", ctypes.c_uint32),
+                ("load", ctypes.c_uint32),
+                *((name, ctypes.c_uint64) for name in ("total", "free", "commit", "commit_free")),
+                *((name, ctypes.c_uint64) for name in ("space", "space_free", "extended")),
+            ]
+
+        status = Status(size=ctypes.sizeof(Status))
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return False
+        return status.free > 5 * gib and status.commit_free > 8 * gib
+    try:
+        text = Path("/proc/meminfo").read_text(encoding="ascii")
+    except OSError:
+        return False  # macOS has no equivalent file. It keeps the short wait.
+    free = next((x for x in text.splitlines() if x.startswith("MemAvailable:")), "MemAvailable: 0")
+    return int(free.split()[1]) * 1024 > 5 * gib
 
 
 def renderer_environment() -> dict[str, str] | None:
@@ -59,6 +102,8 @@ class Game:
         self.lock = asyncio.Lock()
         self.stopping = False
         self.tried = False
+        self.unverified = False
+        self.unranked = False
         self.resolution = args.quality
         self.graphics = "ultra" if self.resolution == "4k" else "balanced"
         self.software_profile = False
@@ -75,7 +120,7 @@ class Game:
     def status(self):
         if self.staging:
             return dict(
-                version="0.6.3-dev",
+                version="0.6.4-dev",
                 phase="installed",
                 installed=True,
                 progress=100,
@@ -127,6 +172,7 @@ class Game:
             "-nosourcecontrol",
             "-NoVSync",
             "-NoCrashDialog",
+            "-nogpucrashdebugging",
             "-NoLoadingScreen",
             "-NoMessaging",
             "-NoAnalytics",
@@ -172,15 +218,33 @@ class Game:
             f"-abslog={self.last}",
         ]
 
+    async def verify(self):
+        self.unverified = False
+        if await asyncio.to_thread(self.installer.verify):
+            return True
+        changed = self.installer.status().get("error") == "runtime_changed"
+        self.state = "damaged" if changed else "missing"
+        return False
+
+    async def verify_running(self):
+        """Hash the files of a game that started on its recorded state."""
+        if not await self.verify():
+            log.error("The installed game changed. Stopping it")
+            await self.stop()
+            self.state = "damaged"
+
     async def launch(self):
         async with self.lock:
             if self.alive or self.stopping:
                 return
             self.state = "verifying"
             self.tried = True
-            if not self.staging and not await asyncio.to_thread(self.installer.verify):
-                changed = self.installer.status().get("error") == "runtime_changed"
-                self.state = "damaged" if changed else "missing"
+            # An unchanged installation starts at once. Its full check follows
+            # shortly after, when nobody waits for the disk.
+            self.unverified = not self.staging and await asyncio.to_thread(
+                self.installer.recognized
+            )
+            if not (self.staging or self.unverified or await self.verify()):
                 return
             try:
                 await self.link.reopen()
@@ -199,8 +263,9 @@ class Game:
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
-                    creationflags=NO_WINDOW_CREATIONFLAGS,
+                    creationflags=NO_WINDOW_CREATIONFLAGS | INTERACTIVE,
                 )
+                self.unranked = sys.platform == "win32"
                 log.info("Opened renderer PID %d (%s)", self.process.pid, self.resolution)
             except OSError as err:
                 self.state = "error"
@@ -234,5 +299,9 @@ class Game:
             self.state = "error"
             self.process = None
             self.link.reset()
+        if self.unranked and self.alive:
+            # Windows refuses this in the first moments of a process.
+            waited = time.monotonic() - self.launched
+            self.unranked = waited < 20 and not prefer_graphics(self.process.pid)
         if self.alive and not self.stopping and self.link.peer:
             self.link.send({"type": "heartbeat"})
