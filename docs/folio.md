@@ -504,7 +504,7 @@ written again.
 | `met` | the window is full, the target was reached and no guardrail fell | `target_met` | no |
 | `met_at_a_cost` | the window is full and the target was reached, but a guardrail fell | `guardrail_fell`, with `guardrails`: the metrics that fell | no |
 | `missed` | the window is full and the target was not reached | `target_missed` | yes |
-| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), the source is no longer one Folio answers for (`source_off`), or a composed goal's subject gets too little of the work (`subject_idle`: since it opened the project's own runs, or decided proposals, would have filled its window 4 times over, `IDLE_WINDOWS`, and its own window is still not full; with `project`, how many of those ended, and `counted`, how many the goal counted) | as named | no |
+| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), the source is no longer one Folio answers for (`source_off`), or a composed goal's subject gets too little of the work (`subject_idle`: since it opened the project's own runs, or decided proposals, would have filled its window 40 times over, `IDLE_WINDOWS`, and its own window is still not full; with `project`, how many of those ended, and `counted`, how many the goal counted) | as named | no |
 | `superseded` | another goal replaced it: the project fell below the level the goal counts, so the goal for the level it is at now took its place | `level_fell`, with `by`: the id of the new goal | no |
 
 `given_up` and `superseded` leave no lesson: nothing was measured to the end.

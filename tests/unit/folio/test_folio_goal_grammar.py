@@ -867,7 +867,8 @@ def test_a_goal_that_waits_for_the_seal_holds_its_place(tmp_path: Path) -> None:
 
 def test_a_composed_goal_the_work_no_longer_reaches_gives_up(tmp_path: Path) -> None:
     """Two composed goals on folders no later run touches: once the project's work would have
-    filled their windows 4 times over, they give up, and the fixed rules have their places."""
+    filled their windows IDLE_WINDOWS times over, they give up, and the fixed rules have their
+    places."""
     store = FolioStore(tmp_path / "f.db")
     runs, proposals = _record()
     for run in runs[:6]:
@@ -885,7 +886,7 @@ def test_a_composed_goal_the_work_no_longer_reaches_gives_up(tmp_path: Path) -> 
     ended_now = [g for g in store.goals("k") if g.kind == "composed"]
     assert {g.state for g in ended_now} == {"given_up"}
     for goal in ended_now:
-        assert goal.reason == {"code": "subject_idle", "project": 20, "counted": 0}
+        assert goal.reason == {"code": "subject_idle", "project": len(later), "counted": 0}
     assert not [text for text in store.lessons("k", limit=10)], "nothing was measured"
     assert [g.kind for g in _open(store)] == ["level"]
 

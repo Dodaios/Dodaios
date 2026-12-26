@@ -157,10 +157,13 @@ COMPOSE_FROM: Final[int] = 10
 WAIT_MS: Final[int] = record.REST_MS
 #: The folders, cells and goals the model is shown at most.
 SHOWN: Final[int] = 12
-#: A composed goal gives up once the project's work since it opened would have filled its
-#: window this many times over while its own window is still not full: its subject gets a
-#: quarter of the work or less, and it would hold one of the 2 places all that time.
-IDLE_WINDOWS: Final[int] = 4
+#: A composed goal gives up once the project's own work since it opened would have filled
+#: its window this many times over while its own window is still not full: its subject gets
+#: a fortieth of the work or less. A subject Folio rests comes back after a while, so this
+#: is generous: in the simulated world (``composed``, seeds 1 to 24) a goal on the least
+#: chosen of four cells filled its window within 26 windows of the project's work at the
+#: slowest.
+IDLE_WINDOWS: Final[int] = 40
 _META_WAITING: Final[str] = "goals.waiting."
 _META_COMPOSED: Final[str] = "goals.composed."
 #: One lock per ``folio.db`` for the steps on its goals (:func:`_step`).
