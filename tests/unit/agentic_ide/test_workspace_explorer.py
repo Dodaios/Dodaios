@@ -165,6 +165,24 @@ async def test_workspace_file_route_streams_inline_without_exposing_host_path(
     assert str(workspace) not in repr(response.headers)
 
 
+async def test_workspace_file_route_uses_explicit_media_types_even_when_os_mimetypes_miss_them(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Windows registries frequently return (None, None) for .webp and modern codecs.
+    monkeypatch.setattr(routes.mimetypes, "guess_type", lambda _name: (None, None))
+    webp = workspace / "hero.webp"
+    webp.write_bytes(b"RIFF\x00\x00\x00\x00WEBP")
+    video = workspace / "demo.mp4"
+    video.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+    webp_response = await routes.get_workspace_file("workspace-1", "hero.webp")
+    video_response = await routes.get_workspace_file("workspace-1", "demo.mp4")
+
+    assert webp_response.media_type == "image/webp"
+    assert video_response.media_type == "video/mp4"
+
+
 async def test_workspace_file_preview_extracts_text_and_office_documents(
     workspace: Path,
 ) -> None:

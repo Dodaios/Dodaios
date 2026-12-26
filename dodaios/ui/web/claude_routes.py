@@ -24,7 +24,7 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from dodaios.brain import background_policy
 from dodaios.claude_auth import ClaudeAuthService, claude_install_command
@@ -106,7 +106,7 @@ async def claude_login() -> dict[str, Any]:
 
 
 @router.post("/claude/logout")
-async def claude_logout() -> dict[str, Any]:
+async def claude_logout(request: Request) -> dict[str, Any]:
     """Disconnect the Claude subscription through its native CLI credential store."""
     service = _service()
     ok, error = await asyncio.to_thread(service.logout_blocking)
@@ -115,4 +115,7 @@ async def claude_logout() -> dict[str, Any]:
     # A deliberate sign-out ends subscription mode for background work now,
     # not after the 30-day memory in background_policy.
     await asyncio.to_thread(background_policy.forget, "claude-cli")
+    from dodaios.ui.web.provider_routes import _invalidate_section_health_state
+
+    _invalidate_section_health_state(request)
     return {"ok": True, "message": "Claude was disconnected"}

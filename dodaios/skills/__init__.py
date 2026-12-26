@@ -10,11 +10,11 @@ Unlike plugins (entry_points), skills are **files** — no
 """
 from __future__ import annotations
 
-from .deduplicator import find_duplicates, jaccard
-from .lifecycle import LifecycleManager
+import importlib
+from typing import TYPE_CHECKING, Any
+
 from .loader import discover_skills, parse_skill
 from .registry import SkillRegistry
-from .runner import SkillRunner
 from .schema import (
     Skill,
     SkillCompleted,
@@ -27,8 +27,37 @@ from .schema import (
     SkillStepExecuted,
     SkillTrigger,
 )
-from .trigger_matcher import TriggerMatcher
-from .validator import ValidationReport, validate_skill
+
+if TYPE_CHECKING:
+    from .deduplicator import find_duplicates, jaccard
+    from .lifecycle import LifecycleManager
+    from .runner import SkillRunner
+    from .trigger_matcher import TriggerMatcher
+    from .validator import ValidationReport, validate_skill
+
+# Lazy exports keep heavy optional graphs (GitPython via lifecycle, Jinja2/safety
+# via runner) off the boot critical path when callers only import SkillRegistry
+# or bootstrap.
+_LAZY: dict[str, str] = {
+    "LifecycleManager": "lifecycle",
+    "SkillRunner": "runner",
+    "TriggerMatcher": "trigger_matcher",
+    "ValidationReport": "validator",
+    "validate_skill": "validator",
+    "find_duplicates": "deduplicator",
+    "jaccard": "deduplicator",
+}
+
+
+def __getattr__(name: str) -> Any:
+    module_name = _LAZY.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    mod = importlib.import_module(f".{module_name}", __name__)
+    value = getattr(mod, name)
+    globals()[name] = value
+    return value
+
 
 __all__ = [
     "Skill",

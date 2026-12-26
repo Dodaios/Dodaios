@@ -183,6 +183,38 @@ describe("reading a drop onto a terminal pane", () => {
       expect(isEmptyPayload(extractPaneDrop(transfer))).toBe(true);
     },
   );
+
+  it("carries chatRef metadata with a workspace drag receipt and consumes it once", () => {
+    const transfer = dt({});
+    expect(
+      setWorkspaceDragPaths(transfer, ["C:/Repo/openPathBeside.ts"], {
+        rawPath: "openPathBeside.ts",
+        folder: "C:/Repo",
+        answerFolders: ["C:/Repo/docs"],
+      }),
+    ).toBe(true);
+    const payload = extractPaneDrop(transfer);
+    expect(payload.paths).toEqual(["C:/Repo/openPathBeside.ts"]);
+    expect(payload.chatRef).toEqual({
+      rawPath: "openPathBeside.ts",
+      folder: "C:/Repo",
+      answerFolders: ["C:/Repo/docs"],
+    });
+    expect(isEmptyPayload(extractPaneDrop(transfer))).toBe(true);
+  });
+
+  it("drops invalid chatRef metadata containing line breaks", () => {
+    const transfer = dt({});
+    expect(
+      setWorkspaceDragPaths(transfer, ["C:/Repo/app.ts"], {
+        rawPath: "app.ts\nsecret.txt",
+        folder: "C:/Repo",
+      }),
+    ).toBe(true);
+    const payload = extractPaneDrop(transfer);
+    expect(payload.paths).toEqual(["C:/Repo/app.ts"]);
+    expect(payload.chatRef).toBeUndefined();
+  });
 });
 
 describe("deciding whether a drag in flight is worth offering a pane for", () => {

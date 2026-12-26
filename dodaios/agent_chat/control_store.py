@@ -60,14 +60,30 @@ class ControlStore:
         )
 
     def save(self, state: ChatControlState) -> None:
-        state.revision += 1
         with self._lock:
-            self._db.execute(
-                "INSERT INTO agent_chat_controls VALUES (?, ?) ON CONFLICT(session_id) "
-                "DO UPDATE SET state_json=excluded.state_json",
-                (state.session_id, state.model_dump_json()),
-            )
-            self._db.commit()
+            self._save_locked(state)
+
+    def save_if_current(self, state: ChatControlState) -> bool:
+        """A queued message update must not overwrite a newer command or a deletion."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT COALESCE(json_extract(c.state_json, '$.revision'), 0) "
+                "FROM agent_chat_sessions s LEFT JOIN agent_chat_controls c USING(session_id) "
+                "WHERE s.session_id = ?", (state.session_id,),
+            ).fetchone()
+            if row is None or row[0] != state.revision:
+                return False
+            self._save_locked(state)
+            return True
+
+    def _save_locked(self, state: ChatControlState) -> None:
+        state.revision += 1
+        self._db.execute(
+            "INSERT INTO agent_chat_controls VALUES (?, ?) ON CONFLICT(session_id) "
+            "DO UPDATE SET state_json=excluded.state_json",
+            (state.session_id, state.model_dump_json()),
+        )
+        self._db.commit()
 
     def save_inputs(self, sid: str, attachments: list[dict]) -> None:
         with self._lock:

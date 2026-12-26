@@ -51,6 +51,40 @@ describe("AuthGate", () => {
     expect(screen.queryByText("Application")).toBeNull();
   });
 
+  it("lets the access check start first and warms assets only during a slow check", async () => {
+    vi.useFakeTimers();
+    const warm = vi.fn();
+    const fetchMock = vi.fn().mockResolvedValueOnce(response(200)).mockReturnValue(new Promise(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const quick = render(<AuthGate onSlowCheck={warm}>Application</AuthGate>);
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(warm).not.toHaveBeenCalled();
+    quick.unmount();
+    render(<AuthGate onSlowCheck={warm}>Application</AuthGate>);
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("/api/config");
+    expect(warm).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(warm).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Application")).toBeNull();
+  });
+
+  it("releases the splash without animation frames only after access settles", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    let answer!: (result: Response) => void;
+    const pending = new Promise<Response>((resolve) => { answer = resolve; });
+    vi.stubGlobal("fetch", vi.fn(() => pending));
+    render(<AuthGate><div>Application</div></AuthGate>);
+    await act(async () => { vi.advanceTimersByTime(4000); });
+    expect(document.getElementById("jarvis-boot-splash")).toBeTruthy();
+    expect(screen.queryByText("Application")).toBeNull();
+    await act(async () => { answer(response(200)); });
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(document.getElementById("jarvis-boot-splash")).toBeNull();
+    expect(screen.getByText("Application")).toBeTruthy();
+  });
+
   it("renders the application when the session cookie is authorized", async () => {
     const fetchMock = vi.fn().mockResolvedValue(response(200));
     vi.stubGlobal("fetch", fetchMock);
@@ -175,5 +209,16 @@ describe("AuthGate", () => {
       "That Control Key was not accepted.",
     );
     expect(screen.queryByText("Application")).toBeNull();
+  });
+
+  it("scrolls the lock screen internally so the root viewport can stay overflow-hidden", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(response(401));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<AuthGate><div>Application</div></AuthGate>);
+    const main = (await screen.findByLabelText("Control Key")).closest("main");
+    expect(main).not.toBeNull();
+    expect(main!.className).toContain("h-screen");
+    expect(main!.className).toContain("overflow-y-auto");
   });
 });

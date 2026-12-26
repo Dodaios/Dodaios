@@ -18,6 +18,29 @@ it("discards muted audio and resumes retention without releasing it early", () =
 });
 
 describe("startup RTP audio", () => {
+  it.each([16000, 24000, 44100, 48000])("passes the first live block immediately after a silent ring at %s Hz", rate => {
+    const queue = new StartupAudioQueue(rate);
+    const output = new Float32Array(128);
+    const first = new Float32Array(128).fill(0.00001);
+    queue.prepend(new Float32Array(rate));
+    queue.process(new Float32Array(rate), output);
+    queue.start(true);
+    expect(queue.pendingMs).toBe(0);
+    queue.process(first, output);
+    expect(output).toEqual(first);
+  });
+
+  it("preserves the guard and an almost silent onset at pickup", () => {
+    const queue = new StartupAudioQueue(16000);
+    const input = new Float32Array(3200);
+    input[3199] = 1e-30;
+    queue.prepend(input);
+    queue.start(true);
+    const output = new Float32Array(1601);
+    queue.process(new Float32Array(), output);
+    expect(output).toEqual(input.slice(-1601));
+  });
+
   it.each([16000, 24000, 44100, 48000])("bounds a four-second silent opening to 100 ms and catches up within 300 ms at %s Hz", rate => {
     const queue = new StartupAudioQueue(rate);
     const block = 128;

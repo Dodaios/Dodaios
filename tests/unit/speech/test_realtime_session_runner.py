@@ -43,6 +43,8 @@ async def test_app_cancel_ends_the_session_with_shutdown_and_propagates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pipe = _pipe()
+    # This test cancels a desktop session. Skip host-dependent browser discovery.
+    pipe._session_browser_audio = False
     built: dict[str, _HandshakeOnlyRealtimeSession] = {}
     built_ready = asyncio.Event()
     loop = asyncio.get_running_loop()

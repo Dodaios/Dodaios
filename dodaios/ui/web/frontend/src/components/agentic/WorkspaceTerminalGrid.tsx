@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { loadLocaleChunk } from "@/i18n";
+import { RemoteCopy, type RemoteOwner } from "./RemoteCopy";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgenticTerminal } from "./AgenticTerminal";
 import { AgentMark } from "./AgentMark";
 import { ForkPaneDialog, type ForkMode, type ForkSource } from "./ForkPaneDialog";
@@ -64,6 +66,19 @@ interface Props {
 }
 
 interface WorkspaceChoice { id: string; name: string; folder?: string }
+interface MenuItem { label: string; run: () => void }
+/** One pane's controls, stable for the life of the pane (see `actionsFor`). */
+interface PaneActions {
+  focus: () => void;
+  swapWithFocused: () => void;
+  toggleMaximize: () => void;
+  arrangeStart: (event: React.PointerEvent) => void;
+  close: () => void;
+  rename: (name: string) => Promise<boolean>;
+  restart: () => void;
+  split: (direction: PaneSplitDirection) => void;
+  fork: () => void;
+}
 interface DropTarget { id: string; position: PaneMovePosition }
 interface DragFeedback { id: string; target: DropTarget | null; x: number; y: number; workspace?: WorkspaceChoice | null; blocked?: string | null }
 
@@ -82,7 +97,10 @@ function sameFolder(left: string | undefined, right: string | undefined): boolea
   return /^[a-z]:\//i.test(a) ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
-export function WorkspaceTerminalGrid({ session, onChanged, onAdd, onClose, onSelect, selected, fontSize, appearance, disabled = false, onMutationStart, onMutationEnd, paneStyle: look = "classic", workspaces = [], active = true }: Props) {
+/** Shared default, so a grid given no workspaces keeps the same empty list. */
+const NO_WORKSPACES: readonly WorkspaceChoice[] = [];
+
+export const WorkspaceTerminalGrid = memo(function WorkspaceTerminalGrid({ session, onChanged, onAdd, onClose, onSelect, selected, fontSize, appearance, disabled = false, onMutationStart, onMutationEnd, paneStyle: look = "classic", workspaces = NO_WORKSPACES, active = true }: Props) {
   const t = useT();
   const theme = useThemeValue();
   const pushToast = useEventStore((state) => state.pushToast);
@@ -216,7 +234,15 @@ export function WorkspaceTerminalGrid({ session, onChanged, onAdd, onClose, onSe
   const [moving, setMoving] = useState<{ id: string; request: MovePaneRequest } | null>(null);
   // Only the other workspaces on this one's folder: a pane never moves to
   // another project's folder.
-  const movable = workspaces.filter((workspace) => workspace.id !== session.id && sameFolder(workspace.folder, session.folder));
+  //
+  // Held by content, not by identity: the IDE's state is re-read as a whole,
+  // so every poll that changed anything at all hands over a new list of the
+  // same workspaces — and a new list here is a new "Move to" menu for every
+  // pane, which re-renders every terminal (see `paneMenus`).
+  const movableList = workspaces.filter((workspace) => workspace.id !== session.id && sameFolder(workspace.folder, session.folder));
+  const movableSignature = movableList.map((workspace) => [workspace.id, workspace.name, workspace.folder ?? ""].join("\u0000")).join("\u0001");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the list is held by its content, named by the signature
+  const movable = useMemo(() => movableList, [movableSignature]);
   const movableRef = useRef(movable);
   movableRef.current = movable;
   const askWhere = useCallback((sourceId: string, target: WorkspaceChoice) => {
@@ -371,6 +397,11 @@ export function WorkspaceTerminalGrid({ session, onChanged, onAdd, onClose, onSe
   // "Run on <computer>" / "Bring back": the pane's agent moves with its folder
   // and conversation; the pane reconnects to wherever it runs now.
   const computers = useComputerChoices();
+  const hasRemote = session.terminals.some((term) => Boolean(term.computer_id));
+  useEffect(() => {
+    if (hasRemote) void loadLocaleChunk("computers");
+  }, [hasRemote]);
+  const [remoteOwner, setRemoteOwner] = useState<RemoteOwner | null>(null);
   const [placing, setPlacing] = useState<string | null>(null);
   // A whole-workspace move (sidebar menu) restarted every pane in its new
   // place; reconnect each one so it shows the agent where it runs now.
@@ -407,12 +438,42 @@ export function WorkspaceTerminalGrid({ session, onChanged, onAdd, onClose, onSe
       if (mounted.current) setPlacing(null);
     }
   };
-  const placementItems = (terminal: TerminalState) => {
+  const placeRef = useRef(place);
+  placeRef.current = place;
+  const placementItems = (terminal: TerminalState): MenuItem[] => {
     if (placing) return [];
-    if (terminal.computer_id) return [{ label: t("ide_panes.grid.bring_back"), run: () => void place(terminal, null) }];
-    return computers.filter((computer) => computer.health.status !== "provisioning")
-      .map((computer) => ({ label: fill(t("ide_panes.grid.run_on"), { computer: computer.name }), run: () => void place(terminal, computer.id) }));
+    const computer = terminal.computer_id;
+    if (computer) return [
+      { label: t("computers.remote_files"), run: () => setRemoteOwner({ computer_id: computer, workspace_id: session.id,
+        pane: terminal.history_id ? "pane:" + terminal.history_id : terminal.name }) },
+      { label: t("ide_panes.grid.bring_back"), run: () => void placeRef.current(terminal, null) },
+    ];
+    return computers.filter((computer) => computer.enabled !== false && computer.health.status !== "provisioning")
+      .map((computer) => ({ label: fill(t("ide_panes.grid.run_on"), { computer: computer.name }), run: () => void placeRef.current(terminal, computer.id) }));
   };
+  const menuBlocked = Boolean(transferring || saving || disabled);
+  /*
+   * Every pane's two menus, rebuilt only when what they list changes.
+   *
+   * Built inline, they were new arrays — even when empty — on every render
+   * of the grid, so each poll that changed one pane's recap, and each click
+   * that selected a pane, re-rendered EVERY terminal in the workspace: sixteen
+   * headers and status rows for one changed line. Keyed on the fields the
+   * menus read, so a poll that leaves them alone hands every pane the arrays
+   * it already has.
+   */
+  const menuSignature = tiles.map((terminal) => [idOf(terminal), terminal.name, terminal.computer_id ?? ""].join("\u0000")).join("\u0001");
+  const paneMenus = useMemo(() => new Map(tiles.map((terminal) => [idOf(terminal), {
+    placement: placementItems(terminal),
+    workspace: menuBlocked ? [] : movable.map((workspace) => ({
+      label: fill(t("ide_panes.grid.move_to_menu"), { workspace: workspace.name }),
+      run: () => askWhere(idOf(terminal), workspace),
+    })),
+  }])),
+  // `tiles` and `placementItems` change identity on every poll; the signature
+  // names the fields of theirs the menus are built from.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on menuSignature, see above
+  [menuSignature, computers, placing, movable, menuBlocked, askWhere, t, session.id]);
   const computerName = (terminal: TerminalState) => terminal.computer_id
     ? (computers.find((computer) => computer.id === terminal.computer_id)?.name ?? t("ide_panes.grid.another_computer")) : undefined;
   // Any other render mid-drag (a poll, a pane going live) would paint the
@@ -460,15 +521,78 @@ export function WorkspaceTerminalGrid({ session, onChanged, onAdd, onClose, onSe
     window.addEventListener(PANE_COMMAND_EVENT, onCommand);
     return () => window.removeEventListener(PANE_COMMAND_EVENT, onCommand);
   }, []);
+  /*
+   * What each pane's controls do, as functions that stay the same for the
+   * life of the pane.
+   *
+   * `AgenticTerminal` is memoized, and an arrow written in this render is a
+   * new prop on every render: selecting one pane, or a poll that changed one
+   * recap, re-rendered every pane of the workspace. These read the grid's
+   * current state when they run instead of capturing it, so they never have
+   * to change. A control that is unavailable is still passed as `undefined`.
+   */
+  const paneLatest = useRef({ selected, spotlitPane, tiles, onClose, onAdd, rename });
+  paneLatest.current = { selected, spotlitPane, tiles, onClose, onAdd, rename };
+  const paneActions = useRef(new Map<string, PaneActions>());
+  const actionsFor = (id: string): PaneActions => {
+    const known = paneActions.current.get(id);
+    if (known) return known;
+    const terminalOf = () => paneLatest.current.tiles.find((entry) => idOf(entry) === id);
+    const actions: PaneActions = {
+      focus: () => {
+        const terminal = terminalOf();
+        if (!terminal) return;
+        const spotlit = paneLatest.current.spotlitPane;
+        if (spotlit && spotlit !== terminal.name) setSpotlight(null);
+        setPanelInUse(false);
+        latest.current.onSelect(terminal.name);
+      },
+      swapWithFocused: () => {
+        const target = paneLatest.current.tiles.find((entry) => entry.name === paneLatest.current.selected);
+        if (target) void move(id, idOf(target));
+      },
+      toggleMaximize: () => setMaximized((current) => current === id ? null : id),
+      arrangeStart: (event) => startDrag(id, event),
+      close: () => {
+        const terminal = terminalOf();
+        if (terminal) paneLatest.current.onClose(terminal);
+      },
+      rename: (name) => {
+        const terminal = terminalOf();
+        return terminal ? paneLatest.current.rename(terminal, name) : Promise.resolve(false);
+      },
+      restart: () => setRestarts((current) => ({ ...current, [id]: (current[id] ?? 0) + 1 })),
+      split: (direction) => {
+        const terminal = terminalOf();
+        if (terminal) paneLatest.current.onAdd(terminal.name, direction);
+      },
+      fork: () => {
+        const terminal = terminalOf();
+        if (terminal) setForking({ name: terminal.name, agent: terminal.agent, displayName: terminal.display_name, workspaceId: latest.current.session.id });
+      },
+    };
+    paneActions.current.set(id, actions);
+    return actions;
+  };
+  useEffect(() => {
+    for (const id of paneActions.current.keys()) {
+      if (!members.includes(id)) paneActions.current.delete(id);
+    }
+  });
+  const reportAttachError = useCallback((message: string) => pushToast("error", message), [pushToast]);
+  const swapAvailable = !saving && !disabled && tiles.some((entry) => entry.name === selected);
   const showSeams = !visibleMaximized && !drag && !saving && !disabled && !optimistic && tiles.length > 1;
   const dragged = drag ? session.terminals.find((terminal) => idOf(terminal) === drag.id) : null;
 
   // The grid is always one screenful: more panes, or an open side panel, make
   // every pane smaller and never push one off screen or under the panel.
   return <div ref={frame} data-testid="workspace-terminal-grid" aria-busy={saving} className="relative h-full min-h-0 overflow-hidden p-2">
+    {remoteOwner && <RemoteCopy owner={remoteOwner} onClose={() => setRemoteOwner(null)} />}
     <div ref={canvas} data-testid="workspace-terminal-canvas" className={cn("relative h-full w-full", resizing && "select-none")}>
       {tiles.map((terminal, index) => {
         const id = idOf(terminal);
+        const actions = actionsFor(id);
+        const menus = paneMenus.get(id);
         return <div key={id} ref={(node) => { if (node) paneNodes.current.set(id, node); else paneNodes.current.delete(id); }} data-session-id={id} data-spotlit={spotlitPane === terminal.name ? "true" : undefined} tabIndex={0}
           aria-label={fill(t("ide_panes.grid.tile_aria"), { pane: terminal.name })}
           onKeyDown={(event) => {
@@ -486,28 +610,22 @@ export function WorkspaceTerminalGrid({ session, onChanged, onAdd, onClose, onSe
             drag?.id === id && "opacity-50",
             spotlitPane === terminal.name && "ring-2 ring-accent ring-offset-2 ring-offset-background",
             visibleMaximized && visibleMaximized !== id && "hidden")}>
-          <AgenticTerminal active={active} headerMode={minimal ? "minimal" : "compact"} agent={terminal.agent}
+          <AgenticTerminal active={active} staggerBuild headerMode={minimal ? "minimal" : "compact"} agent={terminal.agent}
             name={terminal.name} workspaceId={session.id} displayName={terminal.display_name}
             recap={terminal.recap} promptCount={terminal.prompts_sent} appearance={appearance ?? theme} fontSize={fontSize}
             focused={active && selected === terminal.name} markFocus={!panelInUse}
-            onFocus={() => { if (spotlitPane && spotlitPane !== terminal.name) setSpotlight(null); setPanelInUse(false); onSelect(terminal.name); }}
-            onSwapWithFocused={saving || disabled || selected === terminal.name || !tiles.some((entry) => entry.name === selected)
-              ? undefined : () => {
-                const target = tiles.find((entry) => entry.name === selected);
-                if (target) void move(id, idOf(target));
-              }}
+            onFocus={actions.focus}
+            onSwapWithFocused={swapAvailable && selected !== terminal.name ? actions.swapWithFocused : undefined}
             layoutBusy={resizing}
-            maximized={visibleMaximized === id} onToggleMaximize={() => setMaximized((current) => current === id ? null : id)}
-            onArrangeStart={visibleMaximized || saving || disabled ? undefined : (event) => startDrag(id, event)} arranging={drag?.id === id}
-            onClose={() => onClose(terminal)} onAttachError={(message) => pushToast("error", message)}
-            onRename={(name) => rename(terminal, name)}
-            restartToken={restarts[id] ?? 0} onRestart={() => setRestarts((current) => ({ ...current, [id]: (current[id] ?? 0) + 1 }))}
-            onSplit={(direction) => onAdd(terminal.name, direction)}
+            maximized={visibleMaximized === id} onToggleMaximize={actions.toggleMaximize}
+            onArrangeStart={visibleMaximized || saving || disabled ? undefined : actions.arrangeStart} arranging={drag?.id === id}
+            onClose={actions.close} onAttachError={reportAttachError}
+            onRename={actions.rename}
+            restartToken={restarts[id] ?? 0} onRestart={actions.restart}
+            onSplit={actions.split}
             branch={terminal.branch || undefined} folder={terminal.folder || undefined}
-            computerName={computerName(terminal)} placementItems={placementItems(terminal)}
-            workspaceItems={transferring || saving || disabled ? [] : movable
-              .map((workspace) => ({ label: fill(t("ide_panes.grid.move_to_menu"), { workspace: workspace.name }), run: () => askWhere(id, workspace) }))}
-            onFork={terminal.accepts_prompts === false ? undefined : () => setForking({ name: terminal.name, agent: terminal.agent, displayName: terminal.display_name, workspaceId: session.id })} />
+            computerName={computerName(terminal)} placementItems={menus?.placement} workspaceItems={menus?.workspace}
+            onFork={terminal.accepts_prompts === false ? undefined : actions.fork} />
           {drag?.target?.id === id && <div aria-hidden="true" data-testid="dock-preview" data-position={drag.target.position}
             className={cn("pointer-events-none absolute z-20 flex items-center justify-center border-2 p-2", minimal ? "rounded-none" : "rounded-xl", "border-ring/70 bg-accent/[0.15]",
               drag.target.position === "left" ? "inset-y-1 left-1 w-1/2" : drag.target.position === "right" ? "inset-y-1 right-1 w-1/2" : drag.target.position === "above" ? "inset-x-1 top-1 h-1/2" : drag.target.position === "below" ? "inset-x-1 bottom-1 h-1/2" : "inset-1")}>
@@ -547,4 +665,4 @@ export function WorkspaceTerminalGrid({ session, onChanged, onAdd, onClose, onSe
     <MovePaneDialog request={moving?.request ?? null} busy={transferring !== null} onCancel={() => setMoving(null)}
       onConfirm={(placement) => { if (moving) void transfer(moving.id, moving.request.target, placement); }} />
   </div>;
-}
+});

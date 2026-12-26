@@ -1,42 +1,84 @@
-import en from "@/i18n/locales/en.json";
-import de from "@/i18n/locales/de.json";
-import es from "@/i18n/locales/es.json";
-import { uiDictionary, type UiLanguage } from "@/i18n";
+import { useEffect, useSyncExternalStore } from "react";
+import initialIndexes from "virtual:settings-search-index/initial";
+import type { UiLanguage } from "@/i18n";
+import {
+  SEARCH_GROUPS,
+  SEARCH_PAGES,
+  type SettingsSearchIndex,
+} from "./settingsSearchKeys";
 
-type LocaleTree = Record<string, unknown>;
+const LOADED_INDEXES: Partial<Record<UiLanguage, SettingsSearchIndex>> = {
+  ...initialIndexes,
+};
 
-// Chinese is not bundled here: its dictionary is large and only loads when
-// someone picks it, so search reads the resident copy the i18n store holds.
-const LOCALES: Partial<Record<UiLanguage, LocaleTree>> = { en, de, es };
-const localeTree = (language: UiLanguage): LocaleTree => LOCALES[language] ?? uiDictionary(language);
+const INDEX_LOADERS: Record<UiLanguage, () => Promise<{ default: SettingsSearchIndex }>> = {
+  en: () => import("virtual:settings-search-index/en"),
+  de: () => import("virtual:settings-search-index/de"),
+  es: () => import("virtual:settings-search-index/es"),
+  pt: () => import("virtual:settings-search-index/pt"),
+  zh: () => import("virtual:settings-search-index/zh"),
+};
+
+const INFLIGHT = new Map<UiLanguage, Promise<void>>();
+const LISTENERS = new Set<() => void>();
+let revision = 0;
+
+function notify(): void {
+  revision += 1;
+  for (const listener of LISTENERS) listener();
+}
+
+function subscribe(listener: () => void): () => void {
+  LISTENERS.add(listener);
+  return () => {
+    LISTENERS.delete(listener);
+  };
+}
+
+function getRevision(): number {
+  return revision;
+}
 
 /**
- * Each Settings page group owns the copy used to search its controls. A group
- * lists only the copy of rows it still renders, so a hit never lands on a
- * page that does not show the setting.
+ * Load the compact Settings search index for `language` on demand.
+ * Idempotent and deduplicated; English is resident upfront as fallback.
  */
-const SEARCH_GROUPS = [
-  { id: "languages", keys: ["language", "languages_group_title"] },
-  { id: "app", keys: ["app_settings_group_title", "autostart", "appearance"] },
-  { id: "wake-word", keys: ["wake_word"] },
-  { id: "volume", keys: ["volume"] },
-  { id: "audio-devices", keys: ["audio_devices"] },
-] as const;
+export function loadSettingsSearchLocale(language: UiLanguage): Promise<void> {
+  if (LOADED_INDEXES[language]) return Promise.resolve();
+  const existing = INFLIGHT.get(language);
+  if (existing) return existing;
+  const pending = INDEX_LOADERS[language]()
+    .then((mod) => {
+      LOADED_INDEXES[language] = mod.default;
+      notify();
+    })
+    .catch((error: unknown) => {
+      INFLIGHT.delete(language);
+      console.warn(`Settings search index (${language}) could not be loaded`, error);
+    });
+  INFLIGHT.set(language, pending);
+  return pending;
+}
 
-const SEARCH_PAGES = [
-  { id: "profile", keys: ["profile_view"] },
-  { id: "agent-instructions", keys: ["assistant_view"] },
-  // The Control Key and the voice engine are set on the API Keys page.
-  {
-    id: "apikeys",
-    keys: ["apikeys_view", "apikeys_voice", "apikeys_model", "apikeys_cu_model", "settings_view.jarvis_api", "settings_view.realtime_voice"],
-  },
-  { id: "shortcuts", keys: ["shortcuts_view", "settings_view.keybinds", "settings_view.quick_switch"] },
-  { id: "pets", keys: ["pets"] },
-  { id: "notifications", keys: ["notify"] },
-  { id: "trust", keys: ["trust"] },
-  { id: "costs", keys: ["costs_view"] },
-] as const;
+/**
+ * Ensure the active UI language's compact Settings search index is resident
+ * and re-render the caller as soon as an on-demand language index arrives.
+ */
+export function useSettingsSearchLocale(language: UiLanguage): number {
+  const rev = useSyncExternalStore(subscribe, getRevision, getRevision);
+  useEffect(() => {
+    void loadSettingsSearchLocale(language);
+  }, [language]);
+  return rev;
+}
+
+function indexFor(language: UiLanguage): SettingsSearchIndex | undefined {
+  const hit = LOADED_INDEXES[language];
+  if (hit) return hit;
+  // Trigger on-demand hydration when a non-English language is queried directly.
+  void loadSettingsSearchLocale(language);
+  return LOADED_INDEXES.en;
+}
 
 export interface SettingsOptionMatch {
   id: string;
@@ -48,24 +90,14 @@ function normalize(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
-function atPath(tree: LocaleTree, path: string): unknown {
-  return path.split(".").reduce<unknown>((node, part) =>
-    node && typeof node === "object" ? (node as LocaleTree)[part] : undefined, tree);
-}
-
-function stringsIn(node: unknown): string[] {
-  if (typeof node === "string") return [node];
-  if (!node || typeof node !== "object") return [];
-  return Object.values(node).flatMap(stringsIn);
-}
-
-function matchingCopy(tree: LocaleTree, keys: readonly string[], needle: string): string[] {
-  return keys.flatMap((key) => stringsIn(atPath(tree, key)))
-    .filter((value) => normalize(value).includes(needle));
+function matchingCopy(strings: readonly string[] | undefined, needle: string): string[] {
+  if (!strings || strings.length === 0) return [];
+  return strings.filter((value) => normalize(value).includes(needle));
 }
 
 function shortDetail(matches: string[], label: string): string | undefined {
-  const detail = matches.filter((value) => value !== label)
+  const detail = matches
+    .filter((value) => value !== label)
     .sort((a, b) => a.length - b.length)[0];
   return detail && detail.length <= 100 ? detail : undefined;
 }
@@ -78,15 +110,12 @@ export function searchSettingsOptions(
 ): SettingsOptionMatch[] {
   const needle = normalize(query.trim());
   if (!needle) return [];
-  const locale = localeTree(language);
-  const settings = atPath(locale, "settings_view") as LocaleTree;
+  const index = indexFor(language);
+  if (!index) return [];
 
-  return SEARCH_GROUPS.flatMap(({ id, keys }) => {
+  return SEARCH_GROUPS.flatMap(({ id }) => {
     const label = translate(`settings_view.nav.${id.replaceAll("-", "_")}`);
-    const matches = [
-      ...matchingCopy(settings, keys, needle),
-      ...(id === "languages" ? matchingCopy(locale, ["languages_view"], needle) : []),
-    ];
+    const matches = matchingCopy(index.groups[id], needle);
     if (!normalize(label).includes(needle) && matches.length === 0) return [];
     // Prefer a control label to a long explanation or a saved-state toast.
     return [{ id, label, detail: shortDetail(matches, label) }];
@@ -101,9 +130,10 @@ export function searchSettingsPages(
 ) {
   const needle = normalize(query.trim());
   if (!needle) return [];
-  const locale = localeTree(language);
+  const index = indexFor(language);
+  if (!index) return [];
 
-  return SEARCH_PAGES.flatMap(({ id, keys }) => {
+  return SEARCH_PAGES.flatMap(({ id }) => {
     const labelKey =
       id === "agent-instructions"
         ? "nav.agent_instructions"
@@ -111,7 +141,7 @@ export function searchSettingsPages(
           ? "trust.nav"
           : `nav.${id}`;
     const label = translate(labelKey);
-    const matches = matchingCopy(locale, keys, needle);
+    const matches = matchingCopy(index.pages[id], needle);
     if (!normalize(label).includes(needle) && matches.length === 0) return [];
     return [{ id, label, detail: shortDetail(matches, label) }];
   });

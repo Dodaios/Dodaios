@@ -10,3 +10,10 @@ def _no_refresh_sent():
     runner_cli._REFRESH_SENT.clear()  # noqa: SLF001
     yield
     runner_cli._REFRESH_SENT.clear()  # noqa: SLF001
+
+
+@pytest.fixture
+def approved_chat_folder(tmp_path, monkeypatch):
+    """Model the one temporary project selected by the user of a chat route."""
+    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [tmp_path])
+    return tmp_path

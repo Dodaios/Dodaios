@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Canopy · Track notes</title>
+  <style>
+    :root { --paper:#f8efd9; --ink:#192f27; --accent:#a13c15; }
+    body{margin:5vw auto;width:min(78rem,88vw);font:18px/1.53 system-ui;background:var(--paper);color:var(--ink)}
+    header{display:flex;align-items:center;justify-content:space-between;padding:1em 0;border-bottom:1px solid currentColor}
+    a{color:inherit;text-decoration:none}nav a{margin-left:2em}
+    .wordmark{font-weight:680;letter-spacing:-.02em}h1{font:normal clamp(3em,6vw,6em)/1.02 Georgia;letter-spacing:-.054em;margin:.65em 0 .25em}
+    .lead{max-width:38em;font-size:1.16em}.cta{display:inline-block;background:var(--accent);color:white;border-radius:4em;padding:.6em 1.4em}
+    .notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(14em,1fr));gap:2em;margin:4em 0}
+    article{border-top:1px solid currentColor}h2{font-weight:500;letter-spacing:-.06em}footer{opacity:.74;font-size:.86em}
+  </style>
+</head>
+<body>
+  <header><a class="wordmark" href="#start">Canopy Journal</a><nav><a href="#log">Field notes</a><a href="#circuit">Circuit</a><a href="#workshop">Workshop</a></nav></header>
+  <main>
+    <section class="hero" id="start">
+      <h1>One lap in the rain</h1>
+      <p class="lead">On the first wet morning at the track, the workshop lights turn the back straight into a ribbon of gold.</p>
+      <a href="#log" class="cta">Read the field notes</a>
+    </section>
+    <div class="notes" id="log">
+      <article id="workshop"><h2>At the bench</h2><p>A lattice of orange ribs takes shape below the nozzle.</p></article>
+      <article id="circuit"><h2>On the circuit</h2><p>From the pit wall, the last corner disappears into the trees.</p></article>
+      <article><h2>In the archive</h2><p>A linen binding records the end of the session.</p></article>
+    </div>
+  </main>
+  <footer>Dodaios · Field notes from Rain Circuit</footer>
+</body>
+</html>

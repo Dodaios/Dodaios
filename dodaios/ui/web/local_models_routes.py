@@ -211,7 +211,9 @@ def _http_error(exc: OllamaServerError) -> HTTPException:
 
 
 @router.get("/inventory", response_model=InventoryResponse)
-async def get_inventory(provider_id: str, request: Request) -> InventoryResponse:
+async def get_inventory(
+    provider_id: str, request: Request, refresh: bool = False
+) -> InventoryResponse:
     """Every download with its facts, what is loaded, and the disk total.
 
     Dodaios's own aliases (option profiles, the voice alias) are hidden from
@@ -219,9 +221,11 @@ async def get_inventory(provider_id: str, request: Request) -> InventoryResponse
     visible and ``loaded_vram_bytes`` stays honest.
     """
     _require_pull_capable(provider_id)
-    payload = await ollama_overview.inventory_payload(
-        provider_id, _server_root(), _resolve_cfg(request)
-    )
+    root = _server_root()
+    if refresh:
+        # A manual refresh must also see external pulls and a restarted server.
+        inventory.invalidate_snapshot(root)
+    payload = await ollama_overview.inventory_payload(provider_id, root, _resolve_cfg(request))
     return InventoryResponse(**payload)
 
 

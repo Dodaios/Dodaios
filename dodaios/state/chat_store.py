@@ -32,6 +32,7 @@ from time import time_ns
 from typing import TYPE_CHECKING, Any
 
 from dodaios.core.events import MessageSent, ThreadCreated
+from dodaios.core.sqlite_tuning import tune_connection
 
 if TYPE_CHECKING:
     from dodaios.core.bus import EventBus
@@ -170,11 +171,7 @@ class ChatStore:
                 check_same_thread=False,
                 isolation_level=None,  # autocommit; WAL is the lock manager
             )
-            if self._db_path != ":memory:":
-                conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            conn.execute("PRAGMA busy_timeout=5000")
-            conn.execute("PRAGMA foreign_keys=ON")
+            tune_connection(conn, foreign_keys=True)
             conn.row_factory = sqlite3.Row
             conn.executescript(_SCHEMA)
             _migrate(conn)
@@ -204,32 +201,33 @@ class ChatStore:
         with self._lock:
             rows = conn.execute(
                 """
-                SELECT
-                    t.thread_id      AS thread_id,
-                    t.title          AS title,
-                    t.kind           AS kind,
-                    t.created_at_ns  AS created_at_ns,
-                    t.updated_at_ns  AS updated_at_ns,
-                    (SELECT COUNT(*) FROM chat_messages m
-                        WHERE m.thread_id = t.thread_id) AS message_count,
-                    (SELECT COUNT(*) FROM chat_messages m
-                        WHERE m.thread_id = t.thread_id
-                          AND m.role = 'user'
-                          AND TRIM(m.text) != ''
-                    ) AS user_message_count,
-                    (SELECT m.text FROM chat_messages m
-                        WHERE m.thread_id = t.thread_id AND m.role = 'user'
-                        ORDER BY m.rowid LIMIT 1) AS preview,
-                    (SELECT MAX(m.rowid) FROM chat_messages m
-                        WHERE m.thread_id = t.thread_id) AS last_seq
-                FROM chat_threads t
-                WHERE ? = 1 OR EXISTS (
-                    SELECT 1 FROM chat_messages visible
-                    WHERE visible.thread_id = t.thread_id
-                      AND visible.role = 'user'
-                      AND TRIM(visible.text) != ''
+                WITH msg_stats AS (
+                    SELECT
+                        thread_id,
+                        COUNT(*) AS message_count,
+                        SUM(
+                            CASE WHEN role = 'user' AND TRIM(text) != '' THEN 1 ELSE 0 END
+                        ) AS user_message_count,
+                        MIN(CASE WHEN role = 'user' THEN rowid END) AS first_user_rowid,
+                        MAX(rowid) AS last_seq
+                    FROM chat_messages
+                    GROUP BY thread_id
                 )
-                ORDER BY (last_seq IS NULL), last_seq DESC, t.rowid DESC
+                SELECT
+                    t.thread_id                       AS thread_id,
+                    t.title                           AS title,
+                    t.kind                            AS kind,
+                    t.created_at_ns                   AS created_at_ns,
+                    t.updated_at_ns                   AS updated_at_ns,
+                    COALESCE(s.message_count, 0)      AS message_count,
+                    COALESCE(s.user_message_count, 0) AS user_message_count,
+                    COALESCE(first_u.text, '')        AS preview,
+                    s.last_seq                        AS last_seq
+                FROM chat_threads t
+                LEFT JOIN msg_stats s ON s.thread_id = t.thread_id
+                LEFT JOIN chat_messages first_u ON first_u.rowid = s.first_user_rowid
+                WHERE ? = 1 OR COALESCE(s.user_message_count, 0) > 0
+                ORDER BY (s.last_seq IS NULL), s.last_seq DESC, t.rowid DESC
                 """,
                 (1 if include_empty else 0,),
             ).fetchall()

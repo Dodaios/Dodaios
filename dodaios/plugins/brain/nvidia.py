@@ -20,6 +20,7 @@ from typing import Any
 import httpx
 
 from dodaios.core import config as cfg
+from dodaios.core.model_selection import GATEWAY_DEFAULTS
 from dodaios.core.protocols import BrainDelta, BrainRequest
 
 from ._openai_base import stream_complete
@@ -43,12 +44,7 @@ BASE_URL = "https://integrate.api.nvidia.com/v1"
 # crosses to a faster provider; this only lets the text/worker path finish.
 CLIENT_TIMEOUT = httpx.Timeout(connect=5.0, read=120.0, write=30.0, pool=30.0)
 
-# Last-resort default when the brain is built with NO model. A widely-hosted,
-# tool-capable NIM model so a model-less construction still answers and can call
-# tools; the manager passes the user's PICK in almost every path, so this only
-# bites a genuinely model-less build. Kept off the reasoning flagships on
-# purpose (latency) — the user selects Nemotron/DeepSeek from the live catalog.
-DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b"
+DEFAULT_MODEL = GATEWAY_DEFAULTS["nvidia"]
 
 
 class NvidiaBrain:

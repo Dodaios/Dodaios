@@ -9,7 +9,7 @@ read it.
 | Severity | What | Ask | Accept edits | Auto | Bypass |
 |----------|------|-----|--------------|------|--------|
 | free | reading, searching, opening pages, filling forms | – | – | – | – |
-| ask | send, publish, delete, book, cancel, accept terms | asks | asks | asks | runs |
+| ask | send, publish, delete, book, cancel, accept terms | asks | asks | asks | runs (except first message to a new recipient, which still opens a draft card) |
 | confirm | buy, pay, transfer money, type card or bank details, delete the account, grant an app access to the account, wipe a disk or the home folder, read stored passwords | asks | asks | asks | **asks** |
 | block | dark web: `.onion`, `.i2p`, Tor and I2P gateways, starting Tor | refused | refused | refused | refused |
 

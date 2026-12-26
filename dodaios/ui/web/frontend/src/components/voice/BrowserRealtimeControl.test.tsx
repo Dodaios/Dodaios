@@ -328,6 +328,8 @@ describe("BrowserRealtimeControl", () => {
       await waitFor(() => expect(fakes.connect).toHaveBeenCalledOnce());
       act(() => fakes.callbacks?.onStatus?.("audio_ready", {}));
       act(() => fakes.callbacks?.onStatus?.("reconnecting", {}));
+      act(() => fakes.callbacks?.onStatus?.("audio_clear", {}));
+      expect(useEventStore.getState().voiceState).toBe("connecting");
       request("new-during-reconnect", "start", secondRequest);
       await act(async () => undefined);
       expect(fakes.disconnect).not.toHaveBeenCalled();

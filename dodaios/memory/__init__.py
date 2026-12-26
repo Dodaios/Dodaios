@@ -19,7 +19,12 @@ from .message_recorder import MessageRecorder
 from .people import Person, PersonStore
 from .recall import RecallStore
 from .soul import Soul
-from .user_profile import UserProfile
+from .user_profile import (
+    UserProfile,
+    default_profile_path,
+    default_profile_seed_paths,
+    load_workspace_profile,
+)
 from .workspace import Workspace, person_slug
 
 __all__ = [
@@ -34,6 +39,9 @@ __all__ = [
     "UserProfile",
     "Workspace",
     "default_core_memory",
+    "default_profile_path",
+    "default_profile_seed_paths",
+    "load_workspace_profile",
     "person_slug",
     "active",
     "changed",

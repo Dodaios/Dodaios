@@ -11,6 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, ChevronRight, GripVertical, Search } from "lucide-react";
 
+import { DRAG_SORT_CLASS, dragSortProps } from "@/lib/dragSort";
 import type { DropSide } from "@/lib/modelPreferences";
 import { cn } from "@/lib/utils";
 
@@ -142,17 +143,14 @@ export interface ComboboxProps {
    */
   isChecked?: (value: string) => boolean;
   /**
-   * Lets a group's rows be dragged, or moved with Alt+Arrow, within the
-   * group: `value` was dropped `side` (before/after) of `target`. Not while
-   * searching, and not for rows behind a fold.
+   * Lets a group's rows be dragged with either mouse button, or moved with
+   * Alt+Arrow, within the group: `value` was dropped `side` (before/after)
+   * of `target`. Not while searching, and not for rows behind a fold.
    */
   onReorder?: (groupId: string, value: string, target: string, side: DropSide) => void;
   /** What the drag handle says it does. */
   reorderLabel?: string;
 }
-
-/** The drag type a row carries, so a row ignores anything else dropped on it. */
-const ROW_DRAG = "application/x-jarvis-option";
 
 /** Panel height cap — roughly nine rows, enough to show that more exist. */
 const MAX_PANEL_HEIGHT = 340;
@@ -305,10 +303,6 @@ export function Combobox({
   const [activeIndex, setActiveIndex] = useState(0);
   const [position, setPosition] = useState<PanelPosition | null>(null);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
-  // The row being dragged (a drag's data cannot be read before the drop) and
-  // where it would land.
-  const draggedRow = useRef<{ group: string; value: string } | null>(null);
-  const [dropAt, setDropAt] = useState<{ id: string; side: DropSide } | null>(null);
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -627,43 +621,17 @@ export function Combobox({
     }
   }
 
-  /** The drag handlers of one row; none when its group cannot be reordered. */
-  function dragProps(group: VisibleGroup, option: ComboboxOption, id: string) {
-    const sideOf = (event: React.DragEvent): DropSide => {
-      const box = event.currentTarget.getBoundingClientRect();
-      return event.clientY < box.top + box.height / 2 ? "before" : "after";
-    };
-    const accepts = (event: React.DragEvent) =>
-      event.dataTransfer.types.includes(ROW_DRAG) && draggedRow.current?.group === group.id;
+  /** What makes one row draggable within its group. */
+  function dragProps(group: VisibleGroup, option: ComboboxOption) {
     return {
-      draggable: true,
-      onDragStart: (event: React.DragEvent) => {
-        draggedRow.current = { group: group.id, value: option.value };
-        event.dataTransfer.setData(ROW_DRAG, option.value);
-        event.dataTransfer.effectAllowed = "move";
-      },
-      onDragOver: (event: React.DragEvent) => {
-        if (!accepts(event)) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-        const side = sideOf(event);
-        setDropAt((current) => (current?.id === id && current.side === side ? current : { id, side }));
-      },
-      onDragLeave: (event: React.DragEvent) => {
-        // Moving onto the row's own star or label is not leaving it.
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropAt(null);
-      },
-      onDrop: (event: React.DragEvent) => {
-        if (!accepts(event)) return;
-        event.preventDefault();
-        const dragged = draggedRow.current;
-        if (dragged && dragged.value !== option.value) onReorder?.(group.id, dragged.value, option.value, sideOf(event));
-        setDropAt(null);
-      },
-      onDragEnd: () => {
-        draggedRow.current = null;
-        setDropAt(null);
-      },
+      ...dragSortProps(group.id, option.value, (target, side) => {
+        onReorder?.(group.id, option.value, target, side);
+        // The highlight stays on the row that moved.
+        const index = enabled.findIndex((entry) => entry.option.value === target);
+        if (index >= 0 && !option.disabled) setActiveIndex(index);
+      }),
+      // The right button drags here; the app's edit menu would close the list.
+      onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
     };
   }
 
@@ -823,7 +791,7 @@ export function Combobox({
                       aria-disabled={option.disabled || undefined}
                       data-active={isActive}
                       data-value={option.value}
-                      {...(movable ? dragProps(group, option, occurrenceId) : undefined)}
+                      {...(movable ? dragProps(group, option) : undefined)}
                       // Pointer, not mouse: the highlight has to follow a
                       // pen or touch drag as well, and `onMouseMove` never
                       // fires for either.
@@ -844,21 +812,12 @@ export function Combobox({
                       // deepens on paper, which is right in both themes.
                       className={cn(
                         "group/option relative flex cursor-pointer flex-col rounded-md px-3 py-1.5 text-sm transition-colors",
+                        movable && cn("select-none", DRAG_SORT_CLASS),
                         isActive && "bg-sheen/[0.08] text-foreground",
                         isSelected && "font-medium text-foreground-strong",
                         option.disabled && "cursor-not-allowed text-faint-foreground",
                       )}
                     >
-                      {dropAt?.id === occurrenceId && (
-                        <span
-                          aria-hidden="true"
-                          data-testid={testId ? `${testId}-drop` : undefined}
-                          className={cn(
-                            "pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-accent",
-                            dropAt.side === "before" ? "-top-px" : "-bottom-px",
-                          )}
-                        />
-                      )}
                       <span className="flex min-w-0 items-center gap-2">
                         {option.icon}
                         <span className="min-w-0 truncate">{option.label}</span>

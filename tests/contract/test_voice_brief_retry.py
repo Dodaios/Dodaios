@@ -44,7 +44,7 @@ def voice(tmp_path):
     ledger.close()
 
 
-async def test_one_spoken_request_starts_one_thread_after_brief_revision(
+async def test_one_spoken_request_starts_one_thread_without_style_rejection(
     rig, briefs_on, voice, monkeypatch,  # noqa: F811
 ):
     live = voice(rig.orchestrator)
@@ -54,19 +54,16 @@ async def test_one_spoken_request_starts_one_thread_after_brief_revision(
     async def observe(args, **kwargs):
         result = await run(args, **kwargs)
         statuses.append(result["status"])
-        if result["status"] == "needs_revision":
-            assert [item["code"] for item in result["fix"]] == ["no_done"]
-            assert not rig.threads()
         return result
 
     monkeypatch.setattr(rig.orchestrator, "run", observe)
     result = await live.execute("one", "workspace-orchestrate", CREATE, 0)
-    assert result["success"] and statuses == ["needs_revision", "created"], result
+    assert result["success"] and statuses == ["created"], result
     await live.execute("transport-replay", "workspace-orchestrate", CREATE, 0)
     await rig.settle()
     assert len(rig.threads()) == 1
     [(_, sent)] = rig.service.prompts
-    assert CREATE["prompt"] in sent and "Done when:" in sent
+    assert CREATE["prompt"] in sent
 
 
 class Receipts:

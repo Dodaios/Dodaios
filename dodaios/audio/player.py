@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import queue
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -31,6 +32,7 @@ else:
 from dodaios.audio import echo_reference, level_tap, topology
 from dodaios.audio.device_select import is_legacy_primary_mapper
 from dodaios.audio.gain import PeakLimiter, apply_output_gain, clamp_volume
+from dodaios.audio.resample import resample_int16
 from dodaios.core.events import AudioOutFirst
 from dodaios.core.protocols import AudioChunk
 
@@ -78,6 +80,8 @@ TTS_FIRST_WRITE_BUFFER_MS = 40
 TTS_WRITE_BUFFER_MS = 120
 _MAX_REPORTED_OUTPUT_LATENCY_S = 5.0
 _ONE_SHOT_CANCEL_JOIN_TIMEOUT_S = 0.5
+# A queued acknowledgement that arrives after its gesture misleads the speaker.
+_DICTATION_CUE_LIFETIME_S = 0.5
 
 # How much audio the OUTPUT DEVICE is asked to hold (PortAudio's ``latency``).
 #
@@ -272,32 +276,8 @@ def _fade_in_pcm16(pcm: bytes, sample_rate: int, fade_ms: float) -> bytes:
 
 
 def _resample_int16(arr: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
-    """Rational resampling of int16 PCM (mono or stereo, N×C array).
-
-    Uses ``scipy.signal.resample_poly`` when available — the highest-quality
-    option (polyphase FIR, no aliasing). Falls back to linear interpolation
-    if scipy is absent (test environments).
-    """
-    if src_rate == dst_rate:
-        return arr
-    from math import gcd
-    g = gcd(src_rate, dst_rate)
-    up = dst_rate // g
-    down = src_rate // g
-    try:
-        from scipy.signal import resample_poly
-        # Float32 for resample_poly, then back to int16
-        arr_f = arr.astype(np.float32)
-        out_f = resample_poly(arr_f, up, down, axis=0)
-        return np.clip(out_f, -32768, 32767).astype(np.int16)
-    except Exception:  # noqa: BLE001
-        # scipy-free fallback: coarse linear interpolation
-        n_out = int(arr.shape[0] * dst_rate / src_rate)
-        idx = np.linspace(0, arr.shape[0] - 1, n_out)
-        idx_int = idx.astype(np.int64)
-        if arr.ndim == 1:
-            return arr[idx_int]
-        return arr[idx_int, :]
+    """Anti-aliased pure-NumPy resampling of int16 PCM (mono or stereo, N×C array)."""
+    return resample_int16(arr, src_rate, dst_rate)
 
 
 def _candidate_output_rates(source_rate: int, device_default: int = 0) -> list[int]:
@@ -620,6 +600,7 @@ class AudioPlayer:
         fixtures, hot-reload) can arm the counters without the full ctor.
         """
         self.frames_written: int = 0
+        self.first_write_ns: int = 0
         self.last_write_ns: int = 0
         # Owner of the current playback-progress counter. ``SpeechPipeline``
         # creates one ``play_chunks`` task for the main turn while background
@@ -628,6 +609,20 @@ class AudioPlayer:
         # progress for the still-silent main turn and trip the mid-playback
         # stall watchdog.
         self.last_write_owner_task_id: int | None = None
+
+    def _reset_progress(self, owner_task_id: int | None) -> None:
+        self.last_write_owner_task_id = owner_task_id
+        self.first_write_ns = 0
+        self.last_write_ns = 0
+        self.frames_written = 0
+
+    def _record_write_progress(self, frame_count: int) -> None:
+        now_ns = time.monotonic_ns()
+        written = getattr(self, "frames_written", 0)
+        if written == 0:
+            self.first_write_ns = now_ns
+        self.frames_written = written + frame_count
+        self.last_write_ns = now_ns
 
     def _get_play_lock(self) -> asyncio.Lock:
         if self._play_lock is None:
@@ -903,13 +898,27 @@ class AudioPlayer:
         stream produces no clicks. For streaming TTS playback see
         ``play_chunks``, which keeps a persistent stream open.
         """
+        await self._play_one_shot(pcm, sample_rate, submitted=None)
+
+    async def play_dictation_cue(
+        self, pcm: bytes, *, sample_rate: int, observed: float | None = None
+    ) -> None:
+        """A fully synthesized acknowledgement needs no inter-sentence reserve."""
+        submitted = time.perf_counter() if observed is None else observed
+        await self._play_one_shot(pcm, sample_rate, submitted=submitted)
+
+    async def _play_one_shot(
+        self, pcm: bytes, sample_rate: int | None, *, submitted: float | None
+    ) -> None:
+        if submitted is not None:
+            self._latest_dictation_cue = submitted
         output_generation = self.output_generation
+        requested_generation = getattr(self, "_playback_generation", 0)
         if self.output_muted:
             return
         if self._native_playback_poisoned():
             log.error("One-shot playback skipped: native audio worker is still wedged.")
             return
-        self._log_device_once()
         rate = sample_rate or self._sample_rate
         pcm = _apply_edge_fades(pcm, rate)
         async with self._get_play_lock():
@@ -922,15 +931,23 @@ class AudioPlayer:
                 )
                 return
             playback_generation = getattr(self, "_playback_generation", 0)
-            worker = asyncio.create_task(
-                asyncio.to_thread(
-                    self._play_blob,
-                    pcm,
-                    rate,
-                    playback_generation,
-                    output_generation,
+            if submitted is not None:
+                if playback_generation != requested_generation or self._cue_expired(submitted):
+                    return
+                # The playback lock already serializes this player. Reserve
+                # capacity even when all default workers are doing disk I/O.
+                from anyio import CapacityLimiter
+                from anyio.to_thread import run_sync
+
+                work = run_sync(
+                    self._play_blob, pcm, rate, playback_generation, output_generation,
+                    submitted, limiter=CapacityLimiter(1),
                 )
-            )
+            else:
+                work = asyncio.to_thread(
+                    self._play_blob, pcm, rate, playback_generation, output_generation
+                )
+            worker = asyncio.create_task(work)
             try:
                 await asyncio.shield(worker)
             except asyncio.CancelledError:
@@ -959,15 +976,17 @@ class AudioPlayer:
             except _PlaybackSuperseded:  # stop() won; its generation owns cleanup
                 return
 
-    @topology.native_stream_operation()
-    def _play_blob(
-        self, pcm: bytes, source_rate: int, playback_generation: int,
-        output_generation: int | None = None,
-    ) -> None:
-        """Sync: open, register, write, and close one cancellation-safe stream."""
-        arr = np.frombuffer(pcm, dtype=np.int16)
-        if output_generation is None:
-            output_generation = self.output_generation
+    def _cue_expired(self, submitted: float) -> bool:
+        if self._latest_dictation_cue != submitted:
+            return True
+        elapsed = time.perf_counter() - submitted
+        if elapsed > _DICTATION_CUE_LIFETIME_S:
+            log.warning("Skipped obsolete dictation cue after %.0f ms", elapsed * 1000)
+            return True
+        return False
+
+    def _retire_before_one_shot(self, playback_generation: int, output_generation: int) -> None:
+        """Release any idle speech stream before opening a short sound."""
         state_lock = self._get_stream_state_lock()
         with state_lock:
             if (getattr(self, "_playback_generation", 0) != playback_generation
@@ -987,7 +1006,25 @@ class AudioPlayer:
                     self._unclean_stream = old_stream
                 raise _PlaybackSuperseded
 
-        stream, device_rate = self._open_output_stream(source_rate)
+    @topology.native_stream_operation()
+    def _play_blob(
+        self, pcm: bytes, source_rate: int, playback_generation: int,
+        output_generation: int | None = None,
+        cue_submitted: float | None = None,
+    ) -> None:
+        """Sync: open, register, write, and close one cancellation-safe stream."""
+        self._log_device_once()
+        arr = np.frombuffer(pcm, dtype=np.int16)
+        if output_generation is None:
+            output_generation = self.output_generation
+        self._retire_before_one_shot(playback_generation, output_generation)
+        state_lock = self._get_stream_state_lock()
+        if cue_submitted is not None:
+            if self._cue_expired(cue_submitted):
+                return
+            stream, device_rate = self._open_output_stream(source_rate, cue=True)
+        else:
+            stream, device_rate = self._open_output_stream(source_rate)
         with state_lock:
             superseded = (
                 getattr(self, "_playback_generation", 0) != playback_generation
@@ -1010,6 +1047,14 @@ class AudioPlayer:
         tail = np.zeros(_drain_tail_samples(stream, source_rate), dtype=np.int16)
         arr = np.concatenate([arr, tail])
         try:
+            if cue_submitted is not None:
+                if self._cue_expired(cue_submitted):
+                    return  # The finally below still retires the device.
+                delay_ms = (time.perf_counter() - cue_submitted) * 1000
+                log.log(
+                    logging.WARNING if delay_ms >= 100 else logging.DEBUG,
+                    "Dictation cue reached the output stream in %.1f ms", delay_ms,
+                )
             self._write_samples(
                 stream,
                 arr,
@@ -1037,7 +1082,9 @@ class AudioPlayer:
                         self._unclean_stream = stream
 
     @topology.native_stream_operation()
-    def _open_output_stream(self, source_rate: int) -> tuple[sd.OutputStream, int]:
+    def _open_output_stream(
+        self, source_rate: int, *, cue: bool = False
+    ) -> tuple[sd.OutputStream, int]:
         """Open a persistent ``sd.OutputStream`` (float32 stereo or mono).
 
         Tries candidate rates (device default → 48 kHz → 44.1 kHz → source)
@@ -1139,7 +1186,9 @@ class AudioPlayer:
                         channels=stream_channels,
                         dtype="float32",
                         blocksize=0,
-                        latency=self._output_buffer_seconds(),
+                        # The entire dictation tone is ready in one write.
+                        # Keep the deep jitter buffer for all streamed speech.
+                        latency=0.04 if cue else self._output_buffer_seconds(),
                     )
                     topology.register_native_stream(stream)
                     try:
@@ -1160,6 +1209,11 @@ class AudioPlayer:
                 )
                 return stream, target_rate
             except _PortAudioError as exc:
+                if cue:
+                    # An endpoint may reject a small buffer. Give the usual
+                    # rate and device recovery path a chance before giving up.
+                    log.debug("Low-latency cue unavailable; using normal playback: %s", exc)
+                    return self._open_output_stream(source_rate)
                 last_exc = exc
                 if "-9997" not in str(exc) and "Invalid sample rate" not in str(exc):
                     if is_local_output_error(exc) and self.recover_output_device():
@@ -1313,8 +1367,7 @@ class AudioPlayer:
             # defaults keep this resilient for ``__new__``-built instances (test
             # fixtures / hot-reload) that skipped ``_init_progress`` — progress
             # telemetry must never be the thing that crashes playback.
-            self.frames_written = getattr(self, "frames_written", 0) + int(out.shape[0])
-            self.last_write_ns = time.monotonic_ns()
+            self._record_write_progress(int(out.shape[0]))
             if underflowed:
                 log.warning(
                     "PortAudio underflow during write (frames=%d, source=%dHz, "
@@ -1414,9 +1467,7 @@ class AudioPlayer:
         # not just the first, and closes the lock-wait window (a lock held by a
         # non-writing op such as a slow stream-open must not leave a stale value
         # visible to the watchdog).
-        self.last_write_owner_task_id = owner_task_id
-        self.last_write_ns = 0
-        self.frames_written = 0
+        self._reset_progress(owner_task_id)
         # Lazy lock acquisition (2026-06-20 'preamble spoken AFTER the answer'):
         # pull the first NON-EMPTY chunk BEFORE taking the play lock. The
         # streaming answer's play task is created at turn-start and, on a long
@@ -1440,13 +1491,6 @@ class AudioPlayer:
                 first_chunk = candidate
                 first_generation = self.output_generation
                 break
-
-        async def _from_first() -> AsyncIterator[AudioChunk]:
-            if (first_chunk is not None and not self.output_muted
-                    and first_generation == self.output_generation):
-                yield first_chunk
-            async for _c in chunk_aiter:
-                yield _c
 
         async with self._get_play_lock():
             if self._native_playback_poisoned():
@@ -1504,198 +1548,295 @@ class AudioPlayer:
                 self._close_output_stream(new_stream)
                 raise _PlaybackSuperseded
 
-            pending = bytearray()
-            pending_generation = self.output_generation
-            pending_rate: int | None = None
-            first_audio_published = False
-            wrote_audio = False
-            last_flushed_sample = 0
-
-            async def _flush_pending(*, final: bool = False) -> bool:
-                nonlocal pending, pending_rate, first_audio_published
-                nonlocal last_flushed_sample, wrote_audio
-                if not pending or pending_rate is None:
-                    return True
-                if self.output_muted or self.output_generation != pending_generation:
-                    pending.clear()
-                    return True
-                target_ms = (
-                    TTS_WRITE_BUFFER_MS
-                    if wrote_audio
-                    else TTS_FIRST_WRITE_BUFFER_MS
-                )
-                min_bytes = int(pending_rate * target_ms / 1000) * 2
-                if not final and len(pending) < min_bytes:
-                    return True
-                if should_play is not None and not should_play():
-                    pending.clear()
-                    return False
-                pcm = bytes(pending)
-                pending.clear()
-                try:
-                    stm, dev_rate = await asyncio.to_thread(
-                        _ensure_stream, pending_rate, pending_generation
-                    )
-                except _PlaybackSuperseded:
-                    pending.clear()
-                    return getattr(self, "_playback_generation", 0) == playback_generation
-                arr = np.frombuffer(pcm, dtype=np.int16)
-                if arr.size:
-                    # Where the written waveform ends — the stall fade-out
-                    # ramps down from here when the feed later runs dry.
-                    last_flushed_sample = int(arr[-1])
-                # Tell the UI how long this block will be audible BEFORE the
-                # blocking write below. _write_samples blocks for the whole
-                # playback with no further level, so the level tap alone makes
-                # the jarvis bar fall back to its "thinking" wave mid-sentence.
-                # note_playing marks the playback window so the bar shows the
-                # speaking equalizer for the entire block (mono samples / rate).
-                if arr.size:
-                    level_tap.note_playing(arr.size / pending_rate)
-                # The live TTS output amplitude is now fed PER ~60 ms sub-block
-                # from inside _write_samples (so the jarvis-bar equalizer moves
-                # with Jarvis's voice across the whole sentence, not one coarse
-                # level per flush). Nothing to feed here.
-                self.last_write_owner_task_id = owner_task_id
-                try:
-                    await asyncio.to_thread(
-                        self._write_samples,
-                        stm,
-                        arr,
-                        pending_rate,
-                        dev_rate,
-                        playback_generation=playback_generation,
-                        output_generation=pending_generation,
-                    )
-                except _PortAudioError as exc:
-                    if not is_local_output_error(exc) or not self.recover_output_device():
-                        raise
-                    stm, dev_rate = await asyncio.to_thread(
-                        _ensure_stream, pending_rate, pending_generation
-                    )
-                    await asyncio.to_thread(
-                        self._write_samples,
-                        stm,
-                        arr,
-                        pending_rate,
-                        dev_rate,
-                        playback_generation=playback_generation,
-                        output_generation=pending_generation,
-                    )
-                if arr.size:
-                    wrote_audio = True
-                with stream_state_lock:
-                    playback_superseded = (
-                        getattr(self, "_playback_generation", 0)
-                        != playback_generation
-                        or getattr(self, "_active_stream", None) is not stm
-                    )
-                if playback_superseded:
-                    return getattr(self, "_playback_generation", 0) == playback_generation
-                # First audible sample reached PortAudio — tell the bus so the
-                # mascot mouth + SPEAKING bubble sync to actual audio start
-                # instead of the speculative SPEAKING state-transition.
-                # MUST be awaited: EventBus.publish is an async coroutine.
-                if not first_audio_published and self._bus is not None:
-                    first_audio_published = True
-                    try:
-                        await self._bus.publish(AudioOutFirst())
-                        log.info("AudioOutFirst published")
-                    except Exception as exc:  # noqa: BLE001
-                        log.debug("AudioOutFirst publish failed: %s", exc)
-                return True
-
-            async def _write_stall_fade_out() -> bool:
-                """De-click a feed-dry gap's leading edge.
-
-                Appends a short ramp from the last written sample down to
-                zero so the OS silence that follows the drained buffer
-                continues the waveform instead of cutting it at speech
-                amplitude. A waveform already ending at zero needs none.
-                """
-                nonlocal pending
-                if pending_rate is None or last_flushed_sample == 0:
-                    return True
-                ramp_len = max(
-                    2, int(pending_rate * STALL_EDGE_FADE_MS / 1000.0)
-                )
-                ramp = np.linspace(float(last_flushed_sample), 0.0, ramp_len)
-                pending.extend(ramp.astype(np.int16).tobytes())
-                return await _flush_pending(final=True)
-
-            # NOTE: no finally-close — the stream stays open across play_chunks
-            # calls and is only torn down by stop() (barge-in) or by the next
-            # _ensure_stream call that observes a sample-rate mismatch.
-            #
-            # Chunks are pulled through a task so the wait can carry a
-            # timeout WITHOUT cancelling the producer: a timeout means the
-            # feed ran dry longer than the device buffer can hide (provider
-            # paused mid-reply — live forensic 2026-07-21 08:40), so the gap
-            # edges get de-clicked; the pull task keeps waiting and delivers
-            # the resumed chunk intact.
-            feed = _from_first().__aiter__()
-            next_pull: asyncio.Task[AudioChunk] | None = None
-            resume_fade_in = False
+            # Decouple PortAudio writes from the asyncio event loop: a dedicated
+            # worker thread drains a thread-safe queue directly into
+            # ``_write_samples``. Once chunks arrive from the provider (which
+            # typically bursts seconds ahead of real time), playback keeps
+            # flowing smoothly even if the main asyncio event loop stalls for
+            # multiple seconds — eliminating mid-word freezes and choppy audio.
+            work_queue: queue.Queue[tuple[int, AudioChunk] | None] = queue.Queue()
+            cancel_event = threading.Event()
+            loop = asyncio.get_running_loop()
+            first_audio_task: asyncio.Task[None] | None = None
+            first_processed = asyncio.Event()
             stall_window_s = self._feed_stall_window_s()
-            try:
-                while True:
-                    if next_pull is None:
-                        next_pull = asyncio.ensure_future(feed.__anext__())
-                    done, _ = await asyncio.wait(
-                        {next_pull},
-                        timeout=(
-                            None
-                            if resume_fade_in or pending_rate is None
-                            else stall_window_s
-                        ),
-                    )
-                    if not done:
-                        # Feed-dry stall: get the partial batch audible now
-                        # (holding it would lengthen the gap), then ramp the
-                        # edge down and wait for the feed to resume.
-                        if not await _flush_pending(final=True):
-                            return False
-                        if not await _write_stall_fade_out():
-                            return False
-                        resume_fade_in = True
-                        continue
-                    pull, next_pull = next_pull, None
-                    try:
-                        chunk = pull.result()
-                    except StopAsyncIteration:
-                        break
-                    if not chunk.pcm:
-                        continue
-                    if pending_generation != self.output_generation:
-                        pending.clear()
-                        last_flushed_sample = 0
-                        pending_generation = self.output_generation
-                    if self.output_muted:
-                        pending.clear()
-                        last_flushed_sample = 0
-                        continue
+
+            def _mark_first_processed() -> None:
+                if first_processed.is_set():
+                    return
+                try:
+                    loop.call_soon_threadsafe(first_processed.set)
+                except RuntimeError:
+                    log.debug("Event loop closed before first-chunk marker could fire")
+                    return
+
+            def _schedule_first_audio() -> None:
+                if self._bus is None:
+                    return
+
+                def _start_emit() -> None:
+                    nonlocal first_audio_task
+                    if self._bus is None:
+                        return
+
+                    async def _emit() -> None:
+                        try:
+                            await self._bus.publish(AudioOutFirst())
+                            log.info("AudioOutFirst published")
+                        except Exception as exc:  # noqa: BLE001
+                            log.debug("AudioOutFirst publish failed: %s", exc)
+
+                    first_audio_task = loop.create_task(_emit())
+
+                try:
+                    loop.call_soon_threadsafe(_start_emit)
+                except RuntimeError:
+                    # Event loop already closed during teardown; nothing to publish.
+                    return
+
+            writer_task = asyncio.create_task(
+                asyncio.to_thread(
+                    self._run_stream_writer,
+                    work_queue=work_queue,
+                    cancel_event=cancel_event,
+                    ensure_stream=_ensure_stream,
+                    stream_state_lock=stream_state_lock,
+                    playback_generation=playback_generation,
+                    owner_task_id=owner_task_id,
+                    stall_window_s=stall_window_s,
+                    should_play=should_play,
+                    schedule_first_audio=_schedule_first_audio,
+                    on_first_processed=_mark_first_processed,
+                )
+            )
+
+            async def _pump_chunks() -> None:
+                try:
                     if (
-                        pending_rate is not None
-                        and chunk.sample_rate != pending_rate
+                        first_chunk is not None
+                        and not self.output_muted
+                        and first_generation == self.output_generation
                     ):
-                        if not await _flush_pending(final=True):
-                            return False
-                    pending_rate = chunk.sample_rate
-                    pcm_in = chunk.pcm
-                    if resume_fade_in:
-                        pcm_in = _fade_in_pcm16(
-                            pcm_in, chunk.sample_rate, STALL_EDGE_FADE_MS
-                        )
-                        resume_fade_in = False
-                    pending.extend(pcm_in)
-                    if not await _flush_pending():
-                        return False
-                if not await _flush_pending(final=True):
-                    return False
-                return self.frames_written > 0
+                        work_queue.put((first_generation, first_chunk))
+                        # Let the opening chunk reach the writer before advancing
+                        # the producer so synchronous mute/abort transitions right
+                        # after the first yield observe the opened stream.
+                        first_wait = asyncio.create_task(first_processed.wait())
+                        try:
+                            await asyncio.wait(
+                                {first_wait, writer_task},
+                                return_when=asyncio.FIRST_COMPLETED,
+                            )
+                        finally:
+                            if not first_wait.done():
+                                first_wait.cancel()
+                                await asyncio.gather(first_wait, return_exceptions=True)
+                    async for chunk in chunk_aiter:
+                        if cancel_event.is_set() or writer_task.done():
+                            break
+                        if chunk.pcm and not self.output_muted:
+                            work_queue.put((self.output_generation, chunk))
+                finally:
+                    work_queue.put(None)
+
+            pump_task = asyncio.create_task(_pump_chunks())
+            try:
+                done, _ = await asyncio.wait(
+                    {writer_task, pump_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if writer_task in done:
+                    if not pump_task.done():
+                        pump_task.cancel()
+                        await asyncio.gather(pump_task, return_exceptions=True)
+                    result = writer_task.result()
+                else:
+                    pump_exc = (
+                        pump_task.exception() if not pump_task.cancelled() else None
+                    )
+                    if pump_exc is not None:
+                        cancel_event.set()
+                        work_queue.put(None)
+                        await asyncio.gather(writer_task, return_exceptions=True)
+                        raise pump_exc
+                    result = await writer_task
+            except asyncio.CancelledError:
+                cancel_event.set()
+                work_queue.put(None)
+                if not pump_task.done():
+                    pump_task.cancel()
+                    await asyncio.gather(pump_task, return_exceptions=True)
+                if writer_task.done():
+                    if not writer_task.cancelled():
+                        writer_task.exception()
+                else:
+                    writer_task.add_done_callback(
+                        lambda t: t.exception() if not t.cancelled() else None
+                    )
+                raise
             finally:
-                if next_pull is not None:
-                    next_pull.cancel()
+                if first_audio_task is not None and not first_audio_task.done():
+                    await asyncio.gather(first_audio_task, return_exceptions=True)
+            return result
+
+    def _run_stream_writer(
+        self,
+        *,
+        work_queue: queue.Queue[tuple[int, AudioChunk] | None],
+        cancel_event: threading.Event,
+        ensure_stream: Callable[[int, int], tuple[sd.OutputStream, int]],
+        stream_state_lock: threading.Lock,
+        playback_generation: int,
+        owner_task_id: int | None,
+        stall_window_s: float,
+        should_play: Callable[[], bool] | None,
+        schedule_first_audio: Callable[[], None],
+        on_first_processed: Callable[[], None],
+    ) -> bool:
+        """Drain ``work_queue`` straight into PortAudio on a dedicated OS thread."""
+        pending = bytearray()
+        pending_generation = self.output_generation
+        pending_rate: int | None = None
+        first_audio_published = False
+        wrote_audio = False
+        last_flushed_sample = 0
+        resume_fade_in = False
+
+        def _flush_pending(*, final: bool = False) -> bool:
+            nonlocal pending, pending_rate, first_audio_published
+            nonlocal last_flushed_sample, wrote_audio
+            if not pending or pending_rate is None:
+                return True
+            if self.output_muted or self.output_generation != pending_generation:
+                pending.clear()
+                return True
+            target_ms = (
+                TTS_WRITE_BUFFER_MS if wrote_audio else TTS_FIRST_WRITE_BUFFER_MS
+            )
+            min_bytes = int(pending_rate * target_ms / 1000) * 2
+            if not final and len(pending) < min_bytes:
+                return True
+            if should_play is not None and not should_play():
+                pending.clear()
+                return False
+            pcm = bytes(pending)
+            pending.clear()
+            try:
+                stm, dev_rate = ensure_stream(pending_rate, pending_generation)
+            except _PlaybackSuperseded:
+                pending.clear()
+                return getattr(self, "_playback_generation", 0) == playback_generation
+            arr = np.frombuffer(pcm, dtype=np.int16)
+            if arr.size:
+                last_flushed_sample = int(arr[-1])
+                level_tap.note_playing(arr.size / pending_rate)
+            self.last_write_owner_task_id = owner_task_id
+            try:
+                self._write_samples(
+                    stm,
+                    arr,
+                    pending_rate,
+                    dev_rate,
+                    playback_generation=playback_generation,
+                    output_generation=pending_generation,
+                )
+            except _PortAudioError as exc:
+                if not is_local_output_error(exc) or not self.recover_output_device():
+                    raise
+                stm, dev_rate = ensure_stream(pending_rate, pending_generation)
+                self._write_samples(
+                    stm,
+                    arr,
+                    pending_rate,
+                    dev_rate,
+                    playback_generation=playback_generation,
+                    output_generation=pending_generation,
+                )
+            if arr.size:
+                wrote_audio = True
+            with stream_state_lock:
+                playback_superseded = (
+                    getattr(self, "_playback_generation", 0) != playback_generation
+                    or getattr(self, "_active_stream", None) is not stm
+                )
+            if playback_superseded:
+                return getattr(self, "_playback_generation", 0) == playback_generation
+            if not first_audio_published and self._bus is not None:
+                first_audio_published = True
+                schedule_first_audio()
+            return True
+
+        def _write_stall_fade_out() -> bool:
+            """De-click a feed-dry gap's leading edge."""
+            nonlocal pending
+            if pending_rate is None or last_flushed_sample == 0:
+                return True
+            ramp_len = max(2, int(pending_rate * STALL_EDGE_FADE_MS / 1000.0))
+            ramp = np.linspace(float(last_flushed_sample), 0.0, ramp_len)
+            pending.extend(ramp.astype(np.int16).tobytes())
+            return _flush_pending(final=True)
+
+        def _handle_stall() -> bool:
+            nonlocal resume_fade_in
+            if cancel_event.is_set():
+                return False
+            if not _flush_pending(final=True) or not _write_stall_fade_out():
+                return False
+            resume_fade_in = True
+            return True
+
+        def _handle_chunk(chunk_generation: int, chunk: AudioChunk) -> bool:
+            nonlocal pending_generation, pending_rate, last_flushed_sample, resume_fade_in
+            if not chunk.pcm:
+                return True
+            if self.output_muted or chunk_generation != self.output_generation:
+                pending.clear()
+                last_flushed_sample = 0
+                pending_generation = self.output_generation
+                return True
+            if pending_generation != chunk_generation:
+                pending.clear()
+                last_flushed_sample = 0
+                pending_generation = chunk_generation
+            if pending_rate is not None and chunk.sample_rate != pending_rate:
+                if not _flush_pending(final=True):
+                    return False
+            pending_rate = chunk.sample_rate
+            pcm_in = chunk.pcm
+            if resume_fade_in:
+                pcm_in = _fade_in_pcm16(pcm_in, chunk.sample_rate, STALL_EDGE_FADE_MS)
+                resume_fade_in = False
+            pending.extend(pcm_in)
+            return _flush_pending()
+
+        # NOTE: no finally-close — the stream stays open across play_chunks
+        # calls and is only torn down by stop() (barge-in) or by the next
+        # _ensure_stream call that observes a sample-rate mismatch.
+        first_seen = False
+        while not cancel_event.is_set():
+            timeout = (
+                None if resume_fade_in or pending_rate is None else stall_window_s
+            )
+            try:
+                item = work_queue.get(timeout=timeout)
+            except queue.Empty:
+                if not _handle_stall():
+                    return False
+                continue
+            if item is None:
+                break
+            try:
+                if not _handle_chunk(*item):
+                    return False
+            finally:
+                if not first_seen:
+                    first_seen = True
+                    on_first_processed()
+        if cancel_event.is_set():
+            return False
+        if not _flush_pending(final=True):
+            return False
+        return self.frames_written > 0
 
     @topology.native_stream_operation()
     def abort_active(self) -> None:

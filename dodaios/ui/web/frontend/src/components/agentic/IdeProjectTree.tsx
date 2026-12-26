@@ -710,7 +710,7 @@ export function IdeProjectTree({ onStage = true }: { onStage?: boolean } = {}) {
         { id: "copy", label: t("ide_projects.copy_path"), icon: Copy, testId: "ide-workspace-menu-copy", onSelect: run(() => void copyPath(workspace.folder || project.path)) },
       ],
       isOpen ? [
-        ...computers.filter((computer) => computer.health.status !== "provisioning").map((computer) => ({
+        ...computers.filter((computer) => computer.enabled !== false && computer.health.status !== "provisioning").map((computer) => ({
           id: `place-${computer.id}`, label: fill(t("ide_projects.move_to"), { computer: computer.name }), icon: Server,
           testId: `ide-workspace-menu-place-${computer.id}`, hint: t("ide_projects.move_hint"),
           onSelect: run(() => void placeWorkspaceOn(workspace, computer.id)) })),

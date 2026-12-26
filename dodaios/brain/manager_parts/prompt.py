@@ -45,6 +45,26 @@ if TYPE_CHECKING:
 else:
     _HostBase = object
 
+_VOICE_ONLY_PERSONA_PREFIXES = ("SPOKEN OUTPUT", "ENDING THE CALL")
+
+
+def _strip_voice_only_persona_sections(text: str) -> str:
+    """Drop voice-only persona paragraphs on typed chat turns.
+
+    Keeps the persona's identity, manner, reporting and safety rules while
+    avoiding contradictory spoken-output / hang-up directives above
+    ``_WRITTEN_CHAT_STYLE``.
+    """
+    paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+    kept = [p for p in paragraphs if not p.upper().startswith(_VOICE_ONLY_PERSONA_PREFIXES)]
+    return "\n\n".join(kept)
+
+
+def _persona_prompt_for_turn() -> str:
+    """Effective persona block, stripped of voice-only rules on typed turns."""
+    block = load_effective_persona_prompt()
+    return _strip_voice_only_persona_sections(block) if block and _is_written_turn() else block
+
 
 class _PromptMixin(_HostBase):
     """Reply-language handling and system-prompt assembly."""
@@ -364,12 +384,7 @@ class _PromptMixin(_HostBase):
             )
         )
 
-        # Persona block from DODAIOS_PERSONA.md incl. the hang-up contract.
-        # The "effective" loader returns the user's custom system prompt when one
-        # is set in Settings (data/custom_system_prompt.md), else the packaged
-        # default. Read fresh each turn, so an edit/reset applies on the next turn
-        # without a restart. Empty string when nothing is available — no crash.
-        persona_block = load_effective_persona_prompt()
+        persona_block = _persona_prompt_for_turn()
         if persona_block:
             parts.append(persona_block)
 
@@ -593,10 +608,7 @@ class _PromptMixin(_HostBase):
         # the per-turn user message instead (see _build_turn_context), because
         # it changes as the agents print and would otherwise break the cached
         # system prefix every turn.
-        if not self._cache_optimized():
-            agentic_block = self._agentic_focus_block()
-            if agentic_block:
-                parts.append(agentic_block)
+        parts.extend(self._legacy_coding_blocks(lead_turn))
 
         # Active-model self-awareness: tell THIS turn's actually-answering
         # provider/model who it is, so a "which model are you?" question gets an
@@ -735,6 +747,9 @@ class _PromptMixin(_HostBase):
             from dodaios.rsi.repo_cards import turn_context_note
 
             parts.append(turn_context_note())
+            coding_health = self._coding_agents_health_block()
+            if coding_health:
+                parts.append(coding_health)
         agentic_block = self._agentic_focus_block()
         if agentic_block:
             parts.append(agentic_block)
@@ -777,4 +792,28 @@ class _PromptMixin(_HostBase):
 
             return focus_context_block()
         except Exception:  # noqa: BLE001 - feature absent or mid-reload
+            return ""
+
+    def _legacy_coding_blocks(self, lead_turn: bool) -> list[str]:
+        """Dynamic IDE/coding-agent blocks for legacy (non-cache-optimized) prompts."""
+        if self._cache_optimized():
+            return []
+        blocks: list[str] = []
+        agentic_block = self._agentic_focus_block()
+        if agentic_block:
+            blocks.append(agentic_block)
+        if lead_turn:
+            coding_health = self._coding_agents_health_block()
+            if coding_health:
+                blocks.append(coding_health)
+        return blocks
+
+    def _coding_agents_health_block(self) -> str:
+        """Live healthy vs. quota-limited coding-agent summary for lead turns."""
+        try:
+            from dodaios.agentic_ide.default_selection import coding_agents_health_note
+
+            return coding_agents_health_note()
+        except Exception as exc:  # broad-except: live coding-agent health never breaks a turn
+            log.debug("coding-agent health block skipped: %s", exc)
             return ""

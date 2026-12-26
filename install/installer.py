@@ -689,14 +689,8 @@ def is_update_run() -> bool:
 
 def step_models(*, full_profile: bool, dry_run: bool) -> None:
     phase("5/6", "Voice models")
-    note("Everything the voice pipeline needs is fetched now, so the first launch")
-    note("is ready at once and nothing downloads at startup.")
+    note("Verifying the bundled Dodaios detector and preparing configured transcription.")
     cmd = [str(venv_python()), "-m", "dodaios", "--prefetch"]
-    if full_profile:
-        # Onboarding has not selected a language yet. Cache every supported
-        # wake language so English, German, and Spanish are all ready on the
-        # first launch; the internal headless/base path stays intentionally small.
-        cmd.append("--prefetch-all-wake-languages")
     if dry_run:
         note(f"(dry-run) {' '.join(cmd)}")
         return
@@ -705,8 +699,7 @@ def step_models(*, full_profile: bool, dry_run: bool) -> None:
     # what actually landed on disk and print a per-model truth. Read-only +
     # best-effort: this never bricks the install.
     # run_noted, not run_quiet: with the HF progress bars silenced inside the
-    # prefetch itself, its output is a handful of milestone lines ("downloading
-    # wake model … ~40 MB", "speech model 'base': ready") — streaming them as
+    # The prefetch reports each asset as it is checked. Streaming these lines as
     # notes above the spinner is the honest progress indicator a multi-minute
     # download needs; a static label just reads as a hang.
     started = time.monotonic()

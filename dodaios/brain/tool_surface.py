@@ -17,9 +17,93 @@ missing, the tool surface converges at the next turn.
 
 from __future__ import annotations
 
+import importlib
 import logging
+from typing import Any, Final
 
 log = logging.getLogger(__name__)
+
+API_V1_TOOL_NAMES: Final[tuple[str, ...]] = (
+    "dodaios_api",
+    "dodaios_api_batch",
+    "dodaios_api_catalog",
+)
+
+
+def _collect_named_tools(source: Any, loaded: dict[str, Any]) -> None:
+    if isinstance(source, dict):
+        loaded.update(source)
+    elif isinstance(source, (list, tuple)):
+        for tool in source:
+            name = getattr(tool, "name", None)
+            if name:
+                loaded[str(name)] = tool
+
+
+def _load_tools_via_factories(api_brain_tools: Any) -> dict[str, Any] | None:
+    loaded: dict[str, Any] = {}
+    for factory_name in ("build_api_v1_brain_tools", "get_brain_tools", "create_brain_tools"):
+        factory = getattr(api_brain_tools, factory_name, None)
+        if not callable(factory):
+            continue
+        try:
+            produced = factory()
+        except Exception:  # broad-except: optional tool factory must never break boot
+            log.warning("tool-surface: %s() failed", factory_name, exc_info=True)
+            return None
+        _collect_named_tools(produced, loaded)
+        break
+    return loaded
+
+
+def _load_tools_via_classes(api_brain_tools: Any) -> dict[str, Any]:
+    loaded: dict[str, Any] = {}
+    for cls_name in ("DodaiosApiTool", "DodaiosApiBatchTool", "DodaiosApiCatalogTool"):
+        cls = getattr(api_brain_tools, cls_name, None)
+        if not callable(cls):
+            continue
+        try:
+            inst = cls()
+        except Exception:  # broad-except: optional tool class init must never break boot
+            log.debug("tool-surface: %s() init failed", cls_name, exc_info=True)
+            continue
+        name = getattr(inst, "name", None)
+        if name:
+            loaded[str(name)] = inst
+    return loaded
+
+
+def load_api_v1_brain_tools() -> dict[str, Any]:
+    """Lazily load the high-speed Dodaios API v1 brain tools.
+
+    Zero boot-time overhead and safe when checked in isolation (returns an
+    empty mapping if ``dodaios.api_v1.brain_tools`` is not installed/built yet).
+    """
+    try:
+        api_brain_tools = importlib.import_module("dodaios.api_v1.brain_tools")
+    except ImportError:
+        log.debug("tool-surface: dodaios.api_v1.brain_tools not available yet")
+        return {}
+    except Exception:  # broad-except: optional tool loader must never break boot
+        log.warning("tool-surface: failed importing dodaios.api_v1.brain_tools", exc_info=True)
+        return {}
+
+    loaded = _load_tools_via_factories(api_brain_tools)
+    if loaded is None:
+        return {}
+    if not loaded:
+        _collect_named_tools(getattr(api_brain_tools, "TOOLS", None), loaded)
+    if not loaded:
+        loaded = _load_tools_via_classes(api_brain_tools)
+
+    return {name: tool for name, tool in loaded.items() if name in API_V1_TOOL_NAMES}
+
+
+def register_api_v1_brain_tools(tools: dict[str, Any]) -> dict[str, Any]:
+    """Merge ``dodaios_api``, ``dodaios_api_batch``, and ``dodaios_api_catalog`` into ``tools``."""
+    for name, tool in load_api_v1_brain_tools().items():
+        tools.setdefault(name, tool)
+    return tools
 
 
 def live_tool_surface_fingerprint() -> frozenset[str] | None:
@@ -144,8 +228,11 @@ async def reconcile_tool_surface_async(manager) -> None:
 
 
 __all__ = [
+    "API_V1_TOOL_NAMES",
     "live_tool_surface_fingerprint",
+    "load_api_v1_brain_tools",
     "maybe_reconcile_tool_surface",
     "reconcile_tool_surface_async",
+    "register_api_v1_brain_tools",
     "stamp_tool_surface",
 ]

@@ -9,6 +9,7 @@ stream must say so, and a run without a stream must return the former stub's
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -320,3 +321,55 @@ def test_plan_route_serves_reconstructed_steps(tmp_path: Path) -> None:
     assert payload["plan"]["plan_id"] == "mission_deadbeef"
     assert payload["steps"][0]["tool_name"] == "Bash"
     assert payload["final_answer"] == "Said hi."
+
+
+def test_plan_poll_reuses_only_identical_readable_bytes(tmp_path: Path, monkeypatch) -> None:
+    from dodaios.ui.web import run_plan
+
+    app = FastAPI()
+    app.include_router(outputs_router)
+    app.state.outputs_root = tmp_path
+    stream = _stream_dir(tmp_path / "mission_deadbeef") / "stream.jsonl"
+    padding = b'{"type":"progress"}\n' * 4096
+    stream.write_bytes(padding + _result("first").encode())
+    before = stream.stat()
+    calls = []
+    normalize = run_plan.normalize_worker_stream
+
+    def counted(raw):
+        calls.append(len(raw))
+        return normalize(raw)
+
+    monkeypatch.setattr(run_plan, "normalize_worker_stream", counted)
+    url = "/api/outputs/mission_deadbeef/plan"
+    with TestClient(app) as client:
+        for _ in range(2):
+            assert client.get(url).json()["final_answer"] == "first"
+        assert len(calls) == 1
+        stream.write_bytes(padding + _result("other").encode())
+        os.utime(stream, ns=(before.st_atime_ns, before.st_mtime_ns))
+        assert client.get(url).json()["final_answer"] == "other"
+        with stream.open("ab") as log:
+            log.write(b"\n" + _result("latest").encode())
+        assert client.get(url).json()["final_answer"] == "latest"
+        stream.unlink()
+        assert client.get(url).json() == {"plan": None, "steps": []}
+
+
+def test_live_plan_progress_then_correlated_result(tmp_path: Path) -> None:
+    from dodaios.ui.web.run_plan import StreamPlanCache
+
+    cache = StreamPlanCache()
+    stream = _stream_dir(tmp_path) / "stream.jsonl"
+    padding = b'{"type":"stream_event"}\n' * 3000
+    stream.write_bytes(padding + _tool_use("t", "Read", {"path": "notes"}).encode() + b"\n")
+    first = build_run_plan(tmp_path, cache=cache)
+    first["steps"][0]["status"] = "modified by caller"
+    with stream.open("ab") as log:
+        log.write(b'{"type":"stream_event","delta":"text"}\n')
+    assert build_run_plan(tmp_path, cache=cache) == build_run_plan(tmp_path)
+    with stream.open("ab") as log:
+        log.write(_tool_result("t", "ok").encode() + b"\n")
+    updated = build_run_plan(tmp_path, cache=cache)
+    assert updated == build_run_plan(tmp_path)
+    assert updated["steps"][0]["status"] == "done"

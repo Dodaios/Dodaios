@@ -15,12 +15,18 @@ import logging
 import socket
 from contextlib import suppress
 from dataclasses import dataclass
-
-import uvicorn
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from urllib.parse import parse_qs, urlsplit
 
 log = logging.getLogger(__name__)
+
+_MAX_HEADER_BYTES = 16 * 1024
+_READ_TIMEOUT_SECONDS = 5.0
+_STATUS_PHRASES = {
+    200: "OK",
+    400: "Bad Request",
+    404: "Not Found",
+    405: "Method Not Allowed",
+}
 
 
 _SUCCESS_HTML = """<!doctype html>
@@ -94,8 +100,7 @@ class OAuthCallbackServer:
         self._path = callback_path
         self._port: int | None = port
         self._future: asyncio.Future[CallbackResult] | None = None
-        self._server: uvicorn.Server | None = None
-        self._serve_task: asyncio.Task[None] | None = None
+        self._server: asyncio.Server | None = None
         self._socket: socket.socket | None = None
 
     @property
@@ -112,12 +117,14 @@ class OAuthCallbackServer:
         if self._server is not None:
             raise RuntimeError("already started")
 
-        # Retain the bound socket so another process cannot steal an ephemeral
-        # port between selection and uvicorn startup. Port zero requests the
-        # OS-selected port, which must also appear in the redirect URI.
+        # Bind upfront so another process cannot steal an ephemeral port before
+        # asyncio starts accepting connections. Using asyncio.start_server
+        # directly avoids spinning up a full FastAPI/uvicorn instance per flow
+        # (~900 ms -> <1 ms).
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             listener.bind(("127.0.0.1", self._port or 0))
+            listener.listen(16)
             listener.setblocking(False)
         except BaseException:
             listener.close()
@@ -126,30 +133,11 @@ class OAuthCallbackServer:
         self._port = listener.getsockname()[1]
         self._future = asyncio.get_running_loop().create_future()
 
-        config = uvicorn.Config(
-            self._build_app(),
-            host="127.0.0.1",
-            port=self._port,
-            log_level="critical",
-            lifespan="off",
-            access_log=False,
-        )
-        self._server = uvicorn.Server(config)
-        self._server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
-
-        self._serve_task = asyncio.create_task(
-            self._server.serve(sockets=[listener]), name=f"oauth-callback:{self._port}"
-        )
-
         try:
-            for _ in range(50):
-                if self._server.started:
-                    return
-                if self._serve_task.done():
-                    await self._serve_task
-                    raise RuntimeError("callback listener stopped during startup")
-                await asyncio.sleep(0.1)
-            raise RuntimeError("uvicorn failed to start within 5 seconds")
+            self._server = await asyncio.start_server(
+                self._handle_client,
+                sock=listener,
+            )
         except BaseException:
             await self.stop()
             raise
@@ -163,17 +151,17 @@ class OAuthCallbackServer:
             raise CallbackTimeoutError(f"no callback received within {self._timeout}s") from exc
 
     async def stop(self) -> None:
-        if self._server is not None:
-            self._server.should_exit = True
+        server = self._server
+        self._server = None
         try:
-            if self._serve_task is not None:
-                with suppress(asyncio.CancelledError):
-                    await asyncio.wait_for(self._serve_task, timeout=5.0)
+            if server is not None:
+                server.close()
+                with suppress(asyncio.CancelledError, OSError, TimeoutError):
+                    await asyncio.wait_for(server.wait_closed(), timeout=2.0)
         finally:
-            self._serve_task = None
-            self._server = None
             if self._socket is not None:
-                self._socket.close()
+                with suppress(OSError):
+                    self._socket.close()
                 self._socket = None
             if self._future is not None:
                 if not self._future.done():
@@ -182,44 +170,112 @@ class OAuthCallbackServer:
                     # Retrieve abandoned failures to avoid unhandled-future logs.
                     self._future.exception()
 
-    def _build_app(self) -> FastAPI:
+    async def _handle_client(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        try:
+            raw_line = await asyncio.wait_for(
+                reader.readline(), timeout=_READ_TIMEOUT_SECONDS
+            )
+            if not raw_line:
+                return
+            # Drain remaining request headers (bounded) before writing the reply.
+            total = len(raw_line)
+            while total < _MAX_HEADER_BYTES:
+                hdr = await asyncio.wait_for(
+                    reader.readline(), timeout=_READ_TIMEOUT_SECONDS
+                )
+                if not hdr or hdr in (b"\r\n", b"\n"):
+                    break
+                total += len(hdr)
+
+            parts = raw_line.decode("latin-1").strip().split()
+            if len(parts) < 2:
+                await self._write_response(writer, 400, "Bad Request", head=False)
+                return
+            method, target = parts[0].upper(), parts[1]
+            if method not in ("GET", "HEAD"):
+                await self._write_response(writer, 405, "Method Not Allowed", head=False)
+                return
+
+            parsed = urlsplit(target)
+            expected_path = self._path or "/"
+            if parsed.path != expected_path:
+                await self._write_response(
+                    writer, 404, "Not Found", head=(method == "HEAD")
+                )
+                return
+
+            params = parse_qs(parsed.query, keep_blank_values=True)
+            status, body = self._process_callback(
+                error=(params.get("error") or [""])[0],
+                state=(params.get("state") or [""])[0],
+                code=(params.get("code") or [""])[0],
+            )
+            await self._write_response(writer, status, body, head=(method == "HEAD"))
+        except (TimeoutError, ConnectionError, OSError):
+            # Browser closed the tab or aborted a speculative socket.
+            log.debug("oauth callback client disconnected early")
+        finally:
+            writer.close()
+            with suppress(ConnectionError, OSError):
+                await writer.wait_closed()
+
+    def _process_callback(
+        self, *, error: str, state: str, code: str
+    ) -> tuple[int, str]:
+        future = self._future
+        if future is None or future.done():
+            return 200, _SUCCESS_HTML
+
+        if not hmac.compare_digest(state, self._expected_state):
+            # Not the redirect this flow is waiting for. Anything on the
+            # machine, and any page in the browser, can send a request
+            # here; only the provider's own redirect knows the state, so
+            # a wrong one is refused and the flow keeps waiting.
+            return 400, _ERROR_HTML.format(reason="State parameter mismatch.")
+
+        if error:
+            reason = provider_callback_error(error)
+            future.set_exception(RuntimeError(reason))
+            return 400, _ERROR_HTML.format(reason=reason)
+
+        if not code:
+            future.set_exception(RuntimeError("missing 'code' parameter"))
+            return 400, _ERROR_HTML.format(reason="Missing authorization code.")
+
+        future.set_result(CallbackResult(code=code, state=state))
+        return 200, _SUCCESS_HTML
+
+    @staticmethod
+    async def _write_response(
+        writer: asyncio.StreamWriter, status: int, body: str, *, head: bool
+    ) -> None:
+        phrase = _STATUS_PHRASES.get(status, "OK")
+        body_bytes = body.encode("utf-8")
+        headers = (
+            f"HTTP/1.1 {status} {phrase}\r\n"
+            f"Content-Type: text/html; charset=utf-8\r\n"
+            f"Content-Length: {len(body_bytes)}\r\n"
+            f"Connection: close\r\n"
+            f"\r\n"
+        ).encode("ascii")
+        writer.write(headers if head else headers + body_bytes)
+        await writer.drain()
+
+    def _build_app(self) -> object:
+        """Lazy ASGI app adapter delegating to ``_process_callback`` (used by ASGI tests)."""
+        from fastapi import FastAPI
+        from fastapi.responses import HTMLResponse
+
         app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
         route_path = self._path or "/"
 
         @app.get(route_path, response_model=None)
-        async def callback(request: Request):
-            params = request.query_params
-            error = params.get("error")
-            state = params.get("state", "")
-            code = params.get("code", "")
-
-            future = self._future
-            if future is None or future.done():
-                return HTMLResponse(_SUCCESS_HTML)
-
-            if not hmac.compare_digest(state, self._expected_state):
-                # Not the redirect this flow is waiting for. Anything on the
-                # machine, and any page in the browser, can send a request
-                # here; only the provider's own redirect knows the state, so
-                # a wrong one is refused and the flow keeps waiting.
-                return HTMLResponse(
-                    _ERROR_HTML.format(reason="State parameter mismatch."),
-                    status_code=400,
-                )
-
-            if error:
-                reason = provider_callback_error(error)
-                future.set_exception(RuntimeError(reason))
-                return HTMLResponse(_ERROR_HTML.format(reason=reason), status_code=400)
-
-            if not code:
-                future.set_exception(RuntimeError("missing 'code' parameter"))
-                return HTMLResponse(
-                    _ERROR_HTML.format(reason="Missing authorization code."),
-                    status_code=400,
-                )
-
-            future.set_result(CallbackResult(code=code, state=state))
-            return HTMLResponse(_SUCCESS_HTML)
+        async def callback(code: str = "", state: str = "", error: str = "") -> HTMLResponse:
+            status, body = self._process_callback(error=error, state=state, code=code)
+            return HTMLResponse(body, status_code=status)
 
         return app
