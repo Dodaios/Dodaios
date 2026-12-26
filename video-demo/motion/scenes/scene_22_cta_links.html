@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Scene 22 — Apache-2.0 Open Source, Platform Parity &amp; Links</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      .cta-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0a0a0a;
+      }
+
+      .cta-beat {
+        position: absolute;
+        inset: 0;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: #0a0a0a;
+      }
+
+      .cta-beat.is-active {
+        display: flex;
+      }
+
+      /* ========== BEAT 1 (0.00-7.68s): APACHE-2.0 + 3 UNBOXED HAIRLINE ROWS ========== */
+      .b1-wrap {
+        width: 1320px;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .b1-headline {
+        font-family: var(--font-sans);
+        font-size: 64px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        line-height: 1.1;
+        color: #ffffff;
+        margin-bottom: 64px;
+      }
+
+      .b1-headline .marker-solid {
+        padding: 3px 14px;
+      }
+
+      .b1-headline .marker-solid__overlay {
+        padding: 3px 14px;
+      }
+
+      .spec-list {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .spec-row {
+        display: grid;
+        grid-template-columns: 310px 1fr;
+        gap: 32px;
+        align-items: baseline;
+        padding: 34px 0;
+        border-top: 1px solid #262626;
+        will-change: transform, opacity;
+      }
+
+      .spec-row:last-child {
+        border-bottom: 1px solid #262626;
+      }
+
+      .spec-key {
+        font-family: var(--font-sans);
+        font-size: 28px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        color: #ffffff;
+      }
+
+      .spec-val {
+        font-family: var(--font-sans);
+        font-size: 26px;
+        font-weight: 400;
+        color: #c2c2c2;
+        line-height: 1.4;
+      }
+
+      .spec-mono {
+        font-family: var(--font-mono);
+        font-size: 22px;
+        color: #a3a3a3;
+      }
+
+      /* ========== BEAT 2 (7.68-14.733s): CLEAN NAME INPUT + UNBOXED LINKS ========== */
+      .b2-grid {
+        width: 1520px;
+        display: grid;
+        grid-template-columns: 1fr 1px 1fr;
+        gap: 84px;
+        align-items: center;
+      }
+
+      .b2-divider {
+        width: 1px;
+        height: 360px;
+        background: #262626;
+      }
+
+      .b2-left {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+
+      .b2-heading {
+        font-family: var(--font-sans);
+        font-size: 46px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        color: #ffffff;
+      }
+
+      .b2-sub {
+        font-family: var(--font-sans);
+        font-size: 22px;
+        color: #8a8a8a;
+        margin-bottom: 12px;
+      }
+
+      /* Flat unadorned field — ZERO blue glow, ZERO pills */
+      .b2-input {
+        width: 540px;
+        height: 82px;
+        padding: 0 26px;
+        background: #141414;
+        border: 1px solid #2a2a2a;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        font-family: var(--font-sans);
+        font-size: 34px;
+        font-weight: 600;
+        color: #ffffff;
+      }
+
+      .b2-caret {
+        display: inline-block;
+        width: 3px;
+        height: 34px;
+        margin-left: 3px;
+        background: #fafafa;
+      }
+
+      .b2-right {
+        display: flex;
+        flex-direction: column;
+        gap: 32px;
+      }
+
+      .b2-link-group {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .b2-link-label {
+        font-family: var(--font-sans);
+        font-size: 20px;
+        font-weight: 500;
+        color: #8a8a8a;
+      }
+
+      .b2-link-url {
+        font-family: var(--font-mono);
+        font-size: 38px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        color: #fafafa;
+        white-space: nowrap;
+      }
+
+      .b2-link-url--gold {
+        color: #ffd60a;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="cta-stage">
+      <!-- BEAT 1 (0.00-7.68s) -->
+      <section class="cta-beat is-active" id="beat-1">
+        <div class="b1-wrap">
+          <h1 class="b1-headline">
+            <span class="marker-solid">
+              <span class="marker-solid__base">Apache-2.0</span>
+              <span class="marker-solid__overlay" id="apache-sweep" aria-hidden="true">Apache-2.0</span>
+            </span>
+            Open Source
+          </h1>
+
+          <div class="spec-list">
+            <div class="spec-row" id="srow-0">
+              <div class="spec-key">Windows 11</div>
+              <div class="spec-val">
+                Live desktop sign-off <span class="spec-mono">(.exe &middot; SHA-256)</span>
+              </div>
+            </div>
+
+            <div class="spec-row" id="srow-1">
+              <div class="spec-key">macOS &amp; Linux</div>
+              <div class="spec-val">
+                Test-covered desktop &amp; headless builds <span class="spec-mono">(.dmg &middot; .AppImage)</span>
+              </div>
+            </div>
+
+            <div class="spec-row" id="srow-2">
+              <div class="spec-key">Your Models</div>
+              <div class="spec-val">
+                10+ official CLIs, ACP runtimes, 11 provider families &amp; local Ollama
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- BEAT 2 (7.68-14.733s): 0ms hard cut -->
+      <section class="cta-beat" id="beat-2">
+        <div class="b2-grid">
+          <div class="b2-left">
+            <h2 class="b2-heading">Name your assistant</h2>
+            <p class="b2-sub">Any name. Any wake word. Your models.</p>
+            <div class="b2-input">
+              <span id="typed-name"></span><span class="b2-caret" id="name-caret"></span>
+            </div>
+          </div>
+
+          <div class="b2-divider"></div>
+
+          <div class="b2-right">
+            <div data-dodaios-logo data-logo-size="44" data-logo-variant="flat-gold"></div>
+
+            <div class="b2-link-group">
+              <span class="b2-link-label">Source &amp; releases</span>
+              <span class="b2-link-url">github.com/Dodaios/Dodaios</span>
+            </div>
+
+            <div class="b2-link-group">
+              <span class="b2-link-label">Docs &amp; installers</span>
+              <span class="b2-link-url b2-link-url--gold">dodaios.ai</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+        const beat1 = document.getElementById("beat-1");
+        const beat2 = document.getElementById("beat-2");
+        const apacheSweep = document.getElementById("apache-sweep");
+        const rows = [0, 1, 2].map((i) => document.getElementById("srow-" + i));
+        const typedNameEl = document.getElementById("typed-name");
+        const nameCaretEl = document.getElementById("name-caret");
+
+        window.registerScene(function (t, duration, cfg) {
+          const dur = Math.max(4.0, duration || 14.733);
+          const scale = dur / 14.733;
+          const splitAt = cfg.splitAt != null ? Number(cfg.splitAt) : 7.68 * scale;
+
+          const isBeat1 = t < splitAt;
+          beat1.classList.toggle("is-active", isBeat1);
+          beat2.classList.toggle("is-active", !isBeat1);
+
+          if (isBeat1) {
+            MC.applyHighlightBar(apacheSweep, t, 0.72 * scale, splitAt, 0.233, 0.2);
+            const rowStarts = [2.15 * scale, 4.15 * scale, 5.45 * scale];
+            for (let i = 0; i < rows.length; i++) {
+              const p = MC.EASE_SMOOTH(MC.remap(t, rowStarts[i], rowStarts[i] + 0.28));
+              rows[i].style.opacity = p.toFixed(3);
+              rows[i].style.transform =
+                "translate3d(0, " + MC.lerp(10, 0, p).toFixed(2) + "px, 0)";
+            }
+          } else {
+            const lt = t - splitAt;
+            const name = "Nova";
+            typedNameEl.textContent = MC.typedSlice(name, lt, 0.35, 1.15);
+            const isTyping = lt >= 0.35 && lt <= 1.15;
+            nameCaretEl.style.opacity = MC.caretVisible(lt, isTyping) ? "1" : "0";
+          }
+
+          return "s22:" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>

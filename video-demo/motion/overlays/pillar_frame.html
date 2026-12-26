@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en" class="overlay-transparent">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Dodaios Overlay — Scene 03 Pillar Frame Mask</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      html,
+      body {
+        background: transparent !important;
+      }
+
+      .pillar-frame-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: transparent;
+      }
+
+      .pillar-mask-svg {
+        position: absolute;
+        inset: 0;
+        width: 1920px;
+        height: 1080px;
+        z-index: 1;
+        pointer-events: none;
+      }
+
+      .pillar-frame-title {
+        position: absolute;
+        top: 28px;
+        left: 112px;
+        right: 112px;
+        text-align: center;
+        font-family: var(--font-sans);
+        font-size: 52px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        line-height: 1.08;
+        color: #fafafa;
+        z-index: 10;
+      }
+    </style>
+  </head>
+  <body class="overlay-transparent">
+    <div class="pillar-frame-stage">
+      <!-- Flat matte #0A0A0A surround with exact 16:9 transparent cutout:
+           x=112, y=102, w=1696, h=954 (88.3% width), rx=16, ZERO border stroke, ZERO glow -->
+      <svg class="pillar-mask-svg" viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg">
+        <path
+          fill="#0A0A0A"
+          fill-rule="evenodd"
+          d="M 0 0 H 1920 V 1080 H 0 Z M 128 102 H 1792 A 16 16 0 0 1 1808 118 V 1040 A 16 16 0 0 1 1792 1056 H 128 A 16 16 0 0 1 112 1040 V 118 A 16 16 0 0 1 128 102 Z"
+        />
+      </svg>
+
+      <h1 class="pillar-frame-title" id="pillar-title">Agentic IDE &amp; Team Threads</h1>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const titleEl = document.getElementById("pillar-title");
+
+        const DEFAULT_TITLES = {
+          pillar_01: "Agentic IDE & Team Threads",
+          pillar_02: "Independent Run Verification",
+          pillar_03: "SQLite Memory Vault",
+          pillar_04: "Measured Self-Improvement",
+          pillar_05: "Native Offline Nodes",
+        };
+
+        window.registerScene(function (_t, _duration, cfg) {
+          const key = cfg && cfg.pillar ? String(cfg.pillar) : "pillar_01";
+          const text =
+            cfg && cfg.title != null
+              ? String(cfg.title)
+              : DEFAULT_TITLES[key] || DEFAULT_TITLES.pillar_01;
+          titleEl.textContent = text;
+          return "pillar:" + key + ":" + text;
+        });
+      })();
+    </script>
+  </body>
+</html>
