@@ -60,7 +60,9 @@ points and the shares stay on the Self-improvement page, one click away.
 - **Learned** (the fast clock): memories and notes from reviewed
   conversations, Folio's lessons and checks. They apply from the moment they
   are written. The book offers no button for them; forgetting a memory stays
-  on the assistant's profile.
+  on the assistant's profile. A Folio check or lesson that Folio archived
+  (a check that kept failing, a lesson whose runs ended worse with it than
+  without it) reads `archived`.
 - **Changed** (the slow clock): builds that went on trial or were kept, and
   the self-change registry's learned changes (settings, coding rules, notes the
   assistant wrote for itself). Each went through a record that keeps the earlier

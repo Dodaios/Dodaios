@@ -1,0 +1,429 @@
+"""Folio's lessons: their scope, their use count and the place they earn (#2350).
+
+``dodaios/folio/lesson_worth.py`` and the lessons of ``dodaios/folio/store.py``.
+The world-scale property (a misleading note loses its place, a good one keeps
+it) is a scenario of the simulated world (``test_folio_world_scenarios.py``);
+these tests pin each rule on its own. No model, no network.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from dodaios.folio import investigate as inv
+from dodaios.folio import lesson_worth
+from dodaios.folio.lesson_worth import MIN_RUNS, Worth
+from dodaios.folio.store import FolioStore, Lesson, Proposal, Run
+from dodaios.learning_book import loops
+from tests.unit.self_build.code_sandbox import sandbox
+
+from .world import World, make_world
+
+ISSUE_FIX = "issue/fix/1"
+SCOUT_FIX = "scout/fix/1"
+
+
+def _store(tmp_path: Path, *, fts: bool = True) -> FolioStore:
+    store = FolioStore(tmp_path / "folio.db")
+    if not fts:
+        store._fts = False  # a SQLite without FTS5 matches by LIKE
+    elif not store._fts:
+        pytest.skip("this SQLite has no FTS5")
+    return store
+
+
+def _proposal(store: FolioStore, source: str = "issue", kind: str = "fix") -> Proposal:
+    added = store.add_proposal(
+        Proposal(
+            id="",
+            project="p",
+            source=source,
+            kind=kind,
+            title=f"{source} {kind} {len(store.proposals(limit=10_000))}",
+            prompt="Make the parser handle empty input.",
+            level=1,
+        )
+    )
+    assert added is not None
+    return added
+
+
+def _ended(store: FolioStore, proposal: Proposal, *, clean: bool, held: list[int] | None) -> Run:
+    """A run of ``proposal`` that merged as built (``clean``) or failed, whose prompts held
+    ``held`` (``None``: a run from before Folio wrote that down)."""
+    run = store.open_run(proposal, 2)
+    data: dict[str, Any] = {} if held is None else {"lessons": held}
+    return store.save_run(run, state="merged" if clean else "failed", **data)
+
+
+def _lesson(store: FolioStore, text: str, *, cell: str = ISSUE_FIX) -> Lesson:
+    store.add_lesson("p", text, cell=cell)
+    return store.lesson_rows("p", limit=1)[0]
+
+
+# ------------------------------------------------------------------ scope
+
+
+def test_a_lesson_takes_the_cell_of_the_run_it_came_from(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    run = store.open_run(_proposal(store, "scout", "test"), 2)
+    store.add_lesson("p", "Parser: the tests of the tokenizer failed", run=run.id)
+    store.add_lesson("p", "Folio missed its own goal for level 2")
+    store.add_lesson("p", "Parser: a run from a run that is gone", run="gone")
+    cells = {row["text"][:12]: (row["cell"], row["runs"]) for row in store.lessons("p")}
+    assert cells["Parser: the "] == ("scout/test/1", [run.id])
+    assert cells["Folio missed"] == ("", []), "no run taught it: it applies to the project"
+    assert cells["Parser: a ru"] == ("", ["gone"])
+
+
+@pytest.mark.parametrize("fts", [True, False])
+def test_a_lesson_is_preferred_inside_its_cell(tmp_path: Path, fts: bool) -> None:
+    store = _store(tmp_path, fts=fts)
+    store.add_lesson("p", "Parser rewrite: the tokenizer tests failed", cell=ISSUE_FIX)
+    store.add_lesson("p", "Parser speed: the tokenizer cache was stale", cell=SCOUT_FIX)
+    store.add_lesson("p", "Folio missed its goal: tokenizer work kept failing", cell="")
+    words = "Speed up the tokenizer"
+
+    # Its own cell's lesson, and nothing from elsewhere while one of its own matches.
+    assert store.recall("p", words, cell=ISSUE_FIX) == [
+        "Parser rewrite: the tokenizer tests failed"
+    ]
+    assert store.recall("p", words, cell=SCOUT_FIX) == [
+        "Parser speed: the tokenizer cache was stale"
+    ]
+    # A cell with no lesson of its own that matches is offered the rest of the project.
+    assert sorted(store.recall("p", words, cell="idea/fix/1")) == [
+        "Folio missed its goal: tokenizer work kept failing",
+        "Parser rewrite: the tokenizer tests failed",
+        "Parser speed: the tokenizer cache was stale",
+    ]
+    # A lesson of the project (no cell) is outside every cell.
+    assert store.recall("p", "tokenizer work", cell=ISSUE_FIX) == [
+        "Parser rewrite: the tokenizer tests failed"
+    ]
+
+
+@pytest.mark.parametrize("fts", [True, False])
+def test_an_archived_lesson_is_not_offered(tmp_path: Path, fts: bool) -> None:
+    store = _store(tmp_path, fts=fts)
+    first = _lesson(store, "Parser rewrite: the tokenizer tests failed")
+    _lesson(store, "Parser rewrite: the tokenizer was rewritten from scratch")
+    assert store.archive_lesson(first.id, Worth().to_json(), 5)
+    assert not store.archive_lesson(first.id, Worth().to_json(), 6), "archived once"
+    assert store.recall("p", "tokenizer", cell=ISSUE_FIX) == [
+        "Parser rewrite: the tokenizer was rewritten from scratch"
+    ]
+    # Never deleted: it stays, with when it was archived.
+    (kept,) = [row for row in store.lessons("p") if row["id"] == str(first.id)]
+    assert kept["state"] == "archived" and kept["archived_ms"] == 5
+    assert [row["text"] for row in store.lessons("p", state="active")] == [
+        "Parser rewrite: the tokenizer was rewritten from scratch"
+    ]
+
+
+# ------------------------------------------------------------------ uses
+
+
+def test_offered_counts_each_prompt_and_the_run_keeps_what_it_held(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    one, two = _lesson(store, "first"), _lesson(store, "second")
+    run = store.open_run(_proposal(store), 2)
+    store.offered(run, [one.id, two.id])
+    store.offered(run, [one.id])  # the run's coding thread was opened again
+    other = store.open_run(_proposal(store), 2)
+    store.offered(other, [])
+
+    uses = {row["text"]: row["uses"] for row in store.lessons("p")}
+    assert uses == {"first": 2, "second": 1}
+    assert store.run(run.id).data["lessons"] == sorted([one.id, two.id])  # type: ignore[union-attr]
+    # A prompt that held no lesson is written down too: the run counts as one without.
+    assert store.run(other.id).data["lessons"] == []  # type: ignore[union-attr]
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    return make_world(tmp_path, monkeypatch)
+
+
+async def _one_run(world: World, tmp_path: Path) -> tuple[str, Lesson]:
+    """A confirmed project in mode 2 with one proposal and a lesson of its cell."""
+    key = world.add(sandbox(tmp_path), threads=3)
+    await world.folio.sync()
+    await world.folio.confirm()
+    await world.folio.set_project(key, mode=2)
+    world.store.add_proposal(
+        Proposal(
+            id="",
+            project=key,
+            source="scout",
+            kind="feature",
+            title="Add a mul function",
+            prompt="Add mul(a, b) next to add in calc.py, with a test.",
+            dedupe="mul",
+        )
+    )
+    for project in world.store.projects():
+        world.store.set_project(project.key, scouted_ms=10**15)  # the scouts stay out of it
+    world.store.add_lesson(
+        key, "Add a mul function: the calc tests were not run", cell="scout/feature/1"
+    )
+    return key, world.store.lesson_rows(key, limit=1)[0]
+
+
+def _uses(world: World, key: str, lesson: Lesson) -> int:
+    return next(row.uses for row in world.store.lesson_rows(key) if row.id == lesson.id)
+
+
+async def test_a_use_is_counted_once_the_prompt_was_sent(world: World, tmp_path: Path) -> None:
+    key, lesson = await _one_run(world, tmp_path)
+    await world.folio.tick()
+    await world.finish_runs()
+
+    (run,) = world.store.runs()
+    assert lesson.text in world.thread.sent[0]
+    assert run.data["lessons"] == [lesson.id]
+    assert _uses(world, key, lesson) == 1
+
+
+async def test_no_use_is_counted_when_the_prompt_never_reached_the_agent(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key, lesson = await _one_run(world, tmp_path)
+
+    async def unreachable(session_id: str, text: str) -> str:
+        raise ConnectionError("the coding CLI is not there")
+
+    monkeypatch.setattr(world.thread, "send", unreachable)
+    await world.folio.tick()
+    await world.finish_runs()
+
+    (run,) = world.store.runs()
+    assert "lessons" not in run.data, "the prompt never reached an agent"
+    assert _uses(world, key, lesson) == 0
+
+
+async def test_the_idea_step_is_never_given_an_archived_lesson(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key, archived = await _one_run(world, tmp_path)
+    world.store.add_lesson(key, "Add a mul function: write the tests last", cell="scout/feature/1")
+    assert world.store.archive_lesson(archived.id, Worth(1, 9, 6, 9).to_json(), 77)
+    engine = world.folio._research  # noqa: SLF001 - the idea step Folio itself runs
+    asked: dict[str, Any] = {}
+
+    async def model(instruction: str, data: Any) -> dict[str, Any]:
+        asked[instruction] = data
+        return {}  # no question: the step ends without a model or the network
+
+    monkeypatch.setattr(engine, "ask", model)
+    project = world.store.project(key)
+    assert project is not None
+    await engine.discover(project, "rev", [], [])
+
+    # What the model is asked to find a question from: the active lesson, not the archived one.
+    context = asked[inv.QUESTION]["context"]
+    assert "write the tests last" in context
+    assert archived.text not in context
+    assert _uses(world, key, archived) == 0, "the idea step counts no use"
+
+
+# ------------------------------------------------------------------ worth
+
+
+def _run(rid: str, *, at: int, clean: bool, held: list[int] | None, state: str = "") -> Run:
+    data: dict[str, Any] = {} if held is None else {"lessons": held}
+    ended = state or ("merged" if clean else "failed")
+    return Run(id=rid, proposal="x", project="p", state=ended, data=data, started_ms=at)
+
+
+def test_worth_counts_runs_with_it_and_without_it() -> None:
+    lesson = Lesson(id=7, project="p", text="t", ts_ms=100, run="origin", cell=ISSUE_FIX)
+    runs = [
+        _run("origin", at=90, clean=False, held=None),  # the run it came from: left out
+        _run("before-1", at=10, clean=True, held=None),  # before it existed: without
+        _run("before-2", at=20, clean=False, held=[]),
+        _run("with-1", at=110, clean=False, held=[7]),
+        _run("with-2", at=120, clean=True, held=[3, 7]),
+        _run("not-shown", at=130, clean=True, held=[3]),  # not retrieved: without
+        _run("unknown", at=140, clean=True, held=None),  # after it, nothing written: neither
+        _run("open", at=150, clean=True, held=[7], state="building"),  # not settled
+        _run("held", at=160, clean=True, held=[7], state="stopped"),  # stopped: not an end
+    ]
+    found = lesson_worth.worth(lesson, runs)
+    assert found == Worth(clean_with=1, runs_with=2, clean_without=2, runs_without=3)
+    assert found.to_json() == {
+        "verdict": "too_few",
+        "with": {"clean": 1, "of": 2},
+        "without": {"clean": 2, "of": 3},
+        "needed": MIN_RUNS,
+    }
+    # A merge the person changed first is not "as built".
+    corrected = _run("corrected", at=170, clean=True, held=[7])
+    corrected.data["corrected"] = True
+    assert lesson_worth.worth(lesson, [corrected]).clean_with == 0
+
+
+@pytest.mark.parametrize(
+    ("counts", "verdict"),
+    [
+        ((1, MIN_RUNS - 1, 20, 20), "too_few"),  # far worse, but too few runs with it
+        ((0, 20, 7, MIN_RUNS - 1), "too_few"),  # too few runs without it
+        ((1, MIN_RUNS, 6, MIN_RUNS), "worse"),  # 1 of 8 against 6 of 8
+        ((3, MIN_RUNS, 5, MIN_RUNS), "unclear"),  # 3 of 8 against 5 of 8: chance does that
+        ((9, 20, 12, 20), "unclear"),
+        ((6, MIN_RUNS, 1, MIN_RUNS), "better"),
+        ((4, 20, 10, 20), "worse"),
+    ],
+)
+def test_the_verdict(counts: tuple[int, int, int, int], verdict: str) -> None:
+    assert Worth(*counts).verdict == verdict
+
+
+def test_worse_means_rarer_than_once_in_20_by_chance() -> None:
+    # 1 of 8 against 5 of 8: by chance about once in 20 (0.0594): not yet.
+    assert Worth(1, 8, 5, 8).verdict == "unclear"
+    assert lesson_worth._lower_tail(1, 8, 5, 8) == pytest.approx(0.0594, abs=1e-4)
+    # 1 of 9 against 6 of 9: about once in 40 (0.0249): worse.
+    assert Worth(1, 9, 6, 9).verdict == "worse"
+    assert lesson_worth._lower_tail(1, 9, 6, 9) == pytest.approx(0.0249, abs=1e-4)
+
+
+def _record(
+    store: FolioStore, lesson: Lesson, *, with_clean: int, with_runs: int, clean: int, runs: int
+) -> None:
+    """Settled runs of the lesson's cell after it existed: some whose prompt held it, the
+    others whose prompt did not."""
+    for n in range(with_runs):
+        _ended(store, _proposal(store), clean=n < with_clean, held=[lesson.id])
+    for n in range(runs):
+        _ended(store, _proposal(store), clean=n < clean, held=[])
+
+
+def _review(store: FolioStore) -> bool:
+    runs = store.runs(project="p", limit=10_000)
+    proposals = store.proposals(project="p", limit=10_000)
+    return lesson_worth.review(store, "p", runs, proposals, 1234)
+
+
+def _used(store: FolioStore, lesson: Lesson, times: int) -> None:
+    for _ in range(times):
+        store.offered(store.open_run(_proposal(store, "idea"), 2), [lesson.id])
+
+
+def test_a_worse_record_at_the_stated_count_archives_the_lesson(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    _record(store, lesson, with_clean=1, with_runs=MIN_RUNS, clean=7, runs=MIN_RUNS)
+    _used(store, lesson, MIN_RUNS)
+
+    assert _review(store) is True
+    (row,) = store.lessons("p")
+    assert row["state"] == "archived" and row["archived_ms"] == 1234
+    assert row["worth"] == {
+        "verdict": "worse",
+        "with": {"clean": 1, "of": MIN_RUNS},
+        "without": {"clean": 7, "of": MIN_RUNS},
+        "needed": MIN_RUNS,
+    }
+    assert _review(store) is False, "an archived lesson is not judged again"
+
+
+def test_with_too_few_runs_nothing_is_archived(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    # Every run with it failed, every run without it merged: but one run too few with it.
+    _record(store, lesson, with_clean=0, with_runs=MIN_RUNS - 1, clean=20, runs=20)
+    _used(store, lesson, MIN_RUNS)
+    assert _review(store) is False
+    assert store.lessons("p")[0]["state"] == "active"
+
+
+def test_a_worse_record_within_chance_keeps_the_lesson(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    _record(store, lesson, with_clean=3, with_runs=MIN_RUNS, clean=5, runs=MIN_RUNS)
+    _used(store, lesson, MIN_RUNS)
+    assert _review(store) is False
+    assert store.lessons("p")[0]["state"] == "active"
+
+
+def test_only_runs_of_the_lessons_cell_count(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    _record(store, lesson, with_clean=1, with_runs=MIN_RUNS, clean=0, runs=0)
+    # Runs of another kind of work that did not read it merged: they say nothing about it.
+    for _ in range(MIN_RUNS):
+        _ended(store, _proposal(store, "scout"), clean=True, held=[])
+    _used(store, lesson, MIN_RUNS)
+    assert _review(store) is False
+    assert store.lessons("p")[0]["state"] == "active"
+
+
+async def test_get_api_folio_shows_an_archived_lesson_with_its_counts(
+    world: World, tmp_path: Path
+) -> None:
+    key, lesson = await _one_run(world, tmp_path)
+    world.store.add_lesson(key, "Add a mul function: write the tests last", cell="scout/feature/1")
+    world.store.archive_lesson(lesson.id, Worth(1, 9, 6, 9).to_json(), 77)
+
+    page = await world.folio.overview()
+    shown = {row["id"]: row for row in page["lessons"]}
+    archived = shown[str(lesson.id)]
+    assert archived["state"] == "archived" and archived["archived_ms"] == 77
+    assert archived["worth"]["verdict"] == "worse"
+    assert archived["worth"]["with"] == {"clean": 1, "of": 9}
+    assert archived["worth"]["without"] == {"clean": 6, "of": 9}
+    (active,) = [row for row in page["lessons"] if row["state"] == "active"]
+    # An active one carries its worth as it stands: too few runs to say yet.
+    assert active["worth"] == {
+        "verdict": "too_few",
+        "with": {"clean": 0, "of": 0},
+        "without": {"clean": 0, "of": 0},
+        "needed": MIN_RUNS,
+    }
+    assert active["uses"] == 0 and active["cell"] == "scout/feature/1"
+
+
+def test_the_learning_book_reads_an_archived_lesson_as_archived() -> None:
+    rows = [
+        {"id": "1", "project": "p", "text": "kept", "ts_ms": 1, "state": "active"},
+        {"id": "2", "project": "p", "text": "gone", "ts_ms": 2, "state": "archived"},
+    ]
+    read = loops.folio({"lessons": rows})
+    states = {entry["what"]: entry["state"] for entry in read.entries}
+    assert states == {"kept": "in_effect", "gone": "archived"}
+
+
+# ------------------------------------------------------------------ a file from before
+
+
+def test_a_file_from_before_lessons_had_a_cell_takes_it_from_their_runs(tmp_path: Path) -> None:
+    path = tmp_path / "folio.db"
+    store = FolioStore(path)
+    run = store.open_run(_proposal(store, "scout", "docs"), 2)
+    store.close()
+    old = sqlite3.connect(path)
+    old.execute("DROP TABLE lessons")
+    old.execute(
+        "CREATE TABLE lessons (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL,"
+        " run TEXT NOT NULL DEFAULT '', ts_ms INTEGER NOT NULL, text TEXT NOT NULL,"
+        " kind TEXT NOT NULL DEFAULT 'warning', finding TEXT NOT NULL DEFAULT '')"
+    )
+    old.execute(
+        "INSERT INTO lessons (project, run, ts_ms, text) VALUES ('p', ?, 1, 'Docs: it failed')",
+        (run.id,),
+    )
+    old.execute("INSERT INTO lessons (project, ts_ms, text) VALUES ('p', 2, 'A goal missed')")
+    old.commit()
+    old.close()
+
+    again = FolioStore(path)
+    rows = {row["text"]: row for row in again.lessons("p")}
+    assert rows["Docs: it failed"]["cell"] == "scout/docs/1"
+    assert rows["A goal missed"]["cell"] == ""
+    assert {row["state"] for row in rows.values()} == {"active"}
+    assert {row["uses"] for row in rows.values()} == {0}

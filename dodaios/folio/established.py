@@ -15,7 +15,7 @@ Only facts Folio holds go into it, and no model is asked:
 * the number Folio measured itself before an experiment's run.
 
 When none of these is there, nothing is written. A lesson of this kind is found
-by the same word search as a warning (``store.recall``) and is shown to a later
+by the same word search as a warning (``store.offer``) and is shown to a later
 coding agent under a heading of its own (``builder.compose_prompt``). The entry
 of a declined run also carries the proposal's title as its *finding*: a later
 proposal for the same finding is not stored again (``store.settled``).

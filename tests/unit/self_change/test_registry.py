@@ -200,6 +200,7 @@ def test_nothing_can_approve_a_change_not_even_one_an_earlier_version_left(world
     "surface,target,after,paths",
     [
         (Surface.CODE, "dodaios/trust/audit.py", "x\n", ("dodaios/trust/audit.py",)),
+        (Surface.CODE, "dodaios/folio/lesson_worth.py", "x\n", ("dodaios/folio/lesson_worth.py",)),
         (
             Surface.CODE,
             "tests/eval/lead_routing/scoring.py",

@@ -56,7 +56,7 @@ class Research:
             threads=threads,
             known=known,
             team=team,
-            lessons=[x["text"] for x in self.store.lessons(project.key, limit=12)],
+            lessons=[x["text"] for x in self.store.lessons(project.key, limit=12, state="active")],
         )
         outside_in = bool(
             self.store.meta(key) or (earlier and not earlier[0].data.get("outside_in"))

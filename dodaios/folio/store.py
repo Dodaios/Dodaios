@@ -14,7 +14,8 @@
 | ``meta`` | single values: paused, the first visit, holds |
 
 No embeddings and no vector index: look-ups are by project, by path prefix and
-by words.
+by words. A lesson also holds the cell it applies to, how many prompts held it
+and whether it is still offered (``lesson_worth.py``).
 
 The table ``charters`` is in this file too, but belongs to :mod:`.charter`, which
 creates and reads it on its own connection.
@@ -120,7 +121,12 @@ CREATE TABLE IF NOT EXISTS lessons (
     ts_ms   INTEGER NOT NULL,
     text    TEXT NOT NULL,
     kind    TEXT NOT NULL DEFAULT 'warning',
-    finding TEXT NOT NULL DEFAULT ''
+    finding TEXT NOT NULL DEFAULT '',
+    cell    TEXT NOT NULL DEFAULT '',
+    uses    INTEGER NOT NULL DEFAULT 0,
+    state   TEXT NOT NULL DEFAULT 'active',
+    archived_ms INTEGER NOT NULL DEFAULT 0,
+    worth   TEXT NOT NULL DEFAULT '{}'
 );
 CREATE TABLE IF NOT EXISTS rests (
     project   TEXT NOT NULL,
@@ -177,12 +183,32 @@ _FTS: Final[str] = (
 #: A lesson is a ``warning`` (what went wrong) or ``established`` (what a run that did not
 #: merge still reached or showed).
 LESSON_KINDS: Final[tuple[str, ...]] = ("warning", "established")
-#: Columns a ``folio.db`` from before the second kind lacks. Each is added by name when it
-#: is missing, so this step has no number and no place in an order of steps.
+#: Columns a ``folio.db`` from before the second kind, or before lessons had a scope, a use
+#: count and a state, lacks. Each is added by name when it is missing, so this step has no
+#: number and no place in an order of steps.
 _LESSON_ADDED: Final[dict[str, str]] = {
     "kind": "TEXT NOT NULL DEFAULT 'warning'",
     "finding": "TEXT NOT NULL DEFAULT ''",
+    "cell": "TEXT NOT NULL DEFAULT ''",
+    "uses": "INTEGER NOT NULL DEFAULT 0",
+    "state": "TEXT NOT NULL DEFAULT 'active'",
+    "archived_ms": "INTEGER NOT NULL DEFAULT 0",
+    "worth": "TEXT NOT NULL DEFAULT '{}'",
 }
+#: A lesson is offered to coding agents while ``active``; an ``archived`` one never again.
+LESSON_ACTIVE: Final[str] = "active"
+LESSON_ARCHIVED: Final[str] = "archived"
+_LESSON_COLS: Final[str] = (
+    "id, project, run, ts_ms, text, kind, finding, cell, uses, state, archived_ms, worth"
+)
+#: The same columns, named by table, for a query that joins ``lessons_fts``.
+_LESSON_COLS_JOINED: Final[str] = ", ".join(f"lessons.{c.strip()}" for c in _LESSON_COLS.split(","))
+#: The cell of the proposal a lesson's run started from, in SQL: the same words as
+#: :func:`scope`. Used once, for the lessons of a file from before lessons had a cell.
+_RUN_CELL: Final[str] = (
+    "SELECT p.source || '/' || p.kind || '/' || p.level FROM runs r"
+    " JOIN proposals p ON p.id = r.proposal WHERE r.id = lessons.run"
+)
 #: An established entry also names the files and checks behind it, so it may be longer.
 _LESSON_CHARS: Final[dict[str, int]] = {"warning": 600, "established": 900}
 #: Two titles name the same finding when they share at least this many plain words ...
@@ -399,6 +425,50 @@ class Goal:
     reason: dict[str, Any] = field(default_factory=dict)
 
 
+def scope(source: str, kind: str, level: int) -> str:
+    """A cell (``record.py``) as one word, ``"source/kind/level"``: where a lesson was
+    learned, and so where it applies."""
+    return f"{source}/{kind}/{level}"
+
+
+@dataclass(frozen=True, slots=True)
+class Lesson:
+    """One lesson as Folio keeps it (``lessons``, ``lesson_worth.py``)."""
+
+    id: int
+    project: str
+    text: str
+    ts_ms: int
+    #: One of :data:`LESSON_KINDS`.
+    kind: str = "warning"
+    #: The run it came from; empty for a lesson no run taught (a missed goal's).
+    run: str = ""
+    #: The cell it was learned in (:func:`scope`); empty when it applies to the project.
+    cell: str = ""
+    #: How many prompts sent to a coding agent held it.
+    uses: int = 0
+    #: :data:`LESSON_ACTIVE` or :data:`LESSON_ARCHIVED`.
+    state: str = LESSON_ACTIVE
+    archived_ms: int = 0
+    #: The counts it was archived with (``lesson_worth.Worth.to_json``); empty while active.
+    worth: dict[str, Any] = field(default_factory=dict)
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "project": self.project,
+            "text": self.text,
+            "ts_ms": self.ts_ms,
+            "kind": self.kind,
+            "cell": self.cell,
+            "runs": [self.run] if self.run else [],
+            "uses": self.uses,
+            "state": self.state,
+            "archived_ms": self.archived_ms,
+            "worth": dict(self.worth),
+        }
+
+
 @dataclass(slots=True)
 class Investigation:
     id: str
@@ -432,11 +502,18 @@ class FolioStore:
         self._conn.commit()
 
     def _add_lesson_columns(self) -> None:
-        """A file from before lessons had a kind gets the columns; its lessons are warnings."""
+        """A file from before lessons had a kind gets the columns; its lessons are warnings.
+        A file from before lessons had a cell gets each lesson's cell from the run it came
+        from, once; a lesson no run taught applies to the whole project, as before. Every
+        lesson starts active and unused: what was in earlier prompts was never written."""
         have = {str(row[1]) for row in self._conn.execute("PRAGMA table_info(lessons)")}
         for name, declared in _LESSON_ADDED.items():
             if name not in have:
                 self._conn.execute(f"ALTER TABLE lessons ADD COLUMN {name} {declared}")
+        if "cell" not in have:
+            self._conn.execute(
+                f"UPDATE lessons SET cell = COALESCE(({_RUN_CELL}), '') WHERE run != ''"  # noqa: S608 - fixed clause
+            )
 
     def _adopt_declined(self) -> None:
         """Before ``declined`` existed, a run whose agent changed nothing was written down as
@@ -1225,20 +1302,31 @@ class FolioStore:
     # ------------------------------------------------------------ lessons
 
     def add_lesson(
-        self, project: str, text: str, *, run: str = "", kind: str = "warning", finding: str = ""
+        self,
+        project: str,
+        text: str,
+        *,
+        run: str = "",
+        kind: str = "warning",
+        finding: str = "",
+        cell: str | None = None,
     ) -> None:
         """Keep a lesson. ``kind`` is one of :data:`LESSON_KINDS`; ``finding`` is the title of
-        the proposal an established entry settles (no later proposal for it is stored)."""
+        the proposal an established entry settles (no later proposal for it is stored).
+        ``cell`` is where it applies (:func:`scope`); left out, it is the cell of the proposal
+        ``run`` started from, and with no run the whole project."""
         if kind not in LESSON_KINDS:
             raise ValueError(f"unknown lesson kind: {kind}")
         text = " ".join(text.split())[: _LESSON_CHARS[kind]]
         if not text:
             return
         with self._lock:
+            if cell is None:
+                cell = self._cell_of_run(run)
             cursor = self._conn.execute(
-                "INSERT INTO lessons (project, run, ts_ms, text, kind, finding)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                (project, run, now_ms(), text, kind, " ".join(finding.split())[:200]),
+                "INSERT INTO lessons (project, run, ts_ms, text, kind, finding, cell)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (project, run, now_ms(), text, kind, " ".join(finding.split())[:200], cell),
             )
             if self._fts:
                 self._conn.execute(
@@ -1247,64 +1335,139 @@ class FolioStore:
                 )
             self._conn.commit()
 
-    def lessons(
-        self, project: str = "", limit: int = 30, *, kind: str = ""
-    ) -> list[dict[str, Any]]:
-        """The newest lessons, of both kinds unless ``kind`` names one."""
+    def _cell_of_run(self, run: str) -> str:
+        """The cell of the proposal ``run`` started from; ``""`` when there is none."""
+        if not run:
+            return ""
+        row = self._conn.execute(
+            "SELECT p.source, p.kind, p.level FROM runs r JOIN proposals p ON p.id = r.proposal"
+            " WHERE r.id = ?",
+            (run,),
+        ).fetchone()
+        return scope(str(row[0]), str(row[1]), int(row[2])) if row else ""
+
+    @staticmethod
+    def _lesson(row: Any) -> Lesson:
+        return Lesson(
+            id=int(row[0]),
+            project=str(row[1]),
+            run=str(row[2]),
+            ts_ms=int(row[3]),
+            text=str(row[4]),
+            kind=str(row[5]),
+            cell=str(row[7]),
+            uses=int(row[8]),
+            state=str(row[9]),
+            archived_ms=int(row[10]),
+            worth=_loads(row[11], {}),
+        )
+
+    def lesson_rows(
+        self,
+        project: str = "",
+        limit: int = 30,
+        *,
+        kind: str = "",
+        state: str = "",
+        min_uses: int = 0,
+    ) -> list[Lesson]:
+        """The newest lessons, of both kinds and states unless ``kind`` or ``state`` names
+        one; with ``min_uses``, only those that were in at least that many prompts."""
         where: list[str] = []
         args: list[Any] = []
-        if project:
-            where.append("project = ?")
-            args.append(project)
-        if kind:
-            where.append("kind = ?")
-            args.append(kind)
+        for column, value in (("project", project), ("kind", kind), ("state", state)):
+            if value:
+                where.append(f"{column} = ?")
+                args.append(value)
+        if min_uses:
+            where.append("uses >= ?")
+            args.append(int(min_uses))
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT id, project, text, ts_ms, kind FROM lessons{clause}"  # noqa: S608 - fixed clause, bound values
-                " ORDER BY id DESC LIMIT ?",
-                (*args, limit),
+                f"SELECT {_LESSON_COLS} FROM lessons{clause} ORDER BY id DESC LIMIT ?",  # noqa: S608 - fixed clause, bound values
+                (*args, int(limit)),
             ).fetchall()
-        return [
-            {
-                "id": str(r[0]),
-                "project": str(r[1]),
-                "text": str(r[2]),
-                "ts_ms": int(r[3]),
-                "kind": str(r[4]),
-            }
-            for r in rows
-        ]
+        return [self._lesson(r) for r in rows]
 
-    def recall(
-        self, project: str, words: str, limit: int = 4, *, kind: str = "warning"
-    ) -> list[str]:
-        """Lessons of one ``kind`` in ``project`` that share words with ``words``, best first."""
+    def lessons(
+        self, project: str = "", limit: int = 30, *, kind: str = "", state: str = ""
+    ) -> list[dict[str, Any]]:
+        """The newest lessons as plain data (:meth:`Lesson.to_json`), of both kinds and
+        states unless ``kind`` or ``state`` names one."""
+        rows = self.lesson_rows(project, limit, kind=kind, state=state)
+        return [lesson.to_json() for lesson in rows]
+
+    def offer(
+        self, project: str, words: str, limit: int = 4, *, kind: str = "warning", cell: str = ""
+    ) -> list[Lesson]:
+        """The active lessons of one ``kind`` a run of ``cell`` is shown: those of its own
+        cell that share words with ``words``, best first; only when none of its own cell
+        does, those of the rest of the project. An archived lesson is never offered."""
         terms = [w for w in _terms(words) if len(w) > 3][:12]
         if not terms:
             return []
         with self._lock:
-            if self._fts:
-                query = " OR ".join(f'"{t}"' for t in terms)
-                try:
-                    rows = self._conn.execute(
-                        "SELECT lessons_fts.text FROM lessons_fts"
-                        " JOIN lessons ON lessons.id = lessons_fts.rowid"
-                        " WHERE lessons_fts MATCH ? AND lessons_fts.project = ?"
-                        " AND lessons.kind = ? ORDER BY lessons_fts.rank LIMIT ?",
-                        (query, project, kind, int(limit)),
-                    ).fetchall()
-                    return [str(r[0]) for r in rows]
-                except sqlite3.OperationalError:  # an odd token broke the match query: use LIKE
-                    pass
-            likes = " OR ".join("text LIKE ?" for _ in terms)
-            rows = self._conn.execute(
-                f"SELECT text FROM lessons WHERE project = ? AND kind = ? AND ({likes})"  # noqa: S608 - fixed clause, bound values
-                " ORDER BY id DESC LIMIT ?",
-                (project, kind, *[f"%{t}%" for t in terms], int(limit)),
-            ).fetchall()
-        return [str(r[0]) for r in rows]
+            own = self._match(project, terms, kind, cell, own=True, limit=limit)
+            return own or self._match(project, terms, kind, cell, own=False, limit=limit)
+
+    def _match(
+        self, project: str, terms: list[str], kind: str, cell: str, *, own: bool, limit: int
+    ) -> list[Lesson]:
+        where = "lessons.kind = ? AND lessons.state = ? AND " + (
+            "lessons.cell = ?" if own else "lessons.cell != ?"
+        )
+        bound = (kind, LESSON_ACTIVE, cell)
+        if self._fts:
+            query = " OR ".join(f'"{t}"' for t in terms)
+            try:
+                rows = self._conn.execute(
+                    f"SELECT {_LESSON_COLS_JOINED} FROM lessons_fts"  # noqa: S608 - fixed clause, bound values
+                    " JOIN lessons ON lessons.id = lessons_fts.rowid"
+                    f" WHERE lessons_fts MATCH ? AND lessons_fts.project = ? AND {where}"
+                    " ORDER BY lessons_fts.rank LIMIT ?",
+                    (query, project, *bound, int(limit)),
+                ).fetchall()
+                return [self._lesson(r) for r in rows]
+            except sqlite3.OperationalError:  # an odd token broke the match query: use LIKE
+                pass
+        likes = " OR ".join("lessons.text LIKE ?" for _ in terms)
+        rows = self._conn.execute(
+            f"SELECT {_LESSON_COLS_JOINED} FROM lessons"  # noqa: S608 - fixed clause, bound values
+            f" WHERE lessons.project = ? AND {where} AND ({likes})"
+            " ORDER BY lessons.id DESC LIMIT ?",
+            (project, *bound, *[f"%{t}%" for t in terms], int(limit)),
+        ).fetchall()
+        return [self._lesson(r) for r in rows]
+
+    def recall(
+        self, project: str, words: str, limit: int = 4, *, kind: str = "warning", cell: str = ""
+    ) -> list[str]:
+        """The words of the lessons :meth:`offer` picks."""
+        return [lesson.text for lesson in self.offer(project, words, limit, kind=kind, cell=cell)]
+
+    def offered(self, run: Run, lessons: Sequence[int]) -> None:
+        """The prompt sent to the coding agent of ``run`` held ``lessons``: the use count of
+        each rises by one, and the run keeps which lessons its prompts held
+        (``data["lessons"]``, also when it held none). Called only once the prompt was
+        sent, so a count rises only for a lesson that was really in a prompt."""
+        held = sorted({*(int(x) for x in run.data.get("lessons") or ()), *map(int, lessons)})
+        with self._lock:
+            for lesson in lessons:
+                self._conn.execute("UPDATE lessons SET uses = uses + 1 WHERE id = ?", (lesson,))
+            self.save_run(run, lessons=held)
+
+    def archive_lesson(self, lesson: int, worth: dict[str, Any], stamp: int) -> bool:
+        """Take an active lesson out of every later prompt, with the counts that decided it.
+        It is never deleted and never offered again. True when it was active."""
+        with self._lock:
+            done = self._conn.execute(
+                "UPDATE lessons SET state = ?, archived_ms = ?, worth = ?"
+                " WHERE id = ? AND state = ?",
+                (LESSON_ARCHIVED, stamp, json.dumps(worth), int(lesson), LESSON_ACTIVE),
+            )
+            self._conn.commit()
+        return bool(done.rowcount)
 
     def settled(self, project: str, title: str) -> str:
         """The established entry that already answers a proposal with this title, or ``""``.

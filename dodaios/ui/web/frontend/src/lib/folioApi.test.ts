@@ -335,6 +335,18 @@ describe("normalizeOverview", () => {
     expect(odd.reason).toEqual({ code: "", guardrails: [], by: "" });
   });
 
+  it("reads whether a lesson is still put in front of a coding agent", () => {
+    const data = normalizeOverview({
+      lessons: [
+        { id: "1", project: "kiln", text: "kept", ts_ms: 1, state: "active" },
+        { id: "2", project: "kiln", text: "worse with it", ts_ms: 2, state: "archived" },
+        // An older backend says nothing about it: every lesson it had was in use.
+        { id: "3", project: "kiln", text: "older", ts_ms: 3 },
+      ],
+    });
+    expect(data.lessons.map((lesson) => lesson.state)).toEqual(["active", "archived", "active"]);
+  });
+
   it("reads the first answer, sent before the project library has been read", () => {
     const data = normalizeOverview({ first_visit: true, syncing: true, projects: [] });
     expect(data.syncing).toBe(true);
