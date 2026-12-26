@@ -512,6 +512,7 @@
         "fell": "got worse",
         "held": "held",
         "pending": "judged at the end",
+        "not_judged": "not judged, its window did not fill",
         "verdict": "{what}: {detail}"
       },
       "effect": {
@@ -527,6 +528,7 @@
         "source_off": "Given up: {name} no longer proposes from this source",
         "not_this_one": "Not this one, you said: {what}",
         "level_fell": "Replaced: the project fell below level {level}",
+        "level_fell_given_up": "Given up: the project fell below level {level}",
         "guardrail_fell": "Met, but a guardrail got worse"
       },
       "cause": {

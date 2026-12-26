@@ -512,6 +512,7 @@
         "fell": "empeoró",
         "held": "se mantuvo",
         "pending": "se juzga al final",
+        "not_judged": "sin juzgar, su ventana no se llenó",
         "verdict": "{what}: {detail}"
       },
       "effect": {
@@ -527,6 +528,7 @@
         "source_off": "Abandonada: {name} ya no propone desde esta fuente",
         "not_this_one": "Esta no, dijiste: {what}",
         "level_fell": "Sustituida: el proyecto bajó del nivel {level}",
+        "level_fell_given_up": "Abandonada: el proyecto bajó del nivel {level}",
         "guardrail_fell": "Cumplida, pero una barandilla empeoró"
       },
       "cause": {

@@ -284,8 +284,8 @@ function useRowLook(locale: string, page: ProjectPage) {
         };
       }
       case "cell": {
-        // An open goal that counts this kind of work's runs frames its cell.
-        const framing = framingGoal(page.goals, item.cell);
+        // An open goal frames the one cell its newest run lies in (`framedCell`).
+        const framing = framingGoal(page.goals, item.cell, page.record?.cells ?? []);
         return {
           icon: <StateGlyph state={cellState(item.cell)} />,
           state: "",

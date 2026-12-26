@@ -1209,25 +1209,51 @@ class FolioStore:
         stamp: int,
         *,
         reason: dict[str, Any] | None = None,
+        lesson: str = "",
     ) -> Goal:
         """Write an open goal's end: one of :data:`GOAL_ENDS`, its numbers and the reason.
 
         What it asked for and expected (metric, target, span, prediction, guardrails) is
         never written again. A goal that already ended keeps its end: it is returned as
         it was given, unchanged.
+
+        ``lesson``: the warning the end leaves (a missed goal's). It is kept in the same step
+        as the end, and the reason names it by id (``lesson``): a goal that already ended
+        leaves no lesson, and the page finds a goal's lesson whatever its words.
         """
         if state not in GOAL_ENDS:
             raise ValueError(f"not an end of a goal: {state!r}")
+        said = dict(reason or {})
+        taught = " ".join(lesson.split())[: _LESSON_CHARS["warning"]]
         with self._lock:
-            done = self._conn.execute(
-                "UPDATE goals SET state = ?, result = ?, reason = ?, settled_ms = ?"
-                " WHERE id = ? AND state = 'open'",
-                (state, json.dumps(result), json.dumps(reason or {}), stamp, goal.id),
-            )
-            self._conn.commit()
+            try:
+                if taught:
+                    cursor = self._conn.execute(
+                        "INSERT INTO lessons (project, run, ts_ms, text, kind)"
+                        " VALUES (?, '', ?, ?, 'warning')",
+                        (goal.project, now_ms(), taught),
+                    )
+                    said["lesson"] = str(cursor.lastrowid)
+                    if self._fts:
+                        self._conn.execute(
+                            "INSERT INTO lessons_fts (rowid, text, project) VALUES (?, ?, ?)",
+                            (cursor.lastrowid, taught, goal.project),
+                        )
+                done = self._conn.execute(
+                    "UPDATE goals SET state = ?, result = ?, reason = ?, settled_ms = ?"
+                    " WHERE id = ? AND state = 'open'",
+                    (state, json.dumps(result), json.dumps(said), stamp, goal.id),
+                )
+            except BaseException:
+                self._conn.rollback()  # neither the lesson nor the end is kept
+                raise
+            if done.rowcount:
+                self._conn.commit()
+            else:
+                self._conn.rollback()  # it had ended already: the lesson goes with nothing
         if done.rowcount:
             goal.state, goal.result, goal.settled_ms = state, dict(result), stamp
-            goal.reason = dict(reason or {})
+            goal.reason = said
         return goal
 
     def goal(self, goal_id: str) -> Goal | None:

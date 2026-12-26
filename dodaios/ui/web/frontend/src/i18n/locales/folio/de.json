@@ -512,6 +512,7 @@
         "fell": "schlechter geworden",
         "held": "gehalten",
         "pending": "wird am Ende beurteilt",
+        "not_judged": "nicht beurteilt, sein Fenster wurde nicht voll",
         "verdict": "{what}: {detail}"
       },
       "effect": {
@@ -527,6 +528,7 @@
         "source_off": "Aufgegeben: {name} schlägt aus dieser Quelle nichts mehr vor",
         "not_this_one": "Nicht dieses, hast du gesagt: {what}",
         "level_fell": "Ersetzt: das Projekt fiel unter Stufe {level}",
+        "level_fell_given_up": "Aufgegeben: das Projekt fiel unter Stufe {level}",
         "guardrail_fell": "Erreicht, aber eine Leitplanke wurde schlechter"
       },
       "cause": {

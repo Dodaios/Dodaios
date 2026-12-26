@@ -512,6 +512,7 @@
         "fell": "piorou",
         "held": "se manteve",
         "pending": "julgada no fim",
+        "not_judged": "não julgada, a janela não se completou",
         "verdict": "{what}: {detail}"
       },
       "effect": {
@@ -527,6 +528,7 @@
         "source_off": "Abandonada: {name} não propõe mais desta fonte",
         "not_this_one": "Esta não, você disse: {what}",
         "level_fell": "Substituída: o projeto caiu abaixo do nível {level}",
+        "level_fell_given_up": "Abandonada: o projeto caiu abaixo do nível {level}",
         "guardrail_fell": "Cumprida, mas uma salvaguarda piorou"
       },
       "cause": {

@@ -42,6 +42,33 @@ def _shown(store: FolioStore, goal: Goal, runs: list, proposals: list) -> dict:
     return found
 
 
+def _bare(ident: str, at: int = 100, kind: str = "nudges", subject: str = "") -> Goal:
+    """A goal of ``kind`` with nothing but what it asks, opened at ``at``."""
+    metric = {"nudges": "median_nudges", "level": "clean_runs", "source": "bad_proposals"}
+    return Goal(
+        id=ident,
+        project="k",
+        kind=kind,
+        subject=subject,
+        metric=metric[kind],
+        target=1,
+        span=4 if kind == "source" else 5,
+        unit="proposals" if kind == "source" else "runs",
+        opened_ms=at,
+    )
+
+
+def _settled_goals(store: FolioStore, count: int, *, pinned: bool) -> list[Goal]:
+    made = []
+    for n in range(count):
+        goal = store.open_goal(_bare(f"g{n:02d}", 100 + n))
+        store.settle_goal(goal, "met", {"counted": 5, "value": 1}, 1_000 + n)
+        if pinned:
+            store.mark_goal(goal, 2_000, pinned=True)
+        made.append(goal)
+    return made
+
+
 # ------------------------------------------------------------------ not this one
 
 
@@ -82,6 +109,70 @@ def test_not_this_one_needs_a_reason(tmp_path: Path) -> None:
     goal = _open(store, "level")
     assert goals.not_this_one(store, goal, " \n ", [], [proposal("p")], 2_000).state == "open"
     assert store.goal(goal.id) is not None and store.goal(goal.id).state == "open"  # type: ignore[union-attr]
+
+
+def test_a_refusal_covers_only_its_own_kind_and_subject(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    proposals = [proposal("p")]
+    goals.review(store, "k", [], proposals, 1_000)
+    goals.not_this_one(store, _open(store, "level"), "Not the level.", [], proposals, 1_100)
+    # Two scout proposals were discarded: the source goal opens beside the refused level goal.
+    scouted = [
+        *proposals,
+        proposal("s1", state="discarded", at=1_200),
+        proposal("s2", state="discarded", at=1_201),
+    ]
+    assert goals.review(store, "k", [], scouted, 1_300) is True
+    scout = _open(store, "source")
+    assert scout.subject == "scout"
+    assert [g.kind for g in store.goals("k", states=("open",))] == ["source"]
+
+    # "Not this one" to the scout goal leaves a goal for another source free to open.
+    goals.not_this_one(store, scout, "Scouting is fine.", [], scouted, 1_400)
+    ideas = [
+        *scouted,
+        proposal("i1", source="idea", state="discarded", at=1_500),
+        proposal("i2", source="idea", state="discarded", at=1_501),
+    ]
+    assert goals.review(store, "k", [], ideas, 1_600) is True
+    (idea,) = store.goals("k", states=("open",))
+    assert (idea.kind, idea.subject) == ("source", "idea")
+
+
+def test_a_refused_level_goal_leaves_no_goal_above_the_level_open(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    proposals = [proposal("p"), proposal("big", level=2)]
+    goals.review(store, "k", [], proposals, 100)
+    goals.not_this_one(store, _open(store, "level"), "Not level one.", [], proposals, 150)
+    # The project rises: the level-2 goal is not the one the person refused, so it opens.
+    risen = history("p", "ccc", start=200)
+    goals.review(store, "k", risen, proposals, 300)
+    high = _open(store, "level")
+    assert high.subject == "2"
+
+    # It falls back to level 1 while two sources have two discarded proposals each. The
+    # level-1 goal that would replace the level-2 one is refused: the level-2 goal can no
+    # longer be filled and ends, and two source goals take the two places.
+    fallen = [*risen, *history("big", "c", start=400), *history("p", "fff", start=410)]
+    bad = [
+        proposal("s1", state="discarded", at=420),
+        proposal("s2", state="discarded", at=421),
+        proposal("i1", source="idea", state="discarded", at=422),
+        proposal("i2", source="idea", state="discarded", at=423),
+    ]
+    assert goals.review(store, "k", fallen, [*proposals, *bad], 500) is True
+    now_open = store.goals("k", states=("open",))
+    assert len(now_open) <= goals.MAX_OPEN
+    assert sorted((g.kind, g.subject) for g in now_open) == [
+        ("source", "idea"),
+        ("source", "scout"),
+    ]
+    ended = store.goal(high.id)
+    assert ended is not None and ended.state == "given_up"
+    assert ended.reason == {"code": "level_fell"}
+    assert (ended.result["counted"], ended.result["value"]) == (1, 1), "how far it got"
+    assert store.goals("k", states=("superseded",)) == []
+    assert store.lessons("k") == [], "nothing was measured to the end"
 
 
 # ------------------------------------------------------------------ lock
@@ -162,6 +253,64 @@ def test_the_page_names_what_a_goal_counted_what_led_to_it_and_its_lesson(
     assert _shown(store, _open(store, "level"), runs, proposals)["followed"] == {"lesson": None}
 
 
+def test_the_goal_that_follows_a_judged_goal_names_it_as_its_parent(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    proposals = [proposal("p")]
+    goals.review(store, "k", [], proposals, 100)
+    first = _open(store, "level")
+    assert first.parents == []
+    runs = history("p", "cffff", start=200)
+    goals.review(store, "k", runs, proposals, 300)  # 1 of 5 merged unchanged: missed
+    missed = store.goal(first.id)
+    assert missed is not None and missed.state == "missed"
+    follow = _open(store, "level")
+    assert follow.opened_ms == missed.settled_ms == 300
+    assert follow.parents == [{"kind": "goal", "id": first.id}]
+
+    # A goal that was met is followed the same way, by the goal for the next level.
+    met = [*runs, *history("p", "ccccc", start=400)]
+    goals.review(store, "k", met, proposals, 500)
+    reached = store.goal(follow.id)
+    assert reached is not None and reached.state == "met"
+    after = _open(store, "level")
+    assert after.subject == "2" and after.parents == [{"kind": "goal", "id": follow.id}]
+    shown = {g["id"]: g for g in goals.page(store, "k", met, proposals)}
+    assert shown[after.id]["parents"] == [{"kind": "goal", "id": follow.id}]
+
+
+def test_a_missed_goal_names_its_lesson_by_id(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    proposals = [proposal("p")]
+    goals.review(store, "k", [], proposals, 100)
+    goal = _open(store, "level")
+    runs = history("p", "cffff", start=200)
+    goals.review(store, "k", runs, proposals, 300)
+    (left,) = store.lessons("k")
+    missed = store.goal(goal.id)
+    assert missed is not None
+    assert missed.reason == {"code": "target_missed", "lesson": left["id"]}
+    assert _shown(store, missed, runs, proposals)["followed"]["lesson"]["id"] == left["id"]
+
+    # Whatever its words, the lesson a goal names is the one the page shows ...
+    other = store.open_goal(_bare("other", kind="level", subject="1"))
+    said = "Folio missed its own goal for level 2: worded another way."
+    store.settle_goal(other, "missed", {"counted": 5, "value": 0}, 400, lesson=said)
+    shown = _shown(store, other, runs, proposals)["followed"]["lesson"]
+    assert shown["text"] == said and shown["id"] == other.reason["lesson"]
+    # ... and a goal that ended already leaves no second lesson.
+    store.settle_goal(other, "missed", {"counted": 5, "value": 0}, 450, lesson="Twice.")
+    assert len(store.lessons("k")) == 2
+
+    # A goal missed before its reason named its lesson is found by the words the lesson
+    # begins with, even when more was said after them.
+    old = store.open_goal(_bare("old", kind="level", subject="1"))
+    numbers = {"counted": 5, "value": 1}
+    store.settle_goal(old, "missed", numbers, 500, reason={"code": "target_missed"})
+    store.add_lesson("k", f"{goals.lesson(old, numbers)} Why: the plan was badly cut.")
+    found = _shown(store, old, runs, proposals)["followed"]["lesson"]
+    assert found is not None and found["text"].endswith("Why: the plan was badly cut.")
+
+
 def test_a_source_goal_counts_proposals_and_opens_their_runs(tmp_path: Path) -> None:
     store = _store(tmp_path)
     decided = [
@@ -225,6 +374,51 @@ def test_a_pinned_goal_stands_first_and_is_never_cut_from_the_page(tmp_path: Pat
     assert (shown[0]["id"], shown[0]["pinned"]) == (oldest.id, True)
     assert [g["id"] for g in shown[1:3]] == ["g61", "g60"], "then the newest, as before"
     assert store.goal(oldest.id).state == "met"  # type: ignore[union-attr]
+
+
+def test_pins_never_push_an_open_goal_off_the_page(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    pins = _settled_goals(store, 11, pinned=True)
+    goals.review(store, "k", [], [proposal("p")], 5_000)  # opens a level goal
+    level = _open(store, "level")
+    scout = store.open_goal(_bare("s1", 6_000, kind="source", subject="scout"))
+    shown = [g["id"] for g in goals.page(store, "k", [], [proposal("p")])]
+    assert set(shown) == {*(g.id for g in pins), level.id, scout.id}
+    assert shown[11:] == [scout.id, level.id], "the pinned first, then the open, newest first"
+
+
+def test_more_pins_than_the_page_holds_are_all_shown_and_nothing_else_settled(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    pins = _settled_goals(store, goals.PAGE_GOALS + 2, pinned=True)
+    later = store.open_goal(_bare("late", 9_000))
+    store.settle_goal(later, "met", {"counted": 5, "value": 1}, 9_500)
+    shown = goals.page(store, "k", [], [])
+    assert [g["id"] for g in shown] == [g.id for g in reversed(pins)]
+    assert all(g["pinned"] for g in shown)
+
+    # With two pins, the newest settled fill the page up to its size.
+    store2 = FolioStore(tmp_path / "g.db")
+    made = _settled_goals(store2, 20, pinned=False)
+    for goal in made[:2]:
+        store2.mark_goal(goal, 3_000, pinned=True)
+    ids = [g["id"] for g in goals.page(store2, "k", [], [])]
+    assert len(ids) == goals.PAGE_GOALS
+    assert ids[:2] == ["g01", "g00"] and ids[2:] == [f"g{n:02d}" for n in range(19, 9, -1)]
+
+
+def test_the_page_says_which_goal_the_person_locked(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    goals.review(store, "k", [], [proposal("p")], 100)
+    goal = _open(store, "level")
+    assert (_shown(store, goal, [], [proposal("p")])["locked"]) is False
+    store.mark_goal(goal, 200, locked=True)
+    shown = _shown(store, goal, [], [proposal("p")])
+    assert (shown["locked"], shown["pinned"]) == (True, False)
+    store.mark_goal(goal, 300, pinned=True, locked=False)
+    shown = _shown(store, goal, [], [proposal("p")])
+    assert (shown["locked"], shown["pinned"]) == (False, True)
 
 
 # ------------------------------------------------------------------ the routes
@@ -295,11 +489,18 @@ async def test_the_page_holds_every_run_a_goal_names(
     (goal,) = store.goals(key, states=("open",))
     assert set(goal.trigger["runs"]) == {run.id for run in behind}
     counted = store.save_run(store.open_run(added, 1), state="merged")
-    for _ in range(3):  # newer runs that count for no goal fill the page's window
+    # Newer runs that count for no goal fill the page's window, and five settled ones fill
+    # the kind of work's last five: no cell names the goal's runs any more.
+    for _ in range(3):
         store.save_run(store.open_run(added, 1), state="stopped")
+    later = [store.save_run(store.open_run(added, 1), state="declined") for _ in range(5)]
 
     page = await world.folio.overview()
     (shown,) = [g for g in page["goals"] if g["id"] == goal.id]
     assert [slot["id"] for slot in shown["window"]] == [counted.id]
+    cell_named = {
+        run["id"] for known in page["record"] for cell in known["cells"] for run in cell["last"]
+    }
+    assert cell_named == {run.id for run in later}
     held = {run["id"] for run in [*page["runs"], *page.get("named_runs", [])]}
     assert {counted.id, *(run.id for run in behind)} <= held, "each opens from the goal"

@@ -1118,10 +1118,10 @@ describe("the goals it set itself and what it knows about its work", () => {
     expect(within(rail).getByTestId("folio-goal-guardrail-meta").textContent).toBe(
       "before: a median of 1 over 5 \u00b7 now: a median of 1 over 2",
     );
-    // What it changes now: the waiting level-2 proposals count toward it, and open from here.
+    // What it changes now: how many of the waiting proposals count toward it, in one row; the
+    // proposals themselves stand in "Needs you" and are not listed a second time.
     expect(title("folio-goal-effect")).toBe("Counts toward it: every level-2 run");
-    const next = within(level).getAllByTestId("folio-goal-next");
-    expect(next.map((row) => within(row).getByTestId("folio-goal-next-title").textContent)).toEqual(["Keep the chosen microphone after a restart"]);
+    expect(within(level).queryByTestId("folio-goal-next")).toBeNull();
     expect(within(level).getByTestId("folio-goal-effect-meta").textContent).toBe("1 of 3 waiting proposals count toward it");
     // A filled place opens its run's entry of the history, over the list.
     fireEvent.click(within(within(screen.getByTestId("folio-pane")).getAllByTestId("folio-goal-behind")[0]).getByRole("button"));
@@ -1199,14 +1199,19 @@ describe("the goals it set itself and what it knows about its work", () => {
     expect((within(level).getByTestId("folio-goal-reason") as HTMLInputElement).value).toBe("Not now");
   });
 
-  it("marks the kind of work an open goal counts, with one quiet mark at the row's right", async () => {
-    // An open goal for level 1: the cell "fix, level 1" is framed by it.
+  it("marks the one kind of work an open goal's newest run lies in, with one quiet mark at the row's right", async () => {
+    // An open goal for level 1 whose runs lie in "fix, level 1"; "feature, level 1" counts toward
+    // it too, but holds none of its runs: only the cell "fix, level 1" is framed.
     Object.assign(state.goals.find((goal) => goal.id === "g-level")!, { subject: "1" });
+    const fix = state.record[0].cells[0];
+    state.record[0].cells.push({ ...fix, kind: "feature", last: [{ id: "r-feature", outcome: "clean", at_ms: Date.now() - 3 * 86_400_000 }] });
     renderView();
     await screen.findByTestId("folio-project");
+    wholeList();
     const framed = rowOf("cell:scout:fix:1");
     expect(within(framed).getAllByTestId("folio-row-mark")).toHaveLength(1);
     expect(within(framed).getByTestId("folio-row-mark").textContent).toBe("An open goal counts this work: Reach level 2");
+    expect(within(rowOf("cell:scout:feature:1")).queryByTestId("folio-row-mark")).toBeNull();
     expect(within(rowOf("cell:scout:prototype:3")).queryByTestId("folio-row-mark")).toBeNull();
   });
 

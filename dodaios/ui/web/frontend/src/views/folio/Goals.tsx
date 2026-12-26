@@ -9,8 +9,8 @@
  * one carries its outcome and opens its run, the newest first; an empty one
  * waits, after them; the guardrails under it, each with before and now), and
  * while it is open what it
- * changes; once it ended, the result beside the bet, the cause of a miss when
- * the backend examined one, and what followed. Each part is a quiet label over
+ * changes; once it ended, the result beside the bet, the cause of a miss ("not
+ * examined" when the backend examined none), and what followed. Each part is a quiet label over
  * one bordered container of hairline rows; there is no chart. Every number is
  * a count, "x of n", never a percentage.
  *
@@ -119,13 +119,36 @@ export function countsToward(goal: FolioGoal, proposal: Pick<FolioProposal, "lev
   return goal.kind === "nudges";
 }
 
+/** The cell of a kind of work, as one key: its source, kind and level. */
+function cellKey(cell: Pick<FolioCell, "source" | "kind" | "level">): string {
+  return `${cell.source}:${cell.kind}:${cell.level}`;
+}
+
 /**
- * The open goal that frames a kind of work's cell: one whose window counts that
- * cell's runs (its level, or its source). A goal for fewer follow-up orders
- * counts every run, so it frames no cell in particular.
+ * The one cell an open goal frames: of the cells whose runs it counts (its
+ * level, or its source), the one its newest run lies in, counted or behind it;
+ * with none of its runs among their last runs, the only such cell, if there is
+ * one. So a goal marks at most one cell, and a mark tells cells apart. A goal
+ * for fewer follow-up orders counts every run, so it frames no cell in particular.
  */
-export function framingGoal(goals: readonly FolioGoal[], cell: Pick<FolioCell, "level" | "source">): FolioGoal | undefined {
-  return goals.find((goal) => goal.state === "open" && goal.kind !== "nudges" && countsToward(goal, cell));
+export function framedCell(goal: FolioGoal, cells: readonly FolioCell[]): FolioCell | undefined {
+  if (goal.state !== "open" || goal.kind === "nudges") return undefined;
+  const counting = cells.filter((cell) => countsToward(goal, cell));
+  // Its runs, the newest first: the window is sent oldest first, what is behind it newest first.
+  const runs = [...[...goal.window].reverse(), ...goal.behind].map((item) => item.run).filter(Boolean);
+  for (const run of runs) {
+    const found = counting.find((cell) => cell.last.some((last) => last.id === run));
+    if (found) return found;
+  }
+  return counting.length === 1 ? counting[0] : undefined;
+}
+
+/** The open goal that frames this cell (`framedCell`), if any. */
+export function framingGoal(goals: readonly FolioGoal[], cell: FolioCell, cells: readonly FolioCell[]): FolioGoal | undefined {
+  return goals.find((goal) => {
+    const framed = framedCell(goal, cells);
+    return framed !== undefined && cellKey(framed) === cellKey(cell);
+  });
 }
 
 // ------------------------------------------------------------------ rows
@@ -529,23 +552,26 @@ export function GoalDetail({
     });
   }
 
-  // ---- the guardrails, each with before and now
+  // ---- the guardrails, each with before and now. The backend judges a guardrail
+  // only over a full window: before that it waits (an open goal) or was never
+  // judged (a goal that ended first), and neither reads as held.
   const railLines = goal.guardrails.map((rail): Line => {
     const railKey = `folio.goals.rail.${rail.metric}`;
+    const judged = !rail.too_few && (rail.fell || rail.reading.counted >= goal.span);
     const verdict = rail.too_few
       ? t("folio.goals.rail.too_few")
       : rail.fell
         ? t("folio.goals.rail.fell")
-        : open && rail.reading.counted < goal.span
-          ? t("folio.goals.rail.pending")
+        : !judged
+          ? t(open ? "folio.goals.rail.pending" : "folio.goals.rail.not_judged")
           : t("folio.goals.rail.held");
     return {
       key: `rail:${rail.metric}`,
       icon: rail.fell
         ? tone(<ShieldAlert aria-hidden="true" />, "text-destructive")
-        : rail.too_few
-          ? tone(<Shield aria-hidden="true" />, "text-muted-foreground")
-          : tone(<ShieldCheck aria-hidden="true" />, "text-success"),
+        : judged
+          ? tone(<ShieldCheck aria-hidden="true" />, "text-success")
+          : tone(<Shield aria-hidden="true" />, "text-muted-foreground"),
       // What it measures and how it stands, then the numbers before and now.
       title: fill(t("folio.goals.rail.verdict"), { what: t(railKey) === railKey ? rail.metric : t(railKey), detail: verdict }),
       meta: joinFacts([
@@ -554,13 +580,14 @@ export function GoalDetail({
       ]),
       testid: "folio-goal-guardrail",
       wrap: true,
-      data: { metric: rail.metric, fell: rail.fell ? "true" : "false" },
+      data: { metric: rail.metric, fell: rail.fell ? "true" : "false", judged: judged ? "true" : "false" },
     };
   });
 
-  // ---- while open: what it changes, and the waiting proposals that count toward it
+  // ---- while open: what it changes, and how many waiting proposals count toward it.
+  // The proposals themselves stand in "Needs you"; they are not listed a second time here.
   const waiting = page.proposals;
-  const counting = waiting.filter((proposal) => countsToward(goal, proposal)).sort((a, b) => b.created_ms - a.created_ms);
+  const counting = waiting.filter((proposal) => countsToward(goal, proposal));
   const effectLines: Line[] = open
     ? [
         {
@@ -571,16 +598,6 @@ export function GoalDetail({
           testid: "folio-goal-effect",
           wrap: true,
         },
-        ...counting.map(
-          (proposal): Line => ({
-            key: `next:${proposal.id}`,
-            icon: tone(<Target aria-hidden="true" />, "text-muted-foreground"),
-            title: proposal.title,
-            meta: joinFacts([word(t, "kind", proposal.kind), fill(t("folio.proposal.level"), { level: proposal.level }), when(proposal.created_ms)]),
-            opens: openable(`proposal:${proposal.id}`) ? `proposal:${proposal.id}` : undefined,
-            testid: "folio-goal-next",
-          }),
-        ),
       ]
     : [];
 
@@ -589,7 +606,9 @@ export function GoalDetail({
     prediction && !prediction.too_few && prediction.value !== null
       ? fill(t("folio.goals.bet.expected"), { what: reading(prediction.value, prediction.span) })
       : "";
-  const reasonKey = `folio.goals.reason.${goal.reason.code}`;
+  // A level goal the project fell below ends replaced, or given up when no goal could take its place.
+  const reasonKey =
+    goal.reason.code === "level_fell" && goal.state === "given_up" ? "folio.goals.reason.level_fell_given_up" : `folio.goals.reason.${goal.reason.code}`;
   const reasonText =
     goal.reason.code && t(reasonKey) !== reasonKey
       ? fill(t(reasonKey), {
@@ -598,7 +617,8 @@ export function GoalDetail({
           source: now.source,
         })
       : "";
-  const { cause } = goal;
+  // A missed goal whose cause the backend did not examine says so.
+  const cause = goal.cause ?? (goal.state === "missed" ? { code: "not_examined", evidence: [], until_ms: 0 } : null);
   const causeKey = cause ? `folio.goals.cause.${cause.code}` : "";
   const resultLines: Line[] = open
     ? []

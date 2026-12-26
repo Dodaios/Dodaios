@@ -366,8 +366,9 @@ time. The time always stands whole: on a narrow window the facts before it
 are cut, with an ellipsis. Facts are short; a sentence belongs to the detail.
 A goal's line says how it ended, once it has, and how much of its window is
 counted ("Met · 5 of 5 runs"). At most one small quiet mark stands at its
-right: the pin of a goal the person pinned, or the target on a kind of work an
-open goal counts. Inside a section the newest row stands first, by that time;
+right: the pin of a goal the person pinned, or the target on the one kind of
+work an open goal frames: of the kinds it counts, the one its newest run lies
+in (with none of its runs among their last runs, the only such kind, or none). Inside a section the newest row stands first, by that time;
 a pinned goal stands before every other row of *Learned*. A check carries no
 time in the contract and stands last.
 
@@ -443,7 +444,7 @@ ended (two triggers on the `goals` table).
 | `trigger` | Why the goal was opened: `{"kind", "runs", "proposals"}`. `kind` is the observation (`below_top_level`, `unwanted_proposals`, `many_follow_ups`); `runs` and `proposals` are the ids behind it: the runs the rule looked at, or the proposals that were declined or discarded. |
 | `prediction` | What Folio expects the goal's metric to be over its window: `{"value", "span", "so_far", "too_few", "needed"}`, read as "expects `value` of `span`; so far here `so_far.value` of `so_far.counted`" ("expects 3 of 5; so far here 4 of 9"). It comes from counts only, no model: the share in the record so far applied to the window and rounded to a whole run or proposal; for the median of follow-up orders, the median so far. The record is every counted run at that level, every decided proposal of that source, or every settled run of the project. With fewer than 3 (`needed`) in the record, `value` is `null` and `too_few` is true: too few to say. |
 | `guardrails` | Metrics that must not get worse while the goal is open: `[{"metric", "baseline"}]`, the baseline counted over the last `span` runs or proposals before the goal. |
-| `parents` | The goals or lessons the goal came from: `[{"kind": "goal" or "lesson", "id"}]`. Today only a goal that replaced another one names a parent. |
+| `parents` | The goals or lessons the goal came from: `[{"kind": "goal" or "lesson", "id"}]`. A goal that replaced another names it, and a goal opened in the same pass that judged one of its kind (and source) names that one: the goal it follows. |
 
 Each kind of goal has one guardrail:
 
@@ -466,12 +467,14 @@ written again.
 | --- | --- | --- | --- |
 | `met` | the window is full, the target was reached and no guardrail fell | `target_met` | no |
 | `met_at_a_cost` | the window is full and the target was reached, but a guardrail fell | `guardrail_fell`, with `guardrails`: the metrics that fell | no |
-| `missed` | the window is full and the target was not reached | `target_missed` | yes |
-| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), or the source is no longer one Folio answers for (`source_off`); or the person said "not this one" (`not_this_one`) | as named; `not_this_one` with `text` (the person's reason) and `until_ms` | no |
+| `missed` | the window is full and the target was not reached | `target_missed`, with `lesson`: the id of the lesson it left, kept in the same step as the end | yes |
+| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), or the source is no longer one Folio answers for (`source_off`), or the project fell below the level the goal counts and no goal for the level it is at now could take its place (`level_fell`: the person said "not this one" to that goal); or the person said "not this one" (`not_this_one`) | as named; `not_this_one` with `text` (the person's reason) and `until_ms` | no |
 | `superseded` | another goal replaced it: the project fell below the level the goal counts, so the goal for the level it is at now took its place | `level_fell`, with `by`: the id of the new goal | no |
 
 `given_up` and `superseded` leave no lesson: nothing was measured to the end.
-A project that is only inactive for a while keeps its goals open.
+A project that is only inactive for a while keeps its goals open. A level goal
+the project fell below never stays open beside the goals opened in its place:
+it is superseded, or given up, so at most 2 stay open after "not this one" too.
 
 What a goal is measured with is fixed in `goals.py` (`METRICS`, `measure`,
 `guard`). A goal names a metric and nothing more; no field of a goal changes
@@ -492,7 +495,9 @@ never written again). Three controls stand on a goal's detail, without a
 dialog; each needs the person at the app's window, like a seal:
 
 - **Pin** (any goal): it stands first, in `GET /api/folio` and in *Learned*,
-  and the page never cuts it, however many goals there are.
+  and the page never cuts it, however many goals there are. Pins never push an
+  open goal off the page: it carries every pinned goal, then every open goal,
+  then the newest settled ones up to 12 goals in all (`PAGE_GOALS`).
 - **Lock** (an open goal only): Folio never replaces it. A level goal whose
   project fell below its level stays open while it is locked.
 - **Not this one** (an open goal only), with the person's reason (at most 300
@@ -511,7 +516,8 @@ runs or proposals it counted, the oldest first, one entry per filled place
 (`{"id", "kind", "title", "outcome", "run", "at_ms"}`; for a goal that ended,
 the ones it was judged by); `behind`: the runs or proposals its trigger names,
 the newest first; and `followed.lesson`: the lesson a missed goal left
-(`{"id", "text", "ts_ms"}` or null). A run a shown goal names that the
+(`{"id", "text", "ts_ms"}` or null), the one its reason names by id (a goal
+missed before that is matched by the words its lesson begins with). A run a shown goal names that the
 120 newest lack comes in `named_runs`.
 
 **A goal's detail** (`views/folio/Goals.tsx`) is the page's list pattern, with
@@ -521,14 +527,17 @@ sentence, the baseline, and the runs or proposals behind it, each opening its
 entry. *Bet*: "Expected: 2 of 5", with "So far here: 4 of 9" (or too few to
 say). *Evidence*: one row per place of the window, the filled ones newest
 first with their outcome, each opening its run, the ones that wait after
-them; then *Guardrails*, each with its state, before and now. While it is
-open, *What it changes*: which work counts toward it, and the waiting
-proposals that do. Once it ended, *Result*: the result beside what was
-expected, why it ended (the person's reason, a source switched off, the level
-that fell, the guardrail that got worse), and the cause of a miss with its
-quotes when the backend examined one; then *What followed*: the lesson it
-left, the goal that took its place, and a rest of this kind of goal while it
-lasts. A goal from before the bet shows what it has: its sentence, its
+them; then *Guardrails*, each with its state, before and now: held or got
+worse once its window is full, judged at the end while it is open, and not
+judged when the goal ended before its window filled. While it is open, *What
+it changes*: which work counts toward it, and how many of the waiting
+proposals do, in one row (the proposals themselves stand in *Needs you*).
+Once it ended, *Result*: the result beside what was expected, why it ended
+(the person's reason, a source switched off, the level that fell, the
+guardrail that got worse), and for a miss its cause with its quotes, or
+"not examined" when the backend examined none; then *What followed*: the
+lesson it left, the goal that followed it or took its place, and a rest of
+this kind of goal while it lasts. A goal from before the bet shows what it has: its sentence, its
 baseline and how many places it counted.
 
 ### Which run starts next (`choice.py`)
