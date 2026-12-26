@@ -1370,9 +1370,11 @@ class FolioStore:
         kind: str = "",
         state: str = "",
         min_uses: int = 0,
+        last_archived: bool = False,
     ) -> list[Lesson]:
         """The newest lessons, of both kinds and states unless ``kind`` or ``state`` names
-        one; with ``min_uses``, only those that were in at least that many prompts."""
+        one; with ``min_uses``, only those that were in at least that many prompts. With
+        ``last_archived``, the lessons archived last come first instead of the newest."""
         where: list[str] = []
         args: list[Any] = []
         for column, value in (("project", project), ("kind", kind), ("state", state)):
@@ -1383,19 +1385,38 @@ class FolioStore:
             where.append("uses >= ?")
             args.append(int(min_uses))
         clause = f" WHERE {' AND '.join(where)}" if where else ""
+        order = "archived_ms DESC, id DESC" if last_archived else "id DESC"
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT {_LESSON_COLS} FROM lessons{clause} ORDER BY id DESC LIMIT ?",  # noqa: S608 - fixed clause, bound values
+                f"SELECT {_LESSON_COLS} FROM lessons{clause} ORDER BY {order} LIMIT ?",  # noqa: S608 - fixed clauses, bound values
                 (*args, int(limit)),
             ).fetchall()
         return [self._lesson(r) for r in rows]
 
     def lessons(
-        self, project: str = "", limit: int = 30, *, kind: str = "", state: str = ""
+        self,
+        project: str = "",
+        limit: int = 30,
+        *,
+        kind: str = "",
+        state: str = "",
+        archived: int = 0,
     ) -> list[dict[str, Any]]:
-        """The newest lessons as plain data (:meth:`Lesson.to_json`), of both kinds and
-        states unless ``kind`` or ``state`` names one."""
+        """The newest lessons as plain data (:meth:`Lesson.to_json`), newest first, of both
+        kinds and states unless ``kind`` or ``state`` names one. With ``archived``, up to
+        that many of the lessons archived last are among them too, however old: a lesson is
+        archived only after many prompts and runs with it, so it is seldom among the newest."""
         rows = self.lesson_rows(project, limit, kind=kind, state=state)
+        if archived and state in ("", LESSON_ARCHIVED):
+            have = {lesson.id for lesson in rows}
+            last = self.lesson_rows(
+                project, archived, kind=kind, state=LESSON_ARCHIVED, last_archived=True
+            )
+            rows = sorted(
+                [*rows, *(lesson for lesson in last if lesson.id not in have)],
+                key=lambda lesson: lesson.id,
+                reverse=True,
+            )
         return [lesson.to_json() for lesson in rows]
 
     def offer(

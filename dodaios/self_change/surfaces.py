@@ -108,7 +108,12 @@ EVIDENCE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/agent_chat/control_eval.py",
     "dodaios/skills/eval_harness.py",
     # What a Folio lesson is measured with: a learner never moves the bar it is judged by.
+    # The rule, and every Folio module it reads its counts through: what a settled and a
+    # clean end are (record, capability), what a prompt held and the archive (store).
     "dodaios/folio/lesson_worth.py",
+    "dodaios/folio/record.py",
+    "dodaios/folio/capability.py",
+    "dodaios/folio/store.py",
     "dodaios/self_build/brain.py",
     ".github/workflows/*",
 )

@@ -957,7 +957,7 @@ class Folio:
             "named_runs": named,
             "checks": [checks.to_json(c) for c in store.checks()],
             "lessons": lesson_worth.page(
-                store.lessons(limit=40),
+                store.lessons(limit=lesson_worth.LISTED, archived=lesson_worth.ARCHIVED_LISTED),
                 lambda key: learned[key]["facts"] if key in learned else self._facts(key),
             ),
             "record": [known["record"] for known in learned.values()],

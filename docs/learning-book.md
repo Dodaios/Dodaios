@@ -169,8 +169,9 @@ case file in "Built for you"; the other entries open their loop's page.
   memories named by the newest 1,000 rows of its audit log (200 at most; a row
   that writes a memory names it, and so does the row that ends or replaces it,
   so a memory learned long ago and ended lately is there), 200 builds, 200
-  lessons, and the 200 changes taken back most recently (by the time they were
-  taken back, not when they were made).
+  lessons and the 50 Folio archived last (however old: a lesson is old by the
+  time it is archived), and the 200 changes taken back most recently (by the
+  time they were taken back, not when they were made).
 - A notebook entry's state is the one its ledger lines leave it in: an add
   opens it under its words' id (`society.notebook.identity`), a replace or a
   remove of that id ends it. An entry added before the oldest line read is

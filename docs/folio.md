@@ -531,10 +531,13 @@ any worse record at the stated count; this change to it is recorded on the
 issue.) An archived lesson is never deleted and never offered again, to a
 coding agent or to the idea step. Folio judges its lessons on every pass
 (`Folio.learn()`); only a lesson that was in at least 8 prompts can have 8
-runs with it and is counted. What a lesson is measured with (`lesson_worth.py`:
-`MIN_RUNS`, `CHANCE`, the counts and the review) is a kernel path
-(`EVIDENCE_PATHS` in `dodaios/self_change/surfaces.py`): a self-change that
-edits it is refused.
+runs with it and is counted. What a lesson is measured with is a kernel path
+(`EVIDENCE_PATHS` in `dodaios/self_change/surfaces.py`): `lesson_worth.py`
+(`MIN_RUNS`, written out there, `CHANCE`, the counts and the review) and every
+Folio module it reads them through: `record.py` (what a settled end is),
+`capability.py` (what "merged as built" is) and `store.py` (what a prompt held,
+a run's cell, the archive). A self-change that edits one is refused, and a test
+walks what `lesson_worth.py` imports to keep that list whole.
 
 **Never written.** A missed goal whose cause was judged `chance` or
 `surroundings` leaves no lesson: nothing about the work explains it. Not
@@ -542,8 +545,11 @@ built yet: a missed goal has no cause until its autopsy (#2348) gives it one,
 and that is where the rule is kept (the autopsy writes the goal's lesson only
 for the other causes). Until then every missed goal leaves its lesson.
 
-`GET /api/folio` carries the newest 40 lessons with `cell`, `runs` (the run it
-came from), `uses`, `state`, `archived_ms` and `worth`:
+`GET /api/folio` carries the newest 40 lessons and, apart from them, the 20
+archived last however old (`LISTED`, `ARCHIVED_LISTED`): a lesson is archived
+only after 8 prompts and 8 settled runs with it, so by then it is seldom among
+the newest. Each comes with `cell`, `runs` (the run it came from), `uses`,
+`state`, `archived_ms` and `worth`:
 `{"verdict", "with": {"clean", "of"}, "without": {"clean", "of"}, "needed"}`,
 `verdict` being `too_few`, `worse`, `better` (the same rule the other way) or
 `unclear`. An active lesson's worth is counted when the page is read; an
@@ -784,8 +790,9 @@ force for nothing.
   either: the other lessons in the same prompts, and a cell that got easier or
   harder since the lesson was written, count for or against it.
 - An archived lesson stays archived. Nothing brings it back, and its counts
-  are shown only in `GET /api/folio`: the page leaves it out, and the learning
-  book marks it archived without the counts.
+  are shown only in `GET /api/folio`, for the 20 lessons archived last: the
+  page leaves them out, and the learning book marks them archived without the
+  counts (it reads the 50 archived last next to its newest 200).
 - A lesson is judged again on every pass, so "less than once in 20" holds for
   one look, not for a lesson's life: a lesson that makes no difference, judged
   after every run of its cell for 60 to 150 runs, was archived in 198 to 334

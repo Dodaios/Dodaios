@@ -8,8 +8,11 @@ these tests pin each rule on its own. No model, no network.
 
 from __future__ import annotations
 
+import inspect
 import sqlite3
+import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -19,6 +22,7 @@ from dodaios.folio import lesson_worth
 from dodaios.folio.lesson_worth import MIN_RUNS, Worth
 from dodaios.folio.store import FolioStore, Lesson, Proposal, Run
 from dodaios.learning_book import loops
+from dodaios.self_change import surfaces
 from tests.unit.self_build.code_sandbox import sandbox
 
 from .world import World, make_world
@@ -123,6 +127,34 @@ def test_an_archived_lesson_is_not_offered(tmp_path: Path, fts: bool) -> None:
     assert [row["text"] for row in store.lessons("p", state="active")] == [
         "Parser rewrite: the tokenizer was rewritten from scratch"
     ]
+
+
+def test_the_lessons_archived_last_are_listed_however_old(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    first, second, third = (_lesson(store, f"old note {n}") for n in range(3))
+    newest = [_lesson(store, f"new note {n}") for n in range(3)]
+    # Archived in another order than written: the third, then the first, the second long ago.
+    for lesson, stamp in ((second, 100), (first, 200), (third, 300)):
+        assert store.archive_lesson(lesson.id, Worth(1, 9, 6, 9).to_json(), stamp)
+
+    listed = store.lessons("p", limit=2, archived=2)
+    # The 2 newest, and apart from them the 2 archived last, newest first; never one twice.
+    assert [row["id"] for row in listed] == [
+        str(newest[2].id),
+        str(newest[1].id),
+        str(third.id),
+        str(first.id),
+    ]
+    assert {row["state"] for row in listed[2:]} == {"archived"}
+    assert listed[2]["worth"]["with"] == {"clean": 1, "of": 9}
+    assert [row["id"] for row in store.lessons("p", limit=4, archived=1)] == [
+        str(newest[2].id),
+        str(newest[1].id),
+        str(newest[0].id),
+        str(third.id),  # the newest 4 hold it already: listed once
+    ]
+    # Asked for the active ones only, no archived one is added.
+    assert {row["state"] for row in store.lessons("p", state="active", archived=2)} == {"active"}
 
 
 # ------------------------------------------------------------------ uses
@@ -386,6 +418,87 @@ async def test_get_api_folio_shows_an_archived_lesson_with_its_counts(
         "needed": MIN_RUNS,
     }
     assert active["uses"] == 0 and active["cell"] == "scout/feature/1"
+
+
+async def test_get_api_folio_shows_an_archived_lesson_behind_more_newer_lessons_than_it_lists(
+    world: World, tmp_path: Path
+) -> None:
+    key, lesson = await _one_run(world, tmp_path)
+    world.store.archive_lesson(lesson.id, Worth(1, 9, 6, 9).to_json(), 77)
+    # A lesson is archived only after many runs with it: by then many newer lessons exist.
+    for n in range(lesson_worth.LISTED + 5):
+        world.store.add_lesson(key, f"Note {n}: the calc tests were slow", cell="scout/feature/1")
+
+    page = await world.folio.overview()
+    shown = {row["id"]: row for row in page["lessons"]}
+    archived = shown[str(lesson.id)]
+    assert archived["state"] == "archived" and archived["archived_ms"] == 77
+    assert archived["worth"]["with"] == {"clean": 1, "of": 9}
+    assert archived["worth"]["without"] == {"clean": 6, "of": 9}
+    # The newest are listed as before, and the active lessons older than them are not.
+    active = [row for row in page["lessons"] if row["state"] == "active"]
+    assert len(active) == lesson_worth.LISTED
+    assert "Note 4: the calc tests were slow" not in {row["text"] for row in active}
+
+
+def test_the_page_counts_an_active_lessons_own_cell_not_its_origin_run(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    origin = store.open_run(_proposal(store), 2)  # issue/fix/1
+    store.add_lesson("p", "Parser rewrite: the tokenizer tests failed", run=origin.id)
+    store.add_lesson("p", "Folio missed its goal: tokenizer work kept failing")  # the project's
+    lesson, everywhere = store.lesson_rows("p", limit=2)[::-1]
+    assert lesson.cell == ISSUE_FIX and not everywhere.cell
+    held = [lesson.id, everywhere.id]
+    store.save_run(origin, state="failed", lessons=[])  # where it came from: not counted
+    # Its own cell: with it 1 of 3 merged as built, without it 2 of 2.
+    for clean in (True, False, False):
+        _ended(store, _proposal(store), clean=clean, held=held)
+    for _ in range(2):
+        _ended(store, _proposal(store), clean=True, held=[])
+    # Another cell, that held it only because no lesson of its own matched: not counted.
+    for _ in range(2):
+        _ended(store, _proposal(store, "scout"), clean=True, held=held)
+    for _ in range(3):
+        _ended(store, _proposal(store, "scout"), clean=False, held=[])
+
+    def facts(key: str) -> tuple[list[Run], list[Proposal]]:
+        return store.runs(project=key, limit=10_000), store.proposals(project=key, limit=10_000)
+
+    worth = {row["text"][:6]: row["worth"] for row in lesson_worth.page(store.lessons("p"), facts)}
+    assert worth["Parser"]["with"] == {"clean": 1, "of": 3}
+    assert worth["Parser"]["without"] == {"clean": 2, "of": 2}
+    # A lesson of the whole project counts every cell, the failed run it never came from too.
+    assert worth["Folio "]["with"] == {"clean": 3, "of": 5}
+    assert worth["Folio "]["without"] == {"clean": 2, "of": 6}
+
+
+def _reads_through(module: ModuleType) -> set[str]:
+    """The ``dodaios`` modules ``module`` holds: those it imported, and those of the
+    classes and functions it imported from them."""
+    found: set[str] = set()
+    for value in vars(module).values():
+        held = value if isinstance(value, ModuleType) else inspect.getmodule(value)
+        name = getattr(held, "__name__", "")
+        if name.startswith("dodaios.") and name != module.__name__:
+            found.add(name)
+    return found
+
+
+def test_no_self_change_can_edit_anything_a_lesson_is_measured_with() -> None:
+    seen: set[str] = set()
+    todo = [lesson_worth.__name__]
+    while todo:
+        name = todo.pop()
+        if name not in seen:
+            seen.add(name)
+            todo.extend(_reads_through(sys.modules[name]))
+    root = Path(lesson_worth.__file__).resolve().parents[2]
+    paths = {
+        Path(str(sys.modules[n].__file__)).resolve().relative_to(root).as_posix() for n in seen
+    }
+    # What a settled and a clean end are, and what a prompt held, are read through these.
+    assert {"dodaios/folio/record.py", "dodaios/folio/store.py"} <= paths
+    assert sorted(p for p in paths if not surfaces.is_kernel_path(p)) == []
 
 
 def test_the_learning_book_reads_an_archived_lesson_as_archived() -> None:

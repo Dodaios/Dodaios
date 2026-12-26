@@ -44,8 +44,11 @@ A missed goal whose cause is ``chance`` or ``surroundings`` leaves no lesson at
 all; that rule belongs to where the cause is found (#2348, ``goals.py``), not here.
 
 No model is asked. What a lesson is measured with is fixed here, and this file is
-a kernel path (``dodaios/self_change/surfaces.py``, ``EVIDENCE_PATHS``): a
-self-change that edits it is refused, so no learner moves the bar it is judged by.
+a kernel path (``dodaios/self_change/surfaces.py``, ``EVIDENCE_PATHS``), as is every
+Folio module it reads through: ``record.py`` (what a settled and a clean end are),
+``capability.py`` (what "as built" means) and ``store.py`` (what a prompt held, the
+cell of a run, the archive). A self-change that edits one is refused, so no learner
+moves the bar it is judged by.
 """
 
 from __future__ import annotations
@@ -59,15 +62,23 @@ from typing import Any, Final
 from . import record
 from .store import FolioStore, Lesson, Proposal, Run, scope
 
-#: A verdict needs at least this many settled runs on each side: the 8 the record needs
-#: before it says whether a kind of work is getting better (``record.PROGRESS_SPAN``).
-MIN_RUNS: Final[int] = 2 * record.PROGRESS_SPAN
+#: A verdict needs at least this many settled runs on each side: as many as the record
+#: needs before it says whether a kind of work is getting better (twice
+#: ``record.PROGRESS_SPAN``). Written out here, not derived from it, so the bar a lesson is
+#: judged by is in this file and moves with nothing else.
+MIN_RUNS: Final[int] = 8
 #: How rare a split must be, were the lesson no different, to call it worse (or better):
 #: less than once in 20. Rarer would keep a misleading lesson for many more runs; laxer
 #: would archive good lessons that merely started unlucky.
 CHANCE: Final[float] = 1 / 20
 #: The key under which a run keeps the ids of the lessons its prompts held.
 HELD: Final[str] = "lessons"
+#: ``GET /api/folio`` carries the newest lessons, this many, ...
+LISTED: Final[int] = 40
+#: ... and the lessons archived last, up to this many, however old. A lesson is archived only
+#: after :data:`MIN_RUNS` prompts and settled runs with it, so it is seldom among the newest;
+#: Folio archives a few lessons in a hundred, so this many reach back a long way.
+ARCHIVED_LISTED: Final[int] = 20
 
 
 def scope_of(proposal: Proposal) -> str:
@@ -190,8 +201,9 @@ def review(
 def page(
     lessons: list[dict[str, Any]], facts: Callable[[str], tuple[list[Run], list[Proposal]]]
 ) -> list[dict[str, Any]]:
-    """The lessons as ``GET /api/folio`` carries them: an active one with its worth as it
-    stands, an archived one with the counts it was archived with."""
+    """The lessons as ``GET /api/folio`` carries them (``FolioStore.lessons`` with
+    :data:`LISTED` and :data:`ARCHIVED_LISTED`): an active one with its worth as it stands,
+    an archived one with the counts it was archived with."""
     read: dict[str, tuple[list[Run], dict[str, str]]] = {}
     shown: list[dict[str, Any]] = []
     for row in lessons:
