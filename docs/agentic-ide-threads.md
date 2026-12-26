@@ -403,6 +403,21 @@ marks the pull request ready or merges it.
   branch (the base of the worktree, or the branch to switch the checkout to),
   plus the machine picker (`ThreadMachineChip.tsx`) for targeting this
   computer, a paired SSH computer, or the active runner's subscription cloud.
+- **One message, several models:** the plus beside a new thread's model pick
+  adds up to three further models, also the same one again. A bar above the
+  composer lists them. Sending starts one thread per model, each in a git
+  worktree of its own from the same branch, and shows them side by side; every
+  one is an ordinary thread from then on. The first model's thread starts
+  first: when that fails, no other starts and the words come back. A further
+  model that cannot start leaves neither thread nor worktree, and a message
+  names it. The backend starts them, so closing the window afterwards loses
+  none. They take over the first thread's effort and its access mode, or the
+  closest one their agent has. Not every coding CLI has one as strict (some
+  cannot ask back in a chat), so the bar says which one each gets, in amber
+  when it does more without asking than the one picked. Escape does not take
+  back a message that went to several. Offered in a Git repository on this
+  computer only; it works for every coding agent, whatever its CLI
+  (`agent_chat_routes/siblings.py`, `threads/AlsoModels.tsx`).
 - **Caption buttons:** at the right end of the window caption, beside the
   window buttons. In threads there are two: the terminal drawer, then the side
   panel. The grid has only the side panel button, since its panes are

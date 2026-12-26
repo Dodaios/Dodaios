@@ -12134,6 +12134,15 @@
       "older": "Frühere Nachricht (Enter)",
       "newer": "Spätere Nachricht (Umschalt+Enter)",
       "close": "Schließen (Esc)"
+    },
+    "also": {
+      "add": "Auch an ein weiteres Modell senden",
+      "label": "Auch an",
+      "hint": "Jedes Modell bekommt einen eigenen Thread und einen eigenen Git-Worktree",
+      "remove": "{model} entfernen",
+      "more_access": "Dieser Agent hat keinen so strengen Modus wie den gewählten und fragt deshalb seltener nach",
+      "starting": "Startet ebenfalls: {models}",
+      "failed": "{model} ist nicht gestartet: {reason}"
     }
   },
   "plan_review": {

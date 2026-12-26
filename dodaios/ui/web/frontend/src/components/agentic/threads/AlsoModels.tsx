@@ -1,0 +1,128 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { shortModelLabel } from "@/components/agentchat/brainValue";
+import { fill, useT } from "@/i18n";
+import type { AgentChatSession, ChatAttachment } from "@/lib/agentChatApi";
+import { fetchSiblingAccess, startSibling, type SiblingAccess } from "@/lib/threadSiblingsApi";
+import { cn } from "@/lib/utils";
+import { joinProviderOptions } from "@/store/agentChat";
+import { useEventStore } from "@/store/events";
+import { MAX_THREAD_COLUMNS, useIdeThreadsStore } from "@/store/ideThreads";
+import { AgentModelPicker, ProviderMark, agentName, modelsOf } from "./ThreadPickers";
+import { threadAgents, useThreadChat, useThreadChatStore } from "./threadModel";
+
+/** A further model that gets a new thread's first message. */
+interface Pick {
+  provider: string;
+  model: string;
+}
+
+/** With the first one, as many as fit side by side. */
+const MAX_ALSO = MAX_THREAD_COLUMNS - 1;
+const NONE: readonly Pick[] = [];
+
+/** What the composer needs of it. */
+export interface FanOut {
+  /** The plus beside the composer's own model pick. */
+  add: ReactNode;
+  /** The first model has the message: now the others get it. True when there are others. */
+  send: (text: string, attachments: ChatAttachment[]) => boolean;
+}
+
+/**
+ * The same first message for several models. Each further model gets a thread
+ * and a worktree of its own, so no two agents write to the same files, and
+ * the threads open side by side. Only a new thread in a Git project on this
+ * computer offers it (`enabled`).
+ */
+export function useAlsoModels({ enabled, project, base }: {
+  enabled: boolean;
+  project: { id: string; path: string } | null;
+  /** The branch the worktrees start from; "" = the current one. */
+  base: string;
+}): FanOut & { count: number; tray: ReactNode; created: (session: AgentChatSession) => void } {
+  const t = useT();
+  const chat = useThreadChat();
+  const draft = chat((state) => state.draft);
+  const catalog = chat((state) => state.catalog);
+  const connections = chat((state) => state.connections);
+  const liveModels = chat((state) => state.liveModels);
+  const agents = useMemo(() => threadAgents(catalog ? joinProviderOptions(catalog.providers, connections) : []), [catalog, connections]);
+  const [chosen, setChosen] = useState<readonly Pick[]>(NONE);
+  const picks = enabled ? chosen : NONE;
+  const first = useRef<string | null>(null);
+  const created = useCallback((session: AgentChatSession) => { first.current = session.session_id; }, []);
+  // The next new thread starts with one model again.
+  useEffect(() => { if (!enabled) setChosen(NONE); }, [enabled]);
+
+  // What each may do without asking. Not every agent has a mode as strict as the one picked.
+  const [access, setAccess] = useState<Record<string, SiblingAccess>>({});
+  const asked = picks.map((pick) => pick.provider).sort().join("\n");
+  useEffect(() => {
+    setAccess({});
+    if (!asked || !draft.provider) return;
+    const controller = new AbortController();
+    fetchSiblingAccess(draft.provider, draft.permissionMode, asked.split("\n"), controller.signal)
+      .then(setAccess)
+      .catch((error: unknown) => { if (!controller.signal.aborted) console.debug("sibling access: unavailable", error); });
+    return () => controller.abort();
+  }, [asked, draft.provider, draft.permissionMode]);
+
+  const nameOf = (pick: Pick): string => {
+    const agent = agents.find((row) => row.id === pick.provider);
+    if (!agent) return pick.model || pick.provider;
+    const model = modelsOf(agent, liveModels).find((row) => row.id === pick.model)?.label || pick.model;
+    return model ? shortModelLabel(model, agentName(agent)) : agentName(agent);
+  };
+
+  const send = (text: string, attachments: ChatAttachment[]): boolean => {
+    const sessionId = first.current;
+    if (!picks.length || !project || !sessionId) return false;
+    const { pushToast } = useEventStore.getState();
+    pushToast("info", fill(t("ide_threads.also.starting"), { models: picks.map(nameOf).join(", ") }));
+    void Promise.all(picks.map(async (pick) => {
+      try {
+        const thread = await startSibling(sessionId, { ...pick, folder: project.path, base, text, attachments });
+        const threads = useIdeThreadsStore.getState();
+        threads.rememberProject(thread.session_id, project.id);
+        // Beside the first one, while the person still looks at it.
+        if (chat.getState().activeSessionId === sessionId) {
+          threads.placeColumn({ sessionId: thread.session_id, projectId: project.id }, threads.split.length + 1);
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        pushToast("error", fill(t("ide_threads.also.failed"), { model: nameOf(pick), reason }), { ttlMs: 12_000 });
+      }
+    })).then(() => useThreadChatStore.getState().loadSessions());
+    return true;
+  };
+
+  const add = enabled && picks.length < MAX_ALSO && agents.some((agent) => agent.connected)
+    ? <AgentModelPicker providers={agents} liveModels={liveModels} draft={{ ...draft, provider: "", model: "" }} lockedProvider={null}
+      adding={t("ide_threads.also.add")} testId="thread-also-add" onOpen={() => chat.getState().refreshCatalog()}
+      onPick={(provider, model) => setChosen([...picks, { provider, model }])} />
+    : null;
+
+  const tray = picks.length > 0 ? <div data-testid="thread-also"
+    className="relative mx-auto -mb-4 flex w-[calc(100%-2.75rem)] flex-wrap items-center gap-1.5 rounded-t-2xl border border-b-0 border-border bg-sidebar px-3 pb-[1.375rem] pt-1.5 text-xs text-muted-foreground">
+    <span title={t("ide_threads.also.hint")}>{t("ide_threads.also.label")}</span>
+    {picks.map((pick, index) => {
+      const agent = agents.find((row) => row.id === pick.provider);
+      const may = access[pick.provider];
+      const name = nameOf(pick);
+      return <span key={index} data-testid="thread-also-model" className="flex h-6 min-w-0 items-center gap-1.5 rounded-md bg-secondary pl-1.5 text-foreground">
+        {agent && <ProviderMark provider={agent} />}
+        <span className="truncate" title={agent ? `${agentName(agent)} · ${name}` : name}>{name}</span>
+        {may && <span title={may.more ? t("ide_threads.also.more_access") : t("ide_threads.access_aria")}
+          className={cn("shrink-0", may.more ? "text-warning" : "text-muted-foreground")}>{may.label}</span>}
+        <button type="button" aria-label={fill(t("ide_threads.also.remove"), { model: name })} title={fill(t("ide_threads.also.remove"), { model: name })}
+          onClick={() => setChosen(picks.filter((_, at) => at !== index))}
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <X aria-hidden className="h-3 w-3" />
+        </button>
+      </span>;
+    })}
+  </div> : null;
+
+  return { count: picks.length, add, tray, created, send };
+}
