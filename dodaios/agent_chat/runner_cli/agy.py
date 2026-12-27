@@ -794,6 +794,8 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
             out.append(final_context)
         if status == "SUCCESS":
             st.status = "done"
+            st.error = None
+            st.limit = LimitSignal()
         elif status in {"CANCELED", "INTERRUPTED"}:
             st.status = "error"
             st.error = str(res.get("error") or f"agy stopped the turn ({status.lower()})")

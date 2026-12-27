@@ -257,6 +257,14 @@ def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None
             row["title"] = titles[key]
 
 
+def _allow_explicit_model_retry(session: Any, model: str, runner: str) -> None:
+    if session.surface != "agent" or not model:
+        return
+    from dodaios.agent_chat import provider_failover
+
+    provider_failover.clear_exhausted(runner)
+
+
 @router.post(
     "/sessions",
     status_code=201,
@@ -356,6 +364,7 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _allow_explicit_model_retry(session, body.model, resolved_runner)
     if vendor:
         session = svc.store.update_session(session.session_id, vendor_session=vendor) or session
     if session.surface == "jarvis":

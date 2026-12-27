@@ -10,7 +10,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dodaios.agent_chat import context_handover, runner_api, runner_cli, thread_commands, typeahead
+from dodaios.agent_chat import (
+    context_handover,
+    provider_failover,
+    runner_api,
+    runner_cli,
+    thread_commands,
+    typeahead,
+)
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_cli.drive import _Outcome
 from dodaios.agent_chat.runner_cli.plans import _PLANNERS
@@ -510,6 +517,45 @@ def test_patch_provider_refuses_while_running_and_emits_cleared_vendor_session(c
     assert ok.json()["vendor_session"] == ""
     updates = [e for e in svc.store.list_events(src.session_id) if e["kind"] == "session_updated"]
     assert updates and updates[-1]["payload"]["vendor_session"] == ""
+
+
+def test_explicit_provider_pick_retries_a_cached_exhausted_subscription(
+    client, monkeypatch, tmp_path
+):
+    http, svc = client
+    monkeypatch.setattr(provider_failover, "_state_path", lambda: tmp_path / "failover.json")
+    provider_failover.reset(clear_disk=True)
+    provider_failover.mark_exhausted("claude", None)
+    assert provider_failover.is_exhausted("claude")
+    src = svc.store.create_session(
+        provider="openai-codex", model="gpt-6-sol", effort="", cwd="", surface="agent"
+    )
+
+    result = http.patch(
+        f"/api/agent-chat/sessions/{src.session_id}",
+        json={"provider": "claude-api", "model": "claude-opus-5-6"},
+    )
+
+    assert result.status_code == 200
+    assert result.json()["provider"] == "claude-api"
+    assert not provider_failover.is_exhausted("claude")
+
+
+def test_new_thread_model_pick_retries_a_cached_exhausted_subscription(
+    client, monkeypatch, tmp_path
+):
+    http, _svc = client
+    monkeypatch.setattr(provider_failover, "_state_path", lambda: tmp_path / "failover.json")
+    provider_failover.reset(clear_disk=True)
+    provider_failover.mark_exhausted("claude", None)
+
+    result = http.post(
+        "/api/agent-chat/sessions",
+        json={"surface": "agent", "provider": "claude-api", "model": "claude-opus-5-6"},
+    )
+
+    assert result.status_code == 201
+    assert not provider_failover.is_exhausted("claude")
 
 
 def test_catalog_advertises_context_handover_for_every_provider(client):

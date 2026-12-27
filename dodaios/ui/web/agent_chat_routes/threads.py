@@ -800,6 +800,12 @@ async def patch_session(
     _carry_conversations(svc, current, fields, explicit_account=explicit_account)
     session = svc.store.update_session(session_id, **fields)
     assert session is not None
+    if session.surface == "agent" and (
+        body.provider is not None or body.model is not None or account_moves
+    ):
+        from dodaios.agent_chat import provider_failover
+
+        await asyncio.to_thread(provider_failover.clear_exhausted, runner)
     if session.surface == "jarvis" and {"provider", "model", "effort"}.intersection(fields):
         from dodaios.agent_chat.store import ChatSelection
 

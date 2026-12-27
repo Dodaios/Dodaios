@@ -10,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from dodaios.agent_chat import provider_failover
 from dodaios.agent_chat.context_handover import HANDOVER_CLOSE, HANDOVER_OPEN
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.mid_thread_switch import (
@@ -280,3 +281,26 @@ def test_http_switch_runner_route(tmp_path: Path) -> None:
         json={"runner": "bogus-runner", "model": ""},
     )
     assert invalid.status_code == 400
+
+
+def test_http_switch_runner_retries_cached_exhausted_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(provider_failover, "_state_path", lambda: tmp_path / "failover.json")
+    provider_failover.reset(clear_disk=True)
+    provider_failover.mark_exhausted("claude", None)
+    svc = _make_service(tmp_path)
+    session = svc.create_session(
+        provider="openai-codex", model="gpt-6-sol", cwd=str(tmp_path), surface="agent"
+    )
+    app = FastAPI()
+    app.state.agent_chat = svc
+    app.include_router(switch_router)
+
+    response = TestClient(app).post(
+        f"/api/agent-chat/sessions/{session.session_id}/switch-runner",
+        json={"runner": "claude-cli", "model": "claude-opus-5-6"},
+    )
+
+    assert response.status_code == 200
+    assert not provider_failover.is_exhausted("claude")

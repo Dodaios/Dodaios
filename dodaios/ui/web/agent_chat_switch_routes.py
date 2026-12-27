@@ -43,6 +43,10 @@ def switch_runner(
         raise HTTPException(409, "Stop the running turn before switching runner.") from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    if result.session.surface == "agent":
+        from dodaios.agent_chat import provider_failover
+
+        provider_failover.clear_exhausted(result.to_runner)
     return result.to_dict()
 
 

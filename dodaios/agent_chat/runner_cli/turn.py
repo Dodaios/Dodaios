@@ -690,6 +690,70 @@ async def _provider_handover_prompt(
     )
 
 
+async def _run_failover_target(
+    moved: TurnHandle,
+    framed: str,
+    next_runner: str,
+    *,
+    started_work: Callable[[], bool],
+    run_on_runner: Callable[[TurnHandle, str, str, str | None], Awaitable[_Outcome]],
+) -> tuple[_Outcome, TurnHandle]:
+    """Run the failover target runner, trying its own model fallback chain if needed."""
+
+    async def _invoke(target_handle: TurnHandle, prompt: str, conversation: str | None) -> _Outcome:
+        acct_tok = ACCOUNT_OVERRIDE.set("")
+        try:
+            return await run_on_runner(target_handle, prompt, next_runner, conversation)
+        finally:
+            ACCOUNT_OVERRIDE.reset(acct_tok)
+
+    again = await _invoke(moved, framed, None)
+    if again.status != "error" or moved.cancel.is_set():
+        return again, moved
+    return await _continue_on_fallback_model(
+        moved,
+        again,
+        next_runner,
+        {},
+        started_work=started_work,
+        run_again=_invoke,
+        user_text=framed,
+        resume=again.vendor_session,
+    )
+
+
+async def _handle_failover_wait(
+    handle: TurnHandle,
+    decision: Any,
+    current_runner: str,
+    current_resume: str | None,
+    *,
+    started_work: bool,
+    raw_prompt: str,
+    run_on_runner: Callable[[TurnHandle, str, str, str | None], Awaitable[_Outcome]],
+) -> _Outcome | None:
+    """Wait briefly for an imminent quota reset and retry natively; ``None`` if cancelled."""
+    from dodaios.agent_chat import provider_failover as pf
+
+    log.info(
+        "agent chat %s: %s resets in %.0fs; waiting briefly to resume natively",
+        handle.turn_id,
+        decision.from_runner,
+        decision.wait_seconds,
+    )
+    await handle.emit(
+        make_event("notice", {**pf.waiting_notice(decision), "turn_id": handle.turn_id})
+    )
+    if not await _wait_for_reset(handle, decision.wait_seconds) or handle.cancel.is_set():
+        return None
+    prompt = (
+        "Continue where you stopped. The usage limit has reset; do not repeat completed work."
+        if started_work and current_resume
+        else raw_prompt
+    )
+    return await run_on_runner(handle, prompt, current_runner, current_resume)
+
+
 async def _continue_on_fallback_provider(
     handle: TurnHandle,
     outcome: _Outcome,
@@ -720,28 +784,17 @@ async def _continue_on_fallback_provider(
         if decision is None or current_handle.cancel.is_set():
             break
         if decision.action == "wait":
-            log.info(
-                "agent chat %s: %s resets in %.0fs; waiting briefly to resume natively",
-                current_handle.turn_id,
-                decision.from_runner,
-                decision.wait_seconds,
+            again = await _handle_failover_wait(
+                current_handle,
+                decision,
+                current_runner,
+                current_resume,
+                started_work=started_work(),
+                raw_prompt=raw_prompt,
+                run_on_runner=run_on_runner,
             )
-            await current_handle.emit(
-                make_event(
-                    "notice",
-                    {**pf.waiting_notice(decision), "turn_id": current_handle.turn_id},
-                )
-            )
-            ok = await _wait_for_reset(current_handle, decision.wait_seconds)
-            if not ok or current_handle.cancel.is_set():
+            if again is None:
                 break
-            prompt = (
-                "Continue where you stopped. The usage limit has reset; "
-                "do not repeat completed work."
-                if started_work() and current_resume
-                else raw_prompt
-            )
-            again = await run_on_runner(current_handle, prompt, current_runner, current_resume)
             outcome = _merge_cli_outcome(outcome, again)
             current_resume = again.vendor_session or current_resume
             if outcome.status != "error":
@@ -773,13 +826,15 @@ async def _continue_on_fallback_provider(
             break
         framed = _frame_coding_prompt(prompt_body, next_runner, moved, new_conversation=True)
         # Clear account override so the new provider uses its own active subscription seat.
-        acct_tok = ACCOUNT_OVERRIDE.set("")
-        try:
-            again = await run_on_runner(moved, framed, next_runner, None)
-        finally:
-            ACCOUNT_OVERRIDE.reset(acct_tok)
+        again, current_handle = await _run_failover_target(
+            moved,
+            framed,
+            next_runner,
+            started_work=started_work,
+            run_on_runner=run_on_runner,
+        )
         outcome = _merge_cli_outcome(outcome, again)
-        current_resume = again.vendor_session
+        current_resume = outcome.vendor_session or current_resume
         if outcome.status != "error":
             break
 
