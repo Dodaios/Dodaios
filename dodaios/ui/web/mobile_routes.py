@@ -824,6 +824,7 @@ async def phone_insight_feedback(
     device: PairedDevice = Depends(require_device),  # noqa: B008
 ) -> JSONResponse:
     """Record the phone user's response to a proactive insight card."""
+    _require_lead_chat(device)
     from dodaios.proactive.engine import get_engine
 
     svc: Any = getattr(request.app.state, "agent_chat", None)

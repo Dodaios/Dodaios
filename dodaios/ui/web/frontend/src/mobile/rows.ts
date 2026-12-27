@@ -98,8 +98,8 @@ export function renderRow(row: TimelineRow, t: Translate, now = Date.now(), loca
                 `<button type="button" class="btn ${opt.primary ? "btn-primary" : ""}" data-insight-id="${escapeHtml(insightId)}" data-insight-option="${escapeHtml(opt.id)}" data-insight-prompt="${escapeHtml(opt.prompt ?? "")}" data-insight-label="${escapeHtml(opt.label)}" data-insight-category="${escapeHtml(category)}">${escapeHtml(opt.label)}</button>`,
             )
             .join("");
-          const optionsRow = opts ? `<div class="card-actions" style="flex-wrap:wrap">${opts}</div>` : "";
-          const feedbackRow = `<div class="card-actions" style="flex-wrap:wrap"><button type="button" class="btn btn-quiet" data-insight-id="${escapeHtml(insightId)}" data-insight-feedback="dismissed" data-insight-category="${escapeHtml(category)}">${escapeHtml(t("proactive_dismiss"))}</button><button type="button" class="btn btn-quiet" data-insight-id="${escapeHtml(insightId)}" data-insight-feedback="less_like_this" data-insight-category="${escapeHtml(category)}">${escapeHtml(t("proactive_less_like_this"))}</button></div>`;
+          const optionsRow = opts ? `<div class="card-actions">${opts}</div>` : "";
+          const feedbackRow = `<div class="card-actions"><button type="button" class="btn btn-quiet" data-insight-id="${escapeHtml(insightId)}" data-insight-feedback="dismissed" data-insight-category="${escapeHtml(category)}">${escapeHtml(t("proactive_dismiss"))}</button><button type="button" class="btn btn-quiet" data-insight-id="${escapeHtml(insightId)}" data-insight-feedback="less_like_this" data-insight-category="${escapeHtml(category)}">${escapeHtml(t("proactive_less_like_this"))}</button></div>`;
           footer = `${optionsRow}${feedbackRow}`;
         } else {
           let label: string;
