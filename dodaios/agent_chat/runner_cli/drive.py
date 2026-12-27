@@ -408,9 +408,6 @@ async def _run_cli_once(
     await _devin_restart_notice(handle, devin.restarted)
     cwd = _resolved_cwd(session.cwd or Path.home())
     effort = normalize_effort(session.provider, session.effort)
-    # The picked model's own levels when the catalog knows them (``None`` =
-    # the provider ladder applies); see ``effort_for_model``.
-    model_ladder: list[str] | tuple[str, ...] | None = None
     cloud_mode, cloud_env, cloud_outcome = await _maybe_run_async_cloud_turn(
         handle,
         runner=runner,

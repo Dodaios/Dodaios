@@ -1021,20 +1021,22 @@ class AcpTurn:
                     make_event("reasoning_delta", {"turn_id": self.turn_id, "text": text})
                 )
             return
+        if kind in ("tool_call", "tool_call_update"):
+            await self._on_tool_update(kind, update, io)
+            return
+        await self._on_meta_update(kind, update, io)
+
+    async def _on_tool_update(self, kind: str, update: dict[str, Any], io: AcpIO) -> None:
         if kind == "tool_call":
             await self._flush_thought(io)
             await self._flush_text(io)
             await self._tool_start(update, io)
-            await self._tool_finish_if_done(update, io)
-            return
-        if kind == "tool_call_update":
+        else:
             call_id = str(update.get("toolCallId") or "")
             if call_id and call_id not in self.emitted_tool_ids:
                 await self._flush_text(io)
                 await self._tool_start(update, io)
-            await self._tool_finish_if_done(update, io)
-            return
-        await self._on_meta_update(kind, update, io)
+        await self._tool_finish_if_done(update, io)
 
     async def _on_meta_update(self, kind: str, update: dict[str, Any], io: AcpIO) -> None:
         if kind == "current_mode_update":
@@ -1047,16 +1049,11 @@ class AcpTurn:
             await self._on_todo_list(update, io)
         elif kind == "available_commands_update":
             self._on_available_commands(update)
-        elif kind == "prompt_suggestions_update":
+        elif kind in ("prompt_suggestions_update", "prompt_suggestion"):
+            # The second name carries one suggestion instead of a list.
+            single = update.get("suggestion") or update.get("text")
             suggestion = prompt_suggestion_event(
-                _first_text_suggestion(update.get("suggestions")), self.turn_id
-            )
-            if suggestion is not None:
-                await io.emit(suggestion)
-        elif kind == "prompt_suggestion":
-            # Keep accepting the legacy single-suggestion update name if emitted.
-            suggestion = prompt_suggestion_event(
-                str(update.get("prompt") or update.get("text") or ""), self.turn_id
+                _first_text_suggestion(update.get("suggestions")) or single, self.turn_id
             )
             if suggestion is not None:
                 await io.emit(suggestion)
@@ -1124,6 +1121,8 @@ class AcpTurn:
             return
         name = normalize_tool_name(_tool_name(update))
         raw = _json_arg(update.get("rawInput"))
+        if not isinstance(raw, dict):
+            raw = update.get("args")
         args = dict(raw) if isinstance(raw, dict) else {}
         if not args and (path := _location_path(update)):
             # Hermes sends no input for its own file tools, only where they act.
@@ -1170,6 +1169,7 @@ class AcpTurn:
             meta = {"status": update.get("status"), **(raw if isinstance(raw, dict) else {})}
             for event in self._terminals.preview(self.turn_id, call_id, text, metadata=meta):
                 await io.emit(event)
+
     @staticmethod
     def _format_tool_output(
         update: dict[str, Any], images: list[dict[str, Any]], is_error: bool
@@ -1539,6 +1539,9 @@ def _tool_name(update: dict[str, Any]) -> str:
         value = meta.get(key)
         if isinstance(value, str) and value:
             return value
+    direct = update.get("name")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
     title = str(update.get("title") or "").strip()
     if title and _IDENTIFIER.match(title):
         return title

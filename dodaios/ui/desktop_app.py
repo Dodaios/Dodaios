@@ -5899,8 +5899,7 @@ class DesktopApp:
                     # must not hold the whole quit open.
                     pass
 
-            # Keep working when this PC closes (opt-in, Computers section):
-            # running IDE panes move to the chosen computer before we exit.
+            # Opt-in (Computers section): running IDE panes move to another computer first.
             from dodaios.agentic_ide.offload_on_quit import finish_before_shutdown
 
             finish_before_shutdown(loop, _OFFLOAD_WAIT_S)

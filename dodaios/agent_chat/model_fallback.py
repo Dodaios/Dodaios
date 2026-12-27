@@ -235,6 +235,7 @@ _TIERS: Final[tuple[tuple[str, int], ...]] = (
     ("swe-2.1", 1),
     ("swe-2-1", 1),
     ("sonnet", 2),
+    ("astra", 2),
     ("terra", 2),
     ("carbon", 2),
     ("swe-2-flash", 3),

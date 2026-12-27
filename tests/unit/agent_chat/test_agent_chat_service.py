@@ -808,7 +808,9 @@ def _exercise_routes(client: TestClient, tmp_path: Path) -> None:
     listed = client.get("/api/agent-chat/sessions").json()["sessions"]
     assert listed[0]["session_id"] == sid
 
-    assert client.post(f"/api/agent-chat/sessions/{sid}/cancel").json()["cancelled"] is False
+    stopped = client.post(f"/api/agent-chat/sessions/{sid}/cancel").json()
+    assert stopped["cancelled"] is False
+    assert stopped["running"] is False
     assert client.delete(f"/api/agent-chat/sessions/{sid}").json()["ok"]
     assert client.get(f"/api/agent-chat/sessions/{sid}").status_code == 404
 

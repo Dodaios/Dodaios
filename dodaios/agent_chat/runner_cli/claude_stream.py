@@ -1065,6 +1065,10 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
             # The agent works again (a finished task woke it): no longer waiting.
             st.idle = False
             st.answered = False
+            if st.status == "error":
+                st.status = "done"
+                st.error = None
+                st.limit = LimitSignal()
             out.extend(_claude_wait_events(st))
         elif et == "content_block_start":
             block = ev.get("content_block") or {}
@@ -1277,6 +1281,10 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
             if st.limit.hit:
                 # A refused request: its sentence is the error, never an answer.
                 st.result_text = ""
+        else:
+            st.status = "done"
+            st.error = None
+            st.limit = LimitSignal()
         usage = obj.get("usage") or {}
         if isinstance(usage, dict):
             for k in (

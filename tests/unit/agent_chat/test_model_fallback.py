@@ -107,6 +107,53 @@ def test_a_sub_agents_limit_is_not_the_threads() -> None:
     assert not st.limit.hit
 
 
+def test_claude_turn_recovery_after_limit_clears_stale_error_and_signal() -> None:
+    st = runner_cli._ClaudeState(turn_id="t-recover")
+    for line in CLAUDE_LIMIT_STREAM:
+        runner_cli.translate_claude_line(json.loads(json.dumps(line)), st)
+    assert st.status == "error" and st.limit.hit and st.error == FABLE_SENTENCE
+
+    # A background task wakes the CLI after the reset and a real message starts.
+    runner_cli.translate_claude_line(
+        {
+            "type": "stream_event",
+            "event": {"type": "message_start", "message": {"id": "msg-ok"}},
+        },
+        st,
+    )
+    assert st.status == "done" and st.error is None and not st.limit.hit
+
+    # Even without a preceding stream_event, a non-error result clears stale error state.
+    st.status = "error"
+    st.error = FABLE_SENTENCE
+    st.limit = mf.LimitSignal(rejected=True, resets_at=RESET)
+    runner_cli.translate_claude_line(
+        {"type": "result", "subtype": "success", "is_error": False, "result": "Done"},
+        st,
+    )
+    assert st.status == "done" and st.error is None and not st.limit.hit
+
+
+def test_agy_success_result_clears_stale_error_and_limit_signal() -> None:
+    from dodaios.agent_chat.runner_cli.agy import _AgyState, translate_agy_line
+
+    st = _AgyState(turn_id="t-agy")
+    translate_agy_line(
+        {
+            "event": "result",
+            "result": {"status": "ERROR", "error_code": "RESOURCE_EXHAUSTED", "error": "quota"},
+        },
+        st,
+    )
+    assert st.status == "error" and st.limit.hit and st.error == "quota"
+
+    translate_agy_line(
+        {"event": "result", "result": {"status": "SUCCESS", "response": "Recovered"}},
+        st,
+    )
+    assert st.status == "done" and st.error is None and not st.limit.hit
+
+
 def test_without_a_stream_signal_the_words_decide() -> None:
     now = RESET - 30 * 3600
     assert mf.parse_reset(FABLE_SENTENCE, now=now) == RESET

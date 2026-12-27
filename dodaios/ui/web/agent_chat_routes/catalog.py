@@ -157,7 +157,9 @@ def _apply_coding_harness(
     d: dict[str, Any], surface: str, row: Any, runner: str, ladder: str, prefs: Any
 ) -> None:
     from dodaios.agent_chat.catalog import OLLAMA_IDS
+    from dodaios.agent_chat.thread_sessions import fork_capability_for_runner
 
+    d["thread_fork"] = fork_capability_for_runner(runner) if surface == "agent" else None
     if surface == "agent" and row.id in OLLAMA_IDS:
         d.update(
             harness="Dodaios" if runner == "api" else row.label,
@@ -194,7 +196,6 @@ def _catalog_rows(
     rows: list[dict[str, Any]] = []
     from dodaios.agent_chat.catalog import OLLAMA_SEATS
     from dodaios.agent_chat.speed_access import PLATFORMS
-    from dodaios.agent_chat.thread_sessions import fork_capability_for_runner
 
     seats = OLLAMA_SEATS if surface == "agent" else ()
     for row in (*rows_for(surface), *seats):
@@ -202,7 +203,6 @@ def _catalog_rows(
         runner = _r.resolve_runner(row.id, surface=surface)
         d["runner"] = runner
         d["speed_picker"] = runner in PLATFORMS
-        d["thread_fork"] = fork_capability_for_runner(runner) if surface == "agent" else None
         d["cli_installed"] = _r._cli_installed(runner) if runner not in ("api", "brain") else None
         d.update(_devin_identity(row.id, d["cli_installed"]))
         if runner in ("api", "brain") and not row.keyless and row.id not in JARVIS_TO_WORKER_SLUG:

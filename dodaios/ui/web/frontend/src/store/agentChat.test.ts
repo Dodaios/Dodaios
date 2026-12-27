@@ -74,6 +74,33 @@ class FakeSocket {
 
 describe("agent-chat store surfaces", () => {
 
+  it("clears a working seat when Stop succeeds before the turn reaches the timeline", async () => {
+    const active = { ...session("nelson", "agent"), running: true };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ cancelled: true, running: false }), { status: 200 })));
+    const store = createAgentChatStore("agent");
+    store.setState({ activeSessionId: active.session_id, activeSession: active, sessions: [active] });
+
+    await store.getState().cancel("thread-stop-button");
+
+    expect(store.getState().activeSession?.running).toBe(false);
+    expect(store.getState().sessions[0]?.running).toBe(false);
+  });
+
+  it("does not clear a newer turn when an older Stop response arrives", async () => {
+    const active = { ...session("nelson", "agent"), running: true };
+    let finish!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; })));
+    const store = createAgentChatStore("agent");
+    store.setState({ activeSessionId: active.session_id, activeSession: active, sessions: [active] });
+    const stopping = store.getState().cancel("thread-stop-button");
+    store.getState().ingest({ seq: 1, ts_ms: Date.now(), kind: "turn_started", payload: { turn_id: "new-turn" } });
+
+    finish(new Response(JSON.stringify({ cancelled: true, running: false }), { status: 200 }));
+    await stopping;
+
+    expect(store.getState().activeSession?.running).toBe(true);
+  });
+
   it("uses the listed coding thread's seat while its socket snapshot is pending", async () => {
     const listed = { ...session("listed", "agent"), provider: "antigravity", model: "gemini-4-neon" };
     stubFetch([listed]);

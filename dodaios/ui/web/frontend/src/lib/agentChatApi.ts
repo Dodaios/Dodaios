@@ -834,8 +834,8 @@ export function attachmentFileUrl(cwd: string, reference: string): string {
 }
 
 /** `via` names what asked for the stop, so the backend log can say who ended a turn. */
-export async function cancelAgentChatTurn(sessionId: string, via = ""): Promise<void> {
-  await json(
+export async function cancelAgentChatTurn(sessionId: string, via = ""): Promise<{ cancelled: boolean; running: boolean }> {
+  return json<{ cancelled: boolean; running: boolean }>(
     await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/cancel`, {
       method: "POST",
       ...(via ? { headers: { "X-Jarvis-Stop-Via": via } } : {}),

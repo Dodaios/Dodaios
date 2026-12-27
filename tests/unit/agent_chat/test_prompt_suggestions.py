@@ -161,6 +161,13 @@ async def test_an_acp_runtime_that_sends_a_suggestion_is_shown_too():
         await turn._on_update({"update": update}, _IO())
     assert _pairs(emitted) == [("prompt_suggestion", {"text": "commit this", "turn_id": "t-acp"})]
 
+    # An older runtime sends one suggestion under its own update name.
+    emitted.clear()
+    for field in ("suggestion", "text"):
+        update = {"sessionUpdate": "prompt_suggestion", field: "push it"}
+        await turn._on_update({"update": update}, _IO())
+    assert [text for _, text in _pairs(emitted)] == [{"text": "push it", "turn_id": "t-acp"}] * 2
+
 
 def test_a_coding_thread_asks_claude_code_and_an_assistant_chat_does_not(monkeypatch, tmp_path):
     from dodaios.agent_chat import dodaios_harness

@@ -455,7 +455,9 @@ def _model_tier(model: str) -> str:
     low = (model or "").strip().lower()
     if not low:
         return "flagship"
-    if any(tok in low for tok in ("haiku", "mini", "nano", "flash", "lite", "terra", "small")):
+    if any(
+        tok in low for tok in ("haiku", "mini", "nano", "flash", "lite", "terra", "luna", "small")
+    ):
         return "fast"
     if any(tok in low for tok in ("sonnet", "astra", "medium", "balanced")):
         return "balanced"
@@ -464,18 +466,35 @@ def _model_tier(model: str) -> str:
     return "balanced"
 
 
+def _pick_target_from_pool(target_runner: str, pool: list[str], source_model: str) -> str:
+    """Choose the best non-limited model from *pool*, matching *source_model*'s peer tier."""
+    available = [
+        model for model in pool if mf.limited_until(target_runner, "", model) is None
+    ] or list(pool)
+    if source_model and mf.tier_of(source_model) is not None:
+        return mf.by_peer_tier(available, source_model)[0]
+    tier = _model_tier(source_model)
+    return next((model for model in available if _model_tier(model) == tier), available[0])
+
+
 def target_model_for(target_runner: str, source_model: str = "") -> str:
     """Pick a tier-matched model on *target_runner* for *source_model*."""
-    tier = _model_tier(source_model)
     chain = mf.chain_for(target_runner)
+    if target_runner == "codex-cli":
+        from dodaios.agent_chat import runner_cli
+
+        try:
+            models = runner_cli.read_codex_models()
+        except (OSError, RuntimeError, ValueError) as exc:
+            log.debug("provider_failover: target catalog unavailable (%s)", type(exc).__name__)
+            return ""
+        if not models:
+            return ""
+        offered = [str(row["id"]) for row in models]
+        preferred = [model for model in chain if model in offered] or offered
+        return _pick_target_from_pool(target_runner, preferred, source_model)
     if chain:
-        if tier == "flagship":
-            return chain[0]
-        if tier == "fast":
-            return chain[-1]
-        if len(chain) >= 2:
-            return chain[1]
-        return chain[0]
+        return _pick_target_from_pool(target_runner, list(chain), source_model)
     for row in PROVIDER_ROWS:
         if row.runner == target_runner and row.default_model:
             return row.default_model
@@ -557,6 +576,16 @@ def mark_exhausted(
         _STATE.exhausted[platform] = max(deadline, _STATE.exhausted.get(platform, 0.0))
         _save_state_locked()
         return _STATE.exhausted[platform]
+
+
+def clear_exhausted(platform_or_runner: str) -> None:
+    """Allow an explicit provider selection to retry a previously refused seat."""
+    platform = platform_for_id(platform_or_runner)
+    with _LOCK:
+        _ensure_loaded_locked()
+        if platform in _STATE.exhausted:
+            _STATE.exhausted.pop(platform)
+            _save_state_locked()
 
 
 def is_exhausted(platform_or_runner: str, *, now: float | None = None) -> bool:
@@ -901,6 +930,10 @@ def check_preemptive_switch(
         current_platform, usages.get(current_platform, []), now=moment
     )
     over = _exceeds_threshold(current_platform, overall, weekly, hysteresis=0.0)
+    if over is None and overall is not None and is_exhausted(current_platform, now=moment):
+        # A fresh healthy seat reading supersedes a persisted platform-wide refusal.
+        # A model-specific refusal is handled after the runner actually responds.
+        clear_exhausted(current_platform)
     if over is None and not is_exhausted(current_platform, now=moment):
         return None
 
@@ -966,19 +999,27 @@ def choose_reactive_target(
     """Decide how to recover when *current_runner* fails mid-turn with a usage limit."""
     if not _session_eligible(session):
         return None
-    hit = mf.detect(error, signal, model=str(getattr(session, "model", "") or ""))
+    current_model = str(getattr(session, "model", "") or "")
+    hit = mf.detect(error, signal, model=current_model)
     current_platform = platform_for_id(current_runner)
     if hit is None or hit.kind != "usage" or not current_platform:
         return None
 
     moment = _now() if now is None else now
-    wait_decision = _imminent_wait_decision(
-        current_runner, current_platform, hit.resets_at, moment=moment
+    family_only = mf.switch_helps(hit) and bool(
+        mf.candidates(current_runner, current_model, hit=hit)
     )
-    if wait_decision is not None:
-        return wait_decision
-
-    mark_exhausted(current_platform, hit.resets_at, now=moment)
+    if family_only:
+        mf.note_limited(current_runner, "", current_model, hit)
+        if mf.enabled():
+            return None
+    else:
+        wait_decision = _imminent_wait_decision(
+            current_runner, current_platform, hit.resets_at, moment=moment
+        )
+        if wait_decision is not None:
+            return wait_decision
+        mark_exhausted(current_platform, hit.resets_at, now=moment)
     visited = set(visited_runners or ()) | {current_runner}
     if len(visited) - 1 >= MAX_HOPS_PER_TURN:
         return None
@@ -1223,6 +1264,7 @@ __all__ = [
     "capture_git_checkpoint",
     "check_preemptive_switch",
     "choose_reactive_target",
+    "clear_exhausted",
     "clear_home_runner",
     "clear_user_stopped",
     "configured_order",
