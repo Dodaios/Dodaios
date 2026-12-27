@@ -799,8 +799,8 @@ function installImmediateConnectionFetch(
   plugin: Record<string, unknown>,
   startPayload?: Record<string, unknown>,
 ) {
-  const probe = { catalogReads: 0 };
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  const probe = { catalogReads: 0, openedUrls: [] as string[] };
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === "/api/marketplace/plugins") {
       probe.catalogReads += 1;
@@ -832,6 +832,8 @@ function installImmediateConnectionFetch(
       } as Response;
     }
     if (url === "/api/settings/open-external") {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { url?: string };
+      if (parsed.url) probe.openedUrls.push(parsed.url);
       return {
         ok: true,
         status: 200,
@@ -907,6 +909,7 @@ describe("PluginsView publishes every supported connection path immediately", ()
 
     await screen.findByRole("img", { name: "Connected" });
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(probe.openedUrls).toEqual(["https://oauth.example.test/authorize"]);
     expect(probe.catalogReads).toBeGreaterThan(1);
   });
 
@@ -940,6 +943,7 @@ describe("PluginsView publishes every supported connection path immediately", ()
 
     await screen.findByText("Device Service connected");
     expect(screen.getByRole("img", { name: "Connected" })).toBeDefined();
+    expect(probe.openedUrls).toEqual(["https://device.example.test/"]);
     expect(probe.catalogReads).toBeGreaterThan(1);
   });
 });
