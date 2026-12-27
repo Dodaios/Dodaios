@@ -238,10 +238,8 @@ DEFAULT_TERMS: tuple[DefaultTerm, ...] = (
 @cache
 def _defaults_by_id() -> dict[str, DefaultTerm]:
     """Load the bundled technical vocabulary once, on first dictionary use."""
-    from dodaios.speech.common_words import lexicon_path
-
     terms = {t.entry_id: t for t in DEFAULT_TERMS}
-    path = lexicon_path().with_name("technical_terms.json")
+    path = Path(__file__).resolve().parents[1] / "assets" / "lexicon" / "technical_terms.json"
     try:
         for row in json.loads(path.read_text(encoding="utf-8")):
             word = row["word"]
