@@ -133,6 +133,9 @@ from 277 to 62.
   detection and model fallback read the print stream.
 - **Dictation keeps the fork's pipeline.** The WebSocket accepts `cancel` and discards the
   recording. Upstream's delivery receipts and level history need its audio stack.
+- **Grok voice stays the fork's engine**, which falls back to another keyed voice. Upstream's
+  reports the provider's status code to read-aloud instead, so its two tests are held back.
+- **`test_bcp47_map`'s `_voice_bcp47` test is held back** with the voice stack; the fork keeps its own announcement pipeline and a full French catalog.
 - **Voice call follow-up works again:** `voice_continuation.py` had arrived without the
   constant and the board method it needs, so it failed on import.
 - **Sidebar:** the fork's rail with the thread list, plus upstream's Code Review entry.

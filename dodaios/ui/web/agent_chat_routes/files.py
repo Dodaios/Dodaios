@@ -356,10 +356,9 @@ async def _snapshot_events(
     return events, last
 
 
-async def _send_snapshot(
-    ws: WebSocket, svc: Any, session: Any, session_id: str, after: int
-) -> int | None:
+async def _send_snapshot(ws: WebSocket, svc: Any, session: Any, after: int) -> int | None:
     """Send the snapshot frame; return its last seq, or None when the stream ends here."""
+    session_id = session.session_id
     snapshot_data = await _snapshot_events(ws, svc, session, after)
     if snapshot_data is None:
         return None
@@ -430,7 +429,7 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
         ensure = getattr(svc, "ensure_remote_reattach", None)
         if callable(ensure):
             await ensure(session_id)
-        last_seq = await _send_snapshot(ws, svc, session, session_id, after)
+        last_seq = await _send_snapshot(ws, svc, session, after)
         if last_seq is None:
             return
 

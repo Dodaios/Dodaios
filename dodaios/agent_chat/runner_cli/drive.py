@@ -157,6 +157,35 @@ def _translate_nothing(obj: dict[str, Any], st: Any) -> list[dict[str, Any]]:
     return []
 
 
+async def _emit_fallback_text(
+    handle: TurnHandle, state: Any, plain: list[str], plain_id: str, status: str
+) -> None:
+    """Emit final result (non-error runs) or plain tail when no stream chunks arrived."""
+    if state.emitted_text:
+        return
+    result_text = str(getattr(state, "result_text", "") or "")
+    if status != "error" and result_text.strip():
+        await handle.emit(
+            make_event(
+                "assistant_text",
+                {
+                    "turn_id": handle.turn_id,
+                    "message_id": f"result-{handle.turn_id}",
+                    "text": result_text,
+                },
+            )
+        )
+        return
+    plain_tail = "".join(plain).strip()
+    if plain_tail:
+        await handle.emit(
+            make_event(
+                "assistant_text",
+                {"turn_id": handle.turn_id, "message_id": plain_id, "text": plain_tail},
+            )
+        )
+
+
 #: shape -> (a fresh state for a turn, the line translator). The pump below
 #: knows nothing about any CLI: it decodes a line, hands it here, and emits
 #: what comes back. A new wire shape is one row.
@@ -1746,30 +1775,7 @@ async def _drive_cli(
         local=placement is None,
         tracker=title_tracker,
     )
-    result_text = str(getattr(state, "result_text", "") or "")
-    plain_tail = "".join(plain)
-    if not state.emitted_text and result_text.strip():
-        await handle.emit(
-            make_event(
-                "assistant_text",
-                {
-                    "turn_id": handle.turn_id,
-                    "message_id": f"result-{handle.turn_id}",
-                    "text": result_text,
-                },
-            )
-        )
-    elif not state.emitted_text and plain_tail.strip():
-        await handle.emit(
-            make_event(
-                "assistant_text",
-                {
-                    "turn_id": handle.turn_id,
-                    "message_id": plain_id,
-                    "text": plain_tail.strip(),
-                },
-            )
-        )
+    await _emit_fallback_text(handle, state, plain, plain_id, status)
 
     status, error_text = await _image_delivery_status(
         handle, plan, state, vendor_session, started_at, status, error_text
