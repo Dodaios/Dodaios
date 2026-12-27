@@ -2020,3 +2020,33 @@ inbound port, reverse proxy, or paid provider is activated by pairing.
 The protocol, auth-boundary, persistence, and frontend tests run on Windows and
 use portable Python/HTTP paths. Actual macOS/Linux keychains and external
 HTTPS deployments have not been exercised. See [server pairing](server-pairing.md).
+
+## Local wake-word playback guard and prefilter (2026-12-27, T2)
+
+The bundled pure-NumPy wake detector (`dodaios/plugins/wake/dodaios_provider.py`,
+model v2) uses identical feature extraction, two-hit `0.99` confirmation, and
+hardened voicing prefiltering (local autocorrelation peak across 67–400 Hz plus
+250–4000 Hz spectral dominance) on Windows, macOS, and Linux, with zero extra
+runtime dependencies. Computer-playback guarding when `audio.echo_cancellation`
+is enabled differs by what each OS permits without privacy prompts:
+
+- **Windows:** WASAPI render loopback (`PlaybackReference`) plus default render
+  peak meter (`IAudioMeterInformation`) fallback when the monitor is opening or
+  unavailable.
+- **Linux:** PulseAudio/PipeWire monitor loopback (`PlaybackReference`); no
+  separate render peak meter. Headless hosts skip native capture and wake
+  detection as before.
+- **macOS:** zero-prompt read-only CoreAudio/AudioToolbox HAL metadata probe
+  (`dodaios/plugins/wake/macos_output.py`: `kAudioDevicePropertyDeviceIsRunningSomewhere`
+  on global scope, mute, volume, headphone detection, virtual exclusion, and
+  `dOut == dIn` duplex self-trigger guard). Suppresses loud speaker playback
+  when `compare_output=True` while letting headphones, muted/zero-volume
+  speakers, duplex devices, and `audio.echo_cancellation = false` wake normally.
+  Because macOS has no zero-prompt render peak meter or loopback PCM, an open
+  silent output IOProc on built-in speakers (such as a muted call or paused
+  browser tab before release) can temporarily suppress wake until closed.
+
+Unit tests cover every CoreAudio property branch with fakes, voicing/model v2
+regressions, and a macOS-only live CoreAudio smoke test on macOS CI; real
+physical-Mac speaker acoustics, human voices, and live routing transitions
+remain unverified (see `docs/local-wakeword/RESEARCH-AND-DESIGN.md`).
