@@ -386,13 +386,13 @@ async def list_subagents(
     session_id: str, request: Request, summary: bool = False, thread_id: str | None = None,
     known: str = "",
 ) -> dict[str, Any]:
-    """A thread's sub-agents whose steps the CLI files on disk (Codex, Antigravity, OpenCode, Grok).
+    """A thread's sub-agents whose steps the CLI persists on disk.
 
-    CLIs that stream sub-agent steps inline (Claude Code) return an empty list;
-    every runner registered in ``SUBAGENT_DISCOVERY_RUNNERS`` reads its own
-    sub-agent transcripts off the event loop. Concurrent polls for the same
-    session and projection share one in-flight read. The summary carries no
-    step payloads. A detail request may only name a descendant of this session.
+    Every runner registered in ``SUBAGENT_DISCOVERY_RUNNERS`` reads its own
+    sub-agent transcripts off the event loop (derived from ``SUBAGENT_CAPABILITIES``).
+    Concurrent polls for the same session and projection share one in-flight read.
+    The summary carries no step payloads. A detail request may only name a
+    descendant of this session.
     """
     from dodaios.agent_chat.subagent_transcripts import (
         discover_subagents,

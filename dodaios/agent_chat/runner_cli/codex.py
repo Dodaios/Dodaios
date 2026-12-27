@@ -480,6 +480,35 @@ def _codex_mcp_result(item: dict[str, Any], name: str, st: _CodexState) -> tuple
     return output, is_error
 
 
+def _codex_v2_discovered(
+    thread_id: str, raw: Any, item_id: str, st: _CodexState
+) -> tuple[str, list[dict[str, Any]]]:
+    """Synthesize ``subagent_started`` when ``multi_agent_v2`` omitted ``spawn_agent``."""
+    existing = st.agents.get(thread_id)
+    if existing:
+        return existing, []
+    agent_id = f"{item_id}:{thread_id}"
+    st.agents[thread_id] = agent_id
+    info = raw if isinstance(raw, dict) else {}
+    desc = str(
+        info.get("nickname") or info.get("agent_nickname") or info.get("description") or ""
+    ).strip()
+    role = str(info.get("role") or info.get("agent_role") or "").strip()
+    model = str(info.get("model") or "").strip()
+    payload: dict[str, Any] = {
+        "turn_id": st.turn_id,
+        "agent_id": agent_id,
+        "thread_id": thread_id,
+        "description": desc,
+        "agent_type": role,
+        "prompt": str(info.get("prompt") or ""),
+        "background": True,
+    }
+    if model:
+        payload["model"] = model
+    return agent_id, [make_event("subagent_started", payload)]
+
+
 def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> list[dict[str, Any]]:
     """Codex's multi-agent calls (``collab_tool_call``) as sub-agent cards.
 
@@ -519,9 +548,13 @@ def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> l
             item, item_id, prompt, receivers, st, completed=phase == "completed"
         ))
     for thread_id, raw in states.items():
-        agent_id = st.agents.get(str(thread_id))
+        tid = str(thread_id or "").strip()
+        if not tid:
+            continue
+        agent_id, synth = _codex_v2_discovered(tid, raw, item_id, st)
+        out.extend(synth)
         status, message = _codex_agent_state(raw)
-        if not agent_id or not status or status in _CODEX_AGENT_LIVE:
+        if not status or status in _CODEX_AGENT_LIVE:
             continue
         if status in {"shutdown", "not_found"} and agent_id in st.agents_ended:
             continue

@@ -28,6 +28,18 @@ export interface ThreadForkCapability {
   at_turn: boolean;
 }
 
+export interface SubagentCapability {
+  runner?: string;
+  supported: boolean;
+  mode: "stream_and_disk" | "stream" | "call_only" | "none";
+  live_steps: boolean;
+  disk_discovery: boolean;
+  workflows: string[];
+  max_depth: number | null;
+  limits?: string;
+  reason?: string;
+}
+
 export interface AgentChatProvider {
   id: string;
   label: string;
@@ -80,9 +92,15 @@ export interface AgentChatProvider {
   typeahead?: string[];
   /**
    * Whether this runner writes sub-agent transcripts on disk that the thread
-   * polls via `/sessions/{id}/subagents` (Codex, Antigravity, OpenCode, Grok).
+   * polls via `/sessions/{id}/subagents`.
    */
   subagent_discovery?: boolean;
+  /** Shared sub-agent tracking capability contract for this runner. */
+  subagent_capability?: SubagentCapability;
+  /** Underlying CLI runner id when a dual row currently resolves to the API fallback. */
+  cli_runner?: string;
+  /** Sub-agent capability of the underlying CLI runner on a dual CLI/API row. */
+  cli_subagent_capability?: SubagentCapability;
   /** Subscription-backed cloud execution mode for this runner, or null. */
   cloud?: CloudCapability | null;
   /** Portable context-handover capability for this runner. */

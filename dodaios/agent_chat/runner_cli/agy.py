@@ -31,10 +31,12 @@ from dodaios.agent_chat.runner_cli.base import (
 )
 from dodaios.agent_chat.runner_cli.claude_stream import _content_text
 from dodaios.agent_chat.subagent_events import (
+    extract_spawn_entries,
     is_spawn_tool,
     make_subagent_finished,
     make_subagent_started,
-    parse_launch_receipt,
+    parse_launch_receipts,
+    parse_swarm_action,
 )
 from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields, terminal_fields
 from dodaios.agent_chat.usage_telemetry import (
@@ -567,6 +569,12 @@ class _AgyState:
     tool_steps: set[int] = field(default_factory=set)
     #: step_index of tool steps that spawned a sub-agent
     spawn_steps: set[int] = field(default_factory=set)
+    #: step_index -> spawned (agent_id, entry_meta) rows for single, batch, or swarm calls
+    spawn_batches: dict[int, list[tuple[str, dict[str, Any]]]] = field(default_factory=dict)
+    #: current /swarm title set via ``swarm(action="title")``
+    swarm_title: str = ""
+    #: swarm roster worker name -> agent_id
+    swarm_workers: dict[str, str] = field(default_factory=dict)
     #: sub-agent conversation_id -> spawning call_id
     agents: dict[str, str] = field(default_factory=dict)
     #: text per agent_response step (a DONE step repeats its last delta)
@@ -634,6 +642,104 @@ def _agy_summary(params: Any) -> str:
     return first.splitlines()[0][:200] if first else ""
 
 
+def _agy_swarm_control(name: str, params: Any, st: _AgyState) -> list[dict[str, Any]]:
+    action, lowered = parse_swarm_action(name, params)
+    if action == "title":
+        title = str(lowered.get("title") or "").strip()
+        if title:
+            st.swarm_title = title
+        return []
+    if action != "kill":
+        return []
+    target = str(lowered.get("name") or "").strip()
+    if not target:
+        return []
+    killed = list(st.swarm_workers) if target == "all" else [target]
+    out: list[dict[str, Any]] = []
+    for worker in killed:
+        agent_id = st.swarm_workers.pop(worker, "")
+        if agent_id:
+            out.append(make_subagent_finished(st.turn_id, agent_id, status="stopped"))
+    return out
+
+
+def _agy_spawn_start(
+    name: str, params: Any, idx: int, call_id: str, st: _AgyState
+) -> list[dict[str, Any]]:
+    ctrl = _agy_swarm_control(name, params, st)
+    if ctrl:
+        return ctrl
+    entries = extract_spawn_entries(name, params, swarm_title=st.swarm_title)
+    if not entries:
+        return []
+    st.spawn_steps.add(idx)
+    batch: list[tuple[str, dict[str, Any]]] = []
+    out: list[dict[str, Any]] = []
+    for pos, entry in enumerate(entries):
+        roster = str(entry.get("roster_name") or "")
+        agent_id = call_id if pos == 0 and len(entries) == 1 else f"{call_id}:{roster or pos + 1}"
+        batch.append((agent_id, entry))
+        if roster:
+            st.swarm_workers[roster] = agent_id
+        out.append(
+            make_subagent_started(
+                st.turn_id,
+                agent_id,
+                background=entry["background"],
+                description=entry["description"],
+                agent_type=entry["agent_type"],
+                prompt=entry["prompt"],
+                model=entry["model"],
+                group=str(entry.get("group") or ""),
+                isolation=str(entry.get("isolation") or ""),
+            )
+        )
+    st.spawn_batches[idx] = batch
+    return out
+
+
+def _agy_spawn_finish(
+    params: Any,
+    idx: int,
+    call_id: str,
+    output: str,
+    is_error: bool,
+    duration_ms: int | None,
+    st: _AgyState,
+) -> list[dict[str, Any]]:
+    batch = st.spawn_batches.get(idx) or [(call_id, {})]
+    is_receipt, child_ids = parse_launch_receipts(output)
+    is_swarm = any(entry.get("agent_type") == "swarm" for _, entry in batch)
+    if is_receipt or (is_swarm and not is_error):
+        out: list[dict[str, Any]] = []
+        for pos, (agent_id, entry) in enumerate(batch):
+            cid = child_ids[pos] if pos < len(child_ids) else ""
+            if cid:
+                st.agents[cid] = agent_id
+            if is_receipt or cid:
+                out.append(
+                    make_subagent_started(
+                        st.turn_id,
+                        agent_id,
+                        params if len(batch) == 1 else None,
+                        background=True,
+                        thread_id=cid,
+                        description=str(entry.get("description") or ""),
+                        agent_type=str(entry.get("agent_type") or ""),
+                        prompt=str(entry.get("prompt") or ""),
+                        model=str(entry.get("model") or ""),
+                        group=str(entry.get("group") or ""),
+                    )
+                )
+        return out
+    return [
+        make_subagent_finished(
+            st.turn_id, agent_id, is_error=is_error, summary=output, duration_ms=duration_ms
+        )
+        for agent_id, _ in batch
+    ]
+
+
 def _agy_tool_finish(
     su: dict[str, Any],
     info: dict[str, Any],
@@ -672,19 +778,7 @@ def _agy_tool_finish(
     ]
     if idx not in st.spawn_steps:
         return out
-    is_receipt, child_id = parse_launch_receipt(output)
-    if is_receipt:
-        if child_id:
-            st.agents[child_id] = call_id
-        out.append(
-            make_subagent_started(st.turn_id, call_id, params, background=True, thread_id=child_id)
-        )
-    else:
-        out.append(
-            make_subagent_finished(
-                st.turn_id, call_id, is_error=is_error, summary=output, duration_ms=duration_ms
-            )
-        )
+    out.extend(_agy_spawn_finish(params, idx, call_id, output, is_error, duration_ms, st))
     return out
 
 
@@ -714,10 +808,7 @@ def _agy_tool_events(
             )
         )
         if is_spawn_tool(name):
-            st.spawn_steps.add(idx)
-            # Antigravity's invoke_subagent always runs asynchronously in the background.
-            bg = True if name.strip().lower() == "invoke_subagent" else None
-            out.append(make_subagent_started(st.turn_id, call_id, params, background=bg))
+            out.extend(_agy_spawn_start(name, params, idx, call_id, st))
     terminal = name.lower() in {"run_command", "run_terminal_command", "bash", "shell"}
     if state in {"DONE", "ERROR", "CANCELED", "INVALID", "HALTED"}:
         st.terminals.clear(call_id)

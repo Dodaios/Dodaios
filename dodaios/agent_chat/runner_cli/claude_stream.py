@@ -395,7 +395,14 @@ def _claude_subagent_line(
 def _claude_task_type(obj: dict[str, Any]) -> str:
     """What a started task is: a shell, an agent, or another kind of task."""
     task_type = str(obj.get("task_type") or "").lower()
-    if obj.get("subagent_type") or "agent" in task_type:
+    if (
+        obj.get("subagent_type")
+        or obj.get("team_name")
+        or obj.get("workflow_id")
+        or "agent" in task_type
+        or "teammate" in task_type
+        or "workflow" in task_type
+    ):
         return "agent"
     if "monitor" in task_type:
         return "monitor"
@@ -578,8 +585,26 @@ def _grok_finish_agent(
     ]
 
 
+def _grok_one_task_result(result: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]]:
+    task_id = str(result.get("task_id") or result.get("subagent_id") or "").strip()
+    status = str(result.get("status") or "").strip().lower()
+    _task_detail(st, task_id, result)
+    if not task_id or status in _GROK_TASK_LIVE or status not in _TASK_ENDED_STATUSES:
+        return []
+    dur_secs = result.get("duration_secs")
+    duration_ms = int(float(dur_secs) * 1000) if isinstance(dur_secs, int | float) else None
+    return _grok_finish_agent(
+        task_id,
+        status,
+        st,
+        summary=str(result.get("output") or result.get("error") or ""),
+        duration_ms=duration_ms,
+        exit_code=result.get("exit_code"),
+    )
+
+
 def _grok_json_task_output(text: str, st: _ClaudeState) -> list[dict[str, Any]]:
-    """Parse Grok's structured ``TaskOutput`` JSON from ``get_command_or_subagent_output``."""
+    """Parse Grok's structured ``TaskOutput`` JSON (``Result`` or ``MultiResult``)."""
     stripped = text.strip()
     if not (stripped.startswith("{") and stripped.endswith("}")):
         return []
@@ -590,18 +615,16 @@ def _grok_json_task_output(text: str, st: _ClaudeState) -> list[dict[str, Any]]:
     if not isinstance(obj, dict) or obj.get("type") != "TaskOutput":
         return []
     raw_result = obj.get("Result")
-    result: dict[str, Any] = raw_result if isinstance(raw_result, dict) else {}
-    task_id = str(result.get("task_id") or "").strip()
-    status = str(result.get("status") or "").strip().lower()
-    _task_detail(st, task_id, result)
-    if not task_id or status in _GROK_TASK_LIVE or status not in _TASK_ENDED_STATUSES:
-        return []
-    dur_secs = result.get("duration_secs")
-    duration_ms = int(float(dur_secs) * 1000) if isinstance(dur_secs, int | float) else None
-    return _grok_finish_agent(
-        task_id, status, st, summary=str(result.get("output") or ""), duration_ms=duration_ms,
-        exit_code=result.get("exit_code"),
-    )
+    if isinstance(raw_result, dict):
+        return _grok_one_task_result(raw_result, st)
+    raw_multi = obj.get("MultiResult")
+    if isinstance(raw_multi, dict) and isinstance(raw_multi.get("results"), list):
+        out: list[dict[str, Any]] = []
+        for entry in raw_multi["results"]:
+            if isinstance(entry, dict):
+                out.extend(_grok_one_task_result(entry, st))
+        return out
+    return []
 
 
 def _track_launch_receipts(st: _ClaudeState, call_id: str, plain: str) -> None:
@@ -762,6 +785,59 @@ def _background_task_events(st: _ClaudeState) -> list[dict[str, Any]]:
     return [make_event("background_tasks", payload)]
 
 
+def _first_nonempty(obj: dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        val = obj.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+def _claude_task_parent(obj: dict[str, Any], st: _ClaudeState, task_id: str, call_id: str) -> str:
+    parent_ref = _first_nonempty(obj, "parent_task_id", "workflow_id")
+    if not parent_ref or parent_ref == task_id:
+        return ""
+    parent_agent = st.agent_tasks.get(parent_ref) or ""
+    if not parent_agent and (parent_ref in st.agents or parent_ref in st.open_tasks):
+        parent_agent = parent_ref
+    return parent_agent if parent_agent != call_id else ""
+
+
+def _claude_task_started(
+    obj: dict[str, Any], st: _ClaudeState, task_id: str
+) -> list[dict[str, Any]]:
+    if _claude_task_type(obj) != "agent":
+        return []
+    call_id = _first_nonempty(obj, "tool_use_id") or task_id
+    if not call_id:
+        return []
+    if task_id:
+        st.agent_tasks[task_id] = call_id
+    raw_type = _first_nonempty(obj, "subagent_type")
+    if not raw_type:
+        task_type = _first_nonempty(obj, "task_type")
+        raw_type = "" if task_type.lower() == "local_agent" else task_type
+    payload: dict[str, Any] = {
+        "turn_id": st.turn_id,
+        "agent_id": call_id,
+        "task_id": task_id,
+        "description": _first_nonempty(obj, "description", "name"),
+        "agent_type": raw_type,
+        "prompt": str(obj.get("prompt") or ""),
+        "background": bool(obj.get("is_backgrounded")),
+    }
+    optional = {
+        "group": _first_nonempty(obj, "phase", "team_name", "workflow_name", "workflow_id"),
+        "model": _first_nonempty(obj, "model"),
+        "isolation": _first_nonempty(obj, "isolation"),
+        "parent_agent_id": _claude_task_parent(obj, st, task_id, call_id),
+    }
+    for key, val in optional.items():
+        if val:
+            payload[key] = val
+    return [make_event("subagent_started", payload)]
+
+
 def _claude_task_events(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]]:
     """A sub-agent's life from Claude Code's task lines: started, working, finished.
 
@@ -772,29 +848,11 @@ def _claude_task_events(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str,
         return []
     task_id = str(obj.get("task_id") or "")
     if subtype == "task_started":
-        call_id = str(obj.get("tool_use_id") or "")
-        if not call_id or _claude_task_type(obj) != "agent":
-            return []
-        if task_id:
-            st.agent_tasks[task_id] = call_id
-        return [
-            make_event(
-                "subagent_started",
-                {
-                    "turn_id": st.turn_id,
-                    "agent_id": call_id,
-                    "task_id": task_id,
-                    "description": str(obj.get("description") or ""),
-                    "agent_type": str(obj.get("subagent_type") or ""),
-                    "prompt": str(obj.get("prompt") or ""),
-                    "background": bool(obj.get("is_backgrounded")),
-                },
-            )
-        ]
+        return _claude_task_started(obj, st, task_id)
     call_id = st.agent_tasks.get(task_id) or ""
     if not call_id:
         named = str(obj.get("tool_use_id") or "")
-        call_id = named if named in st.agents else ""
+        call_id = named if named in st.agents else (task_id if task_id in st.agents else "")
     if not call_id:
         return []
     if subtype == "task_progress":

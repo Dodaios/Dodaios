@@ -312,24 +312,36 @@ def _catalog_rows(
         # to a seat that would read it as plain text.
         # A plain chat has nothing to complete against: no commands, no files.
         d["typeahead"] = [] if plain else list(typeahead.triggers_for(runner, surface))
-        d["subagent_discovery"] = supports_subagent_discovery(runner)
-        from dodaios.agent_chat.context_handover import capability_for_runner
-        from dodaios.agent_chat.context_window import (
-            capability_for_runner as context_window_capability,
-        )
-        from dodaios.agent_chat.runner_cli.cloud import cloud_capability_dict
-        from dodaios.agent_chat.thread_sessions import fork_capability_for_runner
-
-        d["cloud"] = cloud_capability_dict(runner) if surface == "agent" else None
-        d["context_handover"] = capability_for_runner(runner)
-        d["context_window"] = context_window_capability(runner)
-        d["thread_fork"] = fork_capability_for_runner(runner) if surface == "agent" else None
+        _attach_runner_capabilities(d, surface, row, runner)
         if agents:
             d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))
         _apply_coding_harness(d, surface, row, runner, ladder, prefs)
         rows.append(d)
     return rows
+
+
+def _attach_runner_capabilities(
+    d: dict[str, Any], surface: str, row: Any, runner: str
+) -> None:
+    """Attach shared runner capability contracts (subagents, cloud, handover, context, fork)."""
+    from dodaios.agent_chat.context_handover import capability_for_runner
+    from dodaios.agent_chat.context_window import (
+        capability_for_runner as context_window_capability,
+    )
+    from dodaios.agent_chat.runner_cli.cloud import cloud_capability_dict
+    from dodaios.agent_chat.subagent_events import subagent_capability_for_runner
+    from dodaios.agent_chat.thread_sessions import fork_capability_for_runner
+
+    d["subagent_discovery"] = supports_subagent_discovery(runner)
+    d["subagent_capability"] = subagent_capability_for_runner(runner)
+    if row.runner and row.runner != runner and row.runner not in ("api", "brain"):
+        d["cli_runner"] = row.runner
+        d["cli_subagent_capability"] = subagent_capability_for_runner(row.runner)
+    d["cloud"] = cloud_capability_dict(runner) if surface == "agent" else None
+    d["context_handover"] = capability_for_runner(runner)
+    d["context_window"] = context_window_capability(runner)
+    d["thread_fork"] = fork_capability_for_runner(runner) if surface == "agent" else None
 
 
 # ----------------------------------------------------------- typeahead

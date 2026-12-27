@@ -45,10 +45,12 @@ from dodaios.agent_chat.events import (
     prompt_suggestion_event,
 )
 from dodaios.agent_chat.subagent_events import (
+    extract_spawn_entries,
     is_spawn_tool,
     make_subagent_finished,
     make_subagent_started,
-    parse_launch_receipt,
+    parse_launch_receipts,
+    parse_swarm_action,
 )
 from dodaios.agent_chat.terminal_activity import TerminalActivity, terminal_fields
 from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
@@ -494,6 +496,14 @@ class AcpTurn:
     _tool_started: dict[str, float] = field(default_factory=dict, init=False)
     _finished_tools: set[str] = field(default_factory=set, init=False)
     _spawn_tools: set[str] = field(default_factory=set, init=False)
+    _swarm_title: str = field(default="", init=False)
+    _swarm_workers: dict[str, str] = field(default_factory=dict, init=False)
+    _spawn_batches: dict[str, list[tuple[str, dict[str, Any]]]] = field(
+        default_factory=dict, init=False
+    )
+    _child_threads: dict[str, str] = field(default_factory=dict, init=False)
+    _child_tool_owners: dict[str, str] = field(default_factory=dict, init=False)
+    _announced_children: set[str] = field(default_factory=set, init=False)
     _failure_reply: str = field(default="", init=False)
     _cancel_sent: bool = field(default=False, init=False)
     #: Text was shown after the last tool call (``_flush_text``).
@@ -1050,6 +1060,14 @@ class AcpTurn:
         sent = params.get("update")
         update: dict[str, Any] = sent if isinstance(sent, dict) else {}
         kind = str(update.get("sessionUpdate") or "")
+        from dodaios.agent_runtimes.acp_subagents import extract_acp_subagent_owner
+
+        owner, ctx_info = extract_acp_subagent_owner(
+            update, self._child_threads, self._child_tool_owners
+        )
+        if owner:
+            await self._on_child_update(owner, ctx_info, kind, update, io)
+            return
         if kind == "agent_message_chunk":
             await self._on_message_chunk(update.get("content"), io)
         elif kind == "agent_thought_chunk":
@@ -1061,6 +1079,136 @@ class AcpTurn:
             await self._on_tool_update(kind, update, io)
         else:
             await self._on_meta_update(kind, update, io)
+
+    async def _ensure_child_announced(
+        self, owner: str, ctx_info: dict[str, Any] | None, io: AcpIO
+    ) -> None:
+        if owner in self._announced_children:
+            return
+        self._announced_children.add(owner)
+        info = ctx_info or {}
+        tid = str(info.get("thread_id") or "")
+        if tid:
+            self._child_threads[tid] = owner
+        await io.emit(
+            make_subagent_started(
+                self.turn_id,
+                owner,
+                background=True,
+                thread_id=tid,
+                description=str(info.get("description") or ""),
+                agent_type=str(info.get("agent_type") or ""),
+                model=str(info.get("model") or ""),
+                group=str(info.get("group") or ""),
+                parent_agent_id=str(info.get("parent_agent_id") or ""),
+            )
+        )
+
+    async def _on_child_tool(
+        self, owner: str, kind: str, update: dict[str, Any], io: AcpIO
+    ) -> None:
+        call_id = str(update.get("toolCallId") or uuid.uuid4().hex)
+        self._child_tool_owners[call_id] = owner
+        if kind == "tool_call" or call_id not in self.emitted_tool_ids:
+            self.emitted_tool_ids.add(call_id)
+            name = normalize_tool_name(_tool_name(update))
+            raw_input = update.get("rawInput")
+            raw_args = update.get("args")
+            args = (
+                raw_input
+                if isinstance(raw_input, dict)
+                else (raw_args if isinstance(raw_args, dict) else {})
+            )
+            self._tool_names[call_id] = name
+            self._tool_started[call_id] = time.perf_counter()
+            await io.emit(
+                make_event(
+                    "tool_call",
+                    {
+                        "turn_id": self.turn_id,
+                        "agent_id": owner,
+                        "call_id": call_id,
+                        "name": name,
+                        "input": args,
+                        "summary": str(update.get("title") or name)[:200],
+                    },
+                )
+            )
+        status = str(update.get("status") or "")
+        if status in {"completed", "failed", "cancelled", "canceled"} and (
+            call_id not in self._finished_tools
+        ):
+            self._finished_tools.add(call_id)
+            output = self._tool_output_text(update)[:20_000]
+            is_error = status != "completed"
+            started = self._tool_started.get(call_id)
+            duration_ms = int((time.perf_counter() - started) * 1000) if started else None
+            await io.emit(
+                make_event(
+                    "tool_result",
+                    {
+                        "turn_id": self.turn_id,
+                        "agent_id": owner,
+                        "call_id": call_id,
+                        "output": output or ("failed" if is_error else "done"),
+                        "is_error": is_error,
+                        "duration_ms": duration_ms,
+                    },
+                )
+            )
+
+    async def _on_child_update(
+        self,
+        owner: str,
+        ctx_info: dict[str, Any] | None,
+        kind: str,
+        update: dict[str, Any],
+        io: AcpIO,
+    ) -> None:
+        from dodaios.agent_runtimes.acp_subagents import acp_terminal_status
+
+        await self._ensure_child_announced(owner, ctx_info, io)
+        if kind in ("tool_call", "tool_call_update"):
+            await self._on_child_tool(owner, kind, update, io)
+        elif kind == "agent_message_chunk":
+            text = _content_text(update.get("content"))
+            if text.strip():
+                await io.emit(
+                    make_event(
+                        "assistant_text",
+                        {
+                            "turn_id": self.turn_id,
+                            "agent_id": owner,
+                            "message_id": f"child-{owner}-{uuid.uuid4().hex[:8]}",
+                            "text": text,
+                        },
+                    )
+                )
+        elif kind == "agent_thought_chunk":
+            text = _content_text(update.get("content"), include_reasoning=True)
+            if text.strip():
+                await io.emit(
+                    make_event(
+                        "reasoning",
+                        {
+                            "turn_id": self.turn_id,
+                            "agent_id": owner,
+                            "message_id": f"child-think-{owner}-{uuid.uuid4().hex[:8]}",
+                            "text": text,
+                            "duration_ms": None,
+                        },
+                    )
+                )
+        terminal = acp_terminal_status(str((ctx_info or {}).get("status") or ""))
+        if terminal:
+            await io.emit(
+                make_subagent_finished(
+                    self.turn_id,
+                    owner,
+                    status=terminal,
+                    summary=str((ctx_info or {}).get("summary") or ""),
+                )
+            )
 
     async def _on_tool_update(self, kind: str, update: dict[str, Any], io: AcpIO) -> None:
         if kind == "tool_call":
@@ -1166,6 +1314,60 @@ class AcpTurn:
         ):
             await io.emit(event)
 
+    async def _handle_swarm_control(
+        self, name: str, args: dict[str, Any], io: AcpIO
+    ) -> bool:
+        action, lowered = parse_swarm_action(name, args)
+        if action == "title":
+            chosen = str(lowered.get("title") or "").strip()
+            if chosen:
+                self._swarm_title = chosen
+            return True
+        if action == "kill":
+            target = str(lowered.get("name") or "").strip()
+            killed = list(self._swarm_workers) if target == "all" else ([target] if target else [])
+            for worker in killed:
+                agent_id = self._swarm_workers.pop(worker, "")
+                if agent_id:
+                    await io.emit(make_subagent_finished(self.turn_id, agent_id, status="stopped"))
+            return True
+        return False
+
+    async def _start_spawn_tool(
+        self, call_id: str, name: str, args: dict[str, Any], title: str, io: AcpIO
+    ) -> None:
+        if await self._handle_swarm_control(name, args, io):
+            return
+        entries = extract_spawn_entries(name, args, swarm_title=self._swarm_title)
+        if not entries:
+            return
+        self._spawn_tools.add(call_id)
+        batch: list[tuple[str, dict[str, Any]]] = []
+        fallback_desc = "" if title.lower() == name.lower() else title
+        for pos, entry in enumerate(entries):
+            roster = str(entry.get("roster_name") or "")
+            agent_id = (
+                call_id if pos == 0 and len(entries) == 1 else f"{call_id}:{roster or pos + 1}"
+            )
+            batch.append((agent_id, entry))
+            self._announced_children.add(agent_id)
+            if roster:
+                self._swarm_workers[roster] = agent_id
+            await io.emit(
+                make_subagent_started(
+                    self.turn_id,
+                    agent_id,
+                    background=entry["background"],
+                    description=str(entry.get("description") or "") or fallback_desc,
+                    agent_type=str(entry.get("agent_type") or ""),
+                    prompt=str(entry.get("prompt") or ""),
+                    model=str(entry.get("model") or ""),
+                    group=str(entry.get("group") or ""),
+                    isolation=str(entry.get("isolation") or ""),
+                )
+            )
+        self._spawn_batches[call_id] = batch
+
     async def _tool_start(self, update: dict[str, Any], io: AcpIO) -> None:
         call_id = str(update.get("toolCallId") or uuid.uuid4().hex)
         if call_id in self.emitted_tool_ids:
@@ -1198,16 +1400,8 @@ class AcpTurn:
             )
         )
         if is_spawn_tool(name):
-            self._spawn_tools.add(call_id)
-            title = str(update.get("title") or "").strip()
-            await io.emit(
-                make_subagent_started(
-                    self.turn_id,
-                    call_id,
-                    args,
-                    background=True if name.strip().lower() == "invoke_subagent" else None,
-                    description="" if title.lower() == name.lower() else title,
-                )
+            await self._start_spawn_tool(
+                call_id, name, args, str(update.get("title") or "").strip(), io
             )
 
     @staticmethod
@@ -1236,6 +1430,43 @@ class AcpTurn:
             meta = {"status": update.get("status"), **(raw if isinstance(raw, dict) else {})}
             for event in self._terminals.preview(self.turn_id, call_id, text, metadata=meta):
                 await io.emit(event)
+
+    async def _finish_spawn_tool(
+        self, call_id: str, output: str, is_error: bool, duration_ms: int | None, io: AcpIO
+    ) -> None:
+        batch = self._spawn_batches.get(call_id) or [(call_id, {})]
+        is_receipt, child_ids = parse_launch_receipts(output)
+        is_swarm = any(entry.get("agent_type") == "swarm" for _, entry in batch)
+        if is_receipt or (is_swarm and not is_error):
+            for pos, (agent_id, entry) in enumerate(batch):
+                cid = child_ids[pos] if pos < len(child_ids) else ""
+                if cid:
+                    self._child_threads[cid] = agent_id
+                if is_receipt or cid:
+                    await io.emit(
+                        make_subagent_started(
+                            self.turn_id,
+                            agent_id,
+                            background=True,
+                            thread_id=cid,
+                            description=str(entry.get("description") or ""),
+                            agent_type=str(entry.get("agent_type") or ""),
+                            prompt=str(entry.get("prompt") or ""),
+                            model=str(entry.get("model") or ""),
+                            group=str(entry.get("group") or ""),
+                        )
+                    )
+            return
+        for agent_id, _ in batch:
+            await io.emit(
+                make_subagent_finished(
+                    self.turn_id,
+                    agent_id,
+                    is_error=is_error,
+                    summary=output,
+                    duration_ms=duration_ms,
+                )
+            )
 
     async def _tool_finish_if_done(self, update: dict[str, Any], io: AcpIO) -> None:
         call_id = str(update.get("toolCallId") or "")
@@ -1287,23 +1518,7 @@ class AcpTurn:
             ):
                 await io.emit(event)
         if call_id in self._spawn_tools:
-            is_receipt, child_id = parse_launch_receipt(output)
-            if is_receipt:
-                await io.emit(
-                    make_subagent_started(
-                        self.turn_id, call_id, background=True, thread_id=child_id
-                    )
-                )
-            else:
-                await io.emit(
-                    make_subagent_finished(
-                        self.turn_id,
-                        call_id,
-                        is_error=is_error,
-                        summary=output,
-                        duration_ms=duration_ms,
-                    )
-                )
+            await self._finish_spawn_tool(call_id, output, is_error, duration_ms, io)
 
     async def _flush_text(self, io: AcpIO) -> None:
         text = "".join(self._text_parts)
@@ -1676,6 +1891,8 @@ def initialize_request(
                 "terminal": False,
                 # An agent may only send its predicted next message when told so.
                 "session": {"promptSuggestions": {}},
+                # Opt in to structured sub-agent stream updates on ACP runtimes (e.g. Devin).
+                "_meta": {"cognition.ai/subagentSupport": True},
             },
             "clientInfo": {"name": client_name, "version": client_version or "0"},
         },

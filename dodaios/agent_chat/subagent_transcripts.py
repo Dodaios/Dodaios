@@ -123,6 +123,10 @@ class DiscoveredSubagent:
     status: str = "running"
     summary: str = ""
     events: list[dict[str, Any]] = field(default_factory=list)
+    group: str = ""
+    tokens: int = 0
+    tool_uses: int = 0
+    duration_ms: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -142,15 +146,25 @@ class DiscoveredSubagent:
         }
         if self.prompt_encrypted:
             out["prompt_encrypted"] = True
+        if self.group:
+            out["group"] = self.group
+        if self.tokens:
+            out["tokens"] = self.tokens
+        if self.tool_uses:
+            out["tool_uses"] = self.tool_uses
+        if self.duration_ms:
+            out["duration_ms"] = self.duration_ms
         return out
 
 
 #: Backwards-compatible alias kept for callers and tests that imported the Codex name.
 CodexSubagent = DiscoveredSubagent
 
+from dodaios.agent_chat.subagent_events import SUBAGENT_CAPABILITIES  # noqa: E402
+
 #: Coding-agent runners whose sub-agent transcripts can be discovered on disk.
 SUBAGENT_DISCOVERY_RUNNERS: Final[frozenset[str]] = frozenset(
-    {"codex-cli", "agy-cli", "opencode-cli", "grok-cli"}
+    runner for runner, cap in SUBAGENT_CAPABILITIES.items() if cap.get("disk_discovery")
 )
 
 
@@ -166,10 +180,10 @@ def codex_homes(account_id: str | None = None) -> list[Path]:
         from dodaios import agent_accounts
 
         if account_id:
-            homes.append(agent_accounts.config_dir_for("codex", account_id))  # type: ignore[arg-type]
+            homes.append(agent_accounts.config_dir_for("codex", account_id))
         homes.extend(
-            agent_accounts.config_dir_for("codex", account.id)  # type: ignore[arg-type]
-            for account in agent_accounts.list_accounts("codex")  # type: ignore[arg-type]
+            agent_accounts.config_dir_for("codex", account.id)
+            for account in agent_accounts.list_accounts("codex")
         )
     except Exception as exc:  # noqa: BLE001 - the default home below still answers; logged
         log.debug("codex account homes unavailable: %s", type(exc).__name__)
@@ -949,6 +963,25 @@ def discover_subagents(
     if runner == "opencode-cli":
         return subagent_discovery.opencode_subagents(
             vendor_session, include_events=include_events, thread_id=thread_id
+        )
+    if runner in {"claude-cli", "glm-cli"}:
+        from dodaios.agent_chat import subagent_discovery_extra
+
+        return subagent_discovery_extra.claude_subagents(
+            vendor_session,
+            homes=subagent_discovery_extra.claude_homes(account_id or None),
+            runner=runner,
+            include_events=include_events,
+            thread_id=thread_id,
+        )
+    if runner == "kimi-cli":
+        from dodaios.agent_chat import subagent_discovery_extra
+
+        return subagent_discovery_extra.kimi_subagents(
+            vendor_session,
+            homes=subagent_discovery_extra.kimi_homes(account_id or None),
+            include_events=include_events,
+            thread_id=thread_id,
         )
     if runner == "grok-cli":
         return subagent_discovery.grok_subagents(

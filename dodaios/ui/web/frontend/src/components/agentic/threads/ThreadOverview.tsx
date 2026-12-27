@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Activity, Radar, Bot, ChevronRight, FileDiff, FolderTree, SquareTerminal, X } from "lucide-react";
+import { Activity, Radar, Bot, ChevronRight, FileDiff, FolderTree, Network, SquareTerminal, X } from "lucide-react";
 import { planProgress } from "@/components/agentchat/agentPlan";
 import { runningBackgroundTasks, type BackgroundTask } from "@/components/agentchat/backgroundWork";
 import type { TimelineItem } from "@/components/agentchat/reduce";
@@ -328,6 +328,12 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
         testId="thread-overview-terminal" onOpen={openTerminal} disabled={!folder}>
         {shellCount > 0 && <span data-testid="thread-overview-terminal-count" className="tabular-nums">{shellCount}</span>}
       </TabRow>
+      {agents.length > 0 && (
+        <TabRow icon={<Network aria-hidden className="h-4 w-4" />} label={t("ide_side_panel.tabs.subagents")} title={inPanel("subagents")}
+          testId="thread-overview-subagents" onOpen={() => openTab("subagents")}>
+          <span data-testid="thread-overview-subagents-count" className="tabular-nums">{agents.length}</span>
+        </TabRow>
+      )}
       <ThreadOverviewBranch
         folder={folder}
         workspaceId={workspaceId}

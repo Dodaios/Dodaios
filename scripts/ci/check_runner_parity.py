@@ -28,9 +28,22 @@ from pathlib import Path
 _REPO = Path(__file__).resolve().parents[2]
 _PLANS = _REPO / "dodaios" / "agent_chat" / "runner_cli" / "plans.py"
 _CONTEXT_WINDOW = _REPO / "dodaios" / "agent_chat" / "context_window.py"
+_SUBAGENT_EVENTS = _REPO / "dodaios" / "agent_chat" / "subagent_events.py"
 _THREADS_ROUTE = _REPO / "dodaios" / "ui" / "web" / "agent_chat_routes" / "threads.py"
 _THREADS_UI = (
     _REPO / "dodaios" / "ui" / "web" / "frontend" / "src" / "components" / "agentic" / "threads"
+)
+_SUBAGENTS_SIDE_UI = (
+    _REPO
+    / "dodaios"
+    / "ui"
+    / "web"
+    / "frontend"
+    / "src"
+    / "components"
+    / "agentic"
+    / "sidePanel"
+    / "subagents"
 )
 
 _EXTRA_RUNNERS = frozenset({"hermes-cli", "openclaw-cli", "api", "brain"})
@@ -63,26 +76,21 @@ def _dict_literal_keys(path: Path, var_name: str) -> dict[str, ast.AST]:
     raise RuntimeError(f"{var_name} dict literal not found in {path}")
 
 
-def _check_capability_table() -> list[str]:
+def _validate_capability_dict(
+    path: Path, var_name: str, expected: set[str]
+) -> list[str]:
     problems: list[str] = []
-    planners = set(_dict_literal_keys(_PLANS, "_PLANNERS"))
-    expected = planners | _EXTRA_RUNNERS
-    caps = _dict_literal_keys(_CONTEXT_WINDOW, "CONTEXT_WINDOW_CAPABILITIES")
+    rel = path.relative_to(_REPO).as_posix()
+    caps = _dict_literal_keys(path, var_name)
     missing = sorted(expected - set(caps))
     if missing:
-        problems.append(
-            "CONTEXT_WINDOW_CAPABILITIES in dodaios/agent_chat/context_window.py is missing "
-            f"runners: {', '.join(missing)}"
-        )
+        problems.append(f"{var_name} in {rel} is missing runners: {', '.join(missing)}")
     stale = sorted(set(caps) - expected)
     if stale:
-        problems.append(
-            "CONTEXT_WINDOW_CAPABILITIES in dodaios/agent_chat/context_window.py lists "
-            f"unknown runners: {', '.join(stale)}"
-        )
+        problems.append(f"{var_name} in {rel} lists unknown runners: {', '.join(stale)}")
     for runner, val_node in sorted(caps.items()):
         if not isinstance(val_node, ast.Dict):
-            problems.append(f"CONTEXT_WINDOW_CAPABILITIES[{runner!r}] must be a dict literal")
+            problems.append(f"{var_name}[{runner!r}] must be a dict literal")
             continue
         fields = {
             k.value: v
@@ -90,10 +98,7 @@ def _check_capability_table() -> list[str]:
             if isinstance(k, ast.Constant) and isinstance(k.value, str)
         }
         supported_node = fields.get("supported")
-        if (
-            isinstance(supported_node, ast.Constant)
-            and supported_node.value is False
-        ):
+        if isinstance(supported_node, ast.Constant) and supported_node.value is False:
             reason = fields.get("reason")
             has_reason = (
                 isinstance(reason, ast.Constant)
@@ -102,10 +107,17 @@ def _check_capability_table() -> list[str]:
             )
             if not has_reason:
                 problems.append(
-                    f"CONTEXT_WINDOW_CAPABILITIES[{runner!r}] sets supported=False "
-                    "without a non-empty reason"
+                    f"{var_name}[{runner!r}] sets supported=False without a non-empty reason"
                 )
     return problems
+
+
+def _check_capability_table() -> list[str]:
+    planners = set(_dict_literal_keys(_PLANS, "_PLANNERS"))
+    expected = planners | _EXTRA_RUNNERS
+    return _validate_capability_dict(
+        _CONTEXT_WINDOW, "CONTEXT_WINDOW_CAPABILITIES", expected
+    ) + _validate_capability_dict(_SUBAGENT_EVENTS, "SUBAGENT_CAPABILITIES", expected)
 
 
 def _check_no_single_cli_gates() -> list[str]:
@@ -118,8 +130,10 @@ def _check_no_single_cli_gates() -> list[str]:
                     f"hardcoded single-CLI runner check ({line.strip()}); "
                     "gate on a capability instead."
                 )
-    if _THREADS_UI.is_dir():
-        for path in sorted(_THREADS_UI.rglob("*.ts*")):
+    for ui_dir in (_THREADS_UI, _SUBAGENTS_SIDE_UI):
+        if not ui_dir.is_dir():
+            continue
+        for path in sorted(ui_dir.rglob("*.ts*")):
             if ".test." in path.name or ".fixture." in path.name:
                 continue
             rel = path.relative_to(_REPO).as_posix()
@@ -142,7 +156,7 @@ def main() -> int:
     planners = _dict_literal_keys(_PLANS, "_PLANNERS")
     print(
         f"Runner parity gate OK — all {len(planners)} CLI runners + ACP/API runtimes "
-        "declare context-window capabilities with no hardcoded single-CLI thread gates."
+        "declare context-window and subagent capabilities with no hardcoded single-CLI gates."
     )
     return 0
 

@@ -1,7 +1,8 @@
 import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
-import { Activity, Bot, Bug, CreditCard, FileCode2, FileDiff, Files, FolderTree, GitBranch, GitPullRequest, Globe, MessageSquare, Search, type LucideIcon } from "lucide-react";
+import { Activity, Bot, Bug, CreditCard, FileCode2, FileDiff, Files, FolderTree, GitBranch, GitPullRequest, Globe, MessageSquare, Network, Search, type LucideIcon } from "lucide-react";
 import { useIdeSidePanelStore, type SidePanelTabId } from "@/store/ideSidePanel";
 import { usePullRequestPanelStore } from "@/store/idePullRequest";
+import { useThreadSubagentsStore } from "@/store/threadSubagents";
 import { useT } from "@/i18n";
 import { leaves } from "@/store/sidePanelLayout";
 import type { ExplorerView } from "@/store/ideExplorer";
@@ -43,6 +44,9 @@ const BrowserTab = panelModule(async () => ({
 const AgentsOverview = panelModule(async () => ({
   default: (await import("./AgentsOverview")).AgentsOverview,
 }));
+const SubagentsTab = panelModule(async () => ({
+  default: (await import("./subagents/SubagentsTab")).SubagentsTab,
+}));
 const ChangesPanel = panelModule(async () => ({
   default: (await import("./explorer/ChangesPanel")).ChangesPanel,
 }));
@@ -81,6 +85,12 @@ const PullRequestTab = panelModule(async () => ({
 function PullRequestTitle({ fallback }: { fallback: string }) {
   const current = usePullRequestPanelStore((state) => state.current);
   return <>{current ? `#${current.number}` : fallback}</>;
+}
+
+/** The Subagents tab shows the active thread's live spawned-agent count when non-zero. */
+function SubagentsTitle({ fallback }: { fallback: string }) {
+  const count = useThreadSubagentsStore((state) => state.entries.length || state.rows.length);
+  return <>{count > 0 ? `${fallback} (${count})` : fallback}</>;
 }
 
 /** One function the side panel can show. */
@@ -137,6 +147,19 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
         <AgentsOverview />
       </Suspense>
     ),
+  },
+  {
+    id: "subagents",
+    labelKey: "ide_side_panel.tabs.subagents",
+    shortcut: "W",
+    icon: Network,
+    preload: SubagentsTab.preload,
+    render: () => (
+      <Suspense fallback={<PanelLoading />}>
+        <SubagentsTab />
+      </Suspense>
+    ),
+    title: SubagentsTitle,
   },
   {
     id: "changes",

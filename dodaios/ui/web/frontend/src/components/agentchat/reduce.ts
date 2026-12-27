@@ -21,8 +21,10 @@ import { parseTurnFiles, type TurnFiles } from "./turnFiles";
 import { foldSuggestion, type SuggestionState } from "./promptSuggestion";
 import { textBlock } from "./textBlock";
 import { afterLimit, limitOfTurn, resumeOfTurn, type AfterLimit, type TurnLimit } from "./turnLimit";
+import type { SubagentState, SubagentStatus } from "./subagentState";
 
 export { parseReplyTo, userAttachments, type ReplyToMeta, type UserAttachment };
+export type { SubagentState, SubagentStatus };
 
 /**
  * Fold the agent-chat event log into the timeline the column renders.
@@ -161,44 +163,6 @@ export interface ToolBlock extends ToolPreview {
   subagent?: SubagentState;
   /** The action receipt the gateway attached to a side-effect call (proof, or "no external evidence"). */
   receipt?: ToolReceipt;
-}
-
-/** How a sub-agent stands: still working, or how it ended. */
-export type SubagentStatus = "running" | "done" | "failed" | "stopped";
-
-/**
- * A sub-agent a coding agent spawned, filed on the call that spawned it. Its
- * own conversation — text, thoughts, calls, its own sub-agents — folds into
- * `blocks` from the events that name it (`agent_id`), never into the turn.
- */
-export interface SubagentState extends ActivityState {
-  waitingOn?: string[];
-  /** The short task title ("Explore the auth code"). */
-  description: string;
-  /** The vendor's agent kind ("general-purpose", "Explore"); "" when it names none. */
-  agentType: string;
-  /** The model it runs on, as the CLI reports or the spawn call names it; "" when unknown. */
-  model: string;
-  /** The whole task the main agent gave it. */
-  prompt: string;
-  /** True when the model runtime encrypted the delegated prompt so no plain text exists locally. */
-  promptEncrypted?: boolean;
-  /** It runs beside the main agent; the spawn call's own result is only a receipt. */
-  background: boolean;
-  /** The vendor's thread id for the agent, when it has one (Codex). */
-  threadId: string;
-  status: SubagentStatus;
-  /** Its answer, as the vendor reported it at the end. */
-  summary: string;
-  /** What it is doing now ("Running the tests"). */
-  activity: string;
-  lastTool: string;
-  tokens: number | null;
-  toolUses: number | null;
-  durationMs: number | null;
-  startedMs: number;
-  finishedMs: number | null;
-  blocks: TurnBlock[];
 }
 
 export type TurnBlock = TextBlock | ReasoningBlock | ToolBlock;
@@ -1321,6 +1285,9 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           prompt: str(p.prompt) || sub.prompt,
           background: Boolean(p.background) || sub.background,
           threadId: str(p.thread_id) || sub.threadId,
+          taskId: str(p.task_id) || sub.taskId,
+          group: str(p.group) || sub.group,
+          isolation: str(p.isolation) || sub.isolation,
         })),
       );
     }

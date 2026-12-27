@@ -32,6 +32,7 @@ from dodaios.agent_chat.runner_cli.base import (
 )
 from dodaios.agent_chat.runner_cli.claude_stream import _content_text
 from dodaios.agent_chat.subagent_events import (
+    extract_kimi_agent_id,
     is_spawn_tool,
     make_subagent_finished,
     make_subagent_started,
@@ -403,6 +404,13 @@ def _kimi_tool_events(obj: dict[str, Any], st: _KimiState) -> list[dict[str, Any
                 make_subagent_started(st.turn_id, call_id, background=True, thread_id=child_id)
             )
         else:
+            kimi_id = extract_kimi_agent_id(output)
+            if kimi_id:
+                out.append(
+                    make_subagent_started(
+                        st.turn_id, call_id, background=False, thread_id=kimi_id
+                    )
+                )
             out.append(
                 make_subagent_finished(
                     st.turn_id, call_id, summary=output, duration_ms=duration_ms

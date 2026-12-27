@@ -15,20 +15,35 @@ import type { AgentChatEvent } from "@/lib/agentChatApi";
 /** Tool names that spawn a sub-agent across all coding CLIs and ACP runtimes. */
 const SPAWN_TOOLS = new Set([
   "task", "agent", "spawn_agent", "spawnagent", "subagent", "sub_agent", "spawn_subagent",
-  "invoke_subagent", "create_subagent", "call_subagent", "subagent_task",
-  "launch_agent", "dispatch_agent", "run_agent", "delegate_task", "delegate_to_agent",
-  "delegate", "sessions_spawn", "spawn_worker", "agent_task",
+  "invoke_subagent", "create_subagent", "call_subagent", "run_subagent", "subagent_task",
+  "launch_agent", "dispatch_agent", "run_agent", "create_agent", "delegate_task",
+  "delegate_to_agent", "delegate", "sessions_spawn", "spawn_worker", "agent_task",
+  "subtask", "spawn_teammate", "team_spawn", "swarm", "workflow", "run_workflow",
 ]);
 
 export function isSpawnTool(name: string): boolean {
   const withoutMcp = name.split("__").pop() ?? name;
-  const bare = withoutMcp.split(":").pop() ?? withoutMcp;
-  return SPAWN_TOOLS.has(bare.trim().toLowerCase());
+  const bare = (withoutMcp.split(":").pop() ?? withoutMcp).trim();
+  if (!bare) return false;
+  const snake = bare
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/-/g, "_")
+    .toLowerCase()
+    .replace(/_tool_call$/, "");
+  return SPAWN_TOOLS.has(snake);
 }
 
 /** True when this call spawned a sub-agent — reported, or read off its tool name. */
 export function isSubagentCall(block: ToolBlock): boolean {
-  return Boolean(block.subagent) || isSpawnTool(block.name);
+  if (block.subagent) return true;
+  if (!isSpawnTool(block.name)) return false;
+  const bare = (block.name.split("__").pop() ?? block.name).split(":").pop()?.trim().toLowerCase() ?? "";
+  if (bare === "swarm") {
+    const input = record(block.input);
+    const action = text(input.action).toLowerCase();
+    return action === "" || action === "add";
+  }
+  return true;
 }
 
 /** One sub-agent as the thread shows it. */
@@ -42,6 +57,12 @@ export interface SubagentEntry {
   parentId: string | null;
   title: string;
   agentType: string;
+  /** Workflow phase, Agent Team name, or /swarm title; "" when ungrouped. */
+  group: string;
+  /** Workspace isolation mode (`worktree` | `share` | `branch`), when isolated. */
+  isolation: string;
+  /** CLI task id (Claude Code / GLM workflows), when reported. */
+  taskId: string;
   /** The model it runs on, readable ("Haiku 5.5"); "" when the CLI does not say. */
   model: string;
   prompt: string;
@@ -50,6 +71,7 @@ export interface SubagentEntry {
   status: SubagentStatus;
   summary: string;
   activity: string;
+  lastTool: string;
   tokens: number | null;
   toolUses: number | null;
   durationMs: number | null;
@@ -97,7 +119,8 @@ export function isLaunchReceipt(output: string | null): boolean {
   const trimmed = output.trim();
   return /^(Async agent launched|agentId:)/i.test(trimmed)
     || /Created the following subagent:\s*\{[\s\S]*?"conversationId"/i.test(trimmed)
-    || /(?:Subagent started in background|moved to the background)[\s\S]*?subagent_id:/i.test(trimmed);
+    || /(?:Subagent started in background|moved to the background)[\s\S]*?subagent_id:/i.test(trimmed)
+    || (/(?:^|\n)\s*agent_id:\s*[\w.-]+/i.test(trimmed) && /(?:^|\n)\s*status:\s*(?:running|started|queued)\b/i.test(trimmed));
 }
 
 const ALIASES: Record<string, string> = { haiku: "Haiku", sonnet: "Sonnet", opus: "Opus", fable: "Fable", inherit: "" };
@@ -133,7 +156,7 @@ function waitsForPerson(blocks: TurnBlock[]): boolean {
 
 /** Only delegated input fields are safe to show. A title, result or parent chat is not the task. */
 function taskPrompt(input: Record<string, unknown>): string {
-  const direct = pick(input, "prompt", "message", "task", "instructions", "goal", "objective", "input");
+  const direct = pick(input, "prompt", "brief", "message", "task", "instructions", "goal", "objective", "input");
   if (direct) return direct;
   // Some runners represent a task as a sequence of typed content parts.
   const lowered = new Map(Object.entries(input).map(([key, value]) => [key.trim().toLowerCase(), value]));
@@ -154,8 +177,8 @@ function derived(block: ToolBlock, turnStatus: TurnStatus): SubagentState {
   const input = record(block.input);
   const prompt = taskPrompt(input);
   const description = pick(input, "description", "title", "name", "role", "label", "summary");
-  const rawType = pick(input, "subagent_type", "agent_type", "typename", "type_name", "agent", "role");
-  const agentType = rawType === description && !pick(input, "subagent_type", "agent_type", "typename", "type_name", "agent") ? "" : rawType;
+  const rawType = pick(input, "subagent_type", "agent_type", "profile", "typename", "type_name", "agent", "role");
+  const agentType = rawType === description && !pick(input, "subagent_type", "agent_type", "profile", "typename", "type_name", "agent") ? "" : rawType;
   const output = block.output;
   const status: SubagentStatus = output !== null && !isLaunchReceipt(output)
     ? block.isError ? "failed" : "done"
@@ -167,6 +190,8 @@ function derived(block: ToolBlock, turnStatus: TurnStatus): SubagentState {
     prompt,
     background: Boolean(input.run_in_background || input.background || isLaunchReceipt(output)),
     threadId: "",
+    group: pick(input, "group", "team_name", "team", "phase", "workflow_name", "workflow_id"),
+    isolation: pick(input, "isolation", "workspace").replace(/^inherit$/i, ""),
     status,
     summary: status === "running" || isLaunchReceipt(output) ? "" : output ?? "",
     activity: "",
@@ -185,19 +210,24 @@ function entryOf(block: ToolBlock, turn: TurnItem, depth: number, parentId: stri
   const input = record(block.input);
   const prompt = text(sub.prompt) || taskPrompt(input);
   const title = sub.description || pick(input, "description", "title", "name", "role") || firstLine(prompt) || sub.agentType || "Sub-agent";
+  const rawIsolation = sub.isolation || pick(input, "isolation", "workspace");
   return {
     id: block.callId,
     turnId: turn.id,
     depth,
     parentId,
     title,
-    agentType: sub.agentType || pick(input, "subagent_type", "agent_type", "typename", "type_name"),
+    agentType: sub.agentType || pick(input, "subagent_type", "agent_type", "profile", "typename", "type_name"),
+    group: sub.group || pick(input, "group", "team_name", "team", "phase", "workflow_name", "workflow_id"),
+    isolation: rawIsolation.toLowerCase() === "inherit" ? "" : rawIsolation,
+    taskId: sub.taskId || "",
     model: modelName(sub.model || pick(input, "model", "model_id")),
     prompt,
     promptEncrypted: !prompt && Boolean(sub.promptEncrypted),
     status: sub.status,
     summary: sub.summary,
     activity: sub.activity,
+    lastTool: sub.lastTool || "",
     tokens: sub.tokens,
     toolUses: sub.toolUses ?? (sub.blocks.length ? sub.blocks.filter((b) => b.kind === "tool").length : null),
     durationMs: sub.durationMs,
@@ -326,7 +356,7 @@ export function shortCount(value: number): string {
   return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
 }
 
-/** A sub-agent the CLI filed on its own (Codex, Antigravity, OpenCode, Grok), from `/sessions/{id}/subagents`. */
+/** A sub-agent the CLI filed on its own (Claude/GLM, Codex, Antigravity, OpenCode, Grok, Kimi), from `/sessions/{id}/subagents`. */
 export interface DiscoveredAgent {
   thread_id: string;
   parent_thread_id: string;
@@ -342,6 +372,10 @@ export interface DiscoveredAgent {
   status: string;
   summary: string;
   events: AgentChatEvent[];
+  group?: string;
+  tokens?: number;
+  tool_uses?: number;
+  duration_ms?: number;
 }
 
 /** The sub-agents a thread's CLI filed on its own; empty for a CLI that streams them. */
@@ -389,7 +423,8 @@ const reduced = new WeakMap<AgentChatEvent[], TurnBlock[]>();
 /** Attach a transcript only while its owner is on screen. Keep nested agents
  * and live approvals even when the file only contains the agent's own steps. */
 export function withTranscript(entry: SubagentEntry | null, full?: DiscoveredAgent | null): SubagentEntry | null {
-  if (!entry || !full || !full.thread_id || entry.block.subagent?.threadId !== full.thread_id) return entry;
+  const ownerId = entry?.block.subagent?.threadId || entry?.taskId || "";
+  if (!entry || !full || !full.thread_id || ownerId !== full.thread_id) return entry;
   const history = discoveredBlocks(full);
   const extras = entry.blocks.filter((block) => block.kind === "tool" && (block.subagent || block.approval || block.question || block.credential));
   const known = new Set(extras.map((block) => block.kind === "tool" ? block.callId : ""));
@@ -402,15 +437,25 @@ export function withTranscript(entry: SubagentEntry | null, full?: DiscoveredAge
     prompt,
     promptEncrypted: !prompt && Boolean(entry.promptEncrypted || full.prompt_encrypted),
     model: entry.model || modelName(full.model ?? ""),
+    group: entry.group || full.group || "",
     summary: entry.summary || full.summary,
     streamed: blocks.length > 0,
-    toolUses: entry.toolUses ?? blocks.filter((block) => block.kind === "tool").length,
+    tokens: entry.tokens ?? (full.tokens || null),
+    toolUses: entry.toolUses ?? (full.tool_uses || blocks.filter((block) => block.kind === "tool").length || null),
+    durationMs: entry.durationMs ?? (full.duration_ms || null),
     finishedMs: entry.finishedMs ?? (entry.status === "running" ? null : full.updated_ms),
   };
 }
 
+function matchesDiscovered(block: ToolBlock, threadId: string): boolean {
+  if (!block.subagent) return false;
+  return block.subagent.threadId === threadId
+    || block.subagent.taskId === threadId
+    || block.callId === threadId;
+}
+
 function findThread(blocks: TurnBlock[], threadId: string): boolean {
-  return blocks.some((b) => b.kind === "tool" && (b.subagent?.threadId === threadId || (b.subagent ? findThread(b.subagent.blocks, threadId) : false)));
+  return blocks.some((b) => b.kind === "tool" && (matchesDiscovered(b, threadId) || (b.subagent ? findThread(b.subagent.blocks, threadId) : false)));
 }
 
 /** `blocks` with `fn` applied to the spawn block of `threadId`, wherever it sits. */
@@ -418,7 +463,7 @@ function patchThread(blocks: TurnBlock[], threadId: string, fn: (b: ToolBlock) =
   let changed = false;
   const next = blocks.map((b) => {
     if (b.kind !== "tool" || !b.subagent) return b;
-    if (b.subagent.threadId === threadId) { changed = true; return fn(b); }
+    if (matchesDiscovered(b, threadId)) { changed = true; return fn(b); }
     const inner = patchThread(b.subagent.blocks, threadId, fn);
     if (inner === b.subagent.blocks) return b;
     changed = true;
@@ -459,13 +504,18 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
           ...b,
           subagent: {
             ...sub,
+            threadId: sub.threadId || agent.thread_id,
             description: sub.description || pathTitle(agent.path) || agent.nickname,
             agentType: sub.agentType || (agent.role && agent.role !== "default" ? agent.role : ""),
+            group: sub.group || agent.group || "",
             model: sub.model || agent.model || "",
             prompt,
             promptEncrypted: !prompt && Boolean(sub.promptEncrypted || agent.prompt_encrypted),
             blocks: blocks.length >= sub.blocks.length ? blocks : sub.blocks,
             summary: agent.summary || sub.summary,
+            tokens: sub.tokens ?? (agent.tokens || null),
+            toolUses: sub.toolUses ?? (agent.tool_uses || null),
+            durationMs: sub.durationMs ?? (agent.duration_ms || null),
             status: (sub.status === "running" && status !== "running")
               || (sub.status === "stopped" && (status === "done" || status === "failed"))
               ? status : sub.status,
@@ -487,10 +537,14 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
       isError: false, durationMs: null, approval: null, startedMs: agent.started_ms,
       subagent: {
         description, agentType, model: agent.model ?? "",
+        group: agent.group ?? "",
         prompt: agent.prompt ?? "",
         promptEncrypted: !text(agent.prompt) && Boolean(agent.prompt_encrypted),
         background: true, threadId: agent.thread_id, status, summary: agent.summary,
-        activity: "", lastTool: "", tokens: null, toolUses: null, durationMs: null,
+        activity: "", lastTool: "",
+        tokens: agent.tokens || null,
+        toolUses: agent.tool_uses || null,
+        durationMs: agent.duration_ms || null,
         startedMs: agent.started_ms, finishedMs: status === "running" ? null : agent.updated_ms || null, blocks,
       },
     };

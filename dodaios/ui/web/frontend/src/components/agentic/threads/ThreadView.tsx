@@ -53,7 +53,7 @@ const OVERVIEW_GAP_PX = 12;
 /** The card never gets shorter than this; a very low window scrolls it instead. */
 const OVERVIEW_MIN_HEIGHT_PX = 160;
 /** Fallback when an older catalog omits `subagent_discovery` on provider rows. */
-const DISCOVERY_FALLBACK_RUNNERS = new Set(["codex-cli", "agy-cli", "opencode-cli", "grok-cli"]);
+const DISCOVERY_FALLBACK_RUNNERS = new Set(["claude-cli", "glm-cli", "codex-cli", "agy-cli", "opencode-cli", "grok-cli", "kimi-cli"]);
 
 /**
  * The IDE's thread layout: one conversation with a coding agent at a time.
@@ -360,11 +360,34 @@ export function ThreadView({ onScreen, column }: {
     const rows: SubagentRow[] = agents.map((entry) => ({
       id: entry.id, parentId: entry.parentId, depth: entry.depth, title: entry.title,
       agentType: entry.agentType, model: entry.model, status: entry.status, waiting: entry.waiting,
-      threadId: entry.block.subagent?.threadId, prepare: discovery.prepare,
+      threadId: entry.block.subagent?.threadId || entry.taskId || undefined, prepare: discovery.prepare,
     }));
-    useThreadSubagentsStore.getState().publish(selection.team ? null : selection.sessionId, rows);
-  }, [agents, selection.sessionId, selection.team, column, discovery.prepare]);
-  useEffect(() => () => { if (!column) useThreadSubagentsStore.getState().publish(null, []); }, [column]);
+    const store = useThreadSubagentsStore.getState();
+    store.publish(selection.team ? null : selection.sessionId, rows);
+    if (!selection.team && session) {
+      store.publishSnapshot({
+        sessionId: session.session_id,
+        title: session.title || project?.name || sessionRow?.label || session.provider,
+        provider: session.provider,
+        providerLabel: sessionRow?.label || session.provider,
+        agentKey: sessionRow?.agent || sessionRow?.harness_agent || "",
+        runner: sessionRunner,
+        model: session.model || "",
+        running,
+        capability: sessionRow?.subagent_capability ?? null,
+        prepare: discovery.prepare,
+      }, agents);
+    } else {
+      store.publishSnapshot(null, []);
+    }
+  }, [agents, selection.sessionId, selection.team, column, discovery.prepare, session, sessionRow, sessionRunner, running, project?.name]);
+  useEffect(() => () => {
+    if (!column) {
+      const store = useThreadSubagentsStore.getState();
+      store.publish(null, []);
+      store.publishSnapshot(null, []);
+    }
+  }, [column]);
 
   // Another thread, or a new message to the main agent, brings the main conversation back.
   useEffect(() => {
