@@ -156,7 +156,11 @@ async def cancel_turn(session_id: str, request: Request) -> dict[str, Any]:
     # Closing that turn is what makes the stop button leave the chat.
     if not svc.is_running(session_id):
         cancelled = await svc.seal_stopped_turn(session_id) or cancelled
-    return {"cancelled": cancelled or bool(sides), "session_id": session_id}
+    return {
+        "cancelled": cancelled or bool(sides),
+        "running": svc.reports_running(session_id),
+        "session_id": session_id,
+    }
 
 
 @router.post(

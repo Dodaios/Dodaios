@@ -52,7 +52,7 @@ import {
   type PatchSessionInput,
   type ProviderHealth,
 } from "@/lib/agentChatApi";
-import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswering, noteApprovalRule, prependEvents, reduceEvent, reduceEvents, runningTurn, settleApproval, type Timeline, type TurnItem } from "@/components/agentchat/reduce";
+import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswering, noteApprovalRule, prependEvents, reduceEvent, reduceEvents, runningTurn, settleApproval, type Timeline } from "@/components/agentchat/reduce";
 import { isClearCommand } from "@/lib/threadClear";
 import { markAnswered } from "@/components/society/attention/attentionStore";
 import { openQuestionOf } from "@/components/agentchat/questions/questionModel";
@@ -63,8 +63,10 @@ import { bestModelId } from "@/lib/modelRanking";
 import { passDevinGates } from "@/store/devinGate";
 import { onLadder } from "@/lib/effortLadder";
 import { catalogRereads } from "@/lib/catalogRereads";
+import { runningForTimeline, withRunning } from "./agentChatRunning";
 
 export { draftKey, type ComposerDraft } from "./agentChatDraft";
+export { runningForTimeline, TURN_START_GRACE_MS } from "./agentChatRunning";
 
 /**
  * The agent chat's store — one per SURFACE (`createAgentChatStore`).
@@ -103,12 +105,6 @@ const SESSION_LIST_LIMIT = 500;
  * closed; the store drops it and reconnects from the last seq.
  */
 export const FRAME_IDLE_MS = 45_000;
-/**
- * How long a sent message counts as the start of a turn whose
- * `turn_started` has not arrived yet. Some CLIs take seconds to start; a
- * message that never got a turn stops counting after this.
- */
-export const TURN_START_GRACE_MS = 60_000;
 /** Wait before asking again for a session list whose reads were all invalidated. */
 const LIST_RETRY_MS = 750;
 /**
@@ -348,68 +344,6 @@ const TIMELINE_CACHE_LIMIT = 24;
 const PRELOAD_LIMIT = 2;
 /** Number of recent events fetched on initial open / preload / page-back. */
 const PRELOAD_TAIL = 200;
-
-/**
- * What `running` should say for the session this timeline belongs to.
- *
- * The row's flag is whatever the last snapshot or poll reported. A thread
- * the person is watching already has the turn's end in its timeline
- * ("Worked for"), and nothing used to rewrite that flag until the socket
- * connected again, so the composer kept its stop control. A timeline with
- * no turn yet still trusts the report: the thread may already be working
- * and its events have not arrived.
- *
- * A message sent after the last turn (in the timeline, or `sentAtMs` from
- * this window before its `user_message` arrived) is a turn about to start:
- * for `TURN_START_GRACE_MS` it counts as running, so the stop control and the
- * row's spinner do not drop in the seconds before `turn_started`, and a
- * queued message is not flushed into that gap. After the grace the report
- * decides again. A message that started a ritual is the exception: the
- * ritual's card under it is its answer.
- */
-/** The card a started ritual puts under the phrase that started it (not the one that follows later). */
-function isRitualStart(item: Timeline["items"][number]): boolean {
-  return item.type === "notice" && item.kind === "society_result"
-    && item.data.source === "ritual" && item.data.late !== true;
-}
-
-export function runningForTimeline(
-  timeline: Timeline,
-  reported: boolean | undefined,
-  opts: { now?: number; sentAtMs?: number } = {},
-): boolean | undefined {
-  if (runningTurn(timeline) !== null) return true;
-  let lastTurn: TurnItem | null = null;
-  let askedAt: number | null = null;
-  let newestMessageSeen = false;
-  let answeredByRitual = false;
-  for (let i = timeline.items.length - 1; i >= 0; i -= 1) {
-    const item = timeline.items[i];
-    if (item.type === "turn") {
-      lastTurn = item;
-      break;
-    }
-    // A ritual's phrase is answered by the card under it: no turn is on the way.
-    if (!newestMessageSeen && isRitualStart(item)) answeredByRitual = true;
-    if (item.type === "user" && !newestMessageSeen) {
-      newestMessageSeen = true;
-      if (!answeredByRitual) askedAt = item.tsMs;
-    }
-  }
-  const sent = opts.sentAtMs;
-  if (sent !== undefined && (lastTurn === null || lastTurn.startedMs <= sent)) askedAt = Math.max(askedAt ?? 0, sent);
-  if (askedAt !== null) {
-    const now = opts.now ?? Date.now();
-    return now - askedAt < TURN_START_GRACE_MS ? true : reported;
-  }
-  if (lastTurn) return false;
-  return reported;
-}
-
-function withRunning(session: AgentChatSession, timeline: Timeline, sentAtMs?: number): AgentChatSession {
-  const running = runningForTimeline(timeline, session.running, { sentAtMs });
-  return running === session.running ? session : { ...session, running };
-}
 
 export function createAgentChatStore(
   surface: AgentChatSurface,
@@ -1367,12 +1301,24 @@ export function createAgentChatStore(
       cancel: async (via) => {
         const sid = get().activeSessionId;
         if (!sid) return;
+        const pending = stopping.get(sid);
+        if (pending) return pending;
         // The stop shows at once: the backend may need seconds to confirm (an
         // ACP runtime gets a grace period before it is killed), and the person
         // pressed Stop now. The real `turn_finished` replaces this local end.
         const turn = runningTurn(get().timeline);
         if (turn) get().ingest(localStopEvent(turn.id, Date.now()));
-        const request = cancelAgentChatTurn(sid, via).catch((err: unknown) => {
+        const request = cancelAgentChatTurn(sid, via).then(({ running }) => {
+          if (running || get().activeSessionId !== sid) return;
+          const current = runningTurn(get().timeline);
+          if (current && current.id !== turn?.id) return;
+          set((state) => ({
+            activeSession: state.activeSession?.session_id === sid
+              ? { ...state.activeSession, running: false } : state.activeSession,
+            sessions: state.sessions.map((row) => row.session_id === sid ? { ...row, running: false } : row),
+          }));
+          connect(sid, get().timeline.lastSeq);
+        }).catch((err: unknown) => {
           if (get().activeSessionId !== sid) return;
           set({ lastError: errorText(err) });
           // The stop did not reach the backend: read the thread again so the
