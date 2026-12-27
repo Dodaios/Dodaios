@@ -25,7 +25,12 @@ const { appMenuTemplate } = require("./app_menu");
 const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
 const { createControlServer } = require("./control_server");
 const { browserDisplayName, isAllowedWebUrl } = require("./user_agent");
-const { canopyBounds, closeHiddenWindows, watchLauncher } = require("./window_lifecycle");
+const {
+  canopyBounds,
+  closeHiddenWindows,
+  focusOrReopenMainWindow,
+  watchLauncher,
+} = require("./window_lifecycle");
 
 function envStr(name, fallback = "") {
   const value = process.env[name];
@@ -159,7 +164,19 @@ let mainView = null;
 let surfaceManager = null;
 let controlServer = null;
 let bootTokenInjected = false;
+let isQuitting = false;
 const detachedWindows = new Map();
+
+function focusMainWindow() {
+  return focusOrReopenMainWindow({
+    app,
+    getMainWindow: () => mainWindow,
+    createMainWindow,
+    layoutMainView,
+    isQuitting: () => isQuitting,
+    platform: process.platform,
+  });
+}
 
 function emitProtocolLine(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
@@ -269,6 +286,9 @@ function setAccessibilityEnabled(enabled) {
 }
 
 function createMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    return;
+  }
   const isMac = process.platform === "darwin";
   const winOpts = {
     width: 1360,
@@ -288,9 +308,10 @@ function createMainWindow() {
     winOpts.icon = ICON_PATH;
   }
 
-  mainWindow = new BaseWindow(winOpts);
-  applyWindowIdentity(mainWindow, APP_IDENTITY);
-  mainView = new WebContentsView({
+  const win = new BaseWindow(winOpts);
+  mainWindow = win;
+  applyWindowIdentity(win, APP_IDENTITY);
+  const view = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -300,15 +321,16 @@ function createMainWindow() {
       backgroundThrottling: false, // restored by allowStartupPaint
     },
   });
-  mainWindow.contentView.addChildView(mainView);
+  mainView = view;
+  win.contentView.addChildView(view);
   // The view is on screen before the page drew its first frame (see the
   // "did-navigate" reveal below): without this it would show white until then.
-  mainView.setBackgroundColor?.(THEME_BG);
+  view.setBackgroundColor?.(THEME_BG);
   layoutMainView();
 
-  const wc = mainView.webContents;
+  const wc = view.webContents;
   allowStartupPaint(wc, sameAppOrigin);
-  attachHostTextContextMenu(wc, mainWindow);
+  attachHostTextContextMenu(wc, win);
 
   let revealed = false;
   let revealTimer = null;
@@ -327,14 +349,25 @@ function createMainWindow() {
       clearTimeout(revealTimer);
       revealTimer = null;
     }
-    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
-      mainWindow.show();
-      layoutMainView();
+    if (!win.isDestroyed() && !win.isVisible()) {
+      if (isMac && typeof app.show === "function") {
+        app.show();
+      }
+      win.show();
+      if (isMac && typeof app.focus === "function") {
+        app.focus({ steal: true });
+      }
+      if (isMac && typeof win.focus === "function") {
+        win.focus();
+      }
+      if (mainWindow === win) {
+        layoutMainView();
+      }
     }
   };
   const loadMainAppUrl = () => {
-    if (!mainView || mainView.webContents.isDestroyed()) return;
-    mainView.webContents.loadURL(APP_URL).catch((err) => {
+    if (view.webContents.isDestroyed()) return;
+    view.webContents.loadURL(APP_URL).catch((err) => {
       const code = err && typeof err.errno === "number" ? err.errno : null;
       const retryable =
         !bootTokenInjected &&
@@ -390,18 +423,38 @@ function createMainWindow() {
     }
   });
 
-  const broadcastMainActivity = wireWindowActivity(
-    mainWindow,
-    () => (mainView && !mainView.webContents.isDestroyed() ? mainView.webContents : null),
-    (state) => {
-      if (surfaceManager) {
-        surfaceManager.setHostVisible(state.visible);
+  const surfaces = new BrowserSurfaceManager(win, view, {
+    cdpPort: ALLOW_REMOTE_DEBUG ? CDP_PORT : 0,
+    spellcheck: ENABLE_SPELLCHECK,
+    onStateChange: (snapshot) => {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.send("dodaios:browser:state", snapshot);
       }
+    },
+    onShortcut: (payload) => {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.focus();
+        view.webContents.send("dodaios:browser:shortcut", payload);
+      }
+    },
+    onAnnotations: (payload) => {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.send("dodaios:browser:annotations", payload);
+      }
+    },
+  });
+  surfaceManager = surfaces;
+
+  const broadcastMainActivity = wireWindowActivity(
+    win,
+    () => (!view.webContents.isDestroyed() ? view.webContents : null),
+    (state) => {
+      surfaces.setHostVisible(state.visible);
     },
   );
   const broadcastMainChrome = wireWindowChrome(
-    mainWindow,
-    () => (mainView && !mainView.webContents.isDestroyed() ? mainView.webContents : null),
+    win,
+    () => (!view.webContents.isDestroyed() ? view.webContents : null),
     FRAMELESS,
   );
 
@@ -434,14 +487,12 @@ function createMainWindow() {
       typeof isInPlaceArg === "boolean"
         ? isInPlaceArg
         : Boolean(eventOrDetails && eventOrDetails.isInPlace);
-    if (isMainFrame && !isInPlace && surfaceManager) {
-      surfaceManager.hideAllSurfaces();
+    if (isMainFrame && !isInPlace) {
+      surfaces.hideAllSurfaces();
     }
   });
   wc.on("render-process-gone", () => {
-    if (surfaceManager) {
-      surfaceManager.hideAllSurfaces();
-    }
+    surfaces.hideAllSurfaces();
   });
   wc.on("did-finish-load", () => {
     if (!sameAppOrigin(wc.getURL())) {
@@ -481,43 +532,27 @@ function createMainWindow() {
     }
   });
 
-  surfaceManager = new BrowserSurfaceManager(mainWindow, mainView, {
-    cdpPort: ALLOW_REMOTE_DEBUG ? CDP_PORT : 0,
-    spellcheck: ENABLE_SPELLCHECK,
-    onStateChange: (snapshot) => {
-      if (mainView && !mainView.webContents.isDestroyed()) {
-        mainView.webContents.send("dodaios:browser:state", snapshot);
-      }
-    },
-    onShortcut: (payload) => {
-      if (mainView && !mainView.webContents.isDestroyed()) {
-        mainView.webContents.focus();
-        mainView.webContents.send("dodaios:browser:shortcut", payload);
-      }
-    },
-    onAnnotations: (payload) => {
-      if (mainView && !mainView.webContents.isDestroyed()) {
-        mainView.webContents.send("dodaios:browser:annotations", payload);
-      }
-    },
-  });
-
-  mainWindow.on("resize", layoutMainView);
-  mainWindow.on("maximize", layoutMainView);
-  mainWindow.on("unmaximize", layoutMainView);
-  mainWindow.on("enter-full-screen", layoutMainView);
-  mainWindow.on("leave-full-screen", layoutMainView);
-  mainWindow.on("closed", () => {
+  win.on("resize", layoutMainView);
+  win.on("maximize", layoutMainView);
+  win.on("unmaximize", layoutMainView);
+  win.on("enter-full-screen", layoutMainView);
+  win.on("leave-full-screen", layoutMainView);
+  win.on("closed", () => {
     clearInitialLoadRetry();
     if (revealTimer) {
       clearTimeout(revealTimer);
       revealTimer = null;
     }
-    if (surfaceManager) {
-      surfaceManager.destroyAll();
+    surfaces.destroyAll();
+    if (surfaceManager === surfaces) {
+      surfaceManager = null;
     }
-    mainWindow = null;
-    mainView = null;
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
+    if (mainView === view) {
+      mainView = null;
+    }
     // Last: with no hidden helper left, Electron reports "window-all-closed".
     closeHiddenWindows(detachedWindows);
   });
@@ -843,15 +878,7 @@ async function startControlServer() {
         cdpUrl: ALLOW_REMOTE_DEBUG && CDP_PORT > 0 ? `http://127.0.0.1:${CDP_PORT}` : "",
       }),
       "GET /window/chrome": () => chromeSnapshot(mainWindow),
-      "POST /window/focus": () => {
-        if (!mainWindow || mainWindow.isDestroyed()) {
-          return { ok: false, focused: false, reason: "no_window" };
-        }
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-        return { ok: true, focused: true };
-      },
+      "POST /window/focus": () => focusMainWindow(),
       "POST /window/command": (body) => runWindowCommand(body.action, body.view || null),
       "POST /window/zoom": (body) => setWindowZoom(body.factor, body.view || null),
       "POST /window/fullscreen": (body) => {
@@ -940,6 +967,7 @@ async function startControlServer() {
       }),
       "POST /shell/accessibility": (body) => setAccessibilityEnabled(Boolean(body && body.enabled)),
       "POST /shell/shutdown": () => {
+        isQuitting = true;
         setImmediate(() => app.quit());
         return { ok: true };
       },
@@ -952,6 +980,9 @@ if (process.env.DODAIOS_SHELL_TEST_IMPORT_ONLY !== "1") {
   if (process.env.DODAIOS_SHELL_WATCH_STDIN === "1") {
     watchLauncher(app, process.stdin);
   }
+  app.on("before-quit", () => {
+    isQuitting = true;
+  });
   app.whenReady().then(async () => {
     applyMacDockIcon(app, nativeImage, APP_IDENTITY);
     Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform)));
@@ -960,6 +991,13 @@ if (process.env.DODAIOS_SHELL_TEST_IMPORT_ONLY !== "1") {
     // receives the ready handshake immediately without waiting on renderer init.
     const listening = await startControlServer();
     createMainWindow();
+    // Register macOS Dock activation only after initial boot created mainWindow,
+    // so an early activate during await startControlServer() cannot race it.
+    app.on("activate", () => {
+      if (!isQuitting) {
+        focusMainWindow();
+      }
+    });
     emitProtocolLine({
       kind: "ready",
       pid: process.pid,
@@ -969,6 +1007,7 @@ if (process.env.DODAIOS_SHELL_TEST_IMPORT_ONLY !== "1") {
   });
 
   app.on("window-all-closed", () => {
+    isQuitting = true;
     if (controlServer) {
       void controlServer.close();
     }
