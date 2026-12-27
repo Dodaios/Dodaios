@@ -64,7 +64,11 @@ def predict(x: np.ndarray, params: list[tuple[np.ndarray, np.ndarray]]) -> float
 
 
 def _output_active() -> bool:
-    """Sample only the default render peak, never the playback audio."""
+    """Sample only default output activity metadata or peak, never playback audio."""
+    if sys.platform == "darwin":
+        from dodaios.plugins.wake.macos_output import macos_output_active
+
+        return macos_output_active()
     if sys.platform != "win32":
         return False
     from _ctypes import COMError
@@ -103,11 +107,20 @@ def _has_voicing(pcm: np.ndarray, floor: int = 16) -> bool:
     if len(active) < 5:
         return False
     # Two adjacent scores share 910 ms of audio. The same noise can fool
-    # both. Look for repetition at voice pitches (67-400 Hz) in at least
-    # three frames. Zero padding keeps the autocorrelation non-circular.
+    # both. Look for a true local autocorrelation peak at voice pitches
+    # (67-400 Hz, lags 40..240) plus speech-band dominance (250-4000 Hz,
+    # bins 16..256 of the 1024-pt 16 kHz FFT) in at least three frames so
+    # low-frequency rumble main-lobe tails at lag 40 cannot slip through.
     power = np.abs(np.fft.rfft(active, 1024)) ** 2
     corr = np.fft.irfft(power, 1024)
-    return bool(np.count_nonzero(corr[:, 40:241].max(axis=1) >= 0.30 * corr[:, 0]) >= 3)
+    mid = corr[:, 40:241]
+    local_peak = (mid >= corr[:, 39:240]) & (mid >= corr[:, 41:242])
+    zero_lag = corr[:, :1]
+    has_pitch = np.any(local_peak & (zero_lag > 0.0) & (mid >= 0.30 * zero_lag), axis=1)
+    total_power = power.sum(axis=1)
+    speech_power = power[:, 16:257].sum(axis=1)
+    in_speech_band = (total_power > 0.0) & (speech_power >= 0.40 * total_power)
+    return bool(np.count_nonzero(has_pitch & in_speech_band) >= 3)
 
 
 class Detector:
@@ -116,6 +129,7 @@ class Detector:
     def __init__(self, threshold: float = PRODUCTION_WAKE_THRESHOLD) -> None:
         self.reference: PlaybackReference | None = None
         self.output_active: Callable[[], bool] | None = None
+        self.guard_unmonitored_output = False
         self.threshold = threshold
         data = read_wake_model()
         with np.load(io.BytesIO(data), allow_pickle=False) as archive:
@@ -145,13 +159,15 @@ class Detector:
             self.echo_windows += 1
             self._hold_samples = WINDOW
             return 0.0
-        # If the monitor is unavailable or still opening, a loud loopback
-        # can pass the same voicing test as speech. Fall back to the device
-        # meter for all candidates until there is enough audio to compare.
+        # If the monitor is unavailable or still opening (including macOS where
+        # zero-permission output probing is metadata-only), a loud speaker copy
+        # can pass the same voicing test as speech. Fall back to the output
+        # probe for all candidates whenever no render reference can compare.
+        unmonitored = echo is None or (self.reference is None and self.guard_unmonitored_output)
         if (
             not self._hold_samples
             and self.output_active
-            and (echo is None or not _has_voicing(pcm, floor=64))
+            and (unmonitored or not _has_voicing(pcm, floor=64))
             and self.output_active()
         ):
             self._hold_samples = WINDOW
@@ -190,6 +206,7 @@ class DodaiosWakeProvider:
         compare_output: bool = False,
     ) -> None:
         self._compare_output = compare_output and sys.platform in ("win32", "linux")
+        self._guard_unmonitored_output = compare_output and sys.platform == "darwin"
         self._echo_windows = 0
         self._threshold = activation_threshold
         self._cooldown_s = cooldown_s
@@ -230,6 +247,7 @@ class DodaiosWakeProvider:
         model = copy(self._model)
         model.reset()
         model.output_active = _output_active
+        model.guard_unmonitored_output = self._guard_unmonitored_output
         if self._compare_output:
             model.reference = PlaybackReference()
         try:

@@ -284,3 +284,276 @@ async def test_resampled_room_echo_is_rejected_after_playback_ends(
     provider._compare_output = True
     assert not [word async for word in provider.detect(chunks(pcm))]
     assert provider.stats()["echo_windows"] > 0
+
+
+def _fft_shaped(noise: np.ndarray, weights: np.ndarray, rms: float = 0.05) -> np.ndarray:
+    spec = np.fft.rfft(noise) * weights
+    shaped = np.fft.irfft(spec, n=len(noise)).astype(np.float32)
+    cur = float(np.sqrt(np.mean(shaped * shaped)))
+    return shaped * (rms / cur) if cur > 0 else shaped
+
+
+def test_voicing_prefilter_rejects_low_freq_rumble_and_unvoiced_transients(monkeypatch):
+    rng = np.random.default_rng(7)
+    n = dodaios_provider.WINDOW
+    freqs = np.fft.rfftfreq(n, 1 / dodaios_provider.RATE)
+    t = np.arange(n, dtype=np.float32) / dodaios_provider.RATE
+
+    brown = _fft_shaped(rng.normal(0, 1, n), np.where(freqs > 0, 1.0 / np.maximum(freqs, 1.0), 0.0))
+    rumble_100 = _fft_shaped(rng.normal(0, 1, n), ((freqs >= 15) & (freqs <= 100)).astype(float))
+    hum_250 = _fft_shaped(
+        rng.normal(0, 1, n), ((freqs >= 20) & (freqs <= 220)).astype(float), rms=0.04
+    ) + (0.04 * np.sin(2 * np.pi * 60 * t) + 0.03 * np.sin(2 * np.pi * 120 * t)).astype(np.float32)
+
+    bumps = np.zeros(n, dtype=np.float32)
+    for start in (2000, 6500, 11000):
+        seg_t = np.arange(1600, dtype=np.float32) / dodaios_provider.RATE
+        bumps[start : start + 1600] += 0.25 * np.exp(-seg_t / 0.02) * np.sin(2 * np.pi * 55 * seg_t)
+
+    clicks = np.zeros(n, dtype=np.float32)
+    for start in (1500, 3800, 6100, 8400, 10700, 13000):
+        seg_t = np.arange(64, dtype=np.float32) / dodaios_provider.RATE
+        clicks[start : start + 64] += (
+            0.3 * np.exp(-seg_t / 0.0015) * rng.normal(0, 1, 64).astype(np.float32)
+        )
+
+    breath = np.zeros(n, dtype=np.float32)
+    for start in (1600, 6400, 11200):
+        burst = _fft_shaped(
+            rng.normal(0, 1, 2400),
+            ((np.fft.rfftfreq(2400, 1 / dodaios_provider.RATE) >= 300)
+             & (np.fft.rfftfreq(2400, 1 / dodaios_provider.RATE) <= 3500)).astype(float),
+            rms=0.06,
+        )
+        breath[start : start + 2400] = burst * np.hanning(2400).astype(np.float32)
+
+    silence = np.zeros(n, dtype=np.float32)
+    dc_only = np.full(n, 0.5, dtype=np.float32)
+    clipped_dc = np.full(n, 1.0, dtype=np.float32)
+    nan_pcm = np.full(n, np.nan, dtype=np.float32)
+
+    detector = Detector()
+    monkeypatch.setattr(dodaios_provider, "predict", lambda _x, _p: 0.999)
+    for label, sample in (
+        ("brown", brown),
+        ("rumble_100", rumble_100),
+        ("hum_250", hum_250),
+        ("bumps", bumps),
+        ("clicks", clicks),
+        ("breath", breath),
+        ("silence", silence),
+        ("dc_only", dc_only),
+        ("clipped_dc", clipped_dc),
+        ("nan_pcm", nan_pcm),
+    ):
+        assert dodaios_provider._has_voicing(sample) is False, label
+        before = detector.unvoiced_windows
+        assert detector.score(sample) == 0.0, label
+        if label != "silence":
+            assert detector.unvoiced_windows == before + 1, label
+
+
+async def test_voicing_prefilter_preserves_quiet_and_rumble_mixed_speech(quiet_output):
+    target = clip("target").astype(np.float32) / 32768.0
+    quiet = target * 0.005
+    # Quiet speech window still passes voicing.
+    n = dodaios_provider.WINDOW
+    quiet_win = np.zeros(n, dtype=np.float32)
+    quiet_win[: min(n, len(quiet))] = quiet[: min(n, len(quiet))]
+    assert dodaios_provider._has_voicing(quiet_win) is True
+
+    # Target mixed with 10 dB low-frequency (<100 Hz) rumble still wakes cleanly.
+    rng = np.random.default_rng(13)
+    freqs = np.fft.rfftfreq(len(target), 1 / dodaios_provider.RATE)
+    target_rms = float(np.sqrt(np.mean(target * target)))
+    rumble_rms = target_rms / (10 ** (10.0 / 20.0))
+    rumble = _fft_shaped(
+        rng.normal(0, 1, len(target)),
+        ((freqs >= 15) & (freqs <= 100)).astype(float),
+        rms=rumble_rms,
+    )
+    mixed = np.clip((target + rumble) * 32768.0, -32768, 32767).astype("<i2")
+    provider = DodaiosWakeProvider()
+    assert [word async for word in provider.detect(chunks(mixed.tobytes()))] == ["Dodaios"]
+
+
+async def test_macos_compare_output_suppresses_loud_speakers_but_allows_headphones_and_muted(
+    monkeypatch,
+):
+    from dodaios.plugins.wake import macos_output
+    from dodaios.plugins.wake.macos_output import MacOutputStatus
+
+    monkeypatch.setattr(dodaios_provider.sys, "platform", "darwin")
+    monkeypatch.setattr(macos_output.sys, "platform", "darwin")
+
+    def _forbid_loopback():
+        raise AssertionError("macOS must not start PlaybackReference loopback capture")
+
+    monkeypatch.setattr(dodaios_provider, "PlaybackReference", _forbid_loopback)
+
+    pcm = clip("target").tobytes()
+
+    # Loud MacBook speaker playback is suppressed when compare_output=True.
+    speaker_playing = MacOutputStatus(
+        running=True,
+        muted=False,
+        volume=0.6,
+        transport="bltn",
+        headphone=False,
+        duplex_with_input=False,
+    )
+    monkeypatch.setattr(macos_output, "read_macos_output_status", lambda: speaker_playing)
+    provider = DodaiosWakeProvider(compare_output=True)
+    assert provider._compare_output is False
+    assert provider._guard_unmonitored_output is True
+    assert not [word async for word in provider.detect(chunks(pcm))]
+    assert provider.stats()["playback_windows"] >= 2
+    assert provider.stats()["triggers"] == 0
+
+    # Headphones, muted speakers, zero volume, duplex USB, and idle speakers all wake normally.
+    for allowed_status in (
+        MacOutputStatus(True, False, 0.7, "blue", True, False),
+        MacOutputStatus(True, True, 0.7, "bltn", False, False),
+        MacOutputStatus(True, False, 0.0, "bltn", False, False),
+        MacOutputStatus(True, False, 0.7, "usb ", False, True),
+        MacOutputStatus(False, False, 0.7, "bltn", False, False),
+    ):
+        monkeypatch.setattr(
+            macos_output, "read_macos_output_status", lambda s=allowed_status: s
+        )
+        fresh = DodaiosWakeProvider(compare_output=True)
+        assert [word async for word in fresh.detect(chunks(pcm))] == ["Dodaios"]
+
+    # compare_output=False keeps faint-only suppression so loud speech wakes on macOS too.
+    monkeypatch.setattr(macos_output, "read_macos_output_status", lambda: speaker_playing)
+    unmonitored = DodaiosWakeProvider(compare_output=False)
+    assert [word async for word in unmonitored.detect(chunks(pcm))] == ["Dodaios"]
+
+
+def test_compare_output_platform_flags(monkeypatch):
+    for plat in ("win32", "linux"):
+        monkeypatch.setattr(dodaios_provider.sys, "platform", plat)
+        p = DodaiosWakeProvider(compare_output=True)
+        assert p._compare_output is True
+        assert p._guard_unmonitored_output is False
+
+    monkeypatch.setattr(dodaios_provider.sys, "platform", "darwin")
+    mac_on = DodaiosWakeProvider(compare_output=True)
+    assert mac_on._compare_output is False
+    assert mac_on._guard_unmonitored_output is True
+    mac_off = DodaiosWakeProvider(compare_output=False)
+    assert mac_off._compare_output is False
+    assert mac_off._guard_unmonitored_output is False
+
+
+def _room_reverb(audio: np.ndarray, rt60: float, seed: int, wet: float = 0.45) -> np.ndarray:
+    """Convolve mono float32 audio with a synthetic exponential-decay room impulse response."""
+    rng = np.random.default_rng(seed)
+    rir_len = max(64, int(dodaios_provider.RATE * rt60))
+    t = np.arange(rir_len, dtype=np.float32) / dodaios_provider.RATE
+    decay = np.exp(-6.9078 * t / rt60)
+    tail = rng.normal(0.0, 1.0, rir_len).astype(np.float32) * decay
+    tail[:40] = 0.0  # Direct path arrives before diffuse reflections.
+    norm = float(np.sqrt(np.sum(tail * tail)))
+    rir = (tail * (wet / norm)) if norm > 0 else np.zeros(rir_len, dtype=np.float32)
+    rir[0] = 1.0
+    n_fft = 1 << (len(audio) + rir_len - 1).bit_length()
+    out = np.fft.irfft(np.fft.rfft(audio, n_fft) * np.fft.rfft(rir, n_fft), n_fft)
+    return out[: len(audio) + rir_len // 2].astype(np.float32)
+
+
+def _to_pcm16_bytes(audio: np.ndarray) -> bytes:
+    return np.clip(audio * 32768.0, -32768, 32767).astype("<i2").tobytes()
+
+
+async def test_end_to_end_negatives_noise_transients_chimes_and_reverberant_speech_stay_idle(
+    quiet_output,
+):
+    rng = np.random.default_rng(19)
+    n = 2 * dodaios_provider.RATE
+    freqs = np.fft.rfftfreq(n, 1 / dodaios_provider.RATE)
+
+    pink = _fft_shaped(
+        rng.normal(0, 1, n), np.where(freqs > 0, 1.0 / np.sqrt(np.maximum(freqs, 1.0)), 0.0)
+    )
+    brown = _fft_shaped(rng.normal(0, 1, n), np.where(freqs > 0, 1.0 / np.maximum(freqs, 1.0), 0.0))
+    rumble = _fft_shaped(rng.normal(0, 1, n), ((freqs >= 15) & (freqs <= 100)).astype(float))
+
+    clicks = np.zeros(n, dtype=np.float32)
+    for start in range(1200, n - 200, 2600):
+        seg_t = np.arange(80, dtype=np.float32) / dodaios_provider.RATE
+        clicks[start : start + 80] += (
+            0.35 * np.exp(-seg_t / 0.0015) * rng.normal(0, 1, 80).astype(np.float32)
+        )
+
+    coughs = np.zeros(n, dtype=np.float32)
+    for start in (3200, 14400, 24000):
+        f_seg = np.fft.rfftfreq(3200, 1 / dodaios_provider.RATE)
+        burst = _fft_shaped(
+            rng.normal(0, 1, 3200), ((f_seg >= 250) & (f_seg <= 3200)).astype(float), rms=0.08
+        )
+        coughs[start : start + 3200] = burst * np.hanning(3200).astype(np.float32)
+
+    chimes = np.zeros(n, dtype=np.float32)
+    for i, base_hz in enumerate((261.63, 329.63, 392.0, 523.25)):
+        start = i * 7000
+        seg_t = np.arange(8000, dtype=np.float32) / dodaios_provider.RATE
+        env = np.exp(-seg_t / 0.18).astype(np.float32)
+        tone = (
+            0.12 * np.sin(2 * np.pi * base_hz * seg_t)
+            + 0.06 * np.sin(2 * np.pi * 2 * base_hz * seg_t)
+            + 0.03 * np.sin(2 * np.pi * 3 * base_hz * seg_t)
+        )
+        chimes[start : start + 8000] += (tone * env).astype(np.float32)
+
+    rev_close = _room_reverb(clip("close").astype(np.float32) / 32768.0, rt60=0.40, seed=21)
+    rev_other = _room_reverb(clip("other").astype(np.float32) / 32768.0, rt60=0.40, seed=22)
+
+    provider = DodaiosWakeProvider()
+    for label, sample in (
+        ("pink", pink),
+        ("brown", brown),
+        ("rumble", rumble),
+        ("clicks", clicks),
+        ("coughs", coughs),
+        ("chimes", chimes),
+        ("rev_close", rev_close),
+        ("rev_other", rev_other),
+    ):
+        assert not [word async for word in provider.detect(chunks(_to_pcm16_bytes(sample)))], label
+    assert provider.stats()["triggers"] == 0
+
+
+@pytest.mark.parametrize(
+    "variant",
+    ["speed_0.88", "speed_1.12", "reverb_0.35", "far_field", "pink_10db"],
+)
+async def test_end_to_end_positives_speed_reverb_far_field_and_pink_noise_wake(
+    variant, quiet_output
+):
+    target = clip("target").astype(np.float32) / 32768.0
+    if variant == "speed_0.88":
+        xs = np.arange(0, len(target), 0.88)
+        sample = np.interp(xs, np.arange(len(target)), target).astype(np.float32)
+    elif variant == "speed_1.12":
+        xs = np.arange(0, len(target), 1.12)
+        sample = np.interp(xs, np.arange(len(target)), target).astype(np.float32)
+    elif variant == "reverb_0.35":
+        sample = _room_reverb(target, rt60=0.35, seed=31, wet=0.45)
+    elif variant == "far_field":
+        sample = _room_reverb(target * 0.03, rt60=0.55, seed=32, wet=0.60)
+    else:
+        rng = np.random.default_rng(33)
+        freqs = np.fft.rfftfreq(len(target), 1 / dodaios_provider.RATE)
+        target_rms = float(np.sqrt(np.mean(target * target)))
+        pink = _fft_shaped(
+            rng.normal(0, 1, len(target)),
+            np.where(freqs > 0, 1.0 / np.sqrt(np.maximum(freqs, 1.0)), 0.0),
+            rms=target_rms / (10 ** (10.0 / 20.0)),
+        )
+        sample = (target + pink).astype(np.float32)
+
+    provider = DodaiosWakeProvider()
+    assert [word async for word in provider.detect(chunks(_to_pcm16_bytes(sample)))] == ["Dodaios"]
+
+

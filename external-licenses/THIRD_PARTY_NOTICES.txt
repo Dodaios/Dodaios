@@ -98,14 +98,14 @@ SOFTWARE.
 Dodaios offline wake detector
 dodaios/assets/wakeword/NOTICE.txt
 
-Dodaios offline wake detector, model v1
+Dodaios offline wake detector, model v2
 
 The bundled dodaios.npz contains the numeric weights of a model trained from
 random initialization on synthetic speech. No pretrained feature extractors
 are required. The training scripts are in scripts/wake/ and the protocol,
 evaluation limits and data provenance are in docs/local-wakeword/RESEARCH-AND-DESIGN.md.
 
-SHA-256: b7172ba895eb52278971b1c1f5ead493c6a0b734dff02af9f9eab6347997031e
+SHA-256: b93727fdd5dfcb4d3dd8a8205197a71fa475ab42669e5aad4082f1d54653dc76
 
 Skill creation reference guide (https://github.com/anthropics/skills/tree/main/skills/skill-creator). Dodaios added local usage notes.
 dodaios/skills/builtin/skill-creator/LICENSE.txt
