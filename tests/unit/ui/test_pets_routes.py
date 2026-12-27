@@ -569,3 +569,53 @@ def test_motion_upload_has_its_own_higher_ceiling(env) -> None:
     )
     assert r.status_code == 413
     assert "too large" in r.json()["detail"]
+
+
+def test_active_custom_motion_pet_persists_across_restart_and_ui_updates(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chosen custom motion pet stays active across other [ui] writes and restarts."""
+    import asyncio
+
+    from dodaios.core import config_writer
+    from dodaios.ui.pets import boot_fastpath
+
+    pet_id = _upload_motion(env).json()["id"]
+    pick = env.client.put("/api/pets/active", json={"pet_id": pet_id})
+    assert pick.status_code == 200
+    assert pick.json() == {"ok": True, "active": pet_id, "persisted": True}
+    assert _toml_ui(env)["pet_id"] == pet_id
+
+    # Updating unrelated [ui] preferences must never reset pet_id.
+    assert env.client.put("/api/pets/expressiveness", json={"level": "lively"}).status_code == 200
+    assert env.client.put("/api/pets/app-icon", json={"enabled": True}).status_code == 200
+    config_writer.set_look_id("pulse-ring", path=env.toml)
+    ui_table = _toml_ui(env)
+    assert ui_table["pet_id"] == pet_id
+
+    # Cold boot fastpath reads the persisted custom pet, not the built-in default.
+    monkeypatch.setattr(boot_fastpath, "_DATA_DIR_OVERRIDE", env.data)
+    monkeypatch.setattr(boot_fastpath, "_CONFIG_PATH_OVERRIDE", env.toml)
+    monkeypatch.setattr(boot_fastpath, "_BUILTIN_DIR_OVERRIDE", env.builtin)
+    chunks: list[bytes] = []
+
+    async def _send(msg: dict[str, Any]) -> None:
+        if msg["type"] == "http.response.body":
+            chunks.append(msg.get("body", b""))
+
+    handled = asyncio.run(
+        boot_fastpath.handle({"type": "http", "method": "GET", "path": "/api/pets"}, None, _send)
+    )
+    assert handled is True
+    fastpath_body = json.loads(b"".join(chunks))
+    assert fastpath_body["active"] == pet_id
+    assert any(p["id"] == pet_id and p["kind"] == "motion" for p in fastpath_body["pets"])
+
+    # Full app restart loads UIConfig from TOML and still serves the custom pet as active.
+    restarted_app = FastAPI()
+    restarted_app.include_router(router)
+    restarted_app.state.config = SimpleNamespace(ui=UIConfig(**ui_table))
+    restarted_app.state.bus = RecordingBus()
+    restarted_body = TestClient(restarted_app).get("/api/pets").json()
+    assert restarted_body["active"] == pet_id
+    assert restarted_body["active"] != DEFAULT_PET_ID
