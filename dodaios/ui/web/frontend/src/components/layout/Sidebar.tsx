@@ -40,6 +40,8 @@ export interface SidebarProps {
    * sidebar still renders standalone.
    */
   collapsed?: boolean;
+  /** Rendered inside the narrow-viewport drawer: full width, never railed. */
+  mobile?: boolean;
 }
 
 /** Width the list column was designed at, and the one a double-click restores.
@@ -110,6 +112,7 @@ export const SIDEBAR_RAIL_AT_WIDTH = 168;
 export function Sidebar({
   width = SIDEBAR_DEFAULT_WIDTH,
   collapsed = false,
+  mobile = false,
 }: SidebarProps = {}) {
   const t = useT();
   const profilePrefetch = useSectionPrefetch("profile");
@@ -159,7 +162,7 @@ export function Sidebar({
   // maximize button sets it), and dragging the seam past the snap point. Either
   // one alone is enough. The rail itself never leaves, because losing it would
   // make the folded sidebar a dead end rather than a narrow one.
-  const railed = collapsed || width < SIDEBAR_RAIL_AT_WIDTH;
+  const railed = !mobile && (collapsed || width < SIDEBAR_RAIL_AT_WIDTH);
 
   // Lit while any hub section is on screen — the profile button IS the hub's
   // entry point, so it carries the "you are here" state for all of them.
@@ -177,10 +180,10 @@ export function Sidebar({
     // app-wide layers (toasts, docks, dialogs) all sit at z-40 and above and
     // really do cover this column.
     <aside
-      style={{ width: railed ? SIDEBAR_RAIL_WIDTH : SIDEBAR_RAIL_WIDTH + width }}
+      style={{ width: mobile ? "100%" : railed ? SIDEBAR_RAIL_WIDTH : SIDEBAR_RAIL_WIDTH + width }}
       data-testid="sidebar"
       data-railed={railed ? "true" : "false"}
-      className="relative isolate z-20 flex h-full shrink-0 bg-background pt-8"
+      className={cn("relative isolate z-20 flex h-full shrink-0 bg-background", !mobile && "pt-8")}
     >
       <div style={{ width: SIDEBAR_RAIL_WIDTH }} data-testid="sidebar-rail" className="flex h-full shrink-0 flex-col">
         <div className="flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto pt-2 dock-rail-scroller">

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 
 import { useEventStore } from "@/store/events";
 import { listenForQuickChat } from "@/lib/quickChat";
@@ -23,6 +23,7 @@ import {
 import { PaneResizer } from "@/components/layout/PaneResizer";
 import { useResizablePane } from "@/hooks/useResizablePane";
 import { TopBar } from "@/components/layout/TopBar";
+import { MobileNavDrawer, useMobileViewport } from "@/components/layout/MobileNavDrawer";
 import { InputIsolationBanner } from "@/components/layout/InputIsolationBanner";
 import { VoiceWarmingBanner } from "@/components/layout/VoiceWarmingBanner";
 import { MainView } from "@/components/layout/MainView";
@@ -323,6 +324,15 @@ export default function App() {
   );
 
   const activeSection = useEventStore((s) => s.activeSection);
+  const mobileViewport = useMobileViewport();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileNavTriggerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!mobileViewport) setMobileNavOpen(false);
+  }, [mobileViewport]);
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [activeSection]);
   const voiceState = useEventStore((s) => s.voiceState);
   const cliConnectCoach = useEventStore((s) => s.cliConnectCoach);
   const sectionFullscreen = useSectionFullscreen();
@@ -394,7 +404,7 @@ export default function App() {
         </Suspense>
       )}
 
-      {!sectionFullscreen && (
+      {!sectionFullscreen && !mobileViewport && (
         <>
           <Sidebar
             width={sidebar.size}
@@ -416,11 +426,26 @@ export default function App() {
         </>
       )}
 
+      <MobileNavDrawer
+        open={mobileViewport && mobileNavOpen}
+        onClose={() => setMobileNavOpen(false)}
+        returnFocusTo={mobileNavTriggerRef}
+      />
+
       <main className="relative flex min-w-0 flex-1 flex-col">
         {!(sectionFullscreen && activeSection === "agents") && <div className="h-8 shrink-0" data-testid="caption-rule" />}
         <div className={sectionFullscreen ? "relative flex min-h-0 min-w-0 flex-1 flex-col" : "jarvis-sheet relative flex min-h-0 min-w-0 flex-1 flex-col"}>
           <InputIsolationBanner />
-          <TopBar />
+          <TopBar
+            onOpenNavigation={
+              mobileViewport
+                ? () => {
+                    mobileNavTriggerRef.current = document.activeElement as HTMLElement | null;
+                    setMobileNavOpen(true);
+                  }
+                : undefined
+            }
+          />
           {!(["agentic-ide", "chat-workspace", "agentic-ide-classic"].includes(activeSection)) && <VoiceWarmingBanner />}
           <SectionStage visualization={visualizationActive}>
             <MainView />
