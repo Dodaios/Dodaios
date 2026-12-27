@@ -13,6 +13,40 @@ import { useEventStore } from "@/store/events";
 
 const POLL_MS = 2_500;
 const GIVE_UP_MS = 10 * 60_000;
+const PREWARM_TTL_MS = 60_000;
+const prewarmedAt = new Map<string, number>();
+
+export function clearPluginPrewarm(id: string): void {
+  prewarmedAt.delete(id);
+}
+
+/** Speculatively pre-warm a single plugin's remote OAuth start (DCR / device flow). */
+export function prewarmPluginConnect(id: string): void {
+  if (!id) return;
+  const now = Date.now();
+  if (now - (prewarmedAt.get(id) ?? 0) < PREWARM_TTL_MS) return;
+  prewarmedAt.set(id, now);
+  void fetch(`/api/marketplace/plugins/${encodeURIComponent(id)}/connect/prepare`, {
+    method: "POST",
+  }).catch(() => undefined);
+}
+
+/** Speculatively pre-warm a list of plugins in one batched request. */
+export function prewarmPluginConnectBatch(ids: readonly string[]): void {
+  const now = Date.now();
+  const pending: string[] = [];
+  for (const id of ids) {
+    if (!id || now - (prewarmedAt.get(id) ?? 0) < PREWARM_TTL_MS) continue;
+    prewarmedAt.set(id, now);
+    pending.push(id);
+  }
+  if (pending.length === 0) return;
+  void fetch("/api/marketplace/plugins/connect/prepare-batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ plugin_ids: pending }),
+  }).catch(() => undefined);
+}
 
 export type SignInPhase =
   | { kind: "idle" }
@@ -83,6 +117,7 @@ export function useSignIn(label: string, onConnected: () => void | Promise<void>
   };
 
   const connectPlugin = async (id: string) => {
+    clearPluginPrewarm(id);
     const pendingTab = reserveExternalTab();
     try {
       let flow: Record<string, unknown>;

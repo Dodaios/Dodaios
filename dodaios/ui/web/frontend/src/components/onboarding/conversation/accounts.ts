@@ -8,6 +8,7 @@
  * cards use: a browser sign-in where the plugin has one, else the plugin's
  * own page in Plugins (a token to paste, an address to enter).
  */
+import { clearPluginPrewarm } from "@/hooks/useSignIn";
 import { requestPluginFocus } from "@/lib/customConnector";
 import { reserveExternalTab } from "@/lib/openExternalTab";
 
@@ -86,6 +87,7 @@ export type ConnectStart =
  * falls back to the plugin's page in Plugins, never to a dead button.
  */
 export async function startAccountConnect(id: string): Promise<ConnectStart> {
+  clearPluginPrewarm(id);
   const pendingTab = reserveExternalTab();
   try {
     let flow: Record<string, unknown>;

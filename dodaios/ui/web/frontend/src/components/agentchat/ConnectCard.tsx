@@ -1,7 +1,8 @@
-import { memo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { fill, useT } from "@/i18n";
 import { AgentChatApiError, declineAgentChatCredential, submitAgentChatCredential } from "@/lib/agentChatApi";
 import { reserveExternalTab } from "@/lib/openExternalTab";
+import { prewarmPluginConnect } from "@/hooks/useSignIn";
 import { useServiceConnect } from "@/hooks/useServiceConnect";
 import { useAgentChat } from "./AgentChatStoreContext";
 import { ChatPromptButton, ChatPromptCard } from "./ChatPromptCard";
@@ -28,6 +29,12 @@ export const ConnectCard = memo(function ConnectCard({ credential }: { credentia
   const tile = (
     <ToolChoiceIcon row={serviceIconRow(credential.kind === "plugin" ? "plugin" : "cli", credential.env, label)} size={24} />
   );
+
+  useEffect(() => {
+    if (credential.kind === "plugin" && status === null) {
+      prewarmPluginConnect(credential.env);
+    }
+  }, [credential.env, credential.kind, status]);
 
   const { phase, setPhase, stop, connect } = useServiceConnect(
     { kind: credential.kind === "plugin" ? "plugin" : "cli", id: credential.env, label },

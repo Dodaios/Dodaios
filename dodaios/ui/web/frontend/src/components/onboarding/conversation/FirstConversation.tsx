@@ -22,6 +22,7 @@ import { ToolChoiceIcon } from "@/components/agentchat/ToolChoiceChips";
 import type { ToolChoice } from "@/components/agentchat/toolChoices";
 import { PetMark } from "@/components/pets/PetMark";
 import { Button } from "@/components/ui/button";
+import { prewarmPluginConnectBatch } from "@/hooks/useSignIn";
 import { fill, useLocaleChunk, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { joinProviderOptions } from "@/store/agentChat";
@@ -369,6 +370,7 @@ function AccountsStep({ topics, onDone }: { topics: string[]; onDone: () => void
       const offered = suggestedAccounts(topics, catalog);
       setAccounts(offered);
       setPhases(Object.fromEntries(offered.filter((a) => a.status === "connected").map((a) => [a.id, "connected" as const])));
+      prewarmPluginConnectBatch(offered.filter((a) => a.status !== "connected").map((a) => a.id));
     });
     const pending = timers.current;
     return () => {

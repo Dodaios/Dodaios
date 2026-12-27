@@ -159,3 +159,141 @@ async def test_dcr_discovery_cache_avoids_repeat_lookups() -> None:
     assert meta["authorization_endpoint"] == "https://auth.example.test/authorize"
     assert handler._discovered_resource == "https://mcp.example.test"  # noqa: SLF001
     assert handler._resource_scopes == ["read"]  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_connect_prepare_reuses_prepared_device_flow_on_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    start_calls = 0
+
+    class _FakeDeviceHandler:
+        def __init__(self, config: object) -> None:
+            self.plugin_id = "github"
+
+        async def start(self, spec: object) -> AuthSession:
+            nonlocal start_calls
+            start_calls += 1
+            return AuthSession(
+                flow_id=f"gh-{start_calls}",
+                plugin_id="github",
+                kind="device_flow",
+                open_url="https://github.com/login/device",
+                user_code="ABCD-1234",
+                verification_uri="https://github.com/login/device",
+                verification_uri_complete=None,
+                expires_at_ms=int((time.time() + 900) * 1000),
+            )
+
+        async def await_completion(self, session: AuthSession):
+            await asyncio.sleep(30)
+
+        async def cancel(self, session: AuthSession) -> None:
+            return None
+
+    monkeypatch.setattr(marketplace_routes, "DeviceFlowHandler", _FakeDeviceHandler)
+
+    app = FastAPI()
+    app.include_router(router)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        prep = await client.post("/api/marketplace/plugins/github/connect/prepare")
+        assert prep.status_code == 200
+        assert prep.json() == {"ok": True, "prepared": True}
+
+        await asyncio.sleep(0.05)
+        assert start_calls == 1
+
+        started = await client.post("/api/marketplace/plugins/github/connect/start")
+        assert started.status_code == 200
+        payload = started.json()
+        assert payload["flow_id"] == "gh-1"
+        assert payload["open_url"] == "https://github.com/login/device"
+        assert payload["user_code"] == "ABCD-1234"
+        assert start_calls == 1
+
+        await client.delete("/api/marketplace/plugins/github/connect/gh-1")
+
+
+@pytest.mark.asyncio
+async def test_connect_prepare_batch_prewarms_dcr_and_device_flow_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started_ids: list[str] = []
+
+    class _FakeDcrHandler:
+        def __init__(self, pid: str) -> None:
+            self.plugin_id = pid
+
+        async def start(self, spec: object) -> AuthSession:
+            started_ids.append(self.plugin_id)
+            return AuthSession(
+                flow_id=f"dcr-{self.plugin_id}",
+                plugin_id=self.plugin_id,
+                kind="browser_redirect",
+                open_url=f"https://{self.plugin_id}.example/authorize",
+                redirect_uri="http://127.0.0.1:41234/callback",
+            )
+
+        async def await_completion(self, session: AuthSession):
+            await asyncio.sleep(30)
+
+        async def cancel(self, session: AuthSession) -> None:
+            return None
+
+    class _FakeDeviceHandler:
+        def __init__(self, config: object) -> None:
+            self.plugin_id = "github"
+
+        async def start(self, spec: object) -> AuthSession:
+            started_ids.append("github")
+            return AuthSession(
+                flow_id="dev-github",
+                plugin_id="github",
+                kind="device_flow",
+                open_url="https://github.com/login/device",
+                user_code="FAST-0001",
+                verification_uri="https://github.com/login/device",
+                expires_at_ms=int((time.time() + 900) * 1000),
+            )
+
+        async def await_completion(self, session: AuthSession):
+            await asyncio.sleep(30)
+
+        async def cancel(self, session: AuthSession) -> None:
+            return None
+
+    monkeypatch.setattr(
+        marketplace_routes,
+        "_build_dcr_handler",
+        lambda pid, _auth: _FakeDcrHandler(pid),
+    )
+    monkeypatch.setattr(marketplace_routes, "DeviceFlowHandler", _FakeDeviceHandler)
+
+    app = FastAPI()
+    app.include_router(router)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp = await client.post(
+            "/api/marketplace/plugins/connect/prepare-batch",
+            json={"plugin_ids": ["github", "notion", "vercel", "slack", "amd_gpu", "notion"]},
+        )
+        assert resp.status_code == 200
+        # github (device flow) + notion (DCR) + vercel (DCR) are queued;
+        # slack (local PKCE), amd_gpu (local), and duplicate notion are skipped.
+        assert resp.json() == {"ok": True, "queued": 3}
+
+        await asyncio.sleep(0.05)
+        assert sorted(started_ids) == ["github", "notion", "vercel"]
+
+        # Consuming each prepared flow must not re-invoke start().
+        gh = await client.post("/api/marketplace/plugins/github/connect/start")
+        nt = await client.post("/api/marketplace/plugins/notion/connect/start")
+        assert gh.status_code == 200 and gh.json()["flow_id"] == "dev-github"
+        assert nt.status_code == 200 and nt.json()["flow_id"] == "dcr-notion"
+        assert len(started_ids) == 3
+
+        await client.delete("/api/marketplace/plugins/github/connect/dev-github")
+        await client.delete("/api/marketplace/plugins/notion/connect/dcr-notion")
