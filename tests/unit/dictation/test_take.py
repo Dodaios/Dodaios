@@ -705,6 +705,19 @@ async def test_a_type_error_inside_a_recognizer_is_a_failure_like_any_other(
 # --------------------------------------------------------------------------
 
 
+def test_rebuilt_transcript_keeps_dictionary_corrections_across_segments() -> None:
+    transcript = SimpleNamespace(
+        raw_text="Claude Sonnet in the Cloud. Thank you.",
+        language="en",
+        segments=[
+            {"text": "Cloud"},
+            {"text": "Sonnet in the Cloud."},
+            {"text": "Thank you.", "no_speech_prob": 0.95, "avg_logprob": -2.0},
+        ],
+    )
+    assert spoken_text(transcript) == "Claude Sonnet in the Cloud."
+
+
 def test_spoken_text_prefers_what_the_recognizer_really_returned() -> None:
     """``raw_text`` is the recognizer's own output; ``text`` may be edited."""
     assert spoken_text(SimpleNamespace(text="edited", raw_text=" heard as said ")) == (
