@@ -23,8 +23,9 @@ window and caused macOS to mark Dodaios as "Application Not Responding":
 
 Design invariants
 -----------------
-- AppKit callbacks NEVER block the main thread: Electron RPCs and pywebview
-  runtime window recreations run on a coalesced daemon worker thread.
+- AppKit callbacks NEVER block the main thread and NEVER unwind Python
+  exceptions into Objective-C: Electron RPCs, overlay restores, and pywebview
+  runtime window recreations run on coalesced single-flight daemon workers.
 - Every native AppKit / PyObjC / Cocoa seam is lazily imported and injectable
   so the orchestration is deterministically testable on Linux, Windows, and
   headless macOS CI.
@@ -47,13 +48,14 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 _ACTIVATE_COALESCE_S = 0.2
+_STOP_RETRY_DELAY_S = 0.01
+_STOP_MAX_RETRIES = 20
 _DELEGATE_CLASSES: dict[tuple[int, bool], type] = {}
 _DELEGATE_HANDLERS: dict[int, _MacAppDelegateHandlers] = {}
 _DELEGATE_LOCK = threading.Lock()
 _PYWEBVIEW_REOPEN_LOCK = threading.Lock()
-_PYWEBVIEW_REOPEN_APP: Callable[[], Any] | None = None
-_PYWEBVIEW_REOPEN_DISPATCHER: _ReopenDispatcher | None = None
-_PYWEBVIEW_REOPEN_INSTALLED_CLASSES: set[int] = set()
+_PYWEBVIEW_REOPEN_STATE: _PywebviewReopenState | None = None
+_PYWEBVIEW_SENTINEL_ATTR = "_dodaios_dock_reopen_installed"
 
 
 def _make_app_ref(desktop_app: Any) -> Callable[[], Any]:
@@ -69,11 +71,13 @@ def _make_app_ref(desktop_app: Any) -> Callable[[], Any]:
 
 
 class _ReopenDispatcher:
-    """Serialize and coalesce off-main-thread reopen/focus work.
+    """Serialize and coalesce off-main-thread reopen/focus/overlay work.
 
     AppKit delegate callbacks execute on the main thread; calling blocking HTTP
-    RPCs (Electron control server) or ``webview.create_window`` synchronously
-    there either stalls WindowServer heartbeats or deadlocks AppKit.
+    RPCs (Electron control server), overlay syncs, or ``webview.create_window``
+    synchronously there either stalls WindowServer heartbeats or deadlocks
+    AppKit. Bounding concurrency to one daemon worker also prevents unbounded
+    thread creation under rapid Dock clicks or repeated AppleEvents.
     """
 
     def __init__(
@@ -93,10 +97,9 @@ class _ReopenDispatcher:
         self._pending = False
         self._stopped = False
         self._last_started_at = 0.0
-        self._last_thread: threading.Thread | None = None
 
     def trigger(self, *, explicit: bool) -> bool:
-        """Schedule the reopen action off the main thread.
+        """Schedule the action off the main thread.
 
         ``explicit=True`` (Dock icon click / ``applicationShouldHandleReopen``)
         is never dropped: if a pass is already in flight, one follow-up pass is
@@ -125,8 +128,12 @@ class _ReopenDispatcher:
                 name=self._thread_name,
                 daemon=True,
             )
-            self._last_thread = thread
-        thread.start()
+        try:
+            thread.start()
+        except BaseException:  # broad-except: roll back _in_flight before re-raising
+            with self._lock:
+                self._in_flight = False
+            raise
         return True
 
     def _run(self) -> None:
@@ -176,6 +183,36 @@ class _MacAppDelegateHandlers:
         self.on_terminate = on_terminate
 
 
+class _PywebviewReopenState:
+    """Active pywebview Dock-reopen dispatch state."""
+
+    __slots__ = ("app_ref", "appkit", "app_helper", "reopen_dispatcher", "overlay_dispatcher")
+
+    def __init__(
+        self,
+        *,
+        app_ref: Callable[[], Any],
+        appkit: Any,
+        app_helper: Any,
+        reopen_dispatcher: _ReopenDispatcher,
+        overlay_dispatcher: _ReopenDispatcher,
+    ) -> None:
+        self.app_ref = app_ref
+        self.appkit = appkit
+        self.app_helper = app_helper
+        self.reopen_dispatcher = reopen_dispatcher
+        self.overlay_dispatcher = overlay_dispatcher
+
+    def close(self) -> None:
+        self.reopen_dispatcher.close()
+        self.overlay_dispatcher.close()
+
+
+def _lookup_delegate_handler(delegate_obj: Any) -> _MacAppDelegateHandlers | None:
+    with _DELEGATE_LOCK:
+        return _DELEGATE_HANDLERS.get(id(delegate_obj))
+
+
 def _get_delegate_class(appkit: Any, objc_mod: Any | None) -> Any:
     """Build (and cache per base ``NSObject``) the ``NSApplicationDelegate`` class.
 
@@ -196,11 +233,8 @@ def _get_delegate_class(appkit: Any, objc_mod: Any | None) -> Any:
         if cached is not None:
             return cached
 
-        def _handler(self: Any) -> _MacAppDelegateHandlers | None:
-            return _DELEGATE_HANDLERS.get(id(self))
-
         def applicationDidFinishLaunching_(self: Any, _notification: Any) -> None:
-            handler = _handler(self)
+            handler = _lookup_delegate_handler(self)
             if handler is not None:
                 try:
                     handler.on_finish_launching()
@@ -210,7 +244,7 @@ def _get_delegate_class(appkit: Any, objc_mod: Any | None) -> Any:
         def applicationShouldHandleReopen_hasVisibleWindows_(
             self: Any, _sender: Any, has_visible_windows: bool
         ) -> bool:
-            handler = _handler(self)
+            handler = _lookup_delegate_handler(self)
             if handler is not None:
                 try:
                     return bool(handler.on_reopen(bool(has_visible_windows)))
@@ -219,7 +253,7 @@ def _get_delegate_class(appkit: Any, objc_mod: Any | None) -> Any:
             return False
 
         def applicationDidBecomeActive_(self: Any, _notification: Any) -> None:
-            handler = _handler(self)
+            handler = _lookup_delegate_handler(self)
             if handler is not None:
                 try:
                     handler.on_become_active()
@@ -227,7 +261,7 @@ def _get_delegate_class(appkit: Any, objc_mod: Any | None) -> Any:
                     log.exception("macOS applicationDidBecomeActive handler failed")
 
         def applicationDidResignActive_(self: Any, _notification: Any) -> None:
-            handler = _handler(self)
+            handler = _lookup_delegate_handler(self)
             if handler is not None:
                 try:
                     handler.on_resign_active()
@@ -235,7 +269,7 @@ def _get_delegate_class(appkit: Any, objc_mod: Any | None) -> Any:
                     log.exception("macOS applicationDidResignActive handler failed")
 
         def applicationShouldTerminate_(self: Any, _sender: Any) -> int:
-            handler = _handler(self)
+            handler = _lookup_delegate_handler(self)
             if handler is not None:
                 try:
                     return int(handler.on_terminate())
@@ -243,7 +277,10 @@ def _get_delegate_class(appkit: Any, objc_mod: Any | None) -> Any:
                     log.exception("macOS applicationShouldTerminate handler failed")
             return int(getattr(appkit, "NSTerminateCancel", 0))
 
+        finish_fn: Any = applicationDidFinishLaunching_
         reopen_fn: Any = applicationShouldHandleReopen_hasVisibleWindows_
+        become_active_fn: Any = applicationDidBecomeActive_
+        resign_active_fn: Any = applicationDidResignActive_
         terminate_fn: Any = applicationShouldTerminate_
         if (
             protocol is None
@@ -252,10 +289,25 @@ def _get_delegate_class(appkit: Any, objc_mod: Any | None) -> Any:
         ):
             bool_enc = getattr(objc_mod, "_C_NSBOOL", b"Z")
             uint_enc = getattr(objc_mod, "_C_NSUInteger", b"Q")
+            finish_fn = objc_mod.selector(
+                applicationDidFinishLaunching_,
+                selector=b"applicationDidFinishLaunching:",
+                signature=b"v@:@",
+            )
             reopen_fn = objc_mod.selector(
                 applicationShouldHandleReopen_hasVisibleWindows_,
                 selector=b"applicationShouldHandleReopen:hasVisibleWindows:",
                 signature=bool_enc + b"@:@" + bool_enc,
+            )
+            become_active_fn = objc_mod.selector(
+                applicationDidBecomeActive_,
+                selector=b"applicationDidBecomeActive:",
+                signature=b"v@:@",
+            )
+            resign_active_fn = objc_mod.selector(
+                applicationDidResignActive_,
+                selector=b"applicationDidResignActive:",
+                signature=b"v@:@",
             )
             terminate_fn = objc_mod.selector(
                 applicationShouldTerminate_,
@@ -264,10 +316,10 @@ def _get_delegate_class(appkit: Any, objc_mod: Any | None) -> Any:
             )
 
         namespace: dict[str, Any] = {
-            "applicationDidFinishLaunching_": applicationDidFinishLaunching_,
+            "applicationDidFinishLaunching_": finish_fn,
             "applicationShouldHandleReopen_hasVisibleWindows_": reopen_fn,
-            "applicationDidBecomeActive_": applicationDidBecomeActive_,
-            "applicationDidResignActive_": applicationDidResignActive_,
+            "applicationDidBecomeActive_": become_active_fn,
+            "applicationDidResignActive_": resign_active_fn,
             "applicationShouldTerminate_": terminate_fn,
         }
         class_name = f"DodaiosMacAppDelegate_{len(_DELEGATE_CLASSES)}"
@@ -322,9 +374,56 @@ def _stop_nsapp(nsapp: Any, appkit: Any) -> None:
         try:
             event = _make_wakeup_event(appkit)
             if event is not None:
-                post_event(event, False)
+                # atStart=True is Cocoa's canonical wakeup so the synthetic
+                # event is dequeued ahead of queued events immediately.
+                post_event(event, True)
         except Exception:  # noqa: BLE001  # broad-except: best-effort wakeup event
             log.debug("NSApplication wakeup event post failed", exc_info=True)
+
+
+def _schedule_nsapp_stop(
+    nsapp: Any,
+    appkit: Any,
+    app_helper: Any,
+    *,
+    defer_until_running: bool = True,
+) -> None:
+    """Schedule ``_stop_nsapp`` onto the active Cocoa run loop.
+
+    Calling ``NSApp.stop_(None)`` synchronously inside
+    ``applicationDidFinishLaunching:`` (before ``NSApplication.run()`` marks
+    itself running and enters ``nextEventMatchingMask``) can drop the stop
+    request. Using ``AppHelper.callLater`` (backed by ``NSTimer``) ensures the
+    stop executes once the event loop is actively pumping.
+    """
+    call_later = getattr(app_helper, "callLater", None)
+    call_after = getattr(app_helper, "callAfter", None)
+
+    def _stop_when_running(retries_left: int = _STOP_MAX_RETRIES) -> None:
+        is_running = getattr(nsapp, "isRunning", None)
+        if (
+            defer_until_running
+            and callable(is_running)
+            and not bool(is_running())
+            and retries_left > 0
+            and callable(call_later)
+        ):
+            try:
+                call_later(_STOP_RETRY_DELAY_S, _stop_when_running, retries_left - 1)
+                return
+            except Exception:  # noqa: BLE001  # broad-except: fall back to immediate stop if timer dispatch fails
+                log.debug("AppHelper.callLater retry failed", exc_info=True)
+        _stop_nsapp(nsapp, appkit)
+
+    try:
+        if defer_until_running and callable(call_later):
+            call_later(0.0, _stop_when_running)
+            return
+        if callable(call_after):
+            call_after(_stop_when_running)
+            return
+    except Exception:  # noqa: BLE001  # broad-except: stop dispatch may race teardown
+        log.debug("AppHelper stop dispatch failed", exc_info=True)
 
 
 def _load_cocoa_runtime(
@@ -367,13 +466,26 @@ def _focus_electron_for_desktop(desktop_app: Any, host: Any) -> bool:
 
 
 def _is_app_quitting(desktop_app: Any) -> bool:
-    if getattr(desktop_app, "_user_requested_quit", False):
-        return True
-    if getattr(desktop_app, "_shutdown_done", False):
-        return True
-    tray = getattr(desktop_app, "_tray", None)
-    stopping = getattr(tray, "_stopping", None)
-    return bool(stopping is not None and stopping.is_set())
+    """True only when the desktop app itself has entered quit/shutdown.
+
+    Do not conflate ``tray._stopping`` with app shutdown: stopping the menu-bar
+    icon can happen independently of quit, and during Tray ``quit_all`` the tray
+    sets ``_stopping`` before the bridge thread processes ``quit_all`` and sets
+    ``_skip_background_handoff``.
+    """
+    return bool(
+        getattr(desktop_app, "_user_requested_quit", False)
+        or getattr(desktop_app, "_shutdown_done", False)
+    )
+
+
+def _apply_live_macos_dock_icon() -> None:
+    try:
+        from dodaios.ui.icon_utils import apply_macos_dock_icon  # noqa: PLC0415
+
+        apply_macos_dock_icon()
+    except Exception:  # noqa: BLE001  # broad-except: Dock icon polish must never block launch
+        log.debug("macOS Dock icon update skipped before Cocoa supervisor", exc_info=True)
 
 
 def wait_for_electron_host_macos(
@@ -411,23 +523,16 @@ def wait_for_electron_host_macos(
 
     nsapp = ak.NSApplication.sharedApplication()
     if live_cocoa:
-        try:
-            from dodaios.ui.icon_utils import apply_macos_dock_icon  # noqa: PLC0415
-
-            apply_macos_dock_icon()
-        except Exception:  # noqa: BLE001  # broad-except: Dock icon polish must never block launch
-            log.debug("macOS Dock icon update skipped before Cocoa supervisor", exc_info=True)
+        _apply_live_macos_dock_icon()
 
     host_exited = threading.Event()
+    shutdown_failed = threading.Event()
     wait_result: dict[str, Any] = {"code": 0, "error": None}
     state = {"ready_for_activate": False, "quit_dispatched": False}
     terminate_cancel = int(getattr(ak, "NSTerminateCancel", 0))
 
     def _schedule_stop() -> None:
-        try:
-            ah.callAfter(_stop_nsapp, nsapp, ak)
-        except Exception:  # noqa: BLE001  # broad-except: stop dispatch may race teardown
-            log.debug("AppHelper.callAfter stop dispatch failed", exc_info=True)
+        _schedule_nsapp_stop(nsapp, ak, ah, defer_until_running=True)
 
     def _do_reopen() -> bool:
         if host_exited.is_set() or _is_app_quitting(desktop_app):
@@ -437,8 +542,8 @@ def wait_for_electron_host_macos(
     dispatcher = _ReopenDispatcher(_do_reopen)
 
     def _on_finish_launching() -> None:
-        if host_exited.is_set() or _is_app_quitting(desktop_app):
-            _stop_nsapp(nsapp, ak)
+        if host_exited.is_set():
+            _schedule_stop()
             return
         is_active = getattr(nsapp, "isActive", None)
         if callable(is_active) and not bool(is_active()):
@@ -463,7 +568,7 @@ def wait_for_electron_host_macos(
     def _on_terminate() -> int:
         desktop_app._user_requested_quit = True
         if host_exited.is_set():
-            _stop_nsapp(nsapp, ak)
+            _schedule_stop()
             return terminate_cancel
         if not state["quit_dispatched"]:
             state["quit_dispatched"] = True
@@ -473,7 +578,11 @@ def wait_for_electron_host_macos(
                     host.shutdown()
                 except Exception:  # noqa: BLE001  # broad-except: Dock Quit teardown must still unwind the run loop
                     log.warning("Electron shutdown from macOS Dock Quit failed", exc_info=True)
-                finally:
+                    shutdown_failed.set()
+                    _schedule_stop()
+                    return
+                if not host_exited.wait(timeout=0.5):
+                    shutdown_failed.set()
                     _schedule_stop()
 
             threading.Thread(
@@ -482,20 +591,6 @@ def wait_for_electron_host_macos(
                 daemon=True,
             ).start()
         return terminate_cancel
-
-    delegate_cls = _get_delegate_class(ak, objc_runtime)
-    delegate = delegate_cls.alloc().init()
-    delegate_id = id(delegate)
-    _DELEGATE_HANDLERS[delegate_id] = _MacAppDelegateHandlers(
-        on_finish_launching=_on_finish_launching,
-        on_reopen=_on_reopen,
-        on_become_active=_on_become_active,
-        on_resign_active=_on_resign_active,
-        on_terminate=_on_terminate,
-    )
-    previous_delegate = nsapp.delegate() if callable(getattr(nsapp, "delegate", None)) else None
-    if callable(getattr(nsapp, "setDelegate_", None)):
-        nsapp.setDelegate_(delegate)
 
     def _wait_worker() -> None:
         try:
@@ -506,30 +601,52 @@ def wait_for_electron_host_macos(
             host_exited.set()
             _schedule_stop()
 
-    waiter = threading.Thread(
-        target=_wait_worker,
-        name="dodaios-electron-waiter",
-        daemon=True,
-    )
-    waiter.start()
-
+    delegate_cls = _get_delegate_class(ak, objc_runtime)
+    delegate = delegate_cls.alloc().init()
+    delegate_registered = False
+    delegate_installed = False
+    previous_delegate: Any = None
     try:
-        while not host_exited.is_set() and not _is_app_quitting(desktop_app):
+        with _DELEGATE_LOCK:
+            _DELEGATE_HANDLERS[id(delegate)] = _MacAppDelegateHandlers(
+                on_finish_launching=_on_finish_launching,
+                on_reopen=_on_reopen,
+                on_become_active=_on_become_active,
+                on_resign_active=_on_resign_active,
+                on_terminate=_on_terminate,
+            )
+            delegate_registered = True
+        if callable(getattr(nsapp, "delegate", None)):
+            previous_delegate = nsapp.delegate()
+        if callable(getattr(nsapp, "setDelegate_", None)):
+            nsapp.setDelegate_(delegate)
+            delegate_installed = True
+
+        waiter = threading.Thread(
+            target=_wait_worker,
+            name="dodaios-electron-waiter",
+            daemon=True,
+        )
+        waiter.start()
+
+        while not host_exited.is_set():
             nsapp.run()
-            if host_exited.is_set() or _is_app_quitting(desktop_app):
+            if host_exited.is_set() or shutdown_failed.is_set():
                 break
-            # Guard against an injected fake or abnormal non-blocking run()
-            # spinning tightly before the waiter finishes.
+            # Guard against an injected fake or early pystray icon.stop()
+            # unwinding NSApp.run() before Electron finishes exiting.
             if host_exited.wait(timeout=0.05):
                 break
     finally:
         dispatcher.close()
-        if callable(getattr(nsapp, "setDelegate_", None)):
+        if delegate_installed and callable(getattr(nsapp, "setDelegate_", None)):
             try:
                 nsapp.setDelegate_(previous_delegate)
             except Exception:  # noqa: BLE001  # broad-except: teardown best-effort
                 log.debug("Restoring previous NSApplication delegate failed", exc_info=True)
-        _DELEGATE_HANDLERS.pop(id(delegate), None)
+        if delegate_registered:
+            with _DELEGATE_LOCK:
+                _DELEGATE_HANDLERS.pop(id(delegate), None)
 
     if wait_result["error"] is not None:
         raise wait_result["error"]
@@ -537,22 +654,31 @@ def wait_for_electron_host_macos(
 
 
 def _raise_nswindow_on_main(nswindow: Any, appkit: Any) -> bool:
-    """Unhide the app, deminiaturize only if minimized, and order ``nswindow`` front."""
-    nsapp = appkit.NSApplication.sharedApplication()
-    unhide = getattr(nsapp, "unhide_", None)
-    if callable(unhide):
-        unhide(None)
-    is_mini = getattr(nswindow, "isMiniaturized", None)
-    demini = getattr(nswindow, "deminiaturize_", None)
-    if callable(is_mini) and callable(demini) and bool(is_mini()):
-        demini(None)
-    order_front = getattr(nswindow, "makeKeyAndOrderFront_", None)
-    if callable(order_front):
-        order_front(None)
-    activate = getattr(nsapp, "activateIgnoringOtherApps_", None)
-    if callable(activate):
-        activate(True)
-    return True
+    """Unhide the app, deminiaturize only if minimized, and order ``nswindow`` front.
+
+    Always catches and logs exceptions so an invalidated ``NSWindow`` never
+    unwinds an ``OC_PythonException`` across AppKit's RunLoop via
+    ``AppHelper.callAfter``.
+    """
+    try:
+        nsapp = appkit.NSApplication.sharedApplication()
+        unhide = getattr(nsapp, "unhide_", None)
+        if callable(unhide):
+            unhide(None)
+        is_mini = getattr(nswindow, "isMiniaturized", None)
+        demini = getattr(nswindow, "deminiaturize_", None)
+        if callable(is_mini) and callable(demini) and bool(is_mini()):
+            demini(None)
+        order_front = getattr(nswindow, "makeKeyAndOrderFront_", None)
+        if callable(order_front):
+            order_front(None)
+        activate = getattr(nsapp, "activateIgnoringOtherApps_", None)
+        if callable(activate):
+            activate(True)
+        return True
+    except Exception:  # noqa: BLE001  # broad-except: never unwind Python exceptions into AppKit RunLoop
+        log.warning("macOS main-thread window raise failed", exc_info=True)
+        return False
 
 
 def raise_pywebview_window_macos(
@@ -609,45 +735,107 @@ def raise_pywebview_window_macos(
 
 def _handle_pywebview_dock_reopen(
     desktop_app: Any,
-    *,
-    appkit: Any,
-    app_helper: Any,
-    dispatcher: _ReopenDispatcher,
+    state: _PywebviewReopenState,
 ) -> bool:
     """Respond to ``applicationShouldHandleReopen:hasVisibleWindows:`` in pywebview."""
     if _is_app_quitting(desktop_app):
         return False
     window = getattr(desktop_app, "_window", None)
-    if window is not None:
+    if window is not None and getattr(window, "native", None) is not None:
         raised = raise_pywebview_window_macos(
             window,
             platform_name="darwin",
-            appkit=appkit,
-            app_helper=app_helper,
+            appkit=state.appkit,
+            app_helper=state.app_helper,
         )
         if raised:
             desktop_app._window_visible = True
-            restore_overlay = getattr(desktop_app, "_restore_overlay_for_visible_window", None)
-            if callable(restore_overlay):
-                threading.Thread(
-                    target=_safe_call,
-                    args=(restore_overlay, "overlay restore after macOS Dock reopen"),
-                    name="dodaios-macos-overlay-restore",
-                    daemon=True,
-                ).start()
+            state.overlay_dispatcher.trigger(explicit=True)
             return False
     # Main window was closed while a detached/background window stayed alive, or
     # native handle is not ready yet: reopen off the AppKit main thread so
     # pywebview's runtime create_window can safely marshal back to main.
-    dispatcher.trigger(explicit=True)
+    state.reopen_dispatcher.trigger(explicit=True)
     return False
 
 
-def _safe_call(fn: Callable[[], object], label: str) -> None:
+def _reopen_pywebview_off_main() -> None:
+    with _PYWEBVIEW_REOPEN_LOCK:
+        state = _PYWEBVIEW_REOPEN_STATE
+    current = state.app_ref() if state is not None else None
+    if current is None or _is_app_quitting(current):
+        return
+    ensure = getattr(current, "_ensure_main_window", None)
+    if callable(ensure):
+        ensure()
+        return
+    show = getattr(current, "_safe_window_show", None)
+    if callable(show):
+        show()
+
+
+def _restore_pywebview_overlay_off_main() -> None:
+    with _PYWEBVIEW_REOPEN_LOCK:
+        state = _PYWEBVIEW_REOPEN_STATE
+    current = state.app_ref() if state is not None else None
+    if current is None or _is_app_quitting(current):
+        return
+    restore_overlay = getattr(current, "_restore_overlay_for_visible_window", None)
+    if callable(restore_overlay):
+        restore_overlay()
+
+
+def _application_should_handle_reopen_pywebview(
+    _self: Any, _sender: Any, _has_visible_windows: bool
+) -> bool:
+    with _PYWEBVIEW_REOPEN_LOCK:
+        state = _PYWEBVIEW_REOPEN_STATE
+    current = state.app_ref() if state is not None else None
+    if current is None or state is None:
+        return True
     try:
-        fn()
-    except Exception:  # noqa: BLE001  # broad-except: helper worker must log, never crash
-        log.debug("%s failed", label, exc_info=True)
+        return _handle_pywebview_dock_reopen(current, state)
+    except Exception:  # noqa: BLE001  # broad-except: never let Python exceptions unwind into AppKit
+        log.exception("macos_app_lifecycle: Dock reopen failed")
+        return True
+
+
+def _install_pywebview_selector(delegate_cls: Any, resolved_objc: Any) -> bool:
+    """Register ``applicationShouldHandleReopen:hasVisibleWindows:`` once on ``delegate_cls``."""
+    if getattr(delegate_cls, _PYWEBVIEW_SENTINEL_ATTR, False):
+        return True
+    try:
+        selector_bytes = b"applicationShouldHandleReopen:hasVisibleWindows:"
+        selector_fn = getattr(resolved_objc, "selector", None)
+        add_methods = getattr(resolved_objc, "classAddMethods", None)
+        add_method = getattr(resolved_objc, "classAddMethod", None)
+        if callable(selector_fn) and (callable(add_methods) or callable(add_method)):
+            bool_enc = getattr(resolved_objc, "_C_NSBOOL", b"Z")
+            signature = bool_enc + b"@:@" + bool_enc
+            sel = selector_fn(
+                _application_should_handle_reopen_pywebview,
+                selector=selector_bytes,
+                signature=signature,
+            )
+            if callable(add_methods):
+                add_methods(delegate_cls, [sel])
+            elif callable(add_method):
+                add_method(delegate_cls, selector_bytes, sel)
+            responds = getattr(delegate_cls, "instancesRespondToSelector_", None)
+            if callable(responds) and not responds(selector_bytes):
+                log.warning(
+                    "macos_app_lifecycle: pywebview AppDelegate did not accept reopen selector"
+                )
+                return False
+        else:
+            delegate_cls.applicationShouldHandleReopen_hasVisibleWindows_ = (
+                _application_should_handle_reopen_pywebview
+            )
+        setattr(delegate_cls, _PYWEBVIEW_SENTINEL_ATTR, True)
+    except Exception as exc:  # noqa: BLE001  # broad-except: pywebview internals changed
+        log.warning("macos_app_lifecycle: could not install Dock reopen handler (%s)", exc)
+        return False
+    return True
 
 
 def install_macos_pywebview_dock_reopen(
@@ -661,11 +849,11 @@ def install_macos_pywebview_dock_reopen(
 ) -> bool:
     """Patch pywebview's ``BrowserView.AppDelegate`` to handle macOS Dock clicks.
 
-    Idempotent: updates the active ``desktop_app`` weak reference on repeat calls
-    and registers ``applicationShouldHandleReopen:hasVisibleWindows:`` once per
-    ``AppDelegate`` class.
+    Idempotent: registers ``applicationShouldHandleReopen:hasVisibleWindows:``
+    once per ``AppDelegate`` class and atomically updates the active dispatch
+    state only after selector installation succeeds.
     """
-    global _PYWEBVIEW_REOPEN_APP, _PYWEBVIEW_REOPEN_DISPATCHER
+    global _PYWEBVIEW_REOPEN_STATE
     plat = platform_name or sys.platform
     if plat != "darwin":
         return False
@@ -690,87 +878,42 @@ def install_macos_pywebview_dock_reopen(
     if delegate_cls is None:
         return False
 
-    def _reopen_off_main() -> None:
-        app_ref = _PYWEBVIEW_REOPEN_APP
-        current = app_ref() if app_ref is not None else None
-        if current is None or _is_app_quitting(current):
-            return
-        ensure = getattr(current, "_ensure_main_window", None)
-        if callable(ensure):
-            ensure()
-            return
-        show = getattr(current, "_safe_window_show", None)
-        if callable(show):
-            show()
-
     with _PYWEBVIEW_REOPEN_LOCK:
-        old_dispatcher = _PYWEBVIEW_REOPEN_DISPATCHER
-        if old_dispatcher is not None:
-            old_dispatcher.close()
-        _PYWEBVIEW_REOPEN_APP = _make_app_ref(desktop_app)
-        dispatcher = _ReopenDispatcher(
-            _reopen_off_main,
-            thread_name="dodaios-macos-pywebview-reopen",
-        )
-        _PYWEBVIEW_REOPEN_DISPATCHER = dispatcher
-
-        cls_id = id(delegate_cls)
-        if cls_id in _PYWEBVIEW_REOPEN_INSTALLED_CLASSES:
-            return True
-
-        def _application_should_handle_reopen(
-            _self: Any, _sender: Any, _has_visible_windows: bool
-        ) -> bool:
-            app_ref = _PYWEBVIEW_REOPEN_APP
-            active_dispatcher = _PYWEBVIEW_REOPEN_DISPATCHER
-            current = app_ref() if app_ref is not None else None
-            if current is None or active_dispatcher is None:
-                return True
-            try:
-                return _handle_pywebview_dock_reopen(
-                    current,
-                    appkit=resolved_appkit,
-                    app_helper=resolved_helper,
-                    dispatcher=active_dispatcher,
-                )
-            except Exception:  # noqa: BLE001  # broad-except: never let Python exceptions unwind into AppKit
-                log.exception("macos_app_lifecycle: Dock reopen failed")
-                return True
-
-        try:
-            selector_bytes = b"applicationShouldHandleReopen:hasVisibleWindows:"
-            selector_fn = getattr(resolved_objc, "selector", None)
-            add_methods = getattr(resolved_objc, "classAddMethods", None)
-            add_method = getattr(resolved_objc, "classAddMethod", None)
-            if callable(selector_fn) and (callable(add_methods) or callable(add_method)):
-                bool_enc = getattr(resolved_objc, "_C_NSBOOL", b"Z")
-                signature = bool_enc + b"@:@" + bool_enc
-                sel = selector_fn(
-                    _application_should_handle_reopen,
-                    selector=selector_bytes,
-                    signature=signature,
-                )
-                if callable(add_methods):
-                    add_methods(delegate_cls, [sel])
-                elif callable(add_method):
-                    add_method(delegate_cls, selector_bytes, sel)
-                responds = getattr(delegate_cls, "instancesRespondToSelector_", None)
-                if callable(responds) and not responds(selector_bytes):
-                    log.warning(
-                        "macos_app_lifecycle: pywebview AppDelegate did not accept reopen selector"
-                    )
-                    return False
-            else:
-                delegate_cls.applicationShouldHandleReopen_hasVisibleWindows_ = (
-                    _application_should_handle_reopen
-                )
-            _PYWEBVIEW_REOPEN_INSTALLED_CLASSES.add(cls_id)
-        except Exception as exc:  # noqa: BLE001  # broad-except: pywebview internals changed
-            log.warning("macos_app_lifecycle: could not install Dock reopen handler (%s)", exc)
+        already_installed = bool(getattr(delegate_cls, _PYWEBVIEW_SENTINEL_ATTR, False))
+        if not _install_pywebview_selector(delegate_cls, resolved_objc):
             return False
+        old_state = _PYWEBVIEW_REOPEN_STATE
+        _PYWEBVIEW_REOPEN_STATE = _PywebviewReopenState(
+            app_ref=_make_app_ref(desktop_app),
+            appkit=resolved_appkit,
+            app_helper=resolved_helper,
+            reopen_dispatcher=_ReopenDispatcher(
+                _reopen_pywebview_off_main,
+                thread_name="dodaios-macos-pywebview-reopen",
+            ),
+            overlay_dispatcher=_ReopenDispatcher(
+                _restore_pywebview_overlay_off_main,
+                thread_name="dodaios-macos-overlay-restore",
+            ),
+        )
+        if old_state is not None:
+            old_state.close()
 
-    log.info("macos_app_lifecycle: installed macOS Dock reopen handler on pywebview AppDelegate")
+    if not already_installed:
+        log.info(
+            "macos_app_lifecycle: installed macOS Dock reopen handler on pywebview AppDelegate"
+        )
     return True
+
+
+def _reset_pywebview_reopen_state() -> None:
+    """Close and clear active pywebview Dock-reopen state (for test cleanup)."""
+    global _PYWEBVIEW_REOPEN_STATE
+    with _PYWEBVIEW_REOPEN_LOCK:
+        old_state = _PYWEBVIEW_REOPEN_STATE
+        _PYWEBVIEW_REOPEN_STATE = None
+    if old_state is not None:
+        old_state.close()
 
 
 __all__ = [

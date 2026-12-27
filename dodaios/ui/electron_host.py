@@ -404,8 +404,14 @@ class ElectronDesktopHost:
         body: dict[str, Any] | None = None,
         *,
         timeout_s: float = _RPC_TIMEOUT_S,
+        _allow_closed: bool = False,
     ) -> dict[str, Any]:
-        if not self._control_url or not self.is_running:
+        proc_alive = (
+            self._proc is not None and self._proc.poll() is None
+            if _allow_closed
+            else self.is_running
+        )
+        if not self._control_url or not proc_alive:
             return {"ok": False, "reason": "shell_not_running"}
         if not self._control_url.startswith("http://127.0.0.1:"):
             return {"ok": False, "reason": "invalid_control_url"}
@@ -541,7 +547,7 @@ class ElectronDesktopHost:
                 return
             self._closed = True
         if self._control_url and self._proc is not None and self._proc.poll() is None:
-            self._rpc("POST", "/shell/shutdown", {}, timeout_s=1.5)
+            self._rpc("POST", "/shell/shutdown", {}, timeout_s=1.5, _allow_closed=True)
         with self._rpc_lock:
             self._close_rpc_conn_locked()
         proc = self._proc

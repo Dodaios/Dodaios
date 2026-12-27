@@ -67,7 +67,7 @@ function focusOrReopenMainWindow({
     if (typeof createMainWindow !== "function") {
       return { ok: false, focused: false, reason: "no_window" };
     }
-    createMainWindow({ focusOnReveal: true });
+    createMainWindow();
     win = typeof getMainWindow === "function" ? getMainWindow() : null;
     reopened = true;
     if (!win || win.isDestroyed()) {

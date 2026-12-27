@@ -285,7 +285,10 @@ function setAccessibilityEnabled(enabled) {
   return { ok: true, enabled: current };
 }
 
-function createMainWindow({ focusOnReveal = false } = {}) {
+function createMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    return;
+  }
   const isMac = process.platform === "darwin";
   const winOpts = {
     width: 1360,
@@ -305,9 +308,10 @@ function createMainWindow({ focusOnReveal = false } = {}) {
     winOpts.icon = ICON_PATH;
   }
 
-  mainWindow = new BaseWindow(winOpts);
-  applyWindowIdentity(mainWindow, APP_IDENTITY);
-  mainView = new WebContentsView({
+  const win = new BaseWindow(winOpts);
+  mainWindow = win;
+  applyWindowIdentity(win, APP_IDENTITY);
+  const view = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -317,15 +321,16 @@ function createMainWindow({ focusOnReveal = false } = {}) {
       backgroundThrottling: false, // restored by allowStartupPaint
     },
   });
-  mainWindow.contentView.addChildView(mainView);
+  mainView = view;
+  win.contentView.addChildView(view);
   // The view is on screen before the page drew its first frame (see the
   // "did-navigate" reveal below): without this it would show white until then.
-  mainView.setBackgroundColor?.(THEME_BG);
+  view.setBackgroundColor?.(THEME_BG);
   layoutMainView();
 
-  const wc = mainView.webContents;
+  const wc = view.webContents;
   allowStartupPaint(wc, sameAppOrigin);
-  attachHostTextContextMenu(wc, mainWindow);
+  attachHostTextContextMenu(wc, win);
 
   let revealed = false;
   let revealTimer = null;
@@ -344,23 +349,25 @@ function createMainWindow({ focusOnReveal = false } = {}) {
       clearTimeout(revealTimer);
       revealTimer = null;
     }
-    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+    if (!win.isDestroyed() && !win.isVisible()) {
       if (isMac && typeof app.show === "function") {
         app.show();
       }
-      mainWindow.show();
+      win.show();
       if (isMac && typeof app.focus === "function") {
         app.focus({ steal: true });
       }
-      if ((isMac || focusOnReveal) && typeof mainWindow.focus === "function") {
-        mainWindow.focus();
+      if (isMac && typeof win.focus === "function") {
+        win.focus();
       }
-      layoutMainView();
+      if (mainWindow === win) {
+        layoutMainView();
+      }
     }
   };
   const loadMainAppUrl = () => {
-    if (!mainView || mainView.webContents.isDestroyed()) return;
-    mainView.webContents.loadURL(APP_URL).catch((err) => {
+    if (view.webContents.isDestroyed()) return;
+    view.webContents.loadURL(APP_URL).catch((err) => {
       const code = err && typeof err.errno === "number" ? err.errno : null;
       const retryable =
         !bootTokenInjected &&
@@ -416,18 +423,38 @@ function createMainWindow({ focusOnReveal = false } = {}) {
     }
   });
 
-  const broadcastMainActivity = wireWindowActivity(
-    mainWindow,
-    () => (mainView && !mainView.webContents.isDestroyed() ? mainView.webContents : null),
-    (state) => {
-      if (surfaceManager) {
-        surfaceManager.setHostVisible(state.visible);
+  const surfaces = new BrowserSurfaceManager(win, view, {
+    cdpPort: ALLOW_REMOTE_DEBUG ? CDP_PORT : 0,
+    spellcheck: ENABLE_SPELLCHECK,
+    onStateChange: (snapshot) => {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.send("dodaios:browser:state", snapshot);
       }
+    },
+    onShortcut: (payload) => {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.focus();
+        view.webContents.send("dodaios:browser:shortcut", payload);
+      }
+    },
+    onAnnotations: (payload) => {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.send("dodaios:browser:annotations", payload);
+      }
+    },
+  });
+  surfaceManager = surfaces;
+
+  const broadcastMainActivity = wireWindowActivity(
+    win,
+    () => (!view.webContents.isDestroyed() ? view.webContents : null),
+    (state) => {
+      surfaces.setHostVisible(state.visible);
     },
   );
   const broadcastMainChrome = wireWindowChrome(
-    mainWindow,
-    () => (mainView && !mainView.webContents.isDestroyed() ? mainView.webContents : null),
+    win,
+    () => (!view.webContents.isDestroyed() ? view.webContents : null),
     FRAMELESS,
   );
 
@@ -460,14 +487,12 @@ function createMainWindow({ focusOnReveal = false } = {}) {
       typeof isInPlaceArg === "boolean"
         ? isInPlaceArg
         : Boolean(eventOrDetails && eventOrDetails.isInPlace);
-    if (isMainFrame && !isInPlace && surfaceManager) {
-      surfaceManager.hideAllSurfaces();
+    if (isMainFrame && !isInPlace) {
+      surfaces.hideAllSurfaces();
     }
   });
   wc.on("render-process-gone", () => {
-    if (surfaceManager) {
-      surfaceManager.hideAllSurfaces();
-    }
+    surfaces.hideAllSurfaces();
   });
   wc.on("did-finish-load", () => {
     if (!sameAppOrigin(wc.getURL())) {
@@ -507,43 +532,27 @@ function createMainWindow({ focusOnReveal = false } = {}) {
     }
   });
 
-  surfaceManager = new BrowserSurfaceManager(mainWindow, mainView, {
-    cdpPort: ALLOW_REMOTE_DEBUG ? CDP_PORT : 0,
-    spellcheck: ENABLE_SPELLCHECK,
-    onStateChange: (snapshot) => {
-      if (mainView && !mainView.webContents.isDestroyed()) {
-        mainView.webContents.send("dodaios:browser:state", snapshot);
-      }
-    },
-    onShortcut: (payload) => {
-      if (mainView && !mainView.webContents.isDestroyed()) {
-        mainView.webContents.focus();
-        mainView.webContents.send("dodaios:browser:shortcut", payload);
-      }
-    },
-    onAnnotations: (payload) => {
-      if (mainView && !mainView.webContents.isDestroyed()) {
-        mainView.webContents.send("dodaios:browser:annotations", payload);
-      }
-    },
-  });
-
-  mainWindow.on("resize", layoutMainView);
-  mainWindow.on("maximize", layoutMainView);
-  mainWindow.on("unmaximize", layoutMainView);
-  mainWindow.on("enter-full-screen", layoutMainView);
-  mainWindow.on("leave-full-screen", layoutMainView);
-  mainWindow.on("closed", () => {
+  win.on("resize", layoutMainView);
+  win.on("maximize", layoutMainView);
+  win.on("unmaximize", layoutMainView);
+  win.on("enter-full-screen", layoutMainView);
+  win.on("leave-full-screen", layoutMainView);
+  win.on("closed", () => {
     clearInitialLoadRetry();
     if (revealTimer) {
       clearTimeout(revealTimer);
       revealTimer = null;
     }
-    if (surfaceManager) {
-      surfaceManager.destroyAll();
+    surfaces.destroyAll();
+    if (surfaceManager === surfaces) {
+      surfaceManager = null;
     }
-    mainWindow = null;
-    mainView = null;
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
+    if (mainView === view) {
+      mainView = null;
+    }
     // Last: with no hidden helper left, Electron reports "window-all-closed".
     closeHiddenWindows(detachedWindows);
   });
@@ -974,11 +983,6 @@ if (process.env.DODAIOS_SHELL_TEST_IMPORT_ONLY !== "1") {
   app.on("before-quit", () => {
     isQuitting = true;
   });
-  app.on("activate", () => {
-    if (!isQuitting && app.isReady()) {
-      focusMainWindow();
-    }
-  });
   app.whenReady().then(async () => {
     applyMacDockIcon(app, nativeImage, APP_IDENTITY);
     Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform)));
@@ -987,6 +991,13 @@ if (process.env.DODAIOS_SHELL_TEST_IMPORT_ONLY !== "1") {
     // receives the ready handshake immediately without waiting on renderer init.
     const listening = await startControlServer();
     createMainWindow();
+    // Register macOS Dock activation only after initial boot created mainWindow,
+    // so an early activate during await startControlServer() cannot race it.
+    app.on("activate", () => {
+      if (!isQuitting) {
+        focusMainWindow();
+      }
+    });
     emitProtocolLine({
       kind: "ready",
       pid: process.pid,
@@ -996,6 +1007,7 @@ if (process.env.DODAIOS_SHELL_TEST_IMPORT_ONLY !== "1") {
   });
 
   app.on("window-all-closed", () => {
+    isQuitting = true;
     if (controlServer) {
       void controlServer.close();
     }

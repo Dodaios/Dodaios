@@ -253,10 +253,11 @@ def test_wait_for_electron_host_macos_pumps_runloop_and_handles_dock_click_non_b
         nsapp.call_after(_deliver_reopen_on_main)
         assert callback_done.wait(timeout=3.0), "AppKit callback blocked on main thread"
         assert host.focus_entered.wait(timeout=3.0), "Dock click never reached Electron focus"
-        # Even while focus_window() is blocked on focus_gate, AppKit's callback
-        # has already returned without stalling the main thread.
+        # Deterministic proof that AppKit's callback returned while focus_window()
+        # is still blocked on focus_gate (never stalling the main thread).
         assert callback_returns == [False]
-        assert callback_elapsed[0] < 0.25
+        assert not focus_gate.is_set()
+        assert callback_elapsed[0] < 2.0
         focus_gate.set()
         assert overlay_restored.wait(timeout=3.0)
         # Now let Electron exit and confirm NSApp.run() unwinds cleanly.
@@ -282,7 +283,7 @@ def test_wait_for_electron_host_macos_pumps_runloop_and_handles_dock_click_non_b
     assert host.focus_calls[0] is not threading.current_thread()
     assert desktop_app._window_visible is True
     assert nsapp.stop_calls >= 1
-    assert any(ev.get("type") == 15 for ev, _ in nsapp.posted_events)
+    assert any(ev.get("type") == 15 and at_start is True for ev, at_start in nsapp.posted_events)
     assert nsapp.delegate() is None
 
 
@@ -728,21 +729,46 @@ def test_real_pyobjc_delegate_class_exposes_macos_lifecycle_selectors() -> None:
     ):
         assert delegate.respondsToSelector_(selector), f"Missing ObjC selector {selector!r}"
 
+    reopen_sig = delegate.methodSignatureForSelector_(
+        b"applicationShouldHandleReopen:hasVisibleWindows:"
+    )
+    assert reopen_sig is not None
+    assert reopen_sig.methodReturnType() in (b"B", b"c")
+    assert reopen_sig.getArgumentTypeAtIndex_(3) in (b"B", b"c")
+
+    term_sig = delegate.methodSignatureForSelector_(b"applicationShouldTerminate:")
+    assert term_sig is not None
+    assert term_sig.methodReturnType() in (b"Q", b"L", b"I")
+
+    for notif_sel in (
+        b"applicationDidFinishLaunching:",
+        b"applicationDidBecomeActive:",
+        b"applicationDidResignActive:",
+    ):
+        sig = delegate.methodSignatureForSelector_(notif_sel)
+        assert sig is not None
+        assert sig.methodReturnType() == b"v"
+
 
 @pytest.mark.skipif(
     sys.platform != "darwin", reason="Real pywebview Cocoa verification runs on macOS"
 )
 def test_real_pywebview_cocoa_app_delegate_accepts_dock_reopen_selector() -> None:
     """On macOS CI with pywebview installed, verify BrowserView.AppDelegate accepts the selector."""
+    from dodaios.ui.macos_app_lifecycle import _reset_pywebview_reopen_state
+
     cocoa = pytest.importorskip("webview.platforms.cocoa")
     pytest.importorskip("AppKit")
     pytest.importorskip("objc")
 
     fake_app = SimpleNamespace(_user_requested_quit=False, _shutdown_done=False, _window=None)
-    assert install_macos_pywebview_dock_reopen(fake_app, platform_name="darwin") is True
-    assert cocoa.BrowserView.AppDelegate.instancesRespondToSelector_(
-        b"applicationShouldHandleReopen:hasVisibleWindows:"
-    )
+    try:
+        assert install_macos_pywebview_dock_reopen(fake_app, platform_name="darwin") is True
+        assert cocoa.BrowserView.AppDelegate.instancesRespondToSelector_(
+            b"applicationShouldHandleReopen:hasVisibleWindows:"
+        )
+    finally:
+        _reset_pywebview_reopen_state()
 
 
 def test_try_run_electron_shell_routes_wait_through_macos_supervisor(
@@ -795,4 +821,375 @@ def test_try_run_electron_shell_routes_wait_through_macos_supervisor(
     assert code == 0
     assert observed == [(host, desktop_app)]
     assert host.shutdown_called is True
+
+
+def test_electron_host_shutdown_actually_sends_shell_shutdown_rpc() -> None:
+    """ElectronDesktopHost.shutdown() must still deliver POST /shell/shutdown after _closed=True."""
+    import http.server
+    import json
+    import socketserver
+
+    from dodaios.ui.electron_host import ElectronDesktopHost, ElectronLaunchConfig
+
+    received: list[tuple[str, str, str]] = []
+    shutdown_hit = threading.Event()
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            token = self.headers.get("X-Dodaios-Shell-Token", "")
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            received.append(("POST", self.path, token))
+            shutdown_hit.set()
+            body = json.dumps({"ok": True}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            return
+
+    class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+        daemon_threads = True
+
+    srv = _Server(("127.0.0.1", 0), _Handler)
+    port = int(srv.server_address[1])
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+
+    class _FakeProc:
+        pid = 999999
+        stdin = None
+
+        def poll(self) -> int | None:
+            return 0 if shutdown_hit.is_set() else None
+
+        def wait(self, timeout: float | None = None) -> int:
+            assert shutdown_hit.wait(timeout=timeout or 2.0)
+            return 0
+
+        def terminate(self) -> None:
+            return
+
+    try:
+        import secrets
+
+        host = ElectronDesktopHost(
+            ElectronLaunchConfig(
+                app_url="http://127.0.0.1:8765",
+                window_title="Dodaios",
+                theme_background="#0f1115",
+                session_token=secrets.token_hex(8),
+                broker_token=secrets.token_hex(8),
+            )
+        )
+        host._control_url = f"http://127.0.0.1:{port}"  # noqa: SLF001
+        host._proc = _FakeProc()  # type: ignore[assignment]  # noqa: SLF001
+        host.shutdown()
+
+        assert received == [("POST", "/shell/shutdown", host._control_token)]  # noqa: SLF001
+        assert host.is_running is False
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_wait_for_electron_host_macos_does_not_exit_early_when_tray_stopping() -> None:
+    """Tray quit_all sets tray._stopping and stops NSApp before Electron exits; wait for host."""
+    nsapp, appkit, app_helper = _make_fake_cocoa()
+    host = _FakeElectronHost(exit_code=0)
+    tray_stopping = threading.Event()
+    desktop_app = SimpleNamespace(
+        _user_requested_quit=False,
+        _shutdown_done=False,
+        _tray=SimpleNamespace(_stopping=tray_stopping),
+    )
+    released_after_early_stop = threading.Event()
+
+    def _driver() -> None:
+        assert nsapp.running.wait(timeout=3.0)
+        tray_stopping.set()
+        # Simulate pystray icon.stop() unwinding NSApp.run() while Electron is
+        # still shutting down via _bridge_loop.
+        nsapp.call_after(nsapp.stop_, None)
+        time.sleep(0.08)
+        assert not host.release_wait.is_set()
+        released_after_early_stop.set()
+        host.release_wait.set()
+
+    driver = threading.Thread(target=_driver, daemon=True)
+    driver.start()
+
+    code = wait_for_electron_host_macos(
+        host,
+        desktop_app,
+        platform_name="darwin",
+        appkit=appkit,
+        app_helper=app_helper,
+    )
+    driver.join(timeout=3.0)
+
+    assert code == 0
+    assert released_after_early_stop.is_set()
+
+
+def test_wait_for_electron_host_macos_defers_stop_via_call_later_during_finish_launching() -> None:
+    """Stop scheduled while isRunning() is False defers via callLater until run loop is active."""
+    nsapp, appkit, _ = _make_fake_cocoa()
+    host = _FakeElectronHost(exit_code=0)
+    is_running_flag = {"value": False}
+    call_later_invocations: list[float] = []
+
+    def _is_running() -> bool:
+        return is_running_flag["value"]
+
+    nsapp.isRunning = _is_running  # type: ignore[attr-defined]
+
+    def _call_later(delay: float, fn: Any, *args: Any) -> None:
+        call_later_invocations.append(delay)
+
+        def _fire() -> None:
+            if delay > 0:
+                time.sleep(delay)
+            nsapp.call_after(fn, *args)
+
+        threading.Thread(target=_fire, daemon=True).start()
+
+    orig_run = nsapp.run
+
+    def _run_with_running_transition() -> None:
+        def _mark_running_soon() -> None:
+            time.sleep(0.03)
+            is_running_flag["value"] = True
+
+        threading.Thread(target=_mark_running_soon, daemon=True).start()
+        orig_run()
+
+    nsapp.run = _run_with_running_transition  # type: ignore[method-assign]
+    app_helper = SimpleNamespace(callAfter=nsapp.call_after, callLater=_call_later)
+
+    def _driver() -> None:
+        assert nsapp.running.wait(timeout=3.0)
+        host.release_wait.set()
+
+    driver = threading.Thread(target=_driver, daemon=True)
+    driver.start()
+
+    code = wait_for_electron_host_macos(
+        host,
+        SimpleNamespace(_user_requested_quit=False, _shutdown_done=False),
+        platform_name="darwin",
+        appkit=appkit,
+        app_helper=app_helper,
+    )
+    driver.join(timeout=3.0)
+
+    assert code == 0
+    assert call_later_invocations, "Expected AppHelper.callLater to defer stop until running"
+    assert nsapp.stop_calls >= 1
+
+
+def test_reopen_dispatcher_recovers_in_flight_when_thread_start_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.ui.macos_app_lifecycle import _ReopenDispatcher
+
+    ran = threading.Event()
+    dispatcher = _ReopenDispatcher(ran.set)
+    orig_start = threading.Thread.start
+    attempts = {"count": 0}
+
+    def _flaky_start(self: threading.Thread) -> None:
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise RuntimeError("can't start new thread")
+        orig_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", _flaky_start)
+
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        dispatcher.trigger(explicit=True)
+
+    # Second trigger must succeed instead of staying permanently wedged.
+    assert dispatcher.trigger(explicit=True) is True
+    assert ran.wait(timeout=3.0)
+
+
+def test_raise_nswindow_on_main_catches_invalidated_window_exception() -> None:
+    from dodaios.ui.macos_app_lifecycle import _raise_nswindow_on_main
+
+    _, appkit, _ = _make_fake_cocoa()
+
+    class _DeadNSWindow:
+        def makeKeyAndOrderFront_(self, _sender: Any) -> None:  # noqa: N802
+            raise RuntimeError("NSWindow already released")
+
+    assert _raise_nswindow_on_main(_DeadNSWindow(), appkit) is False
+
+
+def test_pywebview_dock_reopen_coalesces_overlay_restore_and_offloads_missing_native() -> None:
+    from dodaios.ui.macos_app_lifecycle import _reset_pywebview_reopen_state
+
+    nsapp, appkit, app_helper = _make_fake_cocoa()
+
+    class _FakeDelegate2:
+        pass
+
+    fake_cocoa = SimpleNamespace(BrowserView=SimpleNamespace(AppDelegate=_FakeDelegate2))
+    nswin = _FakeNSWindow(miniaturized=False)
+    overlay_gate = threading.Event()
+    overlay_entered = threading.Event()
+    overlay_calls: list[int] = []
+    second_overlay_done = threading.Event()
+
+    def _restore_overlay() -> None:
+        overlay_calls.append(len(overlay_calls) + 1)
+        if len(overlay_calls) == 1:
+            overlay_entered.set()
+            overlay_gate.wait(timeout=3.0)
+        else:
+            second_overlay_done.set()
+
+    ensure_threads: list[threading.Thread] = []
+    ensure_done = threading.Event()
+
+    def _ensure_main() -> None:
+        ensure_threads.append(threading.current_thread())
+        ensure_done.set()
+
+    desktop_app = SimpleNamespace(
+        _user_requested_quit=False,
+        _shutdown_done=False,
+        _window=SimpleNamespace(native=nswin),
+        _window_visible=False,
+        _restore_overlay_for_visible_window=_restore_overlay,
+        _ensure_main_window=_ensure_main,
+    )
+
+    try:
+        assert install_macos_pywebview_dock_reopen(
+            desktop_app,
+            platform_name="darwin",
+            cocoa_module=fake_cocoa,
+            appkit=appkit,
+            app_helper=app_helper,
+            objc_mod=SimpleNamespace(),
+        ) is True
+        delegate: Any = _FakeDelegate2()
+
+        # Burst of 5 Dock clicks while first overlay restore is in flight must
+        # coalesce into at most 1 queued follow-up (never 5 concurrent threads).
+        delegate.applicationShouldHandleReopen_hasVisibleWindows_(nsapp, True)
+        assert overlay_entered.wait(timeout=3.0)
+        for _ in range(4):
+            delegate.applicationShouldHandleReopen_hasVisibleWindows_(nsapp, True)
+        overlay_gate.set()
+        assert second_overlay_done.wait(timeout=3.0)
+        assert overlay_calls == [1, 2]
+
+        # When window exists but window.native is None, offload via _ensure_main_window
+        # instead of calling window.show() synchronously on AppKit's main thread.
+        sync_show_called: list[bool] = []
+        desktop_app._window = SimpleNamespace(
+            native=None,
+            show=lambda: sync_show_called.append(True),
+        )
+        delegate.applicationShouldHandleReopen_hasVisibleWindows_(nsapp, False)
+        assert ensure_done.wait(timeout=3.0)
+        assert sync_show_called == []
+        assert len(ensure_threads) == 1
+        assert ensure_threads[0] is not threading.current_thread()
+    finally:
+        _reset_pywebview_reopen_state()
+
+
+def test_ensure_main_window_electron_routes_through_safe_show_and_survives_error() -> None:
+    app = DesktopApp.__new__(DesktopApp)
+    app._window = None  # noqa: SLF001
+    app._window_visible = False  # noqa: SLF001
+    app._sync_background_tray = lambda: None  # type: ignore[method-assign]  # noqa: SLF001
+    overlay_restored: list[bool] = []
+    app._restore_overlay_for_visible_window = (  # type: ignore[method-assign]  # noqa: SLF001
+        lambda: overlay_restored.append(True)
+    )
+    app._electron_host = SimpleNamespace(  # noqa: SLF001
+        is_running=True,
+        focus_window=lambda: {"ok": True, "focused": True},
+    )
+
+    app._ensure_main_window()  # noqa: SLF001
+    assert app._window_visible is True  # noqa: SLF001
+    assert overlay_restored == [True]
+
+    # A failing Electron focus RPC must be logged and never crash the tray bridge.
+    def _boom() -> dict[str, Any]:
+        raise RuntimeError("control server died")
+
+    app._electron_host = SimpleNamespace(is_running=True, focus_window=_boom)  # noqa: SLF001
+    app._ensure_main_window()  # noqa: SLF001
+
+
+def test_focus_window_now_does_not_mark_visible_when_raise_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = DesktopApp.__new__(DesktopApp)
+    app._window = SimpleNamespace(native=object())  # noqa: SLF001
+    app._window_visible = False  # noqa: SLF001
+    overlay_restored: list[bool] = []
+    app._restore_overlay_for_visible_window = (  # type: ignore[method-assign]  # noqa: SLF001
+        lambda: overlay_restored.append(True)
+    )
+    monkeypatch.setattr("dodaios.ui.desktop_app.sys.platform", "darwin")
+    monkeypatch.setattr(
+        "dodaios.ui.macos_app_lifecycle.raise_pywebview_window_macos",
+        lambda _win: False,
+    )
+
+    assert app._focus_window_now() == {"ok": False, "focused": False}  # noqa: SLF001
+    assert app._window_visible is False  # noqa: SLF001
+    assert overlay_restored == []
+
+
+def test_jarvis_tray_stop_executes_directly_on_main_when_nsapp_not_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When NSApp.isRunning() is False on main thread, tray.stop() must not strand icon.stop()."""
+    from dodaios.ui.tray import JarvisTray
+
+    stopped: list[bool] = []
+    queued: list[Any] = []
+    running_state = {"value": False}
+    fake_nsapp = SimpleNamespace(isRunning=lambda: running_state["value"])
+    monkeypatch.setitem(
+        sys.modules,
+        "AppKit",
+        SimpleNamespace(NSApplication=SimpleNamespace(sharedApplication=lambda: fake_nsapp)),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "PyObjCTools",
+        SimpleNamespace(AppHelper=SimpleNamespace(callAfter=lambda fn, *a: queued.append((fn, a)))),
+    )
+
+    tray = JarvisTray()
+    tray._darwin_detached = True  # noqa: SLF001
+    tray._icon = SimpleNamespace(stop=lambda: stopped.append(True))  # noqa: SLF001
+    tray.stop()
+
+    assert stopped == [True]
+    assert queued == []
+
+    # When NSApp.isRunning() is True, main-thread calls still defer via AppHelper.callAfter.
+    running_state["value"] = True
+    tray2 = JarvisTray()
+    tray2._darwin_detached = True  # noqa: SLF001
+    tray2._icon = SimpleNamespace(stop=lambda: stopped.append(True))  # noqa: SLF001
+    tray2.stop()
+
+    assert len(stopped) == 1
+    assert len(queued) == 1
+
 

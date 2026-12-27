@@ -3441,9 +3441,11 @@ class DesktopApp:
         from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
 
         if (host := active_electron_host(self)) is not None:
-            self._window_visible = True
-            self._restore_overlay_for_visible_window()
-            return host.focus_window()
+            res = host.focus_window()
+            if isinstance(res, dict) and res.get("ok"):
+                self._window_visible = True
+                self._restore_overlay_for_visible_window()
+            return res
         if self._window is None:
             # A detached view also keeps the GUI loop alive after main closes.
             # A second launch must reopen main just like the tray's Open action,
@@ -3460,8 +3462,9 @@ class DesktopApp:
             )
 
             raised = raise_pywebview_window_macos(self._window)
-            self._window_visible = True
-            self._restore_overlay_for_visible_window()
+            if raised:
+                self._window_visible = True
+                self._restore_overlay_for_visible_window()
             return {"ok": raised, "focused": raised}
         needs_restore = window_needs_restore(WINDOW_TITLE)
         to_maximized = window_restores_maximized(WINDOW_TITLE)
@@ -4063,10 +4066,7 @@ class DesktopApp:
         """
         from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
 
-        if (host := active_electron_host(self)) is not None:
-            host.focus_window()
-            return
-        if self._window is not None:
+        if active_electron_host(self) is not None or self._window is not None:
             self._safe_window_show()
             return
         from loguru import logger

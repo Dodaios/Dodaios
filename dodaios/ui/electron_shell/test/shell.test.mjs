@@ -477,8 +477,8 @@ test("focusOrReopenMainWindow recreates a closed main window and refuses while q
     show: () => calls.push("app.show"),
     focus: (opts) => calls.push(["app.focus", opts]),
   };
-  const createMainWindow = (opts) => {
-    calls.push(["createMainWindow", opts]);
+  const createMainWindow = () => {
+    calls.push("createMainWindow");
     currentWin = {
       isDestroyed: () => false,
       isMinimized: () => false,
@@ -498,7 +498,7 @@ test("focusOrReopenMainWindow recreates a closed main window and refuses while q
 
   assert.deepEqual(reopened, { ok: true, focused: true, reopened: true });
   assert.deepEqual(calls, [
-    ["createMainWindow", { focusOnReveal: true }],
+    "createMainWindow",
     "app.show",
     "win.show",
     ["app.focus", { steal: true }],
@@ -518,6 +518,17 @@ test("focusOrReopenMainWindow recreates a closed main window and refuses while q
   });
   assert.deepEqual(quitting, { ok: false, focused: false, reason: "quitting" });
   assert.deepEqual(calls, []);
+
+  // If createMainWindow fails to produce a live window, return no_window honestly.
+  const failed = focusOrReopenMainWindow({
+    app: fakeApp,
+    getMainWindow: () => null,
+    createMainWindow: () => {},
+    layoutMainView: () => calls.push("layoutMainView"),
+    isQuitting: () => false,
+    platform: "darwin",
+  });
+  assert.deepEqual(failed, { ok: false, focused: false, reason: "no_window" });
 });
 
 test("focusOrReopenMainWindow skips macOS app.show/steal on non-darwin platforms", () => {
@@ -545,4 +556,20 @@ test("focusOrReopenMainWindow skips macOS app.show/steal on non-darwin platforms
 
   assert.deepEqual(res, { ok: true, focused: true });
   assert.deepEqual(calls, ["win.show", "win.focus", "layoutMainView"]);
+});
+
+test("createControlServer rejects prototype routes", async () => {
+  const srv = createControlServer({
+    token: "secret-token-456",
+    handlers: { "GET /health": () => ({ ok: true }) },
+  });
+  const listening = await srv.listen();
+  try {
+    const res = await fetch(`${listening.url}/toString`, {
+      headers: { "X-Dodaios-Shell-Token": "secret-token-456" },
+    });
+    assert.equal(res.status, 404);
+  } finally {
+    await srv.close();
+  }
 });
