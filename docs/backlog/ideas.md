@@ -41,7 +41,7 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Status: Idea
 - Slug: (set at specify)
 - Added: 2026-12-19
-- Updated: 2026-12-19
+- Updated: 2026-12-27
 - PR: none
 - Idea: Give Claude the same usage reset that Codex has. Starting point:
   `dodaios/agent_resets.py` redeems Codex resets through its app-server protocol and
@@ -49,19 +49,21 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Skipped stages: none
 - Log:
   - 2026-12-19: added.
+  - 2026-12-27: investigated read-only against installed CLI 2.1.358 and live usage endpoint; `agent_resets._claude` already reads reset inventory when eligible and hands off to `https://claude.ai/settings/usage`, while live API returned `eligible: false, ineligible_reason: "surface"` and the CLI exposes no verified redemption RPC/subcommand. Blocked on an official provider contract.
 
 ## BL-003 · Usage resets for Antigravity, as Codex has
 
 - Status: Idea
 - Slug: (set at specify)
 - Added: 2026-12-19
-- Updated: 2026-12-19
+- Updated: 2026-12-27
 - PR: none
 - Idea: Give Antigravity the same usage reset that Codex has. Starting point:
   `dodaios/agent_resets.py`, which has no Antigravity entry today.
 - Skipped stages: none
 - Log:
   - 2026-12-19: added.
+  - 2026-12-27: investigated read-only against installed `agy 1.6.4` (`agy --help`, `agy usage --json`); Antigravity exposes quota buckets only (`gemini-weekly`, `gemini-5h`, `3p-weekly`, `3p-5h`) and has no banked/earned reset feature (exhausted bucket states only automatic refresh, AI credits, or tier upgrade). Blocked unless the provider introduces a reset mechanism.
 
 ## BL-004 · Make the Devin usage limit useful
 
