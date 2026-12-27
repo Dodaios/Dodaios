@@ -80,17 +80,18 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 
 ## BL-005 · Configurable number of split thread columns
 
-- Status: Idea
-- Slug: (set at specify)
+- Status: SDD done
+- Slug: split-thread-columns
 - Added: 2026-12-19
-- Updated: 2026-12-19
+- Updated: 2026-12-27
 - PR: none
 - Idea: Split view stops at four windows. The owner has an ultrawide screen and can
   follow more, so the limit should be a setting. Starting point: `MAX_THREAD_COLUMNS`
   in `dodaios/ui/web/frontend/src/store/ideThreads.ts`.
-- Skipped stages: none
+- Skipped stages: clarify (route quick, S), ux-flows (one row in an existing settings card), sequences (no cross-component flow), data-model (no schema change), api (no API change), screens (one row in an existing settings card)
 - Log:
   - 2026-12-19: added.
+  - 2026-12-27: SDD artifacts (spec.md, sad.md, tasks.json, tasks/) written; a limit of 2 to 8 columns under Settings implemented for review.
 
 ## BL-006 · Custom "Nelson" hooded-laptop pixel-art pet
 

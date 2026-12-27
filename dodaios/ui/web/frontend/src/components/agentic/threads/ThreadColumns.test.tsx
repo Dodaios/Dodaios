@@ -59,7 +59,7 @@ const shown = () => screen.getAllByTestId("view").map((view) => view.dataset.thr
 describe("ThreadColumns", () => {
   beforeEach(() => {
     localStorage.clear();
-    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, pane: null, split: [], mainAt: 0 });
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, pane: null, split: [], mainAt: 0, maxColumns: 4 });
   });
   afterEach(() => setDraggedThread(null));
 
@@ -113,6 +113,18 @@ describe("ThreadColumns", () => {
     layOut();
     act(() => dropAt("s3", 100));
     expect(shown()).toEqual(["s3", "main", "s2"]);
+  });
+
+  it("replaces the column dropped on once the person's limit is reached", () => {
+    useIdeThreadsStore.setState({ split: [{ sessionId: "s2", projectId: "p1" }], mainAt: 0, maxColumns: 2 });
+    renderColumns();
+    layOut();
+    act(() => dropAt("s3", 700));
+    expect(shown()).toEqual(["main", "s3"]);
+    act(() => useIdeThreadsStore.getState().setMaxColumns(5));
+    layOut();
+    act(() => dropAt("s4", 700));
+    expect(shown()).toEqual(["main", "s3", "s4"]);
   });
 
   it("ignores a drop of the main column's own thread and closes side columns from their header", () => {

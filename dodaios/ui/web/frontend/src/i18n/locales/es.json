@@ -4014,6 +4014,10 @@
       "open_title": "Abrir los nodos mientras se crean",
       "open_description": "Cuando un agente crea un documento, una hoja u otro nodo en la conversación que estás viendo, se abre junto a la conversación y ves cómo se escribe."
     },
+    "thread_columns": {
+      "title": "Hilos en paralelo",
+      "description": "Cuántos hilos puedes abrir uno al lado del otro. Más columnas convienen a una pantalla ancha. Con un número menor, los hilos ya abiertos siguen abiertos. Se guarda en este equipo."
+    },
     "keep_awake": {
       "title": "Mantener el equipo despierto durante ejecuciones",
       "description": "Evita que este equipo entre en suspensión mientras haya al menos un turno de agente activo.",
