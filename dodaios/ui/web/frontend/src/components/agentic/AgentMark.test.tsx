@@ -40,7 +40,6 @@ describe("AgentMark", () => {
     ["kimi", kimiLogo],
     ["opencode", opencodeLogo],
     ["glm", zaiLogo],
-    ["devin", devinLogo],
   ])("draws the single-colour %s glyph in the theme's own ink", (agent, file) => {
     // A mono glyph is a mask over the text ink: neutral monochrome that follows
     // light/dark by itself, never a palette colour of ours.

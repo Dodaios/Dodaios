@@ -48,6 +48,7 @@ def _exec_spec(
 
     hooks = types.ModuleType("PyInstaller.utils.hooks")
     hooks.collect_data_files = lambda *a, **k: []  # type: ignore[attr-defined]
+    hooks.collect_dynamic_libs = lambda *a, **k: []  # type: ignore[attr-defined]
     hooks.collect_submodules = lambda *a, **k: []  # type: ignore[attr-defined]
     hooks.copy_metadata = lambda *a, **k: []  # type: ignore[attr-defined]
     # The Windows version resource: any structure the spec asks for is recorded.
