@@ -9330,6 +9330,7 @@
       "active": "当前使用",
       "active_tip": "此工具的新终端将使用这个订阅启动。",
       "used": "已用 {percent}%",
+      "exhausted": "已达上限（{percent}%）",
       "usage_pending": "正在读取用量…",
       "usage_unsupported": "此工具不报告套餐用量。",
       "usage_signed_out": "未登录，没有可显示的用量。",

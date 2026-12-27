@@ -65,26 +65,27 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 
 ## BL-004 · Make the Devin usage limit useful
 
-- Status: Idea
-- Slug: (set at specify)
+- Status: SDD done
+- Slug: devin-usage-limits
 - Added: 2026-12-19
-- Updated: 2026-12-19
+- Updated: 2026-12-27
 - PR: none
 - Idea: The Devin limit display is of almost no use today. It does not show the
   accumulated value of its second limit, and it does not show when the owner has run
   out of quota. Show both limits with their totals and a clear quota-exceeded state.
   Starting point: the Devin section of `dodaios/agent_usage.py`.
-- Skipped stages: none
+- Skipped stages: clarify (route quick, S), ux-flows (reuses existing usage meters and thread chip), sequences (no new cross-component flow), data-model (no schema change), api (no API change), screens (reuses existing subscription and thread popover layouts)
 - Log:
   - 2026-12-19: added.
+  - 2026-12-27: inspected live `GetUserStatus` protobuf and `PlanStatus` schema; found proto3 zero-omission hiding exhausted quotas, unlabeled daily window, missing ACU/dollar total windows, and `headlineWindow` masking 100% daily limits behind weekly. SDD artifacts (`spec.md`, `sad.md`, `tasks.json`, `tasks/`), backend/frontend fixes, translations, and unit tests implemented for review.
 
 ## BL-005 · Configurable number of split thread columns
 
-- Status: SDD done
+- Status: Implemented
 - Slug: split-thread-columns
 - Added: 2026-12-19
 - Updated: 2026-12-27
-- PR: none
+- PR: #146
 - Idea: Split view stops at four windows. The owner has an ultrawide screen and can
   follow more, so the limit should be a setting. Starting point: `MAX_THREAD_COLUMNS`
   in `dodaios/ui/web/frontend/src/store/ideThreads.ts`.
@@ -92,6 +93,7 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Log:
   - 2026-12-19: added.
   - 2026-12-27: SDD artifacts (spec.md, sad.md, tasks.json, tasks/) written; a limit of 2 to 8 columns under Settings implemented for review.
+  - 2026-12-27: PR #146 merged (aeaeb1bc3a), local main fast-forwarded, frontend rebuilt, and the owner confirmed 2-8 split columns working after restarting Dodaios; flipped to Implemented.
 
 ## BL-006 · Custom "Nelson" hooded-laptop pixel-art pet
 

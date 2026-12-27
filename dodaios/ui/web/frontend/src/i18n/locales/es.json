@@ -9330,6 +9330,7 @@
       "active": "Activa",
       "active_tip": "Los terminales nuevos de esta herramienta usan esta suscripción.",
       "used": "{percent} % usado",
+      "exhausted": "Límite alcanzado ({percent} %)",
       "usage_pending": "Leyendo el uso…",
       "usage_unsupported": "Esta herramienta no informa del uso del plan.",
       "usage_signed_out": "Sin sesión iniciada, así que no hay uso que mostrar.",

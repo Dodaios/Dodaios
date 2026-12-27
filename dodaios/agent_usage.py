@@ -1616,6 +1616,38 @@ def _pb_field(fields: list[tuple[int, int, Any]], number: int) -> Any:
     return None
 
 
+def _pb_signed(value: int) -> int:
+    """Decode a 64-bit two's-complement protobuf varint into a signed int."""
+    return value - (1 << 64) if value >= (1 << 63) else value
+
+
+def _pb_double(value: Any) -> float | None:
+    """Decode a wire-type-1 64-bit IEEE-754 double, returning None if invalid."""
+    import math
+    import struct
+
+    if not isinstance(value, bytes) or len(value) != 8:
+        return None
+    num = struct.unpack("<d", value)[0]
+    return float(num) if math.isfinite(num) else None
+
+
+def _devin_timestamp(raw: Any) -> str | None:
+    """Decode a nested ``google.protobuf.Timestamp`` (field 1 = seconds)."""
+    if not isinstance(raw, bytes):
+        return None
+    try:
+        seconds = _pb_field(_pb_fields(raw), 1)
+    except ValueError as exc:
+        logger.debug("Agent usage: malformed Devin protobuf timestamp ({})", exc)
+        return None
+    return _iso_from_epoch(seconds if isinstance(seconds, int) else None)
+
+
+#: ``WindsurfBillingStrategy.Quota`` in ``PlanInfo.billing_strategy`` (field 35).
+_DEVIN_BILLING_QUOTA = 2
+
+
 def _devin_credentials(account: AgentAccount) -> tuple[str, str] | None:
     """``(api key, api server)`` from the CLI's own credentials file, or ``None``.
 
@@ -1698,32 +1730,74 @@ def _devin_quota_window(
     kind: str,
     window_minutes: int,
 ) -> UsageWindow | None:
-    """One quota as a window, or ``None`` when the plan does not meter it."""
+    """One quota as a window, or ``None`` when the plan does not meter it.
+
+    In proto3, a zero ``int32`` remaining percent is omitted on the wire — right
+    when the seat runs out of quota. When the plan does not hide the quota and
+    either a positive reset timestamp is present or ``billing_strategy`` is
+    ``Quota`` (2), an omitted remaining field means 0% remaining (100% used).
+    """
     if plan_info.get(hide_field):
         return None
-    remaining = plan_status.get(remaining_field)
-    if not isinstance(remaining, int) or isinstance(remaining, bool):
+    reset = plan_status.get(reset_field)
+    has_reset = isinstance(reset, int) and not isinstance(reset, bool) and reset > 0
+    raw_remaining = plan_status.get(remaining_field)
+    if isinstance(raw_remaining, int) and not isinstance(raw_remaining, bool):
+        remaining = _pb_signed(raw_remaining)
+    elif has_reset or plan_info.get(35) == _DEVIN_BILLING_QUOTA:
+        remaining = 0
+    else:
         return None
     percent = _clamp_percent(100.0 - remaining)
     if percent is None:
         return None
-    reset = plan_status.get(reset_field)
     return UsageWindow(
         kind=kind,
         percent=percent,
         severity=usage_severity(percent),
-        resets_at=_iso_from_epoch(reset if isinstance(reset, int) else None),
+        resets_at=_iso_from_epoch(reset if has_reset else None),
         window_minutes=window_minutes,
     )
 
 
-def _devin_usage(account: AgentAccount) -> AccountUsage:
-    """The Devin plan's daily and weekly quotas, as ``GetUserStatus`` reports them.
+def _devin_total_window(
+    plan_status: dict[int, Any],
+    *,
+    consumed_field: int,
+    limit_field: int,
+    unit: str,
+    prefix: str = "",
+) -> UsageWindow | None:
+    """Optional ACU or dollar cycle limit with its accumulated total."""
+    limit = _pb_double(plan_status.get(limit_field))
+    if limit is None or limit <= 0:
+        return None
+    consumed = _pb_double(plan_status.get(consumed_field))
+    used = max(0.0, consumed if consumed is not None else 0.0)
+    percent = _clamp_percent((used / limit) * 100.0)
+    if percent is None:
+        return None
+    if prefix:
+        label = f"{prefix}{used:.2f} / {prefix}{limit:g}"
+    else:
+        label = f"{used:g} / {limit:g} {unit}"
+    return UsageWindow(
+        kind="other",
+        percent=percent,
+        severity=usage_severity(percent),
+        resets_at=_devin_timestamp(plan_status.get(3)),
+        raw_label=label,
+    )
 
-    The seat-management service states each quota as a percentage REMAINING,
-    so the meter's "used" is its complement; the plan hides a quota it does
-    not meter (``hide_daily_quota`` / ``hide_weekly_quota``), and a hidden or
-    absent one is simply not drawn rather than shown as empty.
+
+def _devin_usage(account: AgentAccount) -> AccountUsage:
+    """The Devin plan's daily, weekly, and optional total quotas from ``GetUserStatus``.
+
+    The seat-management service states daily/weekly quotas as a percentage
+    REMAINING (omitted on the wire when 0 in proto3), so the meter's "used" is
+    its complement; hidden quotas (``hide_daily_quota`` / ``hide_weekly_quota``)
+    are not drawn. Optional ACU and dollar limits are included with their
+    accumulated totals when reported.
     """
     credentials = _devin_credentials(account)
     if credentials is None:
@@ -1757,7 +1831,7 @@ def _devin_usage(account: AgentAccount) -> AccountUsage:
                 remaining_field=14,
                 reset_field=17,
                 hide_field=36,
-                kind="other",
+                kind="session",
                 window_minutes=24 * 60,
             ),
             _devin_quota_window(
@@ -1768,6 +1842,19 @@ def _devin_usage(account: AgentAccount) -> AccountUsage:
                 hide_field=37,
                 kind="weekly",
                 window_minutes=WEEKLY_WINDOW_MINUTES,
+            ),
+            _devin_total_window(
+                plan_status,
+                consumed_field=19,
+                limit_field=20,
+                unit="ACU",
+            ),
+            _devin_total_window(
+                plan_status,
+                consumed_field=21,
+                limit_field=22,
+                unit="",
+                prefix="$",
             ),
         )
         if window is not None
