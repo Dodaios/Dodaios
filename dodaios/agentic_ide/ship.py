@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -205,7 +205,7 @@ async def _inspect(
     return role, report.model_dump(exclude={"checked"})
 
 
-async def conduct(token: str, run: Run) -> AsyncIterator[dict[str, Any]]:
+async def conduct(token: str, run: Run) -> AsyncGenerator[dict[str, Any], None]:
     """Stream evidence to the caller. Closing the stream cancels outstanding reviews."""
     from dodaios.i18n import language_name
 
