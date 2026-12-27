@@ -1,6 +1,9 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents, type NoticeItem, type ToolBlock, type TurnBlock, type TurnItem, type TurnStatus } from "@/components/agentchat/reduce";
+import { petKeys } from "@/hooks/usePets";
+import type { PetsState } from "@/lib/petsApi";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useSideFileStore } from "@/store/sideFile";
 import { pictureUrls, ThreadTimeline } from "./ThreadTimeline";
@@ -664,6 +667,80 @@ describe("working line", () => {
     expect(line.textContent).toMatch(/^Working for /);
     rerender(<ThreadTimeline items={[turn([tool("c1", "ls", { output: null, durationMs: null })], "running")]} sessionId="s1" bottomInset={0} />);
     expect(screen.getByTestId("thread-working").textContent).not.toContain("Getting ready");
+  });
+
+  it("sizes working, setup, and background-wait pets at or above 32px so motion clips play", () => {
+    const motionPet: PetsState = {
+      active: "u07be40981c60aef2",
+      pets: [{
+        id: "u07be40981c60aef2",
+        name: "Custom",
+        description: "Motion pet.",
+        kind: "motion",
+        frame_size: 0,
+        builtin: false,
+        animations: {},
+        sheet_url: "",
+        motion: {
+          poster_url: "/api/pets/u07be40981c60aef2/media/poster.png",
+          frame: "circle",
+          min_motion_px: 32,
+          focal: [0.5, 0.35],
+          zoom: 1,
+          states: {
+            idle: {
+              clip: "idle.mp4",
+              url: "/api/pets/u07be40981c60aef2/media/idle.mp4",
+              loop: true,
+              max_ms: null,
+              from: "idle",
+              focal: [0.5, 0.35],
+              zoom: 1,
+            },
+            working: {
+              clip: "work.mp4",
+              url: "/api/pets/u07be40981c60aef2/media/work.mp4",
+              loop: true,
+              max_ms: null,
+              from: "working",
+              focal: [0.5, 0.35],
+              zoom: 1,
+            },
+          },
+        },
+      }],
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(petKeys.all, motionPet);
+    const wrap = (item: TurnItem) => (
+      <QueryClientProvider client={client}>
+        <ThreadTimeline items={[item]} sessionId="s1" bottomInset={0} />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(wrap(turn([], "running")));
+    const workingPet = screen.getByTestId("thread-working").querySelector("[data-testid=pet-motion]") as HTMLElement;
+    expect(workingPet.style.width).toBe("40px");
+    expect(workingPet.style.height).toBe("40px");
+    expect(workingPet.dataset.plan).toBe("clip");
+
+    const setupTurn: TurnItem = {
+      ...turn([], "running"),
+      setup: [{ step: "connecting", where: "My VPS", host: "vps", cli: "claude", atMs: Date.now() }],
+    };
+    rerender(wrap(setupTurn));
+    const setupPet = screen.getByTestId("thread-setting-up").querySelector("[data-testid=pet-motion]") as HTMLElement;
+    expect(setupPet.style.width).toBe("32px");
+    expect(setupPet.dataset.plan).toBe("clip");
+
+    const waitTurn: TurnItem = {
+      ...turn([{ kind: "text", id: "m1", text: "Waiting on build." }], "running"),
+      waitingOn: ["build"],
+    };
+    rerender(wrap(waitTurn));
+    const waitPet = screen.getByTestId("thread-waiting-background").querySelector("[data-testid=pet-motion]") as HTMLElement;
+    expect(waitPet.style.width).toBe("32px");
+    expect(waitPet.dataset.plan).toBe("clip");
   });
 });
 

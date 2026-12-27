@@ -711,9 +711,9 @@ function WorkingLine({ since, starting, turn, usage }: {
   const tokens = sent || made != null ? fill(t("thread_turn.tokens_hint"), {
     input: formatTokens(sent?.fresh ?? 0), cached: formatTokens(sent?.cached ?? 0), output: formatTokens(made ?? 0),
   }) : "";
-  return <div className="-mt-1 flex h-7 min-w-0 items-center gap-2.5 text-sm text-muted-foreground" data-testid="thread-working">
+  return <div className="-mt-1 flex h-10 min-w-0 items-center gap-2.5 text-sm text-muted-foreground" data-testid="thread-working">
     <span className="sr-only"><WorkingFor since={since} /></span>
-    <PetMark size={24} state="working" />
+    <PetMark size={40} state="working" />
     {starting && <span aria-hidden className="live-tool-shine truncate text-[15px] leading-[21px]">{t("thread_turn.getting_ready")}</span>}
     <span aria-hidden className="shrink-0 text-xs tabular-nums text-muted-foreground/80"><Elapsed since={since} /></span>
     {tokens && <span className="shrink-0 text-xs tabular-nums text-muted-foreground/80" title={tokens} aria-label={tokens} data-testid="thread-working-tokens">
@@ -736,13 +736,13 @@ export function SetupLine({ steps, since }: { steps: readonly SetupStep[]; since
     host: entry.host || "git", cli: entry.cli || "the agent",
   });
   return <div className="min-w-0 text-sm text-muted-foreground" data-testid="thread-working">
-    <div className="flex h-6 min-w-0 items-center gap-2" data-testid="thread-setting-up">
-      <PetMark size={20} state="working" />
+    <div className="flex h-9 min-w-0 items-center gap-2" data-testid="thread-setting-up">
+      <PetMark size={32} state="working" />
       <span className="live-tool-shine truncate">{where ? fill(t("thread_turn.setup_on"), { where }) : t("thread_turn.setup_generic")}</span>
       <span aria-hidden className="text-muted-foreground/50">·</span>
       <span className="shrink-0 text-muted-foreground/80"><Elapsed since={since} /></span>
     </div>
-    <ul className="ml-[9.5px] mt-0.5 space-y-0.5 border-l border-border/70 pl-3.5" data-testid="thread-setup-steps">
+    <ul className="ml-[15.5px] mt-0.5 space-y-0.5 border-l border-border/70 pl-3.5" data-testid="thread-setup-steps">
       {steps.map((entry, index) => {
         const next = steps[index + 1];
         return <li key={`${index}:${entry.step}`} className="flex min-w-0 items-center gap-1.5 text-[13px] leading-5" data-step={entry.step} data-done={next ? "true" : "false"}>
@@ -766,13 +766,13 @@ function BackgroundWait({ tasks, since }: { tasks: readonly string[]; since: num
   const t = useT();
   const lang = t("trace_report.locale");
   return <div className="min-w-0 text-sm text-muted-foreground" data-testid="thread-working">
-    <div className="flex h-6 min-w-0 items-center gap-2" data-testid="thread-waiting-background">
-      <PetMark size={20} state="working" />
+    <div className="flex h-9 min-w-0 items-center gap-2" data-testid="thread-waiting-background">
+      <PetMark size={32} state="working" />
       <span className="live-tool-shine truncate">{fill(t(`thread_turn.waiting_background_${plural(lang, tasks.length)}`), { count: tasks.length })}</span>
       <span aria-hidden className="text-muted-foreground/50">·</span>
       <span className="shrink-0 text-muted-foreground/80"><Elapsed since={since} /></span>
     </div>
-    <ul className="ml-[9.5px] mt-0.5 space-y-0.5 border-l border-border/70 pl-3.5" data-testid="thread-waiting-tasks">
+    <ul className="ml-[15.5px] mt-0.5 space-y-0.5 border-l border-border/70 pl-3.5" data-testid="thread-waiting-tasks">
       {tasks.map((task, index) => <li key={`${index}:${task}`} className="truncate text-[13px] leading-5 text-muted-foreground/90" title={task}>{task}</li>)}
     </ul>
   </div>;
