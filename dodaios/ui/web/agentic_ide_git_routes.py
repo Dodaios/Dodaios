@@ -54,7 +54,7 @@ import time
 from collections.abc import Awaitable, Callable, Hashable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 import anyio
 from anyio import CapacityLimiter
@@ -396,6 +396,11 @@ def _status_cache(request: Request) -> _StatusCache:
         cache = _StatusCache()
         state.agentic_git_status_cache = cache
     return cache
+
+
+def forget_status_answers(request: Request) -> None:
+    """Something changed on GitHub from this app: no kept answer predates it."""
+    _status_cache(request).clear()
 
 
 def _read_ahead_allowed() -> bool:
@@ -1002,6 +1007,21 @@ def bind_github_repository(req: BindingRequest) -> dict:
     return {"ok": True, "repo": req.repo.strip()}
 
 
+class ProjectSourceRequest(BaseModel):
+    source: Literal["new", "url"]
+    value: str = Field(..., min_length=1, max_length=2048)
+
+
+@router.post("/projects", summary="Initialize or clone into a new project folder")
+def start_project(req: ProjectSourceRequest) -> dict:
+    try:
+        return {"folder": str(github_clone.start_project(req.value, remote=req.source == "url"))}
+    except GitError as exc:
+        raise _fail(exc) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=422, detail="Could not create project folder.") from exc
+
+
 class CloneRequest(BaseModel):
     repo: str = Field(..., min_length=3, max_length=200, description="owner/name")
 
@@ -1029,17 +1049,17 @@ def clone_github_repository(req: CloneRequest) -> dict:
         raise _fail(exc) from exc
 
 
-@router.post("/prepare", summary="Prepare a checkout for a new workspace or agent")
-def prepare_checkout(req: PrepareRequest) -> dict:
+def prepared_checkout(req: PrepareRequest, *, run_setup: bool = True) -> git_ops.Prepared:
     try:
         prepared = git_ops.prepare(
             _repository_folder(req.folder, main_checkout=req.mode == "new_worktree"),
             req.mode,
             branch=req.branch,
             base=req.base,
+            run_setup=run_setup,
         )
         _thread_folder(prepared.folder)
-        return prepared.to_dict()
+        return prepared
     except GitError as exc:
         raise _fail(exc) from exc
 
@@ -1062,14 +1082,19 @@ def unstage_selected_paths(req: PathsRequest) -> dict:
     return {"ok": True, "paths": unstaged}
 
 
+@router.post("/prepare", summary="Prepare a checkout for a new workspace or agent")
+def prepare_checkout(req: PrepareRequest) -> dict:
+    return prepared_checkout(req).to_dict()
+
+
 @router.post("/commit", summary="Commit all changes, or only staged/selected paths")
 def commit_changes(req: CommitRequest) -> dict:
     try:
-            folder = _repository_folder(req.folder)
-            if req.staged_only or req.paths is not None:
-                sha = git_ops.commit_staged(folder, req.message, paths=req.paths)
-            else:
-                sha = git_ops.commit_all(folder, req.message)
+        folder = _repository_folder(req.folder)
+        if req.staged_only or req.paths is not None:
+            sha = git_ops.commit_staged(folder, req.message, paths=req.paths)
+        else:
+            sha = git_ops.commit_all(folder, req.message)
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True, "commit": sha}

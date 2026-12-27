@@ -1,4 +1,4 @@
-"""Generate compact UE PBR shaders. No imported artwork or baked lighting."""
+"""Generate Canopy's UE materials. The build supplies the two linear relief maps."""
 
 import unreal as u
 
@@ -123,12 +123,87 @@ struct Marble {
 };
 Marble g;
 """
+DETAIL = """
+int k=(int)(Info.x+.5);
+float3 local=Local.xyz*.01;
+float3 plane=abs(cross(ddx(local),ddy(local)));
+float2 st=plane.z>max(plane.x,plane.y)?local.xy:(plane.x>plane.y?local.yz:local.xz);
+bool timber=k==3 || k==9 || k==14;
+float2 tile=timber?float2(.65,.39):k==1?float2(6.,.76):
+            k==0 || k==8?float2(4.,4.):k==6?float2(5.,2.):float2(1.05,1.05);
+float2 uv=st*tile, dx=ddx(uv), dy=ddy(uv);
+float gain=Amount*(1.-smoothstep(.012,.062,max(length(dx),length(dy))));
+[branch] if(gain<=0. || k==7 || k==10 || k==12) return float4(0.,0.,0.,0.);
+float4 sampleField;
+[branch] if(timber)
+    sampleField=Texture2DSampleGrad(Boards,BoardsSampler,uv,dx,dy);
+else
+    sampleField=Texture2DSampleGrad(Grit,GritSampler,uv,dx,dy);
+// RG: signed slope, B: pigment, A: roughness. The same pore catches
+// a highlight and a diffuse shadow, even at grazing incidence.
+return (sampleField-128./255.)*gain;
+"""
+
+
+def detail(m, info, local):
+    default = u.load_asset("/Engine/EngineResources/DefaultTexture.DefaultTexture")
+    return m.function(
+        "Instance surface relief",
+        4,
+        DETAIL,
+        Info=info,
+        Local=local,
+        Amount=m.param("Relief", 0.0),
+        Boards=m.expr("TextureObjectParameter", parameter_name="Timber", texture=default),
+        Grit=m.expr("TextureObjectParameter", parameter_name="Mineral", texture=default),
+    )
+
+
+def shading(m, info, stock, ink):
+    """Select the physical response per material in mixed, instanced batches."""
+    setp(m.mat, shading_model=u.MaterialShadingModel.MSM_FROM_MATERIAL_EXPRESSION)
+
+    def model(value):
+        return m.expr("ShadingModel", shading_model=value)
+
+    threshold = m.expr("Constant", r=0.5)
+
+    def choose(mask, off, on):
+        # Shading models are discrete. Lerp requests numeric derivatives
+        # for their IDs, which is invalid on both SM5 and SM6.
+        select = m.expr("If")
+        for label, src in zip(
+            E.get_material_expression_input_names(select),
+            (mask, threshold, on, off, off),
+            strict=True,
+        ):
+            if not E.connect_material_expressions(src, "", select, str(label)):
+                raise RuntimeError(f"Missing shading model input: {label}")
+        return select
+
+    foliage = m.function("Leaf", 1, "return 1.-step(.25,abs(Info.x-6.));", Info=info)
+    lacquer = m.function(
+        "Enamel", 1, "return (Info.x<.25 && Stock.x<.42) ? 1. : 0.;", Info=info, Stock=stock
+    )
+    lit = choose(
+        lacquer,
+        model(u.MaterialShadingModel.MSM_DEFAULT_LIT),
+        model(u.MaterialShadingModel.MSM_CLEAR_COAT),
+    )
+    combined = choose(foliage, lit, model(u.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE))
+    if not E.connect_material_property(combined, "", P.MP_SHADING_MODEL):
+        raise RuntimeError("Missing material response")
+    m.shader("SUBSURFACE_COLOR", 3, "return Ink.rgb*Ink.rgb*float3(.73,.88,.53);", Ink=ink)
+    m.shader("CUSTOM_DATA0", 1, "return .31;", Info=info)
+    m.shader("CUSTOM_DATA1", 1, "return max(.15,Stock.x*.74);", Stock=stock)
+
+
 SHADE = (
     NOISE
     + """
 int k=(int)(Info.x+.5);
 float3 pigment=Ink.rgb*Ink.rgb;
-float3 p=Pos.xyz*.01;
+float3 p=Local.xyz*.01;
 float3 a=abs(Parameters.TangentToWorld[2].xyz);
 float2 st=a.z>.64?p.xy:(a.x>a.y?p.yz:p.xz);
 float2 foot=fwidth(st);
@@ -149,6 +224,7 @@ if(k==3 || k==14) {
     float figure=g.grain(st);
     sparkle=1.+.39*(knot-.65)+.18*figure+.11*stripe+.21*tooth+.12*powder;
     pigment*=float3(1.,.965+.08*figure,.91+.11*figure);
+    sparkle+=.56*Detail.b;
 } else if(k==9) {
     float2 t=st*float2(11.,.43);
     float slice=g.n(t+stone*.36);
@@ -169,6 +245,13 @@ if(k==3 || k==14) {
         [branch] if(length(foot)<.04)
             sparkle+=.73*g.chips(st*19.,length(foot)*19.)+.64*g.chips(st*54.,length(foot)*54.);
     }
+    sparkle+=Detail.b*(k==2?.27:k==11?.94:.54);
+    if(k==11) {
+        float moss=smoothstep(.33,.73,g.n(st*1.73)+.16*g.n(st*37.));
+        float litter=smoothstep(.61,.86,g.n(st*float2(41.,8.))+.11*stone);
+        pigment*=lerp(float3(1.09,.92,.72),float3(.68,1.13,.91),moss);
+        pigment=lerp(pigment,float3(.26,.143,.044),litter*.48);
+    }
     if(k==13)sparkle*=1.-wet*(.13+.34*g.pool(p.xy));
     [branch] if(Info.y < -7.40) {
         // A continuous wet margin across faces previously separated into
@@ -184,7 +267,8 @@ if(k==3 || k==14) {
         sparkle*=.88+.20*drift+.08*patch;
     }
 } else if(k==6) {
-    sparkle=.975+.15*stone+.12*tooth+.08*g.band(150.*st.x+83.*st.y);
+    float veins=g.band(177.*st.x+98.*st.y+3.1*g.n(st*8.));
+    sparkle=.975+.15*stone+.12*tooth+.096*veins+.28*Detail.b;
     float canopy=g.n(p.xy*.34+p.z*.21);
     pigment*=lerp(float3(.64,.83,1.13),float3(1.25,1.15,.72),canopy);
 } else if(k==5) {
@@ -197,7 +281,7 @@ if(k==3 || k==14) {
     pigment*=lerp(float3(.71,.91,1.05),float3(1.,1.16,1.17),bank);
     sparkle=.83+.24*chop+.14*bank;
 } else {
-    sparkle=1.+(k==8?.43:.068)*powder+.023*tooth;
+    sparkle=1.+(k==8?.43:.068)*powder+.023*tooth+Detail.b*(k==8?.23:k==1?.092:.046);
 }
 return saturate(pigment*sparkle);
 """
@@ -250,6 +334,9 @@ if(k==10) {
         r=r*(1.-.94*pool)+delta/max(radial,.001)*ripple*pool*.051;
     }
 }
+float scale=k==9?.88:k==11?.75:k==3||k==14?.33:k==13||k==15?.49:
+            k==0?.045:k==1?.078:k==6?.19:.22;
+r+=Detail.rg*scale;
 float3 A=normalize(cross(N,abs(N.z)<.94?float3(0,0,1):float3(0,1,0)));
 return normalize(N+A*r.x+cross(N,A)*r.y);
 """
@@ -267,7 +354,9 @@ if (k==13) {
     r=lerp(r,lerp(.32,.059,g.pool(st)),Wetness);
 }
 if(k==2 && r<.36) r=r*.68+.071*(g.n(st*2.1)-.5);
-if(k==1) r*=.79;
+if(k==1) r*=.82;
+if(k==8) r=max(.56,r);
+r+=Detail.a*(k==1?.24:k==0?.115:k==13?.08:.36);
 if(k==3 || k==14) {
     float3 a=abs(Parameters.TangentToWorld[2].xyz);
     float2 face=a.z>.64?st:(a.x>a.y?Pos.yz*.01:Pos.xz*.01);
@@ -287,6 +376,11 @@ def coat(mask=False):
     info = m.expr("TextureCoordinate", coordinate_index=1)
     pos = m.expr("WorldPosition")
     seconds = m.param("Seconds", 0)
+    local = m.expr("LocalPosition")
+    relief = detail(m, info, local)
+    if not mask:
+        E.set_base_material_usage(m.mat, u.MaterialUsage.MATUSAGE_NANITE)
+        shading(m, info, uv, ink)
     glow = m.param("Light", 1)
     wet = m.param("Wet", 0.3)
     m.shader(
@@ -295,12 +389,13 @@ def coat(mask=False):
         SHADE,
         Ink=ink,
         Info=info,
-        Pos=pos,
+        Local=local,
+        Detail=relief,
         Wetness=wet,
         Time=seconds,
     )
-    m.shader("ROUGHNESS", 1, ROUGH, Stock=uv, Info=info, Pos=pos, Wetness=wet)
-    m.shader("NORMAL", 3, BUMP, Pos=pos, Info=info, Time=seconds, Wetness=wet)
+    m.shader("ROUGHNESS", 1, ROUGH, Stock=uv, Info=info, Pos=local, Wetness=wet, Detail=relief)
+    m.shader("NORMAL", 3, BUMP, Pos=local, Info=info, Time=seconds, Wetness=wet, Detail=relief)
     m.shader("METALLIC", 1, "return Stock.y;", Stock=uv)
     thread = {"Bead": m.param("Bead", 0)} if mask else {}
     hot = (
@@ -326,7 +421,7 @@ def coat(mask=False):
         float outskirts=smoothstep(.94,1.12,max(abs(Pos.x)/4400.,abs(Pos.y)/3260.));
         float lamps=abs(Info.x-7)<.3 ? 2.45 : (abs(Info.x)<.3 ? 1.15 : 0.);
         emission*=1.+outskirts*Valley*lamps;
-        if(abs(Info.x-6)<.3) emission+=pigment*.18*Lamp;
+        if(abs(Info.x-6)<.3) emission+=pigment*.046*Lamp;
         return emission;""",
         Ink=ink,
         Info=info,
@@ -350,20 +445,73 @@ def coat(mask=False):
     m.write()
 
 
+def airframe():
+    """Filter the deck probe by finish and keep fine paint relief in part space."""
+    m = Surface("Airframe")
+    ink = m.expr("VertexColor")
+    stock = m.expr("TextureCoordinate", coordinate_index=0)
+    info = m.expr("TextureCoordinate", coordinate_index=1)
+    local = m.expr("LocalPosition")
+    grain = m.function(
+        "Paint stipple and turned metal",
+        1,
+        NOISE
+        + """
+        float2 st = Pos.xy + float2(.51,.83)*Pos.z;
+        float metal = step(.7, Stock.y);
+        float2 d = lerp(st*2.,st*float2(.33,6.),metal);
+        float fade = 1.-smoothstep(.24,1.35,length(fwidth(d)));
+        return fade*(g.n(d)-.5);
+        """,
+        Pos=local,
+        Stock=stock,
+    )
+    m.shader("BASE_COLOR", 3, "return Ink.rgb*Ink.rgb*(1.+.052*Grain);", Ink=ink, Grain=grain)
+    m.shader("METALLIC", 1, "return Stock.y;", Stock=stock)
+    m.shader("SPECULAR", 1, "return .58;", Stock=stock)
+    m.shader("ROUGHNESS", 1, "return clamp(Stock.x+.078*Grain,.064,.94);", Stock=stock, Grain=grain)
+    probe = m.expr("TextureSampleParameterCube", parameter_name="ApronSky")
+    if not E.connect_material_expressions(m.expr("ReflectionVectorWS"), "", probe, "UVs"):
+        raise RuntimeError("Missing aircraft reflection coordinates")
+    m.shader(
+        "EMISSIVE_COLOR",
+        3,
+        """
+        float3 tint=Ink.rgb*Ink.rgb;
+        float3 N=normalize(Parameters.TangentToWorld[2].xyz);
+        float edge=pow(1.-saturate(abs(dot(N,Look))),5.);
+        float3 F0=lerp(float3(.045,.045,.045),tint,Stock.y);
+        float3 F=lerp(F0,1.,edge);
+        float glass=1.-smoothstep(.08,.13,Stock.x);
+        float gloss=1.-smoothstep(.13,.36,Stock.x);
+        float3 highlight=min(Sky.rgb,5.)*lerp(F,float3(.34,.40,.48)+edge*.35,glass);
+        return tint*max(Info.y,0.)+highlight*gloss*Strength;
+        """,
+        Ink=ink,
+        Info=info,
+        Stock=stock,
+        Look=m.expr("CameraVectorWS"),
+        Sky=probe,
+        Strength=m.param("ProbeWeight", 0),
+    )
+    m.write()
+
+
 def glass():
     m = Surface("Glazing", glass=True)
     ink = m.expr("VertexColor")
+    stock = m.expr("TextureCoordinate", coordinate_index=0)
     look = m.expr("CameraVectorWS")
     m.shader("BASE_COLOR", 3, "return Ink.rgb*Ink.rgb;", Ink=ink)
-    m.shader("ROUGHNESS", 1, "return .112;", Ink=ink)
-    m.shader("METALLIC", 1, "return .08;", Ink=ink)
+    m.shader("ROUGHNESS", 1, "return clamp(Stock.x,.066,.235);", Stock=stock)
+    m.shader("METALLIC", 1, "return Stock.y*.55;", Stock=stock)
     m.shader(
         "OPACITY",
         1,
         """
         float facing=abs(dot(Look,Parameters.TangentToWorld[2].xyz));
-        float highlight=pow(1.-saturate(facing),3.7);
-        return .066+.47*highlight;""",
+        float fresnel=pow(1.-saturate(facing),5.);
+        return lerp(.061,.64,fresnel);""",
         Look=look,
     )
     m.shader(
@@ -713,19 +861,53 @@ def river():
     m.shader("WORLD_POSITION_OFFSET", 3, "return float3(0.,0.,100.*Flow.x);", Flow=flow)
     m.shader("NORMAL", 3, RIPPLES, Pos=pos, Time=seconds, Flow=flow)
     m.shader(
-        "BASE_COLOR", 3, "return lerp(float3(.014,.093,.092),float3(.76,.88,.90),Air);", Air=foam
+        "BASE_COLOR",
+        3,
+        """
+        float depth=smoothstep(.22,3.8,Info.y-8.-Flow.x);
+        float3 water=lerp(float3(.078,.223,.172),float3(.009,.058,.081),depth);
+        return lerp(water,float3(.76,.88,.90),Air);""",
+        Info=info,
+        Flow=flow,
+        Air=foam,
     )
-    m.shader("OPACITY", 1, "return .055+.91*Air;", Air=foam)
-    m.shader("ROUGHNESS", 1, "return .094+.49*Air;", Air=foam)
+    m.shader("OPACITY", 1, "return .074+.89*Air;", Air=foam)
+    m.shader(
+        "ROUGHNESS",
+        1,
+        "return .077+.054*saturate(length(Flow.yz)*3.)+.49*Air;",
+        Flow=flow,
+        Air=foam,
+    )
     m.shader("SPECULAR", 1, "return .255+.14*Air;", Air=foam)
     m.write()
 
 
-if not u.SystemLibrary.parse_param(u.SystemLibrary.get_command_line(), "PrintOnly"):
-    river()
-    coat()
-    coat(True)
-    glass()
-    display()
-publication(False)
-publication(True)
+def vapor():
+    m = Surface("Vapor", unlit=True)
+    setp(m.mat, blend_mode=u.BlendMode.BLEND_ADDITIVE)
+    color = m.expr("VertexColor")
+    m.shader("EMISSIVE_COLOR", 3, "return Tint.rgb*2.7;", Tint=color)
+    if not E.connect_material_property(color, "A", P.MP_OPACITY):
+        raise RuntimeError("Missing aircraft vapor opacity")
+    m.write()
+
+
+command = u.SystemLibrary.get_command_line()
+flight_only = u.SystemLibrary.parse_param(command, "FlightOnly")
+if flight_only or not (
+    u.SystemLibrary.parse_param(command, "PrintOnly")
+    or u.SystemLibrary.parse_param(command, "AirframeOnly")
+):
+    vapor()
+if not flight_only and not u.SystemLibrary.parse_param(command, "PrintOnly"):
+    airframe()
+if not flight_only and not u.SystemLibrary.parse_param(command, "AirframeOnly"):
+    if not u.SystemLibrary.parse_param(command, "PrintOnly"):
+        river()
+        coat()
+        coat(True)
+        glass()
+        display()
+    publication(False)
+    publication(True)

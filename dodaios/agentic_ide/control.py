@@ -164,7 +164,7 @@ class CodingSessionControl:
             # A brief that passed the shared check arrives assembled for this
             # pane's model (``dodaios.briefs``); ``prompt`` stays what was written.
             composed = str(args.get("_brief_text") or args["prompt"]) + image_brief
-            sanitized = sanitize_prompt(composed, keep_newlines=True)
+            sanitized = sanitize_prompt(composed, keep_newlines=True, strict=True)
             if any(row["path"] not in sanitized for row in image_receipts):
                 raise SessionError(
                     "The task would truncate an image reference; shorten it and retry."

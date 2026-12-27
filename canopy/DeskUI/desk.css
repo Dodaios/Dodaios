@@ -47,3 +47,17 @@ body {
   pointer-events: none;
   z-index: 9999;
 }
+/* The operator's arrow crosses all three displays like one desktop. */
+#desk [data-pointer] {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 26px;
+  z-index: 60;
+  transform-origin: 0 0;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 55%));
+}
+#desk [data-ghost] {
+  color: hsl(var(--muted-foreground) / 0.6);
+}

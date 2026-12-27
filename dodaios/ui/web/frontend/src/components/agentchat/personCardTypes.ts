@@ -1,3 +1,5 @@
+import type { LimitResumeInfo } from "@/lib/limitResumeApi";
+
 /** One prepared answer on an agent's question card. */
 export interface QuestionOption {
   label: string;
@@ -57,6 +59,8 @@ export interface QuestionState {
    * its turn ended and closes when the person starts another turn instead.
    */
   deferred?: boolean;
+  /** Set on a usage-limit card (dodaios/agent_chat/limit_resume.py). */
+  limitResume?: LimitResumeInfo;
 }
 
 /**

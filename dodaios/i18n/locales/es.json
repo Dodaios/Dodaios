@@ -851,5 +851,9 @@
     "digest": {
       "header": "Notas silenciosas desde el último resumen"
     }
+  },
+  "build": {
+    "stalled": "Quedan pasos pendientes en el plan aprobado. El agente no indicó más avances. Revisa el último resultado antes de continuar.",
+    "limit": "Quedan pasos pendientes en el plan aprobado. Se alcanzó el límite de continuaciones automáticas. Revisa el avance y pide al agente que continúe."
   }
 }

@@ -109,6 +109,12 @@ class SessionsMixin(_HostBase):
             )
         runner = _s.resolve_runner(provider, surface=surface, account_id=account_id)
         ladder = _s.ladder_key(surface, runner)
+        if surface == "agent" and not permission_mode:
+            from dodaios.agent_chat.catalog import OLLAMA_IDS
+            from dodaios.agent_chat.permissions import safest_mode
+
+            if provider in OLLAMA_IDS:
+                permission_mode = safest_mode(ladder)
         permission_mode = _s.normalize_permission(ladder, permission_mode)
         # A thread that starts in Plan: the mode its permission pill showed, so
         # an approved plan builds in the mode the person picked.
@@ -198,6 +204,9 @@ class SessionsMixin(_HostBase):
         session_id: str,
         text: str,
         attachments: list[dict[str, Any]] | None = None,
+        *,
+        display_text: str | None = None,
+        author: dict[str, str] | None = None,
     ) -> bool:
         """Hand a message to the CLI of the running turn; False when it cannot take one.
 
@@ -214,13 +223,18 @@ class SessionsMixin(_HostBase):
         if entry is None or not (body or attached) or not self.is_running(session_id):
             return False
         turn_id, writer = entry
+        receipt: dict[str, Any] = {"turn_id": turn_id, "steered": True}
+        if display_text is not None:
+            receipt["typed"] = display_text
+        if author:
+            receipt["author"] = dict(author)
         if not attached:
             if not await writer(body):
                 return False
             _note_order(session_id, turn_id)
             await self._emit(
                 session_id,
-                _s.make_event("user_message", {"text": body, "turn_id": turn_id, "steered": True}),
+                _s.make_event("user_message", {"text": body, **receipt}),
             )
             return True
         from dodaios.agent_chat import plain_chat
@@ -244,8 +258,7 @@ class SessionsMixin(_HostBase):
                     "text": prompt,
                     "typed": body,
                     "attachments": _s._attachment_receipts(attached),
-                    "turn_id": turn_id,
-                    "steered": True,
+                    **receipt,
                 },
             ),
         )
@@ -341,24 +354,20 @@ class SessionsMixin(_HostBase):
         """
         from dodaios.agent_chat import turn_host_client
 
-        hosted = turn_host_client.host_available()
-        live_client = getattr(turn_host_client, "_client", None)
-        known_live = (
-            turn_host_client.live_turn_ids()
-            if hosted and live_client is not None and getattr(live_client, "connected", False)
-            else None
-        )
+        sessions = self.running_session_ids()
+        if not sessions:
+            return []
+        known_live = turn_host_client.restart_safe_turn_ids()
         out: list[str] = []
-        for sid in dict.fromkeys(self.running_session_ids()):
+        for sid in dict.fromkeys(sessions):
             if sid in self._preparing:
                 out.append(sid)
                 continue
             if sid in self._held_for_reattach:
                 continue
             run = self._running.get(sid)
-            if hosted and self._may_be_hosted(sid, run.turn_id if run is not None else ""):
-                if known_live is None or (run is not None and run.turn_id in known_live):
-                    continue
+            if run is not None and run.turn_id in known_live:
+                continue
             if run is not None and self._is_remote_persistent_turn(sid, run.turn_id):
                 continue
             out.append(sid)

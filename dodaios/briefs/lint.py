@@ -95,6 +95,16 @@ _READ_ONLY = re.compile(
     r"(?i)\b(?:read[- ]only|change nothing|do not change (?:any|the) (?:code|files?)"
     r"|report only|analysis only|make no changes|no (?:code )?changes)\b"
 )
+# Scope clauses can stand alone in a dictated correction. A feature name
+# such as "add an analysis-only tab" must still describe a change.
+_ANALYSIS_ONLY = re.compile(
+    r"(?i)(?:^|[.!?;:,]\s*)(?:"
+    r"(?:analysis|review|report)[- ]only(?=\s*(?:$|[.!?;:,]))"
+    r"|(?:please )?only (?:analy[sz]e|investigate)\b"
+    r"|(?:bitte )?nur (?:analyse|analysieren|untersuchen)\b"  # i18n-allow: input vocab
+    r"|(?:s[oó]lo|apenas|s[oó]) (?:an[aá]lis[ei]s?|analiza|analisa)\b"  # i18n-allow
+    r")"
+)
 # What in the person's words or wishes makes a limit theirs.
 _PERSON_LIMIT = re.compile(
     r"(?i)\b(?:don'?t|do not|no|never|without|not yet) (?:\w+ ){0,3}"
@@ -192,6 +202,8 @@ def kind_of(order: Order) -> str:
         # Without the person's words the draft's own opening verb is all there is.
         return classify(order.draft.task)
     kind = classify(said)
+    if _ANALYSIS_ONLY.search(said):
+        return kind if kind in (KIND_REVIEW, KIND_QUESTION) else KIND_INVESTIGATE
     if kind == KIND_NEUTRAL:
         kind = classify(order.draft.task)
     if (
@@ -318,8 +330,9 @@ def _check_scope_guards(
     add: Any,
 ) -> None:
     """Shared scope guardrails: unasked git brakes and edit/read-only inversions."""
+    limited = _PERSON_LIMIT.search(theirs) or _ANALYSIS_ONLY.search(person)
     brake = _GIT_BRAKE.search(brief)
-    if brake is not None and not _PERSON_LIMIT.search(theirs):
+    if brake is not None and not limited:
         add(
             "git_brake",
             "This holds the agent back from shipping, and neither the person's words nor "
@@ -328,12 +341,14 @@ def _check_scope_guards(
             note=not person,
         )
 
-    read_only = _READ_ONLY.search(brief)
+    # "Invalid input leaves no changes" in a check is a data invariant.
+    # Only the assignment can change the requested mode of work.
+    read_only = _READ_ONLY.search(order.draft.task)
     if (
         read_only is not None
         and person
         and classify(person) == KIND_IMPLEMENT
-        and not _PERSON_LIMIT.search(theirs)
+        and not limited
     ):
         add(
             "read_only_added",
@@ -345,7 +360,7 @@ def _check_scope_guards(
     if (
         person
         and kind in (KIND_INVESTIGATE, KIND_REVIEW, KIND_QUESTION)
-        and _PERSON_LIMIT.search(theirs)
+        and limited
         and read_only is None
         and (ordered := _ORDERS_A_CHANGE.search(order.draft.task))
     ):

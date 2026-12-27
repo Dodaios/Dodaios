@@ -155,6 +155,7 @@ test("BrowserSurfaceManager.hideAllSurfaces detaches views while keeping tabs an
     loadURL(url) { this._url = url; return Promise.resolve(); }
     setWindowOpenHandler() {}
     on(ev, fn) { this._listeners.set(ev, fn); }
+    setBackgroundThrottling(flag) { this.throttled = flag; }
     close() { this._destroyed = true; }
   }
 
@@ -216,12 +217,15 @@ test("BrowserSurfaceManager.hideAllSurfaces detaches views while keeping tabs an
     assert.equal(attached.size, 1);
     assert.deepEqual(createdViews[0].bounds, { x: 700, y: 120, width: 500, height: 680 });
     assert.equal(createdViews[0].visible, true);
+    // The page is on screen, so its loading spinners must keep turning.
+    assert.equal(createdViews[0].webContents.throttled, false);
 
     // Reload / navigation hides all views without closing open tabs.
     const res = mgr.hideAllSurfaces();
     assert.deepEqual(res, { ok: true });
     assert.equal(attached.size, 0);
     assert.equal(createdViews[0].visible, false);
+    assert.equal(createdViews[0].webContents.throttled, true);
 
     const snap = mgr.getSurfaceSnapshot("ide-browser");
     assert.equal(snap.visible, false);
@@ -356,6 +360,19 @@ test("app_identity applies Linux WM_CLASS/desktop name and macOS Dock icon", () 
   );
 });
 
+
+test("Windows disables the occlusion tracker that freezes visible spinners", () => {
+  const { disableFalseWindowOcclusion } = require("../startup_paint.js");
+  const calls = [];
+  const commandLine = {
+    getSwitchValue: () => "ExistingFeature",
+    appendSwitch: (name, value) => calls.push([name, value]),
+  };
+  assert.equal(disableFalseWindowOcclusion(commandLine, "win32"), true);
+  assert.deepEqual(calls, [["disable-features", "ExistingFeature,CalculateNativeWinOcclusion"]]);
+  assert.equal(disableFalseWindowOcclusion({ appendSwitch: () => {} }, "darwin"), false);
+  assert.equal(calls.length, 1);
+});
 
 test("main shell returns to throttling after paint, timeout or navigation", async () => {
   const { EventEmitter } = require("node:events");

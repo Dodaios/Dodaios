@@ -19,6 +19,7 @@ Endpoints:
     POST /api/downloads/save           Write base64 bytes to ~/Downloads
     POST /api/downloads/canopy         Save the pinned offline Windows installer
     POST /api/downloads/canopy/start   Start the installed studio on a desktop click
+    POST /api/downloads/canopy/update  Replace an installed studio older than the pin
     POST /api/downloads/reveal         Open the OS file manager with a saved file selected
     POST /api/downloads/open           Open a saved file with its default app
 
@@ -43,6 +44,7 @@ import binascii
 import logging
 import re
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -281,10 +283,11 @@ def _require_native(request: Request) -> None:
         raise HTTPException(status_code=404, detail="native-file-actions-disabled")
 
 
-async def _require_local_canopy_action(request: Request) -> None:
+async def _require_local_canopy_action(request: Request, *, installer: bool = False) -> str:
     """Keep both studio actions native, authenticated, local and input-free."""
     _require_native(request)
-    if detect_platform() != "win32":
+    platform = detect_platform()
+    if platform not in (("win32",) if installer else ("win32", "linux", "darwin")):
         raise HTTPException(status_code=404, detail="canopy-unsupported-platform")
 
     from dodaios.ui.web import peer_owner, surface_security
@@ -311,16 +314,17 @@ async def _require_local_canopy_action(request: Request) -> None:
     async for chunk in request.stream():
         if chunk:
             raise HTTPException(status_code=400, detail="canopy-input-not-allowed")
+    return platform
 
 
 @router.post("/canopy/start")
 async def start_canopy_station(request: Request, response: Response) -> dict[str, bool]:
     """An explicit click starts the installed player without opening a browser."""
-    await _require_local_canopy_action(request)
+    platform = await _require_local_canopy_action(request)
     from dodaios.ui.web.canopy_start import start_installed_studio
 
     try:
-        await asyncio.to_thread(start_installed_studio)
+        await asyncio.to_thread(start_installed_studio, platform)
     except (OSError, ValueError) as exc:
         log.warning("Canopy startup unavailable (%s)", type(exc).__name__)
         raise HTTPException(status_code=409, detail="canopy-start-unavailable") from exc
@@ -328,10 +332,25 @@ async def start_canopy_station(request: Request, response: Response) -> dict[str
     return {"started": True}
 
 
+@router.post("/canopy/update")
+async def update_canopy_station(request: Request, response: Response) -> dict[str, str]:
+    """Opening the campus first replaces an installation older than this app."""
+    await _require_local_canopy_action(request, installer=True)
+    from dodaios.ui.web.canopy_update import update_installed_studio
+
+    try:
+        state = await asyncio.to_thread(update_installed_studio)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        log.warning("Campus update failed: %s", exc)
+        raise HTTPException(status_code=409, detail="canopy-update-failed") from exc
+    response.headers["Cache-Control"] = "no-store"
+    return {"state": state}
+
+
 @router.post("/canopy")
 async def save_canopy_installer(request: Request, response: Response) -> dict[str, str]:
     """Save only the bundled release on an explicit local Windows desktop request."""
-    await _require_local_canopy_action(request)
+    await _require_local_canopy_action(request, installer=True)
     from dodaios.ui.web.canopy_download import save_verified_installer
 
     try:

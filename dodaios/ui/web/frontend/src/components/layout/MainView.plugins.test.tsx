@@ -6,6 +6,11 @@ import { useEventStore } from "@/store/events";
 vi.mock("@/views/ChatsSurface", () => ({
   ChatsSurface: () => <input aria-label="Unsent message" defaultValue="A draft" />,
 }));
+vi.mock("@/views/AgenticIdeView", () => ({
+  AgenticIdeView: ({ onScreen }: { onScreen: boolean }) => (
+    <div data-testid="mock-ide" data-on-screen={String(onScreen)} />
+  ),
+}));
 vi.mock("@/views/PluginsView", () => ({
   PluginsView: () => <div>Catalog</div>,
   // The section sidebar lists installed plugins from the shared catalog.
@@ -59,10 +64,21 @@ it("routes Skills and MCPs into the same surface and keeps the original backgrou
   await waitFor(() => expect(document.activeElement).toBe(draft));
 });
 
+it("marks the sticky IDE off-screen while Plugins is open so native browser surfaces hide", async () => {
+  useEventStore.setState({ activeSection: "agentic-ide", solo: false });
+  render(<MainView />);
+  expect((await screen.findByTestId("mock-ide")).dataset.onScreen).toBe("true");
+  act(() => useEventStore.getState().setActiveSection("plugins"));
+  await screen.findByTestId("plugin-catalog-dialog");
+  expect(screen.getByTestId("mock-ide").dataset.onScreen).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.getByTestId("mock-ide").dataset.onScreen).toBe("true"));
+});
+
 it.each(["plugins", "mcps", "skills"] as const)("provides a home background and close action for direct %s navigation", async (activeSection) => {
   useEventStore.setState({ activeSection });
   render(<MainView />);
-  await screen.findByRole("dialog");
+  await screen.findByTestId("plugin-catalog-dialog");
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await waitFor(() => expect(useEventStore.getState().activeSection).toBe("chats"));
 });

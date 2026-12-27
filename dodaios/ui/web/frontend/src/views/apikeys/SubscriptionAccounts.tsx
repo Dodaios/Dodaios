@@ -22,7 +22,7 @@ import {
   type AgentAccountsResponse,
   type LoginFlowState,
 } from "@/lib/agentAccountsApi";
-import type { SubscriptionKind } from "@/lib/providerFamilies";
+import { SUBSCRIPTION_CHANGED, type SubscriptionKind } from "@/lib/providerFamilies";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { useAgentSessionStore } from "@/store/agentChat";
@@ -103,12 +103,21 @@ export function SubscriptionAccounts({ kind }: { kind: SubscriptionKind | "devin
   const group = groupFor(data, platform);
   const accounts = group?.accounts ?? [];
 
-  async function run(key: string, action: () => Promise<AgentAccountsResponse | void>) {
+  const announceSubscriptionChange = useCallback(() => {
+    window.dispatchEvent(new CustomEvent(SUBSCRIPTION_CHANGED, { detail: { kind } }));
+  }, [kind]);
+
+  async function run(
+    key: string,
+    action: () => Promise<AgentAccountsResponse | void>,
+    options?: { announce?: boolean },
+  ) {
     setBusy(key);
     try {
       const next = await action();
       if (next) setData(next);
       else await reload();
+      if (options?.announce) announceSubscriptionChange();
     } catch (cause) {
       pushToast("error", (cause as Error).message);
     } finally {
@@ -220,7 +229,11 @@ function AccountLine({
   open: boolean;
   onToggle: () => void;
   busy: string | null;
-  run: (key: string, action: () => Promise<AgentAccountsResponse | void>) => Promise<void>;
+  run: (
+    key: string,
+    action: () => Promise<AgentAccountsResponse | void>,
+    options?: { announce?: boolean },
+  ) => Promise<void>;
   autoSignIn: boolean;
   shared: boolean;
   onAutoSignInStarted: () => void;
@@ -264,7 +277,7 @@ function AccountLine({
           } else if (next.status === "success") {
             pushToast("success", `${account.label}: ${t("agent_accounts.flow.success")}`);
             setFlow(null);
-            await runRef.current(`flow:${account.id}`, async () => {});
+            await runRef.current(`flow:${account.id}`, async () => {}, { announce: true });
             if (account.platform === "devin") {
               void useAgentSessionStore.getState().loadCatalog();
               window.dispatchEvent(new Event("jarvis:devin-account-changed"));
@@ -338,7 +351,11 @@ function AccountLine({
                 size="sm"
                 variant="outline"
                 disabled={pending}
-                onClick={() => void run(`active:${account.id}`, () => setActiveAgentAccount(account.platform, account.id))}
+                onClick={() => void run(
+                  `active:${account.id}`,
+                  () => setActiveAgentAccount(account.platform, account.id),
+                  { announce: true },
+                )}
               >
                 {t("providers_page.account_use")}
               </Button>
@@ -381,7 +398,11 @@ function AccountLine({
                     variant="ghost"
                     className="text-muted-foreground hover:text-destructive"
                     disabled={pending}
-                    onClick={() => void run(`delete:${account.id}`, () => deleteAgentAccount(account.id))}
+                    onClick={() => void run(
+                      `delete:${account.id}`,
+                      () => deleteAgentAccount(account.id),
+                      { announce: true },
+                    )}
                   >
                     <Trash2 />
                     {t("agent_accounts.remove")}

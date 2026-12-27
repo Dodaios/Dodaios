@@ -7,7 +7,9 @@ vi.mock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
 import { NavRail } from "@/components/layout/NavRail";
 import { railNotices } from "@/components/layout/railNotices";
 import { useStatusLightStore, type StatusLightData, type StatusRow } from "@/components/layout/statusLightStore";
+import { OPEN_AGENT_BROWSER_EVENT } from "@/components/home/chatBrowser/openEvent";
 import { translate } from "@/i18n";
+import { clearApiKeysTabRequest, requestedApiKeysProvider, requestedApiKeysTab } from "@/lib/apiKeysTab";
 import { useEventStore } from "@/store/events";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useNavSidebarStore } from "@/store/navSidebar";
@@ -90,6 +92,7 @@ beforeEach(() => {
   reported = [];
   useStatusLightStore.setState({ light: null, error: false });
   useEventStore.setState({ activeSection: "chats", toasts: [] });
+  clearApiKeysTabRequest();
   vi.stubGlobal("fetch", backend());
 });
 afterEach(() => {
@@ -154,6 +157,7 @@ describe("NavRail", () => {
       "sidebar-shortcut-plugins",
       "sidebar-shortcut-dictation",
       "sidebar-shortcut-visualization",
+      "sidebar-shortcut-code-review",
       "sidebar-shortcut-folio",
       "sidebar-shortcut-factory",
       "sidebar-shortcut-appshots",
@@ -454,6 +458,45 @@ describe("NavRail", () => {
     expect(tile.querySelector('[data-family="openai"]')).not.toBeNull();
     fireEvent.click(tile);
     expect(useEventStore.getState().activeSection).toBe("apikeys");
+    expect(requestedApiKeysTab()).toBe("voice");
+    expect(requestedApiKeysProvider()).toBe("openai-live-subscription");
+  });
+
+  test("a failing agent provider routes to the Agents tab and targets that provider", async () => {
+    vi.stubGlobal("fetch", backend({
+      ...QUIET,
+      tone: "warn",
+      trouble: [{ provider: "openai-codex", label: "OpenAI Codex", account: "", class: "quota", reason: "usage limit reached", blocked: false }],
+    }));
+    renderRail();
+    const tile = await screen.findByTestId("rail-notice");
+    fireEvent.click(tile);
+    expect(useEventStore.getState().activeSection).toBe("apikeys");
+    expect(requestedApiKeysTab()).toBe("agents");
+    expect(requestedApiKeysProvider()).toBe("openai-codex");
+  });
+
+  test("clicking a browser takeover notice opens chats and requests the browser stage", async () => {
+    const stageRequests: unknown[] = [];
+    const onStage = (event: Event) => stageRequests.push((event as CustomEvent).detail);
+    window.addEventListener(OPEN_AGENT_BROWSER_EVENT, onStage);
+    try {
+      useEventStore.setState({ activeSection: "agentic-ide" });
+      vi.stubGlobal("fetch", backend({
+        ...QUIET,
+        needs_you: [{ kind: "browser_takeover", id: "bt1", title: "Sign in to X", state: "waiting", link: { agent_id: "jarvis" } }],
+      }));
+      renderRail();
+      const tile = await screen.findByTestId("rail-notice");
+      // Mount the destination so revealCard resolves before the DOM is torn down.
+      const target = render(<div data-card-ref="bt1" data-testid="browser-takeover-card" data-state="open" />);
+      fireEvent.click(tile);
+      await waitFor(() => expect(target.container.firstElementChild?.getAttribute("data-attention-highlight")).toBe("true"));
+      expect(useEventStore.getState().activeSection).toBe("chats");
+      expect(stageRequests).toEqual([{ agentId: "jarvis", takeover: true }]);
+    } finally {
+      window.removeEventListener(OPEN_AGENT_BROWSER_EVENT, onStage);
+    }
   });
 
   test("keeps the rail short: the rest waits behind a count that opens the whole list", async () => {

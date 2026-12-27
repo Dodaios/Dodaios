@@ -29,6 +29,7 @@ class BriefSettings:
     acceptance: bool = True
     record: bool = True
     field_terms: bool = True
+    direct_mode: str = "auto"
 
 
 _CURRENT: BriefSettings = BriefSettings()
@@ -41,7 +42,9 @@ def configure(config: Any) -> BriefSettings:
     defaults = BriefSettings()
     try:
         check = str(getattr(section, "check", defaults.check) or defaults.check).strip().lower()
+        direct = str(getattr(section, "direct_mode", defaults.direct_mode)).strip().lower()
         _CURRENT = BriefSettings(
+            direct_mode=direct if direct in {"auto", "local", "research", "off"} else "local",
             check=check if check in _CHECK_MODES else defaults.check,
             auto_effort=bool(getattr(section, "auto_effort", defaults.auto_effort)),
             standing_rules=bool(getattr(section, "standing_rules", defaults.standing_rules)),

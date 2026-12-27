@@ -22,7 +22,7 @@ from unittest.mock import patch
 from aiohttp import WSMsgType, WSServerHandshakeError
 from aiohttp.test_utils import TestClient as LocalClient, TestServer as LocalServer
 
-from station import server
+from station import process, server
 from station.installer import EXECUTABLES, host_target, machine_type
 from Tests.test_native_runtime import make_cook
 from Tools.bundle import build_package
@@ -207,6 +207,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                 side_effect=AssertionError("unexpected desktop launch"),
             ),
             patch.object(asyncio, "create_subprocess_exec", new=fake_start),
+            patch.object(process, "prefer_graphics", return_value=True),
         ):
             hook.start()
             self.addCleanup(hook.stop)
@@ -518,6 +519,45 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             lambda: not self.station.surfaces and not self.station.controllers
         )
 
+    async def test_unavailable_surfaces_are_not_reported_as_a_playable_world(self):
+        await self.install()
+        viewer = await self.viewer()
+        try:
+            failure = {"type": "stats", "ready": False, "materialError": True}
+            self.station.on_stats({**failure, "materialError": "not a boolean"})
+            self.assertNotEqual(self.station.game.state, "materials")
+            with self.assertLogs(server.LOG, "ERROR") as errors:
+                self.station.on_stats(failure)
+                self.station.on_stats(failure)
+            self.assertEqual(len(errors.records), 1)
+            self.assertEqual(self.station.status()["phase_game"], "materials")
+            self.assertFalse(self.station.render_attached())
+            await self.manage("restart")
+            self.station.on_stats({"type": "stats", "ready": True, "map": 0, "view": "home"})
+            self.assertEqual(self.station.game.state, "playing")
+        finally:
+            await viewer.close()
+
+    async def test_native_player_keeps_all_render_sizes_and_districts(self):
+        await self.install()
+        self.assertEqual(self.station.game.resolution, "4k")
+        for quality, width, height in (
+            ("4k", 3840, 2160), ("1440", 2560, 1440), ("1080", 1920, 1080)
+        ):
+            response = await self.post("/manage/quality?mode=" + quality)
+            self.assertEqual(response.status, 200)
+            for district in range(4):
+                viewer = await self.viewer(district)
+                command = self.renderers[-1].command
+                self.assertIn(f"-ResX={width}", command)
+                self.assertIn(f"-ResY={height}", command)
+                self.assertIn("-ForceRes", command)
+                self.assertIn("-RenderOffscreen", command)
+                self.assertIn(f"-CanopyMap={district}", command)
+                self.assertIn("-PixelStreamingWebRTCFps=60", command)
+                await viewer.close()
+                await self.manage("stop")
+
     async def test_limited_receiver_gets_a_conservative_stream_only_on_cold_start(self):
         await self.install()
         viewer = await self.viewer(profile="compat")
@@ -539,6 +579,86 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(self.station.game.software_profile)
         await primary.close()
+
+    async def test_new_renderer_can_receive_the_first_desk_frame_after_camera_use(self):
+        await self.install()
+        viewer = await self.viewer()
+        try:
+            initial = {
+                "type": "stats", "ready": True, "map": 0, "selected": -1,
+                "view": "home", "cameraSerial": 0,
+            }
+            for action in ("quality?mode=1440", "restart"):
+                self.station.on_stats(initial)
+                self.station.request_camera({"type": "view", "value": "atrium"})
+                self.station.on_stats({**initial, "view": "atrium", "cameraSerial": 1})
+                self.assertEqual(self.station.stats["view"], "atrium")
+                await self.manage(action)
+                self.station.on_stats({**initial, "ready": False})
+                self.assertIsNone(self.station.camera_pending)
+                self.assertIs(self.station.stats.get("ready"), False)
+                self.assertFalse(self.station.selected_uid)
+        finally:
+            await viewer.close()
+
+    async def test_graphics_profiles_bind_resolution_rate_and_renderer_across_a_restart(self):
+        await self.install()
+        state = self.station.status()
+        self.assertEqual(
+            (state["graphics"], state["quality"], state["eco"]), ("ultra", "4k", False)
+        )
+        for bad in (
+            "4k&preset=unknown",
+            "1440&preset=eco",
+            "1080&preset=",
+            "4k&preset=-unattended",
+        ):
+            self.assertEqual((await self.post("/manage/quality?mode=" + bad)).status, 400)
+        self.assertEqual(self.station.status()["graphics"], "ultra")
+        for key, mode, width, fps in (
+            ("eco", "1080", 1920, 30),
+            ("balanced", "1440", 2560, 60),
+            ("ultra", "4k", 3840, 60),
+            ("cinematic", "4k", 3840, 30),
+        ):
+            self.assertEqual(state["profiles"][key], (mode, fps))
+            choice = f"quality?mode={mode}&preset={key}"
+            if not self.renderers:
+                status = await (await self.post("/manage/" + choice)).json()
+                self.assertEqual(status["graphics"], key)
+                self.assertFalse(self.renderers)
+            else:
+                await self.manage(choice)
+            viewer = await self.viewer()
+            self.assertEqual(self.station.frame_budget(), fps)
+            self.assertIn(f"-ResX={width}", self.renderers[-1].command)
+            self.assertIn(f"-CanopyGraphics={key}", self.renderers[-1].command)
+            self.assertEqual(
+                "-ForceDPCVars=r.TSR.AsyncCompute=1,r.RDG.TransientAllocator=0"
+                in self.renderers[-1].command,
+                self.target == "Windows",
+            )
+            encoder = "HighQuality" if key == "cinematic" else "Default"
+            self.assertIn(
+                f"-PixelStreamingEncoderQualityPreset={encoder}", self.renderers[-1].command
+            )
+            await viewer.close()
+        await self.manage("quality?mode=1440")
+        self.assertEqual(self.station.game.graphics, "cinematic")
+        self.assertTrue(self.station.eco)
+        self.assertIn("-ResX=2560", self.renderers[-1].command)
+
+    async def test_cinematic_never_overrides_the_software_receiver_ceiling(self):
+        await self.install()
+        choice = await self.post("/manage/quality?mode=4k&preset=cinematic")
+        self.assertEqual(choice.status, 200)
+        viewer = await self.viewer(profile="compat")
+        command = self.renderers[-1].command
+        self.assertIn("-CanopyGraphics=cinematic", command)
+        self.assertIn("-PixelStreamingEncoderQualityPreset=Default", command)
+        self.assertIn("-PixelStreamingWebRTCFps=30", command)
+        self.assertIn("-PixelStreamingWebRTCMaxBitrate=34000000", command)
+        await viewer.close()
 
     async def test_cold_install_quality_restart_stop_and_uninstall(self):
         self.assertFalse(self.station.game.alive)
@@ -648,6 +768,34 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await updated.json())["active"])
         self.assertIsNone(self.station.site)
         self.assertEqual(self.station.page_rev, 2)
+
+    async def test_flight_telemetry_and_exclusive_pilot_release(self):
+        await self.install()
+        video = await self.viewer()
+        pilot = await self.controller()
+        other = await self.controller()
+        data = dict.fromkeys(
+            "stage lens rpm power tilt fuel heat height speed climb roll pitch "
+            "heading home limit bearing impact".split(), 0
+        )
+        data.update(air=False, stall=False, hot=False, boost=False)
+        stats = {"type": "stats", "map": 0, "view": "kestrel", "selected": -1, "ready": True}
+        self.station.on_stats({**stats, "flight": data})
+        self.assertEqual(self.station.stats["flight"], data)
+        self.station.on_stats({**stats, "flight": {**data, "stall": "bad"}})
+        self.assertEqual(self.station.stats["flight"], data)
+        with patch.object(self.station.bus, "send") as send:
+            await pilot.send_json({"type": "flight", "value": "board"})
+            await eventually(lambda: self.station.pilot is not None)
+            await other.send_json({"type": "flight", "value": "keys", "mask": 512})
+            await pilot.send_json({"type": "flight", "value": "keys", "mask": 1})
+            await eventually(lambda: any(c.args[0].get("mask") == 1 for c in send.call_args_list))
+            await pilot.close()
+            await eventually(lambda: self.station.pilot is None)
+            commands = [c.args[0] for c in send.call_args_list if c.args[0].get("type") == "flight"]
+            self.assertEqual([cmd["value"] for cmd in commands], ["board", "keys", "cancel"])
+        await other.close()
+        await video.close()
 
     async def test_photo_requires_a_live_view_and_cannot_take_a_path(self):
         self.assertTrue(self.initial["nativePhoto"])
@@ -999,6 +1147,11 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         frame = await receive(ctrl, "frame", lambda p: "excerpt" in p["agents"][0])
         row = frame["agents"][0]
         self.assertEqual(row["excerpt"]["artifact"], kind)
+        # A concurrent inbox scan legitimately returns 409 before a desk
+        # import can start. Align the handoff with the end of a real scan.
+        shelf = self.station.shelf
+        with patch.object(shelf, "collect", wraps=shelf.collect) as scan:
+            await eventually(lambda: scan.called and not self.station.asset_lock.locked())
         return ctrl, {
             "agent": row["id"],
             "receipt": row["receipt"],
@@ -1758,10 +1911,49 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.station.game.alive)
         await second.close()
         await eventually(lambda: not self.station.gate.viewers)
+        self.assertEqual(self.station.frame_budget(), 12)
         self.station.unused_since = time.monotonic() - self.station.args.idle - 2
-        await eventually(lambda: not self.station.game.alive)
+        with patch.object(server, "ample_memory", return_value=True):
+            self.assertEqual(self.station.frame_budget(), 0, "Nothing is drawn for nobody")
+            await asyncio.sleep(1.3)
+            self.assertTrue(self.station.game.alive)
+        with patch.object(server, "ample_memory", return_value=False):
+            await eventually(lambda: not self.station.game.alive)
         self.assertFalse(self.station.stats)
         self.assertEqual(self.renderers[0].returncode, 0)
+
+    async def test_a_desktop_click_starts_the_game_before_its_window_connects(self):
+        await self.install()
+        self.station.expected = True
+        self.station.arrive()
+        await eventually(lambda: self.station.game.alive)
+        self.assertFalse(self.station.gate.viewers)
+        video = await self.viewer()
+        self.assertEqual(len(self.renderers), 1, "The window joins the running game")
+        await video.close()
+
+    async def test_a_changed_game_is_stopped_after_its_quick_start(self):
+        await self.install()
+        self.assertTrue(await asyncio.to_thread(self.station.game.installer.verify))
+        video = await self.viewer()
+        self.assertTrue(self.station.game.unverified)
+        mesh = next(self.station.game.installer.scene.glob("*.cny"))
+        mesh.write_bytes(mesh.read_bytes()[::-1])
+        self.station.game.launched -= server.VERIFY_AFTER
+        with self.assertLogs("station.process", level="ERROR"):
+            await eventually(lambda: self.station.game.state == "damaged")
+        self.assertFalse(self.station.game.alive)
+        await video.close()
+
+    async def test_an_early_start_is_repeated_for_a_browser_without_h264(self):
+        await self.install()
+        self.station.expected = True
+        self.station.arrive()
+        await eventually(lambda: self.station.game.alive)
+        video = await self.viewer(profile="compat")
+        await eventually(lambda: len(self.renderers) == 2 and self.station.game.alive)
+        self.assertIn("-PixelStreamingWebRTCFps=30", self.renderers[-1].command)
+        await video.close()
 
     async def test_shutdown_releases_background_work_and_sockets(self):
         await self.install()
@@ -1823,20 +2015,13 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             "ready": False,
             "map": 2,
             "selected": -1,
-            "travelLoaded": 2,
-            "travelTotal": 6,
+            "load": 2,
         }
-        for invalid in (
-            {"travelLoaded": 7},
-            {"travelTotal": True},
-            {"travelLoaded": "1"},
-            {"travelTotal": 11},
-            {"ready": True},
-        ):
+        for invalid in ({"load": -1}, {"load": True}, {"load": "1"}, {"map": 4}, {"ready": 1}):
             self.station.on_stats({**event, **invalid})
             self.assertEqual(self.station.stats, {})
         self.station.on_stats(event)
-        self.assertEqual((await receive(ctrl, "stats"))["travelLoaded"], 2)
+        self.assertEqual((await receive(ctrl, "stats"))["load"], 2)
         self.station.on_stats({"type": "stats", "ready": True, "map": 2, "selected": 0})
         await receive(ctrl, "frame", lambda data: "approved0()" in str(data))
         self.assertTrue(self.station.render_attached())
@@ -1933,6 +2118,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             projection["excerpts"][seats[0]]["lines"], ["-old()", "+branch()"]
         )
         self.assertFalse(other.exists())
+        self.assertEqual(list(projection.pop("work")), seats)
         self.assert_public(projection)
 
 

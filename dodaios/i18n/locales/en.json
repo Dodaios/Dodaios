@@ -851,5 +851,9 @@
     "digest": {
       "header": "Quiet background notes since the last brief"
     }
+  },
+  "build": {
+    "stalled": "The approved plan still has open steps. The agent reported no further progress. Check the last result before resuming.",
+    "limit": "The approved plan still has open steps. Automatic continuation reached its limit. Review progress and ask to continue."
   }
 }

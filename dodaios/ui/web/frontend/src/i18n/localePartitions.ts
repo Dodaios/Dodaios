@@ -64,7 +64,6 @@ export const CORE_LOCALE_NAMESPACES: ReadonlySet<string> = new Set([
   "shell_sections",
   "sidebar",
   "slash",
-  "standing",
   "thinking",
   "thread_turn",
   "tiling",

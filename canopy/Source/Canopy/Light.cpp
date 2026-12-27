@@ -6,6 +6,7 @@
 #include "Components/SpotLightComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 namespace Canopy
@@ -34,8 +35,8 @@ Light::Light(Fabric& SceneIn, UCameraComponent* Frame) : Scene(SceneIn), Lens(Fr
     Sun->SetCascadeTransitionFraction(.18f);
     Sun->SetShadowBias(.32f);
     Sun->SetShadowSlopeBias(.44f);
-    Sun->LightSourceAngle = 1.31f;
-    Sun->ContactShadowLength = .016f;
+    Sun->LightSourceAngle = Scene.Quality.VirtualShadows ? 1.65f : 1.31f;
+    Sun->ContactShadowLength = Scene.Quality.Eco ? 0.f : Scene.Quality.Detailed ? .025f : .016f;
     Sun->RegisterComponent();
     Ground = AddSource<UDirectionalLightComponent>(Scene);
     Ground->SetCastShadows(false);
@@ -55,6 +56,17 @@ Light::Light(Fabric& SceneIn, UCameraComponent* Frame) : Scene(SceneIn), Lens(Fr
     Fill->RegisterComponent();
     Air = AddSource<USkyAtmosphereComponent>(Scene);
     Air->RegisterComponent();
+    if (Scene.Quality.Detailed)
+    {
+        auto* Clouds = AddSource<UVolumetricCloudComponent>(Scene);
+        Clouds->SetLayerBottomAltitude(2.4f);
+        Clouds->SetLayerHeight(5.2f);
+        Clouds->SetViewSampleCountScale(Scene.Quality.Cinematic ? .8f : .45f);
+        Clouds->SetReflectionViewSampleCountScale(.35f);
+        Clouds->SetShadowViewSampleCountScale(.42f);
+        Clouds->SetShadowReflectionViewSampleCountScale(.25f);
+        Clouds->RegisterComponent();
+    }
     Sky = AddSource<USkyLightComponent>(Scene);
     Sky->SetRealTimeCaptureEnabled(true);
     Sky->bLowerHemisphereIsBlack = true;
@@ -66,6 +78,8 @@ Light::Light(Fabric& SceneIn, UCameraComponent* Frame) : Scene(SceneIn), Lens(Fr
     Fog->SetFogMaxOpacity(.84f);
     Fog->SetFogDensity(.006f);
     Fog->SetFogHeightFalloff(.16f);
+    Fog->SetSecondFogHeightFalloff(1.7f);
+    Fog->SetSecondFogHeightOffset(104.f);
     Fog->SetVolumetricFog(true);
     Fog->SetVolumetricFogDistance(28000.f);
     Fog->SetVolumetricFogScatteringDistribution(.42f);
@@ -103,15 +117,24 @@ Light::Light(Fabric& SceneIn, UCameraComponent* Frame) : Scene(SceneIn), Lens(Fr
     Post.bOverride_LensFlareIntensity = true;
     Post.LensFlareIntensity = 0.f;
     Post.bOverride_AmbientOcclusionIntensity = true;
-    Post.AmbientOcclusionIntensity = 1.f;
+    Post.AmbientOcclusionIntensity = Scene.Quality.Detailed ? 1.13f : .92f;
     Post.bOverride_AmbientOcclusionRadius = true;
-    Post.AmbientOcclusionRadius = 103.f;
+    Post.AmbientOcclusionRadius = Scene.Quality.Detailed ? 68.f : 103.f;
     Post.bOverride_AmbientOcclusionRadiusInWS = true;
     Post.AmbientOcclusionRadiusInWS = true;
     Post.bOverride_ScreenSpaceReflectionIntensity = true;
     Post.ScreenSpaceReflectionIntensity = 100.f;
     Post.bOverride_ScreenSpaceReflectionQuality = true;
-    Post.ScreenSpaceReflectionQuality = 86.f;
+    Post.ScreenSpaceReflectionQuality = Scene.Quality.Detailed ? 90.f : 67.f;
+    if (Scene.Quality.Lumen)
+    {
+        Post.bOverride_DynamicGlobalIlluminationMethod = true;
+        Post.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::Lumen;
+        Post.bOverride_ReflectionMethod = true;
+        Post.ReflectionMethod = EReflectionMethod::Lumen;
+        Post.bOverride_LumenSceneLightingUpdateSpeed = true;
+        Post.bOverride_LumenFinalGatherLightingUpdateSpeed = true;
+    }
     Post.bOverride_ColorContrast = true;
     Post.ColorContrast = FVector4(1., 1., 1., 1.062);
     Post.bOverride_ColorSaturation = true;
@@ -137,14 +160,14 @@ void Light::Lamp(V Position, float Radius, float Power, FLinearColor Hue, UScene
     Watts.Add(Power);
 }
 void Light::Beam(V From, V To, float Radius, float Candela, float Inner, float Outer, FLinearColor Hue,
-                 USceneComponent* Parent)
+                 USceneComponent* Parent, bool Shadow)
 {
     auto* Source = AddSource<USpotLightComponent>(Scene);
     if (Parent)
         Source->SetupAttachment(Parent);
     Source->SetRelativeLocationAndRotation(From, (To - From).Rotation());
     Source->SetLightColor(Hue, false);
-    Source->SetCastShadows(false);
+    Source->SetCastShadows(Scene.Quality.Detailed && Shadow);
     Source->SetIntensityUnits(ELightUnits::Candelas);
     Source->SetAttenuationRadius(Radius);
     Source->SetInnerConeAngle(Inner);
@@ -198,9 +221,12 @@ void Light::ValleyNight(const Library& Beyond, const Placement& DistrictParts)
         }
         else if (Id == TEXT("GroveFerry"))
         {
+            FerryStart = Lamps.Num();
+            Lamp(Point(0., -1.68, .87), 140.f, 4.f, Brass, Car);
             Lamp(Point(0., 1.09, 2.19), 346.f, 8.f, Brass, Car);
             Lamp(Point(0., -.61, 2.15), 295.f, 5.f, Linen, Car);
-            Beam(Point(0., -2.54, 2.22), Point(0., -9.74, -.12), 1600.f, 149.f, 9.f, 24.f, Linen, Car);
+            Beam(Point(0., -3.15, .55), Point(0., -9.74, -.12), 1600.f, 149.f, 9.f, 24.f, Linen, Car);
+            FerryEnd = Lamps.Num();
         }
     }
     for (double X : {-41.9, -37.5, -33.1})
@@ -227,6 +253,7 @@ void Light::ValleyNight(const Library& Beyond, const Placement& DistrictParts)
 
 void Light::District(Library* Beyond, const Placement& DistrictParts, int32 Id)
 {
+    Scene.Quality.SetDistrict(Id);
     Lamp(Point(-30.70, -10.04, 2.50), 392.f, 247.f, FLinearColor(.96f, .71f, .42f));
     if (Id != 2)
     {
@@ -241,9 +268,9 @@ void Light::District(Library* Beyond, const Placement& DistrictParts, int32 Id)
             Lamp(Point(18.64 + (I - 2) * 2.144, 17.844, 2.241 + (I % 2) * .124), 215.f, 66.f, Apricot);
         // Concealed wall washers, set back from the spines and lettering.
         for (double X : {-6.1, -3.1, 0., 3.1, 6.1})
-            Beam(Point(X, 19.02, 4.12), Point(X, 20.30, 2.55), 455, 134, 24, 55, Apricot);
+            Beam(Point(X, 19.02, 4.12), Point(X, 20.30, 2.55), 455, 134, 24, 55, Apricot, nullptr, X == 0.);
         for (double X : {15.2, 18.64, 22.08})
-            Beam(Point(X, 19.31, 3.69), Point(X, 20.58, 2.12), 347, 99, 22, 57, Apricot);
+            Beam(Point(X, 19.31, 3.69), Point(X, 20.58, 2.12), 347, 99, 22, 57, Apricot, nullptr, X == 18.64);
         // Low grazing light at the roots brings out the fissures in the bark.
         for (const V& At : {Point(-16.24, .59, 0.), Point(-14.27, 4.23, 0.), Point(-10.23, 1.52, 0.)})
             Beam(At + V(-83., 112., 72.), At + V(-24., 41., 347.), 721, 197, 15, 41, Apricot);
@@ -262,7 +289,7 @@ void Light::District(Library* Beyond, const Placement& DistrictParts, int32 Id)
                 break;
             auto* Mast = AddSource<USpotLightComponent>(Scene);
             Mast->SetRelativeTransform(P->Location);
-            Mast->SetCastShadows(false);
+            Mast->SetCastShadows(Scene.Quality.Detailed && (I == 2 || I == 3));
             Mast->SetLightColor(I % 3 ? Ice : FLinearColor(1.f, .92f, .77f));
             Mast->SetIntensityUnits(ELightUnits::Candelas);
             Mast->SetIntensity(0.f);
@@ -309,7 +336,7 @@ void Light::District(Library* Beyond, const Placement& DistrictParts, int32 Id)
             const double Y = 12. * I - 6.;
             if (Y > 30. && Y < 126.)
                 continue;
-            Beam(Point(44.24, Y, 7.48), Point(43.58, Y, 3.54), 875, 49, 25, 72, Gold);
+            Beam(Point(44.24, Y, 7.48), Point(43.58, Y, 3.54), 875, 49, 25, 72, Gold, nullptr, I == 0);
         }
         for (int I = 0; I < Beyond->Nodes.Num(); ++I)
             if (Beyond->Nodes[I].Name == TEXT("HarborExpress") && DistrictParts.Pivots.IsValidIndex(I) &&
@@ -375,6 +402,14 @@ void Light::District(Library* Beyond, const Placement& DistrictParts, int32 Id)
     }
     PriorMap = -1;
 }
+void Light::SetFerryLights(int Mode)
+{
+    if (Mode != FerryMode)
+    {
+        FerryMode = Mode;
+        PriorTime = -900.;
+    }
+}
 void Light::Update(double Seconds, double Time, int32 Map, double Range)
 {
     auto* Surface = Scene.Finish(TEXT("Finish"));
@@ -395,13 +430,29 @@ void Light::Update(double Seconds, double Time, int32 Map, double Range)
         // depth range. Keep the finer near splits when looking down an
         // aisle or at a desk. Use the same distance bands for reflections.
         Sun->SetDynamicShadowCascades(Range > 10800. ? 2 : Range > 1600. ? 3 : 4);
-        Lens->PostProcessSettings.ScreenSpaceReflectionQuality = Range > 10800. ? 55.f : 86.f;
+        Lens->PostProcessSettings.ScreenSpaceReflectionQuality = Range > 10800.           ? 55.f
+                                                                 : Scene.Quality.Detailed ? 90.f
+                                                                                          : 67.f;
         // Spend the fog depth slices on the sunlit aisles at walking height.
         Fog->SetVolumetricFogDistance(Range > 10800. ? 28000.f : 12600.f);
         Sun->SetCascadeDistributionExponent(Range > 10800 ? .64f : 1.75f);
         ShadowRange = Target;
     }
-    if (FMath::Abs(Time - PriorTime) < .00024 && Map == PriorMap)
+    const double Change = FMath::Abs(Time - PriorTime);
+    if (Scene.Quality.Lumen)
+    {
+        // A time jump can leave daylight in a dark room for several seconds.
+        // Retire that history faster, including when scene time is paused.
+        if (Map != PriorMap || (Change > .25 && Change < 23.75))
+            RelightFrames = 90;
+        if (RelightFrames > 0)
+        {
+            const float Speed = 1.f + 3.f * FMath::SmoothStep(0.f, 40.f, float(--RelightFrames));
+            Lens->PostProcessSettings.LumenSceneLightingUpdateSpeed = Speed;
+            Lens->PostProcessSettings.LumenFinalGatherLightingUpdateSpeed = Speed;
+        }
+    }
+    if (Change < .00024 && Map == PriorMap)
         return;
     PriorTime = Time;
     PriorMap = Map;
@@ -434,8 +485,9 @@ void Light::Update(double Seconds, double Time, int32 Map, double Range)
                                   Day));
     Sky->SetLowerHemisphereColor(
         FMath::Lerp(FLinearColor(.054f, .062f, .138f), FLinearColor(.344f, .322f, .281f), float(Day)));
-    Ground->SetIntensity(.117 + (Map == 0 ? .23 : .39) * Day);
-    Fill->SetIntensity(.211 + (Map == 0 ? .27 : .365) * Day);
+    const double Bounce = Scene.Quality.Lumen ? .52 : 1.;
+    Ground->SetIntensity(Bounce * (.117 + (Map == 0 ? .23 : .39) * Day));
+    Fill->SetIntensity(Bounce * (.211 + (Map == 0 ? .27 : .365) * Day));
     Fill->SetLightColor(FMath::Lerp(FLinearColor(.45f, .68f, .98f), FLinearColor(.49f, .74f, 1.f), float(Day)),
                         false);
     Ground->SetLightColor(FMath::Lerp(FLinearColor(.49f, .65f, 1.f), FLinearColor(1.f, .79f, .54f), float(Day)),
@@ -447,6 +499,10 @@ void Light::Update(double Seconds, double Time, int32 Map, double Range)
     Sky->SetIntensity(FMath::Lerp(1.31, Wet ? 1.21 : Map == 0 ? .77 : .93, Day));
     Sky->SetLightColor(FMath::Lerp(FLinearColor(.54f, .92f, 1.f), FLinearColor(.48f, .78f, 1.f), float(Day)));
     Fog->SetFogDensity(Wet ? .021f : Dunes ? .012f : Map == 0 ? .024f : .015f);
+    // Keep the morning mist low enough to leave the upper canopy clear.
+    const double Dawn = FMath::SmoothStep(4.5, 6.4, Time) * (1. - FMath::SmoothStep(6.6, 9.5, Time));
+    Fog->SetSecondFogDensity((Wet ? .011 : 0.) + (Dunes ? .006 : Map == 0 ? .038 : .024) * Dawn);
+    Fog->SetStartDistance(FMath::Lerp(1810., 660., Dawn));
     Fog->SetFogInscatteringColor(
         FMath::Lerp(FLinearColor(.015f, .024f, .075f), FLinearColor(.57f, .54f, .52f), float(Day)));
     Lens->PostProcessSettings.AutoExposureBias = FMath::Lerp(.33, Wet ? -.35 : -.51, Day);
@@ -454,7 +510,8 @@ void Light::Update(double Seconds, double Time, int32 Map, double Range)
     {
         const double Level = I < FloorCount ? FMath::Lerp((I < 8 ? .128 : .107), (I < 8 ? .113 : .061), Day)
                                             : 1. - FMath::SmoothStep(.1, .99, Day);
-        Lamps[I]->SetIntensity(Watts[I] * Level);
+        const bool Override = I >= FerryStart && I < FerryEnd && FerryMode >= 0;
+        Lamps[I]->SetIntensity(Watts[I] * (Override ? FerryMode : Level));
     }
     Surface->SetScalarParameterValue(TEXT("Light"), .87 + .71 * Day);
     Surface->SetScalarParameterValue(TEXT("Wet"), Wet ? 1. : .05);

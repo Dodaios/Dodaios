@@ -20,6 +20,7 @@
         <div id="reticle" hidden></div>
       </div>
       <div id="hud" hidden>
+        <section id="flight" hidden></section>
         <header id="north">
           <div class="strip air">
             <button
@@ -77,6 +78,9 @@
           <div class="strip air" id="transport">
             <button type="button" id="pause" data-action="pause" data-tip="pause">
               <i data-icon="pause"></i>
+            </button>
+            <button type="button" id="helmView" data-action="helmView" data-tip="helmView" hidden>
+              <i data-icon="tour"></i>
             </button>
             <button type="button" id="speed" data-action="speed" data-tip="speed">1×</button>
             <div class="vline"></div>
@@ -139,9 +143,12 @@
             <button type="button" class="primary" data-action="start" id="start" disabled>
               <span id="startText"></span><i data-icon="arrow"></i>
             </button>
-            <button type="button" id="options" data-action="quality" class="quiet" hidden>
-              <i data-icon="display"></i><span></span>
-            </button>
+            <div id="renderSettings">
+              <button type="button" id="options" data-action="quality" class="quiet" hidden>
+                <i data-icon="display"></i><span></span>
+              </button>
+              <select id="gateProfile" hidden></select>
+            </div>
           </div>
           <p id="explain" aria-live="polite"></p>
           <div id="quitPanel" role="group" aria-labelledby="quitMessage" hidden>

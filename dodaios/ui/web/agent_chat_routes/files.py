@@ -132,7 +132,8 @@ async def attach_files(
 def _attachment_rows(folder: str, found: list[Any]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for item in found:
-        row = item.to_dict()
+        # Each file says where it lies: a new thread can end up in a worktree without it.
+        row = {**item.to_dict(), "folder": folder}
         # An image still being read in the background tells the composer to
         # poll /attachments/analysis for the finished description.
         status, _reading = chat_attachments.pending_analysis(folder, item.reference)
@@ -374,6 +375,8 @@ async def _send_snapshot(
     d["running"] = _r._reported_running(svc, session_id)
     d["pending_approvals"] = svc.pending_approvals(session_id)
     d["pending_questions"] = svc.pending_questions(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
     # A long history can be many megabytes. Keep the same text frame as
     # send_json, without serializing every tool result on the serving loop.
     snapshot = await asyncio.to_thread(
@@ -383,6 +386,12 @@ async def _send_snapshot(
         ensure_ascii=False,
     )
     await ws.send_text(snapshot)
+    # A resumed cursor can already include the launch. Deliver tails as live
+    # frames, after all pages, without advancing the durable event sequence.
+    previews = getattr(svc.store, "tool_previews", None)
+    if d["running"] and previews is not None:
+        for event in await asyncio.to_thread(previews, session_id):
+            await ws.send_json({"type": "event", "event": event})
     return last_seq
 
 

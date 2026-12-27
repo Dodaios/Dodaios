@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { useIdeThreadsStore } from "@/store/ideThreads";
+import { notePlace, registerPlacePart } from "@/store/viewHistory";
 import type { SubagentStatus } from "@/components/agentchat/reduce";
 
 /**
@@ -75,3 +77,19 @@ export const useThreadSubagentsStore = create<ThreadSubagentsState>((set, get) =
 export function openSubagentOf(open: ThreadSubagentsState["open"], sessionId: string | null): string | null {
   return open && sessionId && open.sessionId === sessionId ? open.id : null;
 }
+
+const mainThread = () => useIdeThreadsStore.getState().selection.sessionId;
+
+/** The sub-agent shown in place of the main column's thread, for Back. */
+registerPlacePart<string | null>({
+  name: "ide-subagent",
+  window: "agentic-ide",
+  read: () => openSubagentOf(useThreadSubagentsStore.getState().open, mainThread()),
+  show: (id) => {
+    const sessionId = mainThread();
+    if (sessionId) useThreadSubagentsStore.getState().openAgent(sessionId, id);
+  },
+});
+useThreadSubagentsStore.subscribe((state, previous) => {
+  if (state.open !== previous.open) notePlace();
+});

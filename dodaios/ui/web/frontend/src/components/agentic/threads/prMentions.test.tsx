@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   PR_DRAG_MIME,
@@ -12,12 +12,10 @@ import {
   prMentionsToLinks,
   prepareDroppedPrMention,
   readPullRequestDrag,
-  rememberPullRequestStates,
   splitPullRequestLinks,
   type PullRequestDragPayload,
 } from "./prMentions";
-import { MagicWordText, SentTextWithPullRequests } from "./MagicWordText";
-import { PULL_REQUEST_TONE } from "../pullRequestTone";
+import { MagicWordText } from "./MagicWordText";
 
 afterEach(cleanup);
 
@@ -120,30 +118,5 @@ describe("sidebar pull request drag and inline mentions", () => {
     const dt = fakeDataTransfer();
     dt.setData(PR_DRAG_MIME, "{bad json");
     expect(readPullRequestDrag(dt)).toBeNull();
-  });
-
-  it("renders sent PR chips with their real live GitHub state colour and updates reactively", () => {
-    rememberPullRequestStates([
-      { repo: "Dodaios/Dodaios", number: 2475, state: "open" },
-      { repo: "Dodaios/Dodaios", number: 2465, state: "closed" },
-    ]);
-    render(
-      <SentTextWithPullRequests
-        text="[PR #2475](https://github.com/Dodaios/Dodaios/pull/2475) [PR #2465](https://github.com/Dodaios/Dodaios/pull/2465) What about these two?"
-        magic={false}
-      />,
-    );
-    const openChip = screen.getByTestId("sent-pr-link-2475");
-    const closedChip = screen.getByTestId("sent-pr-link-2465");
-    expect(openChip.getAttribute("data-pr-state")).toBe("open");
-    expect(closedChip.getAttribute("data-pr-state")).toBe("closed");
-    expect(openChip.querySelector("svg")?.getAttribute("class")).toContain(PULL_REQUEST_TONE.open);
-    expect(closedChip.querySelector("svg")?.getAttribute("class")).toContain(PULL_REQUEST_TONE.closed);
-
-    act(() => {
-      rememberPullRequestStates([{ repo: "Dodaios/Dodaios", number: 2475, state: "merged" }]);
-    });
-    expect(openChip.getAttribute("data-pr-state")).toBe("merged");
-    expect(openChip.querySelector("svg")?.getAttribute("class")).toContain(PULL_REQUEST_TONE.merged);
   });
 });

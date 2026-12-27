@@ -358,7 +358,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
             if (provider) setEffectiveProvider(provider);
             setState("connected");
             setNotice("");
-            setVoice("listening");
+            setVoice("listening", { provider, model: typeof payload.model === "string" ? payload.model : "" });
           } else if (status === "provider_fallback") {
             // The call just moved to a DIFFERENT provider family — which can
             // mean different billing. Saying nothing here is an AP-22

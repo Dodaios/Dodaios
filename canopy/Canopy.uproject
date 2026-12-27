@@ -10,6 +10,7 @@
       "LoadingPhase": "Default"
     }
   ],
+  "DisableEnginePluginsByDefault": true,
   "Plugins": [
     {
       "Name": "PixelStreaming2",
@@ -20,24 +21,33 @@
       "Enabled": true
     },
     {
-      "Name": "PythonScriptPlugin",
+      "Name": "EnhancedInput",
       "Enabled": true
     },
     {
-      "Name": "AndroidFileServer",
-      "Enabled": false
+      "Name": "Cascade",
+      "Enabled": true
     },
     {
-      "Name": "Fab",
-      "Enabled": false
+      "Name": "PythonScriptPlugin",
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
     },
     {
-      "Name": "ModelingToolsEditorMode",
-      "Enabled": false
+      "Name": "TextureFormatOodle",
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
     },
     {
-      "Name": "OpenImageDenoise",
-      "Enabled": false
+      "Name": "SequencerScripting",
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
     }
   ]
 }

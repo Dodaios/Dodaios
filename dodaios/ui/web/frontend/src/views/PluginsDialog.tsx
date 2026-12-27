@@ -7,6 +7,7 @@ import { PluginsView } from "@/views/PluginsView";
 import { SkillsView } from "@/views/SkillsView";
 import { McpsView } from "@/views/McpsView";
 import { ExtensionsSidebar } from "@/views/plugins/ExtensionsSidebar";
+import { useNavState } from "@/store/viewHistory";
 
 /** The Extensions modal (Plugins, MCPs & Skills) floating over the dimmed app. */
 export type PluginArea = "plugins" | "mcps" | "skills";
@@ -30,7 +31,7 @@ export function PluginsDialog({
   const current = onAreaChange ? area : ownArea;
   // The open plugin page lives here, not in the plugin view: the sidebar's
   // installed list opens it from any area.
-  const [pluginId, setPluginId] = useState<string | null>(() => takePluginFocus());
+  const [pluginId, setPluginId] = useNavState<string | null>("plugins", "plugins-open", () => takePluginFocus());
   // Bumped when "Plugins" is chosen in the sidebar, so the directory returns
   // to its home page instead of staying wherever it was left.
   const [directoryVisit, setDirectoryVisit] = useState(0);

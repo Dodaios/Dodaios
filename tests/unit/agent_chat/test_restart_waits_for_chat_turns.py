@@ -14,8 +14,13 @@ from dodaios.agent_chat.store import AgentChatStore
 
 
 @pytest.fixture
-def chat(tmp_path):
+def chat(tmp_path, monkeypatch):
     service = AgentChatService(AgentChatStore(":memory:"))
+    monkeypatch.setattr(turn_host_client, "_client", SimpleNamespace(connected=True, host_pid=42))
+    state = {"pid": 42, "proto": turn_host_client.PROTOCOL_VERSION, "port": 1, "token": "test"}
+    monkeypatch.setattr(turn_host_client, "_read_state", lambda path: state)
+    monkeypatch.setattr(turn_host_client, "_host_alive", lambda state: True)
+    monkeypatch.setattr(turn_host_client, "live_turn_ids", lambda: {"hosted"})
     yield service
     service.store.close()
 
@@ -27,7 +32,8 @@ def _working(
     session = service.store.create_session(
         provider=provider, model="m", effort="", cwd=str(tmp_path), surface=surface
     )
-    run = service_mod._Running("turn", asyncio.Event())
+    hosted = surface == "agent" or (surface == "jarvis" and provider == "antigravity")
+    run = service_mod._Running("hosted" if hosted else "local", asyncio.Event())
     run.setup_task = None
     service._running[session.session_id] = run
     return session.session_id
@@ -61,6 +67,21 @@ async def test_without_a_turn_host_a_thread_turn_runs_in_this_process(
 ):
     monkeypatch.setattr(turn_host_client, "host_available", lambda: False)
     thread = _working(chat, "agent", tmp_path)
+    assert chat.turns_a_restart_would_end() == [thread]
+
+
+async def test_auto_restart_waits_if_the_next_app_cannot_find_the_same_host(
+    chat, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(turn_host_client, "host_available", lambda: True)
+    thread = _working(chat, "agent", tmp_path)
+    assert chat.turns_a_restart_would_end() == []
+    monkeypatch.setattr(turn_host_client, "_host_alive", lambda state: False)
+    assert chat.turns_a_restart_would_end() == [thread]
+    monkeypatch.setattr(turn_host_client, "_host_alive", lambda state: True)
+    monkeypatch.setattr(turn_host_client._client, "host_pid", 43)
+    assert chat.turns_a_restart_would_end() == [thread]
+    monkeypatch.setattr(turn_host_client, "_client", None)
     assert chat.turns_a_restart_would_end() == [thread]
 
 

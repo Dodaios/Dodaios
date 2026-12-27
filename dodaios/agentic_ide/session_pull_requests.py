@@ -7,6 +7,9 @@ other people's pull requests.
 A later thread can also push to an existing pull request. Its landing receipt
 must identify the actual remote, branch and number, verified against GitHub.
 Reading a pull request or approving it is not such a push.
+
+A forked session starts with a copy of its source's calls. The pull requests
+named there become its own once it goes on with one of them (:func:`_continued`).
 """
 
 from __future__ import annotations
@@ -23,7 +26,13 @@ from typing import Any
 from loguru import logger
 
 from dodaios.agentic_ide import github_link
-from dodaios.agentic_ide.session_calls import ToolRun, commands, runs_landing, tool_runs
+from dodaios.agentic_ide.session_calls import (
+    ToolRun,
+    commands,
+    git_calls,
+    runs_landing,
+    tool_runs,
+)
 
 _REPO = r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+"
 _NUMBER = r"[1-9]\d{0,8}"
@@ -40,6 +49,20 @@ _PUSH = re.compile(
 #: its name, is not running it.
 _OPENING = re.compile(r"""\bgh(?:\.exe)?["']?\s+pr\s+create\b""", re.I)
 _OPENING_TOOL = re.compile(r"create[-_ ]?pull[-_ ]?request", re.I)
+#: What a landing that ran in the background left in its log.
+_LOGGED_PUSH = re.compile(
+    r"([0-9a-f]{4,64}\.\.[0-9a-f]{4,64})[ \t]+HEAD -> (\S+)[ \t]*\n+"
+    rf"(?:Draft )?PR #({_NUMBER}) updated\b"
+)
+#: Git's own line about a commit: ``[branch 1234abc] subject``.
+_COMMITTED = re.compile(r"^\[(\S+) [0-9a-f]{7,64}\] ", re.MULTILINE)
+_APPROVING = re.compile(r"\bagent_land\.py\b[^\n;|&]*\s--approve\b")
+_APPROVED = re.compile(rf"^PR #({_NUMBER}) joins the merge queue\b", re.MULTILINE)
+_MERGING = re.compile(
+    rf"""\bgh(?:\.exe)?["']?\s+pr\s+(?:merge|ready)\s+(?:https://\S+/pull/)?({_NUMBER})\b""", re.I
+)
+_MERGING_TOOL = re.compile(r"merge[-_ ]?pull[-_ ]?request", re.I)
+_NUMBER_KEYS = ("pull_number", "pullNumber", "pr_number")
 #: How long after such a command went to the background a later call may still
 #: print its address. Tests that run first can take most of this.
 _BACKGROUND_S = 3600
@@ -154,6 +177,71 @@ def _from_calls(
                 openings.append(run.called_at)
 
 
+def _pushes(run: ToolRun) -> set[tuple[str, str, int]]:
+    """The pushes to a pull request this output reports: commits, branch and number."""
+    if "HEAD -> " not in run.output:
+        return set()
+    found = _LOGGED_PUSH.findall(run.output.replace("\r", ""))
+    return {(commits, branch, int(number)) for commits, branch, number in found}
+
+
+def _committed(run: ToolRun) -> set[str]:
+    """The branches this call committed to."""
+    branches = set(_COMMITTED.findall(run.output))
+    if branches and any(
+        args[:1] == ["commit"]
+        for command in commands(run, "", looking_for="commit")
+        for _, args, _ in git_calls(command.text, None)
+    ):
+        return branches
+    return set()
+
+
+def _finished(run: ToolRun) -> set[int]:
+    """The pull requests this call marked ready, approved or merged."""
+    if run.is_error:
+        return set()
+    if _MERGING_TOOL.search(run.tool):
+        named = {str(run.arguments.get(key)) for key in _NUMBER_KEYS}
+        return {int(number) for number in named if re.fullmatch(_NUMBER, number)}
+    numbers: list[str] = []
+    for command in commands(run, "", looking_for="gh"):
+        numbers += _MERGING.findall(command.text)
+        if _APPROVING.search(command.text):
+            numbers += _APPROVED.findall(run.output.replace("\r", ""))
+    return {int(number) for number in numbers}
+
+
+def _continued(copied: list[dict[str, Any]], runs: list[ToolRun]) -> Iterator[Mention]:
+    """The pull requests of a fork's source that the fork itself went on with.
+
+    ``copied`` is the source's record up to the fork, ``runs`` the fork's own
+    calls. A push or a commit counts for the pull request GitHub knows under
+    that branch. Marking one ready or merging it names no branch, so it counts
+    only if the source opened or published it. Copied calls alone never count:
+    a fork may turn to something else entirely.
+    """
+    inherited = mentions(copied) if copied else []
+    if not inherited:
+        return
+    # A log may still show a push the source had already seen.
+    known = {push for run in tool_runs(copied) for push in _pushes(run)}
+    commits: dict[str, float] = {}
+    for run in runs:
+        commits.update(dict.fromkeys(_committed(run), run.ended_at))
+        finished = _finished(run)
+        pushed = {(number, branch) for _, branch, number in _pushes(run) - known}
+        for item in inherited:
+            if item.number in finished:
+                yield item
+            for number, branch in pushed:
+                if number == item.number:
+                    yield Mention(item.repo, number, (), ((branch, run.ended_at),))
+    if commits:
+        for item in inherited:
+            yield Mention(item.repo, item.number, (), tuple(commits.items()))
+
+
 def _from_answers(events: Iterable[dict[str, Any]], not_before: float) -> Iterator[_Found]:
     """Addresses in the answer of a turn whose CLI records no tool calls.
 
@@ -181,8 +269,7 @@ def _from_answers(events: Iterable[dict[str, Any]], not_before: float) -> Iterat
 
 def mentions(events: list[dict[str, Any]], *, not_before: float = 0) -> list[Mention]:
     """The pull requests a record names, with when each must have been opened."""
-    runs = tool_runs(events, not_before=not_before)
-    return merged([*_from_calls(runs), *_from_answers(events, not_before)])
+    return extract_evidence(events, not_before=not_before)[0]
 
 
 def extract_evidence(
@@ -195,11 +282,14 @@ def extract_evidence(
     log, and sub-agents) so a background PR-opening command recorded in one
     source still pairs with its receipt printed in another.
     """
-    runs = tool_runs(events, not_before=not_before)
+    runs = list(tool_runs(events, not_before=not_before))
+    copied = [event for event in events if (event.get("ts_ms") or 0) < not_before * 1000]
     openings: list[float] = []
     singles: list[_Found] = []
     receipts = _from_calls(runs, openings=openings, singles=singles)
-    found_mentions = merged([*receipts, *_from_answers(events, not_before)])
+    found_mentions = merged(
+        [*receipts, *_from_answers(events, not_before), *_continued(copied, runs)]
+    )
     return found_mentions, tuple(openings), tuple(singles)
 
 

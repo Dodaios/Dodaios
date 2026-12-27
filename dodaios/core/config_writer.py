@@ -2176,6 +2176,7 @@ _VOICES_FOR_PROVIDER: dict[str, frozenset[str]] = {
             "vits-piper-es_ES-davefx-medium",
             "vits-piper-es_ES-sharvard-medium",
             "vits-piper-pt_PT-tugao-medium",
+            "vits-piper-fr_FR-siwis-medium",
         }
     ),
     "kokoro-local": KOKORO_VOICE_IDS,

@@ -45,21 +45,29 @@ export function ReadAloudButton({ id, text, sessionId }: { id: string; text: str
   const t = useT();
   const { phase, error } = useReadAloud(id);
   const active = phase === "loading" || phase === "playing" || phase === "paused";
-  const label = phase === "error" ? fill(t("thread_turn.read_aloud_failed"), { error })
+  const reason = error === "empty" ? t("thread_turn.read_aloud_empty")
+    : error === "limit" ? t("thread_turn.read_aloud_limit")
+      : error === "access" ? t("thread_turn.read_aloud_access")
+        : error === "playback" ? t("thread_turn.read_aloud_playback")
+          : t("thread_turn.read_aloud_voice");
+  const label = phase === "error" ? fill(t("thread_turn.read_aloud_failed"), { error: reason })
     : phase === "loading" ? t("thread_turn.stop_reading")
       : phase === "playing" ? t("thread_turn.pause_reading")
         : phase === "paused" ? t("thread_turn.resume_reading")
           : t("thread_turn.read_aloud");
-  return <button type="button" aria-label={label} title={label} aria-pressed={active} data-testid="thread-read-aloud" data-phase={phase ?? "idle"}
-    onClick={() => { void toggleReadAloud(id, text, { sessionId }); }}
-    className={cn("rounded p-1 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-      phase === "error" ? "text-destructive" : active ? "text-foreground" : "text-muted-foreground")}>
-    {phase === "loading" ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      : phase === "playing" ? <Pause className="h-3.5 w-3.5" />
-        : phase === "paused" ? <Play className="h-3.5 w-3.5 fill-current" />
-          : phase === "error" ? <VolumeX className="h-3.5 w-3.5" />
-            : <Volume2 className="h-3.5 w-3.5" />}
-  </button>;
+  return <>
+    <button type="button" aria-label={label} title={label} aria-pressed={active} data-testid="thread-read-aloud" data-phase={phase ?? "idle"}
+      onClick={() => { void toggleReadAloud(id, text, { sessionId }); }}
+      className={cn("rounded p-1 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        phase === "error" ? "text-destructive" : active ? "text-foreground" : "text-muted-foreground")}>
+      {phase === "loading" ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        : phase === "playing" ? <Pause className="h-3.5 w-3.5" />
+          : phase === "paused" ? <Play className="h-3.5 w-3.5 fill-current" />
+            : phase === "error" ? <VolumeX className="h-3.5 w-3.5" />
+              : <Volume2 className="h-3.5 w-3.5" />}
+    </button>
+    {phase === "error" && <span role="alert" className="order-last min-w-0 text-destructive">{label}</span>}
+  </>;
 }
 
 export interface ForkTurnOptions {
@@ -440,9 +448,7 @@ export function TurnDiffButton({
                 {t("thread_turn.turn_diff_title")}
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-xs text-muted-foreground">
-                {diff
-                  ? fill(t("thread_turn.turn_diff_files_count"), { count: String(diff.files.length) })
-                  : t("thread_turn.view_turn_diff")}
+                {t("thread_turn.time_legacy")}
               </Dialog.Description>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import dodaios_harness, speed_access
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.approval_bridge import approval_ref
 from dodaios.agent_chat.effort import (
@@ -40,6 +40,7 @@ from dodaios.agent_chat.questions import (
     recommended_answer,
 )
 from dodaios.agent_chat.runner_api import TurnHandle
+from dodaios.agent_chat.runner_cli.activity_stops import ActivityStops
 from dodaios.agent_chat.runner_cli.agy import (
     _agy_effective_effort,
     _agy_model_ladder,
@@ -104,7 +105,6 @@ from dodaios.agent_chat.runner_cli.titles import (
     _finish_cli_title,
     _sync_cli_title,
 )
-from dodaios.agent_chat.speed import apply_speed
 from dodaios.agent_chat.usage_watch import TurnTelemetry, configure_state_telemetry
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -192,6 +192,9 @@ class _Outcome:
     #: ``error`` is a tool's output or the CLI's stderr, not the CLI's own
     #: words: a 429 a tool hit is not the model's limit.
     tool_error: bool = False
+    #: ... and it is the stderr of a CLI that failed: for some CLIs the only
+    #: place that names a lost connection (``network_resume``).
+    from_stderr: bool = False
 
     def merged_with(self, later: _Outcome) -> _Outcome:
         """Combine usage, cost, and vendor session across a resumed run."""
@@ -209,6 +212,7 @@ class _Outcome:
             later.vendor_session or self.vendor_session,
             later.limit,
             later.tool_error,
+            later.from_stderr,
         )
 
 
@@ -228,18 +232,20 @@ def _note_lead_input(
     if record is None or record.session_id != session_id:
         return  # not a lead turn, or another chat's run started from inside one
     try:
-        record.planned(
-            lead_model_input(
-                runner=runner,
-                model=model,
-                effort=effort,
-                prompt=prompt,
-                identity=identity,
-                resume=resume,
-                tools="--mcp-config" in plan.argv,
-            ),
+        planned = lead_model_input(
+            runner=runner,
+            model=model,
+            effort=effort,
+            prompt=prompt,
+            identity=identity,
             resume=resume,
+            tools="--mcp-config" in plan.argv,
         )
+        # The lines under the message are the ones this CLI is handed.
+        from dodaios.memory.vault.attached import record_sent_prompt
+
+        record_sent_prompt(planned.system, planned.message, source="cli")
+        record.planned(planned, resume=resume)
     except Exception:  # noqa: BLE001 - the record is best effort, never the turn's problem
         log.debug("agent chat: lead turn input not recorded", exc_info=True)
 
@@ -273,55 +279,6 @@ def _runner_plan_kwargs(handle: TurnHandle, runner: str) -> dict[str, Any]:
 
         return {"turn_id": handle.turn_id, "thread": DevinThreadSettings(handle)}
     return {}
-
-
-async def _turn_model_ladder(
-    runner: str, session: Any, placement: Any, handle: Any
-) -> list[str] | tuple[str, ...] | None:
-    """Check the selected coding-thread model against the launching account's catalog."""
-    model_ladder: list[str] | tuple[str, ...] | None = None
-    if runner == "codex-cli" and placement is None:
-        models = await asyncio.to_thread(
-            _rc.read_codex_models, required_model=session.model
-        )
-        if session.model and (
-            models is None or not any(row["id"] == session.model for row in models)
-        ):
-            if models is not None and getattr(session, "surface", "") == "agent":
-                raise CliUnavailable(
-                    f"The selected runner does not offer {session.model!r} for this "
-                    "account. Select an available model in the thread."
-                )
-            log.warning(
-                "agent chat %s: model %r is not in the Codex catalog; passing it on",
-                handle.turn_id,
-                session.model,
-            )
-        for row in models or []:
-            if row["id"] == session.model:
-                model_ladder = list(row.get("efforts", []))
-                break
-    if runner == "claude-cli":
-        from dodaios.agent_chat.catalog import claude_model_efforts
-
-        # Claude Code folds a level the model lacks on its own (Opus
-        # 4.6 runs ``--effort xhigh`` as high); fold it here first so
-        # the flag, the note below and the composer name one level.
-        model_ladder = claude_model_efforts(session.model)
-    if runner == "agy-cli" and placement is None:
-        # A chat can start before the model picker has loaded its catalog.
-        # Resolve the installed CLI's effort ladder off the event loop so
-        # newly available models keep the required model/effort pairing.
-        models = await asyncio.to_thread(_rc.read_agy_models_for_turn, session.model)
-        if session.model and getattr(session, "surface", "") == "agent":
-            from dodaios.agent_chat.runner_cli.agy import agy_lists
-
-            if _rc._agy_catalog_is_live() and not agy_lists(models, session.model):
-                raise CliUnavailable(
-                    f"The selected runner does not offer {session.model!r} for this "
-                    "account. Select an available model in the thread."
-                )
-    return model_ladder
 
 
 async def _maybe_run_async_cloud_turn(
@@ -405,6 +362,28 @@ async def _devin_restart_notice(handle: TurnHandle, restarted: bool) -> None:
     )
 
 
+async def _preflight_cli_turn(handle: TurnHandle, runner: str) -> _Outcome | None:
+    session = handle.session
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    remote = bool(getattr(session, "computer_id", ""))
+    speed = getattr(session, "speed", "")
+    if getattr(session, "provider", "") in OLLAMA_IDS and (remote or speed):
+        return _Outcome(
+            "error", "Ollama requires a local thread at standard speed.", {}, None, None
+        )
+    # The previous turn's CLI may still be shutting down after its answer.
+    if not await _await_lingering(session.session_id, getattr(handle, "cancel", None)):
+        return _Outcome("cancelled", None, {}, None, None)
+    if (
+        speed
+        and runner not in speed_access.OWN_TIER_RUNNERS
+        and (runner not in _PLANNERS or remote)
+    ):
+        return _Outcome("error", "Speed unavailable here. Select standard speed.", {}, None, None)
+    return None
+
+
 async def _run_cli_once(
     handle: TurnHandle,
     user_text: str,
@@ -415,10 +394,12 @@ async def _run_cli_once(
     bridge: Any | None = None,
 ) -> _Outcome:
     session = handle.session
-    # The previous turn's CLI may still be shutting down after its answer.
-    if not await _await_lingering(session.session_id, getattr(handle, "cancel", None)):
-        return _Outcome("cancelled", None, {}, None, None)
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
     from dodaios.agent_chat.runner_cli.devin import DevinTurnGuard
+
+    ollama = getattr(session, "provider", "") in OLLAMA_IDS
+    if blocked := await _preflight_cli_turn(handle, runner):
+        return blocked
 
     devin = DevinTurnGuard(handle, runner)
     if reason := await devin.sign_in_refusal() or devin.refusal():
@@ -469,13 +450,31 @@ async def _run_cli_once(
             "your workspace on the main computer.\n</jarvis_remote_context>\n\n" + user_text
         )
 
+    mcp_proxy_base: str | None = None
+    from dodaios.core.coding_plan import planned_session
+
+    if placement is None and _survives_restart(handle, identity):
+        from dodaios.agent_chat import turn_host_client
+
+        mcp_proxy_base = await turn_host_client.ensure_mcp_proxy(dodaios_harness.direct_base_url())
     try:
-        with cli_catalog_scope(
-            cwd=cwd,
-            ignore_user_config=identity is not None or bool(getattr(handle, "gateway_only", False)),
+        with (
+            dodaios_harness.use_mcp_base(mcp_proxy_base),
+            cli_catalog_scope(
+                cwd=cwd,
+                exact_account=bool(
+                    getattr(session, "account_id", "")
+                    and planned_session.get() == session.session_id
+                ),
+                ignore_user_config=identity is not None
+                or bool(getattr(handle, "gateway_only", False)),
+            ),
         ):
-            model_ladder = await _turn_model_ladder(runner, session, placement, handle)
-            plan: CliPlan
+            from dodaios.agent_chat.runner_cli.turn_models import prepare_turn_model
+
+            root, model_ladder = await prepare_turn_model(
+                runner, session, placement, handle, ollama
+            )
             if planner is None:
                 from dodaios.agent_chat.runner_acp import plan_runtime_turn
 
@@ -490,7 +489,7 @@ async def _run_cli_once(
             else:
                 if runner == "agy-cli":
                     model_ladder = _agy_model_ladder(session.model)
-                if runner == "custom-cli":
+                if ollama or runner == "custom-cli":
                     # No effort knob: the command line is the user's own.
                     effort = ""
                 elif identity is None and not (session.effort or "").strip():
@@ -533,22 +532,30 @@ async def _run_cli_once(
                     resume=resume,
                     identity=identity,
                 )
-                # The speed pick (Claude Code's fast mode, a Codex service
-                # tier) is one flag on top of any plan; see ``speed.py``.
-                apply_speed(plan.argv, runner, getattr(session, "speed", ""))
+                from dodaios.agent_chat.runner_cli.turn_models import apply_requested_speed
+
+                await apply_requested_speed(plan, runner, session, placement)
                 # A thread that plans may go on in "Bypass permissions".
                 allow_bypass_after_plan(plan.argv, runner, session)
                 if runner in _CLAUDE_CODE_RUNNERS:
+                    from dodaios.agent_chat.draft_cards import tell_claude_code as tell_drafts
                     from dodaios.agent_chat.thread_visuals import tell_claude_code
+                    from dodaios.agent_chat.turn_prompts import tell_claude_code as tell_next
 
                     # A coding thread draws pictures; its agent is told so.
                     tell_claude_code(plan.argv, session)
+                    tell_drafts(plan.argv)
+                    tell_next(plan, session)
                     from dodaios.briefs import standing
 
                     # A thread an agent opened takes work orders: the rules for them.
                     standing.tell_claude_code(plan.argv, handle)
                 await asyncio.to_thread(_carry_thread_conversation, runner, resume, plan.env)
             apply_child_env_drops(session.session_id, plan.env)
+            if root:
+                from dodaios.agent_chat.ollama_coding import bind_plan
+
+                bind_plan(plan, runner, root, session.model)
             if getattr(handle, "tools_disabled", False):
                 from dodaios.agent_chat.native_control import disable_cli_tools
 
@@ -592,7 +599,8 @@ async def _run_cli_once(
         and handle.control_service is not None
     ):
         handle.control_service.store.keep_vendor_session(session, vendor_session)
-    log.info("agent chat %s: %s argv=%s", handle.turn_id, runner, plan.argv[:6])
+    # Even the first few arguments may contain a private work order or credentials.
+    log.info("agent chat %s: starting %s (%s)", handle.turn_id, runner, plan.shape)
     if reason := devin.refusal():
         _release_plan(plan)
         return _Outcome("error", reason, {}, None, None)
@@ -907,6 +915,20 @@ async def _drive_cli(
             return signal.result()
         return None
 
+    async def _decode_output(line: str, replay: bool) -> Any:
+        if plan.shape == "text":
+            await _say_plain(line, replay=replay)
+            return None
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            if plan.acp is None:
+                await _say_plain(line, replay=replay)
+            else:
+                log.debug("agent chat %s: non-ACP stdout line skipped", handle.turn_id)
+            return None
+        return None if stops.consume(obj, replay) else obj
+
     async def _say_plain(line: str, *, replay: bool = False) -> None:
         plain.append(line + "\n")
         if replay:
@@ -1009,17 +1031,7 @@ async def _drive_cli(
             line = raw.decode("utf-8", errors="replace").strip()
             if not line:
                 continue
-            if plan.shape == "text":
-                await _say_plain(line, replay=replay)
-                continue
-            try:
-                obj = json.loads(line)
-            except ValueError:
-                if plan.acp is None:
-                    await _say_plain(line, replay=replay)
-                else:
-                    log.debug("agent chat %s: non-ACP stdout line skipped", handle.turn_id)
-                continue
+            obj = await _decode_output(line, replay)
             if not isinstance(obj, dict):
                 continue
             if replay and plan.acp is None:
@@ -1030,6 +1042,11 @@ async def _drive_cli(
                     await _sync_cli_title(handle, session, kept_title, cli_title)
                     _note_settled()
                 continue
+            if speed_access.speed_rejected(runner, obj, getattr(session, "speed", "")):
+                status = "error"
+                error_text = "The runner declined the requested speed. Select standard speed."
+                _kill(proc)
+                return
             if plan.acp is not None:
                 await _handle_acp_object(obj, replay)
                 continue
@@ -1517,6 +1534,9 @@ async def _drive_cli(
         tracker = DescendantTracker(proc.pid, marker=(plan.env or {}).get(TURN_MARKER_ENV))
         tracker.start()
 
+    stops = ActivityStops(handle, state, proc, _write_stdin)
+    stops.bind(plan, placement, stdin_outlives_result)
+
     if plan.keep_stdin and plan.shape == "claude" and handle.on_steer is not None:
 
         async def _steer(text: str, images: tuple[str, ...] = ()) -> bool:
@@ -1596,6 +1616,7 @@ async def _drive_cli(
             _kill(proc)
         raise
     finally:
+        stops.close()
         if handle.on_steer is not None:
             handle.on_steer(None)
         if gate_decider is not None:
@@ -1767,6 +1788,7 @@ async def _drive_cli(
         vendor_session,
         signal if isinstance(signal, LimitSignal) and signal.hit else None,
         tool_error=bool(error_text) and error_text in not_the_cli,
+        from_stderr=bool(stderr_said) and error_text == stderr_said,
     )
 
 

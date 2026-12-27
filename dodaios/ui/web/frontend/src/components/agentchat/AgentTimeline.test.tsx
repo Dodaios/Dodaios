@@ -164,6 +164,26 @@ describe("the person's turn with files", () => {
     // Fill bubble, not inverted cream (`bg-foreground/70` on near-black).
     expect(turn.querySelector(".jarvis-user-bubble")).not.toBeNull();
   });
+
+  it("draws a Dodaios-forwarded coding prompt with image_ref preview thumbnails", () => {
+    const forwardedUrl = "/api/outputs/chat-media-999/files/tasks/chat/artifacts/files/media.png/download?disposition=inline";
+    draw([
+      ev("user_message", {
+        author: { agent_id: "jarvis", name: "Dodaios" },
+        typed: "Fix the sidebar button alignment",
+        text: "Fix the sidebar button alignment\n\nVisual references for THIS work order (actual image files):\n- img_1: \".jarvis/visual-references/img_1.png\"",
+        attachments: [
+          { name: "sidebar.png", kind: "image", described_by: "none", image_ref: "img_1", url: forwardedUrl },
+        ],
+      }),
+    ]);
+    const turn = screen.getByTestId("agent-message-user");
+    expect(turn.textContent).toContain("Fix the sidebar button alignment");
+    expect(turn.textContent).not.toContain("Visual references for THIS work order");
+    const preview = within(turn).getByTestId("agent-message-image");
+    const image = within(preview).getByRole("img", { name: "sidebar.png" });
+    expect(image.getAttribute("src")).toBe(forwardedUrl);
+  });
 });
 
 describe("timeStamps", () => {
@@ -230,6 +250,60 @@ describe("the receipt under the person's message", () => {
   it("stays out of the document look", () => {
     show(conversation(ev("turn_started", { turn_id: "t1" }, at + 1000)), false);
     expect(screen.queryByTestId("agent-message-receipt")).toBeNull();
+  });
+});
+
+describe("memories used", () => {
+  const message = (text: string, lines?: string[]) =>
+    reduceEvents(EMPTY_TIMELINE, [
+      ev("user_message", { text }),
+      ev("turn_started", { turn_id: "t1" }),
+      ...(lines ? [ev("memories_used", { turn_id: "t1", lines })] : []),
+    ]).items;
+
+  it("lists the lines that were sent, under the message, once opened", () => {
+    render(
+      <AgentTimeline
+        items={message("When is Lea's birthday?", ["- Lea's birthday is on 14 March."])}
+        assistantName="Dodaios"
+        providerLabel={(id) => id}
+        onDecide={() => undefined}
+        bubbles
+      />,
+    );
+    const row = screen.getByTestId("memories-used");
+    expect(row.tagName).toBe("DETAILS");
+    expect(row.hasAttribute("open")).toBe(false);
+    expect(row.textContent).toContain("1 memory used");
+    fireEvent.click(row.querySelector("summary")!);
+    expect(row.hasAttribute("open")).toBe(true);
+    expect(screen.getByTestId("memories-used-list").textContent).toBe("- Lea's birthday is on 14 March.");
+    // The bubble stays the person's own words.
+    expect(screen.getByTestId("agent-message-user").textContent).toBe("When is Lea's birthday?");
+  });
+
+  it("says when none were attached, and stays quiet when the message has no record", () => {
+    const { unmount } = render(
+      <AgentTimeline
+        items={message("hello", [])}
+        assistantName="Dodaios"
+        providerLabel={(id) => id}
+        onDecide={() => undefined}
+      />,
+    );
+    const none = screen.getByTestId("memories-used");
+    expect(none.textContent).toBe("No memories used");
+    expect(none.tagName).toBe("P");
+    unmount();
+    render(
+      <AgentTimeline
+        items={message("hello")}
+        assistantName="Dodaios"
+        providerLabel={(id) => id}
+        onDecide={() => undefined}
+      />,
+    );
+    expect(screen.queryByTestId("memories-used")).toBeNull();
   });
 });
 
@@ -420,5 +494,32 @@ describe("the conversation look's time stamps", () => {
     expect(stampOf(new Date(2026, 10, 15, 11, 10).getTime())).toMatch(/^Today \d{1,2}:10/);
     cleanup();
     expect(stampOf(new Date(2026, 10, 14, 8, 57).getTime())).toMatch(/^Yesterday \d{1,2}:57/);
+  });
+});
+
+describe("long conversation progressive windowing", () => {
+  it("mounts only the newest tail window initially for >80 rows and reveals earlier rows on demand", () => {
+    const items: TimelineItem[] = Array.from({ length: 100 }, (_, index) => ({
+      type: "user",
+      id: `u${index}`,
+      text: `long-chat-msg-${index}`,
+      attachments: [],
+      tsMs: 1000 + index,
+    }));
+    render(
+      <AgentTimeline
+        items={items}
+        assistantName="Dodaios"
+        providerLabel={(id) => id}
+        onDecide={() => undefined}
+      />,
+    );
+    expect(screen.getByText("long-chat-msg-99")).toBeTruthy();
+    expect(screen.queryByText("long-chat-msg-0")).toBeNull();
+    const more = screen.getByTestId("agent-timeline-show-earlier");
+    expect(more.textContent).toContain("(40)");
+    fireEvent.click(more);
+    expect(screen.getByText("long-chat-msg-0")).toBeTruthy();
+    expect(screen.queryByTestId("agent-timeline-show-earlier")).toBeNull();
   });
 });

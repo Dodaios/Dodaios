@@ -6,8 +6,9 @@ import { useEventStore } from "@/store/events";
 import { prettyProviderName } from "@/lib/prettyProviderName";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
-import { DictationButton } from "@/components/agentchat/DictationButton";
+import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 
 // Safety net: if the brain doesn't respond within 60s (no reply, no error event),
 // we revert the indicator. A backend hang must not leave the UI stuck in the
@@ -39,7 +40,7 @@ export function ChatInput() {
   const setChatThinking = useEventStore((s) => s.setChatThinking);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Microphone dictation: the text is appended to the box when it arrives.
-  const dictation = useComposerDictation(setValue, () => void send());
+  const dictation = useComposerDictation(setValue, () => void send(), { ref: textareaRef, value });
 
   useEffect(() => {
     return () => {
@@ -100,16 +101,18 @@ export function ChatInput() {
   return (
     <div
       data-testid="chat-composer"
+      data-winter-composer="true"
       className={cn(
         // The composer is an object: card fill, the strong rim, one radius.
         // `dark:border-transparent` used to erase that rim in the theme the
         // app opens in, which left the box with no outline and no focus state
         // at all on near-black. The ring is the focus device everywhere else
         // in the system, so it is the focus device here.
-        "flex flex-col gap-row rounded-lg border border-border-strong bg-card p-3",
+        "relative flex flex-col gap-row rounded-lg border border-border-strong bg-card p-3",
         "transition-[box-shadow] focus-within:ring-2 focus-within:ring-border-strong",
       )}
     >
+      <WinterComposerHat />
       <textarea
         // Marks the composer as the app's fallback dictation sink. The
         // delivery path needs to know whether it is on screen at all before
@@ -136,28 +139,42 @@ export function ChatInput() {
         className="max-h-[50vh] w-full resize-none bg-transparent px-1 py-1 text-reading text-foreground scrollbar-jarvis placeholder:text-faint-foreground focus-visible:outline-none disabled:opacity-50"
       />
       <div className="flex items-center gap-row">
-        <DictationButton
-          dictating={dictation.dictating}
-          transcribing={dictation.finishing}
-          sendQueued={dictation.sendQueued}
-          onToggle={dictation.toggle}
-          disabled={!connected || dictation.micHeld}
-          startLabel={t("chats_view.dictation_start")}
-          stopLabel={t("chats_view.dictation_stop")}
-        />
-        <span className="flex-1" />
-        <button
-          type="button"
-          onClick={() => setActiveSection("apikeys")}
-          title={t("home.model_hint")}
-          data-testid="composer-model"
-          className="inline-flex h-8 max-w-[280px] items-center gap-1.5 rounded-md px-2 text-meta text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-        >
-          <span className="truncate font-medium text-foreground">{prettyProviderName(brainProvider)}</span>
-          {brainModel && (
-            <span className="truncate font-mono text-micro text-muted-foreground">{brainModel}</span>
-          )}
-        </button>
+        {dictation.dictating || dictation.finishing ? (
+          <DictationBar
+            dictating={dictation.dictating}
+            transcribing={dictation.finishing}
+            sendQueued={dictation.sendQueued}
+            onStop={dictation.stop}
+            onCancel={dictation.cancel}
+            stopLabel={t("chats_view.dictation_stop")}
+          />
+        ) : (
+          <>
+            <DictationButton
+              dictating={dictation.dictating}
+              transcribing={dictation.finishing}
+              sendQueued={dictation.sendQueued}
+              onToggle={dictation.toggle}
+              onCancel={dictation.cancel}
+              disabled={!connected || dictation.micHeld}
+              startLabel={t("chats_view.dictation_start")}
+              stopLabel={t("chats_view.dictation_stop")}
+            />
+            <span className="flex-1" />
+            <button
+              type="button"
+              onClick={() => setActiveSection("apikeys")}
+              title={t("home.model_hint")}
+              data-testid="composer-model"
+              className="inline-flex h-8 max-w-[280px] items-center gap-1.5 rounded-md px-2 text-meta text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <span className="truncate font-medium text-foreground">{prettyProviderName(brainProvider)}</span>
+              {brainModel && (
+                <span className="truncate font-mono text-micro text-muted-foreground">{brainModel}</span>
+              )}
+            </button>
+          </>
+        )}
         <button
           type="button"
           onClick={send}

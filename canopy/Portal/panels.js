@@ -2,6 +2,7 @@ import { icon } from "./interface.js";
 export const ids = ["west", "race", "loft", "mesa"];
 export const resolutions = ["4k", "1440", "1080"];
 export const qualityName = { "4k": "4K UHD", 1440: "1440p", 1080: "1080p" };
+export const profiles = ["eco", "balanced", "ultra", "cinematic"];
 export const languageNames = {
   en: "English",
   de: "Deutsch",
@@ -12,6 +13,7 @@ export const languageNames = {
 export const stations = [
   "home",
   "map",
+  "player",
   "atrium",
   "walk",
   "model",
@@ -29,6 +31,7 @@ export const stations = [
   "history",
   "review",
   "line",
+  "kestrel",
   "ride",
   "tram",
   "ferry",
@@ -37,7 +40,9 @@ export const stations = [
 ];
 export function viewsFor(map) {
   // On the first map the generic ride follows the same courier as walk.
-  return stations.filter((k) => (map === 0 ? k !== "ride" : !["tram", "ferry", "neighbors", "grove"].includes(k)));
+  return stations.filter((k) =>
+    map === 0 ? k !== "ride" : !["tram", "ferry", "neighbors", "grove"].includes(k),
+  );
 }
 export function safe(value) {
   return String(value ?? "").replace(
@@ -140,6 +145,38 @@ const hr = '<div class="divider"></div>';
 const row = (a, b) => '<div class="row"><span>' + safe(a) + "</span><span>" + safe(b) + "</span></div>";
 const para = (txt, muted = false) => '<p class="' + (muted ? "fine" : "") + '">' + safe(txt) + "</p>";
 const h = (title) => "<h3>" + safe(title) + "</h3>";
+function graphics(status, t) {
+  if (!status.profiles) return "";
+  const cards = profiles.map((key) => {
+    const [mode, fps] = status.profiles[key];
+    const active = status.graphics === key;
+    const output = active ? status.quality : mode;
+    const limit = active ? (status.eco ? 30 : 60) : fps;
+    return (
+      '<button data-preset="' +
+      key +
+      '" aria-pressed="' +
+      active +
+      '">' +
+      "<b>" +
+      safe(t("profile_" + key)) +
+      "</b><small>" +
+      safe(qualityName[output]) +
+      " · " +
+      safe(limit) +
+      " " +
+      safe(t("fps")) +
+      "</small></button>"
+    );
+  });
+  return (
+    h(t("graphics")) +
+    '<div class="profiles block">' +
+    cards.join("") +
+    "</div>" +
+    para(t("look_" + status.graphics), true)
+  );
+}
 const select = (items, kind, names, key) =>
   '<div class="choice">' +
   items
@@ -424,9 +461,11 @@ export function panel(id, s, t, word) {
             nozzle: "cells",
             output: "gallery",
             print: "print",
+            player: "face",
             walk: "face",
             ride: "tour",
             tram: "tour",
+            kestrel: "tour",
             ferry: "tour",
             neighbors: "face",
             grove: "canopy",
@@ -668,6 +707,7 @@ export function panel(id, s, t, word) {
   }
   if (id === "config") {
     return (
+      graphics(s.status, t) +
       h(t("quality")) +
       '<div class="block">' +
       select(

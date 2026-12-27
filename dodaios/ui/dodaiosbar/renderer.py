@@ -38,6 +38,9 @@ USER_SIZE_MAX = 2.0
 USER_SIZE_DEFAULT = 1.0
 USER_SIZE_SCALE = 1.0
 DISPLAY_SCALE = 1.0
+#: The window size in pixels, set by ``apply_display_scale``.
+WIN_W: int
+WIN_H: int
 LEVEL_STALE_S = 0.35
 DROP_STATE_NONE = "none"
 DROP_STATE_ARMED = "armed"

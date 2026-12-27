@@ -16,6 +16,17 @@ else:
 class CancelMixin(_HostBase):
     """Cancelling turns and waiting for them to end."""
 
+    async def stop_activity(self, session_id: str, turn_id: str, task_id: str) -> bool:
+        """Stop one live activity. Never fall back to cancelling the turn."""
+        run = self._running.get(session_id)
+        if (
+            not turn_id or not task_id or run is None or run.turn_id != turn_id
+            or run.finished or run.detached or run.cancel.is_set()
+            or run.task is None or run.task.done() or run.activity_stop is None
+        ):
+            return False
+        return await run.activity_stop(task_id)
+
     def signal_cancel(self, session_id: str, *, expected_turn_id: str | None = None) -> bool:
         """Stop planning synchronously before releasing an in-flight tool reply."""
         run = self._running.get(session_id) or getattr(self, "_preparing", {}).get(session_id)

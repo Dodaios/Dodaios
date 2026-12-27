@@ -6,7 +6,8 @@ from math import cos, sin
 from random import Random
 
 from campus_geom import UP, Y, p
-from harbor_mesh import LAND, SEA, put
+from harbor_mesh import DOCK, LAND, SEA, put
+from pavement import joint
 
 
 def water(s):
@@ -145,7 +146,8 @@ def bench(s):
 
 def promenade(s):
     rng = Random(708)
-    for i in range(32):
+    # The three westernmost bays reach the crossing at the dock road.
+    for i in (*range(32), -1, -2, -3):
         for j in range(4):
             q = p(-37.2 + (i + 0.5) * 2.325, -32.338 + (j + 0.5) * 2.013, LAND + 0.007)
             s.box(
@@ -156,40 +158,37 @@ def promenade(s):
                 rng.choice(("Paving", "Paving warm")),
                 bevel=0.006,
             )
+    # The last strip of paving meets the edge of the dock road.
+    edge = DOCK[0] + DOCK[3] / 2
+    s.box(
+        p((edge - 44.169) / 2, -28.312, LAND + 0.007),
+        -44.169 - edge,
+        8.04,
+        0.031,
+        "Paving",
+    )
     for j in range(24):
         a = p(-36.411 + j * 3.125, -32.102, LAND + 0.023)
         if abs(a.x) > 4.473:
             bollard(s, a)
-    for x in (-36.967, -4.848, 4.848, 36.926):
-        s.box(p(x, -28.615, LAND + 0.028), 0.071, 7.248, 0.021, "Steel")
-    for i in range(28):
-        x = -36.74 + (i + 0.5) * 2.631
-        s.box(p(x, -26.173, LAND + 0.022), 2.609, 0.138, 0.016, "Charcoal")
+    for x in (-43.942, -4.848, 4.848, 36.926):
+        s.box(p(x, -28.615, LAND + 0.0145), 0.071, 7.248, 0.021, "Steel")
+    for i in range(31):
+        x = -43.715 + (i + 0.5) * 2.601
+        s.box(p(x, -26.173, LAND + 0.022), 2.579, 0.138, 0.016, "Charcoal")
         for d in (-0.047, 0, 0.047):
-            s.box(p(x, -26.173 + d, LAND + 0.034), 2.608, 0.018, 0.012, "Steel")
+            s.box(p(x, -26.173 + d, LAND + 0.034), 2.578, 0.018, 0.012, "Steel")
     for sign in (-1, 1):
         for x in (11, 25):
             for j in range(3):
                 q = p(sign * (x + 1.28 * j), -30.081, LAND + 0.048)
                 s.box(q, 1.171, 0.184, 0.021, "Lime")
                 s.box(q - Y * 0.368, 1.171, 0.184, 0.021, "Lime")
-    # Gravel margin and service road west of the building.
-    s.box(p(-49.864, -1.341, LAND + 0.008), 9.761, 60.361, 0.027, "Cinder")
-    for side in (-1, 1):
-        s.box(
-            p(-49.864 + side * 4.391, -1.339, LAND + 0.022),
-            0.102,
-            60.207,
-            0.018,
-            "Lime",
-        )
-    for i in range(10):
-        s.box(
-            p(-49.86, -29.03 + i * 6.085, LAND + 0.027), 0.103, 2.633, 0.019, "Safety"
-        )
+    # The promenade crosses the dock road on one zebra, kerb to kerb.
+    x0, _, _, width = DOCK
     for i in range(9):
-        x = -40.116 + i * 0.428
-        s.box(p(x, -28.79, LAND + 0.021), 0.212, 3.554, 0.027, "Buff")
+        x = x0 + (i - 4) * (width - 0.864) / 9
+        s.box(p(x, -28.312, LAND + 0.026), 0.468, 3.554, 0.012, "Buff")
     for sign in (-1, 1):
         for dx in (1.66, 1.87):
             s.box(
@@ -206,12 +205,28 @@ def promenade(s):
         put(lamp, p(-44.172, y, LAND), 3.14159)
     for i in range(7):
         put(lamp, p(-43.251 - i * 17.82, 27.971, LAND), -1.57)
-        put(lamp, p(-49.47 - i * 18.31, -31.511, LAND), 1.57)
+        # The first bay is the road itself.
+        if i:
+            put(lamp, p(-49.47 - i * 18.31, -31.511, LAND), 1.57)
     for y in range(-108, 246, 18):
         put(lamp, p(148.741, y, LAND))
 
 
 def landing(s, length):
+    # A steel plate carries the way over the raised coping of the quay wall.
+    for x0, z0, x1, z1 in (
+        (-1.5, 0.006, -0.68, 0.106),
+        (-0.68, 0.106, 0.18, 0.106),
+        (0.18, 0.106, 0.86, 0.068),
+    ):
+        s.add(
+            [p(x, y, z) for x, z in ((x0, z0), (x1, z1)) for y in (-1.5, 1.5)]
+            + [
+                p(x, y, z - 0.012) for x, z in ((x0, z0), (x1, z1)) for y in (-1.5, 1.5)
+            ],
+            [(0, 2, 3, 1), (4, 5, 7, 6), (0, 4, 6, 2), (1, 3, 7, 5), (0, 1, 5, 4)],
+            "Steel",
+        )
     s.box(p(length * 0.5, 0, -0.192), length, 3.342, 0.363, "Pitch")
     n = round(length / 0.243)
     for i in range(n):
@@ -265,7 +280,19 @@ def build(s):
     promenade(s)
     landing(s, 19.1)
     pier = s.asset("Mooring jetty")
-    for y in (-22.691, 17.672):
+    joint("Main entrance", 0, -25.16, LAND, (0, 1), 7, steps=True, reach=(2.4, 0.5))
+    joint(
+        "Promenade at dock road",
+        -44.175,
+        -28.312,
+        LAND + 0.02,
+        (-1, 0),
+        3.5,
+        reach=(2.4, 1.0),
+    )
+    for name, y in (("South", -22.691), ("North", 17.672)):
         put(pier, p(47.182, y, LAND))
-    for x in (-34.0, -12.0, 18.671):
+        joint(f"{name} jetty at east quay", 47.182, y, LAND, (1, 0), 3.3)
+    for x in (-34.0, -12.0, 25.0):
         put(pier, p(x, 29.868, LAND), 1.570796)
+        joint(f"Jetty {x:g} at north quay", x, 29.868, LAND, (0, 1), 3.3)

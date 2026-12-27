@@ -5,10 +5,13 @@ from __future__ import annotations
 from math import cos, pi, sin, tau
 from random import Random
 
+import numpy as np
+
 from campus_geom import UP, p
-from harbor_mesh import LAND, put
+from harbor_mesh import DOCK, LAND, put
 from harbor_ridge import bay_tree, compact_crown
 from harbor_skyline import blocks, finishes, mill
+from pavement import Network
 
 
 def foliage_mass(s, rng, center, r, h, n, paint):
@@ -80,16 +83,44 @@ def street_tree(s):
     s.disc(p(0, 0, 0.285), 0.827, 0.041, "Pitch", 18)
 
 
-def road(s, x, y, length, width, north=False):
-    yaw = pi / 2 if north else 0
-    q = p(x, y, LAND + 0.021 if north else LAND + 0.006)
-    s.box(q, length, width, 0.034, "Cinder", yaw)
-    for side in (-1, 1):
-        at = q + p(-sin(yaw), cos(yaw)) * (width * 0.459 * side)
-        s.box(at + UP * 0.019, length, 0.112, 0.016, "Lime", yaw)
-    for i in range(int(length / 7.8)):
-        at = q + p(cos(yaw), sin(yaw)) * (i * 7.8 - length * 0.5 + 3.9)
-        s.box(at + UP * 0.02, 3.088, 0.155, 0.018, "Safety", yaw)
+# Center x and y, length and width, whether the road runs north, its name.
+ROADS = (
+    (-222, 0, 438, 9.64, True, "West road"),
+    (*DOCK, True, "Dock road"),
+    (27.23, -241, 212, 7.31, True, "South street"),
+    (26.511, 245, 215, 7.31, True, "North street"),
+    (157, 30.384, 149.767, 9.37, True, "East quay road"),
+    # Both end at the last cross street, short of the viaduct piers.
+    (-95.917, 162, 252.166, 7.931, False, "North avenue"),
+    (-95.557, -214, 252.885, 10.31, False, "South avenue"),
+    (251, 101, 188, 8.535, False, "East avenue"),
+    (-136, 0, 172, 7.165, False, "Harbor road"),
+)
+
+
+def roads(s):
+    """Lay the port streets as one surface, so every junction stays open."""
+    town = Network(fillet=4.5, cell=0.25)
+    for x, y, length, width, north, name in ROADS:
+        half = length / 2
+        ends = (
+            ((x, y - half), (x, y + half)) if north else ((x - half, y), (x + half, y))
+        )
+        town.path(ends, width / 2, "Cinder", name)
+    town.build(
+        s, LAND + 0.024, ((0.32, "Cinder"), (0.112, "Lime")), (0.012, 0.03, "Cinder")
+    )
+    for k, (x, y, length, _, north, _) in enumerate(ROADS):
+        rest = np.minimum.reduce([f for i, f in enumerate(town.fields) if i != k])
+        for i in range(int(length / 7.8)):
+            d = i * 7.8 - length * 0.5 + 3.9
+            q = p(x, y + d, LAND + 0.024) if north else p(x + d, y, LAND + 0.024)
+            # The center line stops before a side street and the zebra.
+            if abs(q.x - DOCK[0]) < 1 and q.y < -26:
+                continue
+            if float(town.sample(rest, np.array(q.x), np.array(q.y))) > 4.0:
+                s.box(q, 3.088, 0.155, 0.018, "Safety", pi / 2 if north else 0)
+    return town
 
 
 def city(s):
@@ -171,14 +202,7 @@ def city(s):
 
 
 def streets(s):
-    road(s, -58, 162, 210, 7.931)
-    road(s, -58, -214, 244, 10.31)
-    road(s, 26.511, 245, 215, 7.31, True)
-    road(s, 27.23, -241, 212, 7.31, True)
-    road(s, 157, 31, 151, 9.37, True)
-    road(s, 246, 101, 198, 8.535)
-    road(s, -137, 0, 162, 7.165)
-    road(s, -222, 0, 438, 9.64, True)
+    town = roads(s)
     s.place("Port streets")
     rng = Random(82)
     trees = []
@@ -209,7 +233,9 @@ def streets(s):
             if (x > 30 and x < 61 and y <= 157) or x > 58 and x < 145 and abs(y) > 163:
                 continue
             prototype = plane if x0 == -41.269 else rng.choice(trees)
-            put(prototype, p(x, y, LAND), rng.random() * tau, rng.uniform(0.64, 1.093))
+            turn, size = rng.random() * tau, rng.uniform(0.64, 1.093)
+            if float(town.sample(town.inset, np.array(x), np.array(y))) < -0.6:
+                put(prototype, p(x, y, LAND), turn, size)
     # Front trees stay below the cut line, preserving the view of the lab.
     for x in (-32.183, -24.373, -14.365, 15.126, 24.068, 32.057):
         put(plane, p(x, -29.956, LAND + 0.021), rng.random() * tau, 0.532)

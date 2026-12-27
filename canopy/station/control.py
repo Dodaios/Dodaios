@@ -11,8 +11,10 @@ import time
 from typing import Any
 
 VIEWS = frozenset(
-    "home map atrium studio model nozzle print proofing plotter edition library garden line ride walk history review "
-    "seat code face hands trio tools files bay0 bay1 bay2 output tram ferry neighbors grove".split()
+    "home map player atrium studio model nozzle print proofing plotter edition library "
+    "garden line ride walk history review "
+    "seat code face hands trio tools files bay0 bay1 bay2 output kestrel "
+    "tram ferry neighbors grove".split()
 )
 SEATS = 38
 DISPLAY = 0
@@ -20,6 +22,31 @@ DISPLAY = 0
 
 def in_range(number: Any, lo: float, hi: float) -> bool:
     return type(number) in (float, int) and lo <= number <= hi and math.isfinite(number)
+
+
+def valid_helm(event: dict) -> bool:
+    view = event.get("ferryView")
+    state = event.get("helm")
+    if event.get("view") != "ferry" or type(view) is not int or view not in range(5):
+        return False
+    if not isinstance(state, dict):
+        return False
+    fields = {"power", "auto", "detail", "speed", "wheel", "handle", "lights"}
+    pins = {"start", "pilot", "lamp", "rim", "grip", "chart"} if view == 2 else set()
+    if not fields <= state.keys() <= fields | pins:
+        return False
+    if any(type(state[k]) is not bool for k in ("power", "auto", "detail")):
+        return False
+    if not in_range(state["speed"], -1.21, 4.01) or not in_range(state["lights"], -1, 1):
+        return False
+    if any(not in_range(state[k], -1, 1) for k in ("wheel", "handle")):
+        return False
+    return all(
+        isinstance(state[k], dict)
+        and state[k].keys() == {"x", "y"}
+        and all(in_range(v, 0, 1) for v in state[k].values())
+        for k in pins & state.keys()
+    )
 
 
 def parse_command(data: Any) -> dict | None:
@@ -30,6 +57,30 @@ def parse_command(data: Any) -> dict | None:
     if not isinstance(kind, str):
         return None
     out = {"type": kind}
+    if kind == "flight":
+        if value == "keys":
+            mask = data.get("mask")
+            if type(mask) is not int or not 0 <= mask <= 2047:
+                return None
+            return {"type": kind, "value": value, "mask": mask}
+        if value == "look":
+            x, y = data.get("x"), data.get("y")
+            if not in_range(x, -1, 1) or not in_range(y, -1, 1):
+                return None
+            return {"type": kind, "value": value, "x": x, "y": y}
+        if value not in (
+            "board",
+            "seat",
+            "cabin",
+            "chase",
+            "start",
+            "stop",
+            "leave",
+            "reset",
+            "cancel",
+        ):
+            return None
+        return {"type": kind, "value": value}
     if kind in ("pause", "cycle", "drift", "detail", "eco", "automatic"):
         if type(value) is not bool:
             return None
@@ -52,13 +103,32 @@ def parse_command(data: Any) -> dict | None:
         seat = data.get("seat", -1)
         if type(seat) is not int or not -1 <= seat < SEATS:
             return None
-        if (value in ("seat", "face", "code", "hands", "trio", "tools", "files")) != (
-            seat >= 0
-        ):
+        if (value in ("seat", "face", "code", "hands", "trio", "tools", "files")) != (seat >= 0):
             return None
         if seat >= 0:
             out["seat"] = seat
-    elif kind in ("pan", "orbit", "zoom", "pick"):
+    elif kind == "jump":
+        return out
+    elif kind == "stride":
+        if type(value) is not bool:
+            return None
+        for axis in ("x", "y"):
+            if not in_range(data.get(axis), -1, 1):
+                return None
+            out[axis] = data[axis]
+    elif kind in ("pan", "orbit", "zoom", "pick", "helm"):
+        if kind == "helm":
+            if type(value) is not int or not 1 <= value <= 4:
+                return None
+            out["value"] = value
+            if "action" in data:
+                if data["action"] not in ("lights", "chart", "power", "auto", "view"):
+                    return None
+                out["action"] = data["action"]
+            if "lever" in data:
+                if type(data["lever"]) is not bool:
+                    return None
+                out["lever"] = data["lever"]
         for key in ("x", "y"):
             p = data.get(key, 0)
             if not in_range(p, 0 if kind == "pick" else -1, 1):
@@ -106,9 +176,7 @@ class Seats:
             if uid not in self.by_id:
                 parent = self.by_id.get(actor.get("parent_id", ""))
                 if parent is not None:
-                    pair = sorted(
-                        free, key=lambda n: (n // 4 != parent // 4, abs(n - parent), n)
-                    )
+                    pair = sorted(free, key=lambda n: (n // 4 != parent // 4, abs(n - parent), n))
                     pick = pair[0]
                 else:
                     pick = min(free)
@@ -195,14 +263,32 @@ class Tunnel(asyncio.DatagramProtocol):
                 payload = {**payload, "agents": rows}
             block = self._pack(payload)
             if roster and len(block) > 61500:
+                # Every close desk keeps its newest page before any desk loses all.
+                for actor in rows:
+                    if actor and actor.get("work"):
+                        pages = [i for i, row in enumerate(actor["work"]) if row[-1]]
+                        actor["work"] = [
+                            [*row[:-1], None] if i in pages[:-1] and row[1] != "code" else row
+                            for i, row in enumerate(actor["work"])
+                            if row[1] != "code" or i in pages[-1:]
+                        ]
+                block = self._pack(payload)
+            if roster and len(block) > 61500:
+                # Desks beside the selected one lose their close-up first. With
+                # nothing selected the first desk that has one keeps it.
+                kept = self._priority_seat
+                if kept < 0:
+                    kept = next((i for i, a in enumerate(rows) if a and a.get("excerpt")), -1)
+                for index, actor in enumerate(rows):
+                    if actor and index != kept:
+                        actor.pop("excerpt", None)
+                        actor.pop("work", None)
+                block = self._pack(payload)
+            if roster and len(block) > 61500:
                 # Preserve the selected terminal even when its seat has no
                 # code excerpt. The current program remains on every desk.
                 for index, actor in enumerate(rows):
-                    if (
-                        actor
-                        and index != self._priority_seat
-                        and not actor.get("excerpt")
-                    ):
+                    if actor and index != self._priority_seat and not actor.get("excerpt"):
                         actor.pop("terminal", None)
                 block = self._pack(payload)
             if roster and len(block) > 61500:

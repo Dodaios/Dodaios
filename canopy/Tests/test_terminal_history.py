@@ -51,7 +51,7 @@ class TerminalHistory(unittest.TestCase):
         self.assertEqual(self.history(), entries)
         self.assertEqual(self.agent()["shell"], "cmake --build")
         self.assertEqual(self.agent()["shell_state"], "done")
-        self.assertNotIn("hidden", str(self.feed.frame([self.uid])))
+        self.assertNotIn("hidden", str(self.feed.frame([self.uid])["agents"]))
 
     def test_no_inferred_exit_and_no_conflicting_code(self):
         expected = []
@@ -187,7 +187,11 @@ class TerminalHistory(unittest.TestCase):
         )
         self.done(output='{"stdout":"hidden","stderr":"private"}')
         self.assertEqual(self.history(), [["git", "done", stamp, None]])
-        data = json.dumps(self.feed.frame([self.uid]))
+        frame = self.feed.frame([self.uid])
+        steps = json.dumps(frame["work"])
+        for fragment in ("https://", "secret", "stderr", "stdout", "exit 0"):
+            self.assertNotIn(fragment, steps)
+        data = json.dumps(frame["agents"])
         for fragment in (
             "private",
             "hidden",

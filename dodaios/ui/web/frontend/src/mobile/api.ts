@@ -34,6 +34,23 @@ export class ApiError extends Error {
   }
 }
 
+export interface ProactiveInsightOption {
+  id: string;
+  label: string;
+  action: string;
+  prompt?: string;
+  primary?: boolean;
+}
+
+export interface InsightFeedbackBody {
+  outcome: "acted" | "snoozed" | "not_useful" | "less_like_this" | "dismissed";
+  option_id?: string;
+  option_label?: string;
+  category?: string;
+  topic?: string;
+  snooze_minutes?: number;
+}
+
 export interface TimelineRow {
   id: string;
   kind: "user" | "assistant" | "approval" | "question" | "notice" | "error";
@@ -45,6 +62,13 @@ export interface TimelineRow {
   answered?: boolean;
   notice_kind?: string;
   status?: string;
+  insight_id?: string;
+  category?: string;
+  urgency?: string;
+  sources?: string[];
+  options?: ProactiveInsightOption[];
+  resolved?: string;
+  chosen_option_label?: string;
 }
 
 export interface Timeline {
@@ -288,6 +312,13 @@ export class MobileApi {
       throw new ApiError(response.status, `speak ${response.status}`);
     }
     return response.blob();
+  }
+
+  insightFeedback(insightId: string, body: InsightFeedbackBody): Promise<{ ok: boolean }> {
+    return this.send(`/api/mobile/app/lead/insights/${encodeURIComponent(insightId)}/feedback`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
   }
 
   voiceNote(pcm: ArrayBuffer, language: string): Promise<{ text: string }> {

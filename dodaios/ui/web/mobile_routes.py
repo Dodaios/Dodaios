@@ -25,8 +25,9 @@ import ipaddress
 import logging
 import os
 import socket
+from datetime import UTC
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -645,7 +646,7 @@ async def phone_receipt(
 
 def _glance(request: Request) -> dict[str, Any]:
     """What is coming up and what this month has cost, read-only."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from dodaios.memory.vault.runtime import active
     from dodaios.notify import reminders
@@ -663,7 +664,7 @@ def _glance(request: Request) -> dict[str, Any]:
                     "overdue": bool(row.get("overdue")),
                 }
             )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     summary = costs_routes.get_summary(request, since_ms=int(month_start.timestamp() * 1000))
     totals = summary.totals
@@ -801,6 +802,64 @@ async def phone_approve(
             "timed_s": body.ttl_s or None,
         }
     )
+
+
+class MobileInsightFeedbackBody(BaseModel):
+    outcome: Literal["acted", "dismissed", "snoozed", "not_useful", "less_like_this"]
+    option_id: str = Field(default="", max_length=120)
+    option_label: str = Field(default="", max_length=160)
+    snooze_minutes: int = Field(default=60, ge=5, le=24 * 60)
+    category: str = Field(default="", max_length=80)
+    topic: str = Field(default="", max_length=40)
+
+
+@router.post(
+    "/api/mobile/app/lead/insights/{insight_id}/feedback",
+    operation_id="mobile_lead_insight_feedback",
+)
+async def phone_insight_feedback(
+    request: Request,
+    insight_id: str,
+    body: MobileInsightFeedbackBody,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> JSONResponse:
+    """Record the phone user's response to a proactive insight card."""
+    from dodaios.proactive.engine import get_engine
+
+    svc: Any = getattr(request.app.state, "agent_chat", None)
+    has_notice = svc is not None and callable(getattr(svc, "post_notice", None))
+
+    async def _emit(payload: dict[str, Any]) -> None:
+        if svc is None or not has_notice:
+            return
+        from dodaios.agent_chat.lead import lead_session
+
+        try:
+            session = await asyncio.to_thread(lead_session, svc, create=False)
+            if session is not None:
+                await svc.post_notice(session.session_id, payload)
+        except Exception:  # broad-except: feedback stays recorded even if notice fails
+            log.debug("mobile: proactive insight settlement notice failed", exc_info=True)
+
+    try:
+        result = await get_engine().record_feedback(
+            insight_id,
+            outcome=body.outcome,
+            option_id=body.option_id,
+            option_label=body.option_label,
+            snooze_minutes=body.snooze_minutes,
+            category=body.category,
+            topic=body.topic,
+            emit_fn=_emit if has_notice else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not result:
+        raise HTTPException(404, "No such proactive insight.")
+    log.debug("mobile: phone %s recorded %s for insight %s", device.id, body.outcome, insight_id)
+    if isinstance(result, dict):
+        return _json(result)
+    return _json({"ok": True, "insight_id": insight_id, "outcome": body.outcome})
 
 
 @router.post("/api/mobile/app/lead/voice-note", operation_id="mobile_lead_voice_note")

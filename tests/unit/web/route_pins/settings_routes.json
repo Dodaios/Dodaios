@@ -1240,7 +1240,9 @@
  {
   "dependant": {
    "body": [],
-   "calls": [],
+   "calls": [
+    "require_local_admin"
+   ],
    "cookie": [],
    "header": [],
    "path": [],
@@ -1262,7 +1264,9 @@
   "path": "/api/settings/restart-app",
   "response_class": "JSONResponse",
   "response_model": "dict[str, object]",
-  "router_dependencies": [],
+  "router_dependencies": [
+   "require_local_admin"
+  ],
   "status_code": null,
   "summary": null,
   "tags": [
@@ -1350,6 +1354,64 @@
   "name": "open_external",
   "openapi_extra": null,
   "path": "/api/settings/open-external",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_file_launchers",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_file_launchers",
+  "openapi_extra": null,
+  "path": "/api/settings/file-launchers",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "resolve_local_path",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "resolve_local_path",
+  "openapi_extra": null,
+  "path": "/api/settings/resolve-path",
   "response_class": "JSONResponse",
   "response_model": "dict[str, object]",
   "router_dependencies": [],

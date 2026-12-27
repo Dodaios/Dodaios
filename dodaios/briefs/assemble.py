@@ -38,9 +38,8 @@ MAX_QUOTE_CHARS: Final[int] = 1_500
 # as an order, they made a coding agent start an agent of its own (a real run
 # on 2026-11-22), so the head says whom they were said to and who that agent is.
 _QUOTE_HEAD: Final[str] = (
-    "For reference: what the person said to Dodaios, their assistant, word for word. Your "
-    "order is the brief above, which Dodaios wrote from these words. Where they ask for an "
-    "agent to be sent or started, that agent is you."
+    "For reference: the person's own words to Dodaios. Their scope and constraints "
+    "take priority over the brief. If they ask to send an agent, that agent is you."
 )
 _BRIDGE: Final[str] = "Based on the context above:"
 _ASKS_TO_VERIFY = re.compile(r"(?i)\b(?:verify|say what you checked|what you checked)\b")

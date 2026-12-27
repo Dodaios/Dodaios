@@ -101,6 +101,7 @@ def github(monkeypatch):
     pulls._known.clear()
     branches._cache.clear()
     github_status._pull_slot.cache_clear()
+    github_status._changed.clear()
     fake = GitHub({(REPO, 7): 1005})
     monkeypatch.setattr(github_link, "graphql", fake.graphql)
     monkeypatch.setattr(github_link, "credential", lambda: github_link.Credential("token", "gh"))
@@ -286,6 +287,72 @@ def test_calls_copied_from_the_session_it_was_forked_from_do_not_count(github):
     assert opened(call(address(7), 1000, 1010), not_before=1050) == []
 
 
+# The source opened #7 and pushed to it once; the fork starts at 1050.
+SOURCE = [
+    *call(address(7), 1000, 1010, identity="open"),
+    *call(UPDATE, 1020, 1030, command=LAND, identity="push"),
+]
+PUSHED_AGAIN = UPDATE.replace("1234abcd..abcde123", "abcde123..99887766")
+COMMITTED = "[topic-7 99887766] Fix the rest\n 1 file changed"
+QUEUED = "PR #7 joins the merge queue by itself once CI is green."
+
+
+@pytest.mark.parametrize("runner", RECORDED)
+def test_a_fork_that_commits_to_its_sources_pull_request_shows_it(github, runner):
+    tool, fields = RECORDED[runner]
+    own = call(COMMITTED, 1100, 1110, tool=tool)
+    own[0]["payload"]["input"] = json.loads(json.dumps(fields).replace(CREATE, "git commit -m fix"))
+    record = branches.PaneBranchRecord(
+        "thread", "fork", "", started_at=1050, events=lambda: [*SOURCE, *own]
+    )
+    assert github_status.statuses([record])["thread"]["number"] == 7
+
+
+@pytest.mark.parametrize(
+    "command,output",
+    [
+        ("tail land.log", PUSHED_AGAIN),
+        ("tail -n 4 land.log", PUSHED_AGAIN.split(".git\r\n")[1]),
+        (LAND + " --approve", QUEUED),
+        ("gh pr merge 7 --squash", ""),
+        (f"gh pr ready {address(7)}", ""),
+    ],
+)
+def test_a_fork_that_pushes_or_merges_its_sources_pull_request_shows_it(github, command, output):
+    own = call(output, 1100, 1110, command=command)
+    assert opened([*SOURCE, *own], not_before=1050) == [(REPO, 7)]
+    # The same call in a session that did not inherit the pull request.
+    assert opened(own) == []
+
+
+def test_a_fork_that_merges_through_a_structured_tool_shows_it(github):
+    own = call("{}", 1100, 1110, tool="mcp__github__merge_pull_request")
+    own[0]["payload"]["input"] = {"owner": "owner", "repo": "project", "pull_number": 7}
+    assert opened([*SOURCE, *own], not_before=1050) == [(REPO, 7)]
+
+
+@pytest.mark.parametrize(
+    "command,output",
+    [
+        ("gh pr view 7 --json url", address(7)),
+        ("tail land.log", UPDATE),  # the push its source already saw
+        ("git commit -m other", COMMITTED.replace("topic-7", "another")),
+        ("cat history.txt", COMMITTED),
+        ("rg joins land.log", QUEUED),
+        ("gh pr merge 8", ""),
+    ],
+)
+def test_a_fork_that_only_reads_or_does_something_else_does_not(github, command, output):
+    own = call(output, 1100, 1110, command=command)
+    assert opened([*SOURCE, *own], not_before=1050) == []
+
+
+def test_a_fork_that_merges_a_pull_request_its_source_only_read_does_not_own_it(github):
+    read = call(address(7), 1020, 1021, command="gh pr view 7")
+    own = call("", 1100, 1110, command="gh pr merge 7")
+    assert opened([*read, *own], not_before=1050) == []
+
+
 def test_a_call_without_a_clock_proves_nothing(github):
     assert opened(call(address(7), 0, 1010)) == []
 
@@ -451,6 +518,35 @@ def test_an_open_pull_request_is_unavailable_while_github_is_down(github):
 
     assert (shown["number"], shown["available"]) == (7, False)
     assert shown["reason"] == "GitHub could not be reached."
+
+
+def test_a_pull_request_changed_from_the_app_is_read_again_at_once(github):
+    record = _thread(call(address(7), 1000, 1010))
+    github_status.statuses([record])
+    github.state = "CLOSED"
+
+    cached = github_status.statuses([record])["thread"]
+    github_status.changed_here("Owner/Project", 7, "topic-7")
+    shown = github_status.statuses([record])["thread"]
+
+    assert (cached["state"], shown["state"], github.reads) == ("open", "closed", 2)
+
+
+def test_a_board_showing_a_changed_pull_request_reads_on_its_next_request(github):
+    record = _thread(call(address(7), 1000, 1010))
+    key = "thread:changed-here"
+    try:
+        github_status.board(key, [record], wait=5)
+        github.state = "CLOSED"
+        github_status.changed_here(REPO, 8)
+        unrelated = github_status.board(key, [record], wait=5)
+        github_status.changed_here(REPO, 7)
+        shown = github_status.board(key, [record], wait=5)
+    finally:
+        github_status._boards.pop(key, None)
+
+    assert unrelated["panes"]["thread"]["state"] == "open"
+    assert shown["panes"]["thread"]["state"] == "closed"
 
 
 def test_nothing_is_asked_without_a_github_connection(github, monkeypatch):

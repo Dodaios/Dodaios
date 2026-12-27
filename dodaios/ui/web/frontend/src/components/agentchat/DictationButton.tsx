@@ -1,53 +1,39 @@
 /**
- * The composer's microphone: one control that shows where a dictation stands.
+ * Composer microphone dictation controls:
  *
- * Idle it is a plain mic icon. Pressed, it grows in place into a pill that
- * shows everything a live dictation owes the person: a waveform driven by the
- * real microphone level, the elapsed time, and the Stop right where the
- * finger already is. After Stop it stays a pill, now with a spinner and a
- * short line, for as long as the recording is being transcribed, so the wait
- * for the text is never a blank moment.
+ * - `DictationButton`: idle microphone icon, or compact inline control for
+ *   narrow composers.
+ * - `DictationBar`: full-width inline dictation toolbar that replaces the
+ *   composer's bottom pickers while recording:
  *
- * Everything it shows is real. `dictating` and `transcribing` come from the
- * dictation state the event bus drives; the clock counts from the moment
- * `dictating` went true; the bars read `readVoiceInputLevel()`, the level the
- * backend streams from the very microphone the dictation records
- * (`audio.level` frames). With no fresh sample (a muted device) the bars
- * rest flat instead of inventing motion.
+ *     [ × ]  ·············|||ı|ı|||······||ı||||  [ ■ ]
  *
- * The pills are controls, not text: they take no part in a selection. A
- * selection reaching the composer painted the ticking clock grey in WebKit.
- *
- * Recording is green, not red: a live microphone is a state, not a fault, and
- * the palette keeps `--destructive` for faults (see
- * components/VoiceIndicator.tsx). Transcribing is neutral: the microphone is
- * closed and nothing is being heard any more.
+ *   Cancel (`×`) on the left discards the recording and restores the
+ *   pre-dictation text; the scrolling canvas waveform in the center fills the
+ *   entire available width and glides right-to-left in lockstep with the live
+ *   30 Hz microphone level; Stop (`■`) on the right
+ *   commits the dictated text cleanly into the input.
  */
-import { useEffect, useRef, useState } from "react";
-import { Loader2, Mic, Square } from "lucide-react";
+import { memo, useEffect, useRef } from "react";
+import { Loader2, Mic, Square, X } from "lucide-react";
 
 import { useT } from "@/i18n";
-import { readVoiceInputLevel } from "@/lib/voiceInputLevel";
+import { readDictationLevel, sampleDictationHistory } from "@/lib/dictationLevel";
+import { useEventStore } from "@/store/events";
 import { cn } from "@/lib/utils";
 
-/** Bars in the waveform; the newest sample enters on the right. */
-const BAR_COUNT = 18;
-/** How often the waveform moves on by one bar, in ms. */
-const STEP_MS = 60;
-/** Resting height of a silent bar, as a fraction of the full height. */
-const REST = 0.14;
-/** Bar width plus the gap after it, in px: one step of the glide. */
-const PITCH_PX = 4;
-/**
- * Shortest pause before the next frame is asked for, in ms. Every step of the
- * glide makes the browser lay out its compositing layers again. Drawn at the
- * full rate of a 480 Hz monitor, that took the window's main thread from
- * about a third busy to over 90 %. Less than one 60 Hz frame, so a 60 Hz screen still
- * gets every frame, and a faster one gets at most about 80 a second.
- */
-const FRAME_PAUSE_MS = 12;
+/** Width of each vertical bar in CSS px. */
+const BAR_WIDTH = 2;
+/** Gap between bars in CSS px. */
+const BAR_GAP = 2.5;
+/** One horizontal scroll step (bar + gap) in CSS px. */
+const PITCH_PX = BAR_WIDTH + BAR_GAP;
+/** Native 512-sample block duration at 16 kHz. */
+const STEP_MS = 32;
+/** Resting dot height in CSS px when silent. */
+const DOT_HEIGHT = 2;
 
-/** "0:07", "1:42" — mm:ss with no leading hour nobody dictates for. */
+/** "0:07", "1:42" — mm:ss helper kept for callers/tests. */
 export function formatElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   const minutes = Math.floor(total / 60);
@@ -56,96 +42,315 @@ export function formatElapsed(ms: number): string {
 }
 
 /**
- * The live waveform. Written straight to the DOM from one animation frame
- * loop: the level arrives ~30 times a second, and routing that through React
- * state would re-render the whole composer on every sample.
+ * Full-width or fixed-width scrolling live audio waveform rendered on a
+ * DPR-scaled `<canvas>` in a single `requestAnimationFrame` loop.
  *
- * The row glides: every frame it slides left by the share of a step that has
- * passed, and when a full step is done the heights move over by one bar and
- * the slide starts again from zero, so nothing jumps. The bar entering on the
- * right follows the live level at once and rises softly into it; the bar
- * leaving on the left fades out under the edge mask.
+ * Zero React re-renders while recording. Silent moments draw a crisp dotted
+ * baseline across the entire bar; as soon as the user speaks, symmetric
+ * vertical bars enter on the right and glide smoothly to the left.
  */
-function Waveform() {
-  const rowRef = useRef<HTMLSpanElement>(null);
+export const ScrollingWaveform = memo(function ScrollingWaveform({
+  className,
+}: {
+  className?: string;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const row = rowRef.current;
-    if (!row) return;
-    const bars = Array.from(row.children) as HTMLElement[];
-    // The settled bars; the last element of `bars` is the entering one, which
-    // shows `live` and slides in from the right.
-    const history = new Array<number>(bars.length - 1).fill(0);
-    let frame = 0;
-    let pause = 0;
-    let stepStart = performance.now();
-    let lastFrame = stepStart;
-    let peak = 0;
-    let live = 0;
-    const paint = (offset: number) => {
-      row.style.transform = `translateX(${-offset * PITCH_PX}px)`;
-      for (let i = 0; i < bars.length; i += 1) {
-        const bar = bars[i];
-        const value = i < history.length ? (history[i] ?? 0) : live;
-        if (bar) bar.style.transform = `scaleY(${REST + (1 - REST) * value})`;
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas) return;
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext("2d");
+    } catch {
+      ctx = null;
+    }
+    if (!ctx) return;
+
+    let width = Math.max(48, container.clientWidth || 160);
+    let height = Math.max(16, container.clientHeight || 24);
+    let dpr = Math.min(3, window.devicePixelRatio || 1);
+    let barSlots = Math.max(8, Math.ceil(width / PITCH_PX) + 2);
+    let history = new Float32Array(barSlots);
+
+    const syncSize = () => {
+      const nextW = Math.max(48, container.clientWidth || width);
+      const nextH = Math.max(16, container.clientHeight || height);
+      const nextDpr = Math.min(3, window.devicePixelRatio || 1);
+      if (
+        nextW === width &&
+        nextH === height &&
+        nextDpr === dpr &&
+        canvas.width === Math.round(nextW * nextDpr)
+      ) {
+        return;
+      }
+      width = nextW;
+      height = nextH;
+      dpr = nextDpr;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      const nextSlots = Math.max(8, Math.ceil(width / PITCH_PX) + 2);
+      if (nextSlots !== barSlots) {
+        const resized = new Float32Array(nextSlots);
+        const copyCount = Math.min(barSlots, nextSlots);
+        resized.set(
+          history.subarray(barSlots - copyCount),
+          nextSlots - copyCount,
+        );
+        history = resized;
+        barSlots = nextSlots;
       }
     };
+
+    syncSize();
+    const ro =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncSize) : null;
+    ro?.observe(container);
+
+    // Resolve theme-aware ink color once and refresh periodically if theme changes.
+    let dotColor = "rgba(148, 163, 184, 0.35)";
+    let barColor = "rgba(226, 232, 240, 0.85)";
+    const refreshColors = () => {
+      const styles = window.getComputedStyle(container);
+      const fg = styles.color || "rgb(226, 232, 240)";
+      barColor = fg;
+      dotColor = fg;
+    };
+    refreshColors();
+
+    let rafId = 0;
+    let stepStart = performance.now();
+    let lastFrame = stepStart - STEP_MS;
+    let peak = 0;
+    let live = 0;
+    let colorTick = 0;
+
+    const draw = (offsetFrac: number) => {
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, width, height);
+
+      const midY = height / 2;
+      const maxBarH = Math.max(DOT_HEIGHT + 2, height - 4);
+      const shiftX = offsetFrac * PITCH_PX;
+      const count = history.length;
+
+      for (let i = 0; i < count; i += 1) {
+        // Rightmost slot sits just inside the right edge and glides left.
+        const fromRight = count - 1 - i;
+        const val = i === count - 1 ? live : (history[i] ?? 0);
+        const active = val > 0.025;
+        // Silent dots stay still. Only measured peaks scroll into history.
+        const x = width - BAR_WIDTH - fromRight * PITCH_PX - (active ? shiftX : 0);
+        if (x + BAR_WIDTH < -PITCH_PX || x > width + PITCH_PX) continue;
+        const barH = active
+          ? Math.max(DOT_HEIGHT + 2, DOT_HEIGHT + (maxBarH - DOT_HEIGHT) * Math.pow(val, 0.85))
+          : DOT_HEIGHT;
+        const y = midY - barH / 2;
+        const r = BAR_WIDTH / 2;
+
+        ctx.globalAlpha = active ? Math.min(0.92, 0.45 + val * 0.5) : 0.28;
+        ctx.fillStyle = active ? barColor : dotColor;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(x, y, BAR_WIDTH, barH, r);
+        } else {
+          ctx.rect(x, y, BAR_WIDTH, barH);
+        }
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
     const tick = (now: number) => {
-      const dt = Math.min(100, Math.max(0, now - lastFrame));
+      if (!ro) syncSize();
+      if (now - lastFrame < 28) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+      const dt = Math.min(80, Math.max(0, now - lastFrame));
       lastFrame = now;
-      const level = readVoiceInputLevel(now);
-      // Hold the loudest sample of each step, so a short syllable between two
-      // steps still shows up as a bar instead of being skipped.
+      colorTick += dt;
+      if (colorTick >= 1000) {
+        colorTick = 0;
+        refreshColors();
+      }
+
+      if (sampleDictationHistory(history, now)) {
+        live = history[history.length - 1] ?? 0;
+        stepStart = now;
+        peak = 0;
+        draw(0);
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+      const level = readDictationLevel(now);
       peak = Math.max(peak, level);
-      // The entering bar rises fast and falls a little slower, so it reads as
-      // a voice rather than a flicker.
-      const rate = peak > live ? 0.45 : 0.18;
+
+      // Instant attack on the very first syllable, smooth natural release.
+      const rate = peak > live ? 0.65 : 0.22;
       live += (peak - live) * (1 - Math.pow(1 - rate, dt / 16.7));
+      if (peak === 0 && live < 0.015) live = 0;
+
       if (now - stepStart > 1000) stepStart = now - STEP_MS;
       while (now - stepStart >= STEP_MS) {
         stepStart += STEP_MS;
-        // The entering bar settles at the height it shows, so the hand-over
-        // is seamless; the next one starts from there towards the new level.
-        history.shift();
-        history.push(live);
+        history.copyWithin(0, 1);
+        history[history.length - 1] = live;
         peak = level;
       }
-      paint((now - stepStart) / STEP_MS);
-      // A real pause, not a frame that returns early: an animation frame that
-      // draws nothing still makes the browser run its whole frame.
-      pause = window.setTimeout(() => {
-        frame = window.requestAnimationFrame(tick);
-      }, FRAME_PAUSE_MS);
+
+      draw((now - stepStart) / STEP_MS);
+      rafId = window.requestAnimationFrame(tick);
     };
-    paint(0);
-    frame = window.requestAnimationFrame(tick);
+
+    draw(0);
+    rafId = window.requestAnimationFrame(tick);
+
     return () => {
-      window.clearTimeout(pause);
-      window.cancelAnimationFrame(frame);
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
     };
   }, []);
 
   return (
-    <span
+    <div
+      ref={containerRef}
       aria-hidden
       data-testid="dictation-waveform"
-      className="relative flex h-4 overflow-hidden"
+      className={cn("relative h-6 min-w-0 flex-1 overflow-hidden text-foreground", className)}
       style={{
-        width: `${BAR_COUNT * PITCH_PX - 2}px`,
-        maskImage: "linear-gradient(to right, transparent, #000 18%, #000 92%, transparent)",
-        WebkitMaskImage: "linear-gradient(to right, transparent, #000 18%, #000 92%, transparent)",
+        maskImage: "linear-gradient(to right, transparent, #000 3%)",
+        WebkitMaskImage: "linear-gradient(to right, transparent, #000 3%)",
       }}
     >
-      <span ref={rowRef} className="flex h-full items-center gap-[2px] will-change-transform">
-        {Array.from({ length: BAR_COUNT + 1 }, (_, i) => (
-          <span
-            key={i}
-            className="h-full w-[2px] shrink-0 origin-center rounded-full bg-success"
-            style={{ transform: `scaleY(${REST})` }}
-          />
-        ))}
+      <canvas ref={canvasRef} className="block h-full w-full" />
+    </div>
+  );
+});
+
+function DictationSignal({ compact = false }: { compact?: boolean }) {
+  const t = useT();
+  const starting = useEventStore((state) => state.dictationCapture === "starting");
+  if (starting) {
+    return (
+      <span data-testid="dictation-starting" className="flex min-w-0 flex-1 items-center gap-2 text-xs">
+        <Loader2 className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
+        <span className={compact ? "sr-only" : "truncate"}>{t("chats_view.dictation_starting")}</span>
       </span>
-    </span>
+    );
+  }
+  return (
+    <>
+      <span className="sr-only">{t("chats_view.dictation_listening")}</span>
+      <ScrollingWaveform className={compact ? "h-5 w-24 flex-none" : undefined} />
+    </>
+  );
+}
+
+export interface DictationBarProps {
+  dictating: boolean;
+  transcribing?: boolean;
+  sendQueued?: boolean;
+  onStop: () => void;
+  onCancel: () => void;
+  stopLabel: string;
+  className?: string;
+}
+
+/**
+ * Full-width inline dictation bar for composers (Dodaios + Agentic IDE).
+ *
+ * Replaces the composer's bottom picker row while recording:
+ *   `×` (cancel) | full-width scrolling live waveform | `■` (stop)
+ */
+export function DictationBar({
+  dictating,
+  transcribing = false,
+  sendQueued = false,
+  onStop,
+  onCancel,
+  stopLabel,
+  className,
+}: DictationBarProps) {
+  const t = useT();
+  const cancelLabel = t("chats_view.dictation_cancel");
+
+  if (!dictating && transcribing) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="dictation-transcribing"
+        className={cn(
+          "flex min-w-0 flex-1 select-none items-center justify-between gap-2",
+          "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150",
+          className,
+        )}
+      >
+        <div className="flex items-center gap-2 pl-1 text-xs text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
+          <span>
+            {t(
+              sendQueued
+                ? "chats_view.dictation_send_queued"
+                : "chats_view.dictation_transcribing",
+            )}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="dictation-status"
+      className={cn(
+        "flex min-w-0 flex-1 select-none items-center gap-2.5",
+        "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150",
+        className,
+      )}
+    >
+      <button
+        type="button"
+        data-jarvis-dictation-trigger
+        data-testid="dictation-cancel"
+        onClick={onCancel}
+        aria-label={cancelLabel}
+        title={cancelLabel}
+        className={cn(
+          "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors",
+          "hover:bg-secondary hover:text-foreground",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong",
+        )}
+      >
+        <X className="h-4 w-4" aria-hidden />
+      </button>
+
+      <DictationSignal />
+
+      <button
+        type="button"
+        data-jarvis-dictation-trigger
+        data-testid="dictation-stop"
+        onClick={onStop}
+        aria-label={stopLabel}
+        title={stopLabel}
+        className={cn(
+          "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border-strong/60 bg-secondary text-foreground transition-colors",
+          "hover:bg-secondary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong",
+        )}
+      >
+        <Square className="h-2.5 w-2.5 fill-current" aria-hidden />
+      </button>
+    </div>
   );
 }
 
@@ -156,6 +361,8 @@ export interface DictationButtonProps {
   /** Send was pressed meanwhile: the message goes out when the text is here. */
   sendQueued?: boolean;
   onToggle: () => void;
+  /** Optional cancel handler for compact inline recording pills. */
+  onCancel?: () => void;
   disabled?: boolean;
   /** Label of the idle button (differs per surface: "Dictate" / "Record"). */
   startLabel: string;
@@ -165,7 +372,7 @@ export interface DictationButtonProps {
   className?: string;
   /**
    * Classes for the idle button only: a size that fits the microphone glyph
-   * would crush the wider pills (dot, wave, timer and stop; spinner and line).
+   * would crush the wider active control.
    */
   idleClassName?: string;
 }
@@ -175,6 +382,7 @@ export function DictationButton({
   transcribing = false,
   sendQueued = false,
   onToggle,
+  onCancel,
   disabled,
   startLabel,
   stopLabel,
@@ -183,23 +391,8 @@ export function DictationButton({
   idleClassName,
 }: DictationButtonProps) {
   const t = useT();
-  const startedRef = useRef(0);
-  const [elapsed, setElapsed] = useState(0);
-
-  useEffect(() => {
-    if (!dictating) {
-      startedRef.current = 0;
-      setElapsed(0);
-      return;
-    }
-    startedRef.current = Date.now();
-    setElapsed(0);
-    const id = window.setInterval(() => setElapsed(Date.now() - startedRef.current), 500);
-    return () => window.clearInterval(id);
-  }, [dictating]);
 
   if (!dictating && transcribing) {
-    // No Stop here: the recording is over and its text cannot be called back.
     return (
       <div
         role="status"
@@ -223,8 +416,6 @@ export function DictationButton({
     return (
       <button
         type="button"
-        // Focus leaving a text field for THIS button still dictates into
-        // that field (lib/dictationTarget.ts).
         data-jarvis-dictation-trigger
         data-testid="dictation-button"
         onClick={onToggle}
@@ -245,26 +436,33 @@ export function DictationButton({
     );
   }
 
+  const cancelLabel = t("chats_view.dictation_cancel");
+
   return (
     <div
       role="status"
       aria-live="polite"
       data-testid="dictation-status"
       className={cn(
-        "inline-flex h-8 shrink-0 select-none items-center gap-2 rounded-full border border-success/35 bg-success/10 pl-3 pr-1",
+        "inline-flex h-8 shrink-0 select-none items-center gap-1.5 rounded-full border border-border-strong/70 bg-secondary/70 px-1.5",
         "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-95 motion-safe:duration-150",
         className,
       )}
     >
-      <span className="sr-only">{t("chats_view.dictation_listening")}</span>
-      <span className="relative flex h-2 w-2 shrink-0" aria-hidden>
-        <span className="absolute inline-flex h-full w-full rounded-full bg-success/60 motion-safe:animate-ping" />
-        <span className="relative inline-flex h-2 w-2 rounded-full bg-success" />
-      </span>
-      <Waveform />
-      <span className="w-8 shrink-0 text-right font-mono text-micro tabular-nums text-muted-foreground">
-        {formatElapsed(elapsed)}
-      </span>
+      {onCancel && (
+        <button
+          type="button"
+          data-jarvis-dictation-trigger
+          data-testid="dictation-cancel"
+          onClick={onCancel}
+          aria-label={cancelLabel}
+          title={cancelLabel}
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      )}
+      <DictationSignal compact />
       <button
         type="button"
         data-jarvis-dictation-trigger
@@ -273,8 +471,8 @@ export function DictationButton({
         aria-label={stopLabel}
         title={stopLabel}
         className={cn(
-          "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-success text-background transition-opacity",
-          "hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/50",
+          "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-foreground/15 text-foreground transition-colors",
+          "hover:bg-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong",
         )}
       >
         <Square className="h-2.5 w-2.5 fill-current" aria-hidden />

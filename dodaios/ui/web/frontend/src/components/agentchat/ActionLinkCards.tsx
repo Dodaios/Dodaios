@@ -128,7 +128,13 @@ export const ActionLinkCards = memo(function ActionLinkCards({
   turn: TurnItem;
   className?: string;
 }) {
-  const links = useMemo(() => extractActionLinks(turn), [turn]);
+  // GitHub pull requests render natively inline inside assistant responses with
+  // live state icons and open the Pull Request side panel directly, so omit them
+  // from the turn-footer action cards to keep the footer focused on changes.
+  const links = useMemo(
+    () => extractActionLinks(turn).filter((link) => link.kind !== "github_pr"),
+    [turn],
+  );
   if (links.length === 0) return null;
   return (
     <div

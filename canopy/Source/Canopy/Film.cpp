@@ -1,5 +1,6 @@
 #include "Film.h"
 #include "Sight.h"
+#include "Freight.h"
 #include "Link.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -32,6 +33,7 @@ Film::Film(UWorld* Space)
 void Film::Site(int Zone, Library* Stations)
 {
     Desks = Stations;
+    ShuttleBounds.Init();
     Walls.Reset();
     Obstacle(Stations);
     Map = Zone;
@@ -90,7 +92,20 @@ void Film::FrameTeam(const TArray<int32>& Crew, const TArray<V>& Sites, bool Cut
 bool Film::Take(FString Name, int Id, bool Cut)
 {
     Shot Destination;
-    if (Name == TEXT("home"))
+    if (Name == TEXT("player"))
+    {
+        Pilot = Player{};
+        Pilot.Feet = Spawn;
+        Pilot.Yaw = Map == 2 ? 0. : 90.;
+        Destination.Focus = Spawn + V(0., 0., 122.);
+        Destination.Range = 420.;
+        Destination.Pitch = -14.;
+        Destination.Yaw = Pilot.Yaw;
+        Destination.Fov = 70.;
+        Drift = false;
+        Cut = true;
+    }
+    else if (Name == TEXT("home"))
     {
         if (Map == 2)
             Destination = Shot(Point(-31., -108., 86.), Point(0., -1.8, 2.6), 37.52);
@@ -176,13 +191,15 @@ bool Film::Take(FString Name, int Id, bool Cut)
         else if (Name == TEXT("code"))
             Destination = Shot(C + Y * 53 + Z * 3.1, C, 85.);
         else if (Name == TEXT("hands"))
-            Destination = Shot(C + X * 65 + Y * 56 + Z * 25, C + Y * 28 - Z * 30, 62.);
+            // Over the left forearm. Both hands, the mouse and the printed
+            // legends stay in the picture, the right way up for a reader.
+            Destination = Shot(C + X * 46 + Y * 71 + Z * 31, C - X * 12 + Y * 48 - Z * 33, 55.);
         else if (Name == TEXT("face"))
             Destination = Shot(C + X * 75 + Y * 8 + Z * 59, C + Y * 85 + Z * 23, 60.);
         else
             Destination = Shot(C + X * 93 + Y * 153 + Z * 77, C + Y * 39 - Z * 3, 59.);
     }
-    else if (Name == TEXT("ride") || Name == TEXT("walk") ||
+    else if (Name == TEXT("kestrel") || Name == TEXT("ride") || Name == TEXT("walk") ||
              (Map == 0 && (Name == TEXT("tram") || Name == TEXT("ferry") || Name == TEXT("neighbors"))))
     {
         if (Map == 0 && Name == TEXT("ride"))
@@ -194,10 +211,15 @@ bool Film::Take(FString Name, int Id, bool Cut)
     ShoulderToScreen = !Cut && !InTransit && !Drift && Id >= 0 && Seat == Id &&
                        (((Scene == TEXT("seat") || Scene == TEXT("trio")) && Name == TEXT("code")) ||
                         (Scene == TEXT("code") && (Name == TEXT("seat") || Name == TEXT("trio"))));
-    Following = Name == TEXT("ride") || Name == TEXT("walk") || Name == TEXT("tram") || Name == TEXT("ferry") ||
-                Name == TEXT("neighbors");
+    Following = Name == TEXT("kestrel") || Name == TEXT("ride") || Name == TEXT("walk") || Name == TEXT("tram") ||
+                Name == TEXT("ferry") || Name == TEXT("neighbors");
     Clearance = 1.;
     Track = V::ZeroVector;
+    Piloting = Lever = ChartDetail = false;
+    Powered = true;
+    Rudder = Throttle = InputTime = 0.;
+    FerryLights = -1;
+    FerryView = 0;
     Scene = Name;
     Seat = Id;
     End = Destination;
@@ -217,6 +239,57 @@ void Film::Steer(const J& Event)
     const double DX = FMath::Clamp(Num(Event, TEXT("x")), -1., 1.);
     const double DY = FMath::Clamp(Num(Event, TEXT("y")), -1., 1.);
     const FString Op = Word(Event, TEXT("type"));
+    if (Op == TEXT("helm") && Scene == TEXT("ferry"))
+    {
+        const FString Action = Word(Event, TEXT("action"));
+        if (Action == TEXT("lights"))
+            FerryLights = FerryLights == 1 ? 0 : 1;
+        else if (Action == TEXT("chart"))
+            ChartDetail = !ChartDetail;
+        else if (Action == TEXT("power") || Action == TEXT("auto"))
+        {
+            if (Action == TEXT("power"))
+                Powered = !Powered;
+            Piloting = Action == TEXT("power") || !Powered || !Piloting;
+            Rudder = Throttle = InputTime = 0.;
+            Lever = false;
+        }
+        else if (Action.IsEmpty() && Powered)
+        {
+            Piloting = true;
+            Rudder = DX;
+            Throttle = DY;
+            Lever = Flag(Event, TEXT("lever"));
+            InputTime = FPlatformTime::Seconds();
+        }
+        const int Next = FMath::Clamp(int(Num(Event, TEXT("value"))), 1, 4);
+        if (Next != FerryView)
+        {
+            FerryView = Next;
+            InTransit = false;
+            Snapped = true;
+            Track = V::ZeroVector;
+        }
+        return;
+    }
+    if (Scene == TEXT("player"))
+    {
+        if (Op == TEXT("stride"))
+        {
+            Pilot.Input = V(DY, DX, 0.).GetClampedToMaxSize(1.) * (Flag(Event, TEXT("value")) ? 354. : 174.);
+            Pilot.Remaining = .18;
+        }
+        else if (Op == TEXT("jump") && Pilot.Height == 0.)
+            Pilot.SpeedZ = 345.;
+        else if (Op == TEXT("orbit") || Op == TEXT("pan"))
+        {
+            End.Yaw = FRotator::NormalizeAxis(End.Yaw + DX * 200.);
+            End.Pitch = FMath::Clamp(End.Pitch - DY * 135., -65., 12.);
+        }
+        else if (Op == TEXT("zoom"))
+            End.Range = FMath::Clamp(End.Range * FMath::Exp(Num(Event, TEXT("value"))), 240., 720.);
+        return;
+    }
     if (Op != TEXT("pan") && Op != TEXT("orbit") && Op != TEXT("zoom") && Op != TEXT("rise"))
         return;
     // Interrupt a preset flight where the viewer actually is. Never jump
@@ -292,7 +365,20 @@ void Film::Steer(const J& Event)
     Ease = 17.;
     Scene = TEXT("free");
 }
-void Film::Attach(V Position, V Direction)
+void Film::Ferry(const T& Pose)
+{
+    if (FerryView == 2 || FerryView == 3)
+    {
+        const auto Local = [&](double X, double Y, double Z) { return Pose.TransformPosition(Point(X, Y, Z)); };
+        End = FerryView == 2 ? Shot(Local(-.47, -.77, 1.72), Local(-.37, -2., 1.19), 94.)
+                             : Shot(Local(0., 2.38, 1.74), Local(0., -1., 1.32), 90.);
+        Now = End;
+        return;
+    }
+    Attach(Pose.GetLocation(), Pose.GetUnitAxis(EAxis::Y));
+}
+
+void Film::Attach(V Position, V Direction, double Boarding)
 {
     if (!Following)
         return;
@@ -304,6 +390,11 @@ void Film::Attach(V Position, V Direction)
         const double StepHeight = FMath::Clamp(StairLift, -46., 240.);
         const V From = Position - Front * 338. + Side * 61. + V(0., 0., 225. + StepHeight);
         Target = Shot(From, Position + Front * 17. + V(0., 0., 107.), 63.);
+    }
+    else if (Scene == TEXT("kestrel"))
+    {
+        Target = Shot(Position + FMath::Lerp(Point(-14.6, -15.6, 8.9), Point(8.9, -5.4, 8.7), Boarding),
+                      Position + Point(-.45, -.7 - 3.4 * Boarding, 1.1), 53. - 2. * Boarding);
     }
     else if (Scene == TEXT("neighbors"))
     {
@@ -317,8 +408,13 @@ void Film::Attach(V Position, V Direction)
     }
     else if (Scene == TEXT("ferry"))
     {
-        Target = Shot(Position - Front * 1340. - Side * 970. + V(0., 0., 575.),
-                      Position - Front * 116. + V(0., 0., 91.), 58.);
+        if (FerryView == 1)
+            Target = Shot(Position - Front * 1250. + V(0., 0., 620.), Position + V(0., 0., 67.), 64.);
+        else if (FerryView == 4)
+            Target = Shot(Position + Front * 1090. + Side * 570. + V(0., 0., 520.), Position + V(0., 0., 94.), 53.);
+        else
+            Target = Shot(Position - Front * 1340. - Side * 970. + V(0., 0., 575.),
+                          Position - Front * 116. + V(0., 0., 91.), 58.);
     }
     else if (Map == 1)
         Target = Shot(Position - Front * 817. + Side * 148. + V(0., 0., 234.),
@@ -500,27 +596,188 @@ double Film::Ground(const V& Position) const
     return FMath::Lerp(FMath::Lerp(Cap(I, K), Cap(I + 1, K), SX - I),
                        FMath::Lerp(Cap(I, K + 1), Cap(I + 1, K + 1), SX - I), SY - K);
 }
-void Film::Move(float Delta)
+void Film::PilotView(V From, FQuat Look, double Fov)
+{
+    InTransit = false;
+    Track = V::ZeroVector;
+    PilotLook = Look;
+    Now = End = Shot(From, From + Look.GetForwardVector() * 300., Fov);
+}
+FBox Film::Player::Robot(V Origin)
+{
+    return FBox(Origin - V(28., 28., 0.), Origin + V(28., 28., 168.));
+}
+bool Film::Player::Approaching(V Previous, V Next) const
+{
+    const FBox Contact = Robot(Feet).ExpandBy(V(7., 7., 0.));
+    return Contact.Intersect(Robot(Next)) && (Next - Feet).SizeSquared2D() < (Previous - Feet).SizeSquared2D();
+}
+void Film::Player::Advance(double Delta, double CameraYaw, const TArray<TSharedPtr<Sight>>& Obstacles,
+                           const FBox& Shuttle, Freight* Cargo)
+{
+    const V Before = Feet;
+    const V Travel = R(0., CameraYaw, 0.).RotateVector(Input) * FMath::Min(Delta, Remaining);
+    Remaining = FMath::Max(0., Remaining - Delta);
+    TArray<V> Triangle;
+    auto Blocked = [&](const FBox& Bounds, V Step = V::ZeroVector)
+    {
+        for (const FBox& Body : Bodies)
+        {
+            if (!Body.Intersect(Bounds))
+                continue;
+            // A moving body can close the gap during a tick. Allow the
+            // guide to back out, never to move deeper into the overlap.
+            if (Step.IsNearlyZero() || V::DotProduct(Step, Feet - Body.GetCenter()) < 0.)
+                return true;
+        }
+        for (const auto& Wall : Obstacles)
+            if (Wall->Blocks(Bounds, Triangle))
+                return true;
+        return false;
+    };
+    auto GroundAt = [&](const V& Point)
+    {
+        const V Top = Point + V(0., 0., 22.);
+        const V Bottom = Point - V(0., 0., 27.);
+        float Fraction = 1.f;
+        bool Wet = false;
+        for (const auto& Wall : Obstacles)
+            Fraction = Wall->Free(Top, Bottom, Fraction, true, &Wet);
+        return Wet ? 1.f : Fraction;
+    };
+    auto Slide = [&](V Step)
+    {
+        if (Step.IsNearlyZero())
+            return;
+        const V From = Feet;
+        V Next = From + Step;
+        if (Shuttle.IsValid && Shuttle.IsInside(Next))
+            return;
+        // A foot can span the 10 cm entrance joint only if there is
+        // support on both banks. Never use the underside of a step as floor.
+        float Floor = GroundAt(Next);
+        const V X(13., 0., 0.), Y(0., 13., 0.);
+        // At a board joint the centre ray can reach the creek bed. Only
+        // bridge a depression if BOTH edges of the sole are higher.
+        if (Floor < 1.f && Floor * 49. > 25.)
+            for (const V& Axis : {X, Y})
+            {
+                const float Front = GroundAt(Next + Axis), Back = GroundAt(Next - Axis);
+                if (FMath::Max(Front, Back) + .05f < Floor)
+                    Floor = .5f * (Front + Back);
+            }
+        if (Floor == 1.f)
+        {
+            for (const V& Axis : {X, Y})
+            {
+                const V Side(-Axis.Y, Axis.X, 0.);
+                const float Front = GroundAt(Next + Axis);
+                if (Front == 1.f || GroundAt(Next - Axis) == 1.f)
+                    continue;
+                if (GroundAt(Next + Axis + Side) == 1.f || GroundAt(Next + Axis - Side) == 1.f ||
+                    GroundAt(Next - Axis + Side) == 1.f || GroundAt(Next - Axis - Side) == 1.f)
+                    continue;
+                Floor = Front;
+                break;
+            }
+            if (Floor == 1.f)
+                return;
+        }
+        else
+            for (const V& Edge : {X, -X, Y, -Y})
+                if (GroundAt(Next + Edge) == 1.f && GroundAt(Next + Edge * 2.) == 1.f)
+                    return;
+        Next.Z += 22. - 49. * Floor;
+        // Each slide moves along one axis. Expanding its swept bounds covers
+        // thin panels even between frames. Keep the lower guard during jumps.
+        const FBox Path(From.ComponentMin(Next), From.ComponentMax(Next));
+        const double Base = Path.Max.Z;
+        const auto Volume = [&](double Radius, double Low, double High)
+        {
+            return FBox(V(Path.Min.X - Radius, Path.Min.Y - Radius, Base + Low),
+                        V(Path.Max.X + Radius, Path.Max.Y + Radius, Base + High));
+        };
+        if (Blocked(Volume(12., 22., 46.), Step) || Blocked(Volume(33., 46., 179. + Height), Step))
+            return;
+        if (Cargo && Cargo->Push(Volume(29., 2., Height + 167.), Step, Input.Size2D()))
+            return;
+        Feet = Next;
+    };
+    const int Steps = FMath::Max(1, FMath::CeilToInt(Travel.Size() / 10.));
+    for (int I = 0; I < Steps; ++I)
+    {
+        Slide(V(Travel.X / Steps, 0., 0.));
+        Slide(V(0., Travel.Y / Steps, 0.));
+    }
+    Distance = (Feet - Before).Size2D();
+    if (Distance > .001)
+        Yaw = FMath::FixedTurn(Yaw, (Feet - Before).Rotation().Yaw, Delta * 720.);
+    const double Proposed = FMath::Max(0., Height + Delta * (SpeedZ - 490. * Delta));
+    if (Proposed > Height && Blocked(FBox(Feet + V(-33., -33., 179. + Height), Feet + V(33., 33., 179. + Proposed))))
+        SpeedZ = 0.;
+    else
+        Height = Proposed;
+    SpeedZ = Height > 0. ? SpeedZ - 980. * Delta : 0.;
+}
+
+void Film::AdvancePlayer(double Delta, Freight* Cargo)
+{
+    Pilot.Advance(Delta, End.Yaw, Walls, ShuttleBounds, Cargo);
+    End.Focus = Pilot.Feet + V(0., 0., 122. + Pilot.Height * .72);
+    Ease = 19.;
+}
+
+void Film::Move(float Delta, Freight* Cargo)
 {
     if (Viewer && Viewer->GetViewTarget() != Rig)
         Viewer->SetViewTarget(Rig);
-    if (Drift && !Following)
+    if (PilotLook)
+    {
+        Eye = Now.Position();
+        Rig->SetActorLocationAndRotation(Eye, PilotLook.GetValue());
+        Lens->SetFieldOfView(Now.Fov);
+        PilotLook.Reset();
+        return;
+    }
+    if (Scene == TEXT("player"))
+        AdvancePlayer(Delta, Cargo);
+    else if (Drift && !Following)
         End.Yaw += 1.38 * Delta;
     if (InTransit)
         Fly(Delta);
     else
     {
         const double Weight = Snapped ? 1. : 1. - FMath::Exp(-Delta * Ease);
+        // Mouse look trails by about 20 ms, just enough to even out the
+        // arrival of the browser's per-frame commands.
+        const double Turn = Scene == TEXT("player") && !Snapped ? 1. - FMath::Exp(-Delta * 48.) : Weight;
         Snapped = false;
         Now.Focus = FMath::Lerp(Now.Focus, End.Focus, Weight);
         Now.Range = FMath::Lerp(Now.Range, End.Range, Weight);
-        Now.Yaw += Weight * FMath::FindDeltaAngleDegrees(Now.Yaw, End.Yaw);
-        Now.Pitch = FMath::Lerp(Now.Pitch, End.Pitch, Weight);
+        Now.Yaw += Turn * FMath::FindDeltaAngleDegrees(Now.Yaw, End.Yaw);
+        Now.Pitch = FMath::Lerp(Now.Pitch, End.Pitch, Turn);
         Now.Fov = FMath::Lerp(Now.Fov, End.Fov, Weight);
     }
     Eye = Now.Position();
-    Eye.Z = FMath::Max(Eye.Z, 26.);
-    if (!InTransit && (Scene == TEXT("walk") || Scene == TEXT("free")) && Now.Range < 1080.)
+    if (Scene == TEXT("ferry") && !InTransit)
+    {
+        // The camera crosses the suspension bridge up to 16 m before or after the boat.
+        // Ease the actual eye below the deck, including during turns and reverse travel.
+        const double Gap = FMath::Abs(Eye.X - 3580.);
+        const double Lift = FMath::SmoothStep(350., 1500., Gap);
+        Eye.Z = FMath::Min(Eye.Z, FMath::Lerp(26., 360., Lift));
+
+        // Keep exterior views offshore of the covered boarding pier, including its corners.
+        if (FerryView != 2 && FerryView != 3)
+        {
+            const double Approach = FMath::SmoothStep(1600., 2900., FMath::Abs(Eye.X + 3750.));
+            Eye.Y = FMath::Lerp(FMath::Max(Eye.Y, 11550.), Eye.Y, Approach);
+        }
+    }
+    else
+        Eye.Z = FMath::Max(Eye.Z, 26.);
+    if (!InTransit && (Scene == TEXT("walk") || Scene == TEXT("free") || Scene == TEXT("player")) &&
+        Now.Range < 1080.)
     {
         // Keep a narrow screen-sized bundle of rays unobstructed. Retraction
         // is immediate, recovery eases out so posts cannot cause lens pumping.
@@ -532,7 +789,15 @@ void Film::Move(float Delta)
             for (const V& Shift : {V::ZeroVector, Side, -Side, V(0., 0., 27.), V(0., 0., -23.)})
                 Fraction = Wall->Free(Now.Focus + Shift, Eye + Shift, Fraction);
         }
-        const double Guard = Scene == TEXT("walk") ? 87. : 18.;
+        if (Scene == TEXT("player"))
+        {
+            V Hit, Normal;
+            float Time;
+            for (const FBox& Body : Pilot.Bodies)
+                if (FMath::LineExtentBoxIntersection(Body, Now.Focus, Eye, V(12.), Hit, Normal, Time))
+                    Fraction = FMath::Min(Fraction, Time);
+        }
+        const double Guard = Scene != TEXT("free") ? 87. : 18.;
         double Safe =
             Fraction >= 1.f ? 1. : FMath::Clamp(FMath::Max(Guard / Now.Range, Fraction - 18. / Now.Range), .03, 1.);
         Clearance = Safe <= Clearance ? Safe : FMath::Lerp(Clearance, Safe, 1. - FMath::Exp(-5.3 * Delta));

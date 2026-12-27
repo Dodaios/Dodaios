@@ -202,6 +202,7 @@ def test_devin_models_expose_efforts_and_speeds_and_resolve_variants(
     assert rows[0]["efforts"] == ["low", "high", "max"]
     assert rows[0]["speeds"][0]["id"] == "lightning"
     assert rows[0]["speeds"][0]["label"] == "Ultrafast"
+    assert rows[0]["speeds"][0]["cost"] == "allowance"
     assert rows[1]["efforts"] == ["none", "high"]
     assert rows[1]["speeds"][0]["id"] == "priority"
 

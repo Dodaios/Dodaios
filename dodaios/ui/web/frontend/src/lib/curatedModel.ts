@@ -6,6 +6,7 @@ export interface ModelSpeed {
   id: string;
   label: string;
   note?: string;
+  cost?: "extra" | "allowance";
 }
 
 export type ModelBilling = "api" | "subscription" | "free" | "local";
@@ -29,6 +30,8 @@ export interface CuratedModel {
    * provider ladder applies; [] = no effort pick for this model.
    */
   efforts?: string[];
+  /** Per-model default effort when it differs from the provider's default. */
+  default_effort?: string;
   /** A short note for the picker's hint ("retires 2026-08-31"). */
   note?: string;
   /** The model's family on a CLI that offers several vendors' models (Antigravity). */
@@ -39,6 +42,7 @@ export interface CuratedModel {
    */
   speeds?: ModelSpeed[];
   /** Catalog capabilities; absent/null means unknown, not unsupported. */
+  cloud?: boolean;
   tools?: boolean | null;
   vision?: boolean | null;
   /** Presentation-only pricing and usage hint (AP-21). */

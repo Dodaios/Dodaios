@@ -57,6 +57,7 @@ export const SEARCH_PAGES = [
       "appshots.recording_system_audio", "appshots.recording_start",
     ],
   },
+  { id: "pets", keys: ["pets"] },
   { id: "notifications", keys: ["notify"] },
   { id: "trust", keys: ["trust", "settings_view.approvals"] },
   { id: "costs", keys: ["costs_view"] },

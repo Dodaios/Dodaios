@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSideFileStore } from "@/store/sideFile";
-import { openPathBeside, resolveChatPath } from "./openPathBeside";
+import { openPathBeside, resolveChatPath, resolveDroppedChatPath } from "./openPathBeside";
 
 function answer(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -18,8 +18,7 @@ const asked = (fetchMock: ReturnType<typeof vi.fn>) =>
   fetchMock.mock.calls.map(([url, init]) => {
     if (!String(url).includes("/typeahead?")) return JSON.parse(String((init as RequestInit).body)).path as string;
     const query = new URL(String(url), "http://x").searchParams;
-    const ignored = query.get("include_ignored") === "true" ? " ignored" : "";
-    return `search ${query.get("cwd")} ${query.get("q")}${ignored}`;
+    return `search ${query.get("cwd")} ${query.get("q")}`;
   });
 
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -45,15 +44,9 @@ describe("a path an answer names", () => {
     fetchMock
       .mockResolvedValueOnce(missing())
       .mockResolvedValueOnce(listing(["src/app.py"]))
-      .mockResolvedValueOnce(listing([]))
       .mockResolvedValueOnce(answer({ workspace_id: "w1", path: found, kind: "file" }));
     const resolved = await resolveChatPath("w1", "Downloads\\demo\\clip.mp4", "C:\\Repo");
-    expect(asked(fetchMock)).toEqual([
-      "C:\\Repo\\Downloads\\demo\\clip.mp4",
-      "search C:\\Repo clip.mp4",
-      "search C:\\Repo clip.mp4 ignored",
-      "~/Downloads/demo/clip.mp4",
-    ]);
+    expect(asked(fetchMock)).toEqual(["C:\\Repo\\Downloads\\demo\\clip.mp4", "search C:\\Repo clip.mp4", "~/Downloads/demo/clip.mp4"]);
     // The File tab reads and names the real file, not one under the project.
     expect(resolved.absolute).toBe(found);
   });
@@ -67,6 +60,17 @@ describe("a path an answer names", () => {
     const resolved = await resolveChatPath("w1", "core/config.py", "/Users/me/Dodaios");
     expect(asked(fetchMock)).toEqual(["/Users/me/Dodaios/core/config.py", "search /Users/me/Dodaios config.py", "/Users/me/Dodaios/dodaios/core/config.py"]);
     expect(resolved.absolute).toBe("/Users/me/Dodaios/dodaios/core/config.py");
+  });
+
+  it("asks the project lookup to include gitignored build outputs for bare names", async () => {
+    fetchMock
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(listing(["dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js"]))
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js", kind: "file" }));
+    const resolved = await resolveChatPath("w1", "ThreadTree-wQvvjHd6.js", "C:/Repo");
+    const searchUrl = new URL(String(fetchMock.mock.calls[1][0]), "http://x");
+    expect(searchUrl.searchParams.get("include_ignored")).toBe("true");
+    expect(resolved.absolute).toBe("C:/Repo/dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js");
   });
 
   it("finds a project folder an answer named from inside a package", async () => {
@@ -95,31 +99,9 @@ describe("a path an answer names", () => {
     fetchMock
       .mockResolvedValueOnce(missing())
       .mockResolvedValueOnce(listing(["a/memory.py", "b/memory.py"]))
-      .mockResolvedValueOnce(listing(["a/memory.py", "b/memory.py"]))
       .mockResolvedValueOnce(missing());
     await expect(resolveChatPath("w1", "memory.py", "/Users/me/Dodaios")).rejects.toThrow("That file is unavailable.");
-    expect(asked(fetchMock)).toEqual([
-      "/Users/me/Dodaios/memory.py",
-      "search /Users/me/Dodaios memory.py",
-      "search /Users/me/Dodaios memory.py ignored",
-      "~/memory.py",
-    ]);
-  });
-
-  it("finds an ignored runtime file the git listing does not show", async () => {
-    fetchMock
-      .mockResolvedValueOnce(missing())
-      .mockResolvedValueOnce(listing([]))
-      .mockResolvedValueOnce(listing(["data/agent_chat.db"]))
-      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "data/agent_chat.db", kind: "file" }));
-    const resolved = await resolveChatPath("w1", "agent_chat.db", "C:\\Repo");
-    expect(asked(fetchMock)).toEqual([
-      "C:\\Repo\\agent_chat.db",
-      "search C:\\Repo agent_chat.db",
-      "search C:\\Repo agent_chat.db ignored",
-      "C:\\Repo\\data\\agent_chat.db",
-    ]);
-    expect(resolved.absolute).toBe("C:\\Repo\\data\\agent_chat.db");
+    expect(asked(fetchMock)).toEqual(["/Users/me/Dodaios/memory.py", "search /Users/me/Dodaios memory.py", "~/memory.py"]);
   });
 
   it("does not look in the home folder for a full path", async () => {
@@ -134,5 +116,102 @@ describe("a path an answer names", () => {
       path: "core/config.py", folder: "/Users/me/Dodaios", fromChat: true, line: 3134,
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("resolves a dragged bare filename from chat output including gitignored outputs", async () => {
+    fetchMock.mockResolvedValueOnce(listing(["dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js"]));
+    const resolved = await resolveDroppedChatPath({
+      rawPath: "ThreadTree-wQvvjHd6.js",
+      folder: "C:/Repo",
+    });
+    expect(resolved).toBe("C:/Repo/dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js");
+    const searchUrl = new URL(String(fetchMock.mock.calls[0][0]), "http://x");
+    expect(searchUrl.searchParams.get("include_ignored")).toBe("true");
+  });
+
+  it("returns an absolute dragged chat path without querying the project index", async () => {
+    const resolved = await resolveDroppedChatPath({
+      rawPath: "C:\\Users\\me\\Downloads\\clip.mp4",
+      folder: "C:/Repo",
+    });
+    expect(resolved).toBe("C:\\Users\\me\\Downloads\\clip.mp4");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("falls back to answerFolders when a dragged bare name is not in the project index", async () => {
+    fetchMock.mockResolvedValueOnce(listing([]));
+    const resolved = await resolveDroppedChatPath({
+      rawPath: "logo.png",
+      folder: "C:/Repo",
+      answerFolders: ["C:/Users/me/Downloads/logo"],
+    });
+    expect(resolved).toBe("C:/Users/me/Downloads/logo/logo.png");
+  });
+
+  it("resolves a bare filename from concrete thread candidates before scanning the project", async () => {
+    const external = "C:/Users/me/marketing-archive/video/Dodaios-Desktop-Demo.mp4";
+    fetchMock
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: external, kind: "file" }));
+    const resolved = await resolveChatPath(
+      "w1",
+      "Dodaios-Desktop-Demo.mp4",
+      "C:/Users/me/LaunchRepo",
+      [],
+      [external],
+      ["C:/Users/me/marketing-archive/video"],
+    );
+    expect(asked(fetchMock)).toEqual([
+      "C:/Users/me/LaunchRepo/Dodaios-Desktop-Demo.mp4",
+      external,
+    ]);
+    expect(resolved).toMatchObject({ absolute: external, target: { path: external, kind: "file" } });
+  });
+
+  it("resolves a repo-relative path from an observed external worktree folder", async () => {
+    const worktreeFile = "C:/Users/me/wt-readme/assets/demo/readme/hero.webp";
+    fetchMock
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(listing([]))
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: worktreeFile, kind: "file" }));
+    const resolved = await resolveChatPath(
+      "w1",
+      "assets/demo/readme/hero.webp",
+      "C:/Users/me/LaunchRepo",
+      [],
+      [],
+      ["C:/Users/me/wt-readme"],
+    );
+    expect(asked(fetchMock)).toEqual([
+      "C:/Users/me/LaunchRepo/assets/demo/readme/hero.webp",
+      "search C:/Users/me/LaunchRepo hero.webp",
+      worktreeFile,
+    ]);
+    expect(resolved.absolute).toBe(worktreeFile);
+  });
+
+  it("deduplicates candidate and folder probes and never queries typeahead on unregistered external folders", async () => {
+    const sibling = "C:/Users/me/marketing-archive/video/other.mp4";
+    fetchMock
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(listing([]))
+      .mockResolvedValueOnce(missing());
+    await expect(
+      resolveChatPath(
+        "w1",
+        "other.mp4",
+        "C:/Users/me/LaunchRepo",
+        [],
+        [sibling],
+        ["C:/Users/me/marketing-archive/video"],
+      ),
+    ).rejects.toThrow("That file is unavailable.");
+    expect(asked(fetchMock)).toEqual([
+      "C:/Users/me/LaunchRepo/other.mp4",
+      sibling,
+      "search C:/Users/me/LaunchRepo other.mp4",
+      "~/other.mp4",
+    ]);
   });
 });

@@ -31,6 +31,7 @@ import {
   type StoreFilter,
 } from "@/views/marketplace/model";
 import { StoreHome } from "@/views/marketplace/StoreHome";
+import { useNavState } from "@/store/viewHistory";
 
 // ---------------------------------------------------------------------------
 // The marketplace, as a section of its own.
@@ -62,7 +63,7 @@ export function MarketplaceView() {
   const setActiveSection = useEventStore((s) => s.setActiveSection);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<StoreFilter>("all");
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [openKey, setOpenKey] = useNavState<string | null>("marketplace", "marketplace-open", null);
   const [landing, setLanding] = useState<Landing | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);

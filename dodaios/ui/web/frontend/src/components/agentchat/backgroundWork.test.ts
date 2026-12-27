@@ -27,7 +27,7 @@ describe("backgroundTasksFrom", () => {
   });
 
   it("drops what is no task and reads an unknown kind as a plain task", () => {
-    expect(backgroundTasksFrom([null, "x", { id: "", text: "a" }, { id: "b", text: " " }, { id: "c", text: "Watch", kind: "monitor" }], 1))
+    expect(backgroundTasksFrom([null, "x", { id: "", text: "a" }, { id: "b", text: " " }, { id: "c", text: "Watch", kind: "future_kind" }], 1))
       .toEqual([{ id: "c", text: "Watch", kind: "task", sinceMs: 1 }]);
     expect(backgroundTasksFrom("nothing", 1)).toEqual([]);
   });
@@ -51,7 +51,7 @@ describe("runningBackgroundTasks", () => {
   it("adds what a waiting turn names beyond its own tasks, once", () => {
     const items = thread(
       tasks([{ id: "b1", text: "pytest", kind: "shell" }], 2000),
-      event("background_wait", { turn_id: "t1", tasks: ["pytest", "Reviewer"] }, 3000),
+      event("background_wait", { turn_id: "t1", tasks: ["pytest", "Reviewer", "Reviewer"] }, 3000),
     );
     expect(runningBackgroundTasks(items).map((task) => [task.text, task.kind])).toEqual([["pytest", "shell"], ["Reviewer", "task"]]);
     const turn = items.find((item) => item.type === "turn");

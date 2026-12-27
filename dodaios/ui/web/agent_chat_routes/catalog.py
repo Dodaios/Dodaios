@@ -193,12 +193,16 @@ def _catalog_rows(
     plain = kit_for(surface).plain
     rows: list[dict[str, Any]] = []
     from dodaios.agent_chat.catalog import OLLAMA_SEATS
+    from dodaios.agent_chat.speed_access import PLATFORMS
+    from dodaios.agent_chat.thread_sessions import fork_capability_for_runner
 
     seats = OLLAMA_SEATS if surface == "agent" else ()
     for row in (*rows_for(surface), *seats):
         d = row.to_dict()
         runner = _r.resolve_runner(row.id, surface=surface)
         d["runner"] = runner
+        d["speed_picker"] = runner in PLATFORMS
+        d["thread_fork"] = fork_capability_for_runner(runner) if surface == "agent" else None
         d["cli_installed"] = _r._cli_installed(runner) if runner not in ("api", "brain") else None
         d.update(_devin_identity(row.id, d["cli_installed"]))
         if runner in ("api", "brain") and not row.keyless and row.id not in JARVIS_TO_WORKER_SLUG:
@@ -299,6 +303,29 @@ def get_smart_model(
 # ----------------------------------------------------------- typeahead
 
 
+@router.get("/coding-models/ollama", openapi_extra={"x-jarvis-readonly": True})
+async def get_ollama_coding_models() -> list[dict[str, Any]]:
+
+    from dodaios.agent_chat.ollama_coding import available, coding_root
+    from dodaios.brain.ollama_inventory import OllamaServerError, coding_models
+
+    try:
+        models = await coding_models(coding_root())
+    except OllamaServerError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return [
+        dict(
+            id=m.name,
+            label=m.name,
+            cloud=m.cloud,
+            tools=available(m),
+            vision="vision" in m.capabilities,
+            thinking="thinking" in m.capabilities,
+        )
+        for m in models
+    ]
+
+
 @router.get("/tools", openapi_extra={"x-jarvis-readonly": True})
 async def get_composer_tools(
     request: Request,
@@ -381,6 +408,17 @@ async def get_typeahead(
         agent_id=agent_id,
         include_ignored=include_ignored,
     )
+
+
+@router.get("/speeds")
+async def get_speeds(
+    provider: str, model: str, surface: SurfaceName = "agent", account_id: str = ""
+) -> list[dict[str, str]]:
+    """Read only the chosen subscription. Never try another provider or key."""
+    from dodaios.agent_chat.runner_cli.plans import subscription_speeds
+
+    runner = _r.resolve_runner(provider, surface=surface, account_id=account_id)
+    return await subscription_speeds(runner, model, account_id)
 
 
 def _cli_auth_status(runner: str) -> Any | None:

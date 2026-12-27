@@ -2891,6 +2891,9 @@ class BriefsConfig(BaseModel):
     #: ``revise``: a faulty brief goes back to its writer once. ``note``: checked
     #: and recorded, never sent back. ``off``: briefs go out as written.
     check: Literal["revise", "note", "off"] = "revise"
+    #: Engineering advice in direct coding threads. Only research opts into
+    #: sending bounded source excerpts to the explicitly configured writer.
+    direct_mode: Literal["auto", "local", "research", "off"] = "auto"
     #: Pick the effort from the size of the job when none was named.
     auto_effort: bool = True
     #: A thread an agent opened gets the standing rules for work orders once.

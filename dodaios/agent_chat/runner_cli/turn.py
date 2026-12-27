@@ -41,8 +41,12 @@ _RESUME_LOST_MARKERS: Final[tuple[str, ...]] = (
     "no rollout found",
     "could not find session",
     "unknown session",
-    "not found: ",
-    "does not exist",
+    "conversation not found",
+    "thread not found",
+    "no rollout found for thread",
+    "session does not exist",
+    "conversation does not exist",
+    "thread does not exist",
 )
 
 
@@ -76,7 +80,7 @@ async def _send_again_when_runtime_ready(
     outcome: _Outcome,
     runner: str,
     send: Callable[[], Awaitable[_Outcome]],
-    recovery: Any,
+    started_work: Callable[[], bool],
 ) -> _Outcome:
     """Send the message again while an agent runtime refuses it as not ready yet.
 
@@ -96,7 +100,7 @@ async def _send_again_when_runtime_ready(
     deadline = loop.time() + _rc._RUNTIME_READY_WAIT_S
     delay = _rc._RUNTIME_READY_FIRST_DELAY_S
     repairs = 0
-    while outcome.status == "error" and not recovery.had_tool_calls and not handle.cancel.is_set():
+    while outcome.status == "error" and not started_work() and not handle.cancel.is_set():
         kind = not_ready_kind(outcome.error)
         if not kind:
             break
@@ -173,13 +177,17 @@ def _keep_going_prompt(
     # The run before this one may already have answered, often with the very
     # blocker this note is about; told nothing about that, the model wrote the
     # same answer a second time (the Gmail turn of 2026-11-13).
+    task = (
+        f"Original request:\n{user_text}"
+        if user_text
+        else "Continue the current work order in this conversation. Do not start it over."
+    )
     return (
         f"{head}\n\n"
         f"{KEEP_GOING_ON_TOOL_FAILURE}\n\n"
         f"{review}"
         f"{_ALREADY_SENT}\n\n"
-        "Original request:\n"
-        f"{user_text}"
+        f"{task}"
     )
 
 
@@ -669,17 +677,22 @@ async def _provider_handover_prompt(
     from dodaios.agent_chat import model_fallback as mf
     from dodaios.agent_chat import provider_failover as pf
 
-    base_prompt = (
-        pf.FAILOVER_CONTINUE_PROMPT.format(
+    base_prompt = raw_prompt
+    if started_work:
+        continuation = pf.FAILOVER_CONTINUE_PROMPT.format(
             from_provider=pf.display_name_for(decision.from_platform),
             to_provider=pf.display_name_for(decision.to_platform),
             to_model=mf.model_label(decision.to_model) if decision.to_model else next_runner,
         )
-        if started_work
-        else raw_prompt
-    )
+        base_prompt = f"{continuation}\n\nOriginal work order:\n{raw_prompt}"
     if pending_handover:
         return f"{pending_handover}\n\n{base_prompt}" if base_prompt else pending_handover
+    # A reattached turn's history includes its own initiating user event.
+    from dodaios.agent_chat.mid_thread_switch import active_request_index
+
+    index = active_request_index(moved.history, moved.turn_id)
+    if index is not None:
+        moved = _rc.replace(moved, history=moved.history[:index] + moved.history[index + 1:])
     return await _prepare_handover_prompt(
         moved,
         base_prompt,
@@ -706,7 +719,7 @@ async def _continue_on_fallback_provider(
     visited: set[str] = {runner}
     current_handle = handle
     current_runner = runner
-    current_resume = resume
+    current_resume = outcome.vendor_session or resume
 
     while outcome.status == "error" and not current_handle.cancel.is_set():
         decision = await asyncio.to_thread(
@@ -735,17 +748,15 @@ async def _continue_on_fallback_provider(
             ok = await _wait_for_reset(current_handle, decision.wait_seconds)
             if not ok or current_handle.cancel.is_set():
                 break
-            prompt = (
-                "Continue where you stopped. The usage limit has reset; "
-                "do not repeat completed work."
-                if started_work() and current_resume
-                else raw_prompt
-            )
+            if started_work() and current_resume:
+                prompt = "Continue where you stopped after the usage reset. Do not repeat work."
+            else:
+                prompt = _frame_coding_prompt(
+                    raw_prompt, current_runner, current_handle, new_conversation=not current_resume,
+                )
             again = await run_on_runner(current_handle, prompt, current_runner, current_resume)
             outcome = _merge_cli_outcome(outcome, again)
             current_resume = again.vendor_session or current_resume
-            if outcome.status != "error":
-                break
             # After waiting once, fall through to switch on next loop iteration if still limited.
             visited.add(current_runner)
             continue
@@ -780,8 +791,6 @@ async def _continue_on_fallback_provider(
             ACCOUNT_OVERRIDE.reset(acct_tok)
         outcome = _merge_cli_outcome(outcome, again)
         current_resume = again.vendor_session
-        if outcome.status != "error":
-            break
 
     if current_handle.cancel.is_set() and outcome.status == "error":
         outcome = _rc.replace(outcome, status="cancelled", error=None, limit=None, tool_error=False)
@@ -796,7 +805,14 @@ async def _failover_before_turn(
 
     if not handle.continuation:
         pf.clear_user_stopped(handle.session.session_id)
-    if identity or handle.cancel.is_set():
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+    from dodaios.core.coding_plan import planned_session
+
+    pinned = (
+        getattr(handle.session, "provider", "") in OLLAMA_IDS
+        or planned_session.get() == handle.session.session_id
+    )
+    if pinned or identity or handle.cancel.is_set():
         return handle, runner, resume
     return await _preemptive_provider_failover(handle, runner, resume)
 
@@ -901,7 +917,7 @@ def _frame_coding_prompt(
 ) -> str:
     """Apply coding-thread prompt guides and standing rules around ``user_text``."""
     from dodaios.agent_chat.surface_kits import kit_for
-    from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
+    from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, NEXT_PROTOCOL, PROGRESS_GUIDE
 
     framed = user_text
     if (
@@ -919,6 +935,8 @@ def _frame_coding_prompt(
         framed = (
             PROGRESS_GUIDE
             + ASK_PROTOCOL
+            + NEXT_PROTOCOL
+            + "\n\n"
             + VISUALS_GUIDE
             + "\n\n"
             + DRAFT_PROTOCOL
@@ -1004,6 +1022,7 @@ async def _recover_aborted_tools(
     bridge: Any,
     recovery: Any,
     identity: bool,
+    started_work: bool = False,
 ) -> Any:
     """Print-mode Grok/agy abort the process after a cancelled tool instead of
     thinking again: resume the same vendor session once with the error in front."""
@@ -1029,11 +1048,15 @@ async def _recover_aborted_tools(
             handle.turn_id,
             (outcome.error or "")[:180],
         )
+        conversation = outcome.vendor_session or resume
+        if conversation and not identity and started_work:
+            # The resumed coding session already has the order and standing rules.
+            user_text = ""
         recovered = await _rc._run_cli_once(
             handle,
             _keep_going_prompt(user_text, outcome.error, receipt_hint=receipt_hint),
             runner,
-            outcome.vendor_session or resume,
+            conversation,
             identity=ident,
             bridge=bridge,
         )
@@ -1063,6 +1086,9 @@ async def _run_outcome_with_recovery(
     network drop, aborted tools, seat and model failover. The identity may be
     rebuilt along the way (a fresh conversation gets a fresh file), so the
     caller cleans up the one that comes back."""
+    from dodaios.core.coding_plan import planned_session
+
+    pinned = planned_session.get() == session.session_id
     outcome = await _rc._run_cli_once(
         handle, user_text, runner, resume, identity=ident, bridge=bridge
     )
@@ -1071,7 +1097,7 @@ async def _run_outcome_with_recovery(
     if (
         outcome.status == "error"
         and resume
-        and not recovery.had_tool_calls
+        and not _started_work(recovery, output_seen)
         and _resume_was_lost(outcome.error, runner, computer_id=getattr(session, "computer_id", ""))
         and not handle.cancel.is_set()
     ):
@@ -1096,7 +1122,7 @@ async def _run_outcome_with_recovery(
             handle, user_text, runner, None, identity=ident, bridge=bridge
         )
         resume = None
-    if outcome.status == "error" and not recovery.had_tool_calls:
+    if outcome.status == "error" and not _started_work(recovery, output_seen):
         outcome = await _send_again_when_runtime_ready(
             handle,
             outcome,
@@ -1104,7 +1130,7 @@ async def _run_outcome_with_recovery(
             lambda: _rc._run_cli_once(
                 handle, user_text, runner, resume, identity=ident, bridge=bridge
             ),
-            recovery,
+            lambda: _started_work(recovery, output_seen),
         )
     from dodaios.agent_chat.network_resume import continue_after_network_drop
 
@@ -1112,7 +1138,7 @@ async def _run_outcome_with_recovery(
         handle,
         outcome,
         runner,
-        started_work=lambda: recovery.had_tool_calls or output_seen[0],
+        started_work=lambda: _started_work(recovery, output_seen),
         run_again=lambda prompt, conversation: _rc._run_cli_once(
             handle, prompt, runner, conversation, identity=ident, bridge=bridge
         ),
@@ -1129,45 +1155,47 @@ async def _run_outcome_with_recovery(
         bridge=bridge,
         recovery=recovery,
         identity=identity,
+        started_work=_started_work(recovery, output_seen),
     )
-    if outcome.status == "error" and not handle.cancel.is_set():
+    if not pinned and outcome.status == "error" and not handle.cancel.is_set():
         outcome = await _continue_on_next_seat(
             handle,
             outcome,
             runner,
             turn_seats,
-            started_work=recovery.had_tool_calls,
+            started_work=_started_work(recovery, output_seen),
             run_again=lambda prompt, conversation: _rc._run_cli_once(
                 handle, prompt, runner, conversation, identity=ident, bridge=bridge
             ),
             user_text=user_text,
             resume=resume,
         )
-    if outcome.status == "error" and not handle.cancel.is_set():
+    if not pinned and outcome.status == "error" and not handle.cancel.is_set():
         outcome, handle = await _continue_on_fallback_model(
             handle,
             outcome,
             runner,
             turn_seats,
-            started_work=lambda: recovery.had_tool_calls,
+            started_work=lambda: _started_work(recovery, output_seen),
             run_again=lambda moved, prompt, conversation: _rc._run_cli_once(
                 moved, prompt, runner, conversation, identity=ident, bridge=bridge
             ),
             user_text=user_text,
             resume=resume,
         )
-    outcome, handle, runner = await _failover_after_error(
-        handle,
-        outcome,
-        runner,
-        identity=identity,
-        started_work=lambda: _started_work(recovery, output_seen),
-        run_on_runner=lambda moved, prompt, target_runner, conversation: _rc._run_cli_once(
-            moved, prompt, target_runner, conversation, identity=None, bridge=bridge
-        ),
-        raw_prompt=raw_prompt,
-        resume=resume,
-    )
+    if not pinned:
+        outcome, handle, runner = await _failover_after_error(
+            handle,
+            outcome,
+            runner,
+            identity=identity,
+            started_work=lambda: _started_work(recovery, output_seen),
+            run_on_runner=lambda moved, prompt, target_runner, conversation: _rc._run_cli_once(
+                moved, prompt, target_runner, conversation, identity=None, bridge=bridge
+            ),
+            raw_prompt=raw_prompt,
+            resume=resume,
+        )
     return outcome, handle, runner, ident
 
 
@@ -1372,6 +1400,7 @@ async def run_cli_turn(
     return outcome.vendor_session
 
 
+
 def _lead_record(handle: TurnHandle, user_text: str) -> Any:
     """The recorder of a lead turn (the ``jarvis`` surface, no slash command), else ``None``."""
     session = handle.session
@@ -1431,6 +1460,8 @@ def _hosted_user_text(handle: TurnHandle) -> str:
         if event.get("kind") != "user_message":
             continue
         payload = event.get("payload") or {}
+        if payload.get("steered"):
+            continue
         text = str(payload.get("text") or "").strip()
         if text:
             return text
@@ -1754,6 +1785,7 @@ def _hydrate_hosted_handle(handle: TurnHandle, meta: dict[str, Any]) -> TurnHand
     if meta.get("stance") and not getattr(handle, "stance", ""):
         handle = _rc.replace(handle, stance=str(meta["stance"]))
     return handle
+
 
 
 async def resume_hosted_cli_turn(

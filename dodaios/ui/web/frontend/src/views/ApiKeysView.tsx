@@ -14,6 +14,7 @@ import { useLocaleChunk, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { DodaiosApiGroup } from "@/views/settings/DodaiosApiGroup";
+import { useNavState } from "@/store/viewHistory";
 
 // Agents first: the providers are set up there; live calls reuse the OpenAI login.
 const TABS = ["agents", "voice"] as const;
@@ -66,7 +67,7 @@ export function ApiKeysView() {
   const { providers, refetch } = useProviders();
   const families = useProviderFamilies();
   const { health } = useSectionHealth();
-  const [tab, setTab] = useState<Tab>(initialTab);
+  const [tab, setTab] = useNavState<Tab>("settings", "apikeys-tab", initialTab);
   const choose = (next: Tab) => {
     setTab(next);
     rememberTab(next);

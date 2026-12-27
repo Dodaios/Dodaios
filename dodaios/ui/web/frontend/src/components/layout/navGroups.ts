@@ -9,7 +9,7 @@
  * A second hand-written list anywhere would be the classic drift trap (AP-4):
  * a section added here would silently never appear on the deck.
  */
-import { Bell, Gauge, History, KeyRound, Palette, ShieldCheck, Smartphone, type LucideIcon } from "lucide-react";
+import { Bell, Gauge, GitPullRequest, History, KeyRound, Palette, ShieldCheck, Smartphone, type LucideIcon } from "lucide-react";
 import {
   AgentsIcon,
   NodesIcon,
@@ -23,6 +23,7 @@ import {
   ExtensionsIcon,
   FeedbackIcon,
   FolioIcon,
+  LearningBookIcon,
   AssistantIcon,
   MarketplaceIcon,
   FactoryIcon,
@@ -131,6 +132,15 @@ export const NAV_GROUPS: NavItem[][] = [
     // Named agents are no longer part of the product (2026-11-11): the
     // assistant and the Agentic IDE are. The id stays until its page goes.
     { id: "agents", labelKey: "nav.agents", icon: AgentsIcon, retired: true },
+    // The learning book — everything the assistant learned and changed by
+    // itself, on one page. It stands before the three pages it summarises
+    // (docs/learning-book.md).
+    {
+      id: "learning-book",
+      labelKey: "nav.learning_book",
+      icon: LearningBookIcon,
+      fallbackLabel: "Learning book",
+    },
     // Built for you — what the self-building loop made on its own, why, and
     // the one place to undo it or pause the loop (docs/self-build.md).
     {
@@ -149,7 +159,7 @@ export const NAV_GROUPS: NavItem[][] = [
     },
     // Folio — the work the assistant proposes and builds in the person's own
     // coding projects: seal a proposal, review a run, set the mode per project.
-    { id: "folio", labelKey: "nav.folio", icon: FolioIcon, fallbackLabel: "Folio" },
+    { id: "folio", labelKey: "nav.folio", icon: FolioIcon, fallbackLabel: "Ideas & Implementation" },
     // Factory — a walkable works where each coding thread's order is a piece
     // on a production line (docs/factory.md).
     {
@@ -174,6 +184,7 @@ export const NAV_GROUPS: NavItem[][] = [
       icon: Gauge,
       fallbackLabel: "Command Center",
     },
+    { id: "code-review", labelKey: "nav.code_review", icon: GitPullRequest, fallbackLabel: "Code Review" },
     // The compact catalog opens on Plugins; direct section navigation selects
     // its corresponding tab and keeps this shared row highlighted.
     {

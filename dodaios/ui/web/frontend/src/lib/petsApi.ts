@@ -24,6 +24,9 @@ export interface Pet {
   animations: Partial<Record<string, PetAnimation>>;
   /** Empty for a motion or shader pet. */
   sheet_url: string;
+  /** Optional one-shot acts (idle flourishes & rich working variations) from `acts_sheet_url`. */
+  acts?: Partial<Record<string, PetAnimation>>;
+  acts_sheet_url?: string;
   motion?: PetMotionPack;
   shader?: PetShaderPack;
 }

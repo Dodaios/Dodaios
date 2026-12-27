@@ -29,9 +29,20 @@ EDITORS = {
 }
 ART = (
     "campus garden stations robots robots_far forest redwood cedars cedars_mid trail circuit "
-    "loft harbor mesa pitlane sandstone tug apex cage frame resin instruments archive review"
+    "loft harbor mesa pitlane sandstone tug kestrel apex cage frame resin instruments "
+    "archive review"
 ).split()
-MATERIALS = ("Display", "Finish", "Glazing", "Pigment", "River", "Strata", "Viewport")
+MATERIALS = (
+    "Airframe",
+    "Display",
+    "Finish",
+    "Glazing",
+    "Pigment",
+    "River",
+    "Strata",
+    "Vapor",
+    "Viewport",
+)
 SHADER_FAILURE = re.compile(
     r"Failed to compile Material|Default Material will be used in game|/Generated/Material.+error:",
     re.IGNORECASE,
@@ -98,6 +109,9 @@ class Build:
                 raise ValueError("Install the native build dependencies in canopy/requirements.txt")
             if self.target == "Linux" and not shutil.which("objdump"):
                 raise FileNotFoundError("Linux builds require binutils (objdump)")
+            package_tool = "pkgbuild" if self.target == "Mac" else "dpkg-deb"
+            if not shutil.which(package_tool):
+                raise FileNotFoundError(f"Missing native packaging tool: {package_tool}")
         tools = ["node", "powershell.exe" if self.target == "Win64" else "bash"]
         if not self.skip_art:
             tools.append(self.blender)
@@ -161,13 +175,22 @@ class Build:
                 "--",
                 *ART,
             ]
+            commands["kestrel"] = [*blender, "--python", "Art/kestrel_check.py"]
             commands["contact"] = [*blender, "--python", "Art/contact.py"]
+        commands["airspace"] = [*python, "Tools/airspace.py", scene]
         commands["geometry"] = [
             *python,
             "Tools/meshcheck.py",
             scene,
             "--out",
             str(self.out / "Geometry"),
+        ]
+        commands["joints"] = [
+            *python,
+            "Tools/jointcheck.py",
+            scene,
+            "--out",
+            str(self.out / "Joints.json"),
         ]
         commands["crowns"] = [*python, "Art/cedars_check.py", scene]
         commands["planting"] = [
@@ -205,6 +228,18 @@ class Build:
                 "-run=pythonscript",
                 f"-script={self.root / 'Tools/surfaces.py'}",
             ]
+        commands["relief"] = [*python, "Tools/relief.py"]
+        commands["architecture"] = [
+            str(self.editor),
+            project,
+            "-NoSound",
+            "-nosplash",
+            "-nop4",
+            "-NullRHI",
+            "-Unattended",
+            "-NoLiveCoding",
+            "-run=CanopyBake",
+        ]
         commands["cook"] = [
             "bash",
             str(self.scripts / "RunUAT.sh"),
@@ -255,6 +290,7 @@ class Build:
                 *python,
                 "Tools/freeze_unix.py",
                 release,
+                "--installer",
                 "--out",
                 str(self.out / "launcher.json"),
             ]
@@ -348,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--frontend", type=Path, default=os.getenv("DODAIOS_FRONTEND") or FRONTEND)
     parser.add_argument("--blender", help="Path to Blender 5.0 (defaults to the native install)")
     parser.add_argument("--parallel", type=int, default=3, choices=range(1, 33), metavar="N")
-    parser.add_argument("--skip-art", action="store_true", help="Reuse all 24 Blender exports")
+    parser.add_argument("--skip-art", action="store_true", help="Reuse all 25 Blender exports")
     parser.add_argument("--regenerate-materials", action="store_true")
     parser.add_argument(
         "--source-station-only",

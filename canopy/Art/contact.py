@@ -10,10 +10,10 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from pathlib import Path
 import struct
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -45,9 +45,7 @@ def save(path, doc, groups):
     for g, verts, faces in groups:
         g["vertices"] = len(verts)
         g["indices"] = int(faces.size)
-    text = json.dumps(
-        doc, ensure_ascii=True, separators=(",", ":"), allow_nan=False
-    ).encode()
+    text = json.dumps(doc, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
     staging = path.with_suffix(".sunroom")
     with staging.open("wb") as stream:
         stream.write(struct.pack("<4sI", b"CNY7", len(text)))
@@ -98,8 +96,7 @@ def tessellate(verts, faces, n):
     a, b, c = top["xyz"][new_faces].transpose(1, 0, 2)
     good = (
         np.abs(
-            (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1])
-            - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
+            (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
         )
         > 1e-6
     )
@@ -111,7 +108,9 @@ def tessellate(verts, faces, n):
 def triangles(groups):
     """Trace the static, opaque silhouettes that are large enough to shade the floor."""
     for g, verts, faces in groups:
-        if g["glass"]:
+        # Guide parts and cargo use node -1 as templates. Their positions
+        # are assigned at runtime, so their export poses never shade the floor.
+        if g["glass"] or g["name"].startswith("Guide_"):
             continue
         pos = np.asarray(verts["xyz"], dtype=np.float32)
         row = pos[faces]
@@ -141,9 +140,7 @@ def trace_tree(scene):
         f"Tracing {len(points):,} vertices and {len(tri) // 3:,} opaque triangles",
         flush=True,
     )
-    return BVHTree.FromPolygons(
-        points.tolist(), back.reshape(-1, 3).tolist(), all_triangles=True
-    )
+    return BVHTree.FromPolygons(points.tolist(), back.reshape(-1, 3).tolist(), all_triangles=True)
 
 
 def occlusion(tree, samples, rays):

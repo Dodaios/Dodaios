@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from "react";
 
-import { openExternalUrl } from "@/lib/openExternal";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 
 /**
  * The message a framed page sends when the reader clicks a web link in it
@@ -34,7 +34,7 @@ export function framedLinkTarget(data: unknown): string | null {
 }
 
 /**
- * Open the web links of a framed page in the person's browser.
+ * Open the web links of a framed page the way every other link opens.
  *
  * A page is framed without popups and without navigation, so a click on one
  * of its links (a source, a product page) would do nothing. The page tells
@@ -54,7 +54,7 @@ export function useFramedPageLinks(frame: RefObject<HTMLIFrameElement | null>): 
       const now = Date.now();
       if (now - last < MIN_GAP_MS) return;
       last = now;
-      void openExternalUrl(href);
+      void openLink(href);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);

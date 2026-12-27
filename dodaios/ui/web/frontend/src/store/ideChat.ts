@@ -6,7 +6,9 @@ import {
   type WorkspaceView,
 } from "@/components/agentic/workspaceView";
 import type { SplitAgentChoice } from "@/components/agentic/AgentPicker";
+import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
+import { notePlace, registerPlacePart } from "@/store/viewHistory";
 
 /**
  * Which face the Agentic IDE is wearing, for everyone who has to know.
@@ -280,3 +282,22 @@ export function panelWorkspace(): IdeWorkspace | null {
   const chat = useIdeChatStore.getState();
   return pickPanel(useIdeThreadsStore.getState().layout, chat.threadWorkspace, chat.workspace);
 }
+
+/** The workspace the grid shows, for Back; null in the thread layout. */
+registerPlacePart<string | null>({
+  name: "ide-workspace",
+  window: "agentic-ide",
+  read: () => (useIdeThreadsStore.getState().layout === "grid" ? useIdeChatStore.getState().workspace?.id ?? null : null),
+  // Null is a grid still loading or the other layout: neither is a step of its own.
+  sameStep: (from, to) => from === null || to === null,
+  gone: (id) => {
+    const { loaded, projects } = useIdeProjectsStore.getState();
+    return id !== null && loaded && !projects.some((project) => project.workspaces.some((entry) => entry.id === id));
+  },
+  show: (id) => {
+    if (id) useIdeProjectsStore.getState().activateWorkspace(id);
+  },
+});
+useIdeChatStore.subscribe((state, previous) => {
+  if (state.workspace !== previous.workspace || state.threadWorkspace !== previous.threadWorkspace) notePlace();
+});

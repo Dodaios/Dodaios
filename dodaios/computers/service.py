@@ -36,6 +36,7 @@ from dodaios.computers import (
     remote_os,
     ssh_config,
     tailscale,
+    this_machine,
 )
 from dodaios.computers.models import (
     AuthMethod,
@@ -102,6 +103,17 @@ class ComputerError(Exception):
         self.message = message
         self.status = status
         self.kind = kind
+
+
+async def _refuse_this_computer(opened: Session) -> None:
+    """Close ``opened`` and refuse it when the server is the computer the app runs on.
+
+    Never "connected" under another name: a thread placed there would run
+    here while the app shows another computer.
+    """
+    if await asyncio.to_thread(this_machine.is_this_computer, opened.host_key):
+        close(opened)
+        raise ComputerError(this_machine.MESSAGE, status=409, kind="this_computer")
 
 
 def _password_slot(computer_id: str) -> str:
@@ -190,6 +202,19 @@ def _test_result(ok: bool, kind: str | None, message: str | None) -> dict[str, A
         "facts": None,
         "latency_ms": None,
     }
+
+
+def _ssh_test_error(exc: SshError, target: Any, auth: LoginMode) -> dict[str, Any]:
+    if target.use_this_pc:
+        refused = _login_error(exc, target)
+        return _test_result(False, refused.kind or exc.kind, refused.message)
+    message = exc.message
+    if exc.kind == "auth" and auth == "key":
+        message = (
+            "The server does not accept the app's key yet. Add the public key on "
+            "the server, or log in once with the password."
+        )
+    return _test_result(False, exc.kind, message)
 
 
 def _new_id() -> str:
@@ -424,6 +449,7 @@ class ComputerService:
                     # Every address failed: report the preferred one.
                     exc = first_error or exc
                 raise ComputerError(exc.message, status=502, kind=exc.kind) from exc
+            await _refuse_this_computer(opened)
             self._route_down.pop((computer.id, route.id), None)
             self._note_route(computer, route)
             self._pin(computer.id, opened)
@@ -579,6 +605,7 @@ class ComputerService:
             opened = await open_session(target)
         except SshError as exc:
             raise _login_error(exc, target) from exc
+        await _refuse_this_computer(opened)
         windows = False
         try:
             host = await remote_os.detect(opened)
@@ -897,16 +924,11 @@ class ComputerService:
         try:
             opened = await open_session(target)
         except SshError as exc:  # a failed login is the test's answer, not an error
-            if target.use_this_pc:
-                refused = _login_error(exc, target)
-                return _test_result(False, refused.kind or exc.kind, refused.message)
-            message = exc.message
-            if exc.kind == "auth" and auth == "key":
-                message = (
-                    "The server does not accept the app's key yet. Add the public key on "
-                    "the server, or log in once with the password."
-                )
-            return _test_result(False, exc.kind, message)
+            return _ssh_test_error(exc, target, auth)
+        try:
+            await _refuse_this_computer(opened)
+        except ComputerError as exc:  # the answer IS the result: shown in the form
+            return _test_result(False, exc.kind or "protocol", exc.message)
         facts: dict[str, Any] | None = None
         try:
             probe = await _probe(opened, await remote_os.detect(opened))

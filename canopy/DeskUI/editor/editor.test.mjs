@@ -22,81 +22,120 @@ const catalogs = host
     )
   : {};
 
-function projector() {
-  const { transformSync } = requireHost("esbuild");
-  const content = readFileSync(path.join(here, "projection.ts"), "utf8");
-  const source = { exports: {} };
-  new Script(transformSync(content, { loader: "ts", format: "cjs" }).code).runInNewContext({
-    module: source,
+function player() {
+  const { buildSync } = requireHost("esbuild");
+  const built = buildSync({
+    entryPoints: [path.join(here, "../playback.ts")],
+    bundle: true,
+    write: false,
+    format: "cjs",
+    external: ["react"],
   });
-  return source.exports.project;
+  const source = { exports: {} };
+  new Script(built.outputFiles[0].text).runInNewContext({
+    module: source,
+    exports: source.exports,
+    require: () => ({}),
+    performance: { now: () => 0 },
+  });
+  return source.exports;
 }
+const plain = (value) => JSON.parse(JSON.stringify(value));
 
-const patch = {
-  snapshot: false,
-  diff: true,
-  offset: 100,
-  step: 28,
-  lines: ["-before();", "+after();", "-cleanup();", "+finish();"],
-  positions: [99, 101, 497, 500],
+/** One replacement, one insertion below unknown context and one removed row. */
+const edit = {
+  id: "e1",
+  name: "loft.cpp",
+  operation: "edit",
+  state: "done",
+  partial: true,
+  start: 10,
+  commit: 5000,
+  end: 5300,
+  hunks: [
+    { line: 99, old: "size(rows);", text: "count", at: 0, remove: 4, drop: false },
+    { line: 0, old: "", text: "🌿 a();\nb();", at: 0, remove: 0, drop: false },
+    { line: 497, old: "cleanup();", text: "", at: 0, remove: 10, drop: true },
+  ],
+  keys: [
+    [1000, 0, 1],
+    [1100, 0, 3],
+    [1300, 0, 5],
+    [2000, 1, 2],
+    [2400, 1, 8],
+    [2600, 1, 12],
+    [3000, 2, 0],
+  ],
+  ghosts: [[2450, 2600, 1, 12]],
 };
+const moves = [
+  [100, 200, 0, 0, 0, 2],
+  [200, 400, 0, 0, 4, 3],
+];
 
-test(
-  "replay preserves line numbers, context, UTF-16 boundaries and deletion-only patches",
-  { skip },
-  () => {
-    const fixture = {
-      offset: 119,
-      lines: ["before", "🌿 build();", "after"],
-      start: 1,
-      end: 2,
-      snapshot: true,
-      diff: false,
-    };
-    const project = projector();
-    for (let step = 0; step <= 28; step++) {
-      const frame = project({ ...fixture, step });
-      assert.equal(frame.numbers[frame.line - 1], 120);
-      assert.equal(frame.rolling, step < 28);
-      const [above, row, below] = frame.source.split("\n");
-      assert.equal(above, "before");
-      assert.equal(below, "after");
-      assert.ok(row.isWellFormed());
-      assert.equal(frame.column, row.length + 1);
-      if (step === 28) assert.equal(row, fixture.lines[1]);
-    }
-    const deletion = project({ ...fixture, lines: ["-temporary();"], diff: true, step: 28 });
-    assert.equal(deletion.before, "temporary();");
-    assert.equal(deletion.source, "");
-    assert.equal(deletion.caret, false);
-    const staticFile = project({ ...fixture, step: 1, start: 0, end: 0 });
-    assert.equal(staticFile.source, fixture.lines.join("\n"));
-    assert.equal(staticFile.caret, false);
-    assert.equal(staticFile.rolling, false);
-  },
-);
+test("the page shows exactly what has been typed at each moment", { skip }, () => {
+  const { pageAt } = player();
+  const at = (ms) => plain(pageAt(edit, moves, ms));
+  const start = at(0);
+  assert.equal(start.source, "size(rows);\n\ncleanup();");
+  assert.deepEqual(start.numbers, [99, 0, 497]);
+  assert.equal(start.selection, null);
+  assert.equal(start.dirty, false);
+  assert.deepEqual(at(400).selection, [0, 4]);
+  assert.ok(at(300).selection[1] > 0 && at(300).selection[1] < 4);
+  const first = at(1000);
+  assert.equal(first.source.split("\n")[0], "c(rows);");
+  assert.equal(first.caret, 1);
+  assert.equal(first.selection, null);
+  assert.ok(first.dirty && first.playing);
+  assert.deepEqual(first.touched, [[1, 1]]);
+  const suggested = at(2500);
+  assert.equal(suggested.ghost, "b();");
+  assert.ok(suggested.source.isWellFormed());
+  assert.equal(at(2600).ghost, "");
+  assert.deepEqual(at(2600).numbers, [99, 0, 0, 497]);
+  const done = at(9000);
+  assert.equal(done.source, "count(rows);\n🌿 a();\nb();");
+  assert.equal(done.dirty || done.playing, false);
+  // Rows after an insertion in a saved file keep their physical numbers.
+  const file = {
+    ...edit,
+    ghosts: [],
+    keys: [[10, 1, 3]],
+    hunks: [
+      { line: 119, old: "a\nb", text: "", at: 0, remove: 0, drop: false },
+      { line: -1, old: "", text: "x\ny", at: 0, remove: 0, drop: false },
+      { line: -1, old: "z", text: "", at: 0, remove: 0, drop: false },
+    ],
+  };
+  assert.deepEqual(plain(pageAt(file, [], 0)).numbers, [119, 120, 121, 122]);
+  assert.deepEqual(plain(pageAt(file, [], 20)).numbers, [119, 120, 121, 122, 123]);
+});
 
-test("separate old and new hunk coordinates never fall back to a compact index", { skip }, () => {
-  const project = projector();
-  for (let step = 0; step <= 28; step++) {
-    const current = project({ ...patch, step });
-    assert.deepEqual(Array.from(current.numbers), [101, 500]);
-    assert.deepEqual(Array.from(current.beforeNumbers), [99, 497]);
-    if (step === 0) assert.equal(current.numbers[current.line - 1], 101);
-    if (step === 28) assert.equal(current.numbers[current.line - 1], 500);
-  }
-  for (const positions of [undefined, [], [99, 101], [-2, 1.5, 0, 10000000]]) {
-    const partial = project({ ...patch, positions });
-    assert.deepEqual(Array.from(partial.numbers), [0, 0]);
-    assert.deepEqual(Array.from(partial.beforeNumbers), [0, 0]);
-  }
-  const mixed = project({ ...patch, positions: [0, 101, 497, 0] });
-  assert.deepEqual(Array.from(mixed.numbers), [101, 0]);
-  assert.deepEqual(Array.from(mixed.beforeNumbers), [0, 497]);
-  const fragment = project({ ...patch, diff: false, lines: ["function init() {", "}"] });
-  assert.deepEqual(Array.from(fragment.numbers), [0, 0]);
-  const noOrigin = project({ ...patch, diff: false, snapshot: true, offset: 0, start: 0, end: 1 });
-  assert.deepEqual(Array.from(noOrigin.numbers), [0, 0, 0, 0]);
+test("a shell result appears only after Enter", { skip }, () => {
+  const { shellAt } = player();
+  const step = {
+    id: "s1",
+    kind: "command",
+    text: "npm test",
+    state: "done",
+    exit: 0,
+    start: 10,
+    commit: 900,
+    end: 1200,
+    keys: [
+      [100, 0, 1],
+      [200, 0, 2],
+      [800, 0, 8],
+    ],
+    ghosts: [],
+  };
+  const live = { shell: [{ text: "ls", state: "done" }], step, search: "", opened: "", moves: [] };
+  const at = (now) => plain(shellAt(live, now)).at(-1);
+  assert.deepEqual(at(10.25), { text: "np", ghost: "", state: "", typing: true });
+  assert.deepEqual(at(10.89).state, "");
+  assert.deepEqual(at(10.91), { text: "npm test", state: "done", exit: 0 });
+  assert.equal(plain(shellAt({ ...live, step: undefined }, 99)).length, 1);
 });
 
 async function isolatedEditor() {
@@ -113,7 +152,9 @@ async function isolatedEditor() {
         "window.count=()=>monaco.editor.getModels().length;",
         'window.identities=()=>monaco.editor.getModels().map(m=>m.id).join(",");',
         "const labels=" + JSON.stringify(labels) + ";",
-        'window.show=(edit,lang="de")=>{const data={edit,words:labels[lang],lang};',
+        'import {setClock} from "../playback";',
+        "window.canopyClock=setClock;",
+        'window.show=(edit,lang="de")=>{const live=edit&&{edit:edit.id?edit:undefined,step:edit.step,moves:edit.moves||[],shell:[],search:"",opened:"",paths:["loft.cpp","style.css"]};const data={live,words:labels[lang],lang};',
         "flushSync(()=>root.render(edit?<Current.Provider value={data}><Editor data={data}/></Current.Provider>:null))};",
       ].join("\n"),
       resolveDir: here,
@@ -186,196 +227,206 @@ function canvas() {
   });
 }
 
-test(
-  "actual desktop code, two-sided comparison and revocation without workers",
-  { skip },
-  async (t) => {
-    const code = await isolatedEditor();
-    const { JSDOM, VirtualConsole } = requireHost("jsdom");
-    const errors = [];
-    const log = new VirtualConsole();
-    for (const key of ["error", "jsdomError", "warn"])
-      log.on(key, (value) => errors.push(String(value).slice(0, 200)));
-    const dom = new JSDOM(
-      '<!doctype html><html class="dark"><body><div id="desk"></div></body></html>',
-      {
-        runScripts: "outside-only",
-        pretendToBeVisual: true,
-        url: "https://studio.invalid/",
-        virtualConsole: log,
+test("actual desktop code, live keystrokes and revocation without workers", { skip }, async (t) => {
+  const code = await isolatedEditor();
+  const { JSDOM, VirtualConsole } = requireHost("jsdom");
+  const errors = [];
+  const log = new VirtualConsole();
+  for (const key of ["error", "jsdomError", "warn"])
+    log.on(key, (value) => errors.push(String(value).slice(0, 200)));
+  const dom = new JSDOM('<!doctype html><html class="dark"><body><div id="desk"></div></body></html>', {
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    url: "https://studio.invalid/",
+    virtualConsole: log,
+  });
+  t.after(() => dom.window.close());
+  const w = dom.window;
+  w.matchMedia = () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+  });
+  w.ResizeObserver = w.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  w.TextEncoder = TextEncoder;
+  w.TextDecoder = TextDecoder;
+  w.CSS = { escape: (s) => s, supports: () => false };
+  w.fetch = w.Worker = function () {
+    throw new Error("Unexpected external call");
+  };
+  w.HTMLCanvasElement.prototype.getContext = canvas;
+  for (const [key, value] of Object.entries({
+    offsetWidth: 1020,
+    clientWidth: 1020,
+    offsetHeight: 596,
+    clientHeight: 596,
+  }))
+    Object.defineProperty(w.HTMLElement.prototype, key, {
+      get() {
+        if (this.dataset.testid === "code-editor-surface") return value;
+        return (key.endsWith("Width") ? this.textContent?.length * 7.9 : 20) || 0;
       },
-    );
-    t.after(() => dom.window.close());
-    const w = dom.window;
-    w.matchMedia = () => ({
-      matches: false,
-      addEventListener() {},
-      removeEventListener() {},
-      addListener() {},
-      removeListener() {},
     });
-    w.ResizeObserver = w.IntersectionObserver = class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    };
-    w.TextEncoder = TextEncoder;
-    w.TextDecoder = TextDecoder;
-    w.CSS = { escape: (s) => s, supports: () => false };
-    w.fetch = w.Worker = function () {
-      throw new Error("Unexpected external call");
-    };
-    w.HTMLCanvasElement.prototype.getContext = canvas;
-    for (const [key, value] of Object.entries({
-      offsetWidth: 1020,
-      clientWidth: 1020,
-      offsetHeight: 596,
-      clientHeight: 596,
-    }))
-      Object.defineProperty(w.HTMLElement.prototype, key, {
-        get() {
-          if (this.dataset.testid === "code-editor-surface") return value;
-          return (key.endsWith("Width") ? this.textContent?.length * 7.9 : 20) || 0;
-        },
-      });
-    w.Range.prototype.getBoundingClientRect = () => ({
-      left: 0,
-      top: 0,
-      right: 0,
-      bottom: 0,
-      width: 0,
-      height: 0,
-    });
-    w.Range.prototype.getClientRects = () => [];
-    new Script(code, { filename: "offline-editor.js" }).runInContext(dom.getInternalVMContext(), {
-      timeout: 10000,
-    });
-    const fixture = {
-      name: "loft.cpp",
-      lines: ["int main() {", "  return 42;", "}"],
-      paths: ["loft.cpp", "style.css"],
-      offset: 119,
-      diff: false,
-      revision: "save",
-      operation: "edit",
-      snapshot: true,
-      truncated: true,
-      encoding: "utf8",
-      eol: "lf",
-      start: 1,
-      end: 2,
-      step: 28,
-    };
-    const text = (sel) => w.document.querySelector(sel)?.textContent?.replaceAll("\u00a0", " ");
-    const status = () => text('[data-testid="code-editor-status"]');
-    const numbers = (side) =>
-      Array.from(w.document.querySelectorAll(side + " .line-numbers"), (n) =>
-        n.textContent.trim(),
-      ).filter(Boolean);
-    const rendered = () =>
-      new Promise((resolve) => w.requestAnimationFrame(() => w.requestAnimationFrame(resolve)));
-    w.show({ ...fixture, step: 12 });
-    assert.doesNotMatch(text(".view-lines"), /return 42;/);
-    assert.ok(status().startsWith(labels.de.replay + " · " + labels.de.limited));
-    const firstModel = w.identities();
-    w.show(fixture);
-    assert.equal(w.identities(), firstModel);
-    assert.equal(w.count(), 1);
-    assert.match(text('[data-testid="code-editor-tabbar"]'), /loft\.cppstyle\.cssTerminals/);
-    assert.ok(status().startsWith(labels.de.limited));
-    assert.match(status(), /120.*UTF-8LFC\+\+/);
-    assert.doesNotMatch(status(), /Gespeichert|Leerzeichen/);
-    assert.match(text(".view-lines"), /return 42;/);
-    assert.equal(w.document.querySelectorAll(".canopy-observed-caret").length, 1);
-    assert.ok(
-      w.document.querySelector(".line-numbers.active-line-number") ||
-        w.document.querySelector(".line-numbers"),
-    );
-    assert.ok(w.document.querySelectorAll(".view-line .mtk1 ~ span").length > 0);
-    const whole = {
-      ...fixture,
-      offset: 1,
-      truncated: false,
-      encoding: "utf8-bom",
-      eol: "crlf",
-      revision: "whole",
-    };
-    w.show({ ...whole, step: 7 });
-    assert.ok(status().startsWith(labels.de.replay));
-    assert.doesNotMatch(status(), /Gespeichert/);
-    w.show(whole);
-    assert.match(status(), /^Gespeichert.*Z\. 2.*UTF-8 mit BOMCRLFC\+\+/);
-    w.show({ ...whole, eol: undefined, start: 0, end: 0 });
-    assert.match(status(), /^Gespeichert.*UTF-8 mit BOMC\+\+/);
-    assert.doesNotMatch(status(), /Z\. |Sp\. |LF/);
-    assert.equal(w.document.querySelectorAll(".canopy-observed-caret").length, 0);
-    assert.equal(w.document.querySelector('[data-testid="code-editor-eol"]'), null);
-    w.show({ ...whole, truncated: true, encoding: undefined, eol: undefined });
-    assert.ok(status().startsWith(labels.de.limited));
-    assert.doesNotMatch(status(), /UTF-8|LF|Gespeichert/);
-    for (const [lang, words] of Object.entries(labels)) {
-      w.show({ ...whole, truncated: true, step: 7 }, lang);
-      assert.ok(status().startsWith(words.replay + " · " + words.limited));
-      w.show(whole, lang);
-      assert.ok(status().startsWith(catalogs[lang].code_editor.status.saved));
-      assert.ok(status().includes(catalogs[lang].code_editor.encoding_scripts.utf8_bom));
-    }
-    const twoHunks = { ...fixture, ...patch, revision: "diff" };
-    w.show({ ...twoHunks, step: 0 });
-    const diffModels = w.identities();
-    assert.match(status(), /Z\. 101/);
-    for (let step = 1; step <= 28; step++) {
-      w.show({ ...twoHunks, step, positions: [...twoHunks.positions] });
-      assert.equal(w.identities(), diffModels);
-    }
+  w.Range.prototype.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    width: 0,
+    height: 0,
+  });
+  w.Range.prototype.getClientRects = () => [];
+  new Script(code, { filename: "offline-editor.js" }).runInContext(dom.getInternalVMContext(), {
+    timeout: 10000,
+  });
+  const fixture = {
+    ...edit,
+    partial: true,
+
+    ghosts: [],
+    keys: [
+      [1000, 1, 8],
+      [2000, 1, 12],
+    ],
+    hunks: [
+      { line: 119, old: "int main() {", text: "", at: 0, remove: 0, drop: false },
+      { line: -1, old: "", text: "  return 42;", at: 0, remove: 0, drop: false },
+      { line: -1, old: "}", text: "", at: 0, remove: 0, drop: false },
+    ],
+  };
+  const seek = (ms) => w.canopyClock(10 + ms / 1000, 0);
+  const text = (sel) => w.document.querySelector(sel)?.textContent?.replaceAll("\u00a0", " ");
+  const status = () => text('[data-testid="code-editor-status"]');
+  const numbers = (side) =>
+    Array.from(w.document.querySelectorAll(side + " .line-numbers"), (n) =>
+      n.textContent.trim(),
+    ).filter(Boolean);
+  const rendered = () =>
+    new Promise((resolve) => w.requestAnimationFrame(() => w.requestAnimationFrame(resolve)));
+  const settle = async () => {
     await rendered();
-    assert.equal(w.count(), 2);
-    assert.ok(w.document.querySelector(".line-insert"));
-    assert.ok(w.document.querySelector(".line-delete"));
-    assert.deepEqual(numbers(".original"), ["99", "497"]);
-    assert.deepEqual(numbers(".modified"), ["101", "500"]);
-    assert.ok(status().startsWith(labels.de.limited));
-    assert.match(status(), /Z\. 500/);
-    assert.doesNotMatch(status(), /Gespeichert|UTF-8|LF|Leerzeichen/);
-    w.show({ ...twoHunks, positions: [0, 101, 497, 0] });
     await rendered();
-    assert.deepEqual(numbers(".original"), ["497"]);
-    assert.deepEqual(numbers(".modified"), ["101"]);
-    assert.equal(status(), labels.de.limited + "C++");
-    w.show({ ...twoHunks, positions: undefined });
-    await rendered();
-    assert.deepEqual(numbers(".original"), []);
-    assert.deepEqual(numbers(".modified"), []);
-    assert.equal(status(), labels.de.limited + "C++");
-    w.show({ ...twoHunks, lines: ["-removed();"], positions: [810] });
-    await rendered();
-    assert.deepEqual(numbers(".original"), ["810"]);
-    assert.deepEqual(numbers(".modified"), []);
-    assert.equal(status(), labels.de.limited + "C++");
-    assert.equal(w.document.querySelectorAll(".canopy-observed-caret").length, 0);
-    w.show({ ...fixture, snapshot: false, revision: "fragment", offset: 1, truncated: false });
-    assert.equal(status(), labels.de.limited + "C++");
-    assert.deepEqual(numbers("#desk"), []);
-    w.show({
-      ...fixture,
-      revision: "html",
-      name: "sketch.html",
-      lines: ["<script>window.injected=true</script>"],
-      offset: 1,
-      start: 0,
-      end: 1,
-    });
-    assert.equal(w.injected, undefined);
-    assert.equal(w.count(), 1);
-    assert.equal(w.document.querySelectorAll("#desk script").length, 0);
-    // Revoke while an actual comparison has a queued 200ms recomputation.
-    w.show({ ...twoHunks, step: 0 });
-    w.show({ ...twoHunks, step: 16 });
-    w.show(null);
-    assert.equal(w.count(), 0);
-    await new Promise((resolve) => w.setTimeout(resolve, 260));
-    assert.equal(w.count(), 0);
-    assert.equal(w.document.getElementById("desk").textContent, "");
-    assert.deepEqual(errors, []);
-  },
-);
+  };
+  seek(1200);
+  w.show(fixture);
+  assert.match(text(".view-lines"), /  return/);
+  assert.doesNotMatch(text(".view-lines"), /42;/);
+  assert.ok(status().startsWith(labels.de.replay + " · " + labels.de.limited));
+  assert.match(status(), /120/);
+  const firstModel = w.identities();
+  // The page advances by itself. No new projection arrives between keys.
+  seek(2100);
+  await settle();
+  assert.match(text(".view-lines"), /return 42;/);
+  assert.equal(w.identities(), firstModel);
+  assert.equal(w.count(), 1);
+  assert.match(text('[data-testid="code-editor-tabbar"]'), /loft\.cppstyle\.cssTerminals/);
+  assert.ok(w.document.querySelector("[data-dirty]"));
+  seek(9000);
+  await settle();
+  assert.equal(w.document.querySelector("[data-dirty]"), null);
+  assert.ok(status().startsWith(labels.de.limited));
+  assert.match(status(), /120.*C\+\+/);
+  assert.doesNotMatch(status(), /Gespeichert|Leerzeichen/);
+  assert.equal(w.document.querySelectorAll(".canopy-observed-caret").length, 1);
+  assert.deepEqual(numbers("#desk"), ["119", "120", "121"]);
+  assert.ok(w.document.querySelectorAll(".view-line .mtk1 ~ span").length > 0);
+  const whole = {
+    ...fixture,
+    id: "whole",
+    partial: false,
+    hunks: fixture.hunks.map((hunk, i) => (i ? hunk : { ...hunk, line: 1 })),
+  };
+  for (const [lang, words] of Object.entries(labels)) {
+    seek(500);
+    w.show({ ...whole, id: "whole-" + lang }, lang);
+    assert.ok(status().startsWith(words.replay));
+    seek(9000);
+    await settle();
+    assert.ok(status().startsWith(catalogs[lang].code_editor.status.saved));
+  }
+  // Suggestions and selections use the live widget, not a second overlay.
+  w.show({ ...edit, id: "gaps", moves });
+  seek(300);
+  await settle();
+  assert.ok(w.document.querySelector(".canopy-selection"));
+  seek(2500);
+  await settle();
+  assert.equal(text(".canopy-ghost"), "b();");
+  assert.deepEqual(numbers("#desk"), ["99", "497"]);
+  seek(9000);
+  await settle();
+  assert.equal(w.document.querySelector(".canopy-ghost, .canopy-selection"), null);
+  assert.deepEqual(numbers("#desk"), ["99"]);
+  w.show({
+    ...fixture,
+    id: "html",
+    name: "sketch.html",
+    hunks: [
+      { line: 0, old: "", text: "", at: 0, remove: 0, drop: false },
+      {
+        line: 0,
+        old: "",
+        text: "<script>window.injected=true</script>",
+        at: 0,
+        remove: 0,
+        drop: false,
+      },
+    ],
+    keys: [[10, 1, 37]],
+  });
+  await settle();
+  assert.equal(w.injected, undefined);
+  assert.equal(w.count(), 1);
+  assert.equal(w.document.querySelectorAll("#desk script").length, 0);
+  // A file that a command opens replaces the page when the command has run.
+  const still = {
+    ...fixture,
+    id: "view",
+    start: -1e6,
+    name: "guide.py",
+    keys: [],
+    hunks: [{ line: 40, old: "x = 1", text: "", at: 0, remove: 0, drop: false }],
+  };
+  const step = {
+    id: "s1",
+    kind: "command",
+    text: "cat guide.py",
+    state: "done",
+    start: 10,
+    commit: 900,
+    end: 1200,
+    keys: [],
+    ghosts: [],
+    view: still,
+  };
+  seek(500);
+  w.show({ ...fixture, step });
+  await settle();
+  assert.doesNotMatch(text('[data-testid="code-editor-tabbar"]'), /guide/);
+  seek(1000);
+  await settle();
+  assert.match(text('[data-testid="code-editor-tabbar"]'), /^guide\.py/);
+  assert.deepEqual(numbers("#desk"), ["40"]);
+  // A watched desk shows its editor before the first code.
+  w.show({ id: "" });
+  await settle();
+  assert.ok(w.document.querySelector('[data-testid="code-editor-empty"]'));
+  assert.equal(w.count(), 0);
+  // Revoke in the middle of a word. Nothing may paint afterwards.
+  seek(1200);
+  w.show(fixture);
+  w.show(null);
+  assert.equal(w.count(), 0);
+  seek(2100);
+  await settle();
+  assert.equal(w.count(), 0);
+  assert.equal(w.document.getElementById("desk").textContent, "");
+  assert.deepEqual(errors, []);
+});

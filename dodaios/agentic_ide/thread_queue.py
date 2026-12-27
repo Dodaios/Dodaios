@@ -213,7 +213,7 @@ async def queue_thread_delivery(
                 "target": target,
                 "request_id": request_id,
                 "trace_id": trace_id,
-                **_brief_receipt(decision),
+                **_brief_receipt(decision if current_prompt[0] == prompt else None),
                 "note": "Handed to the running turn; the agent takes it at its next step.",
             }
         )
@@ -275,7 +275,7 @@ async def queue_thread_delivery(
             "request_id": request_id,
             "trace_id": trace_id,
             "queued": True,
-            **_brief_receipt(decision),
+            **_brief_receipt(decision if active_prompt == prompt else None),
         }
         orchestrator._queued_threads.pop(receipt_id, None)
         record_final(final)
@@ -315,6 +315,9 @@ async def queue_thread_delivery(
             on_edit=on_edit,
             on_steer=on_steer,
             attachments=queued_attachments,
+            delivery_text=str(getattr(brief, "text", "") or prompt)
+            + (prepared_images[0] if prepared_images is not None else ""),
+            author=orchestrator.threads._author(service),
             persist=True,
             front=interrupted,
         )

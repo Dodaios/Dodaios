@@ -31,7 +31,7 @@
     "assets/demo/readme/assistant.webp": "2fd521d0ea6c8cdd479b33b36be2a731e8b783377d32e50fddb0b385a312f064",
     "assets/demo/readme/dodaios-demo.gif": "566f58a5c8dbf37465521cb8a6f0d9d2b174cc1f399466dc4f1e4cc90b2c8c47",
     "assets/demo/readme/dodaios-demo.mp4": "a176d18119691d15f4d0ef5d413281db9c0752dfe9df1a8b4236ca0823583627",
-    "assets/demo/readme/hero.webp": "cfa8c4a6a9ec28517f6becce74621a478414b818fc866a57859ca5d94c078644",
+    "assets/demo/readme/hero.webp": "e3214808524afdcfcae0dd4f9efa78d5949851016d9eebc7bc64b2217a3d3ae1",
     "assets/demo/readme/nodes.webp": "b2cb0299047535a3919ab3d2d28c38f67118d44b44df14565875c6fbde59556e",
     "assets/icons/dodaios-1024.png": "96120740922e0c298c768be3b1501d88032c9573b63c33366dfeeded1319954b",
     "assets/icons/dodaios-dev.ico": "8f7dabc271a9c2b6a45cc0b300d8337bb711c3f24b166e82203cc27f7e9de65e",
@@ -55,8 +55,8 @@
     "canopy/Docs/Horizon-01/Horizon-01-Blueprint.png": "8290abd8c32a977866824ec1b7b892d2044cf369feb3d79487e2d12c0ab7e7ab",
     "canopy/Docs/Horizon-01/Horizon-01.png": "b8384e1d09c7f811a3e1145c298fed1554af3ef2d474b7367d3572571c468acd",
     "canopy/Portal/redwood.jpg": "90e16bc1c72c274690bfac90e272d2bdbdcac17bcc4c552f9b8557b078a3fe01",
-    "canopy/package-lock.json": "e8e000684f38bf382dacce0382575aafbddbe9c457ed1d3eaba30355925ecdf1",
-    "canopy/package.json": "13da10ff361737eba28e48830331b596912b8ac5954368670b17a37161d48c85",
+    "canopy/package-lock.json": "d8602ab7f20f73bdc600bbe7c0f468bbd24f52be5c88aebf0e41f513e9c04098",
+    "canopy/package.json": "fd47ea282f0b707d76d439f7bb85f524f8dd9a4b8195200044989f725d983d85",
     "canopy/requirements-qa.txt": "7bee0e6851804e6a615260be81085f349fd32880d5a49f2c5adc9e124073abff",
     "canopy/requirements-win64.lock": "bc871bf2ec7849f6049ef7678d1389e1fb8062a9c37d3572fca5c362829024d3",
     "canopy/requirements.txt": "9f06aed356127f1fafc10638a38fcc2eb2b1fbe5ae62e58d50c9fa367ace7e04",
@@ -162,8 +162,8 @@
     "dodaios/ui/pets/builtin/toasty/acts.png": "39adb09c6331506c78bb10e55dd99ccfd5394c407675328283487aea2ca95582",
     "dodaios/ui/pets/builtin/toasty/sheet.png": "9402ce15c0ff70457b20fcb75f1fde466c3b58e583afd58db94466815fb91c5a",
     "dodaios/ui/pets/template/template.png": "379cf8411e9d3b404a6467b09c4bc5995d143b89c7e313e24e3def44460aa737",
-    "dodaios/ui/web/frontend/package-lock.json": "861c75782c49229fefdebe9c238c119c78f6600ee61ce0281f08c331a0df3bc0",
-    "dodaios/ui/web/frontend/package.json": "31e6cb5535488f49b711d6f0ab6c126fb4256d1a1afc4189bff04756312a5c1d",
+    "dodaios/ui/web/frontend/package-lock.json": "58b21346bcbddab55daa9ffa06ca18cbf287f079ba3dcb7e462fd0da33630a66",
+    "dodaios/ui/web/frontend/package.json": "c110d36d1b8e14565a90e5e9899fd927b987b5ccf18d3ff1df4245035c0fb4a7",
     "dodaios/ui/web/frontend/public/THIRD_PARTY_NOTICES.txt": "45ec3fac8643526a6693dd763064d2a80e6ce89eb5fe8deba6f3b0b926aaa61a",
     "dodaios/ui/web/frontend/public/dodaios-gigi-256.png": "4f1e3423b647efbd5638fba893f69a8faf600e7995fa89aa923d108885f4575f",
     "dodaios/ui/web/frontend/public/dodaios-gigi.ico": "8c14535b043038ba822d944f41f2d0378a2e1bbfa841078ce5c0754c026f958c",
@@ -613,7 +613,7 @@
     "unreal/FjordWorks/SourceArt/Terrain/Scans/shrub_02/textures/shrub_02_diff_1k.jpg": "9956eff294034d70516d867e9668428a23d782feb3d4c34061dce5e44bacd5a8",
     "unreal/FjordWorks/SourceArt/Terrain/Scans/shrub_02/textures/shrub_02_nor_gl_1k.jpg": "54c24e433365d5410223b7ebd2b33042b80831f80976e10768114db5ef6911d7",
     "unreal/FjordWorks/SourceArt/Terrain/T_Bathymetry.png": "691394bc9363c86e3bce849b6a678b1568d8f0be196ef212369f08854069da06",
-    "uv.lock": "61e9333b9dbd912b5fd1ec762586201fab6736c489a736280623f3fbd2f5b5d4"
+    "uv.lock": "f6e3fce38263b259304d69ab276d36e4fb57831fbc23872b60ae88d7332ceb67"
   },
   "manual_review": {
     "canopy": "Check the separate native game, engine runtime, embedded browser, monitor fonts and studio assets for each platform before distributing a Canopy release.",
@@ -7944,6 +7944,17 @@
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/pathe/-/pathe-2.0.3.tgz"
+    },
+    "npm:pele@1.8.0": {
+      "documents": {
+        "package/LICENSE": "311bccc30de6f7b9cbfb64232bb0c911ccb2191abe316550813ae25b2c7925b9"
+      },
+      "integrity": "sha512-AYmHttE70cwNJVXdfPMCANGivFlmc3bGGpMG0GqH5S5vE3RgtEuLlkqbhRfe94Csv/ZEd1TUbv2dMUHpw4p1Bg==",
+      "license": "MIT",
+      "scopes": [
+        "dodaios/ui/web/frontend/package-lock.json"
+      ],
+      "url": "https://registry.npmjs.org/pele/-/pele-1.8.0.tgz"
     },
     "npm:perfect-freehand@1.2.0": {
       "documents": {

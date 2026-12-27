@@ -1,7 +1,7 @@
 /**
  * The coding agent's own guess at the person's next message (`prompt_suggestion`,
  * `dodaios/agent_chat/events.py`): offered greyed in the empty composer and
- * taken with Right Arrow. A runner whose CLI predicts none never sends one.
+ * taken with Tab or Right Arrow.
  */
 
 /** The part of a thread's timeline that holds the suggestion. */
@@ -10,8 +10,10 @@ export interface SuggestionState {
   promptSuggestion?: string;
 }
 
-/** What makes a suggestion stale: the conversation moved on. */
-const SUGGESTION_ENDS: ReadonlySet<string> = new Set(["user_message", "turn_started", "assistant_text", "tool_call"]);
+/** What makes a suggestion stale: the conversation moved on, or a card now asks for the answer. */
+const SUGGESTION_ENDS: ReadonlySet<string> = new Set([
+  "user_message", "turn_started", "assistant_text", "tool_call", "question_required", "plan_ready",
+]);
 
 /**
  * Fold one event's effect on the suggestion. The event may arrive after its

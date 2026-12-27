@@ -14,12 +14,14 @@ try:
         PIER,
         PITCH,
         QUARTER,
+        QUAY,
         RAIL,
         SAMPLES,
         SOIL,
         SOUNDINGS,
         STATIONS,
         TIDE,
+        WALK,
         bridge_level,
         camera_grid,
         elevation,
@@ -128,11 +130,16 @@ class RedwoodSurveyTests(unittest.TestCase):
 
     def test_walks_reach_land_and_never_cut_through_it(self):
         for side in (-1, 1):
-            for i in range(141):
-                y = -74 - 0.25 * i
+            self.assertAlmostEqual(gangway_level(QUAY), WALK)
+            for i in range(129):
+                y = QUAY - 0.25 * i
                 self.assertGreater(gangway_level(y), elevation(PIER + side * 1.86, y))
         for (start, end, height), center in zip(BRIDGES, LANDINGS):
-            self.assertLess(min(dist(avenue(i, True), start) for i in range(320)), 1.64)
+            # A deck begins beside the shore walk and level with it, never on top.
+            gap = min(dist(avenue(i, True), start) for i in range(320)) - 1.64
+            self.assertGreater(gap, 0.5)
+            self.assertLess(gap, 1.5)
+            self.assertAlmostEqual(bridge_level(dist(start, end), height, 0), WALK)
             self.assertLess(dist(center, end), 7.51)
             for i in range(301):
                 f = i / 300

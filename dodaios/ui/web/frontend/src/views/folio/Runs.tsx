@@ -10,18 +10,21 @@
  * critic's verdict, and the changed files or, for a project that is not on
  * GitHub, the diff itself.
  */
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowUpRight, BookOpen, Check, ChevronRight, Eye, FlaskConical, Lightbulb, Scale, ShieldCheck, TriangleAlert } from "lucide-react";
 import { fill, useT } from "@/i18n";
-import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
+import { openLink, showInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { openCodingThread, showCodingThreads } from "@/components/agentic/threads/openCodingThread";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import type { FolioActions } from "@/hooks/useFolio";
-import { LOOP_STEPS, folioApi, loopDone, loopStep, type FolioJournalLine, type FolioRun, type LoopStep } from "@/lib/folioApi";
+import { LOOP_STEPS, folioApi, loopDone, loopStep, type FolioJournalLine, type FolioProposal, type FolioRun, type LoopStep } from "@/lib/folioApi";
+import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { DiffInlay } from "./DiffInlay";
-import { Block, DetailHead, ErrorLine, PANE, TextLink, joinFacts } from "./parts";
+import { LocalPrView } from "./LocalPrView";
+import { ReviewActionButtons, ReviewActionPanels, useReviewDecision } from "./ReviewActions";
+import { Block, DetailHead, ErrorLine, PANE, TEXT_LINK, TextLink, joinFacts } from "./parts";
 import { AgentBadge, PrBadge } from "./visual";
 import { inkTime, word } from "./words";
 
@@ -100,11 +103,47 @@ export function Journal({ lines, locale }: { lines: FolioJournalLine[]; locale: 
   );
 }
 
-function ThreadLink({ thread }: { thread: string }) {
+/** A run's pull request http(s) URL, or "" when it has none. */
+export function runPrUrl(run: Pick<FolioRun, "pr">): string {
+  return run.pr && /^https?:\/\//.test(run.pr.url) ? run.pr.url : "";
+}
+
+/**
+ * Open a run's GitHub pull request directly: in the desktop app, switch to
+ * the Agentic IDE (opening the run's coding thread beside it when present);
+ * `openLink` shows the PR in the side panel's Pull request tab. Returns false
+ * when the run has no pull request URL.
+ */
+export function openRunPr(run: Pick<FolioRun, "thread" | "pr">): boolean {
+  const url = runPrUrl(run);
+  if (!url) return false;
+  if (hasEmbeddedDesktopBridge()) {
+    if (run.thread) openCodingThread(run.thread);
+    else showCodingThreads();
+  }
+  void openLink(url);
+  return true;
+}
+
+/**
+ * Go to a run's coding thread, with its pull request beside it: the thread
+ * opens in the coding view and, in the desktop app, the pull request in the
+ * side panel's browser. Outside the desktop app there is no side browser, so
+ * only the thread opens and no window is thrown at the person.
+ */
+export function openRunThread(run: Pick<FolioRun, "thread" | "pr">): void {
+  if (!run.thread) return;
+  openCodingThread(run.thread);
+  const url = runPrUrl(run);
+  if (url && hasEmbeddedDesktopBridge()) showInIdeBrowser(url);
+}
+
+/** The link to a run's coding thread, in a detail: nothing when the run has no thread yet. */
+export function ThreadLink({ run }: { run: Pick<FolioRun, "thread" | "pr"> }) {
   const t = useT();
-  if (!thread) return null;
+  if (!run.thread) return null;
   return (
-    <TextLink onClick={() => openCodingThread(thread)} title={t("folio.run.thread_title")} data-testid="folio-open-thread">
+    <TextLink onClick={() => openRunThread(run)} title={t("folio.run.thread_title")} data-testid="folio-open-thread">
       {t("folio.run.thread")}
       <ArrowUpRight aria-hidden="true" />
     </TextLink>
@@ -118,11 +157,23 @@ function ThreadLink({ thread }: { thread: string }) {
 export function RunWho({ run }: { run: FolioRun }) {
   const t = useT();
   const checks = run.pr?.checks ? fill(t("folio.pr.checks"), { checks: word(t, "pr.check", run.pr.checks) }) : "";
+  // The check run itself, when GitHub named one: the failing or running run first.
+  const checksLink = run.pr?.checks_url && /^https?:\/\//.test(run.pr.checks_url) ? run.pr.checks_url : "";
   return (
     <p className="flex flex-wrap items-center gap-x-5 gap-y-2" data-testid="folio-run-who">
       <AgentBadge run={run} />
       <PrBadge run={run} />
-      {checks && <span className="text-body text-muted-foreground">{checks}</span>}
+      {checks &&
+        (checksLink ? (
+          <a href={checksLink} target="_blank" rel="noreferrer" className={TEXT_LINK} data-testid="folio-pr-checks">
+            {checks}
+            <ArrowUpRight aria-hidden="true" />
+          </a>
+        ) : (
+          <span className="text-body text-muted-foreground" data-testid="folio-pr-checks">
+            {checks}
+          </span>
+        ))}
     </p>
   );
 }
@@ -148,7 +199,7 @@ export function WorkDetail({ run, title, actions, locale }: { run: FolioRun; tit
           >
             {t("folio.run.stop")}
           </Button>
-          <ThreadLink thread={run.thread} />
+          <ThreadLink run={run} />
         </div>
         {error && <ErrorLine>{error}</ErrorLine>}
       </DetailHead>
@@ -177,26 +228,31 @@ export function WorkDetail({ run, title, actions, locale }: { run: FolioRun; tit
   );
 }
 
-export function ReviewDetail({ run, title, actions, locale }: { run: FolioRun; title: string; actions: FolioActions; locale: string }) {
+export function ReviewDetail({
+  run,
+  title,
+  proposal,
+  actions,
+  locale,
+}: {
+  run: FolioRun;
+  title: string;
+  proposal?: FolioProposal;
+  actions: FolioActions;
+  locale: string;
+}) {
+  if (run.host === "local") {
+    return <LocalPrView run={run} title={title} proposal={proposal} actions={actions} locale={locale} />;
+  }
+  return <RemoteReviewDetail run={run} title={title} actions={actions} locale={locale} />;
+}
+
+function RemoteReviewDetail({ run, title, actions, locale }: { run: FolioRun; title: string; actions: FolioActions; locale: string }) {
   const t = useT();
-  const [panel, setPanel] = useState<"none" | "changes" | "reject">("none");
   const [journalOpen, setJournalOpen] = useState(false);
-  const [order, setOrder] = useState("");
-  const orderId = useId();
-  const keys = { approve: `approve:${run.id}`, changes: `changes:${run.id}`, reject: `reject:${run.id}` };
-  const busy = actions.busy(keys.approve) || actions.busy(keys.changes) || actions.busy(keys.reject);
-  const error = actions.error(keys.approve) || actions.error(keys.changes) || actions.error(keys.reject);
+  const decision = useReviewDecision(run, actions);
   const local = run.host === "local";
   const objects = run.critic.verdict === "object";
-
-  const sendChanges = async () => {
-    if (!order.trim()) return;
-    const done = await actions.run(keys.changes, () => folioApi.requestChanges(run.id, order.trim()));
-    if (done) {
-      setOrder("");
-      setPanel("none");
-    }
-  };
 
   return (
     <article className={PANE} data-testid="folio-run-review" data-run={run.id} data-host={run.host}>
@@ -215,92 +271,16 @@ export function ReviewDetail({ run, title, actions, locale }: { run: FolioRun; t
             )}
           </>
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            disabled={busy}
-            data-testid="folio-approve"
-            onClick={() => void actions.run(keys.approve, () => folioApi.approve(run.id))}
-          >
-            {t(local ? "folio.review.approve_local" : "folio.review.approve")}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            aria-expanded={panel === "changes"}
-            data-testid="folio-changes-open"
-            onClick={() => setPanel(panel === "changes" ? "none" : "changes")}
-          >
-            {t("folio.review.changes")}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={busy}
-            aria-expanded={panel === "reject"}
-            data-testid="folio-reject-open"
-            onClick={() => setPanel(panel === "reject" ? "none" : "reject")}
-            className="text-destructive hover:text-destructive"
-          >
-            {t("folio.review.reject")}
-          </Button>
-          <span className="ml-auto">
-            <ThreadLink thread={run.thread} />
-          </span>
-        </div>
-
-        {panel === "changes" && (
-          <form
-            className="flex flex-col gap-2 pt-2"
-            data-testid="folio-changes-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void sendChanges();
-            }}
-          >
-            <label htmlFor={orderId} className="text-body font-medium text-foreground">
-              {t("folio.review.changes_label")}
-            </label>
-            <Textarea
-              id={orderId}
-              value={order}
-              rows={3}
-              autoFocus
-              className="text-reading"
-              data-testid="folio-changes-text"
-              onChange={(event) => setOrder(event.target.value)}
-            />
-            <div>
-              <Button type="submit" disabled={busy || !order.trim()} data-testid="folio-changes-send">
-                {t("folio.review.changes_send")}
-              </Button>
-            </div>
-          </form>
-        )}
-
-        {panel === "reject" && (
-          <div className="flex flex-col gap-3 border-l-2 border-destructive pl-4 pt-1" data-testid="folio-reject-confirm">
-            <p className="text-reading text-foreground">
-              {t(local ? "folio.review.reject_confirm_local" : "folio.review.reject_confirm")}
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={busy}
-                data-testid="folio-reject"
-                onClick={() => void actions.run(keys.reject, () => folioApi.reject(run.id))}
-              >
-                {t("folio.review.reject_yes")}
-              </Button>
-              <Button type="button" variant="ghost" onClick={() => setPanel("none")}>
-                {t("folio.review.keep")}
-              </Button>
-            </div>
-          </div>
-        )}
-        {error && <ErrorLine>{error}</ErrorLine>}
+        <ReviewActionButtons
+          decision={decision}
+          local={local}
+          trailing={
+            <span className="ml-auto">
+              <ThreadLink run={run} />
+            </span>
+          }
+        />
+        <ReviewActionPanels decision={decision} local={local} />
       </DetailHead>
 
       {run.summary && (

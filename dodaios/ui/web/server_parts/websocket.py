@@ -479,7 +479,9 @@ class WebSocketMixin(_HostBase):
             )
             return
         try:
-            if mode == "stop":
+            if mode in ("cancel", "discard"):
+                pipeline.request_dictation_stop(discard=True)
+            elif mode == "stop":
                 pipeline.stop_dictation()
             else:
                 started = pipeline.start_dictation(target=target, source="ws")
@@ -495,6 +497,16 @@ class WebSocketMixin(_HostBase):
                     )
         except Exception as exc:  # noqa: BLE001 — never crash the WS loop
             logger.warning("dictation command failed", error=str(exc))
+            # The composer already shows its recording pill; tell it to close.
+            await self.bus.publish(
+                ErrorOccurred(
+                    layer="ui.web.dictation",
+                    error_type="DictationUnavailable",
+                    message="The microphone command failed.",
+                    recoverable=True,
+                    source_layer="ui.web.ws",
+                )
+            )
 
     async def _handle_terminal_spawn(
         self,

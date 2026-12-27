@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
@@ -837,30 +838,130 @@ async def open_external(body: OpenExternalBody) -> dict[str, object]:
     return {"opened": bool(opened)}
 
 
-class OpenPathBody(BaseModel):
+class ResolvePathBody(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
-    # The folder the chat works in: a relative link resolves inside it first.
-    cwd: str = Field(default="", max_length=4096)
+    cwd: str | None = Field(default=None, max_length=4096)
+    folders: list[str] | None = Field(default=None, max_length=10)
+
+
+class OpenPathBody(ResolvePathBody):
+    opener: str | None = Field(default=None, max_length=64)
+
+
+def _project_entries_for_open(folder: Path, query: str) -> list[str]:
+    """Bounded project index lookup for shortened or bare chat file links."""
+    from dodaios.agent_chat import typeahead
+
+    items = typeahead.file_suggestions(folder, query, limit=1000, include_ignored=True)
+    return [item.value for item in items if item.kind in ("file", "folder")]
+
+
+def _sanitized_folders(folders: list[str] | None) -> tuple[str, ...]:
+    if not folders:
+        return ()
+    return tuple(f for f in folders if isinstance(f, str) and 0 < len(f) <= 4096)
+
+
+@router.get("/file-launchers")
+async def get_file_launchers(request: Request) -> dict[str, object]:
+    """Desktop file-manager availability and featured code editors for file menus."""
+    if not bool(getattr(request.app.state, "native_file_actions", False)):
+        return {"file_manager": False, "editors": []}
+    from dodaios.ui.web import outputs_routes
+
+    editors = await asyncio.to_thread(outputs_routes.featured_editor_launchers)
+    return {"file_manager": True, "editors": editors}
+
+
+@router.post("/resolve-path")
+async def resolve_local_path(body: ResolvePathBody, request: Request) -> dict[str, object]:
+    """Resolve a chat file link to its real path.
+
+    Desktop-only, using the same rules as ``/open-path``. Used
+    by right-click file menus so Copy path copies the actual nested file path
+    and Open is offered only when the OS default handler is allowed.
+    """
+    if not bool(getattr(request.app.state, "native_file_actions", False)):
+        raise HTTPException(status_code=404, detail="native-file-actions-disabled")
+    from dodaios.platform.open_path import (
+        ChatOpenRejected,
+        is_program_like,
+        prepare_chat_open,
+    )
+
+    folders = _r._sanitized_folders(body.folders)
+
+    def resolve_target() -> dict[str, object]:
+        target = prepare_chat_open(
+            body.path,
+            cwd=body.cwd,
+            folders=folders,
+            project_lookup=_r._project_entries_for_open,
+            allow_programs=True,
+        )
+        return {
+            "path": str(target),
+            "can_open_default": not is_program_like(target),
+            "is_dir": target.is_dir(),
+        }
+
+    try:
+        return await asyncio.to_thread(resolve_target)
+    except ChatOpenRejected as exc:
+        status = 404 if exc.reason == "not-found" else 400
+        raise HTTPException(status_code=status, detail=exc.reason) from exc
 
 
 @router.post("/open-path")
 async def open_local_path(body: OpenPathBody, request: Request) -> dict[str, object]:
-    """Open a local file or folder from a chat link with the OS default app.
+    """Open or reveal a local file or folder from a chat link on the desktop.
 
     The desktop window is a web view. Following a file or folder address there
     reloads the app, so chat asks this route to open it instead. Only an
     existing file or folder on this computer is opened. Programs and scripts
-    are refused. A headless host has no native file actions and returns 404.
+    are refused for OS-default opens. A headless host has no native file
+    actions and returns 404.
     """
     if not bool(getattr(request.app.state, "native_file_actions", False)):
         raise HTTPException(status_code=404, detail="native-file-actions-disabled")
-    from dodaios.platform.open_path import ChatOpenRejected, open_file, prepare_chat_open
+    from dodaios.platform.open_path import (
+        ChatOpenRejected,
+        open_file,
+        open_file_with,
+        prepare_chat_open,
+        reveal_in_folder,
+    )
+
+    opener = (body.opener or "default").strip()
+    folders = _r._sanitized_folders(body.folders)
+
+    def checked_target() -> Path:
+        return prepare_chat_open(
+            body.path,
+            cwd=body.cwd,
+            folders=folders,
+            project_lookup=_r._project_entries_for_open,
+            allow_programs=opener != "default",
+        )
 
     try:
-        target = prepare_chat_open(body.path, cwd=body.cwd or None)
+        target = await asyncio.to_thread(checked_target)
     except ChatOpenRejected as exc:
         status = 404 if exc.reason == "not-found" else 400
         raise HTTPException(status_code=status, detail=exc.reason) from exc
-    opened = await asyncio.to_thread(open_file, target)
-    _r.log.info("open-path: opened=%s path=%s", opened, target)
+    if opener == "default":
+        opened = await asyncio.to_thread(open_file, target)
+    elif opener == "reveal":
+        opened = await asyncio.to_thread(reveal_in_folder, target)
+    else:
+        from dodaios.ui.web import outputs_routes
+
+        if opener not in {oid for oid, _ in outputs_routes._OPENER_EDITORS}:
+            raise HTTPException(status_code=400, detail="unknown-opener")
+        resolved = await asyncio.to_thread(outputs_routes._resolve_opener, opener)
+        if resolved is None:
+            raise HTTPException(status_code=409, detail="editor-not-installed")
+        kind, value = resolved
+        opened = await asyncio.to_thread(open_file_with, target, kind, value)
+    _r.log.info("open-path: opener=%s opened=%s path=%s", opener, opened, target)
     return {"opened": bool(opened)}

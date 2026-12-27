@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { GitHubIcon, type GitHubIconName } from "./GitHubIcon";
 import { PANE_BRAND, themeFor, type TerminalAppearance } from "./terminalThemes";
 import { useSessionGitHubPane, type SessionGitHubStatus } from "./useSessionGitHub";
@@ -146,7 +146,7 @@ export function GitHubStatusBadge({ status, appearance, pending = false }: {
     setPosition(null);
     setOpenMode(null);
     // WebView2 drops target=_blank: open it in the IDE's Browser tab.
-    void openLinkInIdeBrowser(url);
+    void openLink(url);
   };
 
   const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

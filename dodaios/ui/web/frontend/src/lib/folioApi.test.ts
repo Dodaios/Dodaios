@@ -123,6 +123,8 @@ describe("normalizeOverview", () => {
       projects: [{ key: "kiln" }],
       proposals: [{ id: "p", project: "kiln", title: "T" }],
       runs: [{ id: "r", project: "kiln", proposal: "p", pr: { number: 4 } }],
+      // A settled run older than the window: its entry of the history, without journal and review facts.
+      named_runs: [{ id: "n", project: "kiln", proposal: "q", state: "merged", title: "Sort by the day written" }],
     });
     expect(data.paused).toBe(false);
     expect(data.first_visit).toBe(false);
@@ -153,6 +155,18 @@ describe("normalizeOverview", () => {
       critic: { verdict: "", findings: [] },
       pr: { number: 4, url: "", draft: false, checks: "" },
     });
+    expect(data.named_runs).toHaveLength(1);
+    expect(data.named_runs![0]).toMatchObject({
+      id: "n",
+      state: "merged",
+      title: "Sort by the day written",
+      journal: [],
+      changed: [],
+      tests: "",
+      critic: { verdict: "", findings: [] },
+    });
+    // An older backend sends no named runs.
+    expect(normalizeOverview({}).named_runs).toEqual([]);
   });
 
   it("gives whole records and goals for a record with holes in it", () => {
@@ -160,8 +174,19 @@ describe("normalizeOverview", () => {
       record: [
         {
           project: "kiln",
-          cells: [{ kind: "fix", settled: 3, clean: 2, progress: { verdict: "better" } }],
-          sources: [{ source: "scout", declined: 3, rest: { since_ms: 5 } }, { source: "idea" }],
+          cells: [
+            {
+              kind: "fix",
+              settled: 3,
+              clean: 2,
+              progress: { verdict: "better" },
+              // A run without an id, one with an outcome this build cannot draw, and more than five.
+              last: [{ outcome: "clean" }, { id: "r0", outcome: "vanished" }, ...[1, 2, 3, 4, 5, 6].map((n) => ({ id: `r${n}`, outcome: "clean" }))],
+              standing: "thriving",
+            },
+            { kind: "test", level: 2, settled: 9, standing: "losing" },
+          ],
+          sources: [{ source: "scout", declined: 3, at_ms: 7, rest: { since_ms: 5 } }, { source: "idea", at_ms: "soon" }],
         },
       ],
       goals: [
@@ -171,6 +196,11 @@ describe("normalizeOverview", () => {
     });
     const [cell] = data.record[0].cells;
     expect(cell).toMatchObject({ source: "scout", kind: "fix", level: 1, settled: 3, clean: 2, declined: 0, nudges: 0, mastered: false });
+    // Its last runs: only whole ones, five at most; a standing this build does not know is none.
+    expect(cell.last.map((run) => run.id)).toEqual(["r1", "r2", "r3", "r4", "r5"]);
+    expect(cell.standing).toBe("");
+    // An older backend names no runs; what it reports about a cell is kept.
+    expect(data.record[0].cells[1]).toMatchObject({ last: [], standing: "losing" });
     // A verdict that came without its counts is not shown as a verdict.
     expect(cell.progress).toEqual({ verdict: "too_few", settled: 0, needed: 0, recent: null, before: null });
     expect(data.record[0].sources).toEqual([
@@ -181,9 +211,11 @@ describe("normalizeOverview", () => {
         declined: 3,
         discarded: 0,
         merged: 0,
+        at_ms: 7,
         rest: { since_ms: 5, until_ms: 0, declined: 0, discarded: 0 },
       },
-      { source: "idea", proposed: 0, started: 0, declined: 0, discarded: 0, merged: 0, rest: null },
+      // A time that is not a number, or none from an older backend, is no time.
+      { source: "idea", proposed: 0, started: 0, declined: 0, discarded: 0, merged: 0, at_ms: 0, rest: null },
     ]);
     // A goal of a kind this page has no sentence for is left out.
     expect(data.goals).toEqual([
@@ -200,8 +232,107 @@ describe("normalizeOverview", () => {
         progress: { counted: 2, value: 0 },
         opened_ms: 0,
         settled_ms: 0,
+        // An older backend sends no bet: the goal reads with it empty.
+        trigger: { kind: "", runs: [], proposals: [] },
+        prediction: null,
+        guardrails: [],
+        parents: [],
+        reason: { code: "", guardrails: [], by: "" },
       },
     ]);
+  });
+
+  it("gives whole capability maps, and none for a backend that has no map", () => {
+    expect(normalizeOverview({}).capabilities).toEqual([]);
+    const data = normalizeOverview({
+      capabilities: [
+        {
+          project: "kiln",
+          revision: "abc",
+          surfaces: { sorted: 40 },
+          entries: [
+            { id: "c", job: "schedule a firing", state: "stale", evidence: [{ kind: "route", path: "api.go", text: "POST /firings", gone: true }, { path: "README.md", kind: "riddle" }] },
+            { id: "d", job: "export a glaze list", state: "something-new", edited: true },
+          ],
+        },
+      ],
+    });
+    expect(data.capabilities).toEqual([
+      {
+        project: "kiln",
+        revision: "abc",
+        // Without the word of the backend the map is not called complete.
+        complete: false,
+        surfaces: { sorted: 40, of: 0 },
+        stale: { count: 0, of: 0 },
+        entries: [
+          {
+            id: "c",
+            project: "",
+            job: "schedule a firing",
+            area: "",
+            state: "stale",
+            edited: false,
+            revision: "",
+            evidence: [
+              { kind: "route", path: "api.go", text: "POST /firings", gone: true },
+              { kind: "file", path: "README.md", text: "", gone: false },
+            ],
+          },
+          { id: "d", project: "", job: "export a glaze list", area: "", state: "current", edited: true, revision: "", evidence: [] },
+        ],
+      },
+    ]);
+  });
+
+  it("reads a goal as a bet: trigger, prediction, guardrails, parents and how it ended", () => {
+    const [cost, early, odd] = normalizeOverview({
+      goals: [
+        {
+          id: "g",
+          project: "kiln",
+          kind: "nudges",
+          state: "met_at_a_cost",
+          progress: { counted: 5, value: 1, guardrails: [] },
+          trigger: { kind: "many_follow_ups", runs: ["r1", "r2", 3], proposals: null },
+          prediction: { value: 3, span: 5, so_far: { counted: 9, value: 3 }, too_few: false, needed: 3 },
+          guardrails: [
+            { metric: "clean_runs", baseline: { counted: 5, value: 4 }, reading: { counted: 5, value: 2 }, fell: true, too_few: false },
+            { baseline: { counted: 5, value: 4 } },
+          ],
+          parents: [{ kind: "lesson", id: "17" }, { kind: "goal", id: "f" }, { kind: "goal" }],
+          reason: { code: "guardrail_fell", guardrails: ["clean_runs"] },
+        },
+        {
+          id: "h",
+          project: "kiln",
+          kind: "level",
+          state: "superseded",
+          prediction: { value: null, span: 5, so_far: { counted: 1, value: 1 }, too_few: true, needed: 3 },
+          reason: { code: "level_fell", by: "n" },
+        },
+        // A state this page does not know reads as open; a prediction without a number says too few.
+        { id: "i", project: "kiln", kind: "source", state: "paused", prediction: { span: 4, so_far: {} }, reason: "?" },
+      ],
+    }).goals;
+    expect(cost.state).toBe("met_at_a_cost");
+    expect(cost.progress).toEqual({ counted: 5, value: 1 });
+    expect(cost.trigger).toEqual({ kind: "many_follow_ups", runs: ["r1", "r2"], proposals: [] });
+    expect(cost.prediction).toEqual({ value: 3, span: 5, so_far: { counted: 9, value: 3 }, too_few: false, needed: 3 });
+    expect(cost.guardrails).toEqual([
+      { metric: "clean_runs", baseline: { counted: 5, value: 4 }, reading: { counted: 5, value: 2 }, fell: true, too_few: false },
+    ]);
+    expect(cost.parents).toEqual([
+      { kind: "lesson", id: "17" },
+      { kind: "goal", id: "f" },
+    ]);
+    expect(cost.reason).toEqual({ code: "guardrail_fell", guardrails: ["clean_runs"], by: "" });
+    expect(early.state).toBe("superseded");
+    expect(early.prediction).toEqual({ value: null, span: 5, so_far: { counted: 1, value: 1 }, too_few: true, needed: 3 });
+    expect(early.reason).toEqual({ code: "level_fell", guardrails: [], by: "n" });
+    expect(odd.state).toBe("open");
+    expect(odd.prediction).toEqual({ value: null, span: 4, so_far: { counted: 0, value: 0 }, too_few: true, needed: 0 });
+    expect(odd.reason).toEqual({ code: "", guardrails: [], by: "" });
   });
 
   it("reads the first answer, sent before the project library has been read", () => {
@@ -213,7 +344,7 @@ describe("normalizeOverview", () => {
 
   it("survives an answer that is not an object", () => {
     expect(normalizeOverview(null).projects).toEqual([]);
-    expect(normalizeDiff("nope")).toEqual({ files: [], patch: "", truncated: false });
+    expect(normalizeDiff("nope")).toEqual({ files: [], patch: "", truncated: false, base: "", head: "", commits: [] });
   });
 
   it("keeps a mode or level it does not know inside the range the page draws", () => {

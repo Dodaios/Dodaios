@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Math/RotationMatrix.h"
-#include "DeskMotion.h"
+#include "Typist.h"
 #include "ShopMotion.h"
 #include "WalkCycle.h"
 
@@ -288,6 +288,15 @@ struct FPose
             }
             // Both the proof table and the press leave the thumb lifted
             // off the paper. Keep the two-link arm trajectory unchanged.
+            if (bSit)
+            {
+                double Spread, Root, Tip;
+                const auto& Keys = Desk.Keys[Side];
+                FTouch::ThumbAngles(Keys.Press[4], Keys.Weight, Spread, Root, Tip);
+                Rotations[Base + 14] = Ry(float(S * Spread)) * Rx(float(Root));
+                Rotations[Base + 15] = Ry(-21.f * S) * Rx(float(Tip));
+                continue;
+            }
             Rotations[Base + 14] = Ry(S * (bWork ? 32.f : 39.f)) * Rx(bPair || Mode == EMode::Print ? 16.f
                                                                       : bWork                       ? 24.f
                                                                                                     : 17.f);

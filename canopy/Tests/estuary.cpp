@@ -123,9 +123,51 @@ static void Exchange(int Pairs, double Length)
     assert(Offers > 100);
 }
 
+static void Pilotage()
+{
+    Helm H;
+    for (int I = 0; I < 6000; ++I)
+    {
+        const double Time = I * Wake::Dt;
+        H.Step(Time, Wake::Dt, 370., 70., true, 1., 1.);
+        assert(H.Trip.Speed <= 4. && H.Offset <= 2.2);
+        if (std::abs(std::remainder(H.Trip.Meters - 70., 370.)) < 15.)
+            assert(H.Offset == 0.);
+        if (I % 40 == 0)
+        {
+            Helm Resume = H;
+            Resume.Step(Time, Wake::Dt, 370., 70., false, 0., 0.);
+            Resume.Step(Time + Wake::Dt, Wake::Dt, 370., 70., false, 0., 0.);
+            assert(std::abs(std::remainder(Resume.Trip.Meters - H.Trip.Meters, 370.)) < .07);
+        }
+    }
+    assert(H.Angle > 0. && H.Offset > 0.);
+    for (int I = 0; I < 180; ++I)
+        H.Step(I * Wake::Dt, Wake::Dt, 370., 70., true, -1., -1.);
+    assert(H.Angle < 0. && H.Trip.Speed < 0.);
+}
+
+static void AnalogHelm()
+{
+    Helm H;
+    for (int I = 0; I < 160; ++I)
+        H.Step(I * Wake::Dt, Wake::Dt, 370., 70., true, -.6, .5, true);
+    assert(std::abs(H.Trip.Speed - 2.) < .001);
+    assert(std::abs(H.Handle - .5) < .001 && std::abs(H.Wheel + .6) < .001);
+    assert(H.Charge < 1.);
+    for (int I = 160; I < 320; ++I)
+        H.Step(I * Wake::Dt, Wake::Dt, 370., 70., true, 0., -1., true);
+    assert(std::abs(H.Trip.Speed + 1.2) < .001 && H.Handle < -.99 && std::abs(H.Wheel) < .001);
+    for (int I = 320; I < 400; ++I)
+        H.Step(I * Wake::Dt, Wake::Dt, 370., 70., true, 0., 0., true);
+    assert(H.Trip.Speed == 0. && std::abs(H.Handle) < .001);
+}
+
 int main()
 {
     Crossing();
+    Pilotage();
+    AnalogHelm();
     Waves();
     Bank();
     Exchange(12, 49200.);
