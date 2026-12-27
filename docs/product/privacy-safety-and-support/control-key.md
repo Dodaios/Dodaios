@@ -193,7 +193,7 @@ cookie.
 
 On macOS, an upgrade from an older Python launcher may ask for the login
 Keychain password once when the installed app first reads the existing item.
-Approve that read and start Dodaios through **Personal Jarvis.app** so later
+Approve that read and start Dodaios through **Dodaios.app** so later
 starts use the app's stable identity.
 
 ## How It Fits Together

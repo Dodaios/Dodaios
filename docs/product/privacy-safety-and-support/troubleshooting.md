@@ -199,7 +199,7 @@ needs confirmation, or must be blocked.
 If macOS shows no dialog, or a switch is on but the feature fails, quit
 Dodaios and run `dodaios permissions reset <permission>
 --yes` (add `--bundle-id` for the other app). If `dodaios` is not found, the
-downloaded app's command is `/Applications/Personal Jarvis.app/Contents/MacOS/jarvis`.
+downloaded app's command is `/Applications/Dodaios.app/Contents/MacOS/dodaios`.
 Without the command, run `tccutil` with
 `ai.personaljarvis.desktop` (downloaded app) or `com.personal-jarvis.desktop`
 (installer's app):

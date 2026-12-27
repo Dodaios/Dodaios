@@ -102,8 +102,8 @@ Removing the local Dodaios record does not send a deletion request to them.
 
 ### Understand the Project OAuth Service
 
-Shipped Google, Slack and Figma clients use the project-run `token.personaljarvis.ai`
-service on Cloudflare for token exchange and refresh. Slack's browser callback
+Shipped Google, Slack and Figma clients use the project-run `token.dodaios.ai`
+service on Cloudflare (legacy: `token.personaljarvis.ai`) for token exchange and refresh. Slack's browser callback
 also passes through it. You sign in and approve access at the provider.
 
 These requests exclude chat histories and local files; plugins separately send
