@@ -356,6 +356,53 @@ async def test_device_flow_start_validates_urls_and_clamps_bounds(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_device_flow_start_handles_bad_port_and_infinity_bounds(monkeypatch):
+    import httpx
+
+    from dodaios.marketplace.auth.oauth_device import DeviceFlowConfig, DeviceFlowHandler
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, *, data, headers):
+            return httpx.Response(
+                200,
+                content=(
+                    b'{"device_code":"dc-456","user_code":"PORT-9999",'
+                    b'"verification_uri":"https://github.com:99999/login/device",'
+                    b'"verification_uri_complete":"https://github.com:99999/login/device?x=1",'
+                    b'"expires_in":Infinity,"interval":Infinity}'
+                ),
+                headers={"content-type": "application/json"},
+            )
+
+    monkeypatch.setattr("dodaios.marketplace.auth.oauth_device.httpx.AsyncClient", Client)
+    handler = DeviceFlowHandler(
+        DeviceFlowConfig(
+            plugin_id="github",
+            device_url="https://github.com/login/device/code",
+            verify_url="https://github.com/login/device",
+            token_url="https://github.com/login/oauth/access_token",  # noqa: S106
+            client_id="client-1",
+            scopes=["read:user"],
+        )
+    )
+    session = await handler.start(None)
+    assert session.verification_uri == "https://github.com/login/device"
+    assert session.verification_uri_complete is None
+    assert session.open_url == "https://github.com/login/device"
+    assert session.interval == 5
+    assert session.expires_at_ms is not None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("bound", [True, False])
 async def test_device_refresh_preserves_issuing_client(monkeypatch, bound):
     import httpx

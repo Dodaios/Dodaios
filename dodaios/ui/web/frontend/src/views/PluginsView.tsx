@@ -11,7 +11,6 @@ import { fill, translate, useLocaleChunk } from "@/i18n";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BackLink } from "@/components/extensions/primitives";
 import { clearPluginPrewarm, prewarmPluginConnect } from "@/hooks/useSignIn";
-import { openExternalUrl } from "@/lib/openExternal";
 import {
   openExternalTabNow,
   reserveExternalTab,
@@ -374,7 +373,7 @@ export function PluginsView({
     clearPluginPrewarm(p.id);
     const expectsBrowser = p.authMode !== "local" && p.authMode !== "hosted_mcp_open";
     const pendingTab = reservedTab ?? (expectsBrowser ? reserveExternalTab() : null);
-    const openUrl = (url: string) => (pendingTab ? pendingTab.open(url) : openExternalUrl(url));
+    const openUrl = (url: string) => (pendingTab ? pendingTab.open(url) : openExternalTabNow(url));
     try {
       const r = await oauthStart.mutateAsync({ pluginId: p.id, instanceUrl });
       if (r.kind === "local") {

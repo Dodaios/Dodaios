@@ -211,9 +211,10 @@ async def take_prepared_dcr_flow(
             await asyncio.gather(inflight, return_exceptions=True)
             return None
         try:
-            await inflight
+            await asyncio.shield(inflight)
         except asyncio.CancelledError:
-            if inflight.cancelled():
+            current = asyncio.current_task()
+            if inflight.cancelled() and (current is None or current.cancelling() == 0):
                 log.debug("in-flight auth prepare for %s was cancelled", plugin_id)
                 return None
             raise

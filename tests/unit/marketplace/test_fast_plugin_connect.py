@@ -398,3 +398,48 @@ async def test_connect_start_cancels_prior_pending_flow_for_same_plugin(
         assert cancelled == ["retry-1"]
 
         await client.delete("/api/marketplace/plugins/github/connect/retry-2")
+
+
+@pytest.mark.asyncio
+async def test_take_prepared_propagates_caller_cancel_and_handles_external_cancel() -> None:
+    from dodaios.marketplace import dcr_prewarm
+    from dodaios.marketplace.catalog_data import load_catalog
+
+    spec = load_catalog().by_id("notion")
+    assert spec is not None
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class _SlowHandler:
+        plugin_id = "notion"
+
+        async def start(self, _spec: object) -> AuthSession:
+            started.set()
+            await release.wait()
+            return AuthSession(
+                flow_id="slow-1",
+                plugin_id="notion",
+                kind="browser_redirect",
+                open_url="https://mcp.notion.com/authorize",
+            )
+
+        async def cancel(self, session: AuthSession) -> None:
+            return None
+
+    # Case 1: cancelling the caller awaiting take_prepared_dcr_flow MUST propagate CancelledError.
+    await dcr_prewarm.prepare_dcr_flow("notion", spec, lambda _p, _a: _SlowHandler())
+    await asyncio.wait_for(started.wait(), timeout=2.0)
+
+    caller = asyncio.create_task(dcr_prewarm.take_prepared_dcr_flow("notion", spec=spec))
+    await asyncio.sleep(0.02)
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+    # The shielded inflight prepare is still alive; externally cancelling it makes a new caller
+    # fall back cleanly to None instead of propagating CancelledError.
+    caller2 = asyncio.create_task(dcr_prewarm.take_prepared_dcr_flow("notion", spec=spec))
+    await asyncio.sleep(0.02)
+    await dcr_prewarm.invalidate_prepared_flow("notion")
+    assert await caller2 is None

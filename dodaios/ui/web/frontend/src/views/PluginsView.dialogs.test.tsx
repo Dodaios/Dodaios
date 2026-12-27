@@ -466,4 +466,52 @@ describe("pat_paste immediate browser opening", () => {
     expect(winOpen).not.toHaveBeenCalled();
     expect(openExternalUrl).not.toHaveBeenCalled();
   });
+
+  it("does not trigger /connect/prepare after disconnecting a connected plugin on its detail page", async () => {
+    let status: Entry["status"] = "connected";
+    const calls: Array<{ url: string; method: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push({ url, method });
+        if (url === "/api/marketplace/plugins") {
+          return json({
+            plugins: [
+              {
+                ...BASE,
+                id: "github",
+                display_name: "GitHub",
+                status,
+                auth: { mode: "oauth_device_flow" },
+                oauth_client_configured: true,
+                auth_standard: { ready: true, source: "publisher", fallback: true },
+              },
+            ],
+            categories: ["Developer"],
+          });
+        }
+        if (method === "DELETE" && url === "/api/marketplace/plugins/github") {
+          status = "not_connected";
+          return json({ ok: true, plugin_id: "github", status: "not_connected", revocation: "unsupported" });
+        }
+        return json({ ok: true });
+      }),
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <PluginsView selectedId="github" />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+    const confirmDialog = await screen.findByRole("dialog");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Remove" }));
+    await screen.findByRole("button", { name: "Connect" });
+
+    expect(calls.some((c) => c.url.includes("/connect/prepare"))).toBe(false);
+  });
 });

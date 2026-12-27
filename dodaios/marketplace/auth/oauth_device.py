@@ -50,6 +50,7 @@ def _safe_https_url(raw: object) -> str | None:
         return None
     try:
         parsed = urlsplit(value)
+        _ = parsed.port
     except ValueError:
         log.debug("ignoring unparseable device-flow URL")
         return None
@@ -78,7 +79,7 @@ def _clamp_int(raw: object, default: int, lo: int, hi: int) -> int:
         return default
     try:
         val = int(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         log.debug("ignoring non-numeric device-flow timing field")
         return default
     return max(lo, min(hi, val))

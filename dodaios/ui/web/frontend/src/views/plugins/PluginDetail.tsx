@@ -106,8 +106,9 @@ export function PluginDetail({
   const isBusy = busy || connecting;
   const preparedIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (plugin.status !== "connected" && preparedIdRef.current !== plugin.id) {
-      preparedIdRef.current = plugin.id;
+    if (preparedIdRef.current === plugin.id) return;
+    preparedIdRef.current = plugin.id;
+    if (plugin.status !== "connected") {
       onPrepareConnect?.(plugin);
     }
   }, [onPrepareConnect, plugin]);
