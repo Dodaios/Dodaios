@@ -5,6 +5,7 @@ import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { AgentModelPicker } from "./ThreadPickers";
 import { ThreadComposer } from "./ThreadComposer";
+import { ThreadHandoverChip } from "./ThreadHandoverChip";
 import { ContextHandoverDialog } from "./ContextHandoverDialog";
 import { ThreadTimeline } from "./ThreadTimeline";
 import { useThreadChatStore } from "./threadModel";
@@ -12,7 +13,7 @@ import {
   CONTEXT_HANDOVER_KIND,
   DEFAULT_HANDOVER_CONTINUE_PROMPT,
 } from "@/components/agentchat/contextHandover";
-import { EMPTY_TIMELINE, type TimelineItem } from "@/components/agentchat/reduce";
+import { EMPTY_TIMELINE, type Timeline, type TimelineItem } from "@/components/agentchat/reduce";
 
 const handoverApi = vi.hoisted(() => ({
   handoverAgentChatSession: vi.fn(),
@@ -201,7 +202,59 @@ describe("Context handover UI", () => {
     expect(notice.textContent).toContain("Gemini 4 Neon");
   });
 
-  it("shows the composer handover-ready banner and sends continuation on Continue", async () => {
+  it("opens the handover popover from the composer action button and hands over to another model/thread", async () => {
+    const openThread = vi.spyOn(useIdeThreadsStore.getState(), "openThread").mockImplementation(() => {});
+    handoverApi.handoverAgentChatSession.mockResolvedValue({
+      ...SESSION,
+      session_id: "s-agy-chip",
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      vendor_session: "",
+      turn_id: "turn-12",
+    });
+
+    render(
+      <ThreadHandoverChip
+        session={SESSION}
+        projectId="p1"
+        title="Auth refactor"
+        folder="/repo"
+        timeline={EMPTY_TIMELINE}
+        locked={false}
+      />,
+    );
+
+    const chip = screen.getByTestId("thread-handover-chip");
+    expect(chip.getAttribute("aria-label")).toBe("Hand over context");
+    fireEvent.click(chip);
+
+    expect(screen.getByTestId("thread-handover-popover")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("handover-agent-antigravity"));
+    fireEvent.click(screen.getByRole("option", { name: /Gemini 4 Neon/ }));
+    fireEvent.click(screen.getByTestId("handover-chip-mode-new_thread"));
+    fireEvent.click(screen.getByTestId("handover-chip-worktree"));
+    fireEvent.change(screen.getByTestId("handover-chip-prompt"), {
+      target: { value: "Finish the composer button" },
+    });
+    fireEvent.click(screen.getByTestId("handover-chip-continue"));
+
+    await waitFor(() => expect(handoverApi.handoverAgentChatSession).toHaveBeenCalledTimes(1));
+    expect(handoverApi.handoverAgentChatSession).toHaveBeenCalledWith(
+      "s-claude",
+      expect.objectContaining({
+        provider: "antigravity",
+        model: "gemini-4-neon",
+        mode: "new_thread",
+        worktree: true,
+        prompt: "Finish the composer button",
+        send_now: true,
+      }),
+    );
+    await waitFor(() => expect(openThread).toHaveBeenCalledWith("s-agy-chip", "p1"));
+    openThread.mockRestore();
+  });
+
+  it("keeps the handover button beside the microphone and the armed banner above the box", async () => {
     const send = vi.fn(async () => "sent" as const);
     const switched: AgentChatSession = {
       ...SESSION,
@@ -214,6 +267,7 @@ describe("Context handover UI", () => {
       items: [
         {
           type: "turn" as const,
+          id: "t1",
           turnId: "t1",
           prompt: "Refactor auth",
           provider: "claude-api",
@@ -226,7 +280,7 @@ describe("Context handover UI", () => {
           endedMs: 2,
         },
       ],
-    };
+    } as unknown as Timeline;
     useThreadChatStore.setState({
       activeSessionId: switched.session_id,
       activeSession: switched,
@@ -253,20 +307,28 @@ describe("Context handover UI", () => {
         threadKey={switched.session_id}
         prepareDraft={async () => "/repo"}
         autoFocusNonce={0}
+        handover={
+          <ThreadHandoverChip
+            session={switched}
+            projectId="p1"
+            title="Auth refactor"
+            folder="/repo"
+            timeline={timeline}
+            locked={false}
+          />
+        }
       />,
     );
 
     const banner = screen.getByTestId("thread-handover-ready");
     expect(banner.textContent).toContain("Claude Fable 5.2");
     expect(banner.textContent).toContain("Gemini 4 Neon");
+    const chip = screen.getByTestId("thread-handover-chip");
+    const mic = screen.getByTestId("dictation-button");
+    expect(chip.getAttribute("title")).toContain("Gemini 4 Neon");
+    expect(chip.closest("div")?.parentElement?.contains(mic)).toBe(true);
     fireEvent.click(screen.getByTestId("thread-handover-continue"));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-    expect(send).toHaveBeenCalledWith(
-      DEFAULT_HANDOVER_CONTINUE_PROMPT,
-      [],
-      [],
-      expect.any(Function),
-      undefined,
-    );
+    expect(send).toHaveBeenCalledWith(DEFAULT_HANDOVER_CONTINUE_PROMPT, []);
   });
 });

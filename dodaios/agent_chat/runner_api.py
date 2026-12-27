@@ -195,6 +195,8 @@ class TurnHandle:
     history_start: int | None = None
     #: Only direct lead turns with a matching public caption filter.
     progress_guide: str = ""
+    #: Only a runner with a live, task-scoped control channel registers this callback.
+    on_activity_stop: Callable[[Callable[[str], Awaitable[bool]] | None], None] | None = None
 
 
 async def _plain_images(handle: TurnHandle, brain: Any) -> tuple[Any, ...]:
@@ -548,7 +550,11 @@ def _api_system_prompt(
 
         if kit_for(session.surface).turn_prompts:
             from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
-            from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
+            from dodaios.agent_chat.turn_prompts import (
+                ASK_PROTOCOL,
+                NEXT_PROTOCOL,
+                PROGRESS_GUIDE,
+            )
             from dodaios.briefs import standing
 
             system += (
@@ -556,6 +562,8 @@ def _api_system_prompt(
                 + PROGRESS_GUIDE.strip()
                 + "\n\n"
                 + ASK_PROTOCOL.strip()
+                + "\n\n"
+                + NEXT_PROTOCOL
                 + "\n\n"
                 + VISUALS_GUIDE
             )
@@ -695,6 +703,10 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     usage_total: dict[str, int] = {}
 
     try:
+        if provider == "ollama" and getattr(session, "surface", "") == "agent":
+            from dodaios.agent_chat.ollama_coding import checked_root
+
+            await checked_root(session.model, bool(getattr(handle, "images", ())))
         brain = build_brain(provider, session.model)
     except Exception as exc:  # noqa: BLE001 — reported to the person, not raised
         await handle.emit(

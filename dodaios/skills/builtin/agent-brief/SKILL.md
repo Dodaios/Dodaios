@@ -43,6 +43,21 @@ the facts it cannot see, and any real boundaries — then let it choose the rout
   limits when touched: nothing posted or sent in the person's name, no
   payments, and no untrusted code run with real credentials.
 
+## Specialist guidance
+
+For substantial requests, identify the disciplines involved from the whole
+scenario, including interactions across them. Use the existing project and
+versions as evidence. Where the person describes a result without the technical
+detail needed to deliver it, add a conditional recommendation explaining one
+important failure mode, the mechanism that prevents it and a concrete way to
+observe success. Prefer a working vertical slice first for large products.
+Keep recommendations separate from explicit requirements. Resolve consequential
+choices through the existing question card. Distinguish real checks from mocked
+results and unverified assumptions. Omit irrelevant guidance on small edits.
+
+Consult [the failure-mode reference](references/failure-modes.md) for a
+specific technique or verification method when useful.
+
 ## Optional repo facts (`options.prepare`)
 
 If you do not already know the starting files, project check commands, or

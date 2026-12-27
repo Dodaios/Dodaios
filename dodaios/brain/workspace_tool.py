@@ -435,6 +435,9 @@ class WorkspaceOrchestrationTool:
             or ctx.config.get("live_session_id")
             or current_voice_request.get() is not None
         )
+        # Live keeps several captions for conversation continuity. Only the
+        # current one belongs in the order, even when it was corrected to empty.
+        words = str(ctx.config.get("workspace_user_utterance", ctx.user_utterance) or "")
         token = current_delegation_origin.set(origin_metadata(
             language=str(ctx.config.get("output_language") or ""),
             voice_call_id=str(ctx.config.get("live_session_id") or ""),
@@ -447,10 +450,8 @@ class WorkspaceOrchestrationTool:
                  # repository scans during the brief gate (the coding agent
                  # explores the repository itself).
                  **({"_skip_repo_lookup": True} if is_voice_call else {}),
-                 # What the person said, for a caller without a chat turn (a
-                 # voice call): the brief check reads it (``dodaios.briefs``).
-                 **({"_person_words": ctx.user_utterance} if ctx.user_utterance else {}),
-                 **dispatch_context(ctx.user_utterance, ctx.config, str(ctx.trace_id))},
+                 "_person_words": words,
+                 **dispatch_context(words, ctx.config, str(ctx.trace_id))},
                 str(ctx.trace_id),
             )
         except ValueError as exc:

@@ -55,6 +55,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.terminal_activity import TerminalActivity, terminal_fields
 from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
@@ -296,6 +297,19 @@ def _content_text(content: Any) -> str:
     return ""
 
 
+def _first_text_suggestion(suggestions: Any) -> str:
+    """The likeliest suggested prompt that is only text: all a composer can offer greyed."""
+    for row in suggestions if isinstance(suggestions, list) else []:
+        blocks = row.get("prompt") if isinstance(row, dict) else None
+        if isinstance(blocks, list) and all(
+            isinstance(block, dict) and block.get("type") == "text" for block in blocks
+        ):
+            text = _content_text(blocks).strip()
+            if text:
+                return text
+    return ""
+
+
 
 @dataclass(slots=True)
 class AcpTurn:
@@ -397,6 +411,7 @@ class AcpTurn:
     _text_parts: list[str] = field(default_factory=list, init=False)
     _thought_parts: list[str] = field(default_factory=list, init=False)
     _thought_started: float | None = field(default=None, init=False)
+    _terminals: TerminalActivity = field(default_factory=TerminalActivity, init=False)
     _tool_names: dict[str, str] = field(default_factory=dict, init=False)
     _tool_inputs: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
     _tool_titles: dict[str, str] = field(default_factory=dict, init=False)
@@ -533,7 +548,7 @@ class AcpTurn:
         return session_params(self.cwd, servers, self.session_meta)
 
     def _take_initialize(self, res: dict[str, Any]) -> None:
-        info = res.get("agentInfo") if isinstance(res.get("agentInfo"), dict) else {}
+        info = res["agentInfo"] if isinstance(res.get("agentInfo"), dict) else {}
         self.agent_name = str(info.get("name") or "")
         self.agent_version = str(info.get("version") or "")
         caps = (
@@ -663,23 +678,27 @@ class AcpTurn:
 
     async def _on_response(self, obj: dict[str, Any], io: AcpIO) -> None:
         rid = obj.get("id")
+        # A repeated handshake reply must not start another session or send
+        # the same work order again, including while replaying hosted input.
+        if self.saw_result or (rid == _INITIALIZE_ID and self.initialized is not None):
+            return
         error = obj.get("error") if isinstance(obj.get("error"), dict) else None
         result = obj.get("result")
         if rid == _INITIALIZE_ID:
             if error is not None:
                 self._fail(f"ACP initialize failed: {_error_text(error)}")
                 return
-            self._take_initialize(result if isinstance(result, dict) else {})
+            self.initialized = result if isinstance(result, dict) else {}
+            self._take_initialize(self.initialized)
             request = self._session_request()
             if request is not None:
                 await io.write(request)
             return
-        if rid == _SESSION_ID:
+        if rid == _SESSION_ID and not self._acp_session:
             await self._on_session(error, result, io)
         elif self._setup and rid == self._setup[0][0]["id"]:
             await self._on_setup(error, io)
-        elif rid == _PROMPT_ID and not self.saw_result:
-            # With a result already there, this only answers a cancel.
+        elif rid == _PROMPT_ID:
             await self._on_prompt_answer(error, result, io)
 
     async def _on_session(self, error: dict[str, Any] | None, result: Any, io: AcpIO) -> None:
@@ -847,7 +866,7 @@ class AcpTurn:
 
     async def _on_agent_request(self, obj: dict[str, Any], method: str, io: AcpIO) -> None:
         rid = obj.get("id")
-        params = obj.get("params") if isinstance(obj.get("params"), dict) else {}
+        params = obj["params"] if isinstance(obj.get("params"), dict) else {}
         if method == "session/request_permission":
             outcome = await self._permission(params, io)
             await io.write({"jsonrpc": "2.0", "id": rid, "result": {"outcome": outcome}})
@@ -1002,20 +1021,22 @@ class AcpTurn:
                     make_event("reasoning_delta", {"turn_id": self.turn_id, "text": text})
                 )
             return
+        if kind in ("tool_call", "tool_call_update"):
+            await self._on_tool_update(kind, update, io)
+            return
+        await self._on_meta_update(kind, update, io)
+
+    async def _on_tool_update(self, kind: str, update: dict[str, Any], io: AcpIO) -> None:
         if kind == "tool_call":
             await self._flush_thought(io)
             await self._flush_text(io)
             await self._tool_start(update, io)
-            await self._tool_finish_if_done(update, io)
-            return
-        if kind == "tool_call_update":
+        else:
             call_id = str(update.get("toolCallId") or "")
             if call_id and call_id not in self.emitted_tool_ids:
                 await self._flush_text(io)
                 await self._tool_start(update, io)
-            await self._tool_finish_if_done(update, io)
-            return
-        await self._on_meta_update(kind, update, io)
+        await self._tool_finish_if_done(update, io)
 
     async def _on_meta_update(self, kind: str, update: dict[str, Any], io: AcpIO) -> None:
         if kind == "current_mode_update":
@@ -1028,12 +1049,11 @@ class AcpTurn:
             await self._on_todo_list(update, io)
         elif kind == "available_commands_update":
             self._on_available_commands(update)
-        elif kind == "prompt_suggestion":
-            # Not in the protocol today: a runtime that predicts the person's
-            # next message sends it as an update of its own, read here so the
-            # composer shows it like any other runner's.
+        elif kind in ("prompt_suggestions_update", "prompt_suggestion"):
+            # The second name carries one suggestion instead of a list.
+            single = update.get("suggestion") or update.get("text")
             suggestion = prompt_suggestion_event(
-                update.get("suggestion") or update.get("text"), self.turn_id
+                _first_text_suggestion(update.get("suggestions")) or single, self.turn_id
             )
             if suggestion is not None:
                 await io.emit(suggestion)
@@ -1101,6 +1121,8 @@ class AcpTurn:
             return
         name = normalize_tool_name(_tool_name(update))
         raw = _json_arg(update.get("rawInput"))
+        if not isinstance(raw, dict):
+            raw = update.get("args")
         args = dict(raw) if isinstance(raw, dict) else {}
         if not args and (path := _location_path(update)):
             # Hermes sends no input for its own file tools, only where they act.
@@ -1138,6 +1160,30 @@ class AcpTurn:
                 )
             )
 
+    async def _terminal_preview(
+        self, name: str, call_id: str, update: dict[str, Any], io: AcpIO
+    ) -> None:
+        if name.lower() in {"terminal", "exec", "execute", "bash", "shell", "run_command"}:
+            raw = update.get("rawOutput")
+            text = _content_text(update.get("content")) or (raw if isinstance(raw, str) else "")
+            meta = {"status": update.get("status"), **(raw if isinstance(raw, dict) else {})}
+            for event in self._terminals.preview(self.turn_id, call_id, text, metadata=meta):
+                await io.emit(event)
+
+    @staticmethod
+    def _format_tool_output(
+        update: dict[str, Any], images: list[dict[str, Any]], is_error: bool
+    ) -> tuple[str, bool]:
+        output = _content_text(update.get("content"))
+        raw = update.get("rawOutput")
+        if not output and raw is not None:
+            output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+        truncated = len(output) > 20_000
+        output = output[:20_000]
+        if images and not is_error:
+            output = json.dumps({"text": output, "content": images}, ensure_ascii=False)
+        return output, truncated
+
     async def _tool_finish_if_done(self, update: dict[str, Any], io: AcpIO) -> None:
         call_id = str(update.get("toolCallId") or "")
         status = str(update.get("status") or "")
@@ -1145,20 +1191,17 @@ class AcpTurn:
 
         if call_id in self._finished_tools:
             return
-        images = acp_images(update, self._tool_names.get(call_id, ""))
+        name = self._tool_names.get(call_id, "")
+        images = acp_images(update, name)
         if status not in {"completed", "failed", "cancelled", "canceled"}:
+            await self._terminal_preview(name, call_id, update, io)
             if images and (frame := preview_event(self.turn_id, call_id, images[-1])):
                 await io.emit(frame)
             return
+        self._terminals.clear(call_id)
         self._finished_tools.add(call_id)
-        output = _content_text(update.get("content"))
-        raw = update.get("rawOutput")
-        if not output and raw is not None:
-            output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
         is_error = status != "completed"
-        output = output[:20_000]
-        if images and not is_error:
-            output = json.dumps({"text": output, "content": images}, ensure_ascii=False)
+        output, truncated = self._format_tool_output(update, images, is_error)
         started = self._tool_started.get(call_id)
         duration_ms = int((time.perf_counter() - started) * 1000) if started else None
         await io.emit(
@@ -1169,28 +1212,50 @@ class AcpTurn:
                     "call_id": call_id,
                     "output": output or ("failed" if is_error else "done"),
                     "is_error": is_error,
+                    **terminal_fields(update.get("rawOutput")),
+                    **terminal_fields({"status": status}),
+                    **({"truncated": True} if truncated else {}),
                     "duration_ms": duration_ms,
                 },
             )
         )
+        if not is_error:
+            for event in self._terminals.process_result(
+                self.turn_id,
+                call_id,
+                name.lower(),
+                update.get("rawOutput") or output,
+                str(update.get("title") or name),
+            ):
+                await io.emit(event)
         if call_id in self._spawn_tools:
-            is_receipt, child_id = parse_launch_receipt(output)
-            if is_receipt:
-                await io.emit(
-                    make_subagent_started(
-                        self.turn_id, call_id, background=True, thread_id=child_id
-                    )
+            await self._emit_spawn_tool_outcome(call_id, output, is_error, duration_ms, io)
+
+    async def _emit_spawn_tool_outcome(
+        self,
+        call_id: str,
+        output: str,
+        is_error: bool,
+        duration_ms: int | None,
+        io: AcpIO,
+    ) -> None:
+        is_receipt, child_id = parse_launch_receipt(output)
+        if is_receipt:
+            await io.emit(
+                make_subagent_started(
+                    self.turn_id, call_id, background=True, thread_id=child_id
                 )
-            else:
-                await io.emit(
-                    make_subagent_finished(
-                        self.turn_id,
-                        call_id,
-                        is_error=is_error,
-                        summary=output,
-                        duration_ms=duration_ms,
-                    )
-                )
+            )
+            return
+        await io.emit(
+            make_subagent_finished(
+                self.turn_id,
+                call_id,
+                is_error=is_error,
+                summary=output,
+                duration_ms=duration_ms,
+            )
+        )
 
     async def _flush_text(self, io: AcpIO) -> None:
         text = "".join(self._text_parts)
@@ -1474,6 +1539,9 @@ def _tool_name(update: dict[str, Any]) -> str:
         value = meta.get(key)
         if isinstance(value, str) and value:
             return value
+    direct = update.get("name")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
     title = str(update.get("title") or "").strip()
     if title and _IDENTIFIER.match(title):
         return title
@@ -1567,6 +1635,8 @@ def initialize_request(
             "clientCapabilities": {
                 "fs": {"readTextFile": False, "writeTextFile": False},
                 "terminal": False,
+                # An agent may only send its predicted next message when told so.
+                "session": {"promptSuggestions": {}},
             },
             "clientInfo": {"name": client_name, "version": client_version or "0"},
         },

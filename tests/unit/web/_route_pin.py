@@ -76,7 +76,10 @@ def route_table(router: Any) -> list[dict[str, Any]]:
                     "include_in_schema": ctx.include_in_schema,
                     "deprecated": ctx.deprecated,
                     "openapi_extra": ctx.openapi_extra,
-                    "router_dependencies": [_plain(d.dependency) for d in ctx.dependencies],
+                    "router_dependencies": [
+                        getattr(d.dependency, "__qualname__", _plain(d.dependency))
+                        for d in ctx.dependencies
+                    ],
                     "dependant": _dependant(ctx.dependant),
                 }
             )

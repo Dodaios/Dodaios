@@ -137,7 +137,7 @@ def test_a_relative_link_cannot_climb_out_of_the_chat_folder(tmp_path: Path) -> 
     outside.write_bytes(b"png")
     with pytest.raises(ChatOpenRejected) as caught:
         prepare_chat_open("../secret.png", cwd=str(folder))
-    assert caught.value.reason == "not-a-local-path"
+    assert caught.value.reason == "not-found"
 
 
 def test_an_absolute_link_ignores_the_chat_folder(tmp_path: Path) -> None:

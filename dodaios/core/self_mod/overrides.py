@@ -60,7 +60,7 @@ OVERRIDES: dict[str, SpecOverride] = {
     "brain.reply_language": SpecOverride(
         risk_tier="safe", needs_restart=False,
         description=(
-            "Reply language for spoken/chat output (auto/de/en/es/pt). Canonical "
+            "Reply language for spoken/chat output (auto/de/en/es/pt/fr). Canonical "
             "language setting; applies to the next turn (no restart)."
         ),
     ),

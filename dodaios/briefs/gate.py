@@ -30,7 +30,6 @@ check.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 import threading
@@ -39,7 +38,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
-from dodaios.briefs import done, lint
+from dodaios.briefs import done, lint, settings
 from dodaios.briefs import kit as kit_module
 from dodaios.briefs import log as log_module
 from dodaios.briefs.model import SEVERITY_REVISE, Finding, Order
@@ -200,12 +199,27 @@ class _Pending:
     at: float
 
 
+@dataclass(frozen=True, slots=True)
+class _Retry:
+    """A passed decision carries the original words, checks and recipient."""
+
+    order: Order
+    scope: str
+    profiles: tuple[Profile, ...]
+    mode: str
+    auto_effort: bool
+    standing: bool
+    record: bool
+    read_repository: bool
+    config: settings.BriefSettings
+
+
 _LOCK = threading.Lock()
 _PENDING: dict[tuple[str, str, str], list[_Pending]] = {}
 _PREPARED: dict[tuple[str, str, str], float] = {}
-#: Briefs that were let through, by writer, conversation, folder and text: a
-#: repeated call with the same brief is the same order, not a new one to check.
-_PASSED: dict[tuple[str, str, str, str], tuple[Decision, float]] = {}
+# A decision can retain a full path index. Bound the count as well as the age.
+_MAX_PASSED: Final[int] = 64
+_PASSED: dict[_Retry, tuple[Decision, float]] = {}
 
 
 def _key(order: Order) -> tuple[str, str, str]:
@@ -250,25 +264,20 @@ def _was_prepared(order: Order) -> bool:
     return at is not None and time.monotonic() - at < _PENDING_TTL_S
 
 
-def _digest(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _passed_before(order: Order, text: str) -> Decision | None:
-    """The decision this very brief already got from this writer for this folder."""
+def _passed_before(retry: _Retry) -> Decision | None:
     now = time.monotonic()
     with _LOCK:
-        found = _PASSED.get((*_key(order), _digest(text)))
         for key in [k for k, (_, at) in _PASSED.items() if now - at >= _PENDING_TTL_S]:
             del _PASSED[key]
-    if found is None or now - found[1] >= _PENDING_TTL_S:
-        return None
-    return found[0]
+        found = _PASSED.get(retry)
+    return found[0] if found else None
 
 
-def _remember_passed(order: Order, text: str, decision: Decision) -> None:
+def _remember_passed(retry: _Retry, decision: Decision) -> None:
     with _LOCK:
-        _PASSED[(*_key(order), _digest(text))] = (decision, time.monotonic())
+        _PASSED[retry] = (decision, time.monotonic())
+        if len(_PASSED) > _MAX_PASSED:
+            del _PASSED[next(iter(_PASSED))]
 
 
 def forget_pending() -> None:
@@ -321,6 +330,7 @@ def review(
     record: bool = True,
     read_repository: bool = True,
     claim: Claim | None = None,
+    retry_scope: str = "",
 ) -> Decision:
     """Look up, check and decide for one order. Blocking: run it off the event loop.
 
@@ -337,7 +347,11 @@ def review(
     arrived_at = time.monotonic()
     families = list(profiles) or [profile_for(order.recipient.cli, order.recipient.model)]
     text = order.draft.text()
-    passed = _passed_before(order, text)
+    retry = _Retry(
+        order, retry_scope, tuple(families), mode, auto_effort, standing, record,
+        read_repository, settings.current(),
+    )
+    passed = _passed_before(retry)
     if passed is not None:
         # The same brief again (a retry after a timeout): the answer it got stands.
         return passed
@@ -390,7 +404,7 @@ def review(
     if record:
         _record(decision, sent_back=not decision.send, prepared=prepared)
     if decision.send:
-        _remember_passed(order, text, decision)
+        _remember_passed(retry, decision)
     return decision
 
 

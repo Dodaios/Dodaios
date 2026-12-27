@@ -1,11 +1,13 @@
-import { lazy, Suspense, useMemo, useState } from "react";
-import { Pause, Zap } from "lucide-react";
-import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/AgentComposer";
+import { useSpeedConsent, useSpeeds } from "@/components/agentchat/ComposerSpeed";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
+import { Pause, Plus, Zap } from "lucide-react";
+import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/ui/combobox";
 import { useT } from "@/i18n";
+import { defaultHarness } from "./threadModel";
 import { ConnectAgentRow, canConnect } from "./ConnectAgentRow";
 import { ComposerQuotaBar, summarizePlanUsage, usePlanUsages } from "./ThreadPlanUsage";
 import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChatApi";
@@ -68,7 +70,7 @@ export function agentName(provider: Pick<ProviderOption, "agent" | "label">): st
  * A row's own mark: a coding agent's, or the provider's logo for a seat that
  * is an API behind a key. Never a letter in a box.
  */
-function ProviderMark({ provider }: { provider: ProviderOption }) {
+export function ProviderMark({ provider }: { provider: ProviderOption }) {
   return provider.agent
     ? <AgentMark agent={provider.agent} label={provider.label} logoUrl={provider.logoUrl} variant="plain" size="sm" />
     : <ProviderLogo providerId={provider.id} label={provider.label} size="sm" />;
@@ -109,6 +111,7 @@ export function AgentModelPicker({
   subagentModel = "",
   onPick,
   onOpen,
+  adding = "",
   testId = "thread-model-picker",
 }: {
   providers: ProviderOption[];
@@ -125,6 +128,8 @@ export function AgentModelPicker({
   onPick: (provider: string, model: string) => void;
   /** The list was opened: the moment to ask the CLIs for newer models. */
   onOpen?: () => void;
+  /** Adds a further model instead of showing the pick: a plus with this name. */
+  adding?: string;
   testId?: string;
 }) {
   const t = useT();
@@ -137,18 +142,42 @@ export function AgentModelPicker({
   const [openCount, setOpenCount] = useState(0);
   const planUsages = usePlanUsages(openCount, !draft.computerId);
   const onCloud = isCloudTarget(draft.computerId);
-  const providers = useMemo(() => listed.filter((provider) => isOffered(provider, draft.provider)), [listed, draft.provider]);
+  const selected = listed.find((row) => row.id === draft.provider);
+  const source = selected?.model_source_id;
+  const harnesses = listed.filter((row) => row.harness_agent && row.model_source_id === source);
+  const seatFor = useCallback((provider: ProviderOption) => {
+    if (!provider.model_source_id) return provider;
+    if (provider.id === source && selected) return selected;
+    return defaultHarness(listed, provider.id) ?? provider;
+  }, [listed, selected, source]);
+  const [inventory, setInventory] = useState<CuratedModel[] | null>();
+  const request = useRef(0);
+  const open = () => {
+    onOpen?.();
+    if (!listed.some((row) => row.model_source_id === "ollama")) return;
+    const token = ++request.current;
+    setInventory((previous) => previous ?? undefined);
+    void fetch("/api/agent-chat/coding-models/ollama").then(async (response) => {
+      if (!response.ok) throw new Error("inventory unavailable");
+      const rows = await response.json();
+      if (!Array.isArray(rows)) throw new Error("invalid inventory");
+      if (token === request.current) setInventory(rows);
+    }).catch(() => { if (token === request.current) setInventory(null); });
+  };
+  const providers = useMemo(() => listed.filter((provider) =>
+    (!provider.model_source_id || provider.model_source_id === provider.id) && isOffered(provider, draft.provider)), [listed, draft.provider]);
   const groups = useMemo<ComboboxGroup[]>(() => providers.map((provider) => {
-    const locked = lockedProvider !== null && provider.id !== lockedProvider;
+    const seat = seatFor(provider);
+    const locked = lockedProvider !== null && seat.id !== lockedProvider;
     const cloudModelLocked = onCloud && provider.id === draft.provider && provider.cloud?.supports_model === false;
-    const handover = !locked && handoverFrom !== null && provider.id !== handoverFrom && provider.connected;
-    const disabled = !provider.connected || locked || cloudModelLocked;
+    const handover = !locked && handoverFrom !== null && seat.id !== handoverFrom && seat.connected;
+    const disabled = !seat.connected || locked || cloudModelLocked || Boolean(provider.harness && draft.computerId);
     const hint = locked
       ? effectiveLockedHint
       : cloudModelLocked && provider.cloud
         ? t("ide_threads.hint_cloud_managed_model").replace("{{cloud}}", provider.cloud.label)
-        : !provider.connected
-          ? (provider.cli_installed === false ? notInstalledHint : connectFirstHint)
+        : !seat.connected
+          ? (seat.cli_installed === false ? notInstalledHint : connectFirstHint)
           : handover
             ? handoverHint
             : undefined;
@@ -178,6 +207,19 @@ export function AgentModelPicker({
         disabled,
       };
     };
+    if (provider.model_source_id) {
+      const shown = offeredModels(provider, inventory ?? [], seat.id === draft.provider ? draft.model : "", saved);
+      const options = shown.map((model) => {
+        const cloud = model.cloud;
+        const location = t(cloud ? "ide_threads.model_cloud" : "ide_threads.model_local");
+        const note = model.tools ? location : location + " \u00b7 " + t("ide_threads.model_unavailable");
+        return { ...toOption(model), description: owner(note), disabled: disabled || !model.tools };
+      });
+      const empty = inventory === undefined ? t("ide_threads.model_loading") : inventory === null ? t("ide_threads.model_offline") : t("ide_threads.model_empty");
+      return { id: provider.id, label: agentName(provider), options: options.length ? options : [
+        { value: brainValue(provider.id, ""), label: empty, disabled: true },
+      ] };
+    }
     // Newest of each model line first; earlier versions fold away.
     const ranked = rankModels(models);
     return {
@@ -190,7 +232,7 @@ export function AgentModelPicker({
         : [{ value: brainValue(provider.id, ""), label: agentName(provider), description: owner(), hint, disabled, searchText: agentName(provider) }],
       more: ranked.older.length ? { label: olderLabel, options: ranked.older.map(toOption) } : undefined,
     };
-  }), [providers, liveModels, lockedProvider, handoverFrom, draft.provider, draft.model, onCloud, saved, olderLabel, effectiveLockedHint, handoverHint, notInstalledHint, connectFirstHint, t]);
+  }), [providers, inventory, seatFor, draft.computerId, liveModels, lockedProvider, handoverFrom, draft.provider, draft.model, onCloud, saved, olderLabel, effectiveLockedHint, handoverHint, notInstalledHint, connectFirstHint, t]);
   // The rail on the panel's left: one mark per coding agent, plus favourites.
   const sections = useMemo<BrainSection[]>(() => providers.map((provider) => {
     const reading = !draft.computerId && provider.agent && !isApiRunner(provider.runner)
@@ -203,7 +245,7 @@ export function AgentModelPicker({
       access: provider.keyless ? "local" : isApiRunner(provider.runner) ? "api" : "subscription",
       label: agentName(provider),
       icon: <ProviderMark provider={provider} />,
-      muted: !provider.connected || (lockedProvider !== null && provider.id !== lockedProvider),
+      muted: !seatFor(provider).connected || (lockedProvider !== null && seatFor(provider).id !== lockedProvider),
       installed: provider.cli_installed,
       // A thread on another SSH computer runs on that computer's login, not on this one's.
       // A provider-cloud thread still uses this computer's subscription login.
@@ -212,8 +254,8 @@ export function AgentModelPicker({
       quota: quota ? { percent: quota.percent, severity: quota.severity, label: quota.summary } : undefined,
       quotaHeader: quota && reading ? <ComposerQuotaBar reading={reading} /> : undefined,
     };
-  }), [providers, lockedProvider, draft.computerId, planUsages, t]);
-  const picked = providers.find((provider) => provider.id === draft.provider);
+  }), [providers, lockedProvider, draft.computerId, planUsages, seatFor, t]);
+  const picked = selected;
   if (subagentModel) {
     return <span data-testid="thread-model-picker-subagent" role="status" aria-label={t("ide_threads.agent_model_aria")}
       className="inline-flex h-8 min-w-0 max-w-[240px] items-center gap-1.5 px-2 text-sm font-medium text-foreground/80">
@@ -238,12 +280,33 @@ export function AgentModelPicker({
     ? (picked ? shortModelLabel(modelLabel, runnerLabel) : fullLabel)
     : (lockedProvider !== null || handoverFrom !== null) && runnerLabel ? runnerLabel
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
-  return <ComposerBrainPicker agentRail testId={testId} ariaLabel={t("ide_threads.agent_model_aria")}
-    value={cloudManagedModel ? "" : brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider}
-    onOpen={() => { setOpenCount((count) => count + 1); onOpen?.(); }}
-    onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
-    fallbackLabel={cloudLabel || fallbackLabel} title={cloudTitle || fullLabel || fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
-    triggerPrefix={picked ? <ProviderMark provider={picked} /> : undefined} />;
+  const picker = <>
+    <ComposerBrainPicker agentRail testId={testId} ariaLabel={adding || t("ide_threads.agent_model_aria")} chevron={!adding}
+    value={cloudManagedModel ? "" : brainValue(source ?? draft.provider, draft.model)} groups={groups} sections={sections} currentSection={source ?? draft.provider} onOpen={() => { setOpenCount((count) => count + 1); open(); }}
+    onChange={(value) => {
+      const [id, model] = splitBrainValue(value);
+      const provider = providers.find((row) => row.id === id);
+      if (provider) onPick(seatFor(provider).id, model);
+    }}
+    fallbackLabel={adding ? "" : cloudLabel || fallbackLabel} title={adding || cloudTitle || fullLabel || fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
+    triggerPrefix={adding ? <Plus aria-hidden className="h-3.5 w-3.5" /> : picked ? <ProviderMark provider={providers.find((row) => row.id === source) ?? picked} /> : undefined} />
+    {source && harnesses.length > 0 && <Combobox ariaLabel={t("ide_threads.model_harness")} testId="thread-harness-picker"
+      value={draft.provider} className={TRIGGER} triggerHint={false} fallbackLabel={selected?.harness ?? ""}
+      groups={[{ id: "harness", options: harnesses.map((row) => {
+        const agent = row.harness_agent!;
+        const label = agentName({ agent, label: row.harness ?? row.label });
+        return {
+          value: row.id, label,
+          icon: <AgentMark agent={agent} label={label} variant="plain" size="sm" />,
+          disabled: !row.connected || Boolean(draft.computerId) || lockedProvider !== null,
+          hint: !row.connected ? notInstalledHint : lockedProvider ? effectiveLockedHint : undefined,
+        };
+      }) }]} onChange={(id) => onPick(id, draft.model)} />}
+  </>;
+  if (handoverFrom !== null && lockedProvider === null) {
+    return <span data-testid="thread-mid-switch-trigger" className="inline-flex min-w-0">{picker}</span>;
+  }
+  return picker;
 }
 
 /** The speed tiers the picked model offers ([] = no fast mode for it). */
@@ -282,32 +345,36 @@ export function EffortPicker({ provider, draft, liveModels, onPick, onPickSpeed,
     () => (provider ? effortLadder(provider, modelsOf(provider, liveModels), draft.model) : []),
     [provider, liveModels, draft.model],
   );
+  const fresh = useSpeeds(Boolean(onPickSpeed && provider?.speed_picker), draft, "agent");
   const speeds = useMemo(
-    () => (provider && onPickSpeed ? speedsOf(provider, liveModels, draft.model) : []),
-    [provider, liveModels, draft.model, onPickSpeed],
+    () => (provider && onPickSpeed && !draft.computerId ? (provider.speed_picker ? fresh : speedsOf(provider, liveModels, draft.model).filter((row) => row.cost)) : []),
+    [provider, liveModels, draft.model, draft.computerId, onPickSpeed, fresh],
   );
+  const consent = useSpeedConsent(speeds, draft, (id) => onPickSpeed?.(id));
   const hasEffort = !(levels.length === 0 || (levels.length === 1 && levels[0] === ""));
   const cloudEffortUnsupported = isCloudTarget(draft.computerId) && provider?.cloud?.supports_effort === false;
-  if (cloudEffortUnsupported || (!hasEffort && speeds.length === 0)) return null;
+  if (!draft.speed && (cloudEffortUnsupported || (!hasEffort && speeds.length === 0))) return null;
   // A stored tier this model does not offer runs at the standard speed.
   const speedIndex = speeds.findIndex((tier) => tier.id === draft.speed);
-  const speed = speedIndex >= 0 ? speeds[speedIndex].id : "";
+  const speed = draft.speed ?? "";
   const bolts = speedIndex >= 0 ? Math.min(speedIndex + 1, 2) : 0;
   const groups: ComboboxGroup[] = [];
   if (hasEffort) {
     groups.push({ id: "effort", options: levels.map((level) => ({ value: level, label: effortLabel(level, t) })) });
   }
-  if (speeds.length) {
+  if (speeds.length || draft.speed) {
     // One tier reads as a switch (On / Off); several keep their names (Fast, Ultrafast).
-    const single = speeds.length === 1;
+    const stale = draft.speed && speedIndex < 0;
     groups.push({
       id: "speed",
       label: t("agent_chat.speed_group"),
       options: [
         { value: SPEED, label: t("agent_chat.speed_off") },
+        ...(stale ? [{ value: SPEED + draft.speed, label: t("agent_chat.speed_unavailable"), disabled: true }] : []),
         ...speeds.map((tier, index) => ({
           value: SPEED + tier.id,
-          label: single ? t("agent_chat.speed_on") : tier.label,
+          label: tier.label,
+          badge: tier.cost === "extra" ? t("agent_chat.speed_paid") : undefined,
           trailing: <Bolts count={Math.min(index + 1, 2)} />,
         })),
       ],
@@ -318,9 +385,13 @@ export function EffortPicker({ provider, draft, liveModels, onPick, onPickSpeed,
     <Combobox ariaLabel={t("agent_chat.pick_effort")} testId="thread-effort-picker" value={hasEffort ? draft.effort : SPEED + speed}
       groups={groups}
       isChecked={(value) => (value.startsWith(SPEED) ? value === SPEED + speed : value === draft.effort)}
-      onChange={(value) => (value.startsWith(SPEED) ? onPickSpeed?.(value.slice(SPEED.length)) : onPick(value))}
+      onChange={(value) => {
+        if (!value.startsWith(SPEED)) return onPick(value);
+        consent.request(value.slice(SPEED.length));
+      }}
       fallbackLabel={hasEffort ? effortLabel(draft.effort, t) : t("agent_chat.speed_group")} triggerHint={false}
       triggerPrefix={bolts ? <Bolts count={bolts} testId="thread-speed-bolts" /> : undefined} className={TRIGGER} />
+    {consent.dialog}
   </>;
 }
 

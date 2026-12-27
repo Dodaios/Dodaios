@@ -1,17 +1,8 @@
-"""Thread features a grid pane already has: fork a conversation, adopt a CLI session.
+"""Fork a coding thread at a fixed event boundary or adopt an existing session.
 
-* **Fork** — a new thread that starts from a copy of an existing one. The
-  transcript is copied so the person sees what was said; the CLI's own
-  conversation is forked where the vendor has a fork flag (Claude Code:
-  ``--resume <id> --fork-session``). Codex' ``fork`` is interactive-only (there
-  is no ``exec`` form), so a Codex fork starts a fresh CLI conversation under
-  the copied transcript.
-* **Adopt** — a thread created on a CLI session that already exists (a grid
-  pane's), so the next turn resumes it.
-
-A fork that has not run yet is stored as ``vendor_session = "fork:<source id>"``.
-The Claude planner turns it into the fork argv and reports the new id, which
-replaces the marker after the first turn.
+A fork owns its transcript immediately. Deferring a native fork until the
+first follow-up would also inherit anything added to the parent meanwhile.
+The fork: marker is still understood for older saved sessions.
 """
 
 from __future__ import annotations
@@ -29,8 +20,17 @@ if TYPE_CHECKING:
 
 FORK_PREFIX = "fork:"
 
-#: Runners whose CLI can fork a conversation in a headless turn.
-FORKING_RUNNERS = frozenset({"claude-cli"})
+
+def fork_capability_for_runner(runner: str) -> dict[str, Any]:
+    """APIs accept message roles directly. Single-prompt runners get the transcript."""
+    return {
+        "supported": True,
+        "mode": "replay" if runner == "api" else "transcript",
+        "native": False,
+        "at_turn": True,
+    }
+
+
 #: Runners that resume a conversation by a plain UUID.
 _UUID_RUNNERS = frozenset({"claude-cli", "codex-cli"})
 _UUID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")

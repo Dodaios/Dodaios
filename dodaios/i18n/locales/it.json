@@ -851,5 +851,9 @@
     "digest": {
       "header": "Quiet background notes since the last brief"
     }
+  },
+  "build": {
+    "stalled": "Il piano approvato ha ancora passaggi aperti. L'agente non ha segnalato altri progressi. Controlla l'ultimo risultato prima di riprendere.",
+    "limit": "Il piano approvato ha ancora passaggi aperti. È stato raggiunto il limite di continuazione automatica. Controlla i progressi e chiedi all'agente di continuare."
   }
 }

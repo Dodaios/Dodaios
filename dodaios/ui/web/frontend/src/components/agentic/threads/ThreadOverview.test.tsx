@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents, type TimelineItem } from "@/components/agentchat/reduce";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
@@ -12,6 +12,12 @@ const mocks = vi.hoisted(() => ({
   github: { status: null as unknown },
   loadPaneChanges: vi.fn(),
   openLink: vi.fn(),
+  fetchGitOverview: vi.fn(),
+  fetchDevServers: vi.fn(),
+}));
+vi.mock("@/lib/devServersApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/devServersApi")>()),
+  fetchDevServers: mocks.fetchDevServers,
 }));
 vi.mock("../useSessionGitHub", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../useSessionGitHub")>()),
@@ -22,12 +28,17 @@ vi.mock("../paneChangesApi", async (importOriginal) => ({
   loadPaneChanges: mocks.loadPaneChanges,
   cachedPaneChanges: () => null,
 }));
+vi.mock("../sidePanel/git/gitOverviewApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../sidePanel/git/gitOverviewApi")>()),
+  fetchGitOverview: mocks.fetchGitOverview,
+}));
 vi.mock("@/components/agentic/sidePanel/browser/ideBrowserLinks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/agentic/sidePanel/browser/ideBrowserLinks")>()),
-  openLinkInIdeBrowser: mocks.openLink,
+  openLink: mocks.openLink,
 }));
 
 import { OVERVIEW_FILES_SHOWN, OVERVIEW_LINKS_SHOWN, OVERVIEW_REQUESTS_SHOWN, OVERVIEW_TASKS_SHOWN, ThreadOverview } from "./ThreadOverview";
+import { resetThreadOverviewBranchCache } from "./ThreadOverviewBranch";
 
 function github(overrides: Partial<SessionGitHubStatus> = {}): SessionGitHubStatus {
   return {
@@ -93,9 +104,16 @@ function show(items: TimelineItem[] = [], extra: Partial<Parameters<typeof Threa
 
 beforeEach(() => {
   localStorage.clear();
+  resetThreadOverviewBranchCache();
   mocks.github.status = null;
   mocks.loadPaneChanges.mockReset().mockResolvedValue(changes());
+  mocks.fetchGitOverview.mockReset().mockResolvedValue({
+    available: false, reason: "", root: "", branch: "", detached: false, head: "",
+    default_branch: "main", branches: [], remote_branches: [], truncated: false,
+    github: { available: false, reason: "", code: "", repo: "", suggested_repo: "", source: "", repo_url: "", fetched_at: 0 },
+  });
   mocks.openLink.mockReset().mockResolvedValue(undefined);
+  mocks.fetchDevServers.mockReset().mockResolvedValue({ available: true, local: true, servers: [] });
   onHide.mockReset();
   onNavigate.mockReset();
   useIdeSidePanelStore.setState({ open: false });
@@ -116,6 +134,25 @@ describe("ThreadOverview", () => {
     expect(screen.getByTestId("thread-overview-branch").textContent).toBe("feat/login");
   });
 
+  it("lists the folder's running web servers, opens one, and does not repeat it among the links", async () => {
+    const answers = ["The shop runs at `http://localhost:5173/`, its API docs at http://localhost:5173/docs"];
+    const { rerender } = show(working({ answers }));
+    await waitFor(() => expect(mocks.fetchDevServers).toHaveBeenCalledWith("s1", expect.anything()));
+    expect(screen.queryByTestId("thread-overview-servers")).toBeNull();
+    expect(screen.getAllByTestId("thread-overview-link")).toHaveLength(2);
+
+    mocks.fetchDevServers.mockResolvedValue({
+      available: true, local: true,
+      servers: [{ id: "7:1:5173", port: 5173, url: "http://localhost:5173", name: "vite", since_ms: Date.now() }],
+    });
+    rerender(<ThreadOverview sessionId="s1" updatedMs={3} folder="/repo" workspaceId={null} items={working({ answers })} running={false}
+      floating={false} maxHeight={600} onHide={onHide} onNavigate={onNavigate} />);
+    fireEvent.click(within(await screen.findByTestId("thread-overview-servers")).getByText("localhost:5173"));
+    expect(mocks.openLink).toHaveBeenCalledWith("http://localhost:5173");
+    expect(onNavigate).toHaveBeenCalled();
+    expect(screen.getAllByTestId("thread-overview-link").map((link) => link.textContent)).toEqual([expect.stringContaining("/docs")]);
+  });
+
   it("shows no count before the folder was read, and none it could not read", async () => {
     mocks.loadPaneChanges.mockResolvedValue(changes({ available: false, reason: "not a repository", files: [], branch: "" }));
     show();
@@ -128,15 +165,20 @@ describe("ThreadOverview", () => {
     expect(screen.queryByTestId("thread-overview-plan")).toBeNull();
   });
 
-  it("opens the side panel on the tab an entry names", async () => {
+  it("opens the side panel on the tab an entry names, and opens the Git tab from the branch dropdown", async () => {
     show();
-    for (const [row, tab] of [["changes", "changes"], ["files", "files"], ["git", "git"]] as const) {
+    for (const [row, tab] of [["changes", "changes"], ["files", "files"]] as const) {
       useIdeSidePanelStore.setState({ open: false });
       fireEvent.click(screen.getByTestId(`thread-overview-${row}`));
       const panel = useIdeSidePanelStore.getState();
       expect(panel.open).toBe(true);
       expect(panel.active).toBe(tab);
     }
+    useIdeSidePanelStore.setState({ open: false });
+    fireEvent.click(screen.getByTestId("thread-overview-git"));
+    expect(screen.getByTestId("thread-overview-branch-menu")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("thread-overview-open-git-tab"));
+    expect(useIdeSidePanelStore.getState()).toMatchObject({ open: true, active: "git" });
     expect(onNavigate).toHaveBeenCalledTimes(3);
   });
 
@@ -211,6 +253,29 @@ describe("ThreadOverview", () => {
     expect(rows[0].tagName).toBe("DIV");
   });
 
+  it("restores only the latest background tasks from persisted thread events", async () => {
+    const history = [
+      event("user_message", { text: "Build and test" }),
+      event("turn_started", { turn_id: "t1", runner: "claude-cli" }),
+      event("background_tasks", { turn_id: "t1", tasks: [
+        { id: "build", text: "Build the bundle", kind: "shell" },
+        { id: "test", text: "Run tests", kind: "shell" },
+      ] }, 1100),
+      event("background_wait", { turn_id: "t1", tasks: ["Build the bundle", "Run tests"] }, 1200),
+      event("background_tasks", { turn_id: "t1", tasks: [
+        { id: "test", text: "Run tests", kind: "shell" },
+      ] }, 1300),
+      event("background_wait", { turn_id: "t1", tasks: ["Run tests"] }, 1300),
+    ];
+    const persisted: typeof history = JSON.parse(JSON.stringify(history));
+    show(reduceEvents(EMPTY_TIMELINE, persisted).items, { running: true });
+    const rows = screen.getAllByTestId("thread-overview-task");
+    expect(rows.map((row) => row.getAttribute("data-kind"))).toEqual(["shell"]);
+    expect(rows[0].textContent).toMatch(/^Run tests\d/);
+    expect(screen.queryByText("Build the bundle")).toBeNull();
+    await waitFor(() => expect(mocks.loadPaneChanges).toHaveBeenCalled());
+  });
+
   it("opens a background agent's conversation, once the thread knows that agent", async () => {
     const items = working({ tasks: [{ id: "a1", text: "Review the diff", kind: "agent", agent_id: "call-1" }] });
     const { rerender } = show(items, { running: true });
@@ -237,14 +302,19 @@ describe("ThreadOverview", () => {
     expect(screen.queryByTestId("thread-overview-tasks")).toBeNull();
   });
 
-  it("lists the web links the agent named, newest first, and opens one", async () => {
+  it("lists the web links the agent named with their written-out URLs, newest first, and opens one", async () => {
     show(working({ answers: [
-      "The docs are at https://example.com/docs/getting-started.",
+      "The docs are at https://example.com/docs/getting-started and [GitHub](https://github.com/Dodaios/Dodaios).",
       "Preview: [the preview build](https://preview.example.com/app) and `http://localhost:5173`.",
     ] }));
-    expect(screen.getByTestId("thread-overview-links").textContent).toContain("Links3");
+    expect(screen.getByTestId("thread-overview-links").textContent).toContain("Links4");
     const rows = screen.getAllByTestId("thread-overview-link");
-    expect(rows.map((row) => row.textContent)).toEqual(["localhost:5173", "the preview buildpreview.example.com", "Getting startedexample.com"]);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "localhost:5173",
+      "the preview buildpreview.example.com/app",
+      "example.com/docs/getting-started",
+      "github.com/Dodaios/Dodaios",
+    ]);
     fireEvent.click(rows[1]);
     expect(mocks.openLink).toHaveBeenCalledWith("https://preview.example.com/app");
     expect(onNavigate).toHaveBeenCalledTimes(1);

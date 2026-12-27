@@ -383,6 +383,26 @@ def stance_of(mode: str) -> int:
     return _STANCE.get((mode or "").strip(), 1)
 
 
+#: Modes whose word promises more restraint than their CLI keeps in a chat: Grok
+#: runs every tool there, and nothing holds Kimi to its plan.
+_UNRESTRAINED: Final[frozenset[tuple[str, str]]] = frozenset(
+    {("grok-cli", "default"), ("kimi-cli", "plan")}
+)
+
+
+def allows_more(runner: str, mode: str, than_runner: str, than_mode: str) -> bool:
+    """Whether ``mode`` lets an agent do more unasked than ``than_mode`` does on its ladder.
+
+    :func:`normalize_permission` cannot always avoid that: a CLI that has no
+    way to ask back in a chat has no mode that asks.
+    """
+
+    def unasked(ladder: str, picked: str) -> int:
+        return 3 if (ladder, picked) in _UNRESTRAINED else _stance(ladder, picked)
+
+    return unasked(runner, mode) > unasked(than_runner, than_mode)
+
+
 def permission_modes(runner: str) -> tuple[PermissionMode, ...]:
     """The ladder the composer offers for ``runner`` (or the Jarvis ladder)."""
     return _LADDERS.get(runner, _LADDERS["api"])[0]
@@ -509,6 +529,7 @@ __all__ = [
     "JARVIS_LADDER",
     "PLAN_MODES",
     "PermissionMode",
+    "allows_more",
     "default_permission",
     "is_permission_mode",
     "ladder_key",

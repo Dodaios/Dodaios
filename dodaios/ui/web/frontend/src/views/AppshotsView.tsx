@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, PenLine, Trash2 } from "lucide-react";
+import { Loader2, PenLine, Trash2, Video } from "lucide-react";
 
 import { PageHeader } from "@/components/layout/PageHeader";
 import { AppshotRecordingPanel } from "@/components/appshot/AppshotRecordingPanel";
@@ -36,12 +36,13 @@ import { useRunLocale } from "@/components/runs/format";
 /**
  * Appshots — show the assistant the window you are working in.
  *
- * One page for the whole feature: the master switch (it is also the switch
+ * Two Settings entries share the master switch (it is also the switch
  * for every other screen look, `[screen_context].enabled`), the two global
  * shortcuts (front window, and a dragged-out area), where a shortcut appshot
  * goes, the sound and the flash, try-it buttons, the last appshot so the
  * user sees exactly what was handed over, and the gallery of every appshot
- * and edit kept so far (`AppshotLibrary`).
+ * and edit kept so far (`AppshotLibrary`). Only the recording entry polls
+ * the recorder and only the picture entry requests the last screenshot.
  * The last picture lives in backend memory for `deck_preview_s` and is fetched
  * with `no-store`; this view keeps no copy.
  */
@@ -94,7 +95,7 @@ function Row({
           <p className="text-base font-medium text-foreground">{label}</p>
           {hint && <p className="mt-0.5 text-sm text-muted-foreground">{hint}</p>}
         </div>
-        <div className="ml-auto shrink-0">{control}</div>
+        <div className="ml-auto max-w-full">{control}</div>
       </div>
       {children}
     </div>
@@ -216,18 +217,22 @@ function LatestPreview({
   );
 }
 
-export function AppshotsView() {
+export function AppshotsView({ recordingsOnly = false, onOpenRecordings }: {
+  recordingsOnly?: boolean;
+  onOpenRecordings?: () => void;
+} = {}) {
   const t = useT();
   const pushToast = useEventStore((s) => s.pushToast);
-  const lastAppshotEvent = useEventStore(
-    (s) => s.events.find((event) => event.name === "AppshotTaken")?.id ?? "",
+  const lastAppshotEvent = useEventStore((s) =>
+    s.events.length === 0 ? "" : (s.lastAppshotTakenEvent?.id ?? ""),
   );
   const [settings, setSettings] = useState<AppshotSettings | null>(null);
   const [latest, setLatest] = useState<AppshotMeta | null>(null);
   const [saving, setSaving] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [picking, setPicking] = useState(false);
-  const [savedRecording, setSavedRecording] = useState("");
+  const [settingsError, setSettingsError] = useState("");
+  const [retry, setRetry] = useState(0);
   const openEditor = useAppshotEditor((s) => s.open);
   // Bumped by AppshotEditorHost when an edit replaced the held picture.
   const revision = useAppshotEditor((s) => s.revision);
@@ -259,11 +264,11 @@ export function AppshotsView() {
     let active = true;
     fetchAppshotSettings()
       .then((next) => active && setSettings(next))
-      .catch((error: Error) => pushToast("error", error.message));
+      .catch((error: Error) => active && setSettingsError(error.message));
     return () => {
       active = false;
     };
-  }, [pushToast]);
+  }, [retry]);
 
   // While the shortcuts wait for Input Monitoring, re-read their status so the
   // notice goes away by itself once the person allows it in System Settings
@@ -302,6 +307,10 @@ export function AppshotsView() {
   // Refetch the last appshot whenever the backend reports a new one, or an
   // edit replaced it.
   useEffect(() => {
+    if (recordingsOnly) {
+      setLatest(null);
+      return;
+    }
     let active = true;
     fetchLatestAppshot()
       .then((body) => active && setLatest(body.appshot))
@@ -309,7 +318,7 @@ export function AppshotsView() {
     return () => {
       active = false;
     };
-  }, [lastAppshotEvent, revision]);
+  }, [lastAppshotEvent, revision, recordingsOnly]);
 
   useEffect(
     () => () => {
@@ -469,7 +478,7 @@ export function AppshotsView() {
 
   const recordingShortcutHint = (() => {
     if (!settings || !recordingSupported) return "";
-    if (!settings.recording_hotkey) return t("appshots.recording_shortcut_hint_off");
+    if (!settings.recording_hotkey) return recordingsOnly ? t("appshots.recording_shortcut_hint_off") : "";
     const detail = settings.recording_shortcut?.detail;
     if (settings.enabled && !settings.recording_shortcut?.armed && detail) {
       return t("appshots.shortcut_unavailable").replace("{0}", detail);
@@ -488,74 +497,118 @@ export function AppshotsView() {
 
   const disabled = !settings || !settings.enabled;
 
+  const access = settings && (
+    <>
+      <Row
+        label={t("appshots.enabled_label")}
+        hint={t("appshots.enabled_hint")}
+        control={
+          <Switch
+            checked={settings.enabled}
+            disabled={saving}
+            aria-label={t("appshots.enabled_label")}
+            data-testid="appshots-enabled"
+            onCheckedChange={(enabled) => void save({ enabled })}
+          />
+        }
+      />
+      {waitingForInputMonitoring && (
+        <div
+          data-testid="appshots-input-monitoring"
+          className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 bg-warning/10 px-5 py-4"
+        >
+          <p className="min-w-[min(100%,14rem)] flex-1 text-sm text-foreground">
+            {t("appshots.input_monitoring_body")}
+          </p>
+          <div className="ml-auto flex shrink-0 flex-wrap gap-2">
+            <Button
+              size="sm"
+              data-testid="appshots-input-monitoring-ask"
+              onClick={() => void askInputMonitoring()}
+            >
+              {t("appshots.input_monitoring_ask")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="appshots-input-monitoring-open"
+              onClick={() => void openInputMonitoring()}
+            >
+              {t("appshots.input_monitoring_open")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+  const recordingShortcut = settings && recordingSupported && (
+    <Row
+      label={t("appshots.recording_shortcut_label")}
+      hint={fieldStatus.recording ?? recordingShortcutHint}
+      control={
+        <AppshotShortcutField
+          value={settings.recording_hotkey ?? ""}
+          isMac={IS_MAC}
+          disabled={disabled || saving}
+          testId="appshots-recording-hotkey"
+          label={t("appshots.recording_shortcut_label")}
+          className="w-44"
+          onSave={(recordingHotkey) => save({ recording_hotkey: recordingHotkey })}
+          onStatus={recordingStatus}
+        />
+      }
+    />
+  );
+  const loading = settingsError ? (
+    <div role="alert" className="flex flex-wrap items-center gap-3 p-5">
+      <p className="text-sm text-destructive">{settingsError}</p>
+      <Button variant="secondary" size="sm" onClick={() => {
+        setSettingsError("");
+        setRetry((value) => value + 1);
+      }}>{t("common.retry")}</Button>
+    </div>
+  ) : (
+    <div className="flex h-40 items-center justify-center" role="status" aria-busy="true">
+      <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden />
+    </div>
+  );
+  const pane = "h-full overflow-y-auto bg-background px-4 pb-10 scrollbar-jarvis sm:px-7";
+  if (recordingsOnly) {
+    return (
+      <div key="recordings" data-testid="recordings-view" className={pane}>
+        <div className="w-full max-w-[1400px]">
+          {!settings ? loading : recordingSupported ? (
+            <AppshotRecordingPanel settings={settings} saving={saving} onSettings={save}>
+              <div className="-mx-5 divide-y divide-border border-t border-border">
+                {access}
+                {recordingShortcut}
+              </div>
+            </AppshotRecordingPanel>
+          ) : (
+            <p role="status" className="py-5 text-sm text-muted-foreground">{t("jarvisx.recording_unavailable")}</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div data-testid="appshots-view" className="flex h-full flex-col overflow-y-auto bg-background px-8 pb-10 scrollbar-jarvis">
+    <div key="appshots" data-testid="appshots-view" className={pane}>
       <div className="w-full max-w-[1400px]">
         <PageHeader
           icon={<AppshotGlyph />}
           title={t("appshots.title")}
-          description={t("appshots.subtitle")}
+          description={t("appshots.hero_body")}
         />
-
-        <div className="flex items-start gap-4 rounded-xl border border-border bg-card p-5">
-          <AppshotGlyph className="mt-0.5 h-8 w-8 shrink-0 text-accent" />
-          <div className="min-w-0">
-            <p className="text-lg font-semibold text-foreground">{t("appshots.hero_title")}</p>
-            <p className="mt-1 text-base text-muted-foreground">{t("appshots.hero_body")}</p>
-          </div>
-        </div>
 
         {/* Two columns only when each gets at least 28rem. A viewport
             breakpoint split the narrow Settings dialog into two cramped
             columns on any wide window. */}
-        <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,28rem),1fr))] gap-5">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,28rem),1fr))] gap-5">
           <div className="divide-y divide-border self-start rounded-xl border border-border bg-card">
-            {!settings ? (
-              <div className="flex h-40 items-center justify-center" role="status" aria-busy="true">
-                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden />
-              </div>
-            ) : (
+            {!settings ? loading : (
               <>
-                <Row
-                  label={t("appshots.enabled_label")}
-                  hint={t("appshots.enabled_hint")}
-                  control={
-                    <Switch
-                      checked={settings.enabled}
-                      disabled={saving}
-                      aria-label={t("appshots.enabled_label")}
-                      data-testid="appshots-enabled"
-                      onCheckedChange={(enabled) => void save({ enabled })}
-                    />
-                  }
-                />
-                {waitingForInputMonitoring && (
-                  <div
-                    data-testid="appshots-input-monitoring"
-                    className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 bg-warning/10 px-5 py-4"
-                  >
-                    <p className="min-w-[min(100%,14rem)] flex-1 text-sm text-foreground">
-                      {t("appshots.input_monitoring_body")}
-                    </p>
-                    <div className="ml-auto flex shrink-0 flex-wrap gap-2">
-                      <Button
-                        size="sm"
-                        data-testid="appshots-input-monitoring-ask"
-                        onClick={() => void askInputMonitoring()}
-                      >
-                        {t("appshots.input_monitoring_ask")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        data-testid="appshots-input-monitoring-open"
-                        onClick={() => void openInputMonitoring()}
-                      >
-                        {t("appshots.input_monitoring_open")}
-                      </Button>
-                    </div>
-                  </div>
-                )}
+                {access}
                 <Row
                   label={t("appshots.shortcut_label")}
                   hint={fieldStatus.window ?? shortcutHint}
@@ -590,23 +643,66 @@ export function AppshotsView() {
                     }
                   />
                 )}
+                <Row
+                  label={t("appshots.try_label")}
+                  hint={
+                    countdown !== null
+                      ? t("appshots.try_counting").replace("{0}", String(countdown))
+                      : picking
+                        ? t("appshots.try_picking")
+                        : settings.readiness.capture === false
+                          ? t("appshots.effect_unavailable").replace(
+                              "{0}",
+                              settings.readiness.capture_detail,
+                            )
+                          : t("appshots.try_hint")
+                  }
+                  control={
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {regionSupported && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={
+                            disabled || picking || !settings.readiness.capture ||
+                            !settings.readiness.region || countdown !== null
+                          }
+                          onClick={() => void tryRegion()}
+                          data-testid="appshots-try-region"
+                        >
+                          {picking && <Loader2 className="animate-spin" aria-hidden />}
+                          {t("appshots.try_region_button")}
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={disabled || picking || !settings.readiness.capture || countdown !== null}
+                        onClick={() => void tryIt()}
+                        data-testid="appshots-try"
+                      >
+                        {countdown !== null && <Loader2 className="animate-spin" aria-hidden />}
+                        {t("appshots.try_button")}
+                      </Button>
+                    </div>
+                  }
+                />
                 {recordingSupported && (
-                  <Row
-                    label={t("appshots.recording_shortcut_label")}
-                    hint={fieldStatus.recording ?? recordingShortcutHint}
-                    control={
-                      <AppshotShortcutField
-                        value={settings.recording_hotkey ?? ""}
-                        isMac={IS_MAC}
-                        disabled={disabled || saving}
-                        testId="appshots-recording-hotkey"
-                        label={t("appshots.recording_shortcut_label")}
-                        className="w-44"
-                        onSave={(recordingHotkey) => save({ recording_hotkey: recordingHotkey })}
-                        onStatus={recordingStatus}
-                      />
-                    }
-                  />
+                  <>
+                    {recordingShortcut}
+                    {onOpenRecordings && (
+                      <button
+                        type="button"
+                        onClick={onOpenRecordings}
+                        className="flex w-full items-center gap-2 px-5 py-3 text-sm text-foreground-secondary hover:bg-secondary"
+                      >
+                        <Video aria-hidden className="h-4 w-4" />
+                        {t("nav.recordings")}
+                      </button>
+                    )}
+                  </>
                 )}
                 <Row
                   label={t("appshots.target_label")}
@@ -715,52 +811,6 @@ export function AppshotsView() {
                     }
                   />
                 )}
-                <Row
-                  label={t("appshots.try_label")}
-                  hint={
-                    countdown !== null
-                      ? t("appshots.try_counting").replace("{0}", String(countdown))
-                      : picking
-                        ? t("appshots.try_picking")
-                        : settings.readiness.capture === false
-                          ? t("appshots.effect_unavailable").replace(
-                              "{0}",
-                              settings.readiness.capture_detail,
-                            )
-                          : t("appshots.try_hint")
-                  }
-                  control={
-                    <div className="flex items-center gap-2">
-                      {regionSupported && (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={
-                            disabled || picking || !settings.readiness.capture ||
-                            !settings.readiness.region || countdown !== null
-                          }
-                          onClick={() => void tryRegion()}
-                          data-testid="appshots-try-region"
-                        >
-                          {picking && <Loader2 className="animate-spin" aria-hidden />}
-                          {t("appshots.try_region_button")}
-                        </Button>
-                      )}
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        disabled={disabled || picking || !settings.readiness.capture || countdown !== null}
-                        onClick={() => void tryIt()}
-                        data-testid="appshots-try"
-                      >
-                        {countdown !== null && <Loader2 className="animate-spin" aria-hidden />}
-                        {t("appshots.try_button")}
-                      </Button>
-                    </div>
-                  }
-                />
               </>
             )}
           </div>
@@ -787,14 +837,9 @@ export function AppshotsView() {
 
         <AppshotLibrary
           enabled={settings?.library}
-          refreshKey={`${lastAppshotEvent}:${revision}:${savedRecording}`}
+          refreshKey={`${lastAppshotEvent}:${revision}`}
         />
 
-        {settings && typeof settings.recording_hotkey === "string" && (
-          <AppshotRecordingPanel settings={settings} saving={saving}
-            onSettings={save}
-            onSaved={setSavedRecording} />
-        )}
         <p className="mt-5 text-sm text-muted-foreground">{t("appshots.voice_hint")}</p>
       </div>
     </div>

@@ -107,7 +107,9 @@ async def thread_from_terminal(body: FromTerminalBody, request: Request) -> dict
 async def fork_session(session_id: str, body: ForkSessionBody, request: Request) -> dict[str, Any]:
     """Copy a thread into a new one, optionally in a fresh git worktree."""
     from dodaios.agent_chat.thread_sessions import fork_session as make_fork
+    from dodaios.agent_chat.thread_sessions import select_fork_events
     from dodaios.agentic_ide import fork as worktree_fork
+    from dodaios.agentic_ide.turn_checkpoints import resolve_checkpoint_for_turn
 
     svc = await _r._async_service(request)
     source = svc.store.get_session(session_id)
@@ -116,11 +118,10 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
     if source.surface != "agent":
         raise HTTPException(400, "Only coding threads can be forked.")
     up_to_turn = body.up_to_turn_id.strip()
-    if svc.is_running(session_id) and not up_to_turn:
+    source_running = svc.is_running(session_id)
+    if source_running and not up_to_turn:
         raise HTTPException(409, "Wait for the thread to finish its turn before forking it.")
     if up_to_turn:
-        from dodaios.agent_chat.thread_sessions import select_fork_events
-
         try:
             await asyncio.to_thread(
                 lambda: select_fork_events(
@@ -130,25 +131,50 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
     cwd = source.cwd
+    checkpoint_restored = False
+    worktree_branch = ""
     if body.worktree:
         name = body.name.strip() or await asyncio.to_thread(
             worktree_fork.suggest_name, cwd, source.title or "thread"
         )
+        checkpoint_ref = ""
+        checkpoint_head = ""
+        if up_to_turn:
+            resolved = await asyncio.to_thread(
+                resolve_checkpoint_for_turn, cwd, source.session_id, up_to_turn
+            )
+            if resolved is not None:
+                checkpoint_ref, checkpoint_head = resolved
         try:
-            created = await asyncio.to_thread(worktree_fork.create_worktree, cwd, name)
+            created = await asyncio.to_thread(
+                worktree_fork.create_worktree,
+                cwd,
+                name,
+                start_point=checkpoint_head,
+                checkpoint_ref=checkpoint_ref,
+            )
         except worktree_fork.ForkError as exc:
             raise HTTPException(409, str(exc)) from exc
         cwd = str(created.folder)
-    copy = await asyncio.to_thread(
-        make_fork,
-        svc,
-        source,
-        cwd=cwd,
-        title=body.title.strip() or source.title,
-        up_to_turn_id=up_to_turn,
-    )
+        worktree_branch = created.branch
+        checkpoint_restored = bool(checkpoint_ref)
+    try:
+        copy = await asyncio.to_thread(
+            make_fork,
+            svc,
+            source,
+            cwd=cwd,
+            title=body.title.strip() or source.title,
+            up_to_turn_id=up_to_turn,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     d = copy.to_dict()
     d["running"] = False
+    if worktree_branch:
+        d["worktree_branch"] = worktree_branch
+        d["checkpoint_restored"] = checkpoint_restored
+    await asyncio.to_thread(_r._decorate_session_title, svc, copy, d)
     return d
 
 
@@ -318,6 +344,8 @@ async def preload_session(session_id: str, request: Request) -> dict[str, Any] |
         return None
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
     return {"session": d, "events": events}
 
 
@@ -345,6 +373,8 @@ async def get_session(
         await ensure(session_id)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
     fetch_tail = tail + 1 if tail is not None else None
     if before_seq is not None:
         events = await asyncio.to_thread(
@@ -364,7 +394,7 @@ async def get_session(
 
 
 _SUBAGENT_DISCOVERY_INFLIGHT: dict[
-    tuple[str, str, str, bool, str], asyncio.Task[list[dict[str, Any]]]
+    tuple[str, str, str, str, bool, str, tuple[str, ...]], asyncio.Task[list[dict[str, Any]]]
 ] = {}
 
 
@@ -374,17 +404,16 @@ _SUBAGENT_DISCOVERY_INFLIGHT: dict[
     openapi_extra={"x-jarvis-readonly": True},
 )
 async def list_subagents(
-    session_id: str,
-    request: Request,
-    summary: bool = False,
-    thread_id: str | None = None,
+    session_id: str, request: Request, summary: bool = False, thread_id: str | None = None,
+    known: str = "",
 ) -> dict[str, Any]:
     """A thread's sub-agents whose steps the CLI files on disk (Codex, Antigravity, OpenCode, Grok).
 
     CLIs that stream sub-agent steps inline (Claude Code) return an empty list;
     every runner registered in ``SUBAGENT_DISCOVERY_RUNNERS`` reads its own
     sub-agent transcripts off the event loop. Concurrent polls for the same
-    session share one in-flight read so slow rollouts never stampede the pool.
+    session and projection share one in-flight read. The summary carries no
+    step payloads. A detail request may only name a descendant of this session.
     """
     from dodaios.agent_chat.subagent_transcripts import (
         discover_subagents,
@@ -400,25 +429,22 @@ async def list_subagents(
         return {"agents": []}
     parent, since, account = session.vendor_session, session.created_ms, session.account_id or ""
     target = (thread_id or "").strip()
-    key = (runner, parent, account, summary, target)
+    # Optional fast path while the normal summary is still reading older turns.
+    launches = tuple(dict.fromkeys(known.split(","))) if known else ()
+    if launches and (not summary or target or len(launches) > 32 or len(known) > 4096):
+        raise HTTPException(status_code=400, detail="invalid sub-agent summary selection")
+    key = (session_id, runner, parent, account, summary, target, launches)
     task = _SUBAGENT_DISCOVERY_INFLIGHT.get(key)
     if task is None or task.done():
 
-        async def _run_discovery() -> list[dict[str, Any]]:
-            # Reading session transcripts is file / SQLite work: off the event loop.
-            discovered = await asyncio.to_thread(
-                lambda: discover_subagents(
-                    runner,
-                    parent,
-                    since_ms=since,
-                    account_id=account or None,
-                    include_events=not summary,
-                    thread_id=target or None,
-                )
+        def _run_discovery() -> list[dict[str, Any]]:
+            discovered = discover_subagents(
+                runner, parent, since_ms=since, account_id=account or None,
+                include_events=not summary, thread_id=target or None, known_threads=launches,
             )
             return [agent.to_dict() for agent in discovered]
 
-        task = asyncio.create_task(_run_discovery())
+        task = asyncio.create_task(asyncio.to_thread(_run_discovery))
         _SUBAGENT_DISCOVERY_INFLIGHT[key] = task
 
         def _cleanup(done_task: asyncio.Task[list[dict[str, Any]]]) -> None:
@@ -828,6 +854,8 @@ async def patch_session(
     await _announce_move(svc, session_id, session, current, fields, runner)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
     return d
 
 
@@ -844,6 +872,18 @@ async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(
             status_code=409, detail="The main Dodaios conversation cannot be deleted"
         )
+    from dodaios.agent_chat import send_queue
+    from dodaios.agent_chat.thread_loop import loop_id
+
+    state = request.app.state
+    if getattr(state, "task_scheduler", None) is not None:
+        key = str(loop_id(session_id))
+        if await state.task_store.schedule_summary(key):
+            await state.task_scheduler.cancel_task(key)
+            await state.task_store.delete(key)
+
+    # Drop queued follow-ups before stopping the turn so cancellation never wakes them.
+    await send_queue.clear(svc, session_id, reason="closed")
     await svc.controls.pause(session_id, "Session deleted")
     # No request of a deleted chat may come back as a turn.
     svc.parked_work.stop(session_id)
@@ -881,6 +921,8 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
     from dodaios.agent_chat.send_queue import QueueFull, send_or_queue, try_steer
 
     svc = await _r._async_service(request)
+    if body.attachments:
+        await asyncio.to_thread(_bring_files_along, svc, session_id, body.attachments)
     token = client_timezone.set(body.timezone)
     try:
         # A ritual's phrase typed into the assistant's conversation starts the
@@ -944,6 +986,19 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
         # "/clear" in a coding thread: the conversation started over, no turn runs.
         return {"turn_id": "", "session_id": session_id, "cleared": True}
     return {"turn_id": turn_id, "session_id": session_id}
+
+
+def _bring_files_along(svc: Any, session_id: str, attachments: list[dict[str, Any]]) -> None:
+    """A thread in a fresh worktree gets the files that were attached before it existed."""
+    from dodaios.agentic_ide.drops import DropError, bring_along
+
+    session = svc.store.get_session(session_id)
+    if session is None or session.surface != "agent" or session.computer_id or not session.cwd:
+        return
+    try:
+        bring_along(session.cwd, attachments)
+    except (DropError, OSError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 async def _ask_aside(svc: Any, session_id: str, text: str, *, has_files: bool) -> str:

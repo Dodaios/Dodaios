@@ -54,15 +54,18 @@ export function ForkedBadge({ sourceTitle, secondary = false, testId }: {
 }
 
 /**
- * The cloud mark at the right end of a thread row: this thread runs in its
- * provider's cloud (Claude Cloud, Codex Cloud, Devin Cloud), not on this
- * computer. A plain outline in the row's muted colour. With `href` it is a
- * link: a click opens the session in the cloud's own web app, in the person's
- * real browser (the desktop WebView drops `target="_blank"`).
+ * The cloud mark at the right end of a thread row: this thread does not run on
+ * this computer. Either in its provider's cloud (Claude Cloud, Codex Cloud,
+ * Devin Cloud) or, with `computer`, on another computer the person connected.
+ * A plain outline in the row's muted colour. With `href` it is a link: a click
+ * opens the session in the cloud's own web app, in the person's real browser
+ * (the desktop WebView drops `target="_blank"`).
  */
-export function CloudMark({ testId, href, cloudLabel }: { testId?: string; href?: string; cloudLabel?: string }) {
+export function CloudMark({ testId, href, cloudLabel, computer }: {
+  testId?: string; href?: string; cloudLabel?: string; computer?: string;
+}) {
   const t = useT();
-  const runs = t("ide_threads.runs_in_cloud");
+  const runs = computer ? fill(t("ide_threads.runs_on_computer"), { computer }) : t("ide_threads.runs_in_cloud");
   const icon = <Cloud aria-hidden className="h-3.5 w-3.5" strokeWidth={1.75} />;
   if (!href) {
     return <span role="img" aria-label={runs} title={runs} data-testid={testId}

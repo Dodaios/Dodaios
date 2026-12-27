@@ -66,6 +66,48 @@ async def test_a_free_chat_sends_at_once():
     assert chat.notices == []
 
 
+async def test_an_order_already_being_delivered_cannot_be_steered_a_second_time():
+    chat = BusyChat("agent")
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def deliver() -> str:
+        chat.busy.add("t1")
+        started.set()
+        await release.wait()
+        return "t2"
+
+    chat.steer = lambda *_a, **_kw: pytest.fail("the runner already received the order")
+    queue_id = await send_queue.enqueue_delivery(chat, "t1", "task", deliver=deliver)
+    await asyncio.wait_for(started.wait(), timeout=2)
+    try:
+        assert not await send_queue.steer_waiting(chat, "t1", queue_id)
+        assert not await send_queue.send_waiting_now(chat, "t1", queue_id)
+        assert not await send_queue.edit_waiting(chat, "t1", queue_id, "stale")
+        assert not await send_queue.discard(chat, "t1", queue_id)
+    finally:
+        release.set()
+    await _until(lambda: len(chat.notices) == 2)
+    assert chat.notices[-1][1]["turn_id"] == "t2"
+
+
+async def test_declined_steer_keeps_the_order_if_the_turn_ends_while_steering():
+    chat = BusyChat("agent")
+    chat.busy.add("t1")
+    _, queue_id = await send_or_queue(chat, "t1", "the task")
+
+    async def decline(*_args):
+        chat.busy.clear()
+        # A poll while the steer request is outstanding must keep the queue alive.
+        await asyncio.sleep(send_queue._POLL_S * 4)
+        assert send_queue.queue_state(chat, "t1")["items"] == []
+        return False
+
+    chat.steer = decline
+    assert not await send_queue.steer_waiting(chat, "t1", queue_id)
+    await _until(lambda: chat.sent)
+    assert chat.sent == [("t1", "the task")]
+
+
 async def test_a_busy_agent_chat_queues_and_runs_the_message_next():
     chat = BusyChat()
     chat.busy.add("society:scout")

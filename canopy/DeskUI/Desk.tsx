@@ -8,6 +8,8 @@ import type { DeskData, WallData } from "./contract";
 import { Wall } from "./Wall";
 import { Editor } from "./editor/Editor";
 import { Inspector } from "./Inspector";
+import { Pointer } from "./Pointer";
+import { setClock } from "./playback";
 import { Thread } from "./thread/Thread";
 import "@/index.css";
 import "./desk.css";
@@ -22,7 +24,7 @@ function AppWindow({ role, data }: { role: WindowRole; data: DeskData }) {
         data-cabinet={role}
         className="relative isolate flex h-full w-full overflow-hidden bg-background text-foreground"
       >
-        {(center || (role === "thread" && !data.edit)) && <Sidebar width={260} />}
+        {role !== "tools" && !data.live && <Sidebar width={260} />}
         <main className="relative flex min-w-0 flex-1 flex-col">
           <div className="h-8 shrink-0" data-testid="caption-rule" />
           <div className="jarvis-sheet relative flex min-h-0 flex-1 flex-col">
@@ -30,7 +32,7 @@ function AppWindow({ role, data }: { role: WindowRole; data: DeskData }) {
             <div className="relative flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground">
               {role === "tools" ? (
                 <Inspector />
-              ) : center && data.edit ? (
+              ) : center && data.live ? (
                 <Editor data={data} />
               ) : (
                 <Thread data={data} />
@@ -62,6 +64,8 @@ let lease = 0;
 function refresh(value: number) {
   pulse.style.backgroundColor = value & 1 ? "#1c2024" : "#121619";
 }
+
+window.canopyClock = setClock;
 
 // Called only by the local engine, with a data envelope. A new owner never
 // inherits an editor model, undo stack, focus, selection or pending frame.
@@ -97,6 +101,7 @@ window.canopyProject = (epoch: number, payload: string) => {
             <AppWindow data={projection} role="thread" />
             <AppWindow data={projection} role="center" />
             <AppWindow data={projection} role="tools" />
+            {projection.live && <Pointer live={projection.live} />}
           </Current.Provider>
         ) : null,
       );

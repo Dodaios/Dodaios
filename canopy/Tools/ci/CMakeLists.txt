@@ -3,7 +3,7 @@ project(CanopyChecks LANGUAGES CXX)
 enable_testing()
 
 set(STUDIO "${CMAKE_CURRENT_LIST_DIR}/../..")
-foreach(check IN ITEMS desk_motion shop_motion print_path estuary)
+foreach(check IN ITEMS desk_motion typist shop_motion print_path estuary kestrel flight)
     add_executable(${check} "${STUDIO}/Tests/${check}.cpp")
     target_compile_features(${check} PRIVATE cxx_std_20)
     # These standalone tests use assert for the mechanical invariants.

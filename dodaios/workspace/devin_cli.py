@@ -304,7 +304,10 @@ def read_devin_models() -> list[dict[str, Any]]:
             if speed and speed not in speed_ids:
                 speed_ids.add(speed)
                 label = dict(_SPEED_SUFFIXES).get(speed, speed.title())
-                speeds_seen.append({"id": speed, "label": label, "note": _SPEED_NOTE})
+                # The picker only offers a tier that says what it costs.
+                speeds_seen.append(
+                    {"id": speed, "label": label, "note": _SPEED_NOTE, "cost": "allowance"}
+                )
             rates = _parse_cost_summary(variant.get("cost_summary"))
             if rates is not None:
                 if fallback_rates is None:

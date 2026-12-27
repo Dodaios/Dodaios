@@ -35,7 +35,14 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from dodaios.ui.dodaiosbar import interaction, pacing, renderer, shortcut_feedback, win_layered
+from dodaios.ui.dodaiosbar import (
+    interaction,
+    monitor_fit,
+    pacing,
+    renderer,
+    shortcut_feedback,
+    win_layered,
+)
 from dodaios.ui.dodaiosbar.modes import DICTATION_MODES
 
 log = logging.getLogger("dodaios.ui.dodaiosbar")
@@ -143,18 +150,6 @@ HANGUP_CLICK_GUARD_S = 1.0
 # MonitorFromPoint per tick — well off the animation hot path. The poll never
 # fights an in-progress drag and never re-derives a hidden/gated bar's spot.
 CURSOR_MONITOR_POLL_MS = 250
-
-
-def _probe_primary_raw_dpi() -> float | None:
-    """True physical DPI of the primary monitor for physical-size scaling, or
-    ``None`` (→ resolution fallback). Thin, lazily-imported, never-raising wrapper
-    around ``dodaios.platform.monitors.primary_monitor_raw_dpi``."""
-    try:
-        from dodaios.platform.monitors import primary_monitor_raw_dpi
-
-        return primary_monitor_raw_dpi()
-    except Exception:  # noqa: BLE001 — sizing is cosmetic; degrade to resolution
-        return None
 
 
 def _primary_work_area() -> tuple[int, int, int, int] | None:
@@ -383,9 +378,9 @@ class JarvisBarOverlay:
         self._accent = accent
         self._opacity = max(0.2, min(1.0, float(opacity)))  # clamp to sane range
         # User "Bar size" preference (multiplied on top of the screen-adaptive
-        # scale) and the screen-adaptive scale captured at start(). Kept so the
-        # live "Bar size" slider can re-derive the geometry without re-probing
-        # the screen. See renderer.apply_display_scale / set_size_scale.
+        # scale) and the scale of the monitor the bar is on (_enter_monitor).
+        # Kept so the live "Bar size" slider can re-derive the geometry without
+        # re-probing the screen. See renderer.apply_display_scale.
         self._user_size_scale = renderer.clamp_user_size(size_scale)
         self._screen_scale = 1.0
         # The desktop boot path constructs and paints the bar early, while it is
@@ -779,7 +774,7 @@ class JarvisBarOverlay:
         # NEVER pin UNAWARE here: Windows then upscales the bar into a blurry
         # oversized "fat bar" — explicitly rejected by the maintainer twice
         # (2026-07-01 session, commit 5c7a5d15). The original look is RAW
-        # pixels at a fixed size on every monitor.
+        # pixels; ``_enter_monitor`` picks how many of them each monitor needs.
         try:
             from dodaios.core.win32_dpi import (
                 ensure_dpi_awareness,
@@ -802,28 +797,6 @@ class JarvisBarOverlay:
         root = _create_hidden_tk_root(tk)
         self._root = root
 
-        # Base geometry scale. PHYSICAL-size-consistent when the monitor's true
-        # DPI is known (Windows/X11 report real physical pixels), so the bar
-        # looks the same size on the glass across monitors of different physical
-        # size; else the resolution-relative fallback. Must run BEFORE the
-        # renderer and any window geometry are derived from the module constants.
-        try:
-            raw_dpi = _probe_primary_raw_dpi()
-            self._screen_scale = renderer.resolve_screen_scale(
-                int(root.winfo_screenwidth()), int(root.winfo_screenheight()), raw_dpi
-            )
-            renderer.apply_display_scale(self._screen_scale, user_size=self._user_size_scale)
-            if renderer.DISPLAY_SCALE != 1.0 or self._user_size_scale != 1.0:
-                log.info(
-                    "jarvisbar scale %.3f (user size %.2f, raw dpi %s) for screen %sx%s",
-                    renderer.DISPLAY_SCALE,
-                    self._user_size_scale,
-                    raw_dpi,
-                    root.winfo_screenwidth(),
-                    root.winfo_screenheight(),
-                )
-        except Exception:  # noqa: BLE001 — sizing is cosmetic; 1.0 is the degrade
-            log.debug("jarvisbar display-scale probe failed", exc_info=True)
         self._renderer = renderer.JarvisBarRenderer(
             accent=self._accent, solid=sys.platform == "win32"
         )
@@ -1052,6 +1025,9 @@ class JarvisBarOverlay:
         except Exception:  # noqa: BLE001
             return (0, 0, 1920, 1080)
 
+    _enter_monitor = monitor_fit.enter_monitor
+    _redraw_now = monitor_fit.redraw_now
+
     def _resolve_position(self, root: Any) -> None:
         del root  # geometry is derived from the resolved monitor work area
         pos: tuple[int, int] | None = None
@@ -1069,6 +1045,7 @@ class JarvisBarOverlay:
         # spot (and, in follow mode, reproduces it on the cursor's monitor).
         if rel is None and pos is not None:
             pos_work = self._work_area_for_point(pos[0], pos[1])
+            self._enter_monitor(pos_work)
             rel = interaction.relative_within(
                 pos[0], pos[1], work=pos_work, bar_w=renderer.WIN_W, bar_h=renderer.WIN_H
             )
@@ -1080,6 +1057,7 @@ class JarvisBarOverlay:
         else:
             anchor = pos or (0, 0)
         work = self._work_area_for_point(anchor[0], anchor[1])
+        self._enter_monitor(work)
 
         if rel is not None:
             self._x, self._y = interaction.project_relative(
@@ -1102,7 +1080,6 @@ class JarvisBarOverlay:
         self._rel_pos = interaction.relative_within(
             self._x, self._y, work=work, bar_w=renderer.WIN_W, bar_h=renderer.WIN_H
         )
-        self._cur_work = work
 
     def _do_apply_size(self, user_scale: float) -> None:
         """Recompute geometry for ``user_scale`` and resize the window (Tk thread).
@@ -1200,9 +1177,12 @@ class JarvisBarOverlay:
         # wake, or the boot-gated bar's first map) should appear on the monitor
         # the mouse is on right now, not wherever it was last mapped. The move
         # runs while still withdrawn so it is invisible.
+        size = (renderer.WIN_W, renderer.WIN_H)
         if self._follow_cursor and self._project_onto_cursor_monitor():
             try:
                 self._root.geometry(f"{renderer.WIN_W}x{renderer.WIN_H}+{self._x}+{self._y}")
+                if size != (renderer.WIN_W, renderer.WIN_H):
+                    self._redraw_now()
             except Exception:  # noqa: BLE001
                 log.debug("jarvisbar follow-monitor reveal move failed", exc_info=True)
 
@@ -1727,9 +1707,9 @@ class JarvisBarOverlay:
     def _project_onto_cursor_monitor(self) -> bool:
         """Re-place the bar on the monitor under the mouse, keeping its spot.
 
-        Returns ``True`` when ``self._x/_y`` changed (the caller then applies the
-        geometry). The bar's RELATIVE spot is projected onto the cursor monitor's
-        work area, so a bigger or smaller monitor keeps the same centred/edge
+        Returns ``True`` when the bar's spot or size changed (the caller then
+        applies the geometry). The bar's RELATIVE spot is projected onto the
+        cursor monitor's work area, so any monitor keeps the same centred/edge
         placement (:func:`interaction.project_relative`). Deliberately does NOT
         check the mapped state — the poll does that, while ``_do_show`` calls
         this before the window is mapped. Never persists: the relative spot is
@@ -1741,7 +1721,6 @@ class JarvisBarOverlay:
             return False
         work = self._work_area_for_point(cursor[0], cursor[1])
         prev_work = self._cur_work
-        self._cur_work = work
         if work == prev_work:
             return False  # cursor is on the monitor the bar already lives on
         rel = self._rel_pos
@@ -1753,10 +1732,11 @@ class JarvisBarOverlay:
                 bar_w=renderer.WIN_W,
                 bar_h=renderer.WIN_H,
             )
+        resized = self._enter_monitor(work)
         new_x, new_y = interaction.project_relative(
             rel[0], rel[1], work=work, bar_w=renderer.WIN_W, bar_h=renderer.WIN_H
         )
-        if (new_x, new_y) == (self._x, self._y):
+        if not resized and (new_x, new_y) == (self._x, self._y):
             return False
         self._x, self._y = new_x, new_y
         return True
@@ -1772,6 +1752,7 @@ class JarvisBarOverlay:
             return
         try:
             root = self._root
+            size = (renderer.WIN_W, renderer.WIN_H)
             if (
                 self._follow_cursor
                 and not getattr(self, "_startup_gated", False)
@@ -1780,6 +1761,8 @@ class JarvisBarOverlay:
                 and self._project_onto_cursor_monitor()
             ):
                 root.geometry(f"{renderer.WIN_W}x{renderer.WIN_H}+{self._x}+{self._y}")
+                if size != (renderer.WIN_W, renderer.WIN_H):
+                    self._redraw_now()
         except Exception:  # noqa: BLE001 - the guard must itself never die
             log.debug("JarvisBar cursor-monitor guard check failed", exc_info=True)
         finally:
@@ -1944,6 +1927,7 @@ class JarvisBarOverlay:
                 self._x + renderer.WIN_W // 2,
                 self._y + renderer.WIN_H // 2,
             )
+            resized = self._enter_monitor(work)
             self._x, self._y = interaction.clamp_to_work_area(
                 self._x,
                 self._y,
@@ -1953,9 +1937,10 @@ class JarvisBarOverlay:
                 margin=MARGIN_PX,
             )
             self._root.geometry(f"{renderer.WIN_W}x{renderer.WIN_H}+{self._x}+{self._y}")
-            # Remember the drop monitor + the monitor-independent relative spot so
-            # the follow poll reproduces this placement on any other monitor.
-            self._cur_work = work
+            if resized:
+                self._redraw_now()
+            # Remember the monitor-independent relative spot so the follow poll
+            # reproduces this placement on any other monitor.
             self._rel_pos = interaction.relative_within(
                 self._x, self._y, work=work, bar_w=renderer.WIN_W, bar_h=renderer.WIN_H
             )
@@ -2188,6 +2173,7 @@ class JarvisBarOverlay:
                 self._y + renderer.WIN_H // 2,
             )
             work = self._work_area_for_point(anchor[0], anchor[1])
+            resized = self._enter_monitor(work)
             self._x, self._y = interaction.default_bar_spot(
                 work=work, bar_w=renderer.WIN_W, bar_h=renderer.WIN_H, gap=TASKBAR_GAP_PX
             )
@@ -2200,7 +2186,8 @@ class JarvisBarOverlay:
                 margin=MARGIN_PX,
             )
             self._root.geometry(f"{renderer.WIN_W}x{renderer.WIN_H}+{self._x}+{self._y}")
-            self._cur_work = work
+            if resized:
+                self._redraw_now()
             self._rel_pos = interaction.relative_within(
                 self._x, self._y, work=work, bar_w=renderer.WIN_W, bar_h=renderer.WIN_H
             )

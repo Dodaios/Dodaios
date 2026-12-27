@@ -172,9 +172,18 @@ async def check(
     ``recipients`` are the agents that would receive the brief; the first one
     stands for the order in the record. Never raises.
     """
+    from dodaios.core.chat_turn import current_chat_turn
+
     config = settings_module.current()
     first = recipients[0] if recipients else Recipient()
     order = order_from(args, first, writer=writer, session=session)
+    # A CLI's tool calls can each have a different trace within one request.
+    # Keep revisions conversation-scoped, but reuse a pass only for this input.
+    turn = current_chat_turn.get()
+    retry_scope = str(
+        args.get("_creation_scope") or (turn.turn_id if turn else "") or args.get("_dispatch_scope")
+        or ""
+    )
 
     claim = gate.Claim()
 
@@ -188,6 +197,7 @@ async def check(
             record=config.record,
             read_repository=read_repository,
             claim=claim if read_repository else None,
+            retry_scope=retry_scope,
         )
 
     if args.get("_skip_repo_lookup"):
@@ -224,6 +234,7 @@ async def synthesize(
     recipient: Recipient,
     *,
     conversation: Sequence[tuple[str, str]] = (),
+    decisions: Sequence[str] = (),
     attachments: Sequence[str] = (),
     wishes: str = "",
     brain: Any | None = None,
@@ -235,6 +246,7 @@ async def synthesize(
         folder=recipient.folder,
         recipient=recipient,
         conversation=tuple(conversation),
+        decisions=tuple(decisions),
         attachments=tuple(attachments),
         wishes=wishes,
     )
@@ -310,6 +322,11 @@ def delivery_for(
         text = assemble_module.assemble(decision.order, profile, kind=decision.kind)
     if max_chars and len(text) > max_chars:
         text = decision.order.draft.text()
+    advice = decision.kit.advice
+    if advice and advice not in text and (
+        not max_chars or len(text) + len(advice) + 2 <= max_chars
+    ):
+        text = f"{advice}\n\n{text}" if profile.task_last else f"{text}\n\n{advice}"
     choice = effort or decision.kit.effort
     return Delivery(
         text=text,

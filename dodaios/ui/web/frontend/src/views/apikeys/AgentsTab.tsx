@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FlaskConical, Loader2, LogOut } from "lucide-react";
+import { BrainModelSelector } from "@/components/BrainModelSelector";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { BaseUrlField, ProviderTestControl } from "@/components/providers/ProviderTierSection";
 import { SubscriptionConnectButton, useSubscriptionWaiting } from "@/components/providers/SubscriptionConnectButton";
@@ -9,6 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
   deleteSecret,
+  getBrainProviderModels,
+  saveBrainProviderModel,
   saveSubagentModel,
   setCodexBinaryPath,
   switchSubagentProvider,
@@ -318,6 +321,7 @@ function ProviderDetail({
 }) {
   const t = useT();
   const family = entry.family;
+  const [testedModel, setTestedModel] = useState("");
   if (family.local) {
     return (
       <div data-testid={`agent-provider-detail-${family.id}`} className="space-y-6">
@@ -397,8 +401,26 @@ function ProviderDetail({
           {keyed && family.key_present && testCard && (
             <SettingsRow
               title={t("providers_page.key_test_label")}
-              control={<ProviderTestControl providerId={testCard.id} providerLabel={testCard.label} section={testCard.tier} active={testCard.active} />}
-            />
+              control={<ProviderTestControl key={testedModel} providerId={testCard.id} providerLabel={testCard.label} section={testCard.tier} active={testCard.active} />}
+            >
+              {testCard.gateway_model_picker && control.ready && (
+                <BrainModelSelector
+                  key={JSON.stringify(control.prefs.hidden_models[testCard.id])}
+                  providerId={testCard.id}
+                  headingLabel={t("providers_page.gateway_model")}
+                  loadModels={async (refresh) => {
+                    const result = await getBrainProviderModels(testCard.id, refresh);
+                    const hidden = new Set(control.prefs.hidden_models[testCard.id]);
+                    return { ...result, models: result.models.filter((m) => !hidden.has(m.id)) };
+                  }}
+                  onSave={async (model) => {
+                    const result = await saveBrainProviderModel(testCard.id, model);
+                    setTestedModel(result.model);
+                    return result;
+                  }}
+                />
+              )}
+            </SettingsRow>
           )}
         </SettingsSectionCard>
       </div>

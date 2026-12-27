@@ -90,7 +90,7 @@ export async function openChatPathInExplorer(path: string, cwd = ""): Promise<vo
     workspaces[0]?.id ??
     null;
   if (!contextId) {
-    await openLocalPath(path, cwd);
+    await openLocalPath(path, { cwd });
     return;
   }
 
@@ -98,7 +98,7 @@ export async function openChatPathInExplorer(path: string, cwd = ""): Promise<vo
   try {
     opened = await resolveChatPath(contextId, path, cwd);
   } catch {
-    await openLocalPath(path, cwd);
+    await openLocalPath(path, { cwd });
     return;
   }
 

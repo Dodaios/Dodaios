@@ -151,6 +151,11 @@ def test_cli_ctl_client_blocks_encoded_traversal_and_url_injection(
 
 
 def test_turn_host_mcp_proxy_rejects_traversal_and_cross_origin() -> None:
+    assert (
+        _normalize_allowed_mcp_target("/api/control/assistant-tools")
+        == "/api/control/assistant-tools"
+    )
+    assert _normalize_allowed_mcp_target("/api/control/assistant-tools/other") is None
     assert _normalize_allowed_mcp_target("/api/control/mcp") == "/api/control/mcp"
     assert _normalize_allowed_mcp_target("/api/control/mcp/agents?x=1") == (
         "/api/control/mcp/agents?x=1"

@@ -11,10 +11,16 @@ Prefix ``/api/agent-chat``:
     PATCH  /sessions/{id}                    title/provider/model/effort/cwd/permission_mode
     DELETE /sessions/{id}
     POST   /sessions/{id}/messages           {text, attachments} -> starts a turn
+    GET    /sibling-access?source=&mode=&build=&account=&provider=  the access mode each
+                                             sibling would get
+    POST   /sessions/{id}/siblings           {provider, model, folder, base, text,
+                                             attachments} -> the same first message for
+                                             one more model, in a worktree of its own
     POST   /sessions/{id}/cancel
     GET    /sessions/{id}/devin              gates and cloud state of a Devin thread
     PUT    /sessions/{id}/devin/folder-trust   trust the folder settings shown
     PUT    /sessions/{id}/devin/cloud-consent  what a Devin Cloud send may include
+    POST   /sessions/{id}/activities/stop
     POST   /sessions/{id}/approvals/{aid}    {decision: allow | allow_always | deny,
                                              scope?: agent | chat, breadth?: action | app}
     POST   /sessions/{id}/approvals/{aid}/rule  {kind: always_allow | require_approval,
@@ -64,6 +70,7 @@ from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     queue,
     selection,
     sessions,
+    siblings,
     threads,
     topics,
     turns,
@@ -261,6 +268,7 @@ from dodaios.ui.web.agent_chat_routes.turns import (  # noqa: E402,F401
     _preload_provider_model,
     cancel_turn,
     preload_model,
+    stop_activity,
     stop_all_turns,
     warm_session,
 )
@@ -271,6 +279,7 @@ router.include_router(sessions.router)
 router.include_router(lead.router)
 router.include_router(threads.router)
 router.include_router(topics.router)
+router.include_router(siblings.router)
 router.include_router(turns.router)
 router.include_router(queue.router)
 router.include_router(prompts.router)

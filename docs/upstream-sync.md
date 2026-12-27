@@ -98,6 +98,48 @@ upstream/main` shows only what upstream did after that point.
   the two wake-engine edges by hand. `devin-pytest*/` test output had been committed; it
   is untracked and ignored now.
 
+## Merge of upstream `b64e264bec` (v7.3.1, base `e3317e9982`)
+
+65 upstream commits. Every file they touched is at upstream's version or a merge of both
+sides, except the points below. The same pass settled much of the older backlog, because the
+new screens call code that earlier merges had held back: `not-imported.txt` went from 265
+files to 89, `fork-kept-files.txt` from 320 to 187 and `upstream-only-held-back.txt`
+from 277 to 62.
+
+- **Usage-limit resume stays the fork's.** `limit_resume.py`, its card and the account switch
+  are the fork's. Upstream's scheduler (`turnLimit.ts`, `LimitResume.tsx`,
+  `resume_after_limit`, `/accounts/limit-resume`, the `usage_limit` field on a finished turn)
+  is not activated: two schedulers would answer the same limit.
+- **Opening a path:** `platform/open_path.py` and `/api/settings/resolve-path` are upstream's.
+  With `roots=None` the fork opens any existing local path; upstream's approved-folder
+  restriction (`_folder_guard`, `lead_files.py`, `folder_view.py`) stays out.
+- **Speed tiers:** a cached catalog never grants a paid speed. `/api/agent-chat/speeds` checks
+  the signed-in plan, the turn checks it again before launch, and a runner that declines stops
+  the turn. Devin picks its tier through its own protocol and is exempt
+  (`speed_access.OWN_TIER_RUNNERS`).
+- **Local models in coding threads:** the Ollama seats of the catalog now launch, always local
+  and at standard speed, and start in the "ask" permission mode.
+- **Chat history, sub-agent discovery, the file tab, the composer and the dictation bar** are
+  upstream's, with the fork's Markdown preview and split view, HTML preview, armed handover
+  banner, team lock and Devin install offer kept. The fork's own tail paging is gone from the
+  UI; the session route still accepts `before_seq`.
+- **Thread titles:** Dodaios names coding threads in the fork, and only the list route knows
+  that title. Snapshots and `PATCH` replies therefore leave `cli_title` out, which tells
+  `mergeSessionRow` to keep the row's title. Do not add upstream's `_decorate_session_title`
+  calls there: they would bring the opening message back as the title.
+- **Home chat stays `ChatStage` / `AssistantChat`.** Upstream's `dodaiosChat/` tree and pet
+  acts are not used; My Pets keeps its own sheets.
+- **The Antigravity CLI stays in print mode.** Upstream drives it over ACP; the fork's limit
+  detection and model fallback read the print stream.
+- **Dictation keeps the fork's pipeline.** The WebSocket accepts `cancel` and discards the
+  recording. Upstream's delivery receipts and level history need its audio stack.
+- **Grok voice stays the fork's engine**, which falls back to another keyed voice. Upstream's
+  reports the provider's status code to read-aloud instead, so its two tests are held back.
+- **`test_bcp47_map`'s `_voice_bcp47` test is held back** with the voice stack; the fork keeps its own announcement pipeline and a full French catalog.
+- **Voice call follow-up works again:** `voice_continuation.py` had arrived without the
+  constant and the board method it needs, so it failed on import.
+- **Sidebar:** the fork's rail with the thread list, plus upstream's Code Review entry.
+
 ## What is not imported
 
 `docs/upstream-sync/not-imported.txt` lists every file upstream added that this fork does
@@ -105,14 +147,12 @@ not have. Port by feature, not by file, and delete a line once its feature lands
 
 Features still open, grouped by the reason they were held back:
 
-- **Chat store re-architecture:** cross-machine handover and the handoff store,
-  forked turns, native CLI titles, reply context, progress captions,
-  cloud sync, draft cards and the proactive engine, search,
-  reviews and selection stores.
+- **Chat store re-architecture:** `AgentChatStore` keeps the fork's own class and event
+  methods. Upstream's handoff, search, reviews and selection modules are in the tree.
 - **Voice:** single-engine wake word, live call card, `google_call_*`, the dictation
   responsiveness changes.
-- **Boot:** lazy feature routes and the non-blocking bar writer.
-- **Other:** code-review routes, QA harness, the file-access roots restriction on local
+- **Boot:** the non-blocking bar writer and the desktop host's parallel start.
+- **Other:** the QA harness, the file-access roots restriction on local
   paths, and the frontend views the fork rewrote.
 
 ## Incremental ports after the first merge

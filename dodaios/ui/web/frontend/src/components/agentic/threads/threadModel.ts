@@ -71,6 +71,19 @@ export function threadTitle(session: Pick<AgentChatSession, "title" | "cli_title
   return compactTitle(raw) || translate("ide_threads.new_thread");
 }
 
+/**
+ * Whether a coding thread is still showing its provisional prompt preview while
+ * waiting for its coding agent to generate a native title.
+ */
+export function isThreadTitlePending(
+  session: Pick<AgentChatSession, "cli_title" | "title_pending" | "running" | "message_count"> | null | undefined,
+): boolean {
+  if (!session) return false;
+  if (session.cli_title?.trim()) return false;
+  if (typeof session.title_pending === "boolean") return session.title_pending;
+  return Boolean(session.running && session.message_count > 0);
+}
+
 const GITHUB_ITEM = /\bhttps?:\/\/(?:www\.)?github\.com\/[\w.-]+\/[\w.-]+\/(issues|pull)\/(\d+)\S*/gi;
 const ANY_URL = /\bhttps?:\/\/(?:www\.)?([^\s/]+)\S*/gi;
 
@@ -201,11 +214,82 @@ export function threadStatus(
   return "idle";
 }
 
-/** The CLIs a thread can run on: the catalog's coding-agent rows, installed ones first. */
+/**
+ * Everything a thread can be doing, told apart: `threadStatus` plus what the
+ * thread list knows beyond "running" (`waiting_on`, `needs`). The Agents board
+ * and the sidebar both read this, so a thread never says two things.
+ *
+ * `access`: a running turn waits for a sign-in or a key. `waiting`: it waits
+ * for background tasks or one long command. `plan`: a plan waits for a
+ * decision. `failed`: the last turn ended in an error. `reply`: the last
+ * message ended in a question written in words. `resumes`: a usage limit
+ * stopped it, and it goes on by itself at the reset.
+ */
+export type ThreadActivity = ThreadStatus | "access" | "waiting" | "plan" | "failed" | "reply" | "resumes";
+
+type ActivitySession = Pick<AgentChatSession,
+  "session_id" | "running" | "pending_approvals" | "pending_questions" | "needs" | "waiting_on" | "resumes_ms" | "updated_ms">;
+
+export function threadActivity(
+  session: ActivitySession,
+  seen: Readonly<Record<string, number>>,
+  openSessionId: string | null,
+): ThreadActivity {
+  const status = threadStatus(session, seen, openSessionId);
+  if (status === "question" || status === "approval") return status;
+  if (status === "running") {
+    if (session.needs === "credential") return "access";
+    return session.waiting_on && session.waiting_on.length > 0 ? "waiting" : "running";
+  }
+  if (session.needs === "reply" || session.needs === "plan" || session.needs === "failed") return session.needs;
+  return session.resumes_ms ? "resumes" : status;
+}
+
+/** What a sidebar row shows: a word only where the thread waits for the person, else the spinner, the news dot or nothing. */
+export type ThreadAsk = "question" | "approval" | "plan" | "access";
+export type ThreadRowState = ThreadAsk | "running" | "unseen" | "idle";
+
+/**
+ * The state a sidebar row shows. The list says in words only what needs the
+ * person. Everything else the board tells apart reads here as it always did:
+ * a turn that waits for its own background tasks or a long command is work
+ * (the spinner), and a failed turn or a message that ends in a question mark
+ * is a thread at rest (the news dot, or nothing).
+ */
+export function threadRowState(
+  session: ActivitySession,
+  seen: Readonly<Record<string, number>>,
+  openSessionId: string | null,
+): ThreadRowState {
+  const activity = threadActivity(session, seen, openSessionId);
+  if (activity === "waiting") return "running";
+  if (activity === "failed" || activity === "reply" || activity === "resumes") return threadStatus(session, seen, openSessionId);
+  return activity;
+}
+
+/**
+ * The states in which a thread cannot go on without the person, the most
+ * pressing first. Their labels stay on screen whatever the pointer does.
+ */
+export const THREAD_ASKS: readonly ThreadAsk[] = ["question", "approval", "plan", "access"];
+
+/** Whether a row's thread waits for the person. */
+export function asksPerson(state: ThreadRowState): state is ThreadAsk {
+  return (THREAD_ASKS as readonly ThreadRowState[]).includes(state);
+}
+
+/** Coding agents and selectable model harnesses, connected ones first. */
 export function threadAgents(options: readonly ProviderOption[]): ProviderOption[] {
   return options
-    .filter((option) => Boolean(option.agent))
+    .filter((option) => Boolean(option.agent || option.harness))
     .sort((a, b) => Number(b.connected) - Number(a.connected));
+}
+
+/** Prefer the catalog default, keeping an unavailable choice visible if none are installed. */
+export function defaultHarness(options: readonly ProviderOption[], source: string): ProviderOption | undefined {
+  const choices = options.filter((row) => row.model_source_id === source && row.harness_agent);
+  return choices.find((row) => row.default_harness && row.connected)
+    ?? choices.find((row) => row.connected) ?? choices[0];
 }
 
 /** "now", "5m", "3h", "2d", "4w" — how long ago, the way a dense list says it. */

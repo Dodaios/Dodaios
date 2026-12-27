@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type Ref } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { GitHubIcon, type GitHubIconName } from "../GitHubIcon";
 import { useThreadGitHub, type SessionGitHubStatus } from "../useSessionGitHub";
 import { PULL_REQUEST_TONE } from "../pullRequestTone";
@@ -212,7 +212,7 @@ export function PullRequestCard({
  * it has when there are several. Hovering it opens a card listing each pull
  * request; a click on one opens it. Nothing while the thread has none.
  */
-export function ThreadPullRequests({
+export const ThreadPullRequests = memo(function ThreadPullRequests({
   sessionId,
   running,
   waiting,
@@ -228,7 +228,7 @@ export function ThreadPullRequests({
     sessionId,
     updatedMs !== undefined ? { running, waiting, updatedMs } : undefined,
   );
-  const requests = pullRequestsOf(status);
+  const requests = useMemo(() => pullRequestsOf(status), [status]);
   const more = (status?.more ?? 0) > 0;
   const anchor = useRef<HTMLSpanElement>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -293,7 +293,7 @@ export function ThreadPullRequests({
   const open = (url: string) => {
     setPosition(null);
     // WebView2 drops target=_blank: the IDE's Browser tab opens it.
-    void openLinkInIdeBrowser(url);
+    void openLink(url);
   };
 
   return <>
@@ -318,4 +318,4 @@ export function ThreadPullRequests({
       onMouseLeave={hide}
     />}
   </>;
-}
+});

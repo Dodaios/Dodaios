@@ -2,8 +2,9 @@
 
 from math import pi
 from random import Random
-from stations_kit import RX, xf
-from redwood_land import SOIL
+from stations_kit import RX, bezier, xf
+from pavement import joint
+from redwood_land import SOIL, UP, frames, strip, v
 
 
 def digits(b, text, height, color, weight=0.106):
@@ -187,10 +188,98 @@ def service_wheels(b):
     b.box((0, 0, 0.049), (0.681, 0.677, 0.094), "gunmetal", 0.031, 0.009, n=2)
 
 
-def pit_lane(b):
-    b.box(
-        (0, 67.861, -0.476), (89.941, 16.312, 0.122), "pit macadam", 0.186, 0.026, n=4
+PIT = -0.415
+PIT_END = 44.97
+PIT_FALL = 3.6
+
+
+def pit_surface(b, path):
+    """Pave up to the track edge and slope down onto the lanes at both ends."""
+    from circuit import level
+
+    def edge(x, d=7.0):
+        """Follow the curve at this distance from the track center."""
+        line = sorted((p + n * d).to_2d()[:] for p, _, n in path if p.y > 40)
+        i = next(i for i, q in enumerate(line) if q[0] > x)
+        (a, b0), (c, b1) = line[i - 1 : i + 1]
+        return b0 + (b1 - b0) * (x - a) / (c - a)
+
+    def fall(d, f):
+        """The ramp ends three millimetres above the lane it runs onto."""
+        lane = level(d) if d < 9.9 else -0.483
+        return PIT + (lane + 0.003 - PIT) * min(1.0, max(0.0, f))
+
+    low = level(7.0)
+    n = 40
+    xs = [PIT_END * (2 * i / n - 1) for i in range(n + 1)]
+    strip(
+        b,
+        [
+            [v(x, edge(x), low), v(x, edge(x) + 0.9, PIT), v(x, 76.017, PIT)]
+            for x in reversed(xs)
+        ],
+        "pit macadam",
+        open_loop=True,
     )
+    for s in (-1, 1):
+        rows = []
+        for k in range(7):
+            f = k / 6
+            x = s * (PIT_END + PIT_FALL * f)
+            y = edge(x)
+            rows.append(
+                [
+                    v(x, y, low),
+                    v(x, y + 0.9, fall(7.9, f)),
+                    *(v(x, edge(x, d), fall(d, f)) for d in (9.875, 10.731, 14.234)),
+                    v(x, edge(x, 14.234) + 0.2, SOIL - 0.05),
+                ]
+            )
+        # Shade the slight fall as level, or the wet asphalt mirrors a hard edge.
+        flat = [[UP] * len(row) for row in rows]
+        strip(b, rows, "pit macadam", open_loop=True, reverse=s > 0, normals=flat)
+        x, y = s * PIT_END, edge(s * PIT_END, 14.234)
+        b.add(
+            [v(x, y, PIT), v(x, 76.017, PIT), v(x, 76.017, -0.6), v(x, y, -0.6)],
+            [(0, 1, 2, 3) if s < 0 else (3, 2, 1, 0)],
+            "pit macadam",
+        )
+        side = "East" if s > 0 else "West"
+        for name, d, width in (("Service road", 12.48, 3.4), ("Runoff", 7.75, 1.2)):
+            y = edge(s * PIT_END, d)
+            joint(
+                f"{name} at pit lane, {side}",
+                s * PIT_END,
+                y,
+                PIT,
+                (-s, 0),
+                width,
+                reach=(1.4, 2.4),
+            )
+        # Carry both edge lines of the service road over to those of the pit lane.
+        for d, y, w, key in (
+            (10.788, 65.42, 0.112, "yellow"),
+            (14.125, 67.993, 0.136, "white"),
+        ):
+            lane = min(
+                (row for row in path if row[0].x * s > 0 and row[0].y > 40),
+                key=lambda row: abs(
+                    abs((row[0] + row[2] * d).x) - PIT_END - PIT_FALL - 0.4
+                ),
+            )
+            a = lane[0] + lane[2] * d
+            t = lane[1] * (1 if lane[1].x * s < 0 else -1)
+            c = v(s * 40.75, y)
+            line = bezier(v(a.x, a.y), v(a.x, a.y) + t * 1.9, c + v(s * 1.9, 0), c, 14)
+            rows = []
+            for p, _, side in frames(line, False):
+                p = v(p.x, p.y, fall(d, (abs(p.x) - PIT_END) / PIT_FALL) + 0.006)
+                rows.append([p - side * w / 2, p + side * w / 2])
+            strip(b, rows, key, open_loop=True)
+
+
+def pit_lane(b, path):
+    pit_surface(b, path)
     for y, w, color in (
         (62.2, 0.138, "white"),
         (65.42, 0.131, "yellow"),
@@ -404,7 +493,7 @@ def grand_roof(b):
 def paddock(site, path):
     site.section("Timing & servicing")
     site.instance("Timing gantry", xf((17.92, 53.58, -0.443), pi / 2), timing_bridge)
-    site.instance("Pit lane", xf(), pit_lane)
+    site.instance("Pit lane", xf(), lambda b: pit_lane(b, path))
     rand = Random(121)
     for i in range(10):
         x = (i - 4.5) * 6.11
@@ -546,12 +635,43 @@ def apron(b):
             0.017,
             n=4,
         )
+        side = "East" if sign > 0 else "West"
+        for name, x, y, width in (
+            ("Paddock walk at terrace", 31.285, 33.103, 2.8),
+            ("Service road at grandstand", 77.99, 25.342, 20),
+        ):
+            joint(
+                f"{name}, {side}",
+                x * sign,
+                y,
+                -0.468,
+                (sign, 0),
+                width,
+                reach=(2.4, 1.0),
+            )
         for k in range(13):
             y = (k - 6) * 2.43 + 25.343
             b.box((78.881 * sign, y, -0.466), (1.123, 0.131, 0.006), "white")
-    b.box((0, 33.103, -0.498), (66.414, 2.851, 0.064), "barrier", 0.418, 0.013, n=4)
+    b.box((0, 33.103, -0.498), (62.6, 2.851, 0.0635), "barrier", 0.0, 0.013, n=4)
     for x in (-25.132, -12.15, 0.0, 12.15, 25.132):
-        b.box((x, 31.049, -0.487), (2.43, 2.16, 0.057), "dune", 0.216, 0.013, n=4)
+        # A shallow ramp joins the garden kerb to the walk 5 cm below it.
+        rows = [
+            [
+                v(x + side * 1.215, y, z - drop)
+                for side, drop in ((-1, 0.1), (-1, 0), (1, 0), (1, 0.1))
+            ]
+            for y, z in ((30.93, -0.4185), (31.95, -0.4655))
+        ]
+        strip(b, rows, "dune", open_loop=True)
+        joint(
+            f"Garden ramp {x:g} at paddock walk",
+            x,
+            31.9,
+            -0.4655,
+            (0, -1),
+            2.4,
+            reach=(2.4, 1.3),
+        )
     for j in range(14):
         x = (j - 6.5) * 4.256
         b.box((x, 31.718, -0.467), (4.106, 0.084, 0.013), "white")

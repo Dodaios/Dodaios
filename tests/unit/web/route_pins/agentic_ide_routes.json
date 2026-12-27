@@ -1191,6 +1191,37 @@
    "cookie": [],
    "header": [],
    "path": [],
+   "query": [
+    "workspace_id",
+    "path"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_typescript_diagnostics",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_typescript_diagnostics",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/diagnostics/typescript",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Project-aware TypeScript diagnostics for a workspace path",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
    "query": []
   },
   "deprecated": null,
@@ -2219,6 +2250,64 @@
   "router_dependencies": [],
   "status_code": null,
   "summary": "Turn automatic model fallback on or off",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_provider_failover",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_provider_failover",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/accounts/provider-failover",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Automatic cross-provider failover for coding threads",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "set_provider_failover",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "set_provider_failover",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/accounts/provider-failover",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Update automatic cross-provider failover settings",
   "tags": [
    "agentic-ide"
   ]

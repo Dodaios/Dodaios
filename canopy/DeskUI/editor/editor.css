@@ -9,3 +9,9 @@
   border-left: 2px solid hsl(var(--foreground));
   pointer-events: none;
 }
+.monaco-editor .canopy-ghost {
+  color: hsl(var(--muted-foreground) / 0.6) !important;
+}
+.monaco-editor .canopy-selection {
+  background: hsl(var(--accent) / 0.32);
+}

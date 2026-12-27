@@ -137,6 +137,7 @@ class AppSetupMixin(_HostBase):
         from ..cli_routes import router as cli_router
         from ..clip_routes import router as clip_router
         from ..clipboard_routes import router as clipboard_router
+        from ..code_review_routes import router as code_review_router
         from ..command_center_routes import (
             companies_router as command_center_companies_router,
         )
@@ -368,6 +369,7 @@ class AppSetupMixin(_HostBase):
         # Before the IDE router, so its /{…} paths never shadow /git/….
         app.include_router(agentic_ide_scm_router)
         app.include_router(agentic_ide_git_router)
+        app.include_router(code_review_router)
         app.include_router(agentic_ide_html_router)
         app.include_router(agentic_ide_resources_router)
         app.state.team_threads = None

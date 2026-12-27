@@ -3,9 +3,16 @@
 from math import sin, cos, tau, pi
 from random import Random
 
-from mesa_base import LOW, UP, YAW, SPAN, GROUND, WALK, RIDGE, v, world
+from mesa_base import AXIS, LOW, UP, YAW, SPAN, GROUND, WALK, RIDGE, v, world
+from pavement import Network, joint
 from redwood_land import frames, resample, strip, heading
 from stations_kit import xf, RY, bezier
+
+
+KERB = ((0.035, "gold"), (0.067, "corten"))
+# The splayed landing in tram coordinates, and the foot of its stair.
+LANDING = (-13.71, 0, 5.143, 4.54)
+STAIR = -11.55
 
 
 def route(ctrl, n, loop=False):
@@ -34,6 +41,27 @@ def foothold():
     )
 
 
+def kerbs(b, path):
+    """Run the brass and steel edge round the walk and into each landing."""
+    walk = Network(fillet=0.9, cell=0.1)
+    edge = sum(w for w, _ in KERB)
+    walk.path([p for p, _, _ in path], 1.044 + edge, None, "Garden walk", loop=True)
+    x, y, length, width = LANDING
+    at = LOW + AXIS * x
+    along = (AXIS.x, AXIS.y)
+    size = (length + 2 * edge, width + 2 * edge)
+    walk.slab(at.x, at.y, *size, "honed", "Tram landing", 0.241, along)
+    foot = LOW + AXIS * (STAIR + 1)
+    walk.void(foot.x, foot.y, 2, width - 0.34, "Tram stair", along)
+    # The threshold keeps its own slabs. Pale stone fills its two flares.
+    for key, name in ((None, "Main threshold"), ("honed", "")):
+        walk.slab(0, -25.64, 9.76 + 2 * edge, 2.52, key, name)
+    # The bridge deck continues the walk, so the edge stops at its two corners.
+    walk.slab(0, -28.4, 7.31 + 2 * edge, 1.2, "honed", "Wash bridge")
+    walk.void(0, -29.84, 2, 9, "Wash bridge deck", (0, -1), 7)
+    walk.build(b, WALK + 0.001, KERB, (0.006, 0.09, "joint"))
+
+
 def paving(b, path):
     rng = Random(76)
     rows = []
@@ -60,16 +88,6 @@ def paving(b, path):
             "bluff",
             reverse=s > 0,
         )
-        for d0, d1, m in ((1.044, 1.108, "corten"), (1.111, 1.146, "gold")):
-            strip(
-                b,
-                [
-                    [p + n * (d * s) + UP * (WALK + 0.004) for d in (d0, d1)]
-                    for p, _, n in path
-                ],
-                m,
-                reverse=s < 0,
-            )
     for i, (p, t, n) in enumerate(path):
         q, u, m = path[(i + 1) % len(path)]
         for a, c in ((-1.041, -0.183), (-0.174, 1.039)):
@@ -86,8 +104,9 @@ def paving(b, path):
                 for w, z in ((0, -0.047), (0, -0.009), (0.011, 0))
             ]
             b.stack(risers, key)
+    kerbs(b, path)
     # The stone threshold sits just below the main doorway.
-    b.box((0, -25.587, WALK - 0.032), (9.733, 2.214, 0.062), "joint", 0.033, 0.008, n=2)
+    b.box((0, -25.587, WALK - 0.044), (9.733, 2.214, 0.062), "joint", 0.033, 0.008, n=2)
     for i in range(-5, 6):
         b.box(
             (i * 0.881, -25.594, WALK - 0.016),
@@ -109,8 +128,8 @@ def paving(b, path):
     # The lower tram stair and the perimeter path meet on a splayed landing.
     with b.at(LOW, YAW):
         b.box(
-            (-13.71, 0, WALK - LOW.z - 0.118),
-            (5.143, 4.54, 0.211),
+            (LANDING[0], LANDING[1], WALK - LOW.z - 0.118),
+            (*LANDING[2:], 0.211),
             "flagstone",
             0.241,
             0.031,
@@ -118,8 +137,20 @@ def paving(b, path):
         )
         for i in range(5):
             for j in range(5):
+                x, y = -15.632 + i * 0.902, (j - 2) * 0.852
+                corners = [
+                    b.frame @ v(x + 0.447 * s, y + 0.422 * t)
+                    for s in (-1, 1)
+                    for t in (-1, 1)
+                ]
+                # Whole slabs only. The mouth itself is one honed threshold.
+                if (
+                    min((c.xy - p.xy).length for c in corners for p, _, _ in path)
+                    < 1.17
+                ):
+                    continue
                 b.box(
-                    (-15.632 + i * 0.902, (j - 2) * 0.852, WALK - LOW.z - 0.018),
+                    (x, y, WALK - LOW.z - 0.0055),
                     (0.894, 0.844, 0.017),
                     "honed",
                     0.009,
@@ -298,10 +329,10 @@ def overlook(b):
 def upper_walk(b):
     # Gentle accessible ramp across the saddle from the last riser.
     pts = bezier(
-        (12.226, 0, 0.089),
+        (12.36, 0, 0.0945),
         (18.733, 0.051, 0.172),
-        (17.449, 8.734, 0.702),
-        (8.886, 11.741, 0.792),
+        (17.449, 8.734, 0.76),
+        (8.886, 11.741, 0.825),
         21,
     )
     path = frames(pts, False)
@@ -365,6 +396,13 @@ def apron(site):
         "Compass deck", xf(world(SPAN + 3.46, 12.148, RIDGE + 0.815), YAW), overlook
     )
     site.instance("Rim approach", xf(world(SPAN, 0, RIDGE), YAW), upper_walk)
+    joint("Main entrance", 0, -25.16, WALK, (0, 1), 7, steps=True, reach=(2.4, 0.5))
+    for name, u, w, z, s in (
+        ("Rim approach at tram stair", 12.3, 0, 0.089, 1),
+        ("Rim approach at compass deck", 9.4, 11.6, 0.82, -1),
+    ):
+        q = world(SPAN + u, w, RIDGE + z)
+        joint(name, *q, (AXIS.x * s, AXIS.y * s), 2, reach=(0.6, 1.4))
     site.anchor(
         "MesaOverlook", xf(world(SPAN + 1.52, 12.148, RIDGE + 0.815), YAW - pi / 2)
     )
@@ -390,6 +428,58 @@ def highway():
     )
 
 
+def service_drive(b, canyon, path, rows):
+    """Drape a drive over the sand from the highway edge to the array gate."""
+    k = min(range(len(path)), key=lambda i: (path[i][0] - v(-109, -25.4)).length)
+    edge = rows[k][1]
+    line = [edge.lerp(v(-96, -25.4), i / 14) for i in range(14)]
+    line += [v(-96 + i * 0.7, -25.4) for i in range(19)]
+    line += bezier(
+        v(-82.7, -25.4), v(-80.6, -25.4), v(-79.63, -24.4), v(-79.63, -22.4), 9
+    )
+    line.append(v(-79.63, -20.6))
+    side = sorted(
+        (q[1] for q in rows if q[1].x < -90 and q[1].y > -45), key=lambda q: q.y
+    )
+
+    def verge(y):
+        i = next(i for i, q in enumerate(side) if q.y > y)
+        a, c = side[i - 1 : i + 1]
+        return a.lerp(c, (y - a.y) / (c.y - a.y))
+
+    across = []
+    for i, (p, _, n) in enumerate(frames([v(q.x, q.y) for q in line], False)):
+        half = 2.1 + 2.0 * max(0.0, 1 - i / 6) ** 2
+        blend = max(0.0, 1 - i / 6)
+        row = []
+        for d in (-1.06, -1, -0.66, -0.33, 0, 0.33, 0.66, 1, 1.06):
+            q = p + n * half * d
+            # Fade into the sand just inside the gate.
+            deep = 0.012 if i == len(line) - 1 else 0.06
+            low = deep if abs(d) <= 1 else -0.12
+            # The first row is the edge of the highway itself, bend and grade.
+            if blend:
+                lip = verge(q.y)
+                q.x += (lip.x - 0.04 - edge.x) * blend
+                low += 0.004 * blend
+                rise = lip.z - canyon.ground(lip.x, lip.y).z - 0.06
+                low += rise * blend
+            row.append(v(q.x, q.y, canyon.ground(q.x, q.y).z + low))
+        across.append(row)
+    strip(b, across, "macadam", open_loop=True)
+    joint("Solar drive at highway", edge.x, edge.y, edge.z, (1, 0), 6)
+    gate = canyon.ground(-79.63, -22.64)
+    joint(
+        "Solar drive at array gate",
+        gate.x,
+        gate.y,
+        gate.z + 0.06,
+        (0, 1),
+        4,
+        reach=(2.0, 2.4),
+    )
+
+
 def road(b, canyon, path):
     # A crowned two-lane road. Read pavement heights from the same triangles as the sand.
     rows = []
@@ -405,6 +495,8 @@ def road(b, canyon, path):
     strip(b, [r[1:6] for r in rows], "road", open_loop=True)
     for end in (0, 5):
         strip(b, [r[end : end + 2] for r in rows], "wash", open_loop=True)
+    entry = [abs(p.x) < 23.5 and -70 < p.y < -55 for p, _, _ in path]
+    drive = [abs(p.y + 25.4) < 4.2 and p.x < -100 for p, _, _ in path]
     for d, w, key in (
         (-0.111, 0.097, "safety"),
         (0.111, 0.097, "safety"),
@@ -422,12 +514,12 @@ def road(b, canyon, path):
                 + UP * 0.009
             )
 
-        strip(
-            b,
-            [[at(row, d - w * 0.5), at(row, d + w * 0.5)] for row in rows],
-            key,
-            open_loop=True,
-        )
+        line = [[at(row, d - w * 0.5), at(row, d + w * 0.5)] for row in rows]
+        for i in range(len(line) - 1):
+            # Broken along the visitor lot and open at the solar drive.
+            mouth = d == -3.472 and ((entry[i] and i % 4 > 1) or drive[i])
+            if not mouth:
+                strip(b, line[i : i + 2], key, open_loop=True)
     for j in range(0, len(path), 6):
         p, t, n = path[j]
         b.box(
@@ -440,11 +532,27 @@ def road(b, canyon, path):
             rot=heading(t),
         )
     # Shouldered service and visitor aprons on the inside of the curve.
-    b.box((0, -54.188, -0.491), (39.614, 14.119, 0.228), "macadam", 1.281, 0.036, n=8)
-    b.box((0, -60.236, -0.494), (8.631, 6.219, 0.151), "macadam", 0.871, 0.031, n=6)
-    b.box(
-        (-92.193, -25.419, -0.464), (27.181, 5.422, 0.144), "macadam", 0.171, 0.011, n=3
+    b.box((0, -52.66, -0.491), (39.614, 11.063, 0.228), "macadam", 1.281, 0.036, n=8)
+    ramps = []
+    for (p, _, _), row in zip(path, rows, strict=True):
+        if abs(p.x) < 26.5 and -70 < p.y < -55:
+            q = row[1]
+            f = min(1.0, max(0.0, (abs(p.x) - 18.4) / 7.6))
+            f = f * f * (3 - 2 * f)
+            top = v(p.x, -58.1 + (q.y + 58.1) * f, -0.3755 + (q.z + 0.3755) * f)
+            ramps.append([v(top.x, top.y + 0.12, -0.6), top, top.lerp(q, 0.5), q])
+    strip(b, ramps, "macadam", open_loop=True)
+    service_drive(b, canyon, path, rows)
+    k = min(
+        range(len(path)), key=lambda i: abs(path[i][0].x) + 99 * (path[i][0].y > -50)
     )
+    edge = rows[k][1]
+    joint("Visitor lot at highway", edge.x, edge.y, edge.z, (0, 1), 34)
+    # The bridge deck lies 5 cm below the asphalt. Bring it up over a metre.
+    ends = ((-46.05, WALK + 0.004), (-47.2, -0.3755))
+    ramp = [[v(x, y, z) for x in (3.58, -3.58)] for y, z in ends]
+    strip(b, ramp, "macadam", open_loop=True)
+    joint("Wash bridge at visitor lot", 0, -47.13, -0.377, (0, 1), 7)
     for s in (-1, 1):
         for i in range(4):
             x = s * (4.291 + i * 2.782)
@@ -465,7 +573,7 @@ def road(b, canyon, path):
             piece = v(14.532 * sign, -52.229 - i * 0.422, -0.372)
             b.box(piece, (2.911, 0.176, 0.007), "roadwhite")
     for s in (-1, 1):
-        b.box((s * 12.821, -54.155, -0.371), (0.096, 11.917, 0.012), "roadwhite")
+        b.box((s * 12.821, -53.1, -0.371), (0.096, 9.807, 0.012), "roadwhite")
 
 
 def pv_table(b):
@@ -555,7 +663,7 @@ def solar(site, canyon):
         for sign in (-1, 1):
             q = p + n * sign * 5.057
             if (abs(q.x) < 23 and -70.0 < q.y < -55.0) or (
-                -100.0 < q.x < -80.0 and -32.0 < q.y < -21.0
+                -106.0 < q.x < -80.0 and -32.0 < q.y < -20.0
             ):
                 continue
             site.instance(

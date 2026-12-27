@@ -76,7 +76,7 @@ class ObservationTests(unittest.TestCase):
         feed = StudioFeed(root)
         self.assertEqual(feed.roster(), {"online": False, "agents": []})
         self.assertEqual(
-            feed.frame([]), {"online": False, "agents": [], "excerpts": {}}
+            feed.frame([]), {"online": False, "agents": [], "excerpts": {}, "work": {}}
         )
         self.assertIsNone(feed.excerpt("a" * 20))
         self.assertFalse(root.exists())
@@ -251,12 +251,17 @@ class ObservationTests(unittest.TestCase):
     ):
         import os
 
+        # emit() advances one millisecond per event, even on a single clock tick.
+        # Keep the whole sequence and the later disk edit in the past.
+        self.now -= 6000
         folder = (self.root / "Project").resolve()
         folder.mkdir()
         self.db.execute("UPDATE agent_chat_sessions SET cwd=?", (str(folder),))
         uid = self.start()
         path = folder / "engine.py"
         path.write_text("def build():\n    return 17\n", encoding="utf-8")
+        stamp = self.now * 1_000_000
+        os.utime(path, ns=(stamp, stamp))
         arg = {"changes": [{"path": str(path), "kind": "add"}]}
         self.write("Edit", arg, result="done")
         feed = StudioFeed(self.root, workspaces=[folder])
@@ -443,8 +448,11 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(excerpt["name"], "app.py")
         self.assertEqual(excerpt["lines"], ["-old()", "+done()"])
         self.assertTrue(excerpt["truncated"])
-        for forbidden in ("Branch A", "src/", "proposal", "hidden"):
+        for forbidden in ("Branch A", "src/", "hidden"):
             self.assertNotIn(forbidden, str(frame))
+        # The editor types what the agent wrote; the receipt stays the excerpt.
+        self.assertIn("proposal", str(frame["work"]))
+        self.assertNotIn("proposal", str((frame["agents"], frame["excerpts"])))
         self.write(
             "Edit",
             {"Path": target, "Edits": [{"Target": "before", "Replacement": "draft"}]},
@@ -689,7 +697,7 @@ class ObservationTests(unittest.TestCase):
                 self.emit("tool_result", call_id="s", is_error=False, output="hidden")
                 self.assertEqual(self.agent()["shell_state"], "done")
                 frame = self.feed.frame([uid])
-                self.assertNotIn("hidden", str(frame))
+                self.assertNotIn("hidden", str(frame["agents"]))
                 self.assertFalse(frame["excerpts"])
         for receipt, expected in (
             ({"is_error": True}, "error"),
@@ -754,7 +762,7 @@ class ObservationTests(unittest.TestCase):
                     call_id="s",
                     input={"command": "pytest -q"},
                 )
-                output = '{"result":"hidden"}\n' + trailer
+                output = '{"result":"printed"}\n' + trailer
                 self.emit(
                     "tool_result",
                     call_id="s",
@@ -767,11 +775,14 @@ class ObservationTests(unittest.TestCase):
                 self.assertEqual(row["shell_state"], expected)
                 self.assertEqual(row["checks_passed"], int(expected == "done"))
                 self.assertEqual(row["checks_failed"], int(expected == "error"))
-                self.assertNotIn("hidden", str(frame))
+                self.assertNotIn("printed", str(frame))
                 self.write(
                     "Write", {"path": "tools.py", "content": "hidden()"}, result=output
                 )
                 self.assertIsNone(self.feed.excerpt(uid))
+                frame = self.feed.frame([uid])
+                self.assertNotIn("printed", str(frame))
+                self.assertNotIn("hidden", str((frame["agents"], frame["excerpts"])))
 
     def test_execute_kind_uses_the_same_command_projection(self):
         self.start("acp")

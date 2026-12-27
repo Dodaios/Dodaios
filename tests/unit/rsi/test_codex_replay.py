@@ -368,7 +368,9 @@ def test_a_recorded_new_conversation_replays_with_its_instructions() -> None:
         seen.append(lead)
         return Move(tool="delegate")
 
-    said = dodaios_harness.lead_message("Ask Scout", continuation=False, brief=lambda: "")
+    said = dodaios_harness.lead_message(
+        "Ask Scout", continuation=False, brief=lambda: dodaios_harness.BRIEF_LINE
+    )
     found = lead_replay.run(_task(), _world(identity_block("THE INSTRUCTIONS") + said, driver))
     assert not found.void
     assert seen == [LeadInput("THE INSTRUCTIONS", said)]

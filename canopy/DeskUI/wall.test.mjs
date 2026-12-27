@@ -142,6 +142,48 @@ try {
   assert.equal(page.querySelector("#preview-identity"), null);
   assert.doesNotMatch(cell(38).textContent, /Atelier/);
 
+  // A desk near the camera also plays its keys. Every other cell stays public.
+  win.canopyClock(1, 0);
+  const near = {
+    edit: {
+      id: "e1",
+      name: "atrium.py",
+      operation: "edit",
+      state: "done",
+      partial: true,
+      start: 0,
+      commit: 3000,
+      end: 3300,
+      keys: [
+        [500, 0, 4],
+        [2000, 0, 9],
+      ],
+      ghosts: [],
+      hunks: [{ line: 7, old: "", text: "open_door", at: 0, remove: 0, drop: false }],
+    },
+    shell: [],
+    search: "",
+    opened: "",
+    start: 0,
+    moves: [],
+  };
+  seats[0].live = near;
+  await project(packet);
+  const editor = () => cell(0).querySelector('[data-testid="mini-editor"]');
+  assert.match(editor().textContent, /atrium.py7open$/);
+  assert.equal(page.querySelectorAll('[data-testid="mini-editor"]').length, 1);
+  const kept = editor();
+  await project(structuredClone(packet));
+  assert.equal(kept, editor());
+  win.canopyClock(2.5, 0);
+  for (let i = 0; i < 200 && !/open_door$/.test(editor().textContent); i++)
+    await new Promise((resolve) => win.setTimeout(resolve, 20));
+  assert.match(editor().textContent, /open_door$/);
+  delete seats[0].live;
+  await project(packet);
+  assert.equal(editor(), null);
+  assert.doesNotMatch(page.body.textContent, /open_door/);
+
   const first = cell(0),
     updates = [];
   const observer = new win.MutationObserver((changes) => updates.push(...changes));

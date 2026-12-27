@@ -1,8 +1,12 @@
 """Windward headlands, coast cypress and layered pine woodland for the wet circuit."""
 
+from functools import lru_cache
 from math import sin, cos, pi, tau, hypot, exp
 from random import Random
 
+import numpy as np
+
+from pavement import joint
 from redwood_land import SOIL, UP, v, ramp, terrain_at, frames, strip, heading, resample
 from stations_kit import xf, bezier
 from redwood_detail import rock
@@ -61,6 +65,23 @@ def shore(x):
     )
 
 
+@lru_cache(maxsize=1)
+def track_knots():
+    from circuit import controls
+
+    line = [q for c in controls() for q in bezier(*(v(*k) for k in c), 16)[:-1]]
+    return np.array([(q.x, q.y) for q in line])
+
+
+@lru_cache(maxsize=None)
+def roadside(x, y):
+    """Zero under the track and its service road, one on the open hillside."""
+    if abs(x) > 112 or not -80 < y < 102:
+        return 1.0
+    knots = track_knots()
+    return ramp(21.8, 32.0, float(np.hypot(knots[:, 0] - x, knots[:, 1] - y).min()))
+
+
 def park_grade(x, y):
     # The developed core, including race-control foundations, remains at a constant datum.
     edge = y - shore(x)
@@ -89,7 +110,9 @@ def park_grade(x, y):
     ) + ramp(56.0, 84.0, abs(x)) * 1.68 * (1 - ramp(-20.0, 8.0, y)) * (
         0.5 + 0.5 * cos(0.188 * x - 0.136 * y)
     )
-    grade = SOIL + rise * hill + slope * ridge + shoulder * 2.917 + swales
+    # The banks start beyond the service road instead of burying its outer lane.
+    grade = SOIL + rise * hill + slope * ridge
+    grade += (shoulder * 2.917 + swales) * roadside(x, y)
     grade += ramp(49.0, 57.0, -y) * (east_cap + west_cap)
     # Continuous sand shelf below the Pacific avoids a terrain horizon at the coast.
     return (WATER - 9.0) * (1 - ramp(-8.0, 4.0, edge)) + grade * ramp(-8.0, 4.0, edge)
@@ -443,7 +466,7 @@ def tide_gardens(site):
         (-31.17, -54.52),
         (36.21, -55.72),
         (44.42, -56.41),
-        (47.163, -52.44),
+        (47.163, -49.24),
         (77.13, -38.81),
         (79.47, -34.42),
         (86.13, -33.16),
@@ -710,11 +733,32 @@ def bay(site):
         )
     # A thin boardwalk follows the cliff lip, supported in short sections on the land side.
     path = []
-    for i in range(83):
+    # It ends short of the cottage, with room for the steps.
+    for i in range(79):
         x = i * 1.291 - 54.5
         y = walk_y(x)
-        path.append(v(x, y, terrain_at(x, y, True) + 0.584))
+        # Both ends run down to the grass, so the deck can be walked onto.
+        lift = 0.554 * ramp(0.0, 6.0, min(i, 78 - i) * 1.291) + 0.03
+        slope = 0.5 * abs(terrain_at(x, y + 1.1, True) - terrain_at(x, y - 1.1, True))
+        path.append(v(x, y, terrain_at(x, y, True) + max(lift, slope + 0.03)))
     site.instance("Cliff walk", xf(), lambda b: boardwalk(b, path))
+    for name, p, q in (("west", path[0], path[1]), ("east", path[-1], path[-2])):
+        way = v(q.x - p.x, q.y - p.y).normalized()
+        site.instance(f"Cliff steps, {name}", xf(), lambda b: deck_steps(b, p, way))
+        joint(f"Cliff walk, {name} end", *p, -way, 1.9, steps=True)
+
+
+def deck_steps(b, end, way):
+    """Timber treads from the grass up to the end of the deck."""
+    angle = heading(way)
+    for k in range(1, 9):
+        q = end - way * (0.17 + 0.34 * (k - 1))
+        z = end.z - 0.15 * k
+        side = UP.cross(way)
+        ground = [terrain_at(*(q + side * d).to_2d(), True) for d in (-0.9, 0, 0.9)]
+        b.box((q.x, q.y, z - 0.3), (0.35, 2.0, 0.6), "Timber", rot=angle)
+        if z - 0.15 < min(ground):
+            break
 
 
 def boardwalk(b, points):
@@ -823,18 +867,21 @@ def island(b, key):
             (1.11, -5.7),
             (0.823, 1.34),
             (0.609, 9.874),
-            (0.527, 11.718),
-            (0.412, 12.417),
-            (0.196, 14.76),
+            (0.527, 10.262),
+            (0.412, 10.272),
+            (0.196, 10.282),
         )
     ):
+        # The top is level with the bridge deck, so the road can run onto it.
+        # Its shoulder lies below the deck and must not rise through it.
+        relief = 0.0 if i > 2 else min(1.0, i * 0.62)
         ring = []
         for j in range(37):
             t = tau * j / 37
             a = t + 0.711 * key
             x = cos(t) * r * (41.0 + 4.1 * sin(6 * a) + 3.6 * cos(a * 3.151))
             y = sin(t) * r * (47.0 + 7.8 * cos(4 * a) + 5.71 * sin(5 * a))
-            z = h + min(1.0, i * 0.62) * (0.76 * sin(5 * a) + 0.46 * cos(9 * a))
+            z = h + relief * (0.76 * sin(5 * a) + 0.46 * cos(9 * a))
             ring.append(v(x, y, z))
         rings.append(ring)
     for i, col in enumerate(
@@ -842,6 +889,7 @@ def island(b, key):
     ):
         b.stack(rings[i : i + 2], col, caps=False)
     b.add(rings[-1], [tuple(range(len(rings[-1])))], "Marin")
+    b.cyl((0, 0, 10.15), 10.4, 0.3, "gunmetal", n=48)
 
 
 def terrace_house(b, key):
@@ -899,6 +947,11 @@ def waterfront(site):
     site.instance("Channel crossing", bridge, tide_bridge)
     rng = Random(671)
     for k in (-1, 1):
+        end = bridge @ v(k * 188.0, 0, 10.304)
+        name = "East" if k > 0 else "West"
+        way = bridge.col[0].to_2d() * k
+        # The deck lies over the shoulder of the island for 27 metres.
+        joint(f"Channel crossing at {name} island", *end, way, 9, reach=(30, 2.4))
         site.instance(
             "Bridge approach " + str(k),
             bridge @ xf((k * 192.0, 0, 0)),
@@ -911,7 +964,7 @@ def waterfront(site):
                 continue
             site.instance(
                 f"Coast pine {j % 9}",
-                bridge @ xf((x, y, 11.716), rng.random() * tau, 0.641),
+                bridge @ xf((x, 2.4 * y, 10.2), rng.random() * tau, 0.641),
                 lambda b: fir(b, j % 9),
             )
     site.section("Hillside terraces")

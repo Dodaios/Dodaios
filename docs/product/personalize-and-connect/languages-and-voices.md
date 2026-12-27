@@ -38,7 +38,8 @@ Enter credentials only in **API Keys & Providers**, never in chat or speech.
 Interface Language supports English, German, Spanish, Simplified Chinese, and
 European Portuguese. The first-run setup window offers the same five choices in
 its top corner. Reply Language supports English, German, Spanish, and European
-Portuguese equally.
+Portuguese equally, and French for answers and speech. Fixed notices, such as
+errors and confirmations, are not translated into French and stay in English.
 Recognition and Dictation offer Automatic plus a much wider language list. A
 provider may support fewer languages than the app lists.
 
@@ -50,7 +51,7 @@ See [Audio Devices and Wake Word](audio-and-wake-word).
 1. Open **Settings → Languages**.
 2. Choose an **Interface Language**. The open app changes immediately.
 3. Under **Reply Language**, choose **Automatic** or pin English, German,
-   Spanish, or European Portuguese.
+   Spanish, European Portuguese, or French.
 
 A reply pin wins for every new turn and keeps acknowledgements, errors, action
 readbacks, and speech aligned with the answer.
@@ -109,9 +110,10 @@ list. Where **Preview voice** is offered, listening does not save the voice.
 ### Use Local Piper Voices
 
 **Piper (on this machine)** is a keyless read-aloud voice. Its in-app install
-downloads about 270 MB: one voice each for English, German, Spanish, and
-European Portuguese. Piper selects the voice matching each reply; text and
-speech stay on-device.
+downloads about 340 MB: one voice each for English, German, Spanish, European
+Portuguese, and French. Piper selects the voice matching each reply; text and
+speech stay on-device. An install without the French voice asks for the
+download once more and fetches only that voice.
 
 Piper runs on CPU, may sound less natural than cloud speech, and is not a call
 voice. A missing language voice can cause the wrong accent; complete the

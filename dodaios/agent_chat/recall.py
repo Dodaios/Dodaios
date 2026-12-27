@@ -48,6 +48,8 @@ REPORT_KINDS: Final[frozenset[str]] = frozenset(
 TRIGGER_NOTICE_KIND: Final[str] = "event_trigger"
 #: A reminder or calendar appointment that came due, told in the chat (``notify.reminders``).
 REMINDER_NOTICE_KIND: Final[str] = "reminder_due"
+#: A cross-connector proactive insight card shown in the lead chat.
+PROACTIVE_INSIGHT_KIND: Final[str] = "proactive_insight"
 
 #: A report longer than this shrinks to a card once an answer followed it.
 SPILL_AT: Final[int] = 2000
@@ -223,6 +225,38 @@ def reminder_replay(seq: int, payload: dict[str, Any], *, with_id: bool = True) 
     return f'{line}. You wrote: "{said}"' if said else line
 
 
+def insight_replay(seq: int, payload: dict[str, Any], *, with_id: bool = True) -> str:
+    """How a proactive insight card reads in the lead's history.
+
+    The chat draws the card with action buttons, so the lead must know what it
+    showed and which options were offered when the person clicks one or replies
+    ("do the first one").
+    """
+    shown = one_line(payload.get("voice") or payload.get("text"), 500)
+    title = one_line(payload.get("title"), 200)
+    if not shown and not title:
+        return ""
+    category = one_line(payload.get("category"), 80)
+    head = "Proactive insight you showed"
+    if with_id:
+        head += f" [{event_id(seq)}]"
+    meta = " — ".join(part for part in (category, title) if part)
+    if meta:
+        head += f" ({meta})"
+    line = f"{head}: {shown}" if shown else head
+    labels: list[str] = []
+    raw_options = payload.get("options")
+    if isinstance(raw_options, list):
+        for option in raw_options[:6]:
+            raw_label = option.get("label") if isinstance(option, dict) else option
+            label = one_line(raw_label, 120) if isinstance(raw_label, str) else ""
+            if label:
+                labels.append(f'"{label}"')
+    if labels:
+        line += f". Options offered: {', '.join(labels)}"
+    return line
+
+
 def rendered_notice_chars(events: list[dict[str, Any]], *, spill: bool) -> int:
     """Characters the history spends on notices (reports and trigger cards).
 
@@ -245,6 +279,8 @@ def rendered_notice_chars(events: list[dict[str, Any]], *, spill: bool) -> int:
             total += len(trigger_notice_replay(seq, payload))
         elif kind == REMINDER_NOTICE_KIND:
             total += len(reminder_replay(seq, payload, with_id=spill))
+        elif kind == PROACTIVE_INSIGHT_KIND:
+            total += len(insight_replay(seq, payload, with_id=spill))
     return total
 
 

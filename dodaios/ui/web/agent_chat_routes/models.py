@@ -149,6 +149,17 @@ class MessageBody(BaseModel):
     reply_to: ReplyToBody | None = None
 
 
+class SiblingBody(MessageBody):
+    """A new thread's first message for one more model (``agent_chat_routes/siblings.py``)."""
+
+    provider: str = Field(min_length=1, max_length=120)
+    model: str = Field(default="", max_length=200)
+    #: The checkout its worktree is made from.
+    folder: str = Field(min_length=1, max_length=4096)
+    #: The branch or commit the worktree starts from; empty = the checkout's own.
+    base: str = Field(default="", max_length=400)
+
+
 class PlanCommentBody(BaseModel):
     #: The passage of the plan the comment is about; empty for none.
     quote: str = Field(default="", max_length=4000)
@@ -302,6 +313,23 @@ class LeadProactiveBody(BaseModel):
     timezone: str = ""
 
 
+class LeadProactiveScanBody(BaseModel):
+    """Trigger an immediate cross-connector proactive intelligence scan."""
+
+    force: bool = False
+
+
+class LeadInsightFeedbackBody(BaseModel):
+    """User outcome on a proactive insight card."""
+
+    outcome: Literal["acted", "dismissed", "snoozed", "not_useful", "less_like_this"]
+    option_id: str = Field(default="", max_length=120)
+    option_label: str = Field(default="", max_length=160)
+    snooze_minutes: int = Field(default=60, ge=5, le=24 * 60)
+    category: str = Field(default="", max_length=80)
+    topic: str = Field(default="", max_length=40)
+
+
 class LeadCheckinBody(BaseModel):
     minutes: int = Field(ge=1, le=12 * 60)
     #: What the person is doing meanwhile, if they said.
@@ -350,6 +378,11 @@ class LeadTriggerEventBody(BaseModel):
     #: ``mail`` | ``calendar`` | ``github`` | ``automation`` | ``channel``.
     source: str
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class StopActivityBody(BaseModel, extra="forbid"):
+    turn_id: str = Field(min_length=1, max_length=256, pattern=r"^\S+$")
+    task_id: str = Field(min_length=1, max_length=256, pattern=r"^\S+$")
 
 
 class PreloadBody(BaseModel):

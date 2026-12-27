@@ -7,7 +7,7 @@ import { PR_DRAG_MIME, draggedPullRequest } from "./prMentions";
 const github = vi.hoisted(() => ({ status: null as SessionGitHubStatus | null }));
 vi.mock("../useSessionGitHub", () => ({ useThreadGitHub: () => ({ status: github.status, pending: false }) }));
 const opened = vi.hoisted(() => vi.fn());
-vi.mock("@/components/agentic/sidePanel/browser/ideBrowserLinks", () => ({ openLinkInIdeBrowser: opened }));
+vi.mock("@/components/agentic/sidePanel/browser/ideBrowserLinks", () => ({ openLink: opened }));
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); github.status = null; });
 

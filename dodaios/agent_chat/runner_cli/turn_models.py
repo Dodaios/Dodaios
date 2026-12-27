@@ -80,7 +80,7 @@ async def turn_model_ladder(
 
 async def apply_requested_speed(plan: CliPlan, runner: str, session: Any, placement: Any) -> None:
     speed = getattr(session, "speed", "")
-    if not speed:
+    if not speed or runner in speed_access.OWN_TIER_RUNNERS:
         return
     if placement is not None:
         raise CliUnavailable("Select standard speed for remote execution.")

@@ -86,7 +86,8 @@ _REFACTORING = re.compile(
 )
 #: A path as a brief writes it: an optional at-sign, folders, a file with an extension.
 _PATH_TOKEN = re.compile(
-    r"@?((?:[\w.\-]+/)+[\w.\-]+\.\w{1,6}|[\w\-]+\.(?:py|tsx?|jsx?|sql|md|go|rs))\b"
+    r"(?<![\w.\-/])@?((?:[\w.\-]+/)+[\w.\-]+\.\w{1,6}"
+    r"|[\w\-]+(?:\.[\w\-]+)*\.(?:py|tsx?|jsx?|sql|md|go|rs))\b"
 )
 
 

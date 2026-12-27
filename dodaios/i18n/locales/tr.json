@@ -851,5 +851,9 @@
     "digest": {
       "header": "Quiet background notes since the last brief"
     }
+  },
+  "build": {
+    "stalled": "Onaylanan planda hâlâ açık adımlar var. Aracı başka ilerleme bildirmedi. Devam etmeden önce son sonucu kontrol edin.",
+    "limit": "Onaylanan planda hâlâ açık adımlar var. Otomatik devam sınırına ulaşıldı. İlerlemeyi gözden geçirin ve devam edilmesini isteyin."
   }
 }

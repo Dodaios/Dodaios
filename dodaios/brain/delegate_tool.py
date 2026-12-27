@@ -45,6 +45,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Final
 
 from dodaios.core.agent_brief import AGENT_BRIEF_RULE
+from dodaios.core.coding_plan import TASKS_SCHEMA, CodingPlan
 from dodaios.core.protocols import ExecutionContext, ToolResult
 from dodaios.core.reply_policy import REPLY_POLICY_SCHEMA
 from dodaios.orchestrator import jobs
@@ -308,7 +309,9 @@ class DelegateTool:
         "work was handed over, never that it is done. wait='until_done' also waits up to "
         "wait_timeout_s and reports the job's own record. An unclear name returns "
         "needs_clarification: ask first. Not for answers you can give yourself or status "
-        "reads (work_board, society_status). "
+        "reads (work_board, society_status). For independent parts of a Git change, "
+        "use one coding_agent call with top-level tasks and a final review. Choose each "
+        "task's model from available runners. Preserve explicit choices. Simple jobs omit tasks. "
         + AGENT_BRIEF_RULE
         + " options by target: coding_agent: cli, model (omit both to auto-pick the best "
         "healthy subscription using usage, preferences and live quota state), effort, speed "
@@ -351,6 +354,7 @@ class DelegateTool:
                     "Checkable proof of done: a passing test, a command and output, a PR state."
                 ),
             },
+            "tasks": TASKS_SCHEMA,
             "reply": REPLY_POLICY_SCHEMA,
             "wait": {
                 "type": "string",
@@ -395,16 +399,31 @@ class DelegateTool:
     # -- approval tier follows the implementation ---------------------------------
 
     def risk_tier_for_args(self, args: dict[str, Any]) -> str:
+        if "tasks" in (args or {}):
+            return "ask"
         parsed = parse_target((args or {}).get("target"))
         if isinstance(parsed, tuple) and parsed[0] == "team_thread":
             return "ask"  # several model seats on one task
         return self.risk_tier
 
     def describe_args(self, args: dict[str, Any]) -> dict[str, str]:
-        return {
+        summary = {
             "target": str((args or {}).get("target") or ""),
             "task": str((args or {}).get("task") or "")[:240],
         }
+        if "tasks" in (args or {}):
+            try:
+                plan = CodingPlan.parse(args["tasks"])
+            except ValueError as exc:
+                # Show the validation reason on the approval card itself.
+                summary["plan"] = str(exc)
+            else:
+                summary["plan"] = "\n".join(
+                    f"{step.id} ({' / '.join(step.picks.values()) or 'auto'}): "
+                    f"{step.task[:160]} [{', '.join(step.owns) or 'no edits'}]"
+                    for step in plan.assignments
+                )
+        return summary
 
     # -- execution ----------------------------------------------------------------
 
@@ -427,7 +446,8 @@ class DelegateTool:
         dispatch_args = {
             k: args.get(k)
             for k in (
-                "target", "task", "context", "completion_criteria", "reply", "image_refs", "options"
+                "target", "task", "tasks", "context", "completion_criteria", "reply", "image_refs",
+                "options",
             )
             if args.get(k) not in (None, "", {})
         }
@@ -467,7 +487,28 @@ class DelegateTool:
         options = args.get("options")
         if options is not None and not isinstance(options, dict):
             return ToolResult(False, None, "options must be an object.")
-        option_refs = options.get("image_refs") if isinstance(options, dict) else None
+        error = self._validate_extras(args, options or {}, parsed[0])
+        if error is not None:
+            return error
+        return parsed[0], parsed[1], wait, min(max(timeout, 1.0), _MAX_WAIT_S)
+
+    @staticmethod
+    def _validate_extras(args: dict, options: dict, kind: str) -> ToolResult | None:
+        if "tasks" in options:
+            return ToolResult(False, None, "Pass tasks at the top level, outside options.")
+        if "tasks" in args:
+            if kind != "coding_agent" or any(
+                options.get(k) for k in ("agents", "count", "prepare")
+            ) or options.get("mode", "chat") != "chat":
+                return ToolResult(False, None, "Tasks require a coding_agent plan in chat mode.")
+            if args.get("image_refs") or options.get("image_refs"):
+                return ToolResult(False, None, "Use a single coding agent for image references.")
+            try:
+                CodingPlan.parse(args["tasks"])
+            except ValueError as exc:
+                log.info("Declining invalid coding plan: %s", exc)
+                return ToolResult(False, None, str(exc))
+        option_refs = options.get("image_refs")
         for raw_refs in (args.get("image_refs"), option_refs):
             if raw_refs is None:
                 continue
@@ -479,7 +520,7 @@ class DelegateTool:
                 return ToolResult(
                     False, None, "image_refs must be a list of at most 20 image IDs."
                 )
-        return parsed[0], parsed[1], wait, min(max(timeout, 1.0), _MAX_WAIT_S)
+        return None
 
     def _implementation(self, kind: str) -> Any | None:
         tools = self._sources()
@@ -545,6 +586,10 @@ class DelegateTool:
             }
         elif kind == "coding_agent":
             under = _coding_agent_create_args(ref, task, context, criteria, args, options)
+            if "tasks" in args:
+                # Only this ask-tier route may attach the trusted plan. The public
+                # tasks also participate in the workspace's durable creation key.
+                under.update(tasks=args["tasks"], _plan=CodingPlan.parse(args["tasks"]))
         elif kind == "pane":
             return await self._route_pane(ref, tool, task, criteria, context, args, options, ctx)
         elif kind == "team_thread":

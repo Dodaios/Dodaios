@@ -30,12 +30,12 @@ simply finds the work where it was.
 from __future__ import annotations
 
 import asyncio
-import fnmatch
 import hashlib
 import logging
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -49,6 +49,10 @@ from typing import TypeVar
 from dodaios.computers.remote_terminal import SshPtyPool
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
+from .secret_paths import SECRET_PATTERNS as SECRET_PATTERNS
+from .secret_paths import SECRET_TEMPLATES as SECRET_TEMPLATES
+from .secret_paths import is_secret_name as is_secret_name
+
 log = logging.getLogger(__name__)
 
 REMOTE_ROOT = "jarvis-workspaces"
@@ -57,33 +61,16 @@ MAX_TARBALL_BYTES = 300 * 1024 * 1024
 #: A new (uncommitted) file bigger than this stays on this machine.
 MAX_FILE_BYTES = 50 * 1024 * 1024
 _SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".cache", ".mypy_cache", ".next"}
-#: File names that hold credentials. Matched on the base name, case-insensitive.
-SECRET_PATTERNS = (
-    ".env",
-    ".env.*",
-    "*.pem",
-    "*.key",
-    "*.p12",
-    "*.pfx",
-    "*.tfvars",
-    "*credentials*.json",
-    "id_rsa*",
-    "id_dsa*",
-    "id_ecdsa*",
-    "id_ed25519*",
-    ".netrc",
-    ".pypirc",
-    ".npmrc",
-    "login data",
-    "cookies",
-)
-#: Templates that document a secret's shape without holding one.
-SECRET_TEMPLATES = (".env.example", ".env.sample", ".env.template", ".env.dist")
 _IDENTITY_ENV = {
     "GIT_AUTHOR_NAME": "Dodaios",
     "GIT_AUTHOR_EMAIL": "jarvis@localhost",
     "GIT_COMMITTER_NAME": "Dodaios",
     "GIT_COMMITTER_EMAIL": "jarvis@localhost",
+    # A fixed date makes the same files on the same HEAD the same commit. With
+    # the clock in it, every turn of a thread was a new commit that had to be
+    # bundled, sent and set up on the server although nothing had changed.
+    "GIT_AUTHOR_DATE": "1000000000 +0000",
+    "GIT_COMMITTER_DATE": "1000000000 +0000",
 }
 
 
@@ -147,14 +134,6 @@ class Placement:
     offload_snapshot: str | None
     #: New files that were NOT sent (secrets, oversized), relative paths.
     left_behind: tuple[str, ...] = field(default=())
-
-
-def is_secret_name(path: str) -> bool:
-    """True for a file whose name says it holds credentials."""
-    name = PurePosixPath(path.replace("\\", "/")).name.casefold()
-    if name in SECRET_TEMPLATES:
-        return False
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in SECRET_PATTERNS)
 
 
 def left_behind_note(paths: tuple[str, ...] | list[str]) -> str:
@@ -235,7 +214,10 @@ def _stage_working_tree(top: Path, head: str | None, index: Path) -> tuple[str, 
     if not own_index.is_absolute():
         own_index = top / own_index
     if own_index.is_file():
-        index.write_bytes(own_index.read_bytes())
+        # Keep the index's time stamp: git re-reads an entry written in the same
+        # tick as the index ("racily clean"); a copy with a later time would hide
+        # a same-size edit made in that tick.
+        shutil.copy2(own_index, index)
         # A file the user marked "assume unchanged" would keep its old content
         # in the copy: ``add -A`` does not look at it. Clear that mark in the
         # private copy only. (Skip-worktree marks stay: a sparse checkout's
@@ -737,30 +719,7 @@ def _folder_in_copy(remote_top: str, local_folder: Path, top: Path) -> str:
     return str(PurePosixPath(remote_top) / relative) if relative not in ("", ".") else remote_top
 
 
-async def remote_folder_of(pool: SshPtyPool, local_folder: Path) -> str:
-    """Where :func:`push_code` puts ``local_folder`` on the server, without sending it.
-
-    The folder a CLI runs in there, so the one a conversation copied ahead of
-    the code (``push_conversation``) has to be filed under.
-    """
-    home = await pool.home()
-    top = await asyncio.to_thread(git_toplevel, local_folder)
-    if top is None:
-        return remote_folder_for(home, local_folder)
-    return await asyncio.to_thread(
-        _folder_in_copy, remote_folder_for(home, top), local_folder, top
-    )
-
-
-def _folder_in_copy(remote_top: str, local_folder: Path, top: Path) -> str:
-    """``local_folder``'s place in the server's copy of repo ``top`` (at ``remote_top``)."""
-    relative = _relative_posix(local_folder, top)
-    return str(PurePosixPath(remote_top) / relative) if relative not in ("", ".") else remote_top
-
-
-async def remote_folder_of(
-    pool: SshPtyPool, local_folder: Path, *, thread_id: str = ""
-) -> str:
+async def remote_folder_of(pool: SshPtyPool, local_folder: Path, *, thread_id: str = "") -> str:
     """Where :func:`push_code` puts ``local_folder`` on the server, without sending it.
 
     The folder a CLI runs in there, so the one a conversation copied ahead of
@@ -835,23 +794,31 @@ async def push_code(
     )
 
 
-def _commits_here(top: Path, shas: list[str]) -> list[str]:
-    """Those of ``shas`` this repository holds as commits, asked in one git process.
+def _commits_here(top: Path, shas: list[str]) -> tuple[list[str], list[str]]:
+    """Those of ``shas`` this repository holds as commits, and their distinct trees.
 
-    One ``cat-file -e`` each used to be a process per ref the server listed,
-    and every copy adds a ref there.
+    Asked in one git process: one ``cat-file -e`` each used to be a process
+    per ref the server listed, and every copy adds a ref there.
     """
     if not shas:
-        return []
-    asked = "".join(f"{sha}^{{commit}}\n" for sha in shas).encode("ascii")
+        return [], []
+    asked = "".join(f"{sha}^{{commit}}\n{sha}^{{tree}}\n" for sha in shas).encode("ascii")
     try:
-        answers = _git_bytes(top, "cat-file", "--batch-check=%(objecttype)", stdin=asked)
+        answers = _git_bytes(
+            top, "cat-file", "--batch-check=%(objecttype) %(objectname)", stdin=asked
+        )
     except MoveError as exc:
         # Then none counts as shared: the copy carries the whole history.
         log.info("remote copy: could not compare with the server's commits: %s", exc)
-        return []
-    kinds = answers.decode("utf-8", "replace").splitlines()
-    return [sha for sha, kind in zip(shas, kinds, strict=False) if kind.strip() == "commit"]
+        return [], []
+    lines = answers.decode("utf-8", "replace").splitlines()
+    commits: list[str] = []
+    trees: dict[str, None] = {}
+    for sha, commit, tree in zip(shas, lines[0::2], lines[1::2], strict=False):
+        if commit.split()[:1] == ["commit"] and tree.split()[:1] == ["tree"]:
+            commits.append(sha)
+            trees[tree.split()[1]] = None
+    return commits, list(trees)
 
 
 @dataclass(frozen=True)
@@ -871,7 +838,7 @@ def _outgoing(
 ) -> _Outgoing:
     """Pack what the server lacks of ``snap`` into ``folder``; ``remote_stem`` names it there."""
     _git(top, "update-ref", ref, snap)
-    shared = _commits_here(top, known)
+    shared, trees = _commits_here(top, known)
     if snap in shared:
         return _Outgoing(files=[], sent="")
     if shared or len(snap) != 40:
@@ -879,8 +846,12 @@ def _outgoing(
         # there quickly. A SHA-256 repository also goes this way, whole: a
         # bundle says which object format it holds, a bare pack does not.
         bundle, remote_bundle = folder / "offload.bundle", f"{remote_stem}.bundle"
+        # Their trees too: an earlier turn's snapshot is no ancestor of this
+        # one, so git counted its files as missing and every turn sent all
+        # untracked files again (123 MB for one project, not one byte changed).
+        revs = "".join(f"{rev}\n" for rev in [ref, *(f"^{sha}" for sha in [*shared, *trees])])
         try:
-            _git(top, "bundle", "create", str(bundle), ref, *(f"^{sha}" for sha in shared))
+            _git(top, "bundle", "create", str(bundle), "--stdin", stdin=revs.encode("ascii"))
             return _Outgoing(files=[(bundle, remote_bundle)], sent=remote_bundle)
         except MoveError as exc:
             if len(snap) != 40:

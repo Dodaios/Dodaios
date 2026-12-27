@@ -141,6 +141,55 @@ def skip_reason(
     return "no due loops, deadlines or agent activity, and no mail or calendar connected"
 
 
+def _emitted_count(result: Any) -> int:
+    """Count emitted insights from a scan result dict or object."""
+    if result is None:
+        return 0
+    if isinstance(result, dict):
+        raw = result.get("emitted")
+        if raw is None:
+            raw = result.get("emitted_count")
+        if raw is None:
+            raw = result.get("delivered")
+    else:
+        raw = getattr(result, "emitted", None)
+        if raw is None:
+            raw = getattr(result, "emitted_count", None)
+        if raw is None:
+            raw = getattr(result, "delivered", None)
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    if isinstance(raw, list | tuple):
+        return len(raw)
+    return 0
+
+
+async def _run_proactive_scan(service: Any, settings: ProactiveSettings) -> int:
+    """Run the cross-connector intelligence scan; return how many insight cards were emitted."""
+    try:
+        from dodaios.proactive.engine import run_scan_now
+
+        result = await run_scan_now(service=service, settings=settings)
+        return _emitted_count(result)
+    except Exception:  # broad-except: proactive engine fault must never break pre-check
+        log.debug("lead check: proactive intelligence scan unavailable", exc_info=True)
+        return 0
+
+
+def _count_external_sources(topics: tuple[str, ...]) -> int:
+    """Count connected sources relevant to the enabled proactive topics."""
+    try:
+        from dodaios.proactive.collectors import relevant_connected_sources
+
+        return len(relevant_connected_sources(topics))
+    except Exception:  # broad-except: fall back to connected plugin count if collectors fail
+        log.debug("lead check: proactive collectors unavailable, falling back", exc_info=True)
+        from dodaios.marketplace.connect_helpers import connected_plugin_ids
+        from dodaios.marketplace.token_store import TokenStore
+
+        return len(connected_plugin_ids(TokenStore()))
+
+
 async def precheck_skip(runtime: Any, service: Any, tags: tuple[str, ...]) -> str:
     """:func:`skip_reason` for a live "needs you" run, the life-admin digest and
     a standing task's run; ``""`` for any other routine."""
@@ -178,25 +227,25 @@ async def precheck_skip(runtime: Any, service: Any, tags: tuple[str, ...]) -> st
         from dodaios.agent_chat.attention import attention_of
         from dodaios.agent_chat.lead import lead_session_id
         from dodaios.agent_chat.open_loops import due_loops
-        from dodaios.marketplace.connect_helpers import connected_plugin_ids
-        from dodaios.marketplace.token_store import TokenStore
+        from dodaios.life_admin.service import peek_urgent_count
         from dodaios.memory.vault.runtime import upcoming
 
         settings = await load_settings(getattr(runtime, "store", None))
+        emitted = await _run_proactive_scan(service, settings)
         loops = await asyncio.to_thread(due_loops)
         deadlines = await asyncio.to_thread(upcoming, days=0)
         attention = attention_of(service)
         waiting = len(await attention.items()) if attention is not None else 0
+        urgent = await peek_urgent_count()
+        if emitted >= 1 and not loops and waiting == 0 and urgent == 0:
+            return "cross-connector proactive insights already delivered"
         since_ms = int((time.time() - settings.interval_hours * 3600) * 1000)
         turns = await asyncio.to_thread(
             service.store.finished_turn_count,
             since_ms,
             exclude_session=lead_session_id(service) or "",
         )
-        sources = await asyncio.to_thread(lambda: len(connected_plugin_ids(TokenStore())))
-        from dodaios.life_admin.service import peek_urgent_count
-
-        urgent = await peek_urgent_count()
+        sources = await asyncio.to_thread(_count_external_sources, settings.topics)
         return skip_reason(
             settings,
             due_loops=len(loops),
@@ -209,6 +258,30 @@ async def precheck_skip(runtime: Any, service: Any, tags: tuple[str, ...]) -> st
     except Exception:  # noqa: BLE001 - an unreadable signal runs the check
         log.debug("lead check: pre-check unreadable, running the model", exc_info=True)
         return ""
+
+
+async def _proactive_parts(tags: tuple[str, ...]) -> list[str]:
+    """Queued cross-connector digest notes for the morning brief."""
+    import asyncio
+    import inspect
+
+    from dodaios.agent_chat.proactive import BRIEF_TAG
+
+    if BRIEF_TAG not in tags:
+        return []
+    try:
+        from dodaios.proactive.engine import get_engine
+
+        reader = get_engine().digest_context
+        if inspect.iscoroutinefunction(reader):
+            text = await reader()
+        else:
+            raw = await asyncio.to_thread(reader)
+            text = await raw if inspect.isawaitable(raw) else raw
+    except Exception:  # broad-except: brief continues without proactive digest notes
+        log.debug("lead checks: proactive digest context unreadable", exc_info=True)
+        return []
+    return [text] if isinstance(text, str) and text.strip() else []
 
 
 async def run_context(task_store: Any, task_id: str, tags: tuple[str, ...]) -> str:
@@ -249,6 +322,7 @@ async def run_context(task_store: Any, task_id: str, tags: tuple[str, ...]) -> s
             flagged = ""
         if flagged:
             parts.append(flagged)
+    parts.extend(await _proactive_parts(tags))
     parts.extend(await _life_admin_parts(tags))
     parts.extend(await _standing_parts(tags))
     parts.extend(await _ritual_parts(tags))

@@ -1,19 +1,21 @@
-"""Horizon 01. Twin wave-piercing bows, panoramic roof and open stern annulus."""
+"""Horizon 01. Twin wave-piercing bows, panoramic roof and teak lounge."""
 
 from math import cos, pi, sin, tau
 
 from redwood_land import strip, v
-from redwood_riders import passenger
-from stations_kit import RXN, bezier
+from stations_kit import bezier
 
 FINISHES = {
     "nacre": ((0.94, 0.854, 0.737), "paint", 0.19, 0.27),
     "champagne": ((0.82, 0.492, 0.224), "metal", 0.22, 0.8),
     "obsidian": ((0.019, 0.026, 0.039), "paint", 0.21, 0.46),
+    "espresso": ((0.067, 0.029, 0.016), "cloth", 0.41),
+    "grip": ((0.012, 0.014, 0.017), "cloth", 0.35),
+    "ambient": ((1.0, 0.43, 0.109), "glow", 0.21, 0, 2.4),
     "cognac": ((0.442, 0.119, 0.029), "cloth", 0.38),
     "welt": ((0.185, 0.054, 0.022), "paint", 0.34),
     "ice": ((0.19, 0.886, 1.0), "glow", 0.2, 0, 4.6),
-    "skylight": ((0.119, 0.201, 0.255), "glass", 0.09, 0.41),
+    "skylight": ((0.032, 0.078, 0.122), "glass", 0.09, 0.41),
 }
 
 
@@ -42,7 +44,7 @@ def hull(b, side):
         x = 1.043 + 0.12 * (1 - flare)
         keel = -0.46 * (1 - (1 - t) ** 7) + 0.19 * t**6
         seam = 0.04 + 0.255 * flare + 0.045 * t + 0.043 * sin(t * pi * 2)
-        crown = seam + 0.034 + 0.394 * flare + 0.135 * t**5 - 0.1 * sin(t * pi) ** 6
+        crown = seam + 0.034 + 0.394 * flare + 0.028 * t**5 - 0.1 * sin(t * pi) ** 6
 
         def point(u, z, x=x, w=w, y=y):
             return v(side * (x + w * u), y, z)
@@ -86,10 +88,9 @@ def hull(b, side):
         )
     b.tube([r[0] for r in lower], 0.014, "champagne")
     b.tube([r[6] for r in upper[4:]], 0.016, "champagne")
-    for j in (0, -1):
-        line = [r[j].lerp(r[1 if j == 0 else -2], 0.31) for r in lower[1:12]]
-        b.tube(line, 0.034, "obsidian")
-        b.tube([p + v(side * (0.024 if j == 0 else -0.024), 0, 0) for p in line], 0.018, "ice")
+    line = [r[7].lerp(r[6], 0.3) for r in upper[6:30]]
+    b.tube(line, 0.032, "obsidian")
+    b.tube([p + v(side * 0.024, 0, 0.012) for p in line[1:-1]], 0.014, "ice")
     # Flush ventilation grilles follow the curve of the aft quarters.
     grille = []
     for i, row in enumerate(upper[54:]):
@@ -119,143 +120,251 @@ def hull(b, side):
 
 
 def cabin(b):
-    # Each station gives the half beam, longitudinal position and sill height
-    # of the glazing. The front edge sweeps forward at the centreline.
-    spine = bezier(
-        (1.24, -2.62, 0.607), (1.23, -2.08, 0.855), (1.22, -1.846, 1.935), (1.19, -0.87, 2.035), 16
-    )
-    spine += bezier(spine[-1], (1.15, -0.19, 2.09), (1.15, 1.43, 2.09), (1.19, 1.92, 2.03), 16)[1:]
-    spine += bezier(spine[-1], (1.205, 2.68, 1.95), (1.27, 2.91, 1.04), (1.28, 2.52, 0.71), 16)[1:]
-    roof = []
-    for i, (x, y, z) in enumerate(spine[:37]):
+    # Loft transverse arches over the aisle. Keep the rear arch open for boarding.
+    rows = []
+    for i in range(49):
+        t = i / 48
+        y = -2.91 + 4.93 * t
+        rise = 1 - (1 - t) ** 6
+        width = 0.59 + 0.75 * (1 - (1 - t) ** 9) - 0.15 * t**6
+        height = 0.035 + 1.665 * rise - 0.28 * t**7
         row = []
-        for j in range(-12, 13):
-            u = j / 12
-            arc = 1 - u * u
+        for j in range(-20, 21):
+            a = j * pi / 40
             row.append(
-                v(
-                    x * u,
-                    y - arc * 0.345 * max(0, 1 - i / 16) ** 2,
-                    z + arc * (0.19 - 0.142 * max(0, 1 - i / 12) ** 2),
+                v(width * sin(a), y + 0.33 * sin(a) ** 2 * (1 - t) ** 5, 0.655 + height * cos(a))
+            )
+        rows.append(row)
+    skin(b, rows, "skylight")
+    for edge in (rows[0], rows[-1], [r[0] for r in rows], [r[-1] for r in rows]):
+        b.tube(edge, 0.035, "champagne")
+    ridge = [
+        [
+            r[20] + v(x, 0, z)
+            for x, z in (
+                (-0.067, -0.008),
+                (-0.056, 0.022),
+                (0, 0.03),
+                (0.056, 0.022),
+                (0.067, -0.008),
+            )
+        ]
+        for r in rows
+    ]
+    skin(b, ridge, "nacre")
+    for j in (0, -1):
+        b.tube([r[j] for r in ridge], 0.009, "champagne")
+    for side in (-1, 1):
+        b.tube([v(side * 1.32, y, 0.659) for y in (-1.6, 0, 1.72)], 0.025, "champagne")
+    for y in (-0.6, 1.0):
+        b.box((0, y, 2.296), (0.064, 0.34, 0.024), "glow", 0.025, 0.008)
+
+
+def lounge(b):
+    # Sweep the cushion and piping together so the seams follow the same radius.
+    def arc(radius, z):
+        return [
+            v(radius * cos(a), 2.65 + radius * sin(a), z)
+            for a in (pi * (i / 56 - 0.06) for i in range(64))
+        ]
+
+    for finish, profile in (
+        ("champagne", [(0.73, 0.63), (0.73, 0.91), (1.19, 0.91), (1.19, 0.63)]),
+        (
+            "cognac",
+            [
+                (0.72, 0.9),
+                (0.68, 0.94),
+                (0.68, 1.02),
+                (0.73, 1.06),
+                (1.03, 1.06),
+                (1.08, 1.33),
+                (1.12, 1.38),
+                (1.2, 1.38),
+                (1.24, 1.34),
+                (1.24, 0.95),
+                (1.19, 0.9),
+            ],
+        ),
+    ):
+        rows = list(zip(*(arc(r, z) for r, z in profile), strict=True))
+        b.stack(rows[1:-1] if finish == "champagne" else rows, finish)
+    for r, z in ((0.69, 1.04), (1.095, 1.355)):
+        b.tube(arc(r, z), 0.009, "welt")
+    rail = arc(1.335, 1.455)
+    b.tube(rail, 0.032, "champagne", n=12)
+    for p in rail[::9]:
+        b.rod((p.x, p.y, 0.61), p, 0.022, "champagne")
+
+
+WHEEL = (-0.48, -1.415, 1.365)
+LEVER = (-0.849, -1.39, 1.025)
+BUTTONS = (0.25, 0.065, -0.12)
+
+
+def helm(b):
+    # The shoulder continues over the throttle pedestal under the side glass.
+    sections = []
+    for i in range(65):
+        u = i / 32 - 1
+        x = u * 1.04
+        shoulder = max(0, (abs(u) - 0.35) / 0.65)
+        z = 1.015 + 0.112 * sin(pi * shoulder) ** 2 + 0.031 * shoulder
+        y = -1.704 + 0.114 * shoulder**2 - 0.038 * shoulder**8
+        sections.append(
+            [
+                v(x, a, h)
+                for a, h in (
+                    (-2.05, 0.72),
+                    (-2.05, 1.075),
+                    (-1.88, z + 0.113),
+                    (y, z + 0.094),
+                    (y + 0.048, z + 0.046),
+                    (y + 0.052, z + 0.015),
+                    (y + 0.032, z - 0.013),
+                    (y - 0.082, z - 0.13),
+                    (-1.935, 0.72),
+                    (-2.05, 0.72),
                 )
+            ]
+        )
+    skin(b, sections, "nacre", True)
+    # A continuous padded brow ties the two display bezels into the coamings.
+    for side, start in ((1, 0.454), (-1, 0.68)):
+        top = 1.472 if side > 0 else 1.598
+        edge = bezier(
+            (side * start, -1.84, top),
+            (side * (start + 0.11), -1.855, top + 0.004),
+            (side * 0.852, -1.91, 1.155),
+            (side * 1.012, -1.864, 1.104),
+            28,
+        )
+        brow = []
+        for p in edge:
+            crest = p.z + 0.013
+            foot = 1.018
+            brow.append(
+                [
+                    v(p.x, py, height)
+                    for py, height in (
+                        (p.y - 0.085, foot),
+                        (p.y - 0.085, crest - 0.04),
+                        (p.y - 0.053, crest),
+                        (p.y + 0.046, crest),
+                        (p.y + 0.083, crest - 0.016),
+                        (p.y + 0.094, crest - 0.046),
+                        (p.y + 0.094, foot),
+                    )
+                ]
             )
-        roof.append(row)
-    skin(b, roof[:14], "glass")
-    skin(b, roof[13:], "skylight")
-    for i in (0, 13, 22, 32, 36):
-        b.tube(roof[i], 0.026 if i in (0, 13, 36) else 0.015, "champagne" if i != 22 else "silver")
-    for s in (-1, 1):
-        path = [v(s * p.x, p.y, p.z) for p in spine]
-        # Flattened structural ribbon with a gold lip on both edges.
-        rows = []
-        for i, p in enumerate(path):
-            tangent = (path[min(48, i + 1)] - path[max(0, i - 1)]).normalized()
-            width = 0.042 + 0.065 * max(0, 1 - i / 16) ** 0.5 + 0.108 * (max(0, i - 32) / 16) ** 0.7
-            d = v(0, -tangent.z, tangent.y) * width
-            h = v(s * 0.043, 0, 0)
-            rows.append(
-                [p + d, p + d * 0.82 + h, p + h * 1.13, p - d * 0.82 + h, p - d, p - h, p + d]
-            )
-        skin(b, rows, "champagne", s < 0)
-        b.tube([r[4] for r in rows], 0.014, "obsidian")
-        b.tube([r[0] for r in rows], 0.012, "nacre")
-        b.rod((s * 1.265, 0.38, 0.64), path[22], 0.031, "champagne")
-        for i in (19, 25):
-            b.tube(
-                bezier((s * 1.25, 0.38, 1.53), (s * 1.24, 0.38, 1.96), path[i], path[i]),
-                0.016,
-                "champagne",
-            )
-        for y in (-1.54, 1.38):
-            b.tube(
-                bezier(
-                    (s * 1.38, y - 0.61, 0.66),
-                    (s * 1.43, y - 0.61, 0.96),
-                    (s * 1.43, y + 0.61, 0.96),
-                    (s * 1.38, y + 0.61, 0.66),
-                ),
-                0.021,
-                "champagne",
-            )
+        skin(b, brow, "espresso", side > 0)
+        b.tube([r[4] for r in brow], 0.006, "champagne")
+        b.tube([r[3] for r in brow], 0.003, "cognac")
+    for row in (sections[0], sections[-1]):
+        face = tuple(range(len(row) - 1))
+        b.add(row[:-1], [face if row is sections[0] else face[::-1]], "nacre")
+    b.tube([r[5] for r in sections], 0.006, "ice")
+    b.tube([r[6] for r in sections], 0.009, "champagne")
+    b.box((0, -1.974, 0.796), (1.72, 0.19, 0.311), "obsidian", 0.075, 0.036)
+    b.box((0, -1.797, 0.924), (1.72, 0.226, 0.09), "espresso", 0.087, 0.036, n=5)
+    b.rod((-0.775, -1.692, 0.896), (0.775, -1.692, 0.896), 0.006, "ambient")
+    b.rod((-0.81, -1.865, 0.687), (0.81, -1.865, 0.687), 0.008, "ambient")
+    # Recessed chart and instrument glass. The player supplies the live faces.
+    for x, y, z, w, h in (
+        (0.105, -1.778, 1.311, 0.673, 0.277),
+        (-0.48, -1.802, 1.535, 0.366, 0.142),
+    ):
+        b.panel((x, y - 0.077, z), (w + 0.081, 0.149, h + 0.099), "espresso", 0.066, 0.026, n=6)
+        b.panel((x, y, z), (w + 0.052, 0.017, h + 0.051), "champagne", 0.033, 0.007, n=6)
+        b.panel((x, y + 0.009, z), (w + 0.039, 0.013, h + 0.038), "obsidian", 0.026, 0.006, n=6)
+    for x, y, z in ((0.105, -1.778, 1.311), (-0.48, -1.802, 1.535)):
+        width = 0.335 if x > 0 else 0.184
+        h = 0.191 if x > 0 else 0.123
         b.tube(
             bezier(
-                (s * 1.24, -2.68, 0.595),
-                (s * 1.44, -1.41, 0.827),
-                (s * 1.37, 1.96, 0.588),
-                (s * 1.35, 3.54, 0.897),
+                (x - width, y - 0.032, z + h - 0.022),
+                (x - width * 0.68, y - 0.056, z + h + 0.013),
+                (x + width * 0.68, y - 0.056, z + h + 0.013),
+                (x + width, y - 0.032, z + h - 0.022),
                 24,
             ),
-            0.044,
+            0.016,
+            "espresso",
+        )
+    b.panel((-0.48, -1.84, 1.258), (0.455, 0.202, 0.391), "obsidian", 0.075, 0.026)
+    b.panel((0.07, -1.73, 1.108), (0.62, 0.127, 0.139), "obsidian", 0.043, 0.022)
+    for j, x in enumerate(BUTTONS):
+        b.rod((x, -1.69, 1.11), (x, -1.641, 1.11), 0.048, "champagne", n=28)
+        b.rod((x, -1.642, 1.11), (x, -1.635, 1.11), 0.041, "grip", n=28)
+
+        def mark(a, c, x=x):
+            b.rod(
+                (x + a[0], -1.632, 1.11 + a[1]),
+                (x + c[0], -1.632, 1.11 + c[1]),
+                0.0025,
+                "ivory",
+                n=6,
+            )
+
+        if j == 0:
+            b.tube(
+                [
+                    v(x + 0.019 * sin(t), -1.632, 1.11 + 0.019 * cos(t))
+                    for t in (0.62 + k * (tau - 1.24) / 24 for k in range(25))
+                ],
+                0.0025,
+                "ivory",
+            )
+            mark((0, 0.004), (0, 0.024))
+        elif j == 1:
+            for side in (-1, 1):
+                mark((0, 0.023), (side * 0.019, -0.017))
+                mark((0, -0.009), (side * 0.019, -0.017))
+        else:
+            for k in range(8):
+                a = k * pi / 4
+                mark((0.011 * cos(a), 0.011 * sin(a)), (0.023 * cos(a), 0.023 * sin(a)))
+    b.rod((-0.48, -1.78, 1.248), WHEEL, 0.043, "champagne")
+    b.rod((-0.48, -1.76, 1.254), (-0.48, -1.58, 1.312), 0.071, "grip", n=24)
+    b.rod((-0.48, -1.598, 1.306), (-0.48, -1.576, 1.313), 0.073, "champagne", n=24)
+    b.box((-0.849, -1.391, 0.84), (0.274, 0.671, 0.41), "nacre", 0.112, 0.036, n=6)
+    b.box((-0.849, -1.38, 1.048), (0.242, 0.533, 0.033), "cognac", 0.106, 0.014, n=6)
+    b.box((-0.849, -1.39, 1.066), (0.117, 0.36, 0.018), "obsidian", 0.05, 0.008)
+    for k in range(-3, 4):
+        b.box(
+            (-0.769, -1.39 + 0.041 * k, 1.068), (0.023 if not k else 0.013, 0.004, 0.004), "ambient"
+        )
+
+
+def wheel(b):
+    # Local +Y is the steering shaft. Flatten the lower rim for knee room.
+    rim = []
+    for i in range(81):
+        a = tau * i / 80
+        rim.append(v(0.164 * cos(a), 0, max(-0.129, 0.161 * sin(a))))
+    b.tube(rim, 0.022, "grip", n=14)
+    b.tube([p * 0.89 for p in rim], 0.005, "champagne")
+    for x, z in ((-0.158, 0.016), (0.158, 0.016), (-0.073, -0.128), (0.073, -0.128)):
+        b.beam((0, -0.016, 0), (x, 0, z), 0.036, 0.029, "champagne", r=0.009, bv=0.004)
+    b.rod((0, -0.053, 0), (0, 0.025, 0), 0.071, "champagne", n=40)
+    b.rod((0, 0.024, 0), (0, 0.029, 0), 0.063, "espresso", n=40)
+    for k in (-1, 1):
+        b.tube(
+            bezier(
+                (-0.035, 0.031, 0.006 * k),
+                (-0.006, 0.031, 0.023 * k),
+                (0.006, 0.031, -0.023 * k),
+                (0.035, 0.031, 0.006 * k),
+            ),
+            0.0024,
             "champagne",
         )
 
 
-def halo(b):
-    center = (0, 3.55, 1.885)
-    # Radial profile of the open housing, from the front bevel to the aft lip.
-    for mat, profile in (
-        (
-            "champagne",
-            [
-                (-0.177, 1.172),
-                (-0.203, 1.204),
-                (-0.203, 1.317),
-                (-0.17, 1.365),
-                (-0.111, 1.392),
-                (0.111, 1.392),
-                (0.17, 1.365),
-                (0.203, 1.317),
-                (0.203, 1.204),
-                (0.177, 1.172),
-            ],
-        ),
-        (
-            "obsidian",
-            [
-                (0.177, 1.172),
-                (0.145, 1.121),
-                (0.105, 1.097),
-                (-0.105, 1.097),
-                (-0.145, 1.121),
-                (-0.177, 1.172),
-            ],
-        ),
-        ("nacre", [(-0.091, 1.39), (-0.079, 1.4), (0.079, 1.4), (0.091, 1.39)]),
-    ):
-        b.lathe(center, profile, mat, n=96, rot=RXN, caps=False)
-    for s in (-1, 1):
-        for r, y, radius, key in (
-            (1.103, 0.102, 0.019, "ice"),
-            (1.33, 0.195, 0.018, "obsidian"),
-            (1.305, 0.204, 0.007, "waylight"),
-            (1.21, 0.201, 0.012, "nacre"),
-        ):
-            b.tube(
-                [
-                    v(r * cos(i * tau / 96), center[1] + s * y, center[2] + r * sin(i * tau / 96))
-                    for i in range(97)
-                ],
-                radius,
-                key,
-                n=6,
-            )
-        # A flared shoulder blends each side of the annulus into the transom.
-        rings = []
-        for i in range(17):
-            t = i / 16
-            u = (1 - t) ** 3
-            x = 1.303 - 0.218 * (1 - t) ** 2
-            rings.append(
-                [
-                    v(
-                        s * x + (0.087 + 0.464 * u) * cos(a * tau / 24),
-                        3.55 + (0.148 + 0.427 * u) * sin(a * tau / 24),
-                        0.55 + t * 1.25,
-                    )
-                    for a in range(24)
-                ]
-            )
-        skin(b, [row + [row[0]] for row in rings], "nacre")
+def throttle(b):
+    b.rod((0, 0, 0), (0, 0, 0.211), 0.016, "champagne", n=20)
+    b.box((0, 0, 0.22), (0.139, 0.068, 0.046), "champagne", 0.033, 0.018, n=6)
+    b.box((0, 0, 0.242), (0.13, 0.061, 0.019), "espresso", 0.029, 0.009, n=6)
 
 
 def armchair(b):
@@ -284,12 +393,33 @@ def armchair(b):
 def launch(b):
     for side in (-1, 1):
         hull(b, side)
-    b.box((0, 0.536, 0.505), (2.62, 7.126, 0.201), "champagne", 0.612, 0.048, n=8)
-    b.box((0, 0.535, 0.603), (2.5, 7.098, 0.047), "obsidian", 0.581, 0.021, n=7)
+    # The foredeck curls down into the tunnel between the stems.
+    apron = []
+    for i in range(-32, 33):
+        x = i / 32
+        y = -3.08 - 0.35 * x * x
+        z = 0.41 - 0.25 * x * x
+        apron.append(
+            [
+                v(x * 1.14, py, pz)
+                for py, pz in (
+                    (-2.55, 0.644),
+                    (y + 0.15, 0.65 - 0.13 * x * x),
+                    (y, 0.61 - 0.18 * x * x),
+                    (y - 0.03, z + 0.08),
+                    (y, z),
+                    (-2.54, z),
+                )
+            ]
+        )
+    skin(b, apron, "nacre")
+    b.tube([r[2] for r in apron], 0.012, "champagne")
+    b.box((0, 0.716, 0.505), (2.76, 6.766, 0.201), "nacre", 0.37, 0.048, n=8)
+    b.box((0, 0.71, 0.603), (2.5, 6.748, 0.047), "obsidian", 0.581, 0.021, n=7)
     for i in range(-8, 9):
-        length = 7.046 - 0.81 * (abs(i) / 8) ** 8
+        length = 6.69 - 0.81 * (abs(i) / 8) ** 8
         b.box(
-            (i * 0.147, 0.535, 0.629),
+            (i * 0.147, 0.71, 0.629),
             (0.143, length, 0.026),
             "wood" if i % 3 else "beam",
             0.012,
@@ -299,19 +429,9 @@ def launch(b):
     b.panel((0, 4.104, 0.551), (1.486, 0.078, 0.171), "nacre", 0.081, 0.021)
     b.panel((0, 4.143, 0.512), (1.306, 0.019, 0.038), "champagne", 0.019, 0.008)
     cabin(b)
-    halo(b)
-    for j, y in enumerate((-0.775, 0.565, 1.858)):
-        for s in (-1, 1):
-            with b.at((s * 0.68, y, 1.026)):
+    lounge(b)
+    helm(b)
+    for y in (-0.92, 0.145, 1.21):
+        for side in (-1, 1):
+            with b.at((side * 0.57, y, 1.026)):
                 armchair(b)
-                if (s, j) != (1, 1):
-                    passenger(
-                        b, (0.32, -0.37, 0.86)[j] * s, "champagne" if j != 1 else "lagoon", j == 1
-                    )
-    for y in (-0.16, 1.177):
-        for z, r, h, key in (
-            (0.678, 0.084, 0.074, "champagne"),
-            (0.797, 0.056, 0.181, "glow"),
-            (0.901, 0.074, 0.029, "champagne"),
-        ):
-            b.cyl((0, y, z), r, h, key, n=12, b=0.009)

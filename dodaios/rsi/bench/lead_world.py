@@ -7,12 +7,13 @@ only when everything a replay needs is there and paid for the right way:
 * a recorded lead turn: the newest one names the lead's CLI, model and effort
   and its chat, whose tool list the replay offers;
 * the lead runs on a CLI that has a replay (:data:`CLIS`: Claude Code and
-  Codex). When it runs on one that has none, the round replays on a stand-in:
-  the CLI, model and effort of the newest recorded turn on a CLI that has a
-  replay (:func:`_replayed_turn`). Both arms of a comparison then run on that
-  stand-in, so a pair stays on one model; what is learned there applies to the
-  lead on any CLI, which the stand-in does not prove (``Built.stand_in`` says
-  so in the round's report);
+  Codex). When it runs on one that has none, or its own cannot be used tonight
+  (not ready, or a usage window of its plan is 80 % full), the round replays on
+  a stand-in: the CLI, model and effort of the newest recorded turn on another
+  CLI that has a replay, is ready and has room (:func:`_candidates`). Both arms
+  of a comparison then run on that stand-in, so a pair stays on one model; what
+  is learned there applies to the lead on any CLI, which the stand-in does not
+  prove (``Built.stand_in`` says so in the round's report);
 * the CLI is signed in to its plan and no API key reaches it (it would bill
   that key per token instead), and the plan is not cooling down after a limit.
   On Codex the login file itself must say that only the plan can be billed
@@ -45,7 +46,7 @@ from typing import Any, Final
 
 from dodaios.core.paths import replay_workspace_dir
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
-from dodaios.rsi.budget import CEILING_CALLS, REPLAY_CALLS, Budget, plan_usage
+from dodaios.rsi.budget import CEILING_CALLS, FULL_PERCENT, REPLAY_CALLS, Budget, plan_usage
 
 from . import brief_world
 from .brief_replay import BriefWorld
@@ -203,31 +204,33 @@ def build(
     newest = turns.turns(limit=1)
     if not newest:
         return Built(None, "no lead turn is on record yet")
-    lead = _replayed_turn(newest[0], turns)
-    cli = CLIS.get(lead.cli) if lead is not None else None
-    if lead is None or cli is None:
+    candidates = _candidates(newest[0], turns)
+    if not candidates:
         return Built(None, f"no replay for the lead's CLI ({newest[0].cli}) yet")
-    stand_in = ""
-    if lead.cli != newest[0].cli:
-        stand_in = (
-            f"the lead runs on {newest[0].cli}, which has no replay yet; "
-            f"replayed on {lead.cli} ({lead.model or 'its default model'}) instead"
-        )
     if getattr(sys, "frozen", False):
         return Built(None, "this build cannot start the replay's tool server")
-    try:
-        from dodaios.agent_chat.runner_cli import (
-            SILENT_TURN_REMINDER_ENV,
-            _account_env,  # noqa: PLC2701 - the lead's own account environment
-        )
+    from dodaios.agent_chat.runner_cli import SILENT_TURN_REMINDER_ENV
 
-        env = _account_env(cli.account)
-        prefix = cli.prefix()
-    except Exception as exc:  # broad-except: no CLI or no account: no replay tonight
-        return Built(None, f"the lead's CLI cannot start: {type(exc).__name__}")
-    unfit = cli.unfit(prefix, env)
-    if unfit:
-        return Built(None, unfit)
+    tried: list[tuple[str, str]] = []
+    for lead in candidates:
+        cli = CLIS[lead.cli]
+        found = _ready(cli)
+        if isinstance(found, str):
+            tried.append((lead.cli, found))
+            continue
+        env, prefix = found
+        break
+    else:
+        if len(tried) == 1:
+            return Built(None, tried[0][1])
+        return Built(None, "; ".join(f"{name}: {why}" for name, why in tried))
+    stand_in = ""
+    if lead.cli != newest[0].cli:
+        own = dict(tried).get(newest[0].cli, "which has no replay yet")
+        stand_in = (
+            f"the lead runs on {newest[0].cli}, {own}; "
+            f"replayed on {lead.cli} ({lead.model or 'its default model'}) instead"
+        )
     try:
         rows = _tool_rows(lead.session_id, loop)
     except Exception:  # broad-except: without the tool list a replay would offer other tools
@@ -285,16 +288,41 @@ def build(
 _STAND_IN_TURNS: Final = 500
 
 
-def _replayed_turn(newest: Any, turns: Any) -> Any | None:
-    """The turn whose CLI, model and effort the round replays on; ``None``: there is none.
+def _candidates(newest: Any, turns: Any) -> list[Any]:
+    """The turns whose CLI, model and effort a round may replay on, in the order it tries them.
 
-    The lead's own (``newest``) when its CLI has a replay; else the newest recorded
-    turn on a CLI that has one. A CLI the lead no longer uses still has to pass every
-    check of :func:`build` (signed in to its plan, no key, its switches working).
+    The lead's own (``newest``) first when its CLI has a replay; then, for every
+    other CLI that has one, its newest recorded turn, newest first.
     """
-    if newest.cli in CLIS:
-        return newest
+    found = [newest] if newest.cli in CLIS else []
+    seen = {newest.cli}
     for turn in turns.turns(limit=_STAND_IN_TURNS):
-        if turn.cli in CLIS:
-            return turn
-    return None
+        if turn.cli in CLIS and turn.cli not in seen:
+            seen.add(turn.cli)
+            found.append(turn)
+    return found
+
+
+def _ready(cli: LeadCli) -> tuple[dict[str, str], list[str]] | str:
+    """The CLI's environment and how it is started; or why it cannot be used tonight.
+
+    Ready means: it starts, passes its own checks (:attr:`LeadCli.unfit`), and no
+    usage window of its plan is :data:`~dodaios.rsi.budget.FULL_PERCENT` full (a
+    plan whose windows cannot be read is not counted as full: the fixed caps apply).
+    """
+    try:
+        from dodaios.agent_chat.runner_cli import (
+            _account_env,  # noqa: PLC2701 - the lead's own account environment
+        )
+
+        env = _account_env(cli.account)
+        prefix = cli.prefix()
+    except Exception as exc:  # broad-except: no CLI or no account: no replay on it tonight
+        return f"the lead's CLI cannot start: {type(exc).__name__}"
+    unfit = cli.unfit(prefix, env)
+    if unfit:
+        return unfit
+    windows = plan_usage(cli.account) or {}
+    if any(percent >= FULL_PERCENT for percent in windows.values()):
+        return f"a usage window of its plan is {FULL_PERCENT:.0f} % full"
+    return env, prefix

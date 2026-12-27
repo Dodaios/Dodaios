@@ -19,6 +19,7 @@ from dodaios.agent_chat.permissions import (
 )
 from dodaios.agent_chat.runner_cli.base import (
     _PREPARED_MODELS,
+    _REMOTE_PLANNING,
     CLI_BINARIES,
     CliPlan,
     CliUnavailable,
@@ -35,6 +36,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields, terminal_fields
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
     normalize_usage,
@@ -310,7 +312,12 @@ def plan_agy(
             argv += ["--dangerously-skip-permissions"]
         if mode == "accept-edits":
             argv += ["--mode", "accept-edits"]
-    argv += agy_model_args(model, effort, _rc._agy_catalog_cached(), live=_agy_catalog_is_live())
+    # A local catalog cannot replace a model selected for a different host.
+    remote = cloud or _REMOTE_PLANNING.get()
+    argv += agy_model_args(
+        model, effort, None if remote else _rc._agy_catalog_cached(),
+        live=not remote and _agy_catalog_is_live(),
+    )
     if resume:
         argv += ["--conversation", resume]
     env = dodaios_harness.apply_env(_rc._account_env("antigravity"))
@@ -476,6 +483,7 @@ def _ask_agy(argv: list[str], env: dict[str, str], timeout_s: float) -> list[dic
 class _AgyState:
     turn_id: str
     model: str = ""
+    terminals: TerminalActivity = field(default_factory=TerminalActivity, init=False)
     vendor_session: str | None = None
     status: str = "done"
     error: str | None = None
@@ -650,8 +658,21 @@ def _agy_tool_events(
             # Antigravity's invoke_subagent always runs asynchronously in the background.
             bg = True if name.strip().lower() == "invoke_subagent" else None
             out.append(make_subagent_started(st.turn_id, call_id, params, background=bg))
+    terminal = name.lower() in {"run_command", "run_terminal_command", "bash", "shell"}
     if state in {"DONE", "ERROR", "CANCELED", "INVALID", "HALTED"}:
-        out.extend(_agy_tool_finish(su, info, params, idx, call_id, state, st))
+        st.terminals.clear(call_id)
+        finished = _agy_tool_finish(su, info, params, idx, call_id, state, st)
+        if terminal:
+            finished[0]["payload"].update(exit_fields(info.get("exit_code")))
+            finished[0]["payload"].update(terminal_fields({"status": state, **info}))
+        out.extend(finished)
+    elif terminal:
+        out.extend(
+            st.terminals.preview(
+                st.turn_id, call_id, _content_text(info.get("output")),
+                metadata={"status": state, **info},
+            )
+        )
     return out
 
 

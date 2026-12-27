@@ -310,6 +310,7 @@ function OpenCard({
       data-enter={entered}
       data-target={target ? "" : undefined}
       data-testid="question-card"
+      data-card-ref={questionId}
       data-state="open"
       aria-labelledby={titleId}
       onKeyDown={onCardKeyDown}

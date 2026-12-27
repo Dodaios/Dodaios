@@ -19,22 +19,48 @@ import {
 import { cn } from "@/lib/utils";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { useT, fill, useDesk } from "./i18n";
+import {
+  elapsed,
+  lineAt,
+  liveUntil,
+  shellAt,
+  shellId,
+  studioTime,
+  usePlayback,
+  type ShellRow,
+} from "./playback";
+import type { DeskData, LiveDesk } from "./contract";
 
 const control =
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground";
 const fileRow = "flex h-7 min-w-0 items-center gap-1.5 pr-3 text-[13px]";
+
+/** Without a watched desk only the public program labels are known. */
+function publicRows(d: DeskData): (ShellRow & { stamp?: string })[] {
+  if (d.terminal?.length)
+    return d.terminal.slice(-6).map(({ label, ...row }) => ({ text: label, ...row }));
+  return d.shell && d.shell !== "Shell" ? [{ text: d.shell, state: d.shellState }] : [];
+}
+
+const Cursor = () => <span className="inline-block h-4 w-[7px] translate-y-[3px] bg-foreground/80" />;
+
 function DeskTerminal() {
+  const live = useDesk().live;
+  return live ? <LiveTerminal live={live} /> : <TerminalView rows={publicRows(useDesk())} />;
+}
+
+function LiveTerminal({ live }: { live: LiveDesk }) {
+  return (
+    <TerminalView rows={usePlayback(() => shellAt(live, studioTime()), shellId, liveUntil(live))} />
+  );
+}
+
+function TerminalView({ rows }: { rows: (ShellRow & { stamp?: string })[] }) {
   const d = useDesk(),
     t = useT(),
     words = d.words;
   const title = fill(t("ide_threads.terminal_n"), { number: 1 });
-  const command = d.shell === "Shell" ? "" : d.shell;
-  const history = d.terminal?.length
-    ? d.terminal.slice(-6)
-    : command
-      ? [{ label: command, state: d.shellState, stamp: "", exit: undefined }]
-      : [];
-  const busy = history.some((entry) => entry.state === "running");
+  const busy = rows.some((entry) => entry.state === "running" || entry.typing);
   // This is the visible part of a terminal. No protocol to launch a process,
   // send input, echo an argument, project the environment or replay stdout.
   return (
@@ -59,13 +85,35 @@ function DeskTerminal() {
           </button>
         </div>
       </div>
-      <div className="relative min-h-0 flex-1 overflow-hidden p-2.5 font-mono text-[13px] leading-5 text-foreground">
-        {history.map((entry, i) => (
-          <div className="flex min-w-0 items-center gap-2 leading-6" key={i}>
-            <span className="max-w-[30%] truncate text-accent">{d.project}</span>
+      <div
+        data-shell-input=""
+        className="relative flex min-h-0 flex-1 flex-col justify-end overflow-hidden p-2.5 font-mono text-[13px] leading-5 text-foreground"
+      >
+        {(d.passed > 0 || d.failed > 0) && (
+          <div className="mb-1 flex items-center gap-3 text-muted-foreground">
+            <span>{words.checks}</span>
+            <span className="text-success">
+              {d.passed} {words.done}
+            </span>
+            {d.failed > 0 && (
+              <span className="text-destructive">
+                {d.failed} {words.error}
+              </span>
+            )}
+          </div>
+        )}
+        {rows.map((entry, i) => (
+          <div className="flex min-w-0 shrink-0 items-start gap-2 py-0.5" key={i}>
+            <span className="max-w-[30%] shrink-0 truncate text-accent">{d.project}</span>
             <span className="text-muted-foreground">&gt;</span>
-            <span className="min-w-0 truncate">{entry.label}</span>
-            {entry.state === "running" && <span className="h-[17px] w-[7px] bg-foreground/75" />}
+            <span
+              data-testid={entry.typing ? "terminal-typing" : undefined}
+              className="line-clamp-4 min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]"
+            >
+              {entry.text}
+              {(entry.typing || entry.state === "running") && <Cursor />}
+              {entry.ghost && <span data-ghost="">{entry.ghost}</span>}
+            </span>
             <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
               {entry.exit !== undefined && <span>exit {entry.exit}</span>}
               {entry.state === "error" ? (
@@ -79,29 +127,70 @@ function DeskTerminal() {
             </span>
           </div>
         ))}
-        {(d.passed > 0 || d.failed > 0) && (
-          <div className="mt-1 flex items-center gap-3 text-muted-foreground">
-            <span>{words.checks}</span>
-            <span className="text-success">
-              {d.passed} {words.done}
-            </span>
-            {d.failed > 0 && (
-              <span className="text-destructive">
-                {d.failed} {words.error}
-              </span>
-            )}
-          </div>
-        )}
         {!busy && (
           <div data-testid="terminal-prompt" className="mt-2 flex items-center gap-2">
             <span className="max-w-[45%] truncate text-accent">{d.project}</span>
             <span className="text-muted-foreground">&gt;</span>
-            <span className="h-4 w-[7px] bg-foreground/80" />
+            <Cursor />
           </div>
         )}
       </div>
     </section>
   );
+}
+
+function SearchText({ live, empty }: { live?: LiveDesk; empty: string }) {
+  const step = live?.step?.kind === "find" ? live.step : null;
+  const { shown, ghost } = usePlayback(
+    () =>
+      step ? lineAt(step.text, step, elapsed(step.start)) : { shown: live?.search ?? "", ghost: "" },
+    (value) => value.shown + "\u0000" + value.ghost,
+    live ? liveUntil(live) : 0,
+  );
+  const text = shown || ghost || step;
+  return (
+    <span
+      data-search-input=""
+      className={cn(
+        "min-w-0 flex-1 truncate text-xs",
+        text ? "text-foreground" : "text-muted-foreground",
+      )}
+    >
+      {text ? shown : empty}
+      {step && <span className="ml-px inline-block h-3 w-px translate-y-0.5 bg-foreground" />}
+      <span data-ghost="">{ghost}</span>
+    </span>
+  );
+}
+
+function FileRows({ live }: { live?: LiveDesk }) {
+  const step = live?.step?.kind === "open" ? live.step : null;
+  const chosen = usePlayback(
+    () => !!step && elapsed(step.start) >= step.commit,
+    String,
+    live ? liveUntil(live) : 0,
+  );
+  const opened = step?.text || live?.opened;
+  const edited = live?.edit?.name;
+  const current = step ? (chosen ? step.text : edited) : edited || opened;
+  const rows = [
+    ...new Set([...(opened ? [opened] : []), ...(edited ? [edited] : []), ...(live?.paths ?? [])]),
+  ];
+  return rows.map((path) => (
+    <div
+      key={path}
+      role="treeitem"
+      data-opened-file={path === opened ? "" : undefined}
+      className={cn(
+        fileRow,
+        "pl-[30px]",
+        current === path ? "bg-accent/15 text-foreground-strong" : "text-foreground-secondary",
+      )}
+    >
+      <FileTypeIcon path={path} />
+      <span className="truncate">{path}</span>
+    </div>
+  ));
 }
 
 export function Inspector() {
@@ -114,7 +203,6 @@ export function Inspector() {
       ? d.words.artwork
       : d.words.viewport
     : t("ide_side_panel.tabs.files");
-  const paths = d.edit?.paths ?? [];
   return (
     <div
       data-testid="ide-side-panel"
@@ -186,29 +274,12 @@ export function Inspector() {
             <div className="flex items-center gap-1.5">
               <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5">
                 <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 bg-transparent text-xs text-muted-foreground">
-                  {t("ide_side_panel.explorer.filter")}
-                </span>
+                <SearchText live={d.live} empty={t("ide_side_panel.explorer.filter")} />
               </label>
             </div>
           </div>
           <div className="min-h-0 flex-1 overflow-hidden py-1" role="tree">
-            {paths.map((path) => (
-              <div
-                key={path}
-                role="treeitem"
-                className={cn(
-                  fileRow,
-                  "pl-[30px]",
-                  d.edit?.name === path
-                    ? "bg-accent/15 text-foreground-strong"
-                    : "text-foreground-secondary",
-                )}
-              >
-                <FileTypeIcon path={path} />
-                <span className="truncate">{path}</span>
-              </div>
-            ))}
+            <FileRows live={d.live} />
           </div>
         </section>
       )}

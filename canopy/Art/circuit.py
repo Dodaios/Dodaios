@@ -4,6 +4,7 @@ from math import sin, pi, tau
 from random import Random
 
 from stations_kit import xf, bezier
+from pavement import joint
 from redwood_land import (
     UP,
     SOIL,
@@ -86,6 +87,13 @@ def at(pt, d=0.0, dz=0.0):
     return pt[0] + pt[2] * d + UP * (level(d) + dz)
 
 
+def under_pit(q):
+    """Inside the paving of the pit lane, including its two end ramps."""
+    from redwood_racing import PIT_END, PIT_FALL
+
+    return q.y > BACK - 2 and abs(q.x) < PIT_END + PIT_FALL
+
+
 def lanes(b, path):
     distances = (
         -7.481,
@@ -112,7 +120,14 @@ def lanes(b, path):
             rows.append(
                 [at(pt, inner + 1.452 * cut if inner < -7.0 else inner), at(pt, outer)]
             )
-        strip(b, rows, key)
+        if inner < 7.0:
+            strip(b, rows, key)
+            continue
+        # The pit lane replaces the outer shoulder. Never pave it twice.
+        for i, row in enumerate(rows):
+            nxt = rows[(i + 1) % COUNT]
+            if not all(under_pit(q) for q in (*row, *nxt)):
+                strip(b, [row, nxt], key, open_loop=True)
     for sign in (-1, 1):
         for inner, outer, material, lift in (
             (5.09, 5.266, "white", 0.0036),
@@ -430,45 +445,8 @@ def stacks(b, tint):
         b.cyl((x, 0, 1.137), 0.146, 0.006, "ink", n=12)
 
 
-def pit_merge(b):
-    for sign in (-1, 1):
-        path = bezier(
-            (sign * 32.479, BACK + 7.13, 0),
-            (sign * 46.58, BACK + 7.13, 0),
-            (sign * 54.139, BACK + 3.474, 0),
-            (sign * 61.51, BACK - 4.609, 0),
-            24,
-        )
-        alignment = frames(path, False)
-        reverse = sign < 0
-        strip(
-            b,
-            [
-                [
-                    p + n * sign * d + UP * z
-                    for d, z in ((-3.533, -0.464), (0.003, -0.458), (3.962, -0.446))
-                ]
-                for p, _, n in alignment
-            ],
-            "runoff",
-            open_loop=True,
-            reverse=reverse,
-        )
-        strip(
-            b,
-            [
-                [p + n * sign * d + UP * (-0.439) for d in (-2.753, -2.62)]
-                for p, _, n in alignment
-            ],
-            "white",
-            open_loop=True,
-            reverse=reverse,
-        )
-
-
 def around_track(site, path):
     site.section("Outer restraint")
-    site.instance("Pit entry taper", xf(), pit_merge)
     for i, pt in enumerate(path):
         p, t, n = pt
         if abs(p.x) > 57.61 and p.y < 47.01 and i % 3 == 0:
@@ -637,7 +615,7 @@ def perimeter_lane(b, path):
     # Low-speed loop around the outside of the catch fence and past both stands.
     for i, pt in enumerate(path):
         nxt = path[(i + 1) % len(path)]
-        if pt[0].y > BACK - 0.03 and abs(pt[0].x) < 44.6:
+        if all(under_pit(p + n * 12.5) for p, _, n in (pt, nxt)):
             continue
 
         def piece(lo, hi, z, mat):
@@ -653,17 +631,40 @@ def perimeter_lane(b, path):
         piece(14.077, 14.173, -0.479, "white")
         if i % 5 < 2:
             piece(12.405, 12.489, -0.478, "white")
-        if pt[0].y < -12.6:
-            piece(14.245, 15.811, -0.489, "barrier")
-            piece(15.713, 15.781, -0.481, "white")
+        if abs(pt[0].y - 25.342) < 17.5 and abs(pt[0].x) > 55:
+            # Pave the sliver between the road and the grandstand forecourt.
+            rows = []
+            for p, _, n in (pt, nxt):
+                q = p + n * 14.234
+                edge = max(77.985, abs(q.x)) * (1 if q.x > 0 else -1)
+                rows.append([v(q.x, q.y, -0.483), v(edge, q.y, -0.4705)])
+            if all(abs(row[1].x - row[0].x) > 0.004 for row in rows):
+                strip(b, rows, "barrier", open_loop=True)
+        if max(-pt[0].y, -nxt[0].y) > 12.6:
+            # The footway widens from the road edge instead of starting square.
+            ends = [14.245 + 1.566 * ramp(12.6, 21.0, -row[0].y) for row in (pt, nxt)]
+            for inner, outer, z, key in (
+                (None, 0.0, -0.489, "barrier"),
+                (-0.098, -0.03, -0.481, "white"),
+            ):
+                rows = []
+                for (p, _, n), end in zip((pt, nxt), ends, strict=True):
+                    low = 14.245 if inner is None else max(14.18, end + inner)
+                    rows.append([p + n * d + UP * z for d in (low, end + outer)])
+                strip(b, rows, key, open_loop=True)
+
+
+def footways(path):
+    """The footway beside the service road starts at both corners."""
     for s in (-1, 1):
-        b.box(
-            (s * 42.436, 66.1, -0.479),
-            (6.453, 3.682, 0.053),
-            "pit macadam",
-            0.319,
-            0.008,
-            n=3,
+        p, _, n = min(
+            (row for row in path if row[0].x * s > 0),
+            key=lambda row: abs(row[0].y + 21),
+        )
+        q = p + n * 14.245
+        side = "East" if s > 0 else "West"
+        joint(
+            f"Footway at service road, {side}", q.x, q.y, -0.483, n, 3, reach=(2.4, 1.3)
         )
 
 
@@ -694,6 +695,8 @@ def direction_panel(b):
 def periphery(site, path):
     site.section("Service road")
     site.instance("Perimeter road", xf(), lambda b: perimeter_lane(b, path))
+    footways(path)
+    joint("Main entrance", 0, -25.16, -0.43, (0, 1), 7, steps=True, reach=(0.4, 0.5))
     for side in (-1, 1):
         for y in (-29.17, -25.241, -21.722):
             pt = min(

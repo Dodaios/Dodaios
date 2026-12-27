@@ -5,6 +5,7 @@ import { createAgentChatStore } from "@/store/agentChat";
 import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
 import { AgentTimeline } from "@/components/agentchat/AgentTimeline";
 import { runningTurn } from "@/components/agentchat/reduce";
+import { withOutbox } from "@/components/agentchat/outbox";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { keyOf, urlOf, useText, type Detail } from "./api";
 
@@ -22,6 +23,7 @@ export function ReviewChat({ pr }: { pr: Detail }) {
   });
   const [store] = useState(() => createAgentChatStore("agent", "pr-review", { voice: false }));
   const timeline = store((s) => s.timeline);
+  const outbox = store((s) => s.outbox);
   const busy = store((s) => s.busy);
   const error = store((s) => s.lastError || s.catalogError);
   const session = store((s) => s.activeSessionId);
@@ -50,10 +52,11 @@ export function ReviewChat({ pr }: { pr: Detail }) {
       if (mode) await store.getState().setDraft({ permissionMode: mode });
     }
     const question = value.trim();
+    setValue("");
     const context = urlOf(pr) + " · " + pr.headRefOid;
     const prompt = context + "\n" + t("readOnly") + "\n\n" + question;
     const result = await store.getState().send(prompt, [], [], (s) => conversations.set(id, s.session_id));
-    if (result === "sent") setValue("");
+    if (result === "failed") setValue((typed) => [question, typed].filter(Boolean).join("\n"));
   };
   return <AgentChatStoreProvider store={store}>
     <section className="cr-chat">
@@ -80,7 +83,7 @@ export function ReviewChat({ pr }: { pr: Detail }) {
         {catalog && !provider?.connected && !session && <p role="status">{t("noAgent")}</p>}
         <div className="max-h-[34vh] overflow-y-auto" ref={scroll.rootRef}>
           <div className="space-y-3" ref={scroll.contentRef}>
-            <AgentTimeline items={timeline.items} assistantName={provider?.label || t("agent")} providerLabel={(id) => store.getState().providerById(id)?.label || id} modelLabel={(_, model) => model} onDecide={store.getState().decide}/>
+            <AgentTimeline items={withOutbox(timeline.items, outbox, session)} assistantName={provider?.label || t("agent")} providerLabel={(id) => store.getState().providerById(id)?.label || id} modelLabel={(_, model) => model} onDecide={store.getState().decide}/>
           </div>
         </div>
         {error && <p className="text-sm text-destructive" role="alert">{error}</p>}

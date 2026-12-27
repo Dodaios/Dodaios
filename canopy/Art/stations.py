@@ -1,5 +1,6 @@
 """Canopy furniture and fabrication. Call build() from the Blender scene builder."""
 
+from guide import guide
 from stations_home import offices
 from stations_kit import Shop
 from stations_model import modeling
@@ -12,3 +13,4 @@ def build():
     offices(shop)
     modeling(shop)
     printworks(shop)
+    guide(shop)

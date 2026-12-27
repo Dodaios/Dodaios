@@ -4,6 +4,10 @@ A coding agent that Dodaios starts gets one thing from the conversation it came
 out of: the brief. This page says what happens to a brief between the moment
 someone asks for work and the moment the result comes back.
 
+For direct coding messages see [Engineering briefs](engineering-briefs.md).
+That page covers automatic advice, opt-in research, repository evidence and
+how to reproduce the comparison. The following sections describe handoffs.
+
 Four places write briefs for coding agents: the assistant in its chat, the
 voice model in a call, the composer that turns a spoken sentence into a prompt
 for a terminal pane, and a society agent that opens a coding thread. All four
@@ -164,7 +168,8 @@ recorded, and never sent back.
 
 ## What the agent receives
 
-The writer's brief is not changed. Around it:
+The assignment stays intact. A thin order can receive optional technical
+advice and a concrete check separate from its acceptance ticket.
 
 - **The order of its parts** follows the receiving model: outcome first for
   most, long context first and the task last where the vendor says so.
@@ -285,6 +290,7 @@ brief must still come back with the right findings, and a good one must pass.
 | Key | Default | What it does |
 |---|---|---|
 | `check` | `"revise"` | `revise`: a brief with a fault goes back once. `note`: checked and recorded, never sent back. `off`: every brief goes out exactly as written; nothing is looked up, assembled or recorded. |
+| `direct_mode` | `"auto"` | For direct coding chat choose `auto`, `local`, `research` or `off`. See [writer selection and data sharing](engineering-briefs.md#how-to-use-it). |
 | `auto_effort` | `true` | Pick the effort from the job when none was named. |
 | `standing_rules` | `true` | Give an agent the standing rules once. |
 | `lead_answers_questions` | `true` | Let the assistant answer a coding thread's question. |
@@ -299,5 +305,6 @@ brief must still come back with the right findings, and a good one must pass.
   describe the wrong problem.
 - It does not check terminal panes after the fact: the done-when check covers
   chat threads, where the app has the agent's record of tool calls.
-- It does not learn by itself. The record and the report are there so a person
-  can change the rules on evidence.
+- The reference search can reuse an existing relevant test path from a
+  confirmed delivery in this checkout. It cannot certify the current change
+  from an earlier result or train a model from the chat history.

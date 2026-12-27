@@ -11,6 +11,8 @@ RAIL_Z = 10.25
 SEA = -3.48
 LAND = -0.347
 PORTAL = 183.0
+# Center, length and width of the road along the west side of the building.
+DOCK = (-49.864, -1.341, 60.361, 9.761)
 
 
 def put(mesh, at=None, yaw=0.0, scale=1.0, parent=None):
@@ -51,6 +53,12 @@ class Port(Studio):
         self.data.clear()
         self.fibres.clear()
         return mesh
+
+    def add(self, points, faces, key):
+        vertices, polygons, _ = self.mesh(key)
+        first = len(vertices)
+        vertices.extend(tuple(q) for q in points)
+        polygons.extend(tuple(first + i for i in face) for face in faces)
 
     def place(self, name, at=None, yaw=0.0, scale=1.0, parent=None):
         return put(self.asset(name), at, yaw, scale, parent)

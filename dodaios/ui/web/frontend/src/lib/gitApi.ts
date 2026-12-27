@@ -278,6 +278,10 @@ export function cloneGitHubRepo(repo: string): Promise<GitHubClone> {
   return post<GitHubClone>("/github/clone", { repo });
 }
 
+export function startProject(source: "new" | "url", value: string): Promise<{ folder: string }> {
+  return post("/projects", { source, value });
+}
+
 export interface GitHubBranches {
   connected: boolean;
   repo: string;

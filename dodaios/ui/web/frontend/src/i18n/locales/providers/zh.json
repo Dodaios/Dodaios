@@ -65,6 +65,7 @@
     "key_saved_toast": "{0} 密钥已保存，所有功能均可使用。",
     "key_removed_toast": "{0} 密钥已移除。",
     "key_format_warning": "这看起来像是 {0}，而不是 {1} 密钥。",
+    "gateway_model": "服务商默认模型。选择模型后会保存设置并运行测试，可能产生费用。",
     "key_test_label": "检查密钥",
     "key_test_hint": "使用此密钥发送一个简短请求。",
     "separate_agents": "智能体使用单独的密钥",

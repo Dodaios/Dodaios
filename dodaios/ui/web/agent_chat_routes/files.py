@@ -132,7 +132,8 @@ async def attach_files(
 def _attachment_rows(folder: str, found: list[Any]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for item in found:
-        row = item.to_dict()
+        # Each file says where it lies: a new thread can end up in a worktree without it.
+        row = {**item.to_dict(), "folder": folder}
         # An image still being read in the background tells the composer to
         # poll /attachments/analysis for the finished description.
         status, _reading = chat_attachments.pending_analysis(folder, item.reference)
@@ -355,10 +356,9 @@ async def _snapshot_events(
     return events, last
 
 
-async def _send_snapshot(
-    ws: WebSocket, svc: Any, session: Any, session_id: str, after: int
-) -> int | None:
+async def _send_snapshot(ws: WebSocket, svc: Any, session: Any, after: int) -> int | None:
     """Send the snapshot frame; return its last seq, or None when the stream ends here."""
+    session_id = session.session_id
     snapshot_data = await _snapshot_events(ws, svc, session, after)
     if snapshot_data is None:
         return None
@@ -374,6 +374,8 @@ async def _send_snapshot(
     d["running"] = _r._reported_running(svc, session_id)
     d["pending_approvals"] = svc.pending_approvals(session_id)
     d["pending_questions"] = svc.pending_questions(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
     # A long history can be many megabytes. Keep the same text frame as
     # send_json, without serializing every tool result on the serving loop.
     snapshot = await asyncio.to_thread(
@@ -383,6 +385,12 @@ async def _send_snapshot(
         ensure_ascii=False,
     )
     await ws.send_text(snapshot)
+    # A resumed cursor can already include the launch. Deliver tails as live
+    # frames, after all pages, without advancing the durable event sequence.
+    previews = getattr(svc.store, "tool_previews", None)
+    if d["running"] and previews is not None:
+        for event in await asyncio.to_thread(previews, session_id):
+            await ws.send_json({"type": "event", "event": event})
     return last_seq
 
 
@@ -421,7 +429,7 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
         ensure = getattr(svc, "ensure_remote_reattach", None)
         if callable(ensure):
             await ensure(session_id)
-        last_seq = await _send_snapshot(ws, svc, session, session_id, after)
+        last_seq = await _send_snapshot(ws, svc, session, after)
         if last_seq is None:
             return
 

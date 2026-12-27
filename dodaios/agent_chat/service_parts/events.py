@@ -171,6 +171,13 @@ class EventsMixin(_HostBase):
         return self._image_activity.apply(session_id, event)
 
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:
+        # Every runner's reply passes here, so no reader sees the raw block.
+        event, suggestion = _s.turn_prompts.take_next_message(event)
+        await self._deliver(session_id, event)
+        if suggestion is not None:
+            await self._deliver(session_id, suggestion)
+
+    async def _deliver(self, session_id: str, event: dict[str, Any]) -> None:
         # One delivery path for every runner. Normalize only finished receipts;
         # token deltas and voice-critical streaming never perform file I/O.
         owner = await self._event_vault_owner(session_id)
@@ -266,6 +273,10 @@ class EventsMixin(_HostBase):
                     self._finish_publication(session_id, await task)
                     raise
                 self._finish_publication(session_id, result)
+            elif event.get("kind") == "tool_output":
+                preview = await asyncio.to_thread(self.store.save_tool_preview, session_id, event)
+                if preview is not None:
+                    self._deliver_event(session_id, preview)
             elif _s.is_transient(event):
                 self._publish_event(session_id, event)
             else:
@@ -333,6 +344,10 @@ class EventsMixin(_HostBase):
             if run is not None and run.turn_id == finished_id:
                 run.finished = True
         self._deliver_event(session_id, stored)
+        if event.get("kind") == "turn_finished":
+            from dodaios.agent_chat import turn_file_report
+
+            turn_file_report.schedule(self, session_id, finished_id)
 
     def _deliver_event(self, session_id: str, stored: dict[str, Any]) -> None:
         """Hand a stored event to the listeners and the open chat sockets (on the loop)."""

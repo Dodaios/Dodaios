@@ -1,12 +1,17 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { openExternalUrl } from "@/lib/openExternal";
+import { usePullRequestPanelStore } from "@/store/idePullRequest";
 import { GitHubStatusBadge } from "./SessionGitHubBadge";
 import type { SessionGitHubStatus } from "./useSessionGitHub";
 import { PANE_BRAND } from "./terminalThemes";
 
 vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn().mockResolvedValue(true) }));
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); usePullRequestPanelStore.setState({ current: null }); });
+
+/** A pull request opens in the side panel's Pull request tab, never in a browser. */
+function expectPullRequestShown(repo: string, number: number) {
+  expect(usePullRequestPanelStore.getState().current).toEqual({ repo, number });
+}
 
 function status(extra: Partial<SessionGitHubStatus> = {}): SessionGitHubStatus {
   return {
@@ -68,11 +73,11 @@ describe("session GitHub link", () => {
     expect(card.querySelector("[title]")).toBeNull();
 
     fireEvent.click(screen.getByTestId("thread-pr-card-row-7"));
-    expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith("https://github.com/owner/repo/pull/7");
+    expectPullRequestShown("owner/repo", 7);
     expect(screen.queryByTestId("session-github-branches")).toBeNull();
   });
 
-  it.each(["draft", "open", "queued", "merged", "closed"] as const)("opens the %s pull request on click through the desktop browser bridge", (state) => {
+  it.each(["draft", "open", "queued", "merged", "closed"] as const)("opens the %s pull request in the Pull request tab on click", (state) => {
     const drag = vi.fn();
     render(<div onPointerDown={drag} onClick={drag}><GitHubStatusBadge status={status({ state })} appearance="dark" /></div>);
     const link = screen.getByRole("link", { name: /#7/ });
@@ -80,14 +85,14 @@ describe("session GitHub link", () => {
     fireEvent.pointerDown(link);
     fireEvent.click(link);
     expect(drag).not.toHaveBeenCalled();
-    expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith("https://github.com/owner/repo/pull/7");
+    expectPullRequestShown("owner/repo", 7);
   });
 
   it("opens the upstream pull request for a fork's branch", () => {
     render(<GitHubStatusBadge status={status({ repo: "contributor/fork",
       url: "https://github.com/upstream/project/pull/7" })} appearance="dark" />);
     fireEvent.click(screen.getByRole("link", { name: /#7/ }));
-    expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith("https://github.com/upstream/project/pull/7");
+    expectPullRequestShown("upstream/project", 7);
   });
 
   it.each(["https://github.com/", "https://github.com/owner/repo",
@@ -156,7 +161,7 @@ describe("a session with several pull requests", () => {
     fireEvent.pointerDown(screen.getByTestId("session-github-status"));
     fireEvent.click(screen.getByTestId("session-github-status"));
     fireEvent.click(screen.getByTestId("thread-pr-card-row-8"));
-    expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith("https://github.com/owner/repo/pull/8");
+    expectPullRequestShown("owner/repo", 8);
     expect(screen.queryByTestId("session-github-branches")).toBeNull();
     expect(drag).not.toHaveBeenCalled();
   });

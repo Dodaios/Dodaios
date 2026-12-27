@@ -37,10 +37,12 @@ import threading
 import uuid
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Final
 
 from dodaios.agent_chat import blob_offload, handoff_store, session_reader
+from dodaios.agent_chat.activity_recovery import ActivityRecovery, clean_preview
 from dodaios.agent_chat.devin_store import (
     DevinFolderTrust as DevinFolderTrust,
 )
@@ -517,6 +519,25 @@ class AgentChatStore(
             )
         self._migrate_devin_schema()
 
+    @cached_property
+    def _activity(self) -> ActivityRecovery:
+        return ActivityRecovery(self._conn)
+
+    def tool_previews(self, session_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return self._activity.read(session_id)
+
+    def save_tool_preview(self, session_id: str, event: dict[str, Any]) -> dict[str, Any] | None:
+        preview = clean_preview(event)
+        if preview is None:
+            return None
+        with self._lock:
+            try:
+                return preview if self._activity.save(session_id, preview) else None
+            except sqlite3.Error:
+                log.warning("agent chat: preview checkpoint unavailable", exc_info=True)
+                return preview
+
     def close(self) -> None:
         self._sessions.close()
         self._opening.close()
@@ -524,6 +545,12 @@ class AgentChatStore(
         self._history.close()
         self._voice.close()
         with self._lock:
+            recovery = self.__dict__.pop("_activity", None)
+            if recovery is not None:
+                try:
+                    recovery.flush()
+                except sqlite3.Error:
+                    log.warning("agent chat: preview flush failed", exc_info=True)
             self._conn.close()
 
     # --------------------------------------------------------- lead thread
@@ -1073,6 +1100,7 @@ class AgentChatStore(
             cur = self._conn.execute(
                 "DELETE FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
             )
+            self._activity.discard(session_id, "delete", {})
             freed = [
                 row[0]
                 for row in self._conn.execute(
@@ -1287,6 +1315,8 @@ class AgentChatStore(
             "VALUES (?, ?, ?, ?, ?)",
             (session_id, seq, ts_ms, kind, encoded),
         )
+        if kind in {"tool_result", "turn_finished", CLEARED_KIND}:
+            self._activity.discard(session_id, kind, payload)
         if kind in {"user_message", "agent_message"}:
             self._conn.execute(
                 "UPDATE agent_chat_sessions SET message_count = message_count + 1, "

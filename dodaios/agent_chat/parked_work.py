@@ -28,10 +28,11 @@ import importlib
 import logging
 import random
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Final
+from uuid import uuid4
 
 from dodaios.core.delegated_work import DelegatedWork, collect_delegated_work
 from dodaios.core.protocols import current_chat_turn
@@ -171,6 +172,9 @@ class ParkedWorkBoard:
         self._parked.setdefault(session_id, []).append(parked)
         gate.detached = True
         gate.on_change = lambda: self._save_parked(session_id, parked)
+        gate.on_pending_change = (
+            lambda pending: self._emit_wait(session_id, parked.turn_id, pending)
+        )
         self._save_parked(session_id, parked)
         # Started from the turn's own task, so the trusted turn identity that
         # late delegate registrations are checked against travels with it.
@@ -180,6 +184,84 @@ class ParkedWorkBoard:
         log.info(
             "agent chat %s: turn %s handed its seat over; %d delegate(s) continue",
             session_id, handle.turn_id, len(parked.names()),
+        )
+        return parked
+
+    def _attach_late_voice_work(
+        self,
+        session_id: str,
+        call_prefix: str,
+        label: str,
+        fresh: list[DelegatedWork],
+    ) -> ParkedWork | None:
+        for item in self._parked.get(session_id, ()):
+            if (
+                not item.reported
+                and item.turn_id.startswith(call_prefix)
+                and (not label or item.request == label)
+            ):
+                for work in fresh:
+                    item.gate.add(work)
+                log.info(
+                    "agent chat %s: attached %d late voice delegate(s) to %s",
+                    session_id, len(fresh), item.turn_id,
+                )
+                return item
+        return None
+
+    def carry_voice_work(
+        self,
+        session_id: str,
+        call_id: str,
+        works: Sequence[DelegatedWork],
+        *,
+        request: str = "",
+        original: str = "",
+    ) -> ParkedWork | None:
+        """Adopt delegated work spawned during a voice call so the chat follows up on it."""
+        session = self._service.store.get_session(session_id)
+        if session is None or not self.parks(session):
+            return None
+        existing_keys = {key for item in self._parked.get(session_id, ()) for key in item.gate.work}
+        fresh = [work for work in works if work.key and work.key not in existing_keys]
+        if not fresh:
+            return None
+
+        label = _short(request) or ", ".join(work.name for work in fresh if work.name)
+        call_prefix = f"voice:{call_id[:16]}:" if call_id else "voice:"
+        existing = self._attach_late_voice_work(session_id, call_prefix, label, fresh)
+        if existing is not None:
+            return existing
+
+        prompt_request = (
+            original.strip()
+            or request.strip()
+            or f"Task started during voice call ({label or 'background work'})"
+        )
+        turn_id = f"{call_prefix}{uuid4().hex[:8]}"
+        gate = DelegationWait(_stub(turn_id, session_id))
+        gate.detached = True
+        gate.original = prompt_request
+        for work in fresh:
+            gate.add(work)
+        parked = ParkedWork(
+            turn_id=turn_id,
+            request=label or "Voice call task",
+            original=prompt_request,
+            gate=gate,
+        )
+        self._parked.setdefault(session_id, []).append(parked)
+        gate.on_change = lambda: self._save_parked(session_id, parked)
+        gate.on_pending_change = (
+            lambda pending: self._emit_wait(session_id, parked.turn_id, pending)
+        )
+        self._save_parked(session_id, parked)
+        parked.task = asyncio.create_task(
+            self._carry(session_id, parked), name=f"voice-parked-{turn_id[:12]}"
+        )
+        log.info(
+            "agent chat %s: adopted %d delegate(s) from voice call %s (%s)",
+            session_id, len(fresh), call_id, ", ".join(parked.names()),
         )
         return parked
 
@@ -287,6 +369,9 @@ class ParkedWorkBoard:
         )
         self._parked.setdefault(session_id, []).append(parked)
         gate.on_change = lambda: self._save_parked(session_id, parked)
+        gate.on_pending_change = (
+            lambda pending: self._emit_wait(session_id, parked.turn_id, pending)
+        )
         parked.task = asyncio.create_task(
             self._carry(session_id, parked), name=f"chat-parked-{turn_id[:8]}"
         )
@@ -313,8 +398,23 @@ class ParkedWorkBoard:
     def running(self, session_id: str) -> list[ParkedWork]:
         return list(self._parked.get(session_id, ()))
 
+    def active_agents(self, session_id: str) -> dict[str, list[dict[str, str]]]:
+        """Live remaining delegates per parked turn_id (excluding reported waits)."""
+        out: dict[str, list[dict[str, str]]] = {}
+        for item in self.running(session_id):
+            if item.reported:
+                continue
+            remaining = [
+                {"id": key, "name": work.name}
+                for key, work in item.gate.work.items()
+                if key not in item.gate.delivered
+            ]
+            if remaining:
+                out[item.turn_id] = remaining
+        return out
+
     def stop(self, session_id: str) -> int:
-        """Drop the chat's background waits; the delegated work itself runs on.
+        """Drop the chat's waits and their owned plans. Independent jobs run on.
 
         Called when the chat is deleted, and for a stop pressed while no turn
         is running: then the waits are all there is to stop. A stop pressed
@@ -322,6 +422,7 @@ class ParkedWorkBoard:
         """
         parked = self._parked.pop(session_id, [])
         for item in parked:
+            item.gate.cancel_owned()
             item.gate.stop.set()
         self._drop(session_id)
         return len(parked)
@@ -343,6 +444,28 @@ class ParkedWorkBoard:
             "the person's message.\n" + "\n".join(lines) + "]"
         )
 
+    async def _emit_wait(
+        self, session_id: str, turn_id: str, pending: list[tuple[str, str]]
+    ) -> None:
+        """Broadcast updated remaining delegates for a parked turn."""
+        emit = getattr(self._service, "_emit", None)
+        if emit is None:
+            return
+        from .events import make_event
+
+        tasks = [name for _, name in pending]
+        agents = [{"id": key, "name": name} for key, name in pending]
+        try:
+            await emit(
+                session_id,
+                make_event(
+                    "background_wait",
+                    {"turn_id": turn_id, "tasks": tasks, "agents": agents},
+                ),
+            )
+        except Exception:  # broad-except: UI status update is best effort; wait continues
+            log.warning("agent chat %s: parked wait status not emitted", session_id, exc_info=True)
+
     async def _carry(self, session_id: str, parked: ParkedWork) -> None:
         try:
             if parked.reported:
@@ -358,9 +481,12 @@ class ParkedWorkBoard:
             else:
                 self._drop(session_id, parked.turn_id)
         except asyncio.CancelledError:
+            if parked.gate.stop.is_set():
+                await self._emit_wait(session_id, parked.turn_id, [])
             log.info("agent chat %s: background wait of %s stopped", session_id, parked.turn_id)
             raise
         except Exception:
+            await self._emit_wait(session_id, parked.turn_id, [])
             log.exception("agent chat %s: background wait of %s failed", session_id, parked.turn_id)
             await self._lost(session_id, parked)
         finally:

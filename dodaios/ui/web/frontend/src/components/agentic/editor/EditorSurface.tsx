@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { Loader2 } from "lucide-react";
 
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useCodeEditorStore, type EditorTab } from "@/store/codeEditor";
-import { languageFor, loadFile, loadHead, loadHeadText, modelOf, rememberViewState, viewStateOf } from "./editorModels";
+import { useDebugGutter } from "./debugGutter";
+import { hydrateFileSync, languageFor, loadFile, loadHead, loadHeadText, modelOf, rememberViewState, viewStateOf } from "./editorModels";
 import { gutterChanges } from "./lineDiff";
-import { EDITOR_OPTIONS, applyTheme, monaco } from "./monacoRuntime";
+import { EDITOR_OPTIONS, applyTheme, forceTokenizeVisible, monaco } from "./monacoRuntime";
 import { renderKindOf } from "./fileKinds";
 import { ExtractedPreview, MediaViewer, Notice, RenderedPreview } from "./FileViewers";
 import { followColumnCount } from "./followLayout";
@@ -116,11 +117,9 @@ export default function EditorSurface({
   const showRendered = ready && Boolean(renderKind) && (tab.mode === "rendered" || (rendered && tab.mode === "edit"));
   const following = follow && ready && tab.mode === "edit" && !showRendered;
 
-  // Follow the app's light/dark switch. Watching the class on <html> (not a
-  // prop) matters: the theme provider repaints the document in its own effect,
-  // which runs after this component's, so a prop-driven re-read would still see
-  // the previous theme's colours.
-  useEffect(() => {
+  // Follow the app's light/dark switch synchronously before paint so Monaco never
+  // flashes its default light theme in dark mode.
+  useLayoutEffect(() => {
     const root = document.documentElement;
     const sync = () => applyTheme(root.classList.contains("dark"));
     sync();
@@ -129,7 +128,8 @@ export default function EditorSurface({
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    applyTheme(document.documentElement.classList.contains("dark"));
     const editor = monaco.editor.create(codeHost.current!, { ...EDITOR_OPTIONS, model: null, theme: "jarvis" });
     editorRef.current = editor;
     const watchers = watchCursor(editor);
@@ -147,19 +147,24 @@ export default function EditorSurface({
     };
   }, []);
 
-  useEffect(() => {
-    if (status === "loading") void loadFile(tab.fileKey);
+  useLayoutEffect(() => {
+    if (status === "loading" && !hydrateFileSync(tab.fileKey)) {
+      void loadFile(tab.fileKey);
+    }
   }, [tab.fileKey, status]);
 
-  // Edit tabs: put this tab's model into the shared editor.
-  useEffect(() => {
+  // Edit tabs: put this tab's model into the shared editor synchronously before paint
+  // and force-tokenize the visible viewport so frame 0 is always fully colored.
+  useLayoutEffect(() => {
     const editor = editorRef.current;
     const model = modelOf(tab.fileKey);
     if (tab.mode !== "edit" || !ready || !editor || !model) return;
     if (editor.getModel() !== model || shown.current !== tab.key) {
       if (shown.current && editor.getModel()) rememberViewState(shown.current, editor.saveViewState());
-      editor.setModel(model);
       const state = viewStateOf(tab.key);
+      const targetLine = state?.cursorState?.[0]?.position?.lineNumber ?? 1;
+      forceTokenizeVisible(model, targetLine);
+      editor.setModel(model);
       if (state) editor.restoreViewState(state);
       shown.current = tab.key;
     }
@@ -191,6 +196,8 @@ export default function EditorSurface({
     });
     return () => listener.dispose();
   }, [tab.fileKey, tab.mode, renderKind, ready]);
+
+  useDebugGutter(editorRef, tab, ready);
 
   // Follow mode: as many columns as the width fits, re-counted as it changes.
   useEffect(() => {
@@ -296,6 +303,8 @@ export default function EditorSurface({
         });
         diffRef.current = diff;
       }
+      forceTokenizeVisible(original, 1);
+      forceTokenizeVisible(modified, 1);
       diff.setModel({ original, modified });
       const right = diff.getModifiedEditor();
       watchers = watchCursor(right);

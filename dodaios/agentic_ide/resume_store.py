@@ -723,7 +723,15 @@ def _merged_with_stored(snapshot: Snapshot, stored: Snapshot | None) -> Snapshot
     # Folders remembered from earlier follow, most recently used first, and the
     # trim falls on the oldest of those rather than on anything open now.
     kept.sort(key=lambda w: w.saved_at, reverse=True)
-    merged = [*stamped, *kept[:MAX_REMEMBERED_WORKSPACES]]
+    # Separate saves can share a clock tick. Keep archived rows outside the
+    # live cohort's rounding tolerance without changing any live timestamp.
+    newest = max((w.saved_at for w in stamped), default=0.0)
+    archived = [
+        replace(w, saved_at=newest - 2 * _SAME_SAVE_EPSILON)
+        if newest > 0 and abs(newest - w.saved_at) <= _SAME_SAVE_EPSILON else w
+        for w in kept[:MAX_REMEMBERED_WORKSPACES]
+    ]
+    merged = [*stamped, *archived]
     return Snapshot(
         saved_at=snapshot.saved_at,
         workspaces=merged,

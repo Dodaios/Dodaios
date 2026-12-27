@@ -1162,9 +1162,9 @@ def test_use_mcp_base_overrides_every_runner_mcp_config(monkeypatch: pytest.Monk
     runtime_refs.set_api_base_url("http://127.0.0.1:47821")
     monkeypatch.setattr(dodaios_harness, "control_key", lambda: "jctl_test_key_1234")
     try:
-        assert dodaios_harness.endpoint() == "http://127.0.0.1:47821/api/control/mcp/"
+        assert dodaios_harness.endpoint() == "http://127.0.0.1:47821/api/control/assistant-tools/"
         with dodaios_harness.use_mcp_base("http://127.0.0.1:59999"):
-            expected = "http://127.0.0.1:59999/api/control/mcp/"
+            expected = "http://127.0.0.1:59999/api/control/assistant-tools/"
             assert dodaios_harness.endpoint() == expected
             claude_cfg = json.loads(dodaios_harness.mcp_config_json("lead-1") or "{}")
             claude_entry = claude_cfg["mcpServers"]["dodaios"]
@@ -1183,6 +1183,6 @@ def test_use_mcp_base_overrides_every_runner_mcp_config(monkeypatch: pytest.Monk
             assert opencode_cfg is not None and opencode_cfg["mcp"]["dodaios"]["url"] == expected
             kimi_cfg = dodaios_harness.kimi_mcp_config("lead-1")
             assert kimi_cfg is not None and kimi_cfg["mcpServers"]["dodaios"]["url"] == expected
-        assert dodaios_harness.endpoint() == "http://127.0.0.1:47821/api/control/mcp/"
+        assert dodaios_harness.endpoint() == "http://127.0.0.1:47821/api/control/assistant-tools/"
     finally:
         runtime_refs._reset_for_tests()

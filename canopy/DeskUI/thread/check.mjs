@@ -80,6 +80,9 @@ const mod = { exports: {} };
 runInNewContext(output.outputFiles[0].text, {
   module: mod,
   exports: mod.exports,
+  performance: { now: () => 0 },
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: () => undefined,
   require(name) {
     assert.ok(name === "react" || name === "react/jsx-runtime");
     return installed(name);
@@ -89,24 +92,31 @@ const runners = [
   ...read("../../../../agent_chat/catalog.py").matchAll(/^\s+runner="([a-z0-9-]+-cli)",/gm),
 ].map((m) => m[1]);
 assert.ok(runners.length > 0);
+// Blocks from the live editor. The studio clock starts at zero in this check.
+const timeline = { id: "e1", start: -100, commit: 1000, end: 1300, keys: [], ghosts: [] };
 const edit = {
-  name: "loft.cpp",
-  start: 0,
-  end: 2,
-  offset: 120,
-  operation: "edit",
-  step: 28,
-  diff: false,
-  snapshot: true,
-  lines: ["int n;", "<script>data</script>"],
-  paths: ["loft.cpp"],
+  edit: {
+    ...timeline,
+    name: "loft.cpp",
+    operation: "edit",
+    state: "done",
+    partial: true,
+    hunks: [
+      { line: 3, old: "int n = 2;", text: "1", at: 8, remove: 1, drop: false },
+      { line: 9, old: "", text: "<script>data</script>", at: 0, remove: 0, drop: false },
+    ],
+  },
+  shell: [],
+  search: "",
+  opened: "",
+  moves: [],
 };
-const diff = { ...edit, diff: true, snapshot: false, lines: ["+int n = 1;", "-int n = 2;"] };
+const pending = { ...edit, edit: { ...edit.edit, start: 100 } };
 let checked = 0;
 for (const [lang, labels] of Object.entries(words)) {
   for (const runner of [...new Set(runners), "unlisted"]) {
     for (const state of ["running", "waiting", "done", "error", "cancelled"]) {
-      for (const saved of [undefined, edit, diff]) {
+      for (const saved of [undefined, edit, pending]) {
         for (const side of ["thread", "center"]) {
           if (side === "center" && saved) continue;
           const data = {
@@ -119,7 +129,7 @@ for (const [lang, labels] of Object.entries(words)) {
             label: "Studio",
             badge: "EF004D",
             project: "Workshop",
-            edit: saved,
+            live: saved,
             shell: "npm test",
             shellState: "done",
             passed: 2,
@@ -146,9 +156,9 @@ for (const [lang, labels] of Object.entries(words)) {
             assert.match(html, /data-testid="thread-steps"/);
             assert.match(html, /<textarea[^>]* readonly/i);
             assert.ok(html.includes('data-testid="thread-' + (data.running ? "stop" : "send") + '"'));
-            if (saved === diff)
-              assert.ok(html.includes("diff-line-add") && html.includes("diff-line-del"));
-            if (saved === edit) assert.ok(html.includes("&lt;script&gt;data&lt;/script&gt;"));
+            // The conversation never runs ahead of the hands.
+            for (const mark of ["diff-line-add", "diff-line-del", "&lt;script&gt;data&lt;/script&gt;"])
+              if (saved) assert.equal(html.includes(mark), saved === edit, mark);
             if (!saved) assert.doesNotMatch(html, /loft\.cpp/);
           }
           checked++;
@@ -184,7 +194,7 @@ const render = (saved) =>
           label: "Studio",
           badge: "EF004D",
           project: "Workshop",
-          edit: saved,
+          live: saved,
           shell: "",
           shellState: "",
           recent: [],
@@ -197,7 +207,7 @@ const render = (saved) =>
     ),
   );
 try {
-  render({ ...diff, step: 0 });
+  render(pending);
   const controls = [
     "thread-composer-input",
     "thread-model-picker",
@@ -208,14 +218,14 @@ try {
   const original = controls.map(locate);
   assert.ok(original.every(Boolean));
   for (let step = 1; step <= 28; step++) {
-    render({ ...diff, step });
+    render(structuredClone(step < 28 ? pending : edit));
     controls.forEach((name, index) => assert.equal(locate(name), original[index], name + " remounted"));
   }
   assert.ok(document.querySelector(".diff-line-add"));
   render(undefined);
   assert.ok(locate("thread-overview"));
   assert.doesNotMatch(document.body.textContent, /loft\.cpp|int n =/);
-  console.log("Controls stable across 28 confirmed replay steps. Revoked code cleared.");
+  console.log("Controls stable across 28 projections. Revoked code cleared.");
 } finally {
   ui.unmount();
   dom.window.close();

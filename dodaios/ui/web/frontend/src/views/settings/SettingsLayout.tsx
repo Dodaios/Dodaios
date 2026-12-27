@@ -27,15 +27,15 @@ export function SettingsPage({
   children: ReactNode;
 }) {
   return (
-    <div className="mx-auto w-full max-w-3xl px-6 pb-20 pt-10 sm:px-10">
-      <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
+    <div className="mx-auto w-full max-w-3xl px-6 pb-10 pt-5 sm:px-7">
+      <header className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-border/70 pb-4">
         <div className="min-w-0 flex-1">
-          <h1 className="font-display text-2xl font-semibold text-foreground-strong">{title}</h1>
-          {description && <p className="mt-1.5 text-base text-muted-foreground">{description}</p>}
+          <h1 className="text-lg font-semibold tracking-tight text-foreground-strong">{title}</h1>
+          {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2 pt-0.5">{actions}</div>}
       </header>
-      <div className="space-y-10">{children}</div>
+      <div className="space-y-7">{children}</div>
     </div>
   );
 }
@@ -56,11 +56,11 @@ export function SettingsSection({
   className?: string;
 }) {
   return (
-    <section className={cn("space-y-3", className)}>
+    <section className={cn("space-y-2.5", className)}>
       <div className="flex items-end justify-between gap-4">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold text-foreground-strong">{title}</h2>
-          {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
+          <h2 className="text-[14px] font-semibold text-foreground-strong">{title}</h2>
+          {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </div>
@@ -74,7 +74,7 @@ export function SettingsCard({ children, className }: { children: ReactNode; cla
   return (
     <div
       className={cn(
-        "divide-y divide-border rounded-lg border border-border bg-card",
+        "divide-y divide-border/80 rounded-xl border border-border/80 bg-card/75",
         className,
       )}
     >
@@ -105,12 +105,12 @@ export function SettingsRow({
   className?: string;
 }) {
   return (
-    <div id={id} data-testid={testId} className={cn("scroll-mt-6 px-4 py-3.5", className)}>
+    <div id={id} data-testid={testId} className={cn("scroll-mt-6 px-4 py-3", className)}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        <div className="min-w-0 flex-1 basis-64">
-          <div className="text-base font-medium text-foreground">{title}</div>
+        <div className="min-w-0 flex-1 basis-56">
+          <div className="text-[13.5px] font-medium text-foreground">{title}</div>
           {description && (
-            <div className="mt-0.5 text-sm text-muted-foreground">{description}</div>
+            <div className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">{description}</div>
           )}
         </div>
         {control && <div className="flex shrink-0 items-center gap-2">{control}</div>}

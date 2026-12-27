@@ -64,4 +64,26 @@ function allowStartupPaint(contents, trusted, schedule = setTimeout) {
   });
 }
 
-module.exports = { allowStartupPaint, normalizeIdleRenderer };
+// Windows DWM sometimes reports a visible window as covered. Chromium then
+// stops animation frames until the next click, so a loading spinner freezes
+// in place while the page still accepts input. A screenshot is one frame and
+// cannot show that. The occlusion tracker is the feature that does this.
+function disableFalseWindowOcclusion(commandLine, platform = process.platform) {
+  if (platform !== "win32" || !commandLine || typeof commandLine.appendSwitch !== "function") {
+    return false;
+  }
+  const feature = "CalculateNativeWinOcclusion";
+  const current =
+    typeof commandLine.getSwitchValue === "function"
+      ? commandLine.getSwitchValue("disable-features")
+      : "";
+  const parts = String(current || "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!parts.includes(feature)) parts.push(feature);
+  commandLine.appendSwitch("disable-features", parts.join(","));
+  return true;
+}
+
+module.exports = { allowStartupPaint, disableFalseWindowOcclusion, normalizeIdleRenderer };

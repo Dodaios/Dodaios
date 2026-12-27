@@ -851,5 +851,9 @@
     "digest": {
       "header": "Quiet background notes since the last brief"
     }
+  },
+  "build": {
+    "stalled": "Le plan approuvé comporte encore des étapes ouvertes. L'agent n'a signalé aucun nouveau progrès. Vérifiez le dernier résultat avant de reprendre.",
+    "limit": "Le plan approuvé comporte encore des étapes ouvertes. La limite de poursuite automatique est atteinte. Vérifiez l'avancement et demandez à l'agent de continuer."
   }
 }
