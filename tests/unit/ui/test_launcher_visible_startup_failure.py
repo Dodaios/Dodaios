@@ -34,8 +34,8 @@ class TestWindowToolkitProbe:
         msg = launcher._missing_window_toolkit()
         assert msg is not None
         assert "pywebview" in msg, "the user must learn WHAT is missing"
-        assert "personal-jarvis[full]" in msg, "…and how to install it"
-        assert "jarvis serve" in msg, "…and what already works without a window"
+        assert "dodaios[full]" in msg, "…and how to install it"
+        assert "dodaios serve" in msg, "…and what already works without a window"
         assert sys.executable in msg, (
             "name the interpreter — the usual cause is a shortcut aimed at the "
             "wrong Python, which is invisible without this line"

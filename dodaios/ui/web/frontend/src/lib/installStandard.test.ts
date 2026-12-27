@@ -15,9 +15,9 @@ describe("the marketplace install standard", () => {
   it("builds the three surfaces for a skill", () => {
     const block = installBlock("three-point-check", "skill");
     expect(block).toMatchObject({
-      cli: "jarvis marketplace install three-point-check",
+      cli: "dodaios marketplace install three-point-check",
       runner:
-        "uvx --from personal-jarvis jarvis marketplace install three-point-check",
+        "uvx --from dodaios dodaios marketplace install three-point-check",
       prompt:
         'Install the "three-point-check" skill from the community marketplace.',
     });
@@ -31,7 +31,7 @@ describe("the marketplace install standard", () => {
 
   it("accepts the dots and digits a registry name may carry", () => {
     expect(installBlock("web.search2", "plugin")?.cli).toBe(
-      "jarvis marketplace install web.search2",
+      "dodaios marketplace install web.search2",
     );
   });
 
@@ -142,7 +142,7 @@ describe("the commands a listing offers", () => {
         "https://raw.githubusercontent.com/Dodaios/marketplace/main/skills/three-point-check/SKILL.md",
     });
     expect(block?.commands.map((c) => c.command)).toEqual([
-      "jarvis marketplace install three-point-check",
+      "dodaios marketplace install three-point-check",
       "npx skills add Dodaios/marketplace --skill three-point-check",
     ]);
   });

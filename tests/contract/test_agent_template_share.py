@@ -101,7 +101,7 @@ def test_publish_files_the_built_template(author, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(publish, "submit", fake_submit)
     resp = client.post(f"/api/society/agents/{agent_id}/template/publish")
     assert resp.status_code == 200, resp.text
-    assert resp.json()["install"]["cli"] == "jarvis marketplace install release-scribe"
+    assert resp.json()["install"]["cli"] == "dodaios marketplace install release-scribe"
     assert seen["kind"] == "agent" and SECRET not in str(seen)
     # The next share starts from the next version.
     after = client.get(f"/api/society/agents/{agent_id}/template").json()
