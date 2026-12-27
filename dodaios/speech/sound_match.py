@@ -389,6 +389,32 @@ class SoundMatcher:
             )
         return cached
 
+    def _matches_phrase(self, window: list[_Token], raw: str, word: str, key: str) -> bool:
+        """Disambiguate a unique exact sound match spanning several tokens."""
+        if raw.casefold() == _NOT_A_LETTER_RE.sub("", word.casefold()):
+            return True
+        if any(self._is_invented(t) for t in window):
+            return True
+
+        # A registered phrase supplies its own context. Allow one real
+        # homophone when the rest of the name matches literally, unless
+        # the speaker also registered that spelling.
+        parts = word.casefold().split()
+        if len(parts) != len(window) or key not in self._canonical_keys:
+            return False
+        if any(len(t.text) < MIN_TOKEN_LEN for t in window):
+            return False
+        changed = [
+            (token, part)
+            for token, part in zip(window, parts, strict=True)
+            if token.folded != part
+        ]
+        if len(changed) != 1:
+            return False
+        token, part = changed[0]
+        same_sound = phonetic_key(token.text) == phonetic_key(part)
+        return same_sound and token.folded not in self._protected
+
     def _match(
         self, window: list[_Token], generous: bool, *, strict: bool = False
     ) -> tuple[float, str] | None:
@@ -428,24 +454,7 @@ class SoundMatcher:
             # Several ordinary words that happen to sound like one registered
             # word are a sentence ("the pipe I built"), unless they are the
             # word itself with a gap in it ("Git Hub", "Open AI").
-            split_of_word = raw.casefold() == _NOT_A_LETTER_RE.sub("", word.casefold())
-            # A registered phrase supplies its own context. Allow one real
-            # homophone when the rest of the name matches literally, unless
-            # the speaker also registered that spelling. Ambiguous sound
-            # keys have already been rejected above.
-            parts = word.casefold().split()
-            if len(parts) == len(window) and key in self._canonical_keys:
-                changed = [
-                    (token, part)
-                    for token, part in zip(window, parts, strict=True)
-                    if token.folded != part
-                ]
-                if len(changed) == 1 and all(len(t.text) >= MIN_TOKEN_LEN for t in window):
-                    token, part = changed[0]
-                    same_sound = phonetic_key(token.text) == phonetic_key(part)
-                    if same_sound and token.folded not in self._protected:
-                        return 0.0, word
-            if split_of_word or any(self._is_invented(t) for t in window):
+            if self._matches_phrase(window, raw, word, key):
                 return 0.0, word
             return None
         if not generous:

@@ -682,8 +682,13 @@ def _format_model_versions(entries: list[DictionaryEntry]) -> bool:
     return any(e.default and e.id == f"{DEFAULT_ID_PREFIX}gpt" for e in entries)
 
 
-def _context_rules(term: DefaultTerm, taken: set[str]) -> list[_Rule]:
+def _context_rules(
+    term: DefaultTerm, entry: DictionaryEntry, taken: set[str], protected: set[str]
+) -> list[_Rule]:
     """Match only the alias. Leave the cue, separators and punctuation intact."""
+    if not entry.default or not term.ambiguous:
+        return []
+    protected.update(term.ambiguous)
     rules = []
     for alias in term.ambiguous:
         if alias.casefold() in taken:
@@ -760,9 +765,7 @@ class TranscriptCorrector:
             term = defaults.get(entry.id)
             if term is None or term.word.casefold() != entry.word.casefold():
                 continue
-            if entry.default and term.ambiguous:
-                self._context.extend(_context_rules(term, taken))
-                protected.update(term.ambiguous)
+            self._context.extend(_context_rules(term, entry, taken, protected))
             for variant in term.covered_misheard:
                 if variant.casefold() in taken:
                     continue
