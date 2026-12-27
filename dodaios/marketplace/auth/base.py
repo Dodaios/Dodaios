@@ -42,7 +42,8 @@ class AuthSession:
     flow_id: str
     plugin_id: str
     kind: SessionKind
-    # Browser-redirect kinds: open this URL in the user's default browser.
+    # URL to open in the user's default browser (redirect authorize URL or
+    # device verification page).
     open_url: str | None = None
     # Browser-redirect kinds: the exact loopback/hosted address the provider
     # must call back with ?code=&state=. Surfaced so the UI can show what it

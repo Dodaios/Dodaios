@@ -9,7 +9,7 @@
  * own page in Plugins (a token to paste, an address to enter).
  */
 import { requestPluginFocus } from "@/lib/customConnector";
-import { openExternalUrl } from "@/lib/openExternal";
+import { reserveExternalTab } from "@/lib/openExternalTab";
 
 export interface HelpTopic {
   /** Also the i18n key: `first_run.conversation.topics.<id>`. */
@@ -86,23 +86,32 @@ export type ConnectStart =
  * falls back to the plugin's page in Plugins, never to a dead button.
  */
 export async function startAccountConnect(id: string): Promise<ConnectStart> {
-  let flow: Record<string, unknown>;
+  const pendingTab = reserveExternalTab();
   try {
-    const res = await fetch(`/api/marketplace/plugins/${encodeURIComponent(id)}/connect/start`, { method: "POST" });
-    flow = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (!res.ok) throw new Error(String(flow.detail ?? res.status));
-  } catch {
-    requestPluginFocus(id);
-    return { kind: "page" };
+    let flow: Record<string, unknown>;
+    try {
+      const res = await fetch(`/api/marketplace/plugins/${encodeURIComponent(id)}/connect/start`, { method: "POST" });
+      flow = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) throw new Error(String(flow.detail ?? res.status));
+    } catch {
+      pendingTab.cancel();
+      requestPluginFocus(id);
+      return { kind: "page" };
+    }
+    const flowId = String(flow.flow_id ?? "");
+    if (flow.kind === "device_flow") {
+      const verifyUrl = String(flow.verification_uri_complete ?? flow.verification_uri ?? flow.open_url ?? "");
+      if (verifyUrl) await pendingTab.open(verifyUrl);
+      else pendingTab.cancel();
+      return { kind: "browser", flowId, code: String(flow.user_code ?? "") || undefined };
+    }
+    const openUrl = flow.open_url ? String(flow.open_url) : "";
+    if (openUrl) await pendingTab.open(openUrl);
+    else pendingTab.cancel();
+    return { kind: "browser", flowId: flow.kind === "local" ? "" : flowId };
+  } finally {
+    pendingTab.cancel();
   }
-  const flowId = String(flow.flow_id ?? "");
-  if (flow.kind === "device_flow") {
-    const verifyUrl = String(flow.verification_uri_complete ?? flow.verification_uri ?? "");
-    if (verifyUrl) await openExternalUrl(verifyUrl);
-    return { kind: "browser", flowId, code: String(flow.user_code ?? "") || undefined };
-  }
-  if (flow.open_url) await openExternalUrl(String(flow.open_url));
-  return { kind: "browser", flowId: flow.kind === "local" ? "" : flowId };
 }
 
 /** One poll of a started sign-in: connected, failed, or still waiting. */

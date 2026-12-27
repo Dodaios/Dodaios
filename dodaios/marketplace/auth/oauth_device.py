@@ -113,13 +113,16 @@ class DeviceFlowHandler:
             interval=interval,
             expires_at=expires_at,
         )
+        verification_uri = payload.get("verification_uri") or self._config.verify_url
+        verification_uri_complete = payload.get("verification_uri_complete") or None
         return AuthSession(
             flow_id=sid,
             plugin_id=self.plugin_id,
             kind="device_flow",
+            open_url=verification_uri_complete or verification_uri,
             user_code=payload["user_code"],
-            verification_uri=payload.get("verification_uri"),
-            verification_uri_complete=payload.get("verification_uri_complete"),
+            verification_uri=verification_uri,
+            verification_uri_complete=verification_uri_complete,
             expires_at_ms=int(expires_at.timestamp() * 1000),
             interval=interval,
         )

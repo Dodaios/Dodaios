@@ -1,7 +1,7 @@
 import { memo, useRef, useState } from "react";
 import { fill, useT } from "@/i18n";
 import { AgentChatApiError, declineAgentChatCredential, submitAgentChatCredential } from "@/lib/agentChatApi";
-import { openExternalUrl } from "@/lib/openExternal";
+import { reserveExternalTab } from "@/lib/openExternalTab";
 import { useServiceConnect } from "@/hooks/useServiceConnect";
 import { useAgentChat } from "./AgentChatStoreContext";
 import { ChatPromptButton, ChatPromptCard } from "./ChatPromptCard";
@@ -105,7 +105,7 @@ export const ConnectCard = memo(function ConnectCard({ credential }: { credentia
       {phase.kind === "waiting" && phase.verifyUrl ? (
         <button
           type="button"
-          onClick={() => void openExternalUrl(phase.verifyUrl!)}
+          onClick={() => void reserveExternalTab().open(phase.verifyUrl!)}
           className="-mt-1 mb-2 ml-1 self-start text-xs text-muted-foreground underline-offset-2 hover:underline"
         >
           {t("connect_card.open_again")}

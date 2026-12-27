@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ExternalLink, Loader2, X } from "lucide-react";
 import { fill, translate } from "@/i18n";
-import { openExternalUrl } from "@/lib/openExternal";
+import { reserveExternalTab } from "@/lib/openExternalTab";
 import { robustCopy } from "@/lib/clipboard";
 import { PRODUCT_NAME } from "@/lib/branding";
 import { CopyableUrl } from "@/views/plugins/CopyableUrl";
@@ -121,7 +121,7 @@ export function OAuthRedirectDialog({
               )}
               <button
                 type="button"
-                onClick={() => void openExternalUrl(openUrl)}
+                onClick={() => void reserveExternalTab().open(openUrl)}
                 className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition-all hover:bg-primary/90"
               >
                 {fill(translate("plugins_view.open_plugin_again"), { plugin: pluginName })}
@@ -309,7 +309,7 @@ export function DeviceCodeDialog({
                   rel="noopener noreferrer"
                   onClick={(e) => {
                     e.preventDefault();
-                    void openExternalUrl(verificationUriComplete ?? verificationUri);
+                    void reserveExternalTab().open(verificationUriComplete ?? verificationUri);
                   }}
                   className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition-all hover:bg-primary/90"
                 >

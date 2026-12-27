@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, ExternalLink, Loader2, X } from "lucide-react";
 import { fill, translate } from "@/i18n";
-import { openExternalUrl } from "@/lib/openExternal";
+import { reserveExternalTab } from "@/lib/openExternalTab";
 import { CopyableUrl } from "@/views/plugins/CopyableUrl";
 import { withSlot } from "@/views/plugins/oauthClient";
 import { BrandTile } from "@/views/plugins/pluginMarks";
@@ -114,6 +114,7 @@ export function PatConnectDialog({
   const openDiscordInvite = async () => {
     setDiscordInviteLoading(true);
     setDiscordInviteError(null);
+    const pendingTab = reserveExternalTab();
     try {
       const res = await fetch("/api/marketplace/plugins/discord/invite");
       if (!res.ok) {
@@ -122,12 +123,14 @@ export function PatConnectDialog({
       }
       const data = await res.json();
       if (!data.invite_url) throw new Error(translate("plugins_view.err_discord_no_invite"));
-      await openExternalUrl(data.invite_url);
+      await pendingTab.open(data.invite_url);
     } catch (e) {
+      pendingTab.cancel();
       setDiscordInviteError(
         e instanceof Error ? e.message : translate("plugins_view.err_discord_invite"),
       );
     } finally {
+      pendingTab.cancel();
       setDiscordInviteLoading(false);
     }
   };
@@ -220,7 +223,7 @@ export function PatConnectDialog({
               rel="noopener noreferrer"
               onClick={(e) => {
                 e.preventDefault();
-                void openExternalUrl(auth.token_creation_url);
+                void reserveExternalTab().open(auth.token_creation_url);
               }}
               className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition-all hover:bg-primary/90"
             >

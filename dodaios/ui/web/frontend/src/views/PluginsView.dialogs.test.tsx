@@ -252,4 +252,156 @@ describe("browser sign-in dialog", () => {
     await within(dialog).findByText("http://127.0.0.1:1/cb");
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDefined();
   });
+
+  it("reserves a browser tab synchronously on Connect and navigates it once /connect/start resolves", async () => {
+    const child = {
+      closed: false,
+      opener: window as Window | null,
+      close: vi.fn(function (this: { closed: boolean }) { this.closed = true; }),
+      focus: vi.fn(),
+      location: { replace: vi.fn() },
+    };
+    const winOpen = vi.spyOn(window, "open").mockReturnValue(child as unknown as Window);
+    vi.mocked(openExternalUrl).mockClear();
+    setup(DCR, (url, init) => {
+      const started = start(url, init);
+      if (started) return started;
+      if (url.endsWith("/connect/poll/f1")) return json({ state: "pending" });
+      return undefined;
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    expect(winOpen).toHaveBeenCalledWith("about:blank", "_blank");
+    expect(child.opener).toBeNull();
+    await waitFor(() =>
+      expect(child.location.replace).toHaveBeenCalledWith("https://provider.example/authorize"),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(openExternalUrl).not.toHaveBeenCalled();
+  });
+
+  it("closes the reserved browser tab if /connect/start fails", async () => {
+    const child = {
+      closed: false,
+      opener: window as Window | null,
+      close: vi.fn(function (this: { closed: boolean }) { this.closed = true; }),
+      focus: vi.fn(),
+      location: { replace: vi.fn() },
+    };
+    vi.spyOn(window, "open").mockReturnValue(child as unknown as Window);
+    setup(DCR, (url, init) =>
+      init?.method === "POST" && url.endsWith("/connect/start")
+        ? json({ error_code: "provider_unreachable" }, 502)
+        : undefined,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    await screen.findByRole("alertdialog", { name: "Connection unavailable" });
+    expect(child.close).toHaveBeenCalledTimes(1);
+    expect(child.location.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("device-flow browser opening", () => {
+  const GITHUB: Entry = {
+    ...BASE,
+    id: "github",
+    display_name: "GitHub",
+    status: "not_connected",
+    auth: { mode: "oauth_device_flow" },
+    oauth_client_configured: true,
+    auth_standard: { ready: true, source: "publisher", fallback: true },
+  };
+
+  it("opens verification_uri in the browser for GitHub when verification_uri_complete is absent", async () => {
+    vi.spyOn(window, "open").mockReturnValue(null);
+    vi.mocked(openExternalUrl).mockClear().mockResolvedValueOnce(true);
+    setup(GITHUB, (url, init) => {
+      if (init?.method === "POST" && url.endsWith("/connect/start")) {
+        return json({
+          flow_id: "gh-1",
+          plugin_id: "github",
+          kind: "device_flow",
+          open_url: "https://github.com/login/device",
+          user_code: "ABCD-1234",
+          verification_uri: "https://github.com/login/device",
+          verification_uri_complete: null,
+          expires_at_ms: Date.now() + 300_000,
+        });
+      }
+      if (url.endsWith("/connect/poll/gh-1")) return json({ state: "pending" });
+      return undefined;
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("ABCD-1234")).toBeDefined();
+    await waitFor(() =>
+      expect(openExternalUrl).toHaveBeenCalledWith("https://github.com/login/device"),
+    );
+  });
+
+  it("prefers verification_uri_complete when the device-flow provider returns one", async () => {
+    vi.spyOn(window, "open").mockReturnValue(null);
+    vi.mocked(openExternalUrl).mockClear().mockResolvedValueOnce(true);
+    setup(GITHUB, (url, init) => {
+      if (init?.method === "POST" && url.endsWith("/connect/start")) {
+        return json({
+          flow_id: "gh-2",
+          plugin_id: "github",
+          kind: "device_flow",
+          open_url: "https://github.com/login/device?user_code=WXYZ-5678",
+          user_code: "WXYZ-5678",
+          verification_uri: "https://github.com/login/device",
+          verification_uri_complete: "https://github.com/login/device?user_code=WXYZ-5678",
+          expires_at_ms: Date.now() + 300_000,
+        });
+      }
+      if (url.endsWith("/connect/poll/gh-2")) return json({ state: "pending" });
+      return undefined;
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    await screen.findByRole("dialog");
+    await waitFor(() =>
+      expect(openExternalUrl).toHaveBeenCalledWith(
+        "https://github.com/login/device?user_code=WXYZ-5678",
+      ),
+    );
+  });
+
+  it("navigates the reserved browser tab to GitHub device verification and shows the code dialog", async () => {
+    const child = {
+      closed: false,
+      opener: window as Window | null,
+      close: vi.fn(function (this: { closed: boolean }) { this.closed = true; }),
+      focus: vi.fn(),
+      location: { replace: vi.fn() },
+    };
+    const winOpen = vi.spyOn(window, "open").mockReturnValue(child as unknown as Window);
+    vi.mocked(openExternalUrl).mockClear();
+    setup(GITHUB, (url, init) => {
+      if (init?.method === "POST" && url.endsWith("/connect/start")) {
+        return json({
+          flow_id: "gh-3",
+          plugin_id: "github",
+          kind: "device_flow",
+          open_url: "https://github.com/login/device",
+          user_code: "QWER-9876",
+          verification_uri: "https://github.com/login/device",
+          verification_uri_complete: null,
+          expires_at_ms: Date.now() + 300_000,
+        });
+      }
+      if (url.endsWith("/connect/poll/gh-3")) return json({ state: "pending" });
+      return undefined;
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    expect(winOpen).toHaveBeenCalledWith("about:blank", "_blank");
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("QWER-9876")).toBeDefined();
+    await waitFor(() =>
+      expect(child.location.replace).toHaveBeenCalledWith("https://github.com/login/device"),
+    );
+    expect(openExternalUrl).not.toHaveBeenCalled();
+  });
 });
