@@ -102,7 +102,9 @@ export async function startAccountConnect(id: string): Promise<ConnectStart> {
     }
     const flowId = String(flow.flow_id ?? "");
     if (flow.kind === "device_flow") {
-      const verifyUrl = String(flow.verification_uri_complete ?? flow.verification_uri ?? flow.open_url ?? "");
+      const verifyUrl = String(
+        flow.verification_uri_complete || flow.verification_uri || flow.open_url || "",
+      );
       if (verifyUrl) await pendingTab.open(verifyUrl);
       else pendingTab.cancel();
       return { kind: "browser", flowId, code: String(flow.user_code ?? "") || undefined };

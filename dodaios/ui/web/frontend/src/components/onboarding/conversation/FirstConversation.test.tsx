@@ -132,4 +132,57 @@ describe("FirstConversation", () => {
       expect(posted("/api/onboarding/first-conversation")[0]?.body).toEqual({ outcome: "skipped" }),
     );
   });
+
+  it("shows the GitHub device user code during onboarding and pre-warms on hover", async () => {
+    const child = {
+      closed: false,
+      opener: window as Window | null,
+      close: vi.fn(),
+      focus: vi.fn(),
+      location: { href: "about:blank", replace: vi.fn() },
+    };
+    vi.spyOn(window, "open").mockReturnValue(child as unknown as Window);
+    calls = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        calls.push({ url, method });
+        const reply = (body: unknown, status = 200) =>
+          Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
+        if (url === "/api/onboarding/state") return reply({ completed: true, first_conversation_due: true });
+        if (url === "/api/marketplace/plugins")
+          return reply({ plugins: [{ id: "github", display_name: "GitHub", status: "not_connected" }] });
+        if (url === "/api/marketplace/plugins/github/connect/start")
+          return reply({
+            flow_id: "gh-onboard",
+            kind: "device_flow",
+            open_url: "https://github.com/login/device",
+            verification_uri: "https://github.com/login/device",
+            verification_uri_complete: "",
+            user_code: "ONBD-4242",
+          });
+        return reply({ ok: true });
+      }),
+    );
+
+    renderIt();
+    await screen.findByTestId("first-conversation-hello");
+    fireEvent.click(screen.getByTestId("first-conversation-name-skip"));
+    await screen.findByTestId("first-conversation-help");
+    fireEvent.click(screen.getByTestId("first-conversation-help-skip"));
+
+    const row = await screen.findByTestId("first-conversation-account-github");
+    expect(calls.some((c) => c.url.includes("/connect/prepare"))).toBe(false);
+
+    fireEvent.pointerEnter(row);
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/marketplace/plugins/github/connect/prepare")).toBe(true),
+    );
+
+    fireEvent.click(within(row).getByTestId("first-conversation-account-connect-github"));
+    const waiting = await screen.findByTestId("first-conversation-account-waiting-github");
+    expect(waiting.textContent).toContain("ONBD-4242");
+    expect(child.location.replace).toHaveBeenCalledWith("https://github.com/login/device");
+  });
 });

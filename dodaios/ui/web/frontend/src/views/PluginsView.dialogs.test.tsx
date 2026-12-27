@@ -405,15 +405,17 @@ describe("device-flow browser opening", () => {
     expect(openExternalUrl).not.toHaveBeenCalled();
   });
 
-  it("batch pre-warms disconnected GitHub device-flow and DCR plugins on load", async () => {
+  it("pre-warms GitHub device flow on pointer-enter without unsolicited load-time requests", async () => {
     const { calls } = setup(GITHUB);
+    const btn = await screen.findByRole("button", { name: /^Connect / });
+    expect(calls.some((c) => c.url.includes("/connect/prepare"))).toBe(false);
+
+    fireEvent.pointerEnter(btn.closest("li")!);
     await waitFor(() =>
       expect(
         calls.some(
           (c) =>
-            c.method === "POST" &&
-            c.url === "/api/marketplace/plugins/connect/prepare-batch" &&
-            JSON.parse(c.body ?? "{}").plugin_ids?.includes("github"),
+            c.method === "POST" && c.url === "/api/marketplace/plugins/github/connect/prepare",
         ),
       ).toBe(true),
     );
@@ -434,13 +436,13 @@ describe("pat_paste immediate browser opening", () => {
     },
   };
 
-  it("opens token_creation_url in the browser immediately when clicking Connect on a pat_paste plugin", async () => {
+  it("opens token_creation_url in the browser immediately when clicking Connect on a built-in pat_paste plugin", async () => {
     const child = {
       closed: false,
       opener: window as Window | null,
       close: vi.fn(function (this: { closed: boolean }) { this.closed = true; }),
       focus: vi.fn(),
-      location: { replace: vi.fn() },
+      location: { href: "about:blank", replace: vi.fn() },
     };
     const winOpen = vi.spyOn(window, "open").mockReturnValue(child as unknown as Window);
     vi.mocked(openExternalUrl).mockClear();
@@ -451,5 +453,17 @@ describe("pat_paste immediate browser opening", () => {
     expect(child.opener).toBeNull();
     expect(child.location.replace).toHaveBeenCalledWith("https://t.me/BotFather");
     await screen.findByRole("dialog");
+  });
+
+  it("does not auto-open token_creation_url for community pat_paste plugins", async () => {
+    const winOpen = vi.spyOn(window, "open").mockReturnValue(null);
+    vi.mocked(openExternalUrl).mockClear();
+    setup({ ...TELEGRAM, id: "community-pat", source: "community" });
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Yours" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    await screen.findByRole("dialog");
+    expect(winOpen).not.toHaveBeenCalled();
+    expect(openExternalUrl).not.toHaveBeenCalled();
   });
 });

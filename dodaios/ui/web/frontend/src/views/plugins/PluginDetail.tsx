@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -104,8 +104,10 @@ export function PluginDetail({
 } & ConnectHandlers) {
   const { busy, run } = useConnectLock(() => onConnect(plugin));
   const isBusy = busy || connecting;
+  const preparedIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (plugin.status !== "connected") {
+    if (plugin.status !== "connected" && preparedIdRef.current !== plugin.id) {
+      preparedIdRef.current = plugin.id;
       onPrepareConnect?.(plugin);
     }
   }, [onPrepareConnect, plugin]);
@@ -277,7 +279,16 @@ export function PluginDetail({
                 </p>
               )}
             </div>
-            <div className="shrink-0" title={unavailableReasonText(plugin)}>
+            <div
+              className="shrink-0"
+              title={unavailableReasonText(plugin)}
+              onPointerEnter={() => {
+                if (!connected && !isBusy && !unavailable) onPrepareConnect?.(plugin);
+              }}
+              onFocus={() => {
+                if (!connected && !isBusy && !unavailable) onPrepareConnect?.(plugin);
+              }}
+            >
               {connected ? (
                 <SoftButton className="min-w-28 justify-center" onClick={() => onDisconnect(plugin.id)}>
                   {translate("plugins_view.disconnect")}

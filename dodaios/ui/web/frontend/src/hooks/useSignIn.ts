@@ -31,23 +31,6 @@ export function prewarmPluginConnect(id: string): void {
   }).catch(() => undefined);
 }
 
-/** Speculatively pre-warm a list of plugins in one batched request. */
-export function prewarmPluginConnectBatch(ids: readonly string[]): void {
-  const now = Date.now();
-  const pending: string[] = [];
-  for (const id of ids) {
-    if (!id || now - (prewarmedAt.get(id) ?? 0) < PREWARM_TTL_MS) continue;
-    prewarmedAt.set(id, now);
-    pending.push(id);
-  }
-  if (pending.length === 0) return;
-  void fetch("/api/marketplace/plugins/connect/prepare-batch", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ plugin_ids: pending }),
-  }).catch(() => undefined);
-}
-
 export type SignInPhase =
   | { kind: "idle" }
   | { kind: "waiting"; code?: string; verifyUrl?: string }
@@ -135,7 +118,9 @@ export function useSignIn(label: string, onConnected: () => void | Promise<void>
       }
       const flowId = String(flow.flow_id ?? "");
       if (flow.kind === "device_flow") {
-        const verifyUrl = String(flow.verification_uri_complete ?? flow.verification_uri ?? flow.open_url ?? "");
+        const verifyUrl = String(
+          flow.verification_uri_complete || flow.verification_uri || flow.open_url || "",
+        );
         setPhase({ kind: "waiting", code: String(flow.user_code ?? ""), verifyUrl });
         if (verifyUrl) await pendingTab.open(verifyUrl);
         else pendingTab.cancel();

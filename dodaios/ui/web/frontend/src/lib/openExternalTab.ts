@@ -8,16 +8,20 @@ export interface ReservedExternalTab {
   cancel: () => void;
 }
 
-function safeTabHttpUrl(raw: string): string | null {
+export function safeTabHttpUrl(raw: string): string | null {
   const value = raw.trim();
   if (!value || /[\u0000-\u001f\u007f]/.test(value)) return null;
   try {
     const parsed = new URL(value);
-    if (!parsed.username && !parsed.password && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
+    if (
+      !parsed.username &&
+      !parsed.password &&
+      (parsed.protocol === "http:" || parsed.protocol === "https:")
+    ) {
       return parsed.href;
     }
   } catch {
-    // Reject malformed or non-HTTP(S) schemes such as javascript:.
+    // Reject malformed or non-HTTP(S) schemes such as javascript: or mailto:.
   }
   return null;
 }
@@ -45,7 +49,7 @@ function closeQuietly(win: Window): void {
  */
 export function reserveExternalTab(): ReservedExternalTab {
   let child: Window | null = null;
-  if (!hasEmbeddedDesktopBridge() && typeof window !== "undefined") {
+  if (typeof window !== "undefined" && !hasEmbeddedDesktopBridge()) {
     try {
       const opened = window.open("about:blank", "_blank");
       if (opened) {
@@ -73,24 +77,51 @@ export function reserveExternalTab(): ReservedExternalTab {
   const open = async (url: string): Promise<boolean> => {
     const pending = child;
     child = null;
+    const safe = safeTabHttpUrl(url);
+    if (!safe) {
+      if (pending) closeQuietly(pending);
+      return false;
+    }
     if (pending) {
-      const safe = safeTabHttpUrl(url);
-      if (!safe) {
-        closeQuietly(pending);
-        return false;
-      }
+      let stillBlank = false;
       try {
-        if (!pending.closed) {
-          pending.location.replace(safe);
-          pending.focus?.();
-          return true;
-        }
+        // If the user navigated the blank tab elsewhere while waiting, never
+        // overwrite or close their tab; open a fresh one instead.
+        stillBlank =
+          !pending.closed &&
+          (pending.location.href === undefined || pending.location.href === "about:blank");
       } catch {
-        closeQuietly(pending);
+        stillBlank = false;
+      }
+      if (stillBlank) {
+        try {
+          pending.location.replace(safe);
+        } catch {
+          closeQuietly(pending);
+          return openExternalUrl(safe);
+        }
+        try {
+          pending.focus?.();
+        } catch {
+          // Focus refusal must not close an already-navigated tab.
+        }
+        return true;
       }
     }
-    return openExternalUrl(url);
+    return openExternalUrl(safe);
   };
 
   return { open, cancel };
 }
+
+/**
+ * Open an already-known external HTTP(S) URL synchronously inside a click
+ * handler. Validates the URL before reserving a tab so invalid URLs never
+ * flash an `about:blank` window, then preserves single-tab fallback semantics.
+ */
+export async function openExternalTabNow(url: string): Promise<boolean> {
+  const safe = safeTabHttpUrl(url);
+  if (!safe) return false;
+  return reserveExternalTab().open(safe);
+}
+

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, ExternalLink, Loader2, X } from "lucide-react";
 import { fill, translate } from "@/i18n";
-import { reserveExternalTab } from "@/lib/openExternalTab";
+import { openExternalTabNow, reserveExternalTab, safeTabHttpUrl } from "@/lib/openExternalTab";
 import { CopyableUrl } from "@/views/plugins/CopyableUrl";
 import { withSlot } from "@/views/plugins/oauthClient";
 import { BrandTile } from "@/views/plugins/pluginMarks";
@@ -135,6 +135,9 @@ export function PatConnectDialog({
     }
   };
   const auth = plugin.authConfig as unknown as PatPasteAuthDetail;
+  const safeTokenCreationUrl = auth.token_creation_url
+    ? safeTabHttpUrl(auth.token_creation_url)
+    : null;
   const instanceField = auth.instance_url ?? null;
   const expectedPrefixes = [
     auth.token_prefix ?? "",
@@ -211,19 +214,19 @@ export function PatConnectDialog({
               {notice}
             </p>
           )}
-          {auth.token_creation_url ? (
+          {safeTokenCreationUrl ? (
           <Step
             num={1}
             title={fill(translate("plugins_view.pat_generate"), { plugin: plugin.name })}
             body={auth.instruction_md}
           >
             <a
-              href={auth.token_creation_url}
+              href={safeTokenCreationUrl}
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => {
                 e.preventDefault();
-                void reserveExternalTab().open(auth.token_creation_url);
+                void openExternalTabNow(safeTokenCreationUrl);
               }}
               className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition-all hover:bg-primary/90"
             >
@@ -232,7 +235,7 @@ export function PatConnectDialog({
             </a>
             <div className="mt-2">
               <CopyableUrl
-                url={auth.token_creation_url}
+                url={safeTokenCreationUrl}
                 hint={translate("plugins_view.copy_link_hint_open")}
               />
             </div>

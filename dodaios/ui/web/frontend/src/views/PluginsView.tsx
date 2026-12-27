@@ -10,8 +10,14 @@ import { PLUGIN_FOCUS_EVENT, takePluginFocus } from "@/lib/customConnector";
 import { fill, translate, useLocaleChunk } from "@/i18n";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BackLink } from "@/components/extensions/primitives";
+import { clearPluginPrewarm, prewarmPluginConnect } from "@/hooks/useSignIn";
 import { openExternalUrl } from "@/lib/openExternal";
-import { reserveExternalTab, type ReservedExternalTab } from "@/lib/openExternalTab";
+import {
+  openExternalTabNow,
+  reserveExternalTab,
+  safeTabHttpUrl,
+  type ReservedExternalTab,
+} from "@/lib/openExternalTab";
 import { DeviceCodeDialog, OAuthRedirectDialog } from "@/views/plugins/OAuthDialogs";
 import { DisconnectConfirmDialog, RemovePluginDialog } from "@/views/plugins/ConfirmDialogs";
 import { InstanceBrowserDialog, PatConnectDialog } from "@/views/plugins/PatConnectDialog";
@@ -245,7 +251,6 @@ export function PluginsView({
 
   const [pendingBrowserIds, setPendingBrowserIds] = useState<Set<string>>(() => new Set());
   const pollTimersRef = useRef<Map<string, number>>(new Map());
-  const preparedAtRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     const timers = pollTimersRef.current;
@@ -331,6 +336,8 @@ export function PluginsView({
     (p: Plugin) =>
       p.status !== "connected" &&
       !p.unavailableReason &&
+      !p.fromMarketplace &&
+      !p.selfUploaded &&
       (p.authMode === "hosted_mcp_oauth_dcr" ||
         (p.authMode === "oauth_device_flow" &&
           Boolean(p.browserReady ?? p.oauthClientConfigured))),
@@ -340,38 +347,10 @@ export function PluginsView({
   const prepareConnect = useCallback(
     (p: Plugin) => {
       if (!canPrewarmConnect(p)) return;
-      const now = Date.now();
-      const last = preparedAtRef.current.get(p.id) ?? 0;
-      if (now - last < 60_000) return;
-      preparedAtRef.current.set(p.id, now);
-      void fetch(`/api/marketplace/plugins/${encodeURIComponent(p.id)}/connect/prepare`, {
-        method: "POST",
-      }).catch(() => undefined);
+      prewarmPluginConnect(p.id);
     },
     [canPrewarmConnect],
   );
-
-  // Pre-warm all disconnected remote-start plugins (DCR + device flow) in one
-  // batched request when the Plugins directory loads so clicking Connect on any
-  // plugin opens the browser immediately without waiting on remote discovery or
-  // device-code round-trips.
-  useEffect(() => {
-    const now = Date.now();
-    const ids: string[] = [];
-    for (const p of allPlugins) {
-      if (!canPrewarmConnect(p)) continue;
-      const last = preparedAtRef.current.get(p.id) ?? 0;
-      if (now - last < 60_000) continue;
-      preparedAtRef.current.set(p.id, now);
-      ids.push(p.id);
-    }
-    if (ids.length === 0) return;
-    void fetch("/api/marketplace/plugins/connect/prepare-batch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ plugin_ids: ids }),
-    }).catch(() => undefined);
-  }, [allPlugins, canPrewarmConnect]);
 
   const [deviceSession, setDeviceSession] = useState<{
     flowId: string;
@@ -392,7 +371,7 @@ export function PluginsView({
     reservedTab?: ReservedExternalTab,
   ): Promise<boolean> => {
     setConnectFailure(null);
-    preparedAtRef.current.delete(p.id);
+    clearPluginPrewarm(p.id);
     const expectsBrowser = p.authMode !== "local" && p.authMode !== "hosted_mcp_open";
     const pendingTab = reservedTab ?? (expectsBrowser ? reserveExternalTab() : null);
     const openUrl = (url: string) => (pendingTab ? pendingTab.open(url) : openExternalUrl(url));
@@ -425,7 +404,7 @@ export function PluginsView({
           verificationUriComplete: verifyUrlComplete,
           expiresAtMs: r.expires_at_ms,
         });
-        await openUrl(verifyUrlComplete ?? verifyUrl);
+        await openUrl(verifyUrlComplete || verifyUrl);
         return true;
       }
       if (!r.open_url) {
@@ -486,8 +465,6 @@ export function PluginsView({
       .catch(() => undefined)
       .finally(() => {
         qc.invalidateQueries({ queryKey: ["marketplace-plugins"] });
-        const target = allPlugins.find((p) => p.id === session.pluginId);
-        if (target) prepareConnect(target);
       });
   };
 
@@ -505,7 +482,7 @@ export function PluginsView({
     });
   };
 
-  const handleConnect = async (p: Plugin) => {
+  const handleConnect = async (p: Plugin, opts?: { autoOpenPat?: boolean }) => {
     setConnectFailure(null);
     if (p.unavailableReason) return;
     if (p.authMode === "instance_browser") {
@@ -515,10 +492,12 @@ export function PluginsView({
     if (p.authMode === "pat_paste") {
       const tokenUrl =
         typeof p.authConfig.token_creation_url === "string"
-          ? p.authConfig.token_creation_url.trim()
-          : "";
-      if (tokenUrl) {
-        void reserveExternalTab().open(tokenUrl);
+          ? safeTabHttpUrl(p.authConfig.token_creation_url)
+          : null;
+      const autoOpenPat = opts?.autoOpenPat ?? true;
+      const isBuiltIn = !p.fromMarketplace && !p.selfUploaded;
+      if (tokenUrl && autoOpenPat && isBuiltIn) {
+        void openExternalTabNow(tokenUrl);
       }
       setConnectingPlugin(p);
       return;
@@ -581,7 +560,7 @@ export function PluginsView({
       qc.setQueryData<CatalogResponse>(["marketplace-plugins"], fresh);
       const found = fresh.plugins.map(adapt).find((p) => p.id === pluginId);
       if (found) {
-        await handleConnect(found);
+        await handleConnect(found, { autoOpenPat: false });
         return;
       }
     } catch {

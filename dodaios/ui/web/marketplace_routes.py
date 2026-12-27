@@ -76,9 +76,11 @@ from dodaios.marketplace.connection_verification import (
     verify_connection,
 )
 from dodaios.marketplace.dcr_prewarm import (
+    build_device_flow_handler,
     build_prewarm_handler,
+    cancel_plugin_flows,
+    invalidate_prepared_flow,
     placeholder_client_detail,
-    prepare_batch_flows,
     prepare_dcr_flow,
     take_prepared_dcr_flow,
 )
@@ -811,19 +813,6 @@ async def _persist_grant_then_check(plugin_id: str, spec: Any, granted: Tokens) 
     )
 
 
-class PrepareBatchBody(BaseModel):
-    plugin_ids: list[str] = Field(default_factory=list, max_length=24)
-
-
-@router.post("/plugins/connect/prepare-batch")
-async def connect_prepare_batch(body: PrepareBatchBody) -> dict[str, Any]:
-    """Speculatively pre-warm multiple browser-auth plugins in one batched request."""
-    queued = await prepare_batch_flows(
-        body.plugin_ids, load_catalog(), _build_dcr_handler, device_handler_cls=DeviceFlowHandler
-    )
-    return {"ok": True, "queued": queued}
-
-
 @router.post("/plugins/{plugin_id}/connect/prepare")
 async def connect_prepare(plugin_id: str) -> dict[str, Any]:
     """Speculatively prepare a browser-auth session before the user clicks Connect."""
@@ -852,15 +841,19 @@ async def connect_start(
     The handler runs `await_completion()` in a background task — the UI
     long-polls `/connect/poll/{flow_id}` until tokens are ready.
     """
-    prepared_triple = await take_prepared_dcr_flow(plugin_id, has_body=body is not None)
+    spec = load_catalog().by_id(plugin_id)
+    if spec is None:
+        raise HTTPException(status_code=404, detail=f"plugin {plugin_id!r} not in catalog")
+
+    registry = get_registry()
+    await cancel_plugin_flows(registry, plugin_id)
+
+    prepared_triple = await take_prepared_dcr_flow(
+        plugin_id, spec=spec, has_body=body is not None
+    )
     if prepared_triple is not None:
         spec, handler, session = prepared_triple
     else:
-        catalog = load_catalog()
-        spec = catalog.by_id(plugin_id)
-        if spec is None:
-            raise HTTPException(status_code=404, detail=f"plugin {plugin_id!r} not in catalog")
-
         if isinstance(spec.auth, InstanceBrowserAuth):
             from dodaios.marketplace.auth.home_assistant import HomeAssistantHandler
 
@@ -908,8 +901,8 @@ async def connect_start(
             _refresh_plugin_in_live_registry(plugin_id)
             return {"kind": "local", "plugin_id": plugin_id, "state": "connected"}
         elif isinstance(spec.auth, OAuthDeviceFlowAuth):
-            handler = build_prewarm_handler(
-                plugin_id, spec, _build_dcr_handler, device_handler_cls=DeviceFlowHandler
+            handler = build_device_flow_handler(
+                plugin_id, spec.auth, device_handler_cls=DeviceFlowHandler
             )
             if handler is None:
                 raise HTTPException(
@@ -954,7 +947,6 @@ async def connect_start(
                 detail=sanitize_provider_error(str(exc)),
             ) from exc
 
-    registry = get_registry()
     registry.put(handler, session)
 
     # Drive the await-completion in a background task; the result is
@@ -1143,6 +1135,7 @@ async def disconnect(plugin_id: str, request: Request) -> dict[str, Any]:
         log.info("plugin %s revocation skipped: %s", plugin_id, exc)
         revocation = "failed"
 
+    await invalidate_prepared_flow(plugin_id)
     store.delete(plugin_id)
     _refresh_plugin_in_live_registry(plugin_id)
     if plugin_id == "telegram":
@@ -2164,6 +2157,7 @@ async def community_uninstall(plugin_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     delete_usage_card(plugin_id)
     _refresh_plugin_in_live_registry(plugin_id)
+    await invalidate_prepared_flow(plugin_id)
 
     revocation = "unsupported"
     if tokens is not None:

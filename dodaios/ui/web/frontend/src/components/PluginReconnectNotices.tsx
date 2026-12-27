@@ -99,13 +99,13 @@ function ReconnectNotice({
   const t = useT();
   const label = item.name || item.id;
   const [connected, setConnected] = useState(false);
-  useEffect(() => {
-    if (!connected) prewarmPluginConnect(item.id);
-  }, [connected, item.id]);
   const { phase, connectPlugin, start } = useSignIn(label, () => {
     setConnected(true);
     onConnected();
   });
+  const prewarm = () => {
+    if (!connected && phase.kind !== "waiting") prewarmPluginConnect(item.id);
+  };
   const tile = <ToolChoiceIcon row={serviceIconRow("plugin", item.id, label)} size={24} />;
   const look = "pointer-events-auto my-0 w-[400px] max-w-[calc(100vw-2rem)] shadow-lg animate-in slide-in-from-right-4 fade-in duration-200";
 
@@ -141,6 +141,8 @@ function ReconnectNotice({
         <span className="flex shrink-0 items-center gap-1.5">
           <ChatPromptButton
             onClick={() => start(() => connectPlugin(item.id))}
+            onPointerEnter={prewarm}
+            onFocus={prewarm}
             disabled={phase.kind === "waiting"}
             testId="plugin-reconnect-connect"
           >

@@ -1,7 +1,7 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { fill, useT } from "@/i18n";
 import { AgentChatApiError, declineAgentChatCredential, submitAgentChatCredential } from "@/lib/agentChatApi";
-import { reserveExternalTab } from "@/lib/openExternalTab";
+import { openExternalTabNow, safeTabHttpUrl } from "@/lib/openExternalTab";
 import { prewarmPluginConnect } from "@/hooks/useSignIn";
 import { useServiceConnect } from "@/hooks/useServiceConnect";
 import { useAgentChat } from "./AgentChatStoreContext";
@@ -30,16 +30,16 @@ export const ConnectCard = memo(function ConnectCard({ credential }: { credentia
     <ToolChoiceIcon row={serviceIconRow(credential.kind === "plugin" ? "plugin" : "cli", credential.env, label)} size={24} />
   );
 
-  useEffect(() => {
-    if (credential.kind === "plugin" && status === null) {
-      prewarmPluginConnect(credential.env);
-    }
-  }, [credential.env, credential.kind, status]);
-
   const { phase, setPhase, stop, connect } = useServiceConnect(
     { kind: credential.kind === "plugin" ? "plugin" : "cli", id: credential.env, label },
     () => report("connected"),
   );
+
+  const prewarm = () => {
+    if (credential.kind === "plugin" && status === null && phase.kind !== "waiting") {
+      prewarmPluginConnect(credential.env);
+    }
+  };
 
   async function report(value: "connected" | "declined") {
     if (reporting.current || !sessionId) return;
@@ -84,6 +84,8 @@ export const ConnectCard = memo(function ConnectCard({ credential }: { credentia
         ? phase.message
         : credential.description || fill(t("connect_card.subtitle"), { agent: credential.asker || t("credential_card.fallback_agent") });
 
+  const safeVerifyUrl = phase.kind === "waiting" && phase.verifyUrl ? safeTabHttpUrl(phase.verifyUrl) : null;
+
   return (
     <div className="flex flex-col">
       <ChatPromptCard
@@ -103,16 +105,22 @@ export const ConnectCard = memo(function ConnectCard({ credential }: { credentia
                 {t("connect_card.not_now")}
               </button>
             ) : null}
-            <ChatPromptButton onClick={connect} disabled={phase.kind === "waiting"} testId="connect-card-connect">
+            <ChatPromptButton
+              onClick={connect}
+              onPointerEnter={prewarm}
+              onFocus={prewarm}
+              disabled={phase.kind === "waiting"}
+              testId="connect-card-connect"
+            >
               {phase.kind === "waiting" ? t("connect_card.connecting") : t("connect_card.connect")}
             </ChatPromptButton>
           </span>
         }
       />
-      {phase.kind === "waiting" && phase.verifyUrl ? (
+      {safeVerifyUrl ? (
         <button
           type="button"
-          onClick={() => void reserveExternalTab().open(phase.verifyUrl!)}
+          onClick={() => void openExternalTabNow(safeVerifyUrl)}
           className="-mt-1 mb-2 ml-1 self-start text-xs text-muted-foreground underline-offset-2 hover:underline"
         >
           {t("connect_card.open_again")}

@@ -16,6 +16,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -33,6 +34,54 @@ from dodaios.marketplace.auth.base import (
 from dodaios.marketplace.token_store import Tokens
 
 log = logging.getLogger(__name__)
+
+_MIN_POLL_INTERVAL_SECONDS = 1
+_MAX_POLL_INTERVAL_SECONDS = 60
+_MIN_EXPIRES_IN_SECONDS = 60
+_MAX_EXPIRES_IN_SECONDS = 3600
+
+
+def _safe_https_url(raw: object) -> str | None:
+    """Return a clean HTTPS URL without userinfo or control chars, or ``None``."""
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip()
+    if not value or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        return None
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        log.debug("ignoring unparseable device-flow URL")
+        return None
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return None
+    return value
+
+
+def _same_https_origin(first: str, second: str) -> bool:
+    p1 = urlsplit(first)
+    p2 = urlsplit(second)
+    return (
+        p1.scheme == p2.scheme
+        and (p1.hostname or "").lower() == (p2.hostname or "").lower()
+        and (p1.port or 443) == (p2.port or 443)
+    )
+
+
+def _clamp_int(raw: object, default: int, lo: int, hi: int) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return default
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        log.debug("ignoring non-numeric device-flow timing field")
+        return default
+    return max(lo, min(hi, val))
 
 
 @dataclass(frozen=True)
@@ -78,6 +127,9 @@ class DeviceFlowHandler:
     # ------------------------------------------------------------------
 
     async def start(self, plugin_spec: object) -> AuthSession:
+        device_url = _safe_https_url(self._config.device_url)
+        if device_url is None:
+            raise RuntimeError("device_code endpoint must be HTTPS")
         scope_str = " ".join(self._config.scopes)
         body = {"client_id": self._config.client_id}
         if scope_str:
@@ -86,7 +138,7 @@ class DeviceFlowHandler:
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 r = await client.post(
-                    self._config.device_url,
+                    device_url,
                     data=body,
                     headers={
                         "Accept": "application/json",
@@ -99,28 +151,54 @@ class DeviceFlowHandler:
             raise RuntimeError(
                 f"device_code HTTP {r.status_code}: {sanitize_provider_error(r.text)}"
             )
-        payload = r.json()
-        if "device_code" not in payload or "user_code" not in payload:
+        try:
+            payload = r.json()
+        except ValueError as exc:
+            raise RuntimeError("device_code response was not valid JSON") from exc
+        if not isinstance(payload, dict):
+            raise RuntimeError("device_code response was not a JSON object")
+        device_code = payload.get("device_code")
+        user_code = payload.get("user_code")
+        if (
+            not isinstance(device_code, str)
+            or not device_code.strip()
+            or not isinstance(user_code, str)
+            or not user_code.strip()
+        ):
             raise RuntimeError("device_code response missing required fields")
 
+        verification_uri = _safe_https_url(payload.get("verification_uri")) or _safe_https_url(
+            self._config.verify_url
+        )
+        if verification_uri is None:
+            raise RuntimeError("device_code response has invalid verification_uri")
+        raw_complete = _safe_https_url(payload.get("verification_uri_complete"))
+        verification_uri_complete = (
+            raw_complete
+            if raw_complete is not None and _same_https_origin(raw_complete, verification_uri)
+            else None
+        )
+
         sid = session_id()
-        interval = int(payload.get("interval", 5))
-        expires_in = int(payload.get("expires_in", 900))
+        interval = _clamp_int(
+            payload.get("interval"), 5, _MIN_POLL_INTERVAL_SECONDS, _MAX_POLL_INTERVAL_SECONDS
+        )
+        expires_in = _clamp_int(
+            payload.get("expires_in"), 900, _MIN_EXPIRES_IN_SECONDS, _MAX_EXPIRES_IN_SECONDS
+        )
         expires_at = datetime.now(UTC) + timedelta(seconds=expires_in)
         self._pending[sid] = _PendingDeviceFlow(
             config=self._config,
-            device_code=payload["device_code"],
+            device_code=device_code,
             interval=interval,
             expires_at=expires_at,
         )
-        verification_uri = payload.get("verification_uri") or self._config.verify_url
-        verification_uri_complete = payload.get("verification_uri_complete") or None
         return AuthSession(
             flow_id=sid,
             plugin_id=self.plugin_id,
             kind="device_flow",
             open_url=verification_uri_complete or verification_uri,
-            user_code=payload["user_code"],
+            user_code=user_code,
             verification_uri=verification_uri,
             verification_uri_complete=verification_uri_complete,
             expires_at_ms=int(expires_at.timestamp() * 1000),
@@ -220,7 +298,7 @@ class DeviceFlowHandler:
             if err == "authorization_pending":
                 continue
             if err == "slow_down":
-                interval += 5
+                interval = min(interval + 5, _MAX_POLL_INTERVAL_SECONDS)
                 continue
             if err == "expired_token":
                 raise RuntimeError("device code expired — user took too long; please retry")

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { fill, translate } from "@/i18n";
-import { reserveExternalTab, type ReservedExternalTab } from "@/lib/openExternalTab";
+import { openExternalTabNow, reserveExternalTab, type ReservedExternalTab } from "@/lib/openExternalTab";
 import { BrandTile } from "@/views/plugins/pluginMarks";
 import {
   clientIdPlaceholder,
@@ -136,7 +136,7 @@ export function PkceConnectDialog({
               {fam && OAUTH_CLIENT_CONSOLE[fam.family] && (
                 <button
                   type="button"
-                  onClick={() => void reserveExternalTab().open(OAUTH_CLIENT_CONSOLE[fam.family])}
+                  onClick={() => void openExternalTabNow(OAUTH_CLIENT_CONSOLE[fam.family])}
                   className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1 text-micro font-semibold text-primary-foreground transition-all hover:bg-primary/90"
                 >
                   {fill(translate("plugins_view.pkce_step1"), { family: fam.label })}
@@ -174,10 +174,10 @@ export function PkceConnectDialog({
                             <a
                               href={OAUTH_CLIENT_CONSOLE[fam.family]}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               onClick={(e) => {
                                 e.preventDefault();
-                                void reserveExternalTab().open(OAUTH_CLIENT_CONSOLE[fam.family]);
+                                void openExternalTabNow(OAUTH_CLIENT_CONSOLE[fam.family]);
                               }}
                               className="underline underline-offset-2 hover:text-foreground"
                             >

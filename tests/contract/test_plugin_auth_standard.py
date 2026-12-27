@@ -308,6 +308,54 @@ async def test_device_flow_start_sets_open_url_and_verify_fallback(
 
 
 @pytest.mark.asyncio
+async def test_device_flow_start_validates_urls_and_clamps_bounds(monkeypatch):
+    import httpx
+
+    from dodaios.marketplace.auth.oauth_device import DeviceFlowConfig, DeviceFlowHandler
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, *, data, headers):
+            return httpx.Response(
+                200,
+                json={
+                    "device_code": "dc-123",
+                    "user_code": "SAFE-1234",
+                    "verification_uri": "javascript:alert(1)",
+                    "verification_uri_complete": "https://evil.example/phish",
+                    "expires_in": 999_999,
+                    "interval": 0,
+                },
+            )
+
+    monkeypatch.setattr("dodaios.marketplace.auth.oauth_device.httpx.AsyncClient", Client)
+    handler = DeviceFlowHandler(
+        DeviceFlowConfig(
+            plugin_id="github",
+            device_url="https://github.com/login/device/code",
+            verify_url="https://github.com/login/device",
+            token_url="https://github.com/login/oauth/access_token",  # noqa: S106
+            client_id="client-1",
+            scopes=["read:user"],
+        )
+    )
+    session = await handler.start(None)
+    assert session.verification_uri == "https://github.com/login/device"
+    assert session.verification_uri_complete is None
+    assert session.open_url == "https://github.com/login/device"
+    assert session.interval == 1
+    assert session.expires_at_ms is not None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("bound", [True, False])
 async def test_device_refresh_preserves_issuing_client(monkeypatch, bound):
     import httpx

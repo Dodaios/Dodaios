@@ -873,6 +873,12 @@ class LifecycleMixin(_HostBase):
         # Stop token refresh before the plugin registry so an in-flight refresh
         # cannot enqueue a live-session rebuild while that registry is closing.
         await self._stop_marketplace_refresh_scheduler()
+        dcr_prewarm = sys.modules.get("dodaios.marketplace.dcr_prewarm")
+        if dcr_prewarm is not None:
+            try:
+                await dcr_prewarm.clear_prepared_dcr_flows()
+            except Exception as exc:  # noqa: BLE001 -- finish independent cleanup below
+                logger.opt(exception=exc).debug("Prepared OAuth flow cleanup failed")
         await self._stop_local_models_health_monitor()
         await self._stop_microphone_rescue()
         await self._stop_local_models_autostart()
