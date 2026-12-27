@@ -130,11 +130,12 @@ def test_cu_not_wired_is_translated_in_every_locale() -> None:
     so a forgotten translation would ship as an untranslated German sentence to
     an English or Spanish speaker instead of failing loudly here.
     """
+    from dodaios.i18n.locales import SUPPORTED_LOCALES
     from dodaios.voice.action_phrases import _PHRASES
 
     variants = _PHRASES["cu_not_wired"]
-    assert set(variants) == {"de", "en", "es", "pt"}
-    assert len(set(variants.values())) == 4, f"a locale was left untranslated: {variants}"
+    assert set(variants) == set(SUPPORTED_LOCALES)
+    assert len(set(variants.values())) == len(SUPPORTED_LOCALES), f"a locale was left untranslated: {variants}"
     # The actionable half must survive translation in every locale.
     assert all("computer_use.enabled" in text for text in variants.values())
 
