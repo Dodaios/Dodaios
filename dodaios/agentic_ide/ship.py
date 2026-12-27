@@ -62,19 +62,12 @@ class Decision(Strict):
 
 
 def _seats(team: Team) -> dict[str, review.Seat]:
-    from dodaios.agent_chat.catalog import rows_for
-    from dodaios.agent_chat.runner_cli.base import cli_installed
-    from dodaios.agent_chat.service import resolve_runner
-
-    available = {row.id: row for row in rows_for("agent") if row.agent}
-    seats = {}
-    for role, provider in team.model_dump().items():
-        row = available.get(provider)
-        runner = resolve_runner(provider, surface="agent") if row else ""
-        if not row or runner not in review.READ_ONLY_RUNNERS or not cli_installed(runner):
-            raise GitHubError("Read-only review unavailable.", code="seat")
-        seats[role] = review.Seat(provider, row.default_model, False)
-    return seats
+    assignments = team.model_dump()
+    providers = set(assignments.values())
+    available = review.cli_review_seats(providers)
+    if available.keys() != providers:
+        raise GitHubError("Read-only review unavailable.", code="seat")
+    return {role: available[provider] for role, provider in assignments.items()}
 
 
 def _current(token: str, run: Run) -> dict[str, Any]:

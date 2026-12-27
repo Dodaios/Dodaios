@@ -108,7 +108,7 @@ def rig(monkeypatch):
         code_review, "_mutate", lambda _, action, body: state.mutations.append((action, body))
     )
     monkeypatch.setattr(github_status, "changed_here", lambda *args: None)
-    monkeypatch.setattr(runner_cli.base, "cli_installed", lambda runner: True)
+    monkeypatch.setattr(runner_cli, "cli_installed", lambda runner: True)
     monkeypatch.setattr(runner_cli, "run_cli_turn", turn)
     return state
 

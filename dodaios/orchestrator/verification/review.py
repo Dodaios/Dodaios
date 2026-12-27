@@ -50,6 +50,7 @@ __all__ = [
     "READ_ONLY_RUNNERS",
     "Review",
     "ask_cli",
+    "cli_review_seats",
     "Seat",
     "audit_draw",
     "budget",
@@ -166,6 +167,20 @@ def _runner(provider: str) -> str:
         return resolve_runner(provider, surface="agent")
     except Exception:  # noqa: BLE001 - a provider this build cannot run is no seat
         return ""
+
+
+def cli_review_seats(providers: set[str]) -> dict[str, Seat]:
+    """Resolve selected coding agents against the local read-only runner capabilities."""
+    from dodaios.agent_chat import runner_cli
+    from dodaios.agent_chat.catalog import rows_for
+
+    seats = {}
+    for row in rows_for("agent"):
+        if row.agent and row.id in providers:
+            runner = _runner(row.id)
+            if runner in READ_ONLY_RUNNERS and runner_cli.cli_installed(runner):
+                seats[row.id] = Seat(row.id, row.default_model, False)
+    return seats
 
 
 def _usable(provider: str, *, paid: bool) -> bool:
