@@ -62,6 +62,7 @@ import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -189,6 +190,12 @@ class DefaultTerm:
     #: when the recognizer swallows the first syllable — and it is Spanish.
     covered_misheard: tuple[str, ...] = ()
 
+    # Real words can only be aliases next to an explicit cue.
+    ambiguous: tuple[str, ...] = ()
+    before: tuple[str, ...] = ()
+    after: tuple[str, ...] = ()
+    exclude_before: tuple[str, ...] = ()
+
     @property
     def entry_id(self) -> str:
         return f"{DEFAULT_ID_PREFIX}{self.slug}"
@@ -227,7 +234,32 @@ DEFAULT_TERMS: tuple[DefaultTerm, ...] = (
     DefaultTerm("bugs", "Bugs", ("Baggen",), casing=False),
 )
 
-_DEFAULTS_BY_ID: dict[str, DefaultTerm] = {t.entry_id: t for t in DEFAULT_TERMS}
+
+@cache
+def _defaults_by_id() -> dict[str, DefaultTerm]:
+    """Load the bundled technical vocabulary once, on first dictionary use."""
+    from dodaios.speech.common_words import lexicon_path
+
+    terms = {t.entry_id: t for t in DEFAULT_TERMS}
+    path = lexicon_path().with_name("technical_terms.json")
+    try:
+        for row in json.loads(path.read_text(encoding="utf-8")):
+            word = row["word"]
+            term = DefaultTerm(
+                word.casefold(),
+                word=word,
+                ambiguous=tuple(row.get("ambiguous", ())),
+                before=tuple(row.get("before", ())),
+                after=tuple(row.get("after", ())),
+                exclude_before=tuple(row.get("exclude_before", ())),
+            )
+            terms[term.entry_id] = term
+    except (OSError, ValueError, KeyError, TypeError):
+        log.warning("Technical speech vocabulary unavailable", exc_info=True)
+    return terms
+
+
+
 _LIVE_ALIASES = {
     variant.casefold(): term.word for term in DEFAULT_TERMS for variant in term.misheard
     if variant.isalpha() and len(variant) >= 6
@@ -237,7 +269,7 @@ _LIVE_ALIASES = {
 def active_default_entries(
     user_entries: list[DictionaryEntry],
     removed: frozenset[str] | set[str] = frozenset(),
-    defaults: tuple[DefaultTerm, ...] = DEFAULT_TERMS,
+    defaults: tuple[DefaultTerm, ...] | None = None,
 ) -> list[DictionaryEntry]:
     """The shipped defaults still in force next to ``user_entries``.
 
@@ -252,7 +284,8 @@ def active_default_entries(
         v.casefold() for e in user_entries for v in e.misheard
     }
     out: list[DictionaryEntry] = []
-    for term in defaults:
+    candidates = _defaults_by_id().values() if defaults is None else defaults
+    for term in candidates:
         entry_id = term.entry_id
         if entry_id in removed or entry_id in user_ids:
             continue
@@ -475,7 +508,7 @@ class DictionaryStore:
     def delete(self, entry_id: str) -> bool:
         entries, removed = self._load()
         kept = [e for e in entries if e.id != entry_id]
-        newly_removed = entry_id in _DEFAULTS_BY_ID and entry_id not in removed
+        newly_removed = entry_id in _defaults_by_id() and entry_id not in removed
         if len(kept) == len(entries) and not newly_removed:
             return False
         # A deleted default must stay deleted — also when the user had edited
@@ -651,6 +684,24 @@ def _format_model_versions(entries: list[DictionaryEntry]) -> bool:
     return any(e.default and e.id == f"{DEFAULT_ID_PREFIX}gpt" for e in entries)
 
 
+def _context_rules(term: DefaultTerm, taken: set[str]) -> list[_Rule]:
+    """Match only the alias. Leave the cue, separators and punctuation intact."""
+    rules = []
+    for alias in term.ambiguous:
+        if alias.casefold() in taken:
+            continue
+        body = rf"(?<![\w./]){re.escape(alias)}(?!\w)"
+        for cue in term.before:
+            pattern = re.compile(rf"(?<=\b{re.escape(cue)}[ -]){body}", re.I)
+            rules.append(_Rule(alias, pattern, term.word))
+        if term.after:
+            guard = "".join(rf"(?<!\b{re.escape(cue)}[ -])" for cue in term.exclude_before)
+            cues = "|".join(re.escape(cue) for cue in term.after)
+            pattern = re.compile(rf"{guard}{body}(?=[ -](?:{cues})\b)", re.I)
+            rules.append(_Rule(alias, pattern, term.word))
+    return rules
+
+
 class TranscriptCorrector:
     """Compiled correction rules over a fixed snapshot of entries."""
 
@@ -688,7 +739,8 @@ class TranscriptCorrector:
         #    "Genetik"). An entry that opted out of sound repair keeps the
         #    sounds of its listed mishearings.
         targets: list[SoundTarget] = []
-        protected: set[str] = {t.word.casefold() for t in DEFAULT_TERMS}
+        defaults = _defaults_by_id()
+        protected = {t.word.casefold() for t in defaults.values()}
         for entry in entries:
             protected.add(entry.word.casefold())
             protected.update(tok.casefold() for tok in entry.word.split())
@@ -705,10 +757,14 @@ class TranscriptCorrector:
         # aside for anything the user registered under the same spelling.
         taken = protected | {v.casefold() for e in entries for v in e.misheard}
         self._registered = frozenset(taken)
+        self._context: list[_Rule] = []
         for entry in entries:
-            term = _DEFAULTS_BY_ID.get(entry.id)
+            term = defaults.get(entry.id)
             if term is None or term.word.casefold() != entry.word.casefold():
                 continue
+            if entry.default and term.ambiguous:
+                self._context.extend(_context_rules(term, taken))
+                protected.update(term.ambiguous)
             for variant in term.covered_misheard:
                 if variant.casefold() in taken:
                     continue
@@ -817,7 +873,8 @@ class TranscriptCorrector:
         covered = _covers(language)
         if covered is None:
             covered = self._sound.knows(text)
-        return self._sound.rewrite(text, generous=covered)
+        text = self._sound.rewrite(text, generous=covered)
+        return _apply_rules(self._context, text)
 
 
 # ----------------------------------------------------------------------
