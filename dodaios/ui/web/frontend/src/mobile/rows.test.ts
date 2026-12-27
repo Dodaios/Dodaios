@@ -36,6 +36,24 @@ describe("rows", () => {
     expect(settled).toContain("is-settled");
   });
 
+  it("renders an open proactive insight with escaped options and a settled one without", () => {
+    const open: TimelineRow = {
+      id: "n-9", kind: "notice", notice_kind: "proactive_insight", text: "Sarah asked <again>", ts_ms: NOW,
+      insight_id: "ins_1", category: "mail", sources: ["Gmail"],
+      options: [{ id: "opt_1", label: "Reply \"now\"", action: "prompt", prompt: "Draft a reply", primary: true }],
+    };
+    const html = renderRow(open, t, NOW);
+    expect(html).toContain('data-insight-option="opt_1"');
+    expect(html).toContain('data-insight-label="Reply &quot;now&quot;"');
+    expect(html).toContain('data-insight-feedback="less_like_this"');
+    expect(html).toContain("Sarah asked &lt;again&gt;");
+    expect(html).not.toContain("style=");
+    const settled = renderRow({ ...open, resolved: "acted", chosen_option_label: "Reply" }, t, NOW);
+    expect(settled).not.toContain("data-insight-option");
+    expect(settled).toContain("[proactive_settled_acted_option]");
+    expect(settled).toContain("is-settled");
+  });
+
   it("renders questions, notices and errors", () => {
     expect(renderRow({ id: "q", kind: "question", text: "Which?", ts_ms: NOW, answered: false }, t, NOW)).toContain("[question_hint]");
     expect(renderRow({ id: "q", kind: "question", text: "Which?", ts_ms: NOW, answered: true }, t, NOW)).not.toContain("[question_hint]");

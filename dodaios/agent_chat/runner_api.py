@@ -377,6 +377,10 @@ def messages_from_events(
     from dodaios.agent_chat import recall as _recall
     from dodaios.agent_chat import side_threads as _side_threads
 
+    spoken_notices = {
+        _recall.REMINDER_NOTICE_KIND: _recall.reminder_replay,
+        _recall.PROACTIVE_INSIGHT_KIND: _recall.insight_replay,
+    }
     out: list[BrainMessage] = []
     pending_blocks: list[dict[str, Any]] = []
 
@@ -427,9 +431,10 @@ def messages_from_events(
                 flush()
                 out.append(BrainMessage(role="assistant", content=text))
             continue
-        if kind == "notice" and payload.get("kind") == _recall.REMINDER_NOTICE_KIND:
-            # The chat shows a due reminder as the assistant telling it.
-            text = _recall.reminder_replay(int(ev.get("seq") or 0), payload, with_id=recall_ids)
+        replay = spoken_notices.get(payload.get("kind")) if kind == "notice" else None
+        if replay is not None:
+            # The chat shows a due reminder or an insight card as the assistant telling it.
+            text = replay(int(ev.get("seq") or 0), payload, with_id=recall_ids)
             if text:
                 flush()
                 out.append(BrainMessage(role="assistant", content=text))
