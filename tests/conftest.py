@@ -75,6 +75,9 @@ from dodaios.core.bus import EventBus, reset_default_bus  # noqa: E402
 
 
 def pytest_configure(config) -> None:  # noqa: ANN001
+    from tests.temproot import redirect_if_unreadable
+
+    redirect_if_unreadable(config.option.basetemp)
     config.addinivalue_line(
         "markers",
         "no_auto_web_auth: use explicit credentials against the production web boundary",
