@@ -1,21 +1,9 @@
 """What the composer offers when a person types ``/``, ``@`` or ``$``.
 
-Every coding CLI has a typeahead: ``/`` lists the slash commands and skills,
-``@`` the files of the folder (and, in Claude Code, the subagents), and Codex
-spells an explicit skill ``$name``. The chat composer wears the same three
-gestures — but the seat behind a chat decides what each one means, and the
-list must be what THAT seat will honour when the sentence arrives. Nothing
-here is a catalogue typed by hand: a Claude Code seat's "/" list is the one
-the CLI itself reports, and every other row is read from the disk the runner
-reads.
-
-    runner       "/"                          "@"              "$"
-    claude-cli   the CLI's own command list   files, agents    —
-    codex-cli    —                            files            skills
-    agy-cli      —                            files            —
-    grok-cli     —                            files            —
-    api          —                            files            —
-    brain        Jarvis' own skills           —                —
+In a coding thread the IDE owns the dollar menu. Slash lists both commands
+and skills of the current runner. A runner whose skill references need a
+different prefix gets that spelling at dispatch. Other chat surfaces retain
+the runner's native triggers.
 
 A Claude Code seat reads its user-level definitions from the account's
 config dir (``CLAUDE_CONFIG_DIR``, the same seat the turn is spawned on —
@@ -49,7 +37,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
@@ -179,9 +167,11 @@ def triggers_for(runner: str, surface: str = "") -> tuple[str, ...]:
     """The trigger characters a seat honours; unknown runners get none.
 
     A surface may honour more than its runner does (see
-    ``TRIGGERS_BY_SURFACE``); it never honours less.
+    ``TRIGGERS_BY_SURFACE``). Coding threads handle dollar actions locally.
     """
     own = TRIGGERS_BY_RUNNER.get(runner, ())
+    if surface == "agent":
+        return tuple(trigger for trigger in own if trigger != SKILL_REF)
     extra = TRIGGERS_BY_SURFACE.get(surface, ())
     if not extra:
         return own
@@ -244,6 +234,13 @@ def suggest(
             )
             if surface == "agent":
                 rows = _agent_commands(rows)
+                if runner == "claude-cli" and not any(
+                    r.value in ("ultracode", "effort ultracode") for r in rows
+                ):
+                    rows.append(Suggestion(
+                        value="effort ultracode", label="ultracode", kind="command",
+                        group=GROUP_CLI, aliases=("ultracode",),
+                    ))
         else:
             rows = _provider_slash(runner, folder, surface=surface, nonblocking=nonblocking)
         if society:
@@ -1490,8 +1487,28 @@ def _provider_slash(
     if surface == "agent":
         from dodaios.agent_chat import thread_commands
 
-        return _merge_unique([thread_commands.suggestions_for(runner), provider_rows])
+        commands = _merge_unique([thread_commands.suggestions_for(runner), provider_rows])
+        if SKILL_REF in triggers_for(runner):
+            reserved = {name.casefold() for row in commands for name in (row.value, *row.aliases)}
+            for skill in codex_skills(folder, nonblocking=nonblocking):
+                # Keep colliding skills available without shadowing commands such as /review.
+                if skill.value.casefold() in reserved or skill.value.startswith("skill:"):
+                    skill = replace(skill, value="skill:" + skill.value)
+                commands.append(skill)
+        return commands
     return provider_rows
+
+
+def skill_prompt(runner: str, cwd: str, text: str) -> str | None:
+    """Translate a known IDE slash skill to the runner's native invocation."""
+    if SKILL_REF not in triggers_for(runner) or not text.lstrip().startswith("/"):
+        return None
+    folder = Path(cwd).expanduser() if cwd else None
+    token = text.lstrip().split(maxsplit=1)[0]
+    for entry in _provider_slash(runner, folder, surface="agent"):
+        if entry.kind == "skill" and token.casefold() == "/" + entry.value.casefold():
+            return SKILL_REF + entry.value.removeprefix("skill:") + text.lstrip()[len(token):]
+    return None
 
 
 def jarvis_skills() -> list[Suggestion]:

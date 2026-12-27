@@ -410,3 +410,52 @@ def test_cursor_custom_command_expansion_and_kimi_plan_guard(
         resume=None,
     )
     assert kimi_plan.argv[-1] == "/goal ship feature"
+
+
+def test_ide_moves_native_skills_to_slash_without_shadowing_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = "codex-cli"
+    monkeypatch.setattr(typeahead, "codex_home", lambda: tmp_path / "home")
+    for name in ("review", "ship", "docs"):
+        _write_skill(tmp_path / ".agents" / "skills", name, "A project skill")
+    dollar = typeahead.suggest(runner=runner, cwd=tmp_path, surface="agent", trigger="$")
+    assert dollar["items"] == []
+    slash = typeahead.suggest(runner=runner, cwd=tmp_path, surface="agent", trigger="/")
+    assert {"review", "skill:review", "ship", "docs"} <= {x["value"] for x in slash["items"]}
+    assert typeahead.skill_prompt(runner, str(tmp_path), "/review") is None
+    assert typeahead.skill_prompt(runner, str(tmp_path), "/skill:review abc") == "$review abc"
+    assert typeahead.skill_prompt(runner, str(tmp_path), "/ship abc\nxyz") == "$ship abc\nxyz"
+    assert typeahead.skill_prompt(runner, str(tmp_path), "/unknown") is None
+    assert typeahead.skill_prompt("custom-cli", str(tmp_path), "/ship") is None
+    assert "$" in typeahead.triggers_for(runner, "jarvis")
+
+
+def test_agent_effort_shortcut_uses_session_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(typeahead, "cli_commands", lambda *_: [])
+    rows = typeahead.suggest(
+        runner="claude-cli", cwd=tmp_path, trigger="/", surface="agent", query="ultra"
+    )["items"]
+    assert [row["value"] for row in rows] == ["effort ultracode"]
+
+
+def test_thread_preserves_visible_skill_but_sends_native_spelling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.agent_chat.service import AgentChatService
+
+    _write_skill(tmp_path / ".agents" / "skills", "ship", "A native skill")
+    monkeypatch.setattr(typeahead, "codex_home", lambda: tmp_path / "home")
+    session = AgentChatStore().create_session(
+        provider="openai-codex", model="", effort="", cwd=str(tmp_path), surface="agent",
+    )
+    done, _, prompt, display = asyncio.run(
+        AgentChatService._intercept_coding_command(
+            None, session, "/ship notes", [], direct_user=True,
+            incoming=None, control_owned=False, author=None, display_text=None,
+        )
+    )
+    assert not done
+    assert (prompt, display) == ("$ship notes", "/ship notes")

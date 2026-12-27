@@ -47,7 +47,9 @@ __all__ = [
     "AUDIT_PERCENT",
     "MAX_DAY_REVIEWS",
     "MAX_ROOT_REVIEWS",
+    "READ_ONLY_RUNNERS",
     "Review",
+    "ask_cli",
     "Seat",
     "audit_draw",
     "budget",
@@ -73,7 +75,7 @@ _FINDINGS_KEPT: Final[int] = 8
 REVIEW_TIMEOUT_S: Final[float] = 300.0
 #: Paths where a mistake costs more than it looks: access, secrets, money, data.
 #: CLI runners that a turn can hold to reading only (``tools_disabled``, plan mode).
-_READ_ONLY_RUNNERS: Final[frozenset[str]] = frozenset(
+READ_ONLY_RUNNERS: Final[frozenset[str]] = frozenset(
     {"claude-cli", "glm-cli", "codex-cli", "agy-cli", "grok-cli", "opencode-cli", "cursor-cli"}
 )
 _RISK_PATH = re.compile(
@@ -174,7 +176,7 @@ def _usable(provider: str, *, paid: bool) -> bool:
     row = provider_row(provider)
     if row is None or row.keyless:
         return False
-    if _runner(provider) not in _READ_ONLY_RUNNERS:
+    if _runner(provider) not in READ_ONLY_RUNNERS:
         if not paid:
             return False
         from dodaios.core.config import get_jarvis_agent_secret
@@ -204,7 +206,7 @@ def pick_seat(worker_provider: str, *, paid: bool = False) -> Seat | None:
 
 def _own_seat_usable(provider: str, *, paid: bool) -> bool:
     """The worker's own seat: a CLI seat it just worked on, or its API key if reviews may cost."""
-    if _runner(provider) in _READ_ONLY_RUNNERS:
+    if _runner(provider) in READ_ONLY_RUNNERS:
         return True
     return _usable(provider, paid=paid)
 
@@ -289,8 +291,8 @@ def parse(text: str, diff: str) -> Review:
 
 async def _ask(seat: Seat, prompt: str) -> str:
     """One tool-free answer from ``seat``: through its CLI when it has one, else its API."""
-    if _runner(seat.provider) in _READ_ONLY_RUNNERS:
-        return await _ask_cli(seat, prompt)
+    if _runner(seat.provider) in READ_ONLY_RUNNERS:
+        return await ask_cli(seat, prompt)
     return await _ask_api(seat, prompt)
 
 
@@ -324,13 +326,15 @@ async def _ask_api(seat: Seat, prompt: str) -> str:
     return output
 
 
-async def _ask_cli(seat: Seat, prompt: str) -> str:
+async def ask_cli(seat: Seat, prompt: str) -> str:
+    from dodaios.agent_chat.plain_chat import READ_ONLY_MODE
     from dodaios.agent_chat.runner_api import TurnHandle
     from dodaios.agent_chat.runner_cli import run_cli_turn
     from dodaios.agent_chat.store import AgentChatSession
+    from dodaios.core.coding_plan import planned_session
 
     runner = _runner(seat.provider)
-    if runner not in _READ_ONLY_RUNNERS:
+    if runner not in READ_ONLY_RUNNERS:
         raise ValueError(f"{runner} cannot be held to reading only")
     captured: list[dict[str, Any]] = []
 
@@ -344,7 +348,8 @@ async def _ask_cli(seat: Seat, prompt: str) -> str:
     with tempfile.TemporaryDirectory(prefix="jarvis-review-") as folder:
         session = AgentChatSession(
             session_id=f"review-{uuid.uuid4().hex[:12]}", title="", provider=seat.provider,
-            model=seat.model, effort="", cwd=str(Path(folder)), permission_mode="plan",
+            model=seat.model, effort="", cwd=str(Path(folder)),
+            permission_mode=READ_ONLY_MODE.get(runner, "plan"),
             vendor_session=None, created_ms=now, updated_ms=now, message_count=0, preview="",
             surface="agent",
         )
@@ -352,7 +357,14 @@ async def _ask_cli(seat: Seat, prompt: str) -> str:
             session=session, turn_id=uuid.uuid4().hex, emit=emit, request_approval=deny,
             cancel=asyncio.Event(), tools_disabled=True,
         )
-        await run_cli_turn(handle, prompt, runner)
+        # A review is pinned to its chosen provider even when a fallback is configured.
+        pin = planned_session.set(session.session_id)
+        try:
+            await run_cli_turn(handle, prompt, runner)
+        finally:
+            planned_session.reset(pin)
+    if not any(e["kind"] == "turn_finished" for e in captured):
+        raise ValueError("the reviewer did not finish")
     failed = [
         e for e in captured
         if e["kind"] == "turn_finished" and (e.get("payload") or {}).get("status") != "done"
@@ -364,7 +376,7 @@ async def _ask_cli(seat: Seat, prompt: str) -> str:
     return "\n".join(
         str((e.get("payload") or {}).get("text") or "")
         for e in captured
-        if e["kind"] == "assistant_text"
+        if e["kind"] == "assistant_text" and (e.get("payload") or {}).get("phase") != "commentary"
     )
 
 

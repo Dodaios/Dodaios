@@ -252,13 +252,30 @@ describe("ThreadView", () => {
     });
   });
 
+  it("opens IDE actions with $ without fetching skills or sending a turn", async () => {
+    api.fetchAgentChatCatalog.mockResolvedValue({ ...CATALOG, providers: [{ ...CATALOG.providers[0], typeahead: ["/", "@", "$"] }] });
+    useThreadChatStore.getState().newChat();
+    render(<ThreadView onScreen />);
+    const box = screen.getByTestId("thread-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "$" } });
+    const item = await screen.findByTestId("composer-typeahead-item");
+    expect(item.textContent).toContain("$ship");
+    fireEvent.change(box, { target: { value: "$sh" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(await screen.findByTestId("ship-dialog")).toBeTruthy();
+    expect(box.value).toBe("");
+    expect(api.fetchTypeahead.mock.calls.some(([args]) => args.trigger === "$")).toBe(false);
+    expect(api.sendAgentChatMessage).not.toHaveBeenCalled();
+    expect(api.createAgentChatSession).not.toHaveBeenCalled();
+  });
+
   it("names the agent's own shortcuts in the empty box", async () => {
     api.fetchAgentChatCatalog.mockResolvedValue({ ...CATALOG, providers: [{ ...CATALOG.providers[0], typeahead: ["/", "@"] }] });
     // A fresh draft reads the catalog again, now with this agent's shortcuts.
     useThreadChatStore.getState().newChat();
     render(<ThreadView onScreen />);
     const box = screen.getByTestId("thread-composer-input");
-    await waitFor(() => expect(box.getAttribute("placeholder")).toBe("Ask anything. @ files, / commands"));
+    await waitFor(() => expect(box.getAttribute("placeholder")).toBe("Ask anything. @ files, / commands & skills, $ Dodaios actions"));
   });
 
   it("starts a new thread on the agent and model the person picked last", async () => {

@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import aclosing
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from dodaios.agentic_ide import code_review, github_link, review_work
+from dodaios.agentic_ide import code_review, github_link, review_work, ship
 
 router = APIRouter(prefix="/api/agentic-ide/git/github/review", tags=["code-review"])
 
@@ -257,6 +260,43 @@ def submit(request: Request, token: Token, body: Decision) -> dict:
     # The thread list asks again at once; it must not get the answer from before.
     forget_status_answers(request)
     return {"ok": True, **result}
+
+
+_active_ship: set[tuple[str, int]] = set()
+
+
+@router.post("/ship")
+def run_ship(request: Request, token: Token, body: ship.Run) -> StreamingResponse:
+    """Stream one bounded run. Only the server can supply verdicts or choose a mutation."""
+    from dodaios.ui.web.agentic_ide_git_routes import forget_status_answers
+
+    async def events() -> AsyncIterator[str]:
+        key = (body.repo.casefold(), body.number)
+        if key in _active_ship:
+            yield '{"stage":"error","code":"busy"}\n'
+            return
+        _active_ship.add(key)
+        try:
+            async with aclosing(ship.conduct(token, body)) as run:
+                async for event in run:
+                    if event["stage"] in ("merged", "queued"):
+                        forget_status_answers(request)
+                    yield json.dumps(event) + "\n"
+                    if await request.is_disconnected():
+                        return
+        except github_link.GitHubError as exc:
+            yield json.dumps({"stage": "error", "code": exc.code}) + "\n"
+        except Exception as exc:  # broad-except: isolate provider errors after streaming starts
+            logger.warning("Ship review stopped ({})", type(exc).__name__)
+            yield '{"stage":"error","code":"failed"}\n'
+        finally:
+            _active_ship.discard(key)
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 class PullRequestRefBody(BaseModel):

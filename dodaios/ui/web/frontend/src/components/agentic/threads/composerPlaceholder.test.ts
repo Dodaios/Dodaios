@@ -16,21 +16,21 @@ describe("composerPlaceholder", () => {
   it("names only the shortcuts the picked agent honours", () => {
     const t = lookup(en as unknown as Dictionary);
     // Claude Code: commands and file mentions.
-    expect(composerPlaceholder(["/", "@"], t)).toBe("Ask anything. @ files, / commands");
+    expect(composerPlaceholder(["/", "@"], t)).toBe("Ask anything. @ files, / commands & skills, $ Dodaios actions");
     // Codex: file mentions and skills.
-    expect(composerPlaceholder(["@", "$"], t)).toBe("Ask anything. @ files, $ skills");
+    expect(composerPlaceholder(["@", "$"], t)).toBe("Ask anything. @ files, / commands & skills, $ Dodaios actions");
     // The other coding agents: file mentions only.
-    expect(composerPlaceholder(["@"], t)).toBe("Ask anything. @ files");
+    expect(composerPlaceholder(["@"], t)).toBe("Ask anything. @ files, $ Dodaios actions");
   });
 
-  it("keeps the sentence alone for an agent without shortcuts or while the catalog loads", () => {
+  it("keeps IDE actions available for an agent without shortcuts or while the catalog loads", () => {
     const t = lookup(en as unknown as Dictionary);
-    expect(composerPlaceholder([], t)).toBe("Ask anything");
-    expect(composerPlaceholder(["#"], t)).toBe("Ask anything");
+    expect(composerPlaceholder([], t)).toBe("Ask anything. $ Dodaios actions");
+    expect(composerPlaceholder(["#"], t)).toBe("Ask anything. $ Dodaios actions");
   });
 
   it("speaks the interface language, with its own list separator", () => {
-    expect(composerPlaceholder(["/", "@"], lookup(de as unknown as Dictionary))).toBe("Frag einfach los. @ Dateien, / Befehle");
-    expect(composerPlaceholder(["/", "@", "$"], lookup(zh as unknown as Dictionary))).toBe("有什么尽管问。@ 文件、$ 技能、/ 命令");
+    expect(composerPlaceholder(["/", "@"], lookup(de as unknown as Dictionary))).toBe("Frag einfach los. @ Dateien, / Befehle und Skills, $ Dodaios-Aktionen");
+    expect(composerPlaceholder(["/", "@", "$"], lookup(zh as unknown as Dictionary))).toBe("有什么尽管问。@ 文件、/ 命令和技能、$ Dodaios 操作");
   });
 });
