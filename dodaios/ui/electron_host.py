@@ -1016,7 +1016,9 @@ def try_run_electron_shell(desktop_app: Any) -> int | None:
     desktop_app._start_desktop_integration_repair()
     exit_code = 0
     try:
-        exit_code = host.wait()
+        from dodaios.ui.macos_app_lifecycle import wait_for_electron_host_macos  # noqa: PLC0415
+
+        exit_code = wait_for_electron_host_macos(host, desktop_app)
     finally:
         desktop_app._window_visible = False
         desktop_app._electron_host = None

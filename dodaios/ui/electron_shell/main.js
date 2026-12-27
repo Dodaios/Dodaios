@@ -25,7 +25,12 @@ const { appMenuTemplate } = require("./app_menu");
 const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
 const { createControlServer } = require("./control_server");
 const { browserDisplayName, isAllowedWebUrl } = require("./user_agent");
-const { canopyBounds, closeHiddenWindows, watchLauncher } = require("./window_lifecycle");
+const {
+  canopyBounds,
+  closeHiddenWindows,
+  focusOrReopenMainWindow,
+  watchLauncher,
+} = require("./window_lifecycle");
 
 function envStr(name, fallback = "") {
   const value = process.env[name];
@@ -159,7 +164,19 @@ let mainView = null;
 let surfaceManager = null;
 let controlServer = null;
 let bootTokenInjected = false;
+let isQuitting = false;
 const detachedWindows = new Map();
+
+function focusMainWindow() {
+  return focusOrReopenMainWindow({
+    app,
+    getMainWindow: () => mainWindow,
+    createMainWindow,
+    layoutMainView,
+    isQuitting: () => isQuitting,
+    platform: process.platform,
+  });
+}
 
 function emitProtocolLine(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
@@ -268,7 +285,7 @@ function setAccessibilityEnabled(enabled) {
   return { ok: true, enabled: current };
 }
 
-function createMainWindow() {
+function createMainWindow({ focusOnReveal = false } = {}) {
   const isMac = process.platform === "darwin";
   const winOpts = {
     width: 1360,
@@ -328,7 +345,16 @@ function createMainWindow() {
       revealTimer = null;
     }
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      if (isMac && typeof app.show === "function") {
+        app.show();
+      }
       mainWindow.show();
+      if (isMac && typeof app.focus === "function") {
+        app.focus({ steal: true });
+      }
+      if ((isMac || focusOnReveal) && typeof mainWindow.focus === "function") {
+        mainWindow.focus();
+      }
       layoutMainView();
     }
   };
@@ -843,15 +869,7 @@ async function startControlServer() {
         cdpUrl: ALLOW_REMOTE_DEBUG && CDP_PORT > 0 ? `http://127.0.0.1:${CDP_PORT}` : "",
       }),
       "GET /window/chrome": () => chromeSnapshot(mainWindow),
-      "POST /window/focus": () => {
-        if (!mainWindow || mainWindow.isDestroyed()) {
-          return { ok: false, focused: false, reason: "no_window" };
-        }
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-        return { ok: true, focused: true };
-      },
+      "POST /window/focus": () => focusMainWindow(),
       "POST /window/command": (body) => runWindowCommand(body.action, body.view || null),
       "POST /window/zoom": (body) => setWindowZoom(body.factor, body.view || null),
       "POST /window/fullscreen": (body) => {
@@ -940,6 +958,7 @@ async function startControlServer() {
       }),
       "POST /shell/accessibility": (body) => setAccessibilityEnabled(Boolean(body && body.enabled)),
       "POST /shell/shutdown": () => {
+        isQuitting = true;
         setImmediate(() => app.quit());
         return { ok: true };
       },
@@ -952,6 +971,14 @@ if (process.env.DODAIOS_SHELL_TEST_IMPORT_ONLY !== "1") {
   if (process.env.DODAIOS_SHELL_WATCH_STDIN === "1") {
     watchLauncher(app, process.stdin);
   }
+  app.on("before-quit", () => {
+    isQuitting = true;
+  });
+  app.on("activate", () => {
+    if (!isQuitting && app.isReady()) {
+      focusMainWindow();
+    }
+  });
   app.whenReady().then(async () => {
     applyMacDockIcon(app, nativeImage, APP_IDENTITY);
     Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform)));
