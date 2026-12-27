@@ -45,6 +45,15 @@ describe("pickActivePet", () => {
     expect(pickActivePet(pets("bolt"))?.id).toBe("bolt");
   });
 
+  it("prefers the user's chosen custom pet even when the default dodaios pet is present", () => {
+    const state: PetsState = {
+      active: "u07be40981c60aef2",
+      pets: [pet("dodaios"), pet("gigi"), pet("u07be40981c60aef2")],
+    };
+    expect(pickActivePet(state)?.id).toBe("u07be40981c60aef2");
+    expect(pickActivePet({ active: "gone", pets: state.pets })?.id).toBe("dodaios");
+  });
+
   it("falls back to Gigi when none, an unknown one or nothing is chosen", () => {
     expect(pickActivePet(pets(NO_PET_ID))?.id).toBe("gigi");
     expect(pickActivePet(pets("gone"))?.id).toBe("gigi");
