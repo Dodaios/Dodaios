@@ -1,0 +1,19 @@
+{
+  "slug": "devin-usage-limits",
+  "size": "S",
+  "route": "quick",
+  "tasks": [
+    {
+      "id": "devin-usage-backend",
+      "title": "Decode proto3 zero quotas, signed varints, and ACU/dollar totals in agent_usage.py",
+      "file": "tasks/devin-usage-backend.md",
+      "status": "done"
+    },
+    {
+      "id": "devin-usage-frontend",
+      "title": "Surface exhausted windows in headlineWindow and localized limit-reached state in UI",
+      "file": "tasks/devin-usage-frontend.md",
+      "status": "done"
+    }
+  ]
+}

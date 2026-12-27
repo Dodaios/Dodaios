@@ -206,6 +206,7 @@ export function ComposerQuotaBar({ reading }: { reading: PlanReading }) {
             key={`${window.kind}-${window.scope_label ?? window.raw_label ?? index}`}
             data-testid="composer-model-quota-window"
             data-severity={window.severity}
+            data-exhausted={percent >= 100 ? "true" : undefined}
             className="inline-flex items-center gap-1.5"
           >
             <span aria-hidden className="h-1.5 w-8 shrink-0 overflow-hidden rounded-full bg-muted">
@@ -249,7 +250,7 @@ export function ThreadPlanUsage({ platform, className }: {
   const title = fill(t("ide_threads.plan_usage.title"), { plan: plan || who, limit: label, percent });
   return <>
     <button ref={anchor} type="button" className={cn(className, "shrink-0")} aria-haspopup="dialog" aria-expanded={open}
-      data-testid="thread-plan-usage" data-severity={shown.severity} title={title} onClick={() => setOpen(!open)}>
+      data-testid="thread-plan-usage" data-severity={shown.severity} data-exhausted={percent >= 100 ? "true" : undefined} title={title} onClick={() => setOpen(!open)}>
       <Gauge aria-hidden className="h-3.5 w-3.5 shrink-0" />
       {plan && <span className="max-w-[120px] truncate">{plan}</span>}
       <span aria-hidden className="h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-muted">

@@ -76,16 +76,18 @@ export function tightestWindow(usage: AccountUsage | null): UsageWindow | null {
 }
 
 /**
- * The one limit a compact chip names: the plan's general weekly limit. A
- * model-scoped weekly limit (e.g. "Week · Fable") is a sub-limit and only
- * appears in the expanded list. Without a general weekly limit the chip falls
- * back to the fullest unscoped limit, then to the fullest limit at all.
+ * The one limit a compact chip names: an exhausted (100%) unscoped limit
+ * surfaces first so a depleted daily/session quota is never hidden behind a
+ * healthier weekly bar; otherwise the plan's general weekly limit leads,
+ * falling back to the fullest unscoped limit, then to the fullest limit at all.
  */
 export function headlineWindow(usage: AccountUsage | null): UsageWindow | null {
   if (!usage || usage.status !== "ok" || usage.windows.length === 0) return null;
+  const unscoped = usage.windows.filter((window) => window.kind !== "weekly_scoped");
+  const exhausted = unscoped.find((window) => window.percent >= 100);
+  if (exhausted) return exhausted;
   const weekly = usage.windows.find((window) => window.kind === "weekly");
   if (weekly) return weekly;
-  const unscoped = usage.windows.filter((window) => window.kind !== "weekly_scoped");
   return tightestWindow({ ...usage, windows: unscoped.length > 0 ? unscoped : usage.windows });
 }
 

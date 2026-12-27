@@ -9330,6 +9330,7 @@
       "active": "Aktiv",
       "active_tip": "Neue Terminals dieses Tools starten mit diesem Abo.",
       "used": "{percent} % verbraucht",
+      "exhausted": "Limit erreicht ({percent} %)",
       "usage_pending": "Verbrauch wird gelesen…",
       "usage_unsupported": "Dieses Tool meldet keinen Planverbrauch.",
       "usage_signed_out": "Nicht angemeldet, daher kein Verbrauch.",

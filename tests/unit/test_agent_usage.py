@@ -1224,27 +1224,47 @@ def _devin_credentials_file(directory: Path) -> None:
     )
 
 
+def _pb_double_field(number: int, value: float) -> bytes:
+    import struct
+
+    return agent_usage._pb_varint(number << 3 | 1) + struct.pack("<d", value)
+
+
 def _devin_status_payload(
     *,
-    daily_remaining: int = 97,
-    weekly_remaining: int = 99,
+    daily_remaining: int | None = 97,
+    weekly_remaining: int | None = 99,
     plan_name: bytes = b"Free",
     hide_daily: bool = False,
     hide_weekly: bool = False,
+    billing_strategy: int | None = None,
+    acu_consumed: float | None = None,
+    acu_limit: float | None = None,
+    dollars_consumed: float | None = None,
+    dollars_limit: float | None = None,
 ) -> bytes:
     """A ``GetUserStatusResponse`` in the wire shape the seat service sends."""
     plan_info = _pb_len(2, plan_name)
+    if billing_strategy is not None:
+        plan_info += _pb_num(35, billing_strategy)
     if hide_daily:
         plan_info += _pb_num(36, 1)
     if hide_weekly:
         plan_info += _pb_num(37, 1)
-    plan_status = (
-        _pb_len(1, plan_info)
-        + _pb_num(14, daily_remaining)
-        + _pb_num(15, weekly_remaining)
-        + _pb_num(17, 1796198400)
-        + _pb_num(18, 1796544000)
-    )
+    plan_status = _pb_len(1, plan_info) + _pb_len(3, _pb_num(1, 1800396675))
+    if daily_remaining is not None:
+        plan_status += _pb_num(14, daily_remaining & ((1 << 64) - 1))
+    if weekly_remaining is not None:
+        plan_status += _pb_num(15, weekly_remaining & ((1 << 64) - 1))
+    plan_status += _pb_num(17, 1796198400) + _pb_num(18, 1796544000)
+    if acu_consumed is not None:
+        plan_status += _pb_double_field(19, acu_consumed)
+    if acu_limit is not None:
+        plan_status += _pb_double_field(20, acu_limit)
+    if dollars_consumed is not None:
+        plan_status += _pb_double_field(21, dollars_consumed)
+    if dollars_limit is not None:
+        plan_status += _pb_double_field(22, dollars_limit)
     user_status = _pb_len(13, plan_status)
     return _pb_len(1, user_status)
 
@@ -1274,7 +1294,7 @@ def test_devin_reads_the_daily_and_weekly_quotas_as_used_percent(
     assert usage.status == "ok" and usage.source == "live"
     assert usage.plan == "Free"
     daily, weekly = usage.windows
-    assert (daily.kind, daily.percent, daily.window_minutes) == ("other", 3, 1440)
+    assert (daily.kind, daily.percent, daily.window_minutes) == ("session", 3, 1440)
     assert daily.resets_at is not None
     assert (weekly.kind, weekly.percent) == ("weekly", 60)
     assert weekly.resets_at is not None
@@ -1319,6 +1339,84 @@ def test_devin_a_quota_the_plan_hides_is_not_drawn(
     )
     usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
     assert [w.kind for w in usage.windows] == ["weekly"]
+
+
+def test_devin_omitted_zero_remaining_reports_100_percent_critical(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Proto3 omits zero int32 scalars; depleted quotas must show 100% critical, not vanish."""
+    _devin_credentials_file(tmp_path)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.cli_version", lambda: "3000.17.27"
+    )
+    monkeypatch.setattr(
+        agent_usage,
+        "_http_post_bytes",
+        _devin_post(
+            _devin_status_payload(
+                daily_remaining=None,
+                weekly_remaining=None,
+                plan_name=b"Pro",
+                billing_strategy=2,
+            )
+        )[0],
+    )
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+    assert usage.status == "ok" and usage.plan == "Pro"
+    daily, weekly = usage.windows
+    assert (daily.kind, daily.percent, daily.severity) == ("session", 100.0, "critical")
+    assert (weekly.kind, weekly.percent, weekly.severity) == ("weekly", 100.0, "critical")
+
+
+def test_devin_negative_varint_clamps_to_100_percent_critical(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _devin_credentials_file(tmp_path)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.cli_version", lambda: "3000.17.27"
+    )
+    monkeypatch.setattr(
+        agent_usage,
+        "_http_post_bytes",
+        _devin_post(_devin_status_payload(daily_remaining=-5, weekly_remaining=80))[0],
+    )
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+    daily, weekly = usage.windows
+    assert (daily.percent, daily.severity) == (100.0, "critical")
+    assert (weekly.percent, weekly.severity) == (20.0, "normal")
+
+
+def test_devin_optional_acu_and_dollar_totals_are_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _devin_credentials_file(tmp_path)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.cli_version", lambda: "3000.17.27"
+    )
+    monkeypatch.setattr(
+        agent_usage,
+        "_http_post_bytes",
+        _devin_post(
+            _devin_status_payload(
+                daily_remaining=50,
+                weekly_remaining=75,
+                acu_consumed=12.5,
+                acu_limit=50.0,
+                dollars_consumed=18.5,
+                dollars_limit=20.0,
+            )
+        )[0],
+    )
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+    assert len(usage.windows) == 4
+    acu, dollars = usage.windows[2], usage.windows[3]
+    assert (acu.percent, acu.raw_label) == (25.0, "12.5 / 50 ACU")
+    assert acu.resets_at is not None
+    assert (dollars.percent, dollars.severity, dollars.raw_label) == (
+        92.5,
+        "warning",
+        "$18.50 / $20",
+    )
 
 
 # ------------------------------------------------------------ antigravity
