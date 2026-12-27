@@ -2037,14 +2037,20 @@ is enabled differs by what each OS permits without privacy prompts:
   separate render peak meter. Headless hosts skip native capture and wake
   detection as before.
 - **macOS:** zero-prompt read-only CoreAudio/AudioToolbox HAL metadata probe
+  loaded directly from `/System/Library/Frameworks/`
   (`dodaios/plugins/wake/macos_output.py`: `kAudioDevicePropertyDeviceIsRunningSomewhere`
-  on global scope, mute, volume, headphone detection, virtual exclusion, and
-  `dOut == dIn` duplex self-trigger guard). Suppresses loud speaker playback
-  when `compare_output=True` while letting headphones, muted/zero-volume
-  speakers, duplex devices, and `audio.echo_cancellation = false` wake normally.
-  Because macOS has no zero-prompt render peak meter or loopback PCM, an open
-  silent output IOProc on built-in speakers (such as a muted call or paused
-  browser tab before release) can temporarily suppress wake until closed.
+  `'gone'` and process-local `'goin'` on global scope, input/output streams
+  `'stm#'` on `'inpt'`/`'outp'`, mute, CoreAudio-first `'vmvc'` / `'volm'`
+  volume with `'dch2'` preferred stereo channels, CoreAudio + USB Audio Class
+  headphone/speaker terminal matching with Multi-Output speaker precedence,
+  virtual exclusion, and duplex self-trigger guard for both `dOut == dIn` and
+  in-process capture on a duplex device). Suppresses loud speaker playback
+  when `compare_output=True` while letting headphones (wired, USB-C, and
+  Bluetooth), muted/zero-volume speakers, duplex devices, and
+  `audio.echo_cancellation = false` wake normally. Because macOS has no
+  zero-prompt render peak meter or loopback PCM, an open silent output IOProc
+  on built-in speakers (such as a muted call or paused browser tab before
+  release) can temporarily suppress wake until closed.
 
 Unit tests cover every CoreAudio property branch with fakes, voicing/model v2
 regressions, and a macOS-only live CoreAudio smoke test on macOS CI; real

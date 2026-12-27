@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import math
 import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -478,22 +479,355 @@ def test_ctypes_argument_error_fails_open() -> None:
     assert read_macos_output_status(reader=_ArgErrorHal()) is None
 
 
-def test_load_ctypes_reader_caches_missing_library(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_usb_audio_class_terminal_codes_classify_headphones_vs_speakers() -> None:
+    for usb_hp in (0x0302, 0x0401, 0x0402, fourcc("rspk")):
+        hal = _builtin_speakers_hal(
+            transport="usb ", data_source=None, jack=None, terminal=None
+        )
+        hal._u32[(90, "term", "glob", 0)] = usb_hp
+        status = read_macos_output_status(reader=hal)
+        assert status is not None and status.headphone is True, hex(usb_hp)
+        assert output_likely_audible(status) is False, hex(usb_hp)
+
+    for usb_spkr in (0x0301, 0x0304, 0x0305, 0x0306, 0x0307, 0x0403, 0x0404, 0x0405):
+        hal = _builtin_speakers_hal(
+            transport="usb ", data_source=None, jack=None, terminal=None
+        )
+        hal._u32[(90, "term", "glob", 0)] = usb_spkr
+        status = read_macos_output_status(reader=hal)
+        assert status is not None and status.headphone is False, hex(usb_spkr)
+        assert output_likely_audible(status) is True, hex(usb_spkr)
+
+    bt_usb_speaker = _builtin_speakers_hal(
+        transport="blue", data_source=None, jack=None, terminal=None
+    )
+    bt_usb_speaker._u32[(90, "term", "glob", 0)] = 0x0301
+    bt_status = read_macos_output_status(reader=bt_usb_speaker)
+    assert bt_status is not None and bt_status.headphone is False
+    assert output_likely_audible(bt_status) is True
+
+
+def test_multi_output_device_with_speakers_and_headphones_stays_guarded_and_caps_streams() -> None:
+    # Multi-Output ('grup') routing simultaneously to headphones + speakers must stay guarded.
+    for stream_terms in (
+        (fourcc("hdph"), fourcc("spkr")),
+        (fourcc("spkr"), fourcc("hdph")),
+        (0x0302, 0x0301),
+    ):
+        hal = _FakeHal(
+            u32={
+                (1, "dOut", "glob", 0): 40,
+                (1, "dIn ", "glob", 0): 50,
+                (40, "gone", "glob", 0): 1,
+                (40, "tran", "glob", 0): fourcc("grup"),
+                (90, "term", "glob", 0): stream_terms[0],
+                (91, "term", "glob", 0): stream_terms[1],
+            },
+            arrays={(40, "stm#", "outp", 0): (90, 91)},
+            virtual_volume={40: 0.5},
+        )
+        status = read_macos_output_status(reader=hal)
+        assert status is not None and status.headphone is False
+        assert output_likely_audible(status) is True
+        if stream_terms[0] == fourcc("spkr"):
+            # Short-circuits once a speaker terminal is found.
+            assert ("u32", 91, "term", "glob", 0) not in hal.calls
+
+    # Adversarial device with > _MAX_INSPECTED_STREAMS output streams is capped at 64 IPC queries.
+    many_streams = tuple(range(1000, 1100))
+    u32: dict[tuple[int, str, str, int], int] = {
+        (1, "dOut", "glob", 0): 40,
+        (1, "dIn ", "glob", 0): 50,
+        (40, "gone", "glob", 0): 1,
+        (40, "tran", "glob", 0): fourcc("usb "),
+    }
+    for sid in many_streams:
+        u32[(sid, "term", "glob", 0)] = 0x0302
+    capped_hal = _FakeHal(
+        u32=u32,
+        arrays={(40, "stm#", "outp", 0): many_streams},
+        virtual_volume={40: 0.5},
+    )
+    capped_status = read_macos_output_status(reader=capped_hal)
+    assert capped_status is not None and capped_status.headphone is True
+    term_calls = [c for c in capped_hal.calls if c[0] == "u32" and c[2] == "term"]
+    assert len(term_calls) == macos_output._MAX_INSPECTED_STREAMS
+
+
+def test_duplex_in_process_capture_when_mic_differs_from_default_input() -> None:
+    # Case 1: dOut != dIn, device has input streams AND this process is running IO (goin=1)
+    # -> Dodaios's own mic is on this duplex device, so do not self-lock out.
+    own_capture = _builtin_speakers_hal(
+        transport="usb ",
+        data_source=None,
+        jack=None,
+        terminal="spkr",
+        output_device=40,
+        input_device=50,
+    )
+    own_capture._arrays[(40, "stm#", "inpt", 0)] = (91,)
+    own_capture._u32[(40, "goin", "glob", 0)] = 1
+    own_status = read_macos_output_status(reader=own_capture)
+    assert own_status is not None and own_status.duplex_with_input is True
+    assert output_likely_audible(own_status) is False
+
+    # Case 2: dOut != dIn, device has input streams, goin=0 -> external app playing on duplex
+    # device while Dodaios captures from another mic; speaker guard must stay active.
+    external_playback = _builtin_speakers_hal(
+        transport="usb ",
+        data_source=None,
+        jack=None,
+        terminal="spkr",
+        output_device=40,
+        input_device=50,
+    )
+    external_playback._arrays[(40, "stm#", "inpt", 0)] = (91,)
+    external_playback._u32[(40, "goin", "glob", 0)] = 0
+    ext_status = read_macos_output_status(reader=external_playback)
+    assert ext_status is not None and ext_status.duplex_with_input is False
+    assert output_likely_audible(ext_status) is True
+
+    # Case 3: Output-only device (no input streams) with goin=1 stays guarded.
+    output_only = _builtin_speakers_hal(
+        transport="bltn", output_device=40, input_device=50
+    )
+    output_only._arrays[(40, "stm#", "inpt", 0)] = ()
+    output_only._u32[(40, "goin", "glob", 0)] = 1
+    out_only_status = read_macos_output_status(reader=output_only)
+    assert out_only_status is not None and out_only_status.duplex_with_input is False
+    assert output_likely_audible(out_only_status) is True
+
+
+def test_multichannel_preferred_stereo_channels_for_mute_and_volume() -> None:
+    hal = _FakeHal(
+        u32={
+            (1, "dOut", "glob", 0): 40,
+            (1, "dIn ", "glob", 0): 50,
+            (40, "gone", "glob", 0): 1,
+            (40, "tran", "glob", 0): fourcc("usb "),
+            (40, "mute", "outp", 1): 1,
+            (40, "mute", "outp", 2): 1,
+            (40, "mute", "outp", 3): 0,
+            (40, "mute", "outp", 4): 0,
+        },
+        arrays={
+            (40, "stm#", "outp", 0): (90,),
+            (40, "dch2", "outp", 0): (3, 4),
+        },
+        f32={
+            (40, "volm", "outp", 1): 0.0,
+            (40, "volm", "outp", 2): 0.0,
+            (40, "volm", "outp", 3): 0.45,
+            (40, "volm", "outp", 4): 0.25,
+        },
+    )
+    status = read_macos_output_status(reader=hal)
+    assert status is not None
+    assert status.muted is False
+    assert status.volume == pytest.approx(0.45)
+    assert output_likely_audible(status) is True
+
+    # Muting the preferred stereo pair (3, 4) mutes the device even if channels 1-2 differ.
+    hal._u32[(40, "mute", "outp", 3)] = 1
+    hal._u32[(40, "mute", "outp", 4)] = 1
+    muted_status = read_macos_output_status(reader=hal)
+    assert muted_status is not None and muted_status.muted is True
+    assert output_likely_audible(muted_status) is False
+
+    # Invalid zero dch2 falls back cleanly to channels (1, 2).
+    hal._arrays[(40, "dch2", "outp", 0)] = (0, 0)
+    hal._u32[(40, "mute", "outp", 1)] = 0
+    hal._u32[(40, "mute", "outp", 2)] = 0
+    hal._f32[(40, "volm", "outp", 2)] = 0.6
+    fallback_status = read_macos_output_status(reader=hal)
+    assert fallback_status is not None
+    assert fallback_status.muted is False
+    assert fallback_status.volume == pytest.approx(0.6)
+
+
+def test_ctypes_reader_prefers_coreaudio_direct_vmvc_with_audiotoolbox_fallback() -> None:
+    f32_table: dict[tuple[int, int, int, int], float] = {
+        (42, fourcc("vmvc"), fourcc("outp"), 0): 0.65,
+    }
+    ahs_table: dict[tuple[int, int, int, int], float] = {
+        (42, fourcc("vmvc"), fourcc("outp"), 0): 0.25,
+    }
+
+    def _unpack_addr(addr_ref: object) -> tuple[int, int, int]:
+        addr = addr_ref._obj  # type: ignore[attr-defined]
+        return (int(addr.mSelector), int(addr.mScope), int(addr.mElement))
+
+    def _has_prop(obj_id: int, addr_ref: object) -> int:
+        return 1 if (obj_id, *_unpack_addr(addr_ref)) in f32_table else 0
+
+    def _get_size(
+        _obj_id: int, _addr_ref: object, _qsize: int, _q: object, _out_size_ref: object
+    ) -> int:
+        return -50
+
+    def _get_data(
+        obj_id: int,
+        addr_ref: object,
+        _qsize: int,
+        _q: object,
+        io_size_ref: object,
+        out_buf: object,
+    ) -> int:
+        key = (obj_id, *_unpack_addr(addr_ref))
+        if key not in f32_table:
+            return -50
+        out_buf._obj.value = f32_table[key]  # type: ignore[attr-defined]
+        io_size_ref._obj.value = ctypes.sizeof(ctypes.c_float)  # type: ignore[attr-defined]
+        return 0
+
+    def _ahs_has(obj_id: int, addr_ref: object) -> int:
+        return 1 if (obj_id, *_unpack_addr(addr_ref)) in ahs_table else 0
+
+    def _ahs_get(
+        obj_id: int,
+        addr_ref: object,
+        _qsize: int,
+        _q: object,
+        io_size_ref: object,
+        out_buf: object,
+    ) -> int:
+        key = (obj_id, *_unpack_addr(addr_ref))
+        if key not in ahs_table:
+            return -50
+        out_buf._obj.value = ahs_table[key]  # type: ignore[attr-defined]
+        io_size_ref._obj.value = ctypes.sizeof(ctypes.c_float)  # type: ignore[attr-defined]
+        return 0
+
+    coreaudio = SimpleNamespace(
+        AudioObjectHasProperty=_has_prop,
+        AudioObjectGetPropertyDataSize=_get_size,
+        AudioObjectGetPropertyData=_get_data,
+    )
+    audiotoolbox = SimpleNamespace(
+        AudioHardwareServiceHasProperty=_ahs_has,
+        AudioHardwareServiceGetPropertyData=_ahs_get,
+    )
+
+    # CoreAudio direct 'vmvc' works without AudioToolbox and takes precedence over it.
+    assert _CtypesCoreAudioReader(coreaudio, None).get_virtual_volume(42) == pytest.approx(0.65)
+    reader = _CtypesCoreAudioReader(coreaudio, audiotoolbox)
+    assert reader.get_virtual_volume(42) == pytest.approx(0.65)
+
+    # Non-finite or absent CoreAudio 'vmvc' falls back cleanly to AudioToolbox.
+    f32_table[(42, fourcc("vmvc"), fourcc("outp"), 0)] = math.nan
+    assert reader.get_virtual_volume(42) == pytest.approx(0.25)
+    f32_table.clear()
+    assert reader.get_virtual_volume(42) == pytest.approx(0.25)
+
+
+def test_load_ctypes_reader_uses_canonical_system_frameworks_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import ctypes.util
 
-    calls = 0
+    def _forbid_find_library(name: str) -> str | None:
+        raise AssertionError(f"find_library must never be called (got {name!r})")
 
-    def _missing(_name: str) -> None:
-        nonlocal calls
-        calls += 1
-        return None
+    monkeypatch.setattr(ctypes.util, "find_library", _forbid_find_library)
+
+    # Missing CoreAudio caches None after a single canonical CDLL attempt.
+    seen_paths: list[str] = []
+
+    def _missing_cdll(path: str) -> object:
+        seen_paths.append(path)
+        raise OSError("framework not found")
 
     macos_output._reset_cache()
     try:
-        monkeypatch.setattr(ctypes.util, "find_library", _missing)
+        monkeypatch.setattr(ctypes, "CDLL", _missing_cdll)
         assert macos_output._load_ctypes_reader() is None
         assert macos_output._load_ctypes_reader() is None
-        assert calls == 1
+        assert seen_paths == [macos_output._COREAUDIO_FRAMEWORK]
+    finally:
+        macos_output._reset_cache()
+
+    # CoreAudio loaded while AudioToolbox fails still succeeds using canonical paths only.
+    loaded_paths: list[str] = []
+
+    def _fake_coreaudio() -> SimpleNamespace:
+        return SimpleNamespace(
+            AudioObjectHasProperty=lambda *_a: 0,
+            AudioObjectGetPropertyDataSize=lambda *_a: -50,
+            AudioObjectGetPropertyData=lambda *_a: -50,
+        )
+
+    def _partial_cdll(path: str) -> object:
+        loaded_paths.append(path)
+        assert path.startswith("/System/Library/Frameworks/")
+        if path == macos_output._AUDIOTOOLBOX_FRAMEWORK:
+            raise OSError("AudioToolbox unavailable")
+        return _fake_coreaudio()
+
+    macos_output._reset_cache()
+    try:
+        monkeypatch.setattr(ctypes, "CDLL", _partial_cdll)
+        reader = macos_output._load_ctypes_reader()
+        assert reader is not None
+        assert loaded_paths == [
+            macos_output._COREAUDIO_FRAMEWORK,
+            macos_output._AUDIOTOOLBOX_FRAMEWORK,
+        ]
+    finally:
+        macos_output._reset_cache()
+
+
+def test_load_ctypes_reader_is_single_flight_and_deadlock_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cdll_calls: list[str] = []
+    entered = threading.Event()
+    release = threading.Event()
+
+    def _slow_cdll(path: str) -> object:
+        cdll_calls.append(path)
+        if path == macos_output._COREAUDIO_FRAMEWORK:
+            entered.set()
+            release.wait(timeout=2.0)
+            return SimpleNamespace(
+                AudioObjectHasProperty=lambda *_a: 0,
+                AudioObjectGetPropertyDataSize=lambda *_a: -50,
+                AudioObjectGetPropertyData=lambda *_a: -50,
+            )
+        return SimpleNamespace(
+            AudioHardwareServiceHasProperty=lambda *_a: 0,
+            AudioHardwareServiceGetPropertyData=lambda *_a: -50,
+        )
+
+    macos_output._reset_cache()
+    results: list[object] = []
+    errors: list[BaseException] = []
+
+    def _worker() -> None:
+        try:
+            results.append(macos_output._load_ctypes_reader())
+        except BaseException as exc:  # pragma: no cover - surfaced via assertion below
+            errors.append(exc)
+
+    try:
+        monkeypatch.setattr(ctypes, "CDLL", _slow_cdll)
+        # Clear cached _address_cls too so _get_address_cls() runs inside _reader_lock.
+        monkeypatch.setattr(macos_output, "_address_cls", None)
+        t1 = threading.Thread(target=_worker)
+        t2 = threading.Thread(target=_worker)
+        t1.start()
+        assert entered.wait(timeout=2.0)
+        t2.start()
+        release.set()
+        t1.join(timeout=5.0)
+        t2.join(timeout=5.0)
+        assert not t1.is_alive() and not t2.is_alive()
+        assert not errors
+        assert len(results) == 2
+        assert results[0] is not None and results[0] is results[1]
+        assert cdll_calls == [
+            macos_output._COREAUDIO_FRAMEWORK,
+            macos_output._AUDIOTOOLBOX_FRAMEWORK,
+        ]
     finally:
         macos_output._reset_cache()
 
@@ -502,6 +836,10 @@ def test_load_ctypes_reader_caches_missing_library(monkeypatch: pytest.MonkeyPat
 def test_on_macos_live_coreaudio_output_probe_runs_cleanly() -> None:
     """Exercise the real CoreAudio/AudioToolbox ctypes signatures on macOS CI."""
     macos_output._reset_cache()
+    reader = macos_output._load_ctypes_reader()
+    assert reader is not None
+    assert reader.has_property(1, "dOut", "glob") is True
+    assert reader.get_u32(1, "dOut", "glob") is not None
     status = read_macos_output_status()
     assert status is None or isinstance(status, MacOutputStatus)
     assert isinstance(macos_output_active(), bool)
