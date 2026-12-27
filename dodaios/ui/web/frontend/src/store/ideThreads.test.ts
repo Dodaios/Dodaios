@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_THREAD_COLUMNS, threadColumns, useIdeThreadsStore } from "./ideThreads";
+import { DEFAULT_THREAD_COLUMNS, threadColumns, useIdeThreadsStore } from "./ideThreads";
 
 describe("ideThreads store", () => {
   beforeEach(() => {
     localStorage.clear();
-    useIdeThreadsStore.setState({ layout: "grid", selection: { projectId: "", sessionId: null }, projectOf: {}, seen: {}, archived: {}, pinned: {}, focusNonce: 0, beforeTeamDraft: null, split: [], mainAt: 0 });
+    useIdeThreadsStore.setState({ layout: "grid", selection: { projectId: "", sessionId: null }, projectOf: {}, seen: {}, archived: {}, pinned: {}, focusNonce: 0, beforeTeamDraft: null, split: [], mainAt: 0, maxColumns: DEFAULT_THREAD_COLUMNS });
   });
 
   it("pins a thread for the sidebar, keeps the pin across a reload, and lets it go again", () => {
@@ -127,13 +127,56 @@ describe("ideThreads store", () => {
     it("never opens more columns than fit; a full row replaces the column dropped on", () => {
       const store = useIdeThreadsStore.getState();
       store.openThread("s0", "p1");
-      for (let index = 1; index < MAX_THREAD_COLUMNS + 2; index += 1) store.placeColumn({ sessionId: `s${index}`, projectId: "p1" }, index);
-      expect(ids()).toHaveLength(MAX_THREAD_COLUMNS);
+      for (let index = 1; index < DEFAULT_THREAD_COLUMNS + 2; index += 1) store.placeColumn({ sessionId: `s${index}`, projectId: "p1" }, index);
+      expect(ids()).toHaveLength(DEFAULT_THREAD_COLUMNS);
       store.placeColumn({ sessionId: "x", projectId: "p1" }, 1, true);
       expect(ids()).toEqual(["main", "x", "s2", "s3"]);
       // Dropped on the main column, it opens there.
       store.placeColumn({ sessionId: "y", projectId: "p1" }, 0, true);
       expect(useIdeThreadsStore.getState().selection.sessionId).toBe("y");
+    });
+
+    it("opens as many columns as the person allows; a lower limit keeps the open ones", () => {
+      const store = useIdeThreadsStore.getState();
+      const fill = () => {
+        for (let index = 1; index < 12; index += 1) store.placeColumn({ sessionId: `s${index}`, projectId: "p1" }, index);
+      };
+      store.openThread("s0", "p1");
+      store.setMaxColumns(8);
+      fill();
+      expect(ids()).toHaveLength(8);
+      store.setMaxColumns(3);
+      expect(ids()).toHaveLength(8);
+      store.closeColumn("s7");
+      fill();
+      expect(ids()).toHaveLength(7);
+      // An open one still moves.
+      store.placeColumn({ sessionId: "s6", projectId: "p1" }, 0);
+      expect(ids()[0]).toBe("s6");
+    });
+
+    it("keeps the limit and every open column across a reload, and drops a limit it does not offer", async () => {
+      const store = useIdeThreadsStore.getState();
+      store.openThread("s0", "p1");
+      store.setMaxColumns(6);
+      for (let index = 1; index < 6; index += 1) store.placeColumn({ sessionId: `s${index}`, projectId: "p1" }, index);
+      store.setMaxColumns(2);
+      store.setMaxColumns(99);
+      const reload = async () => {
+        vi.resetModules();
+        return (await import("./ideThreads")).useIdeThreadsStore.getState();
+      };
+      const reloaded = await reload();
+      expect(reloaded.maxColumns).toBe(2);
+      expect(reloaded.split).toHaveLength(5);
+      localStorage.setItem("jarvis.agenticIde.threadMaxColumns.v1", '"many"');
+      expect((await reload()).maxColumns).toBe(DEFAULT_THREAD_COLUMNS);
+    });
+
+    it("takes over a limit set in another window", () => {
+      localStorage.setItem("jarvis.agenticIde.threadMaxColumns.v1", "7");
+      window.dispatchEvent(new StorageEvent("storage", { key: "jarvis.agenticIde.threadMaxColumns.v1" }));
+      expect(useIdeThreadsStore.getState().maxColumns).toBe(7);
     });
 
     it("closes columns; a thread picked for the main column or archived leaves its side column", () => {

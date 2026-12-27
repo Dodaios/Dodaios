@@ -7,7 +7,7 @@ import { fetchSiblingAccess, startSibling, type SiblingAccess } from "@/lib/thre
 import { cn } from "@/lib/utils";
 import { joinProviderOptions } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
-import { MAX_THREAD_COLUMNS, useIdeThreadsStore } from "@/store/ideThreads";
+import { useIdeThreadsStore } from "@/store/ideThreads";
 import { AgentModelPicker, ProviderMark, agentName, modelsOf } from "./ThreadPickers";
 import { threadAgents, useThreadChat, useThreadChatStore } from "./threadModel";
 
@@ -17,8 +17,6 @@ interface Pick {
   model: string;
 }
 
-/** With the first one, as many as fit side by side. */
-const MAX_ALSO = MAX_THREAD_COLUMNS - 1;
 const NONE: readonly Pick[] = [];
 
 /** What the composer needs of it. */
@@ -55,6 +53,7 @@ export function useAlsoModels({ enabled, project, base }: {
   const draft = chat((state) => state.draft);
   const catalog = chat((state) => state.catalog);
   const connections = chat((state) => state.connections);
+  const maxColumns = useIdeThreadsStore((state) => state.maxColumns);
   const liveModels = chat((state) => state.liveModels);
   const agents = useMemo(() => threadAgents(catalog ? joinProviderOptions(catalog.providers, connections) : []), [catalog, connections]);
   const projectId = project?.id ?? "";
@@ -118,7 +117,8 @@ export function useAlsoModels({ enabled, project, base }: {
     return true;
   };
 
-  const add = enabled && picks.length < MAX_ALSO && agents.some((agent) => agent.connected)
+  // With the first one, as many as fit side by side.
+  const add = enabled && picks.length < maxColumns - 1 && agents.some((agent) => agent.connected)
     ? <AgentModelPicker providers={agents} liveModels={liveModels} draft={{ ...draft, provider: "", model: "" }} lockedProvider={null}
       adding={t("ide_threads.also.add")} testId="thread-also-add" onOpen={() => chat.getState().refreshCatalog()}
       onPick={(provider, model) => choose([...picks, { provider, model }])} />

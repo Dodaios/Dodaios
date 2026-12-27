@@ -417,7 +417,8 @@ marks the pull request ready or merges it.
   adds up to three further models, also the same one again. A bar above the
   composer lists them. Sending starts one thread per model, each in a git
   worktree of its own from the same branch, and shows them side by side as far
-  as columns are free (four in all; the list holds every one). Each is an
+  as columns are free (four in all unless **Settings → Threads side by side**
+  says otherwise, from two to eight; the list holds every one). Each is an
   ordinary thread from then on. Attached files are copied into each worktree.
   The first model's thread starts first: when that fails, no other starts, and
   the words come back with the picked models. A further

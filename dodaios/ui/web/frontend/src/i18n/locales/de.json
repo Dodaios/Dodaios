@@ -4014,6 +4014,10 @@
       "open_title": "Nodes beim Entstehen öffnen",
       "open_description": "Wenn ein Agent in der Unterhaltung, die du gerade ansiehst, ein Dokument, eine Tabelle oder einen anderen Node erstellt, öffnet er sich neben der Unterhaltung und du siehst zu, wie er geschrieben wird."
     },
+    "thread_columns": {
+      "title": "Threads nebeneinander",
+      "description": "Wie viele Threads du nebeneinander öffnen kannst. Mehr Spalten passen zu einem breiten Bildschirm. Bei einer kleineren Zahl bleiben bereits geöffnete Threads offen. Auf diesem Rechner gespeichert."
+    },
     "keep_awake": {
       "title": "Rechner während Läufen wachhalten",
       "description": "Verhindert den Ruhezustand dieses Rechners, solange mindestens ein Coding-Agent-Turn aktiv läuft.",

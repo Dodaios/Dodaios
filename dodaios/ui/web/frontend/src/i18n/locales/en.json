@@ -4014,6 +4014,10 @@
       "open_title": "Open nodes as they are built",
       "open_description": "When an agent makes a document, a sheet or another node in the conversation you are looking at, it opens beside the conversation and you watch it being written."
     },
+    "thread_columns": {
+      "title": "Threads side by side",
+      "description": "How many threads you can open next to each other. More columns suit a wide screen. A lower number keeps the threads already open. Saved on this computer."
+    },
     "keep_awake": {
       "title": "Keep computer awake during runs",
       "description": "Prevent this computer from going to sleep while at least one coding agent turn is actively running.",
