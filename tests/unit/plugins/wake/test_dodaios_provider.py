@@ -349,8 +349,28 @@ def test_voicing_prefilter_rejects_low_freq_rumble_and_unvoiced_transients(monke
         assert dodaios_provider._has_voicing(sample) is False, label
         before = detector.unvoiced_windows
         assert detector.score(sample) == 0.0, label
-        if label != "silence":
+        if label not in ("silence", "nan_pcm"):
             assert detector.unvoiced_windows == before + 1, label
+
+
+def test_score_rejects_nonfinite_samples_in_prefix_and_nonfinite_model_output(monkeypatch):
+    target = clip("target").astype(np.float32) / 32768.0
+    n = dodaios_provider.WINDOW
+    base = np.zeros(n, dtype=np.float32)
+    base[-min(n, len(target)) :] = target[: min(n, len(target))]
+    assert dodaios_provider._has_voicing(base) is True
+
+    detector = Detector()
+    for bad_value in (np.nan, np.inf, -np.inf):
+        corrupted = base.copy()
+        # Placed in pcm[:160], outside _has_voicing()'s trailing 15,360-sample slice.
+        corrupted[10] = bad_value
+        score = detector.score(corrupted)
+        assert score == 0.0
+
+    for bad_score in (float("nan"), float("inf"), float("-inf")):
+        monkeypatch.setattr(dodaios_provider, "predict", lambda _x, _p, s=bad_score: s)
+        assert detector.score(base) == 0.0
 
 
 async def test_voicing_prefilter_preserves_quiet_and_rumble_mixed_speech(quiet_output):
