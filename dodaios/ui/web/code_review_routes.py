@@ -285,6 +285,7 @@ def run_ship(request: Request, token: Token, body: ship.Run) -> StreamingRespons
                     if await request.is_disconnected():
                         return
         except github_link.GitHubError as exc:
+            logger.info("Ship stopped before completion ({})", exc.code)
             yield json.dumps({"stage": "error", "code": exc.code}) + "\n"
         except Exception as exc:  # broad-except: isolate provider errors after streaming starts
             logger.warning("Ship review stopped ({})", type(exc).__name__)
