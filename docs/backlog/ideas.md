@@ -94,17 +94,18 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 
 ## BL-006 · Custom "Nelson" hooded-laptop pixel-art pet
 
-- Status: Idea
-- Slug: (set at specify)
+- Status: SDD done
+- Slug: nelson-custom-pet
 - Added: 2026-12-27
 - Updated: 2026-12-27
-- PR: none
+- PR: #141
 - Idea: Create a custom animated pixel-art pet named Nelson for the owner, using an
   original sprite inspired by the owner's reference image (a small chibi monochrome
   hooded figure with round white eyes sitting at a glowing cyan laptop with rising
   sparkles). Ship it in the `jarvis-pet/1` format (`pet.json` + `sheet.png` covering
   the standard pet states in `docs/pets.md`) so it can be selected as the active
   assistant pet under Settings -> My Pets.
-- Skipped stages: none
+- Skipped stages: clarify (route quick, S), ux-flows (reuses Settings -> My Pets), data-model (no schema change), api (no API change), screens (reuses Settings -> My Pets)
 - Log:
-  - 2026-12-27: added from owner's reference screenshots.
+  - 2026-12-27: added from owner's reference screenshots (PR #141).
+  - 2026-12-27: SDD artifacts (spec.md, sad.md, tasks.json, tasks/) and built-in Nelson procedural pixel-art pet (10 states + 6 acts) implemented for review.

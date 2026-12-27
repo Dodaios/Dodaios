@@ -9492,6 +9492,7 @@ CORE_PETS: tuple[PetDesign, ...] = (GIGI, MISO, BREW, BOLT, MOCHI, SHELLY, EMBER
 #: poses without a circular import.
 DESIGN_MODULES: tuple[str, ...] = (
     "pip", "hazel", "otto", "nox", "kiko", "inky", "toasty", "cassie", "sprout", "flick", "aurelia",
+    "nelson",
 )
 DESIGNS_DIR = Path(__file__).resolve().parent / "designs"
 #: This builder, handed to every design module. Captured while the module runs,
