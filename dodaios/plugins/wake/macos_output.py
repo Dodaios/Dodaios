@@ -1,10 +1,12 @@
 """Read-only CoreAudio output-activity probe for macOS wake echo guarding.
 
 Inspects only CoreAudio HAL / AudioToolbox routing and activity metadata
-(default output device, ``isRunningSomewhere``, mute, volume, transport,
-jack/data-source, and output stream terminal type). Never opens an audio
-stream, installs an IOProc, creates a process tap, captures playback PCM,
-or triggers any macOS TCC privacy prompt.
+(default output/input devices, ``isRunningSomewhere``, process ``isRunning``,
+input/output streams, mute, volume, preferred stereo channels, transport,
+jack/data-source, and output stream terminal type) loaded directly from
+SIP-protected Apple system frameworks. Never opens an audio stream, installs
+an IOProc, creates a process tap, captures playback PCM, or triggers any macOS
+TCC privacy prompt.
 """
 
 from __future__ import annotations
@@ -19,24 +21,31 @@ from typing import Any, Protocol
 
 _log = logging.getLogger(__name__)
 
+_COREAUDIO_FRAMEWORK = "/System/Library/Frameworks/CoreAudio.framework/CoreAudio"
+_AUDIOTOOLBOX_FRAMEWORK = "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox"
+
 _SYSTEM_OBJECT = 1  # kAudioObjectSystemObject
 _OBJECT_UNKNOWN = 0  # kAudioObjectUnknown
 _ELEMENT_MAIN = 0  # kAudioObjectPropertyElementMain / ElementMaster
 _AUDIBLE_VOLUME_FLOOR = 0.001
+_DEFAULT_STEREO_CHANNELS = (1, 2)
 
 # Verified CoreAudio FourCCs (Apple AudioHardwareBase.h / AudioHardware.h / AudioServices.h).
 _SCOPE_GLOBAL = "glob"
+_SCOPE_INPUT = "inpt"
 _SCOPE_OUTPUT = "outp"
 
 _PROP_DEFAULT_OUTPUT = "dOut"  # kAudioHardwarePropertyDefaultOutputDevice
 _PROP_DEFAULT_INPUT = "dIn "  # kAudioHardwarePropertyDefaultInputDevice
 _PROP_DEVICE_ALIVE = "livn"  # kAudioDevicePropertyDeviceIsAlive
+_PROP_DEVICE_RUNNING = "goin"  # kAudioDevicePropertyDeviceIsRunning (this process, global scope)
 _PROP_RUNNING_SOMEWHERE = "gone"  # kAudioDevicePropertyDeviceIsRunningSomewhere (global scope!)
 _PROP_STREAMS = "stm#"  # kAudioDevicePropertyStreams
 _PROP_TERMINAL_TYPE = "term"  # kAudioStreamPropertyTerminalType
 _PROP_MUTE = "mute"  # kAudioDevicePropertyMute
 _PROP_VIRTUAL_MAIN_VOLUME = "vmvc"  # kAudioHardwareServiceDeviceProperty_VirtualMainVolume
 _PROP_VOLUME_SCALAR = "volm"  # kAudioDevicePropertyVolumeScalar
+_PROP_PREFERRED_STEREO = "dch2"  # kAudioDevicePropertyPreferredChannelsForStereo
 _PROP_TRANSPORT_TYPE = "tran"  # kAudioDevicePropertyTransportType
 _PROP_DATA_SOURCE = "ssrc"  # kAudioDevicePropertyDataSource
 _PROP_JACK_CONNECTED = "jack"  # kAudioDevicePropertyJackIsConnected
@@ -46,8 +55,6 @@ _TRANSPORT_BLUETOOTH = "blue"
 _TRANSPORT_BLUETOOTH_LE = "blea"
 _TRANSPORT_VIRTUAL = "virt"
 _DATASOURCE_HEADPHONES = "hdpn"
-_TERMINAL_HEADPHONES = "hdph"
-_TERMINAL_SPEAKER = "spkr"
 
 
 def fourcc(code: str) -> int:
@@ -61,6 +68,34 @@ def fourcc(code: str) -> int:
 def fourcc_text(value: int) -> str:
     """Decode a CoreAudio uint32 code into its four ASCII characters."""
     return struct.pack(">I", value & 0xFFFFFFFF).decode("ascii", "replace")
+
+
+# Raw UInt32 CoreAudio and USB Audio Class terminal codes (AudioHardwareBase.h / USB Audio).
+_HEADPHONE_TERMINALS = frozenset(
+    {
+        fourcc("hdph"),
+        fourcc("rspk"),
+        0x0302,  # USB OUTPUT_HEADPHONES
+        0x0401,  # USB BIDIRECTIONAL_HANDSET
+        0x0402,  # USB BIDIRECTIONAL_HEADSET
+    }
+)
+_SPEAKER_TERMINALS = frozenset(
+    {
+        fourcc("spkr"),
+        fourcc("lfes"),
+        fourcc("hdmi"),
+        fourcc("dprt"),
+        0x0301,  # USB OUTPUT_SPEAKER
+        0x0304,  # USB OUTPUT_DESKTOP_SPEAKER
+        0x0305,  # USB OUTPUT_ROOM_SPEAKER
+        0x0306,  # USB OUTPUT_COMMUNICATION_SPEAKER
+        0x0307,  # USB OUTPUT_LFE_SPEAKER
+        0x0403,  # USB BIDIRECTIONAL_SPEAKERPHONE_NONE
+        0x0404,  # USB BIDIRECTIONAL_SPEAKERPHONE_ECHO_SUPPRESSING
+        0x0405,  # USB BIDIRECTIONAL_SPEAKERPHONE_ECHO_CANCELLING
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +148,8 @@ class _HalReader(Protocol):
 
 
 _MAX_U32_ARRAY = 4096
+_MAX_INSPECTED_STREAMS = 64
+_address_lock = threading.Lock()
 _reader_lock = threading.Lock()
 _address_cls: Any | None = None
 _reader_loaded = False
@@ -122,7 +159,7 @@ _cached_reader: _HalReader | None = None
 def _get_address_cls() -> Any:
     """Return a single cached ctypes AudioObjectPropertyAddress struct class."""
     global _address_cls
-    with _reader_lock:
+    with _address_lock:
         if _address_cls is not None:
             return _address_cls
         import ctypes  # noqa: PLC0415 - lazy so non-macOS avoids ctypes startup cost
@@ -252,6 +289,12 @@ class _CtypesCoreAudioReader:
         return val if math.isfinite(val) else None
 
     def get_virtual_volume(self, device_id: int) -> float | None:
+        if self.has_property(device_id, _PROP_VIRTUAL_MAIN_VOLUME, _SCOPE_OUTPUT, _ELEMENT_MAIN):
+            direct = self.get_f32(
+                device_id, _PROP_VIRTUAL_MAIN_VOLUME, _SCOPE_OUTPUT, _ELEMENT_MAIN
+            )
+            if direct is not None:
+                return direct
         if self._ahs_has_prop is None or self._ahs_get_data is None:
             return None
         ct = self._ctypes
@@ -279,41 +322,43 @@ def _reset_cache() -> None:
 
 def _load_ctypes_reader() -> _HalReader | None:
     """Lazily load and cache CoreAudio + optional AudioToolbox libraries."""
+    global _reader_loaded, _cached_reader
     with _reader_lock:
         if _reader_loaded:
             return _cached_reader
-    return _load_ctypes_reader_slow()
+        _cached_reader = _load_ctypes_reader_slow()
+        _reader_loaded = True
+        return _cached_reader
 
 
 def _load_ctypes_reader_slow() -> _HalReader | None:
-    global _reader_loaded, _cached_reader
     import ctypes  # noqa: PLC0415 - lazy so non-macOS avoids ctypes startup cost
-    import ctypes.util  # noqa: PLC0415
 
-    reader: _HalReader | None = None
     try:
-        audio_path = ctypes.util.find_library("CoreAudio")
-        if audio_path:
-            coreaudio = ctypes.CDLL(audio_path)
-            audiotoolbox = None
-            tb_path = ctypes.util.find_library("AudioToolbox")
-            if tb_path:
-                try:
-                    audiotoolbox = ctypes.CDLL(tb_path)
-                except OSError:
-                    _log.debug(
-                        "AudioToolbox library failed to load; falling back to CoreAudio volm",
-                        exc_info=True,
-                    )
-            reader = _CtypesCoreAudioReader(coreaudio, audiotoolbox)
+        coreaudio = ctypes.CDLL(_COREAUDIO_FRAMEWORK)
+        audiotoolbox = None
+        try:
+            audiotoolbox = ctypes.CDLL(_AUDIOTOOLBOX_FRAMEWORK)
+        except OSError:
+            _log.debug(
+                "AudioToolbox framework failed to load; using CoreAudio directly",
+                exc_info=True,
+            )
+        return _CtypesCoreAudioReader(coreaudio, audiotoolbox)
     except (OSError, AttributeError):
-        _log.debug("CoreAudio library unavailable for wake output probe", exc_info=True)
-        reader = None
-    with _reader_lock:
-        if not _reader_loaded:
-            _cached_reader = reader
-            _reader_loaded = True
-        return _cached_reader
+        _log.debug("CoreAudio framework unavailable for wake output probe", exc_info=True)
+        return None
+
+
+def _preferred_stereo_channels(hal: _HalReader, device_id: int) -> tuple[int, ...]:
+    """Return preferred output stereo channel elements, falling back to (1, 2)."""
+    if hal.has_property(device_id, _PROP_PREFERRED_STEREO, _SCOPE_OUTPUT, _ELEMENT_MAIN):
+        raw = hal.get_u32_array(device_id, _PROP_PREFERRED_STEREO, _SCOPE_OUTPUT, _ELEMENT_MAIN)
+        if raw:
+            valid = tuple(dict.fromkeys(ch for ch in raw[:2] if ch > 0))
+            if valid:
+                return valid
+    return _DEFAULT_STEREO_CHANNELS
 
 
 def _read_muted(hal: _HalReader, device_id: int) -> bool:
@@ -324,7 +369,7 @@ def _read_muted(hal: _HalReader, device_id: int) -> bool:
             return main_mute != 0
     channels = [
         val
-        for ch in (1, 2)
+        for ch in _preferred_stereo_channels(hal, device_id)
         if hal.has_property(device_id, _PROP_MUTE, _SCOPE_OUTPUT, ch)
         and (val := hal.get_u32(device_id, _PROP_MUTE, _SCOPE_OUTPUT, ch)) is not None
     ]
@@ -342,7 +387,7 @@ def _read_volume(hal: _HalReader, device_id: int) -> float | None:
             return main_vol
     channels = [
         val
-        for ch in (1, 2)
+        for ch in _preferred_stereo_channels(hal, device_id)
         if hal.has_property(device_id, _PROP_VOLUME_SCALAR, _SCOPE_OUTPUT, ch)
         and (val := hal.get_f32(device_id, _PROP_VOLUME_SCALAR, _SCOPE_OUTPUT, ch)) is not None
     ]
@@ -352,13 +397,19 @@ def _read_volume(hal: _HalReader, device_id: int) -> float | None:
 def _is_headphone(
     hal: _HalReader, device_id: int, output_streams: tuple[int, ...], transport: str
 ) -> bool:
-    """Identify headphones (wired jack or Bluetooth headset) that rarely leak to the mic."""
-    terminals: set[str] = set()
-    for stream_id in output_streams:
+    """Identify headphones (wired, USB, or Bluetooth headset) that rarely leak to the mic."""
+    has_headphone = False
+    has_speaker = False
+    for stream_id in output_streams[:_MAX_INSPECTED_STREAMS]:
         raw_term = hal.get_u32(stream_id, _PROP_TERMINAL_TYPE, _SCOPE_GLOBAL)
-        if raw_term:
-            terminals.add(fourcc_text(raw_term))
-    if _TERMINAL_HEADPHONES in terminals:
+        if not raw_term:
+            continue
+        if raw_term in _SPEAKER_TERMINALS:
+            has_speaker = True
+            break
+        if raw_term in _HEADPHONE_TERMINALS:
+            has_headphone = True
+    if has_headphone and not has_speaker:
         return True
     if transport == _TRANSPORT_BUILTIN:
         if hal.has_property(device_id, _PROP_DATA_SOURCE, _SCOPE_OUTPUT):
@@ -370,8 +421,22 @@ def _is_headphone(
             if jack:
                 return True
     if transport in (_TRANSPORT_BLUETOOTH, _TRANSPORT_BLUETOOTH_LE):
-        return _TERMINAL_SPEAKER not in terminals
+        return not has_speaker
     return False
+
+
+def _is_duplex_with_input(
+    hal: _HalReader, device_id: int, default_input_id: int | None, running: bool
+) -> bool:
+    """Return True when the output device is also capturing audio for this process or dIn."""
+    if default_input_id is not None and default_input_id == device_id:
+        return True
+    if not running:
+        return False
+    input_streams = hal.get_u32_array(device_id, _PROP_STREAMS, _SCOPE_INPUT)
+    if not input_streams:
+        return False
+    return bool(hal.get_u32(device_id, _PROP_DEVICE_RUNNING, _SCOPE_GLOBAL))
 
 
 def _read_status_from_hal(hal: _HalReader) -> MacOutputStatus | None:
@@ -391,15 +456,16 @@ def _read_status_from_hal(hal: _HalReader) -> MacOutputStatus | None:
     running_raw = hal.get_u32(device_id, _PROP_RUNNING_SOMEWHERE, _SCOPE_GLOBAL)
     if running_raw is None:
         return None
+    running = running_raw != 0
     default_input_id = hal.get_u32(_SYSTEM_OBJECT, _PROP_DEFAULT_INPUT, _SCOPE_GLOBAL)
-    duplex_with_input = default_input_id is not None and default_input_id == device_id
+    duplex_with_input = _is_duplex_with_input(hal, device_id, default_input_id, running)
     tran_raw = hal.get_u32(device_id, _PROP_TRANSPORT_TYPE, _SCOPE_GLOBAL)
     transport = fourcc_text(tran_raw) if tran_raw else ""
     muted = _read_muted(hal, device_id)
     volume = _read_volume(hal, device_id)
     headphone = _is_headphone(hal, device_id, output_streams, transport)
     return MacOutputStatus(
-        running=running_raw != 0,
+        running=running,
         muted=muted,
         volume=volume,
         transport=transport,
