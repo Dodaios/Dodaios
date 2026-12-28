@@ -318,7 +318,7 @@ export function useComposerTypeahead(
       const cached = staticCache.get(`${trigger}|${seatKey}`);
       if (cached && now - cached.at < STATIC_STALE_TTL_MS) {
         return {
-          items: filterItems(cached.items, query),
+          items: filterItems(cached.items, query, translate),
           complete: true,
           fresh: now - cached.at < STATIC_FRESH_TTL_MS,
         };
@@ -496,7 +496,7 @@ export function useComposerTypeahead(
         : immediate.items;
     }
     if (fetched && fetched.key === requestKey) {
-      if (isStaticTrigger(trigger)) return filterItems(fetched.items, query);
+      if (isStaticTrigger(trigger)) return filterItems(fetched.items, query, translate);
       return trigger === "@" && fetched.items.length > MENTION_DISPLAY_LIMIT
         ? fetched.items.slice(0, MENTION_DISPLAY_LIMIT)
         : fetched.items;

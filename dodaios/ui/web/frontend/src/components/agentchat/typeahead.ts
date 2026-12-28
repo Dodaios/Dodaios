@@ -91,6 +91,19 @@ export function applyPick(
   return { text: next, caret: token.start + inserted.length };
 }
 
+const descriptions = new Set([
+  "clear", "handover", "model", "effort", "plan", "permissions", "rename", "status", "diff",
+  "review", "compact", "init", "btw", "goal", "ask", "usage",
+]);
+
+/** The same local wording is visible and searchable. Keep custom and plugin descriptions intact. */
+export function itemHint(item: TypeaheadItem, t: (key: string) => string): string {
+  if (item.group === "cli" && item.kind === "command" && descriptions.has(item.value)) {
+    return t("agent_chat.command_hint_" + item.value);
+  }
+  return item.hint;
+}
+
 /**
  * A name that starts with the query first, then an alias that does, then a
  * name that contains it, then a description that does.
@@ -99,7 +112,9 @@ export function applyPick(
  * the start of a name only, and a description counts from three letters up,
  * because two letters sit inside almost every description.
  */
-export function filterItems(items: readonly TypeaheadItem[], query: string): TypeaheadItem[] {
+export function filterItems(
+  items: readonly TypeaheadItem[], query: string, t?: (key: string) => string,
+): TypeaheadItem[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...items];
   const ranked: { score: number; index: number; item: TypeaheadItem }[] = [];
@@ -111,7 +126,7 @@ export function filterItems(items: readonly TypeaheadItem[], query: string): Typ
     else if (item.aliases?.some((alias) => alias.toLowerCase().startsWith(q))) score = 1;
     else if (q.length < 2) return;
     else if (value.includes(q) || label.includes(q)) score = 2;
-    else if (q.length >= 3 && item.hint.toLowerCase().includes(q)) score = 3;
+    else if (q.length >= 3 && (item.hint.toLowerCase().includes(q) || (t && itemHint(item, t).toLowerCase().includes(q)))) score = 3;
     else return;
     ranked.push({ score, index, item });
   });

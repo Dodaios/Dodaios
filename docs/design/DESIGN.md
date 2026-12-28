@@ -440,6 +440,17 @@ is derived deterministically from the name. Never a grey placeholder, never a
 monogram on a neutral disc. Identity hues sit outside the status palette and
 are never read as state.
 
+### Composer menus
+
+Use the shared `ComposerMenu` for `/`, `@` and `$` suggestions. The Add picker
+shares its surface, headings and `MenuLine` rows. Keep the 20 px icon column
+aligned. Use the bundled mark for a known plugin, the explorer icon for a file,
+the roster portrait for a teammate and an action-specific line icon for a command.
+Follow the name with one muted, inline description. Group adjacent results under
+quiet section headings without changing keyboard order. The selected row uses a
+neutral rounded highlight across its width. Keep the full path or invocation
+available when the label is shortened.
+
 ### Selection
 
 Dragging across text answers in the theme's own material — `sheen` at 22 % —

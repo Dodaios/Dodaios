@@ -78,6 +78,15 @@ describe("applyPick", () => {
 });
 
 describe("filterItems", () => {
+  it("searches both the localized shortcut and its original description, without relabeling project commands", () => {
+    const builtin = item("effort", "command", "cli", "Set reasoning effort");
+    const project = item("effort", "command", "project", "Estimate a ticket");
+    const t = (key: string) => key === "agent_chat.command_hint_effort" ? "Adjust thinking" : key;
+    expect(filterItems([builtin, project], "thinking", t)).toEqual([builtin]);
+    expect(filterItems([builtin, project], "reasoning", t)).toEqual([builtin]);
+    expect(filterItems([builtin, project], "ticket", t)).toEqual([project]);
+  });
+
   it("ranks a prefix over a substring over a hint hit and keeps arrival order within a rank", () => {
     const items = [
       item("release", "skill", "project", "Tag and commit"),
