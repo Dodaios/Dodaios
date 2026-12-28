@@ -1,6 +1,6 @@
 # Fork ideas: implementation status
 
-Last reviewed: 2026-12-28, against `main` (through PR #158) plus branch `antigravity/fork-ideas-13-2-safeguards`.
+Last reviewed: 2026-12-28, against `main` (through PR #159) plus branch `antigravity/fork-ideas-13-2-media-control`.
 
 This is the working checklist for the fork ideas catalogued in the owner's local
 `l.md`. That report is an audit snapshot, not a current implementation tracker.
@@ -38,7 +38,7 @@ were tested.
 | 12.2 Live call voice and looks | Review | The upstream call card is present. | Check app-voice output, orb-only view and Sentinel Ring separately; no landing evidence for this full idea. |
 | 12.3 Capture and language ergonomics | Partial | In `main`, mic cancel cleanup, STT preview/final, Vosk OOV fallback, Hold-to-Talk, mic picker and key-free weather are present; PR #156 added separate subtitle language and a sequential spoken-command queue with STOP checks. | Provider-backed subtitle translation and hardware microphone acceptance remain open. |
 | 13.1 Navigation oracle | Merged | PR #158: `dodaios/cu/navigation_oracle.py`, per-mission `local_only` hard-block (`JARVIS_CU_LOCAL_ONLY` / `ctx.local_only`), bounded deep UI-tree lookup + UIA evidence in `click_element.py`, and structured per-step diagnostics in `engine.py`/`loop_steps.py`. | Live native computer-use run acceptance remains separate from merge status. |
-| 13.2 Browser and desktop safeguards | Partial | This branch adds UI prompt-injection sanitization (`dodaios/cu/text_sanitize.py` wired into `verify.py` and `loop_steps.py`), Windows black-frame HWND capture fallback (`dodaios/platform/window_capture.py`), Chromium/Brave/Edge profile resolution & picker detection (`dodaios/platform/chromium_profile.py` + `open_app.py`), and cross-monitor window movement (`dodaios/platform/window_monitor.py` + `switch_window.py`). | Standalone `media_control` tool / YouTube reroute refactor (upstream #2297) and live desktop acceptance remain open; heavy local OmniParser skipped due to hardware limits. |
+| 13.2 Browser and desktop safeguards | Partial | PR #159 added UI prompt-injection sanitization, Windows black-frame recovery, Chromium/Brave/Edge profiles, and cross-monitor window movement. This branch adds OAuth-free `media_control` tool, query-targeted `media_session`, ordinary YouTube fast-path, and unified `plan_music_reroute` across `ToolUseLoop`/`LiveTools`/`RealtimeToolBridge`. | Live desktop and OS media acceptance remain open; heavy local OmniParser skipped due to hardware limits. |
 | 13.3 Voice fast route and local model readiness | Partial | PR #83: direct Git status and workspace-list voice routes. | Local Ollama readiness/RAM-guard work skipped by owner decision (local machine cannot run Ollama). |
 | 14.1 Command center and work ledger | Merged | PR #70; command center and `ops/work_ledger.py` are in `main`. | Live workflow acceptance remains separate from merge status. |
 | 14.2 Controlled memory and import | Merged | PR #70; project memory sync and import are in `main`. | Live external-vault acceptance remains separate from merge status. |
@@ -61,10 +61,9 @@ were tested.
   PR #156, pending hardware microphone and provider-backed translation acceptance.
 - [ ] 13.1: merged in PR #158 with offline unit tests; live native
   computer-use acceptance remains open.
-- [ ] 13.2: prompt-injection sanitization, Windows black-frame recovery,
-  Chromium/Brave/Edge profiles and cross-monitor window movement are in this
-  branch; standalone `media_control` tool / YouTube reroute (upstream #2297)
-  and live desktop acceptance remain open.
+- [ ] 13.2: Wave 1 safeguards merged in PR #159; OAuth-free `media_control`,
+  query-targeted `media_session` and unified YouTube/media rerouting are in this
+  branch; live desktop and OS media acceptance remain open.
 - [x] 13.3: Git status and workspace-list voice fast routes merged in PR #83;
   local Ollama readiness/RAM-guard work skipped by owner decision.
 - [ ] 14.3: decide the optional Canvas LMS and `pt-PT` scope separately;
@@ -85,12 +84,11 @@ feature. `docs/upstream-sync.md` records the held-back files and tests.
 
 ## Next audit order
 
-1. Finish 13.2's remaining standalone `media_control` / YouTube reroute audit
-   (upstream #2297); Wave 1 safeguards are in this branch pending landing.
-2. Audit 12.2's live call voice swap, orb-only view and Sentinel Ring.
-3. Design the permission and data contracts for 11.1's remaining controls.
-4. Close hardware/download acceptance checks for 11.3 (real phone), 12.1
-   (downloaded Kokoro model playback), and 13.1/13.2 live desktop runs.
+1. Audit 12.2's live call voice swap, orb-only view and Sentinel Ring (13.2 Wave 1
+   merged in PR #159; Part 2 `media_control` is in this branch pending landing).
+2. Design the permission and data contracts for 11.1's remaining controls.
+3. Close hardware/download acceptance checks for 11.3 (real phone), 12.1
+   (downloaded Kokoro model playback), and 13.1/13.2 live desktop/media runs.
 
 Update a row only with a merged PR, a cited source check, or a concrete
 runtime observation. Split a partial row when its subfeatures need separate

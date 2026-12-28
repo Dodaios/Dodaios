@@ -3469,17 +3469,11 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         if max_turns is not None:
             kwargs["max_turns"] = max_turns
         return BrainDispatcher(
-            brain,
-            tools=tools,
-            executor=self._tool_executor,
-            system_prompt=system_prompt,
-            max_tokens=self._config.brain.max_tokens,
-            deadline_s=deadline_s,
-            reasoning_effort=reasoning_effort,
-            tool_context=tool_context,
-            loop_control=loop_control,
-            deferred_tools=deferred,
-            **kwargs,
+            brain, tools=tools, executor=self._tool_executor, system_prompt=system_prompt,
+            max_tokens=self._config.brain.max_tokens, deadline_s=deadline_s,
+            reasoning_effort=reasoning_effort, tool_context=tool_context,
+            loop_control=loop_control, deferred_tools=deferred,
+            internal_tools=self._tools, **kwargs,
         )
 
     def _apply_turn_override_tools(

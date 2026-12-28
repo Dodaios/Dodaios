@@ -99,6 +99,7 @@ _DIRECT_TOOL_PREFERENCE = (
     "gmail",
     "youtube_music",
     "spotify",
+    "media_control",
     "home_assistant",
     "reminders",
     "product_help",

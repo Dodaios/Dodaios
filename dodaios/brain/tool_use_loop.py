@@ -718,9 +718,11 @@ class ToolUseLoop(_GuardsMixin):
         tool_context: dict[str, Any] | None = None,
         loop_control: LoopControl | None = None,
         deferred_tools: Iterable[str] = (),
+        internal_tools: dict[str, Tool] | None = None,
     ) -> None:
         self._brain = brain
         self._tools = tools
+        self._internal_tools: dict[str, Tool] = dict(internal_tools or {})
         self._executor = executor
         # Tools of this turn whose schemas are NOT sent (dodaios/brain/
         # tool_shortlist.py). They stay in ``tools`` and run when called; the
@@ -747,6 +749,12 @@ class ToolUseLoop(_GuardsMixin):
             canon = _canonical_tool_name(registered)
             self._alias_map[canon] = (
                 None if canon in self._alias_map else registered
+            )
+        self._internal_alias_map: dict[str, str | None] = {}
+        for registered in self._internal_tools:
+            canon = _canonical_tool_name(registered)
+            self._internal_alias_map[canon] = (
+                None if canon in self._internal_alias_map else registered
             )
         self._system_prompt = system_prompt
         self._budget = budget or IterationBudget()
@@ -796,9 +804,13 @@ class ToolUseLoop(_GuardsMixin):
         if tool is None or not isinstance(args, dict):
             return None
         tool, name, args = self._reroute_music_tool(tool, name, args, user_utterance)
+        tier_fn = getattr(tool, "risk_tier_for_args", None) if tool is not None else None
+        eff_tier = tier_fn(args) if callable(tier_fn) else getattr(tool, "risk_tier", "safe")
+        if eff_tier is None:
+            eff_tier = getattr(tool, "risk_tier", "safe")
         if (
             tool is None
-            or getattr(tool, "risk_tier", "safe") != "safe"
+            or eff_tier != "safe"
             or getattr(tool, "suppress_response", False)
             or name == "spawn_worker"
             or is_spawn_vehicle_call(name, args)
@@ -861,6 +873,21 @@ class ToolUseLoop(_GuardsMixin):
         )
         return tool, alias
 
+    def _resolve_internal_tool(self, requested: str) -> tuple[Tool | None, str]:
+        """Resolve *requested* against visible tools first, then internal-only tools."""
+        tool, resolved = self._resolve_tool(requested)
+        if tool is not None:
+            return tool, resolved
+        tool = self._internal_tools.get(requested)
+        if tool is not None:
+            return tool, requested
+        alias = self._internal_alias_map.get(_canonical_tool_name(requested))
+        if alias is not None:
+            tool = self._internal_tools.get(alias)
+            if tool is not None:
+                return tool, alias
+        return None, requested
+
     def _reroute_music_tool(
         self,
         tool: Tool | None,
@@ -868,29 +895,27 @@ class ToolUseLoop(_GuardsMixin):
         tool_args: Any,
         user_utterance: str,
     ) -> tuple[Tool | None, str, Any]:
-        """Send an unnamed music call to the preferred/only connected service.
-
-        Same resolver the skill capture uses. A named service still wins.
-        Never raises — a fault keeps the model's pick.
-        """
+        """Apply unified music / YouTube / media_control rerouting. Never raises."""
         try:
             from dodaios.core.music_constants import MUSIC_PLUGIN_IDS
-            from dodaios.core.music_service import (
-                adapt_music_arguments,
-                reroute_music_tool,
-            )
-        except Exception:  # noqa: BLE001 — a routing nicety must never break a turn
+            from dodaios.core.music_service import plan_music_reroute
+        except ImportError as exc:
+            log.debug("tool_use_loop: music helpers unavailable: %s", exc)
             return tool, tool_name, tool_args
         if tool_name not in MUSIC_PLUGIN_IDS:
             return tool, tool_name, tool_args
+        args = tool_args if isinstance(tool_args, dict) else {}
+        available = set(self._tools) | set(self._internal_tools)
         try:
-            target = reroute_music_tool(tool_name, user_utterance)
+            target, planned_args = plan_music_reroute(
+                tool_name, args, user_utterance, available=available
+            )
         except Exception as exc:  # noqa: BLE001
             log.debug("tool_use_loop: music tool reroute skipped: %s", exc)
             return tool, tool_name, tool_args
         if target == tool_name:
             return tool, tool_name, tool_args
-        new_tool, new_name = self._resolve_tool(target)
+        new_tool, new_name = self._resolve_internal_tool(target)
         if new_tool is None:
             return tool, tool_name, tool_args
         log.info(
@@ -898,15 +923,7 @@ class ToolUseLoop(_GuardsMixin):
             tool_name,
             new_name,
         )
-        args = tool_args if isinstance(tool_args, dict) else {}
-        try:
-            adapted = adapt_music_arguments(
-                user_utterance, source=tool_name, target=new_name, args=args
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.debug("tool_use_loop: music arg adapt skipped: %s", exc)
-            adapted = args
-        return new_tool, new_name, adapted
+        return new_tool, new_name, planned_args
 
     async def _publish_guard_denied(
         self, tool_name: str, reason: str, tid: UUID,

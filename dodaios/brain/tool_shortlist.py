@@ -85,6 +85,7 @@ CORE_PRIORITY: Final[tuple[str, ...]] = (
     "google_drive",
     "spotify",
     "youtube_music",
+    "media_control",
     "slack",
     "home_assistant",
     "vercel",
