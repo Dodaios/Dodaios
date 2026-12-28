@@ -11,9 +11,9 @@ Both are produced from one PyInstaller `onedir` freeze and one AppDir, so a bug
 can only exist in both or in neither.
 
 The two file names above are release asset names: the updater and the release
-pipeline look for them, and they keep their earlier spelling until the release
-assets move (with both names published for a transition). Everything a package
-installs on the machine already uses the current name: the Debian package
+pipeline look for them. The AppImage's second name is a byte-identical copy for
+installs from before the rename (`scripts/ci/installer_aliases.py`). Everything
+a package installs on the machine uses the current name: the Debian package
 `dodaios`, `/opt/Dodaios`, `dodaios.desktop`, the `dodaios` icon and window
 class.
 
@@ -55,11 +55,11 @@ not a bug, and here is the whole reasoning:
   project of its own, and it breaks in ways that only show up on other people's
   distributions - the exact failure mode this project treats as a defect.
 * **Qt is not available either, today.** The `[desktop]` extra installs
-  `pyside6-essentials`, which does *not* contain QtWebEngine; pywebview's Qt
-  backend needs `QtWebEngineWidgets` from `pyside6-addons`. `dodaios.spec` also
-  excludes PySide6 outright to keep the bundle small. Adding `pyside6-addons`
-  and removing that exclusion is the realistic route to a native Linux window,
-  at roughly +400 MB - a trade worth making deliberately, not by accident.
+  `pyside6-essentials` and `pyside6-addons` (pywebview's Qt backend needs
+  `QtWebEngineWidgets` from the latter), but `dodaios.spec` excludes PySide6
+  outright to keep the bundle small. Removing that exclusion is the realistic
+  route to a native Linux window, at roughly +400 MB - a trade worth making
+  deliberately, not by accident.
 
 So the app degrades, and it really does degrade: `dodaios/ui/desktop_app.py`
 catches pywebview's `WebViewException`, keeps the already-running backend
@@ -82,7 +82,7 @@ turns it off.
 
 Whether to do this at all is decided at build time, not guessed: `build.sh`
 inspects the freeze for PyGObject and writes
-`usr/share/personal-jarvis/browser-ui` only when there is no window backend. A
+`usr/share/dodaios/browser-ui` only when there is no window backend. A
 future build that does bundle one stops opening the browser tab by itself.
 
 **One rough edge, stated plainly:** the app's own fallback message suggests
@@ -148,8 +148,7 @@ declares `Replaces`, `Conflicts` and `Provides: personal-jarvis`, so installing
 it over the earlier one (`apt install ./dodaios_<version>_amd64.deb`)
 removes that package and its `/opt/PersonalJarvis` tree in the same step, and
 anything that depends on the earlier name stays satisfied. The in-app updater
-is not involved: it only replaces an AppImage, and the AppImage's asset name has
-not changed.
+is not involved: it only replaces an AppImage.
 
 ## What has actually been tested
 
