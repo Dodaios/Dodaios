@@ -194,6 +194,8 @@ export function ChatCommandPanel({ control, anchorRef }: { control: ReturnType<t
   const t = useT();
   if (!control.enabled) return null;
   const goal = control.state?.goal;
+  const selected = control.matches[control.activeIndex];
+  const example = selected?.available && selected.example !== "/" + selected.name ? selected.example : undefined;
   return <div className="relative text-xs" data-testid="chat-commands">
     {control.state?.mode === "plan" ? <div className="mb-2 rounded-md border border-border bg-secondary px-3 py-2">{t("slash.plan_active")}</div> : null}
     {/* Build is the ordinary mode: only Plan, the exception, gets a banner. */}
@@ -219,7 +221,7 @@ export function ChatCommandPanel({ control, anchorRef }: { control: ReturnType<t
     </section> : null}
     {control.result?.data.result ? <p className="mb-2 text-muted-foreground" role="status">{t("slash.command_done")}: /{control.result.command}</p> : null}
     {control.open && <ComposerMenu anchorRef={anchorRef} trigger="/" label={t("slash.help")}
-      activeIndex={control.activeIndex} testId="slash-command-picker">
+      activeIndex={control.activeIndex} testId="slash-command-picker" usage={example}>
       <MenuHeading>{t("agent_chat.typeahead_group_cli")}</MenuHeading>
       {control.matches.map((row, index) => {
         const hint = t(`slash.commands.${row.name}`);

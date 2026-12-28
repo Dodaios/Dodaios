@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
-  Activity, ArrowRightLeft, BookOpen, Bot, Brain, CalendarClock, CircleHelp, CodeXml,
+  Activity, ArrowRightLeft, BookOpen, Bot, Brain, CalendarClock, ChartNoAxesColumn, CircleHelp, CodeXml,
   Cpu, Eraser, FolderGit2, Gauge, GitCommitHorizontal, GitCompare, History, ListChecks,
   MessageCircle, MessagesSquare, Minimize2, PencilLine, Play, Rocket, ScanSearch, Search,
   ShieldCheck, Sparkles, Square, Target, Terminal, TextQuote, Zap, type LucideIcon,
@@ -18,7 +18,7 @@ const glyphs = new Map<string, LucideIcon>([
   ["clear", Eraser], ["handover", ArrowRightLeft], ["model", Cpu], ["effort", Gauge],
   ["plan", ListChecks], ["permissions", ShieldCheck], ["rename", PencilLine], ["status", Activity],
   ["diff", GitCompare], ["compact", Minimize2], ["review", ScanSearch], ["init", FolderGit2],
-  ["goal", Target], ["btw", MessageCircle], ["ask", MessageCircle], ["help", CircleHelp],
+  ["usage", ChartNoAxesColumn], ["goal", Target], ["btw", MessageCircle], ["ask", MessageCircle], ["help", CircleHelp],
   ["build", CodeXml], ["history", History], ["stop", Square], ["continue", Play],
   ["recap", TextQuote], ["find", Search], ["remember", Brain], ["message", MessagesSquare],
   ["routines", CalendarClock], ["project", FolderGit2], ["agents", Bot], ["skills", BookOpen],
@@ -53,12 +53,13 @@ export function MenuLine({ icon, name, hint }: { icon: ReactNode; name: string; 
 }
 
 /** Keep keyboard focus in the composer while suggestions float outside its scrolling history. */
-export function ComposerMenu({ anchorRef, activeIndex, label, testId, trigger, children }: {
+export function ComposerMenu({ anchorRef, activeIndex, label, testId, trigger, usage, children }: {
   anchorRef: RefObject<HTMLElement | null>;
   activeIndex: number;
   label: string;
   testId: string;
   trigger: string;
+  usage?: string;
   children: ReactNode;
 }) {
   const id = useId();
@@ -101,15 +102,22 @@ export function ComposerMenu({ anchorRef, activeIndex, label, testId, trigger, c
     if (!panel) return;
     if (activeIndex === 0) panel.scrollTop = 0;
     else panel.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
-  }, [activeIndex, trigger, position]);
+  }, [activeIndex, trigger, position, usage]);
 
   if (!position) return null;
   return createPortal(
-    <div ref={list} role="listbox" id={id} aria-label={label} data-combobox-panel=""
+    <div role="listbox" id={id} aria-label={label} data-combobox-panel=""
+      aria-describedby={usage ? id + "-usage" : undefined}
       data-trigger={trigger} data-testid={testId} style={position}
       onMouseDown={(event) => event.preventDefault()}
-      className="composer-menu composer-menu-list pointer-events-auto fixed z-[70] overflow-y-auto overscroll-contain shadow-float scrollbar-jarvis">
-      {children}
+      className="composer-menu pointer-events-auto fixed z-[70] flex flex-col overflow-hidden shadow-float">
+      <div ref={list} className="composer-menu-list min-h-0 overflow-y-auto overscroll-contain scrollbar-jarvis">
+        {children}
+      </div>
+      {usage && <div id={id + "-usage"} data-testid={testId + "-usage"}
+        className="max-h-16 shrink-0 overflow-y-auto border-t border-border-strong px-4 py-2 font-mono text-sm text-muted-foreground [overflow-wrap:anywhere]">
+        {usage}
+      </div>}
     </div>,
     anchorRef.current?.closest<HTMLElement>('[role="dialog"]') ?? document.body,
   );

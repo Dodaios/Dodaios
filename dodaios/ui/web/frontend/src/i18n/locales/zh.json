@@ -352,10 +352,10 @@
   "ide_command_menu": {
     "actions": "Dodaios 操作",
     "clear": "清空上下文并重新开始",
-    "handover": "将对话交给其他智能体",
+    "handover": "将上下文交给新会话或其他模型",
     "model": "查看或切换模型",
     "effort": "调整推理强度",
-    "plan": "规划后续步骤",
+    "plan": "切换到规划模式",
     "permissions": "管理智能体权限",
     "rename": "重命名对话",
     "status": "查看当前设置",
@@ -364,8 +364,7 @@
     "compact": "总结对话",
     "init": "设置项目说明",
     "btw": "临时提问",
-    "goal": "设定并跟进目标",
-    "ask": "只提问，不修改文件",
+    "ask": "切换到问答模式或提出问题",
     "usage": "查看当前用量"
   },
   "ide_review": {

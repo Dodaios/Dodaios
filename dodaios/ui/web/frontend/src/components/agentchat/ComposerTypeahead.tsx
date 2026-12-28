@@ -30,9 +30,11 @@ export function ComposerTypeahead({
   if (!open || !trigger) return null;
 
   // Keep the provider's ranking. Headings never take up a keyboard index.
+  const selected = items[activeIndex];
+  const syntax = selected?.argument_hint && trigger + selected.value + " " + selected.argument_hint;
   let runningIndex = 0;
   return <ComposerMenu anchorRef={anchorRef} testId="composer-typeahead" trigger={trigger}
-    activeIndex={activeIndex} label={t("agent_chat.typeahead_label")}>
+    activeIndex={activeIndex} label={t("agent_chat.typeahead_label")} usage={syntax}>
     {!items.length && <div className="px-2 py-2 text-muted-foreground" role="status" data-testid="composer-typeahead-empty">
       {loading ? t("agent_chat.typeahead_loading") : t("agent_chat.typeahead_empty")}
     </div>}
@@ -55,7 +57,6 @@ export function ComposerTypeahead({
             <MenuLine icon={<Mark item={item} />} name={name} hint={hint} />
             {["agent", "capability", "command", "file", "folder", "skill"].includes(item.kind) &&
               <span data-testid="composer-typeahead-kind" className="sr-only">{t(`agent_chat.typeahead_kind_${item.kind}`)}</span>}
-            {active && usage && <span data-testid="composer-typeahead-usage" className="sr-only">{usage}</span>}
           </div>;
         })}
       </div>;
@@ -75,9 +76,12 @@ function Mark({ item }: { item: TypeaheadItem }) {
     <FileTypeIcon path={item.value} className="h-[18px] w-[18px]" />
   </Suspense>;
   if (item.kind === "folder") return <Folder size={19} strokeWidth={1.65} className="text-[hsl(var(--node-docs))]" />;
-  if (item.group === "plugins" || item.kind === "capability") {
-    const brand = item.value.split(":")[0];
-    return brand ? <ToolMark row={serviceIconRow("plugin", brand, brand)} /> : <Plug size={18} />;
+  if (item.group === "plugins" || item.kind === "capability" ||
+      (item.group === "cli" && item.value.includes(":"))) {
+    const [prefix, id] = item.value.split(":");
+    const brand = prefix === "plugin" || prefix === "cli" ? id : prefix;
+    const source = prefix === "cli" ? "cli" : "plugin";
+    return brand ? <ToolMark row={serviceIconRow(source, brand, brand)} /> : <Plug size={18} />;
   }
   return <CommandMark name={item.value} kind={item.kind} />;
 }

@@ -352,10 +352,10 @@
   "ide_command_menu": {
     "actions": "Acciones de Dodaios",
     "clear": "Empezar con un contexto vacío",
-    "handover": "Transferir la conversación a otro agente",
+    "handover": "Transferir el contexto a una sesión nueva o a otro modelo",
     "model": "Ver o cambiar el modelo",
     "effort": "Ajustar el esfuerzo de razonamiento",
-    "plan": "Planificar los siguientes pasos",
+    "plan": "Cambiar al modo de planificación",
     "permissions": "Gestionar permisos del agente",
     "rename": "Cambiar el nombre de la conversación",
     "status": "Ver la configuración actual",
@@ -364,8 +364,7 @@
     "compact": "Resumir la conversación",
     "init": "Configurar instrucciones del proyecto",
     "btw": "Hacer una pregunta aparte",
-    "goal": "Definir y seguir un objetivo",
-    "ask": "Preguntar sin editar archivos",
+    "ask": "Cambiar al modo de preguntas o hacer una pregunta",
     "usage": "Ver el uso actual"
   },
   "ide_review": {

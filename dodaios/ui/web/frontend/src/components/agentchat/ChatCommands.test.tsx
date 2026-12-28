@@ -34,7 +34,7 @@ beforeEach(() => {
     { type: "user", id: "u-1", text: "Keep this context", attachments: [], tsMs: 1 },
   ] }, busy: false });
   vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
-    if (!init?.method) return new Response(JSON.stringify({ state, commands: CHAT_COMMAND_NAMES.map((name) => ({ name, available: true, kind: "control", example: `/${name}` })) }));
+    if (!init?.method) return new Response(JSON.stringify({ state, commands: CHAT_COMMAND_NAMES.map((name) => ({ name, available: true, kind: "control", example: name === "goal" ? "/goal Finish the task" : `/${name}` })) }));
     const body = JSON.parse(init.body);
     requests.push(body);
     if (failOnce) { failOnce = false; throw new Error("Connection lost"); }
@@ -50,6 +50,9 @@ it("offers the catalog commands with their own icons and supports keyboard selec
   type("/go");
   expect(screen.getAllByRole("option")).toHaveLength(1);
   expect(screen.getByRole("option").querySelector(".lucide-target")).toBeTruthy();
+  const example = await screen.findByTestId("slash-command-picker-usage");
+  expect(example.textContent).toBe("/goal Finish the task");
+  expect(example.closest(".sr-only, [hidden]")).toBeNull();
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Tab" });
   expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("/goal ");
   expect(requests).toHaveLength(0);

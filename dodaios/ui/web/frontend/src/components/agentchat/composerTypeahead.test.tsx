@@ -7,6 +7,7 @@ import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreCon
 import { resetTypeaheadCache } from "@/components/agentchat/useComposerTypeahead";
 import { EMPTY_TIMELINE } from "@/components/agentchat/reduce";
 import { useAgentSessionStore as useAgentChatStore, useAgentChatStore as useJarvisChatStore } from "@/store/agentChat";
+import { loadDeferredLocalePartition, useI18nStore } from "@/i18n";
 import { useEventStore } from "@/store/events";
 import type { AgentChatCatalog } from "@/lib/agentChatApi";
 
@@ -171,7 +172,10 @@ describe("composer typeahead", () => {
     // The first entry takes no arguments, so no usage line; the second one does.
     expect(screen.queryByTestId("composer-typeahead-usage")).toBeNull();
     fireEvent.keyDown(box(), { key: "ArrowDown" });
-    expect(screen.getByTestId("composer-typeahead-usage").textContent).toBe("/review [<pr>|<branch>]");
+    const usage = screen.getByTestId("composer-typeahead-usage");
+    expect(usage.textContent).toBe("/review [<pr>|<branch>]");
+    expect(usage.closest(".sr-only, [hidden]")).toBeNull();
+    expect(rows[1].contains(usage)).toBe(false);
     const typeaheadCall = fetchMock.mock.calls.find((c) => String(c[0]).includes("/typeahead"));
     const asked = new URL(String(typeaheadCall?.[0]), "http://x").searchParams;
     // The whole list is read once and filtered here, however long the CLI's is.
@@ -194,6 +198,46 @@ describe("composer typeahead", () => {
     await waitFor(() => expect(box().textContent).toBe("/review "));
     expect(sent).toEqual([]);
     expect(screen.queryByTestId("composer-typeahead")).toBeNull();
+  });
+
+  it("reapplies the current search when the localized description arrives", async () => {
+    seed(catalog(["/"]));
+    fetchMock.mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ trigger: "/", truncated: false, items: [
+        { value: "effort", label: "effort", hint: "Set effort", localize_hint: true, kind: "command", group: "cli" },
+      ] }),
+    } as Response);
+    composer();
+    type("/denk");
+    await waitFor(() => expect(screen.getByTestId("composer-typeahead-empty").textContent).toBe("Nothing matches"));
+    const locale = useI18nStore.getState().ui;
+    try {
+      await act(async () => {
+        useI18nStore.getState().setUi("de", { push: false });
+        await loadDeferredLocalePartition("ide", "de");
+      });
+      const option = await screen.findByTestId("composer-typeahead-item");
+      expect(option.textContent).toContain("Denkaufwand");
+      expect(box().textContent).toBe("/denk");
+    } finally {
+      act(() => useI18nStore.getState().setUi(locale, { push: false }));
+    }
+  });
+
+  it("uses bundled logos for reported service commands and prefixed capabilities", async () => {
+    seed(catalog(["/"]));
+    fetchMock.mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ trigger: "/", truncated: false, items: [
+        { value: "github:issue", label: "issue", hint: "", kind: "command", group: "cli" },
+        { value: "plugin:gmail", label: "Mail", hint: "", kind: "capability", group: "plugins" },
+        { value: "cli:gh", label: "Issues", hint: "", kind: "capability", group: "plugins" },
+      ] }),
+    } as Response);
+    composer();
+    type("/");
+    const rows = await screen.findAllByTestId("composer-typeahead-item");
+    expect(rows).toHaveLength(3);
+    for (const row of rows) expect(row.querySelector("[data-logo], img")).toBeTruthy();
   });
 
   it("shows the file name first, keeps the full path and uses the explorer icon", async () => {

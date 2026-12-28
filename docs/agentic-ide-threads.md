@@ -338,8 +338,10 @@ marks the pull request ready or merges it.
   the CLI as `--command <name>`. A message with an attachment is never read
   as a thread command. Nothing is put in
   front of a message that opens with a command (not even the effort note),
-  because the CLI runs a command only as the message's first word. The list is plain,
-  like the CLI's own: one line per entry, no icons, files by their whole path.
+  because the CLI runs a command only as the message's first word. The menu groups
+  adjacent suggestions and shows icons, filenames and parent folders. A file pick
+  inserts the full relative path. Provider descriptions stay visible. Built-in
+  commands can supply localized descriptions for display and search.
   In the text box a command the seat knows, a known `$skill` and a picked
   `@file` are drawn in blue; a name the seat does not know stays plain, which
   shows a typo before it is sent. An approval or a question the

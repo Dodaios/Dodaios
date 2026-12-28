@@ -352,10 +352,10 @@
   "ide_command_menu": {
     "actions": "Dodaios actions",
     "clear": "Start with an empty context",
-    "handover": "Hand off the conversation",
+    "handover": "Pass context to a fresh session or another model",
     "model": "View or switch the model",
     "effort": "Adjust reasoning effort",
-    "plan": "Plan the next steps",
+    "plan": "Switch to plan mode",
     "permissions": "Manage agent permissions",
     "rename": "Rename this conversation",
     "status": "Show the current settings",
@@ -364,8 +364,7 @@
     "compact": "Summarize the conversation",
     "init": "Set up project instructions",
     "btw": "Ask a side question",
-    "goal": "Set a goal to work toward",
-    "ask": "Ask without editing files",
+    "ask": "Switch to Ask mode or ask a question",
     "usage": "Show current usage"
   },
   "ide_review": {

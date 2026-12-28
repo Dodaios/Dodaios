@@ -352,10 +352,10 @@
   "ide_command_menu": {
     "actions": "Dodaios-Aktionen",
     "clear": "Mit leerem Kontext neu starten",
-    "handover": "Gespräch an einen anderen Agenten übergeben",
+    "handover": "Kontext an eine neue Sitzung oder ein anderes Modell übergeben",
     "model": "Modell anzeigen oder wechseln",
     "effort": "Denkaufwand anpassen",
-    "plan": "Nächste Schritte planen",
+    "plan": "In den Planungsmodus wechseln",
     "permissions": "Berechtigungen verwalten",
     "rename": "Gespräch umbenennen",
     "status": "Aktuelle Einstellungen anzeigen",
@@ -364,8 +364,7 @@
     "compact": "Gespräch zusammenfassen",
     "init": "Projektanweisungen einrichten",
     "btw": "Zwischenfrage stellen",
-    "goal": "Ein Ziel festlegen und verfolgen",
-    "ask": "Fragen, ohne Dateien zu ändern",
+    "ask": "In den Fragemodus wechseln oder eine Frage stellen",
     "usage": "Aktuellen Verbrauch anzeigen"
   },
   "ide_review": {

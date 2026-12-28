@@ -19,6 +19,8 @@ export interface TypeaheadItem {
   value: string;
   label: string;
   hint: string;
+  /** Only for descriptions supplied by Dodaios itself. */
+  localize_hint?: boolean;
   /** skill | command | agent | file | folder */
   kind: string;
   /** cli | project | account | plugins | jarvis | agents | teammates | files | tool:<category> */
@@ -91,14 +93,9 @@ export function applyPick(
   return { text: next, caret: token.start + inserted.length };
 }
 
-const descriptions = new Set([
-  "clear", "handover", "model", "effort", "plan", "permissions", "rename", "status", "diff",
-  "review", "compact", "init", "btw", "goal", "ask", "usage",
-]);
-
 /** The same local wording is visible and searchable. Keep custom and plugin descriptions intact. */
 export function itemHint(item: TypeaheadItem, t: (key: string) => string): string {
-  if (item.group === "cli" && item.kind === "command" && descriptions.has(item.value)) {
+  if (item.localize_hint && item.group === "cli" && item.kind === "command") {
     const key = `ide_command_menu.${item.value}`;
     const hint = t(key);
     return hint === key ? item.hint : hint;
