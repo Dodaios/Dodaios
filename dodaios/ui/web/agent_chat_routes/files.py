@@ -249,7 +249,7 @@ async def _name_model(svc: Any, session_id: str) -> None:
 
 def _recent_frame(store: Any, session_id: str) -> str:
     """Only show complete, top-level message pairs from the current conversation."""
-    recent = []
+    recent: list[dict[str, Any]] = []
     for event in store.recent_chat_events(session_id):
         payload = event["payload"]
         if not isinstance(payload, dict) or payload.get("voice_transcript"):

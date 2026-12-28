@@ -30,7 +30,7 @@ def check_png(data: bytes) -> str:
         raise ValueError("invalid")
     try:
         with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
-            if image.width * image.height > 16000000 or image.is_animated:
+            if image.width * image.height > 16000000 or getattr(image, "is_animated", False):
                 raise ValueError("invalid")
             image.verify()
     except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
