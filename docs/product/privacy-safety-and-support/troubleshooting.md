@@ -8,7 +8,7 @@ order: 5
 diataxis: troubleshooting
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [troubleshooting, diagnostics, recovery, startup, providers, voice, connections, support]
@@ -30,14 +30,14 @@ reinstalling the app.
    Settings. If every view shows **Offline**, treat it as an app connection
    problem instead of a Docs problem.
 2. **Record the exact status.** **Starting…**, **Voice starting…**, **Offline**,
-   **Key invalid**, **Reconnect needed**, and **Not allowed** point to different
-   causes.
+   **Key invalid**, and **Reconnect needed** point to different causes.
 3. **Use one matching control.** Select the relevant **Try again**, **Test**,
-   **Refresh**, **Reconnect**, or **Recheck status** action once.
-4. **Check the same layer again.** A passing Brain test does not prove that
-   voice, Realtime, a tool connection, or an agent worker is ready.
-5. **Restart only when needed.** Finish active work first. The app asks for a
-   second confirmation if running agent missions would be stopped.
+   **Reconnect**, or **Recheck status** action once.
+4. **Check the same layer again.** A passing provider test does not prove that
+   voice, a tool connection, or an agent worker is ready.
+5. **Restart only when needed.** Finish active work first, then quit and reopen
+   the app. A restart button appears only where a change needs one, and it asks
+   again if running agent missions would be stopped.
 6. **Keep a small record.** Note the view, exact status, approximate time, and
    shortest steps that reproduce the problem.
 
@@ -48,13 +48,13 @@ reinstalling the app.
 
 | What is affected? | First place to look | First check |
 |---|---|---|
-| The whole app | Top status and startup screen | Let the current start finish once, then restart or quit and reopen |
+| The whole app | The assistant's row in the sidebar and the startup screen | Let the current start finish once, then quit and reopen |
 | Docs only | **Docs** loading or error panel | Select **Try again** |
-| Chat replies | **API Keys & Providers > Brain** | Run **Test** on the selected provider |
-| Wake, listening, or speech | **Settings > Audio devices** and **Wake Word** | Rescan devices, then run **Test wake word** |
-| An action is denied | The short permission message or the approval message | Grant or approve only the named access |
-| A plugin, MCP server, or CLI | **Skills, Plugins & MCPs** or **CLIs** | Check that connection's status and one read-only action |
-| A task, agent mission, or file | **Tasks**, the Agents view, or **Outputs** | Read its status or timeline before retrying |
+| Chat replies | **Settings > API Keys > Agents** | Run **Test** on the provider in use |
+| Wake, listening, or speech | **Settings > Voice & wake word** | Rescan devices, then run **Check model and microphone** |
+| An action is denied | The short permission message, the approval card, or **Settings > Trust and privacy > Activity log** | Grant or approve only the named access |
+| A plugin, MCP server, or CLI | **Plugins**, its **MCPs** area, or **CLIs** | Check that connection's status and one read-only action |
+| A routine, agent mission, or file | The assistant's panel or **Nodes** | Read its status before retrying |
 
 ## Troubleshooting
 
@@ -63,10 +63,8 @@ reinstalling the app.
 - **Starting…** means the live local connection is still warming up.
   **Voice starting…** refers only to voice readiness, so text chat may already
   work.
-- If **Offline** appears across several views and does not clear, select the
-  top-bar **Restart** control. The first click changes it to **Confirm
-  restart?**. If missions are active, the app asks **Restart anyway?** before
-  it stops them.
+- If **Offline** appears across several views and does not clear, finish or stop
+  running missions, then quit and reopen the app.
 - If one view shows a crash panel, select **Back to Chats**, then reopen that
   view. A single view crash does not require an immediate app restart.
 - If the whole window remains blank or unresponsive, quit the application
@@ -83,9 +81,10 @@ reinstalling the app.
 ### An Update or Restart Does Not Finish
 
 Managed official installs show **Update available** only when a newer release
-is published. Selecting it stages that release and restarts the app. If staging
-finishes but the restart fails, the control changes to **Finish update** to try
-again.
+is published. The button stands beside your name at the bottom of the sidebar.
+Selecting it stages that release and restarts the app. If staging finishes but
+the restart fails, the control changes to **Finish update** to try again. In a
+terminal, `dodaios update` does the same.
 
 - Finish or stop active agent missions before updating. Continuing through
   **Restart anyway?** can stop them.
@@ -116,20 +115,20 @@ documentation** while it builds the search index.
   endless loading state.
 - If only Docs fails, do not replace a provider key. Online providers do not
   build the local documentation index.
-- Select **Open redesigned online docs** to read the same pages at
+- Read the same pages at
   [the docs on GitHub](https://github.com/Dodaios/Dodaios/tree/main/docs) while the local
   index recovers.
-- If the page list is visible but a title is missing, clear the sidebar filter.
-  Use the magnifying-glass search, or `Ctrl+K` on Windows and Linux or
-  `Command+K` on macOS, to search page content.
+- If the page list is visible but a title is missing, expand its section in the
+  documentation sidebar. Use **Search docs**, or `Ctrl+K` on Windows and Linux
+  or `Command+K` on macOS, to search page content.
 - If both copies fail, test them separately. Local Docs depends on the running
   Dodaios app. Hosted Docs depends on the browser and internet connection.
 
 ### Chat Does Not Answer or Uses the Wrong Provider
 
-Open **API Keys & Providers > Brain** and test the provider selected for chat.
-A saved credential, an active selection, and a successful request are separate
-facts.
+Open **Settings > API Keys > Agents** and test the provider your assistant runs
+on. A saved credential, a provider that is turned on, and a successful request
+are separate facts.
 
 - Run **Test**. The current results are **Works**, **No key set**, **Key
   invalid**, **Out of credits**, **Rate limited**, **Model unavailable**,
@@ -138,11 +137,10 @@ facts.
 - Dodaios can skip an unavailable provider and cross to another compatible
   provider family when one is configured. Fallback cannot help if every
   compatible provider is missing, unavailable, or out of credit.
-- If chat works but a tool action fails, check the **Tool Model** and the tool
-  connection. Their readiness is independent from the Brain card.
-- Agent missions have their own worker connections. Scheduled agent tasks use
-  the worker chosen when the task was created and do not silently move to a
-  different worker later.
+- If chat works but a tool action fails, check that tool's connection. Its
+  readiness is independent from the provider test.
+- Agent missions have their own worker connections. A routine keeps the model
+  it was created with and does not silently move to a different one later.
 - If the message field shows **Starting…** or **Offline**, fix the local app
   connection before replacing a provider credential.
 - Enter credentials only in the protected provider field. Never paste them
@@ -158,24 +156,23 @@ Voice is a chain. Check the first step that fails.
 | Symptom | Check |
 |---|---|
 | **Voice starting…** remains visible | Wait for the warm-up once. If it never clears, check microphone access, the selected input, and the voice provider cards. |
-| The wake phrase does nothing | Open **Settings > Wake Word**, keep **Auto (recommended)** unless you have a reason to choose another engine, and run **Test wake word**. |
-| Listening starts but the transcript is wrong or empty | Select the intended microphone under **Settings > Audio devices**, then use **Rescan devices** if it is missing. |
+| The wake word does nothing | Open **Settings > Voice & wake word**, turn on **Listen for "Dodaios"**, and run **Check model and microphone**. The wake word is always "Dodaios". |
+| Listening starts but the transcript is wrong or empty | Select the intended microphone under **Settings > Voice & wake word > Audio devices**, then use **Rescan devices** if it is missing. |
 | The transcript is correct but no reply is heard | Check the output device and the realtime provider. |
-| A call cannot start or ends early | Test the realtime provider under **API Keys > Live calls**, then start a new call. |
-| Normal conversation triggers the wake phrase | Choose a distinct two-word or three-word phrase with a prefix. There is no sensitivity slider. |
+| A call cannot start or ends early | Check the realtime provider under **Settings > API Keys > Live calls**, then start a new call. |
+| Normal conversation triggers the wake word | Turn off **Listen for "Dodaios"** and start calls with the button or the Call shortcut. There is no sensitivity slider. |
 
-**Test wake word** checks the configured engine, model or vocabulary when
-applicable, and microphone level. It does not prove the engine recognizes your
-phrase; after it passes, say the phrase once.
+**Check model and microphone** checks the included model and whether the
+microphone receives audio. It does not prove that your voice is recognized;
+after it passes, say the wake word once.
 
 On macOS, use the button on the message that appears when the microphone is
 off, and restart only if it offers **Quit and reopen**. A call opened in a
 browser uses that browser's microphone permission and device, not the native
 desktop audio selection.
 
-For a recorded voice turn, **Transcription** and **Run Inspector** can show which
-stage (transcript, provider, tool, or spoken output) was last recorded.
-They do not diagnose a turn that was never recorded.
+For a recorded voice turn, **Transcription** shows what was heard and answered.
+It does not diagnose a turn that was never recorded.
 
 ### A Permission or Approval Blocks an Action
 
@@ -214,10 +211,9 @@ Reopen Dodaios; macOS asks again.
 
 ### A Plugin, MCP Server, or CLI Is Disconnected
 
-- For a packaged plugin, select **Refresh catalog** to reread catalog state.
-  It does not repair or update the plugin. Use **Reconnect** when the card
-  shows **Reconnect needed**, complete sign-in with the intended account, and
-  return to the app.
+- For a plugin, select **Refresh catalog** to reread catalog state. It does not
+  repair or update the plugin. Use **Reconnect** when it shows **Reconnect
+  needed**, complete sign-in with the intended account, and return to the app.
 - For an MCP server, check whether it is enabled and read its connection error.
   Then try one harmless read-only tool. A server can be running while a tool
   still lacks permission. Prefer the packaged plugin when one exists, and
@@ -235,22 +231,21 @@ See [Plugins](plugins), [MCP Connections](mcp-connections), and
 
 ### A Task, Agent Mission, or File Appears Stuck or Missing
 
-- In **Tasks**, select **Refresh** and expand the card's Timeline. A scheduled
-  task can run one missed occurrence when the scheduler returns, so Dodaios does
-  not have to be running at the exact due time. Work interrupted during
-  shutdown is not automatically repeated.
-- In the Agents view, open the mission row and read its status and detail before
-  restarting. If no worker is ready, check the **Agents** category under
-  **API Keys & Providers**. Subscription CLI workers have a built-in test;
-  API-backed workers are verified with a short mission.
-- The live mission board is not permanent history. **Outputs** keeps a recent
-  set of archived deliverables, not every past mission and not a backup of
-  files delivered elsewhere.
+- For a routine, open the assistant's panel, select the routine under
+  **Routines**, and read its last run. A scheduled task can run one missed
+  occurrence when the scheduler returns, so Dodaios does not have to be running
+  at the exact due time. Work interrupted during shutdown is not automatically
+  repeated.
+- For a mission, open its entry under **Nodes** and read its status before
+  restarting. If no worker is ready, check the **Agents** tab under **Settings >
+  API Keys**. **waiting for capacity** means that every connected subscription
+  is used up.
+- **Nodes** keeps a recent set of archived deliverables, not every past mission
+  and not a backup of files delivered elsewhere.
 - **This session has no saved files** means that attempt produced no archived
   deliverable. Check its mission result before starting a new attempt.
-- **Restart** on an Outputs card creates a new linked mission attempt. It is
-  different from the top-bar **Restart** control. **Continue** does the same
-  for a cancelled attempt.
+- **Restart** on a failed run creates a new linked mission attempt.
+  **Continue** does the same for a cancelled attempt.
 - **Open** and **Reveal in folder** are available only when the desktop app can
   reach the local file. Remote and headless views do not offer a file download.
   A shortened preview or binary notice is not evidence that the file is
@@ -273,9 +268,10 @@ above for those areas.
 
 Ask for help when a focused test still fails after one retry, the problem
 returns after one normal restart, the app repeatedly crashes, or a record
-appears lost. Open **Feedback**, then choose **Open #report-a-bug**. If needed,
-select **Join Discord first**. Posts in that Discord channel are public. Use
-the project's GitHub Issues page if Discord is unavailable.
+appears lost. Open **Feedback** with the quick switcher (**Ctrl+Space**, or
+**Option+Space** on macOS), choose **Bug**, and select **Report the bug on
+GitHub**. The issue is public. For a question, choose **Question** and select
+**Open Discord**.
 
 Include only what another person needs to reproduce the problem:
 
@@ -288,7 +284,7 @@ Include only what another person needs to reproduce the problem:
 - one redacted screenshot or small reviewed excerpt when it adds evidence.
 
 Do not attach a complete log, raw configuration, `.env` file, credential-store
-export, full transcript, or raw Run Inspector data. If a credential was ever
+export, full transcript, or activity-log export. If a credential was ever
 exposed, revoke or rotate it with the provider. Redacting a later message does
 not invalidate the exposed value.
 
@@ -297,8 +293,8 @@ not invalidate the exposed value.
 | Area | What it can tell you | What it cannot prove |
 |---|---|---|
 | [Find Help in the App](find-help-in-the-app) | Which procedure matches the visible symptom | That the affected feature is working |
-| [Sessions and Run Inspector](sessions-and-run-inspector) | What happened during a recorded voice turn | What happened before a turn was recorded or after a separate task started |
-| [Settings](settings-and-appearance) | Selected audio devices, wake setup, and macOS permission state | Provider-account health or approval for a later action |
+| [Transcription](sessions-and-run-inspector) | What was said during a recorded voice turn | What happened before a turn was recorded or after a separate task started |
+| [Settings](settings-and-appearance) | Selected audio devices, wake setup, and the activity log | Provider-account health or approval for a later action |
 | [Privacy and Local Data](privacy-and-local-data) | What local and exported records can contain | That a record is safe to share without review |
 | [API Keys & Providers](providers-and-api-keys) | Whether one provider can complete its own test | That another category or provider can work |
 | **Feedback** | A public place to submit a reproducible report | Private handling of anything you post |
@@ -310,11 +306,11 @@ Verify only the path you repaired:
 1. Return to the affected view and confirm that its error, warning, or
    **Offline** state has cleared.
 2. Run its smallest harmless check. Reload one Doc, run one provider **Test**,
-   use **Test wake word**, recheck one connection, or refresh one task.
+   use **Check model and microphone**, or recheck one connection.
 3. Complete one end-to-end action with no external side effect: a short chat
    reply, or one short voice question with its transcript and spoken reply.
-4. If it was a recorded voice problem, open **Transcription** and **Run
-   Inspector** and confirm that the new session contains the expected turn.
+4. If it was a recorded voice problem, open **Transcription** and confirm that
+   the new session contains the expected turn.
 5. Stop when the focused check passes. Do not rotate unrelated credentials or
    change working settings as a precaution.
 

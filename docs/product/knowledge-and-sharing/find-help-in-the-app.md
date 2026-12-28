@@ -8,7 +8,7 @@ order: 5
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-08-12
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [documentation, help, search, troubleshooting, support]
@@ -28,19 +28,20 @@ guide pages are currently written in English.
 
 ## Browse the Local Library
 
-1. Open **Docs** from the app sidebar. On the first visit, **Preparing your
-   documentation** can appear while Dodaios builds the local search index.
-2. Start with one of the featured guides, or choose a card under **Browse by
-   Topic**. A topic card opens the first guide in that ordered section.
+1. Open **Docs**: press **Ctrl+Space** (**Option+Space** on macOS), type `Docs`,
+   and press **Enter**. On the first visit, **Preparing your documentation** can
+   appear while Dodaios builds the local search index.
+2. Choose **Start reading** under **Get started**, or pick a guide under
+   **Browse by topic**. **Show all** lists every guide of a topic.
 3. Expand or collapse a section in the documentation sidebar, then select a
    guide by title. With a keyboard, use **Tab** to reach controls and **Enter**
    or **Space** to activate buttons.
-4. Select **Documentation** above the filter, or the **Documentation** item in a
-   page breadcrumb, to return to the overview.
+4. Select **Overview** in the sidebar, or the **Documentation** item in a page
+   breadcrumb, to return to the overview.
 
-The sidebar keeps up to five recently opened guides in the current browser
-profile. The list appears when the filter is empty. It is not stored in your
-Dodaios account or sent to a documentation service.
+The overview shows recently opened guides under **Pick up where you left off**.
+The list is kept in the current browser profile. It is not stored in a Dodaios
+account or sent to a documentation service.
 
 Keyboard users can also use the **Skip to documentation content** link. Press
 **Tab** after opening Docs to reveal it, then press **Enter**.
@@ -51,16 +52,15 @@ The documentation offers several ways to find a guide or section.
 
 | Tool | Best for | What it checks |
 |---|---|---|
-| Sidebar **Filter title/tag…** | Finding a guide when you know the feature or topic | Guide titles, summaries, slugs, and topic tags |
 | **Search docs** | Finding a term, visible error, setting, or explanation inside a guide | Titles, headings, tags, and complete guide text |
-| **Browse by Topic** | Starting with a subject area | The first guide in each ordered documentation section |
+| **Browse by topic** | Starting with a subject area | The guides in each documentation section |
 | **On this page** | Jumping within the open guide on a wide window | Level-two and level-three section headings |
 
 To search all guide text:
 
-1. Select the **Full-text search** button beside **Documentation**. It has a
-   magnifying-glass icon. You can also press **Ctrl+K** on Windows or Linux, or
-   **Command+K** on macOS, while Docs is open.
+1. Select **Search docs** at the top of the documentation sidebar. You can also
+   press **Ctrl+K** on Windows or Linux, or **Command+K** on macOS, while Docs is
+   open.
 2. Enter one to three distinctive words. A feature name such as `wake word` is
    usually more useful than a complete sentence. Every entered word must match
    the same guide.
@@ -71,7 +71,7 @@ To search all guide text:
 
 Search returns up to 20 results from the local library. It opens a selected
 guide at the top, not at the matching sentence. It does not search your chats,
-Wiki, contacts, output files, the public website, or community posts.
+memory, contacts, output files, the public website, or community posts.
 
 ## Move Between Related Guides
 
@@ -85,13 +85,13 @@ Each guide is designed as part of a path rather than as an isolated page.
   topics.
 - Use **Previous** and **Next** at the bottom to open adjacent guides in the
   library order.
-- Check **Last reviewed** to see when the guide was last compared with the
-  product.
+- Check the **Reviewed** date below the title to see when the guide was last
+  compared with the product.
 
-Links to guides in the installed index stay inside Docs. The **Open redesigned
-online docs** button on the overview opens the public documentation in your
-browser. The online library can be useful from another device, but it may not
-match the version installed on your computer.
+Links to guides in the installed index stay inside Docs. **View on GitHub** on
+the overview and **Docs on GitHub** in the sidebar open the public documentation
+in your browser. The online library can be useful from another device, but it
+may not match the version installed on your computer.
 
 ## Move From Guidance to Support
 
@@ -105,21 +105,16 @@ Use the [App Command Reference](app-command-reference) when you know the action
 you want but need to find how that action is exposed across voice, chat, the
 desktop app, or command-line tools. It is a catalog, not a diagnosis guide.
 
-There is no separate **Support** or **Diagnostics** view in the sidebar. The
-diagnostic API is a developer tool; Docs and Feedback do not run it or collect
-its output automatically.
+There is no separate **Support** or **Diagnostics** page. The diagnostic API is
+a developer tool; Docs and Feedback do not run it or collect its output
+automatically.
 
-For a product bug, idea, or question, open **Feedback** in the main app
-sidebar. The Discord buttons open the project's **#report-a-bug** forum, with
-a separate **Join Discord first** button for new members. Below them, an
-in-app form takes the same report without Discord: choose a type, write a
-title and description, and submit. On an installation with a configured
-feedback channel the report is delivered directly with the app version and
-operating system attached; on other installations — the usual case — the same
-button opens your text as a prefilled issue on the project's
-[public issue tracker](https://github.com/Dodaios/Dodaios/issues),
-so nothing has to be retyped. The view does not run diagnostics or attach
-logs.
+For a product bug, idea, or question, open **Feedback** the same way. A bug or
+a feature request opens as a prefilled issue on the project's
+[public issue tracker](https://github.com/Dodaios/Dodaios/issues), so nothing
+has to be retyped; a question leads to the project's Discord server. The page
+does not run diagnostics or attach logs. [Social Links and
+Feedback](socials-and-feedback) describes the form.
 
 Before posting anywhere public, describe what you expected, what happened,
 and the shortest steps that reproduce it. Remove credentials, recovery codes,
@@ -156,7 +151,7 @@ and local capabilities.
 
 ## Check That It Works
 
-1. Open **Docs** and wait until the overview shows the local guide count.
+1. Open **Docs** and wait until the overview shows the topics.
 2. Open full-text search and enter `permissions`.
 3. Confirm that results show a title, section, and excerpt, then open one
    result.
@@ -173,7 +168,6 @@ this check.
 |---|---|---|
 | **Preparing your documentation** | Dodaios is scanning the installed guides and building search for the first time | Wait a moment. The rest of the app can remain usable while this finishes. |
 | **Documentation could not be loaded** or **Could not load doc.** | The local index or selected file was unavailable, or the request timed out | Select **Try again**. This repeats the request; it is not a manual re-index command. Return to the overview if one guide still fails. |
-| The sidebar filter finds nothing | It checks guide metadata, not every paragraph | Clear the filter, open full-text search, and try one or two feature-specific words. |
 | Full-text search shows no results | All entered words may not occur in one guide, or the local index is not ready | Shorten the query, remove generic words, and wait for the overview to finish loading before trying again. |
 | Online docs or Feedback does not open | The external browser handoff was blocked or the device is offline | Check the network, try the button once more, then open the public site or issue tracker directly in your browser. |
 
