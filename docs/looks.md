@@ -57,7 +57,7 @@ A pack that breaks a rule is not listed, and the reason is logged.
 
 Because a look runs without pointer input or storage, a look that wants user
 controls (ring speed, glow intensity, colors, presets) declares them in
-`look.json` under `settings`. Dodaios renders the controls in Settings and in a
+`look.json` under `settings`. Dodaios renders the controls in a
 popover beside the look, persists the user's choices, offers a one-click reset to
 defaults, and sends the values to the frame:
 
@@ -114,6 +114,10 @@ The look only needs to fill its viewport (`100%` width and height) and react to
 - installed: `<DATA_DIR>/looks/<id>/`
 
 A built-in look wins over an installed one with the same id.
+
+Installing a look does not switch it on, and the app has no picker for looks any
+more. Switch to one with `PUT /api/looks/active` and `{"id": "<look id>"}`
+(`dodaios api looks put-active`), and back to the orb with the id `orb`.
 
 ## Messages
 

@@ -1,5 +1,12 @@
 # Agent Society — Master Plan
 
+> **Status since 2026-11-11: named agents are no longer part of the product.** The Agents
+> page cannot be opened (`RETIRED_SECTIONS` in
+> `dodaios/ui/web/frontend/src/store/events.ts`), every agent except the lead is archived
+> when the app starts (`dodaios/society/retirement.py`), and the 3D island is no longer in
+> the tree. `dodaios/society/` still carries the lead: its chat, approvals, routines, coding
+> threads and memory. Read this plan as the design record.
+
 > Art-production workflow amendment (2026-09-08): follow
 > [Game-art production standard](game-art-pipeline.md) for future asset/design work.
 > It governs reference-scene approval and rollout; this document's current runtime
