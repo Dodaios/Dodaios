@@ -9394,7 +9394,16 @@
       },
       "hint": "Subscrições com sessão iniciada, por ferramenta",
       "refresh": "Atualizar utilização",
-      "empty": "Ainda não há nenhuma subscrição com sessão iniciada. Adiciona uma nas definições do workspace.",
+      "empty": "Ainda não há nenhuma subscrição com sessão iniciada.",
+      "add": {
+        "button": "Adicionar subscrição",
+        "pick": "Que ferramenta?",
+        "connecting": "Nova subscrição de {tool}",
+        "done": "{account} está ligada.",
+        "duplicate": "{account} já estava ligada, por isso este início de sessão não traz mais orçamento. Para adicionar outra conta, abre a ligação numa janela privada.",
+        "other_account": "Usar outra conta",
+        "keep": "Manter mesmo assim"
+      },
       "error": "Não foi possível carregar as subscrições ({error}).",
       "active": "Ativa",
       "active_tip": "Os novos terminais desta ferramenta começam nesta subscrição.",

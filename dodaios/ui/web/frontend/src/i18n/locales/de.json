@@ -9394,7 +9394,16 @@
       },
       "hint": "Angemeldete Abos, nach Tool",
       "refresh": "Verbrauch aktualisieren",
-      "empty": "Noch kein Abo angemeldet. Füge eines in den Workspace-Einstellungen hinzu.",
+      "empty": "Noch kein Abo angemeldet.",
+      "add": {
+        "button": "Abo hinzufügen",
+        "pick": "Welches Tool?",
+        "connecting": "Neues Abo für {tool}",
+        "done": "{account} ist verbunden.",
+        "duplicate": "{account} war schon verbunden, diese Anmeldung bringt also kein zusätzliches Budget. Öffne den Link für ein anderes Konto in einem privaten Fenster.",
+        "other_account": "Anderes Konto verwenden",
+        "keep": "Trotzdem behalten"
+      },
       "error": "Abos konnten nicht geladen werden ({error}).",
       "active": "Aktiv",
       "active_tip": "Neue Terminals dieses Tools starten mit diesem Abo.",

@@ -9394,7 +9394,16 @@
       },
       "hint": "Suscripciones con sesión iniciada, por herramienta",
       "refresh": "Actualizar uso",
-      "empty": "Aún no hay ninguna suscripción con sesión iniciada. Añade una en los ajustes del espacio de trabajo.",
+      "empty": "Aún no hay ninguna suscripción con sesión iniciada.",
+      "add": {
+        "button": "Añadir suscripción",
+        "pick": "¿Qué herramienta?",
+        "connecting": "Nueva suscripción de {tool}",
+        "done": "{account} está conectada.",
+        "duplicate": "{account} ya estaba conectada, así que este inicio de sesión no aporta más presupuesto. Para añadir otra cuenta, abre el enlace en una ventana privada.",
+        "other_account": "Usar otra cuenta",
+        "keep": "Conservarla igualmente"
+      },
       "error": "No se pudieron cargar las suscripciones ({error}).",
       "active": "Activa",
       "active_tip": "Los terminales nuevos de esta herramienta usan esta suscripción.",
