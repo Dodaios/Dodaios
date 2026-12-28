@@ -22,6 +22,7 @@ import { ToolChoiceIcon } from "@/components/agentchat/ToolChoiceChips";
 import type { ToolChoice } from "@/components/agentchat/toolChoices";
 import { PetMark } from "@/components/pets/PetMark";
 import { Button } from "@/components/ui/button";
+import { prewarmPluginConnect } from "@/hooks/useSignIn";
 import { fill, useLocaleChunk, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { joinProviderOptions } from "@/store/agentChat";
@@ -360,6 +361,7 @@ function AccountsStep({ topics, onDone }: { topics: string[]; onDone: () => void
   const setActiveSection = useEventStore((s) => s.setActiveSection);
   const [accounts, setAccounts] = useState<CatalogAccount[] | null>(null);
   const [phases, setPhases] = useState<Record<string, AccountPhase>>({});
+  const [codes, setCodes] = useState<Record<string, string>>({});
   const timers = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
@@ -381,10 +383,19 @@ function AccountsStep({ topics, onDone }: { topics: string[]; onDone: () => void
 
   const connect = async (account: CatalogAccount) => {
     setPhase(account.id, "waiting");
+    setCodes((prev) => {
+      if (!(account.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[account.id];
+      return next;
+    });
     const started = await startAccountConnect(account.id).catch(() => ({ kind: "page" as const }));
     if (started.kind === "page") {
       setPhase(account.id, "page");
       return;
+    }
+    if (started.code) {
+      setCodes((prev) => ({ ...prev, [account.id]: started.code! }));
     }
     const begun = Date.now();
     const tick = async () => {
@@ -413,11 +424,17 @@ function AccountsStep({ topics, onDone }: { topics: string[]; onDone: () => void
         <ul className="grid gap-2 sm:grid-cols-2">
           {accounts.map((account) => {
             const phase = phases[account.id] ?? "idle";
+            const code = codes[account.id];
+            const prewarm = () => {
+              if (phase === "idle" || phase === "failed") prewarmPluginConnect(account.id);
+            };
             return (
               <li
                 key={account.id}
                 data-testid={`first-conversation-account-${account.id}`}
                 data-phase={phase}
+                onPointerEnter={prewarm}
+                onFocus={prewarm}
                 className="flex items-center gap-2.5 rounded-lg border border-border px-3 py-2"
               >
                 <ToolChoiceIcon row={accountRow(account)} size={22} />
@@ -428,9 +445,18 @@ function AccountsStep({ topics, onDone }: { topics: string[]; onDone: () => void
                     {t("first_run.conversation.account_connected")}
                   </span>
                 ) : phase === "waiting" ? (
-                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                  <span
+                    className="inline-flex items-center gap-1 text-xs text-muted-foreground"
+                    data-testid={`first-conversation-account-waiting-${account.id}`}
+                  >
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                    {t("first_run.conversation.account_waiting")}
+                    {code ? (
+                      <span className="select-all font-mono">
+                        {fill(t("plugin_reconnect.code"), { code })}
+                      </span>
+                    ) : (
+                      t("first_run.conversation.account_waiting")
+                    )}
                   </span>
                 ) : phase === "page" ? (
                   <QuietButton onClick={() => setActiveSection("plugins")} testId={`first-conversation-account-open-${account.id}`}>

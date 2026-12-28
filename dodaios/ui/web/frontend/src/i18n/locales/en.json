@@ -3699,6 +3699,7 @@
         "activation_not_persisted": "The setting could not be saved to dodaios.toml. Details are in the Dodaios log.",
         "ready": "Ready: '{phrase}' on engine '{engine}' (language '{language}'). Say it to wake.",
         "model_missing": "The Dodaios model is missing or damaged.",
+        "dodaios": "Bundled wake detector for '{phrase}'.",
         "custom_onnx": "Custom ONNX wake model: {path}",
         "vosk_kws": "Any-word Vosk keyword spotting for '{phrase}' (model: {model}).",
         "custom_onnx_missing": "Custom ONNX not found ({path}); using local-Whisper transcript match instead.",
@@ -3744,6 +3745,7 @@
         "openwakeword": "openWakeWord (custom model)",
         "vosk_kws": "Keyword spotting (any phrase, same on every device)",
         "stt_match": "STT match (any phrase, needs local Whisper)",
+        "dodaios": "Dodaios detector (only the word \"Dodaios\")",
         "custom_onnx": "Custom ONNX model"
       },
       "enable_local_button": "Enable any wake word",

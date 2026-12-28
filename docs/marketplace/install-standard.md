@@ -9,8 +9,8 @@ Smithery, LobeHub) converged on, adapted from the npm world to a Python app:
 
 | Surface  | Line                                                          | Who types it |
 | -------- | ------------------------------------------------------------- | ------------ |
-| `cli`    | `jarvis marketplace install <name>`                            | a terminal with the CLI installed |
-| `runner` | `uvx --from personal-jarvis jarvis marketplace install <name>` | a terminal WITHOUT the CLI — `uvx` resolves the published package into a throwaway environment first |
+| `cli`    | `dodaios marketplace install <name>`                           | a terminal with the CLI installed |
+| `runner` | `uvx --from dodaios dodaios marketplace install <name>`        | a terminal WITHOUT the CLI — `uvx` resolves the published package into a throwaway environment first |
 | `prompt` | `Install the "<name>" plugin from the community marketplace.`  | pasted at the assistant, which runs the curated CLI command through its CLI tool |
 
 ## The one-source rule
@@ -32,14 +32,14 @@ Entries that cannot install get **no block** instead of a failing command:
 skills without a `raw_url` (manual installs) and plugins whose name collides
 with a built-in id.
 
-## Resolution semantics of `jarvis marketplace install <name>`
+## Resolution semantics of `dodaios marketplace install <name>`
 
 Pass one name. In an interactive terminal, the CLI looks it up in the
 community index (skill, then plugin, agent, and look) and shows the available
 entry details before asking for confirmation. `--yes` skips the prompt.
 Non-interactive use or `--json` sends the install request directly to the app.
 Use `--dry-run` to preview the request without sending it.
-`jarvis marketplace remove <name> --yes` removes an installed plugin, skill,
+`dodaios marketplace remove <name> --yes` removes an installed plugin, skill,
 or look. Remove an agent from the Agents section.
 
 ## Why `uvx` is the npx equivalent
@@ -47,7 +47,7 @@ or look. Remove an agent from the Agents section.
 `npx` runs an npm package's binary without installing it; `uvx` does exactly
 that for a PyPI package's entry point. The runner line therefore works on any
 OS with `uv` present and no prior install — it fetches the published
-`personal-jarvis` package and executes the same curated command against the
+`dodaios` package and executes the same curated command against the
 locally running app. It deliberately does NOT bypass the app: installs always
 go through the running instance's REST routes, so consent, conflict checks
 and rollback behave identically on every surface.

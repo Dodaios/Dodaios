@@ -53,7 +53,6 @@ from dodaios.core.uploads import UploadRejected, stage_upload
 from dodaios.marketplace.auth import (
     ERROR_UNKNOWN,
     DcrConfig,
-    DeviceFlowConfig,
     DeviceFlowHandler,
     FlowResult,
     HostedMcpDcrHandler,
@@ -78,6 +77,10 @@ from dodaios.marketplace.connection_verification import (
     verify_connection,
 )
 from dodaios.marketplace.dcr_prewarm import (
+    build_device_flow_handler,
+    build_prewarm_handler,
+    cancel_plugin_flows,
+    invalidate_prepared_flow,
     placeholder_client_detail,
     prepare_dcr_flow,
     take_prepared_dcr_flow,
@@ -819,12 +822,18 @@ async def _persist_grant_then_check(plugin_id: str, spec: Any, granted: Tokens) 
 
 @router.post("/plugins/{plugin_id}/connect/prepare")
 async def connect_prepare(plugin_id: str) -> dict[str, Any]:
-    """Speculatively prepare a DCR OAuth session before the user clicks Connect."""
-    catalog = load_catalog()
-    spec = catalog.by_id(plugin_id)
-    if spec is None or not isinstance(spec.auth, HostedMcpOAuthDcrAuth):
+    """Speculatively prepare a browser-auth session before the user clicks Connect."""
+    spec = load_catalog().by_id(plugin_id)
+    handler = (
+        build_prewarm_handler(
+            plugin_id, spec, _build_dcr_handler, device_handler_cls=DeviceFlowHandler
+        )
+        if spec is not None
+        else None
+    )
+    if spec is None or handler is None:
         return {"ok": True, "prepared": False}
-    prepared = await prepare_dcr_flow(plugin_id, spec, _build_dcr_handler)
+    prepared = await prepare_dcr_flow(plugin_id, spec, lambda _pid, _auth: handler)
     return {"ok": True, "prepared": prepared}
 
 
@@ -839,15 +848,19 @@ async def connect_start(
     The handler runs `await_completion()` in a background task — the UI
     long-polls `/connect/poll/{flow_id}` until tokens are ready.
     """
-    prepared_triple = await take_prepared_dcr_flow(plugin_id, has_body=body is not None)
+    spec = load_catalog().by_id(plugin_id)
+    if spec is None:
+        raise HTTPException(status_code=404, detail=f"plugin {plugin_id!r} not in catalog")
+
+    registry = get_registry()
+    await cancel_plugin_flows(registry, plugin_id)
+
+    prepared_triple = await take_prepared_dcr_flow(
+        plugin_id, spec=spec, has_body=body is not None
+    )
     if prepared_triple is not None:
         spec, handler, session = prepared_triple
     else:
-        catalog = load_catalog()
-        spec = catalog.by_id(plugin_id)
-        if spec is None:
-            raise HTTPException(status_code=404, detail=f"plugin {plugin_id!r} not in catalog")
-
         if isinstance(spec.auth, InstanceBrowserAuth):
             from dodaios.marketplace.auth.home_assistant import HomeAssistantHandler
 
@@ -895,25 +908,14 @@ async def connect_start(
             _refresh_plugin_in_live_registry(plugin_id)
             return {"kind": "local", "plugin_id": plugin_id, "state": "connected"}
         elif isinstance(spec.auth, OAuthDeviceFlowAuth):
-            from dodaios.marketplace.connect_helpers import is_placeholder_client_id
-            from dodaios.marketplace.publisher_clients import resolve_publisher_client
-
-            device_client_id, _, _ = resolve_publisher_client(plugin_id, spec.auth.client_id, None)
-            if is_placeholder_client_id(device_client_id):
+            handler = build_device_flow_handler(
+                plugin_id, spec.auth, device_handler_cls=DeviceFlowHandler
+            )
+            if handler is None:
                 raise HTTPException(
                     status_code=409,
                     detail=placeholder_client_detail(plugin_id, spec, own_client_hint=False),
                 )
-            handler = DeviceFlowHandler(
-                DeviceFlowConfig(
-                    plugin_id=plugin_id,
-                    device_url=spec.auth.device_url,
-                    verify_url=spec.auth.verify_url,
-                    token_url=spec.auth.token_url,
-                    client_id=device_client_id,
-                    scopes=list(spec.auth.scopes),
-                )
-            )
         elif isinstance(spec.auth, OAuthPkceLoopbackAuth):
             # Resolve the effective client from secrets so a reconnect uses the
             # operator's real Google client, not the catalog placeholder (the same
@@ -945,7 +947,6 @@ async def connect_start(
 
         session = await start_connect_flow(handler, spec, plugin_id)
 
-    registry = get_registry()
     registry.put(handler, session)
 
     # Drive the await-completion in a background task; the result is
@@ -1134,6 +1135,7 @@ async def disconnect(plugin_id: str, request: Request) -> dict[str, Any]:
         log.info("plugin %s revocation skipped: %s", plugin_id, exc)
         revocation = "failed"
 
+    await invalidate_prepared_flow(plugin_id)
     store.delete(plugin_id)
     _refresh_plugin_in_live_registry(plugin_id)
     if plugin_id == "telegram":
@@ -2155,6 +2157,7 @@ async def community_uninstall(plugin_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     delete_usage_card(plugin_id)
     _refresh_plugin_in_live_registry(plugin_id)
+    await invalidate_prepared_flow(plugin_id)
 
     revocation = "unsupported"
     if tokens is not None:

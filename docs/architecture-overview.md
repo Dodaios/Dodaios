@@ -313,7 +313,7 @@ Only **Dodaios** activates voice by name. A single bundled NumPy classifier
 processes mono PCM in the idle loop. The switch is opt-in. A call or dictation
 can take over the same microphone. Recognition requires no per-language files,
 network, account or transcription provider. See the [training recipe and model
-card](local-wakeword/RESEARCH-AND-DESIGN.md).
+card](local-wakeword/LIGHTWEIGHT-WAKE-HISTORY.md).
 
 ## Screenshots & scratch captures
 

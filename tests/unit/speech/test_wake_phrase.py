@@ -36,9 +36,9 @@ def _no_vosk_model(monkeypatch):
 # WAKE_ENGINES single source of truth
 # --------------------------------------------------------------------------
 
-def test_wake_engines_are_the_five_canonical_engines() -> None:
+def test_wake_engines_are_the_canonical_engines() -> None:
     assert wc.WAKE_ENGINES == (
-        "auto", "openwakeword", "vosk_kws", "stt_match", "custom_onnx"
+        "auto", "openwakeword", "vosk_kws", "stt_match", "custom_onnx", "dodaios"
     )
 
 

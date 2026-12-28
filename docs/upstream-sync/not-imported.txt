@@ -1,13 +1,7 @@
 # Files upstream added between merge base 231d7adab and 69d0640f47 that this fork does not carry.
 # Port by feature, not by file, and delete a line once its feature lands.
-dodaios/assets/wakeword/NOTICE.txt
-dodaios/assets/wakeword/dodaios.npz
-dodaios/assets/wakeword/dodaios.sha256
 dodaios/audio/capture_host.py
 dodaios/audio/capture_io.py
-dodaios/core/wake_model.py
-dodaios/plugins/wake/dodaios_provider.py
-dodaios/plugins/wake/playback_reference.py
 dodaios/qa/__init__.py
 dodaios/qa/dev_client.py
 dodaios/qa/evaluator.py
@@ -84,8 +78,4 @@ dodaios/ui/web/frontend/src/views/folio/CellRecord.test.tsx
 dodaios/ui/web/frontend/src/views/folio/Charter.test.tsx
 dodaios/ui/web/frontend/src/views/voice/DictationTab.capture.test.tsx
 scripts/dodaios_qa.py
-scripts/wake/corpus.py
-scripts/wake/evaluate.py
-scripts/wake/offline_smoke.py
-scripts/wake/train.py
 tests/unit/qa/test_dodaios_qa_harness.py

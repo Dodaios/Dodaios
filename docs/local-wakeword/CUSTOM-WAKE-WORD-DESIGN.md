@@ -9,7 +9,7 @@
 
 **Date:** 2026-05-29
 **Status:** Design accepted → implementation in progress on branch `feat/jarvis-system-cursor`
-**Builds on:** [`RESEARCH-AND-DESIGN.md`](RESEARCH-AND-DESIGN.md) (the 2026-05-24 lightweight-wake research)
+**Builds on:** [`LIGHTWEIGHT-WAKE-HISTORY.md`](LIGHTWEIGHT-WAKE-HISTORY.md) (the 2026-05-24 lightweight-wake research)
 
 ---
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { fill, translate } from "@/i18n";
-import { openExternalUrl } from "@/lib/openExternal";
+import { openExternalTabNow, reserveExternalTab, type ReservedExternalTab } from "@/lib/openExternalTab";
 import { BrandTile } from "@/views/plugins/pluginMarks";
 import {
   clientIdPlaceholder,
@@ -32,7 +32,7 @@ export function PkceConnectDialog({
   /** Open with the own-client form expanded (expert entry point). */
   ownClientOpen?: boolean;
   onClose: () => void;
-  onProceed: () => boolean | void | Promise<boolean | void>;
+  onProceed: (reservedTab?: ReservedExternalTab) => boolean | void | Promise<boolean | void>;
   /** Expert token fallback (browser-primary plugins only). */
   onUseFallback?: (() => void) | null;
   /** Replaces the pending-setup intro when the reason is already known,
@@ -76,6 +76,7 @@ export function PkceConnectDialog({
     busyRef.current = true;
     setBusy(true);
     setErr(null);
+    const pendingTab = reserveExternalTab();
     try {
       const cid = clientId.trim();
       const csec = clientSecret.trim();
@@ -85,11 +86,13 @@ export function PkceConnectDialog({
         await writeSecret(`${fam.family}_oauth_client_id`, cid);
         if (csec) await writeSecret(`${fam.family}_oauth_client_secret`, csec);
       }
-      const proceeded = await onProceed();
+      const proceeded = await onProceed(pendingTab);
       if (proceeded !== false) onClose();
     } catch (e) {
+      pendingTab.cancel();
       setErr(translate("plugins_view.err_save_settings"));
     } finally {
+      pendingTab.cancel();
       busyRef.current = false;
       setBusy(false);
     }
@@ -138,7 +141,7 @@ export function PkceConnectDialog({
               {fam && OAUTH_CLIENT_CONSOLE[fam.family] && (
                 <button
                   type="button"
-                  onClick={() => void openExternalUrl(OAUTH_CLIENT_CONSOLE[fam.family])}
+                  onClick={() => void openExternalTabNow(OAUTH_CLIENT_CONSOLE[fam.family])}
                   className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1 text-micro font-semibold text-primary-foreground transition-all hover:bg-primary/90"
                 >
                   {fill(translate("plugins_view.pkce_step1"), { family: fam.label })}
@@ -176,7 +179,11 @@ export function PkceConnectDialog({
                             <a
                               href={OAUTH_CLIENT_CONSOLE[fam.family]}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                void openExternalTabNow(OAUTH_CLIENT_CONSOLE[fam.family]);
+                              }}
                               className="underline underline-offset-2 hover:text-foreground"
                             >
                               {translate("plugins_view.pkce_console")}

@@ -42,7 +42,8 @@ class AuthSession:
     flow_id: str
     plugin_id: str
     kind: SessionKind
-    # Browser-redirect kinds: open this URL in the user's default browser.
+    # URL to open in the user's default browser (redirect authorize URL or
+    # device verification page).
     open_url: str | None = None
     # Browser-redirect kinds: the exact loopback/hosted address the provider
     # must call back with ?code=&state=. Surfaced so the UI can show what it
@@ -286,6 +287,11 @@ class FlowRegistry:
 
     def drop(self, flow_id: str) -> None:
         self._slots.pop(flow_id, None)
+
+    def drop_for_plugin(self, plugin_id: str) -> list[_FlowSlot]:
+        """Drop and return all pending slots for ``plugin_id``."""
+        fids = [fid for fid, slot in self._slots.items() if slot.session.plugin_id == plugin_id]
+        return [self._slots.pop(fid) for fid in fids if fid in self._slots]
 
     def gc_expired(self, now_ms: int) -> int:
         """Drop slots whose session expired more than 60s ago."""

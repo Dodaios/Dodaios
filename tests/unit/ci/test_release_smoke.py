@@ -221,6 +221,21 @@ def test_source_archive_digest_is_part_of_the_published_check(monkeypatch):
         f"{digest}  dodaios-src.tar.gz\n{digest}  personal-jarvis-src.tar.gz\n"
     )
     assert release_assets.published_errors(REPO, TAG) == []
+    # Older published releases lack dodaios.intoto.jsonl; when present, its
+    # digest must match personal-jarvis.intoto.jsonl.
+    assets.append(
+        {
+            "name": "dodaios.intoto.jsonl",
+            "size": 1,
+            "state": "uploaded",
+            "digest": f"sha256:{digest}",
+        }
+    )
+    assert release_assets.published_errors(REPO, TAG) == []
+    assets[-1]["digest"] = "sha256:" + "d" * 64
+    assert release_assets.published_errors(REPO, TAG) == [
+        "provenance names differ in content: dodaios.intoto.jsonl and personal-jarvis.intoto.jsonl"
+    ]
 
 
 def test_both_names_of_an_installer_must_carry_the_same_bytes():
