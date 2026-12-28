@@ -16,6 +16,7 @@ from dodaios.agent_chat.archived_speech import mark_archived_speech
 from dodaios.agent_chat.catalog import offers
 from dodaios.agent_chat.effort import normalize_effort
 from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.media import has_preview_image, restore_preview_images
 from dodaios.agent_chat.permissions import (
     PLAN_MODES,
     is_permission_mode,
@@ -331,7 +332,8 @@ async def preload_session(session_id: str, request: Request) -> dict[str, Any] |
     if session is None or session.surface != "agent":
         return None
     events = await asyncio.to_thread(svc.store.preload_events, session_id)
-    if not events:
+    # A sidebar hover must not import files. Defer legacy images to the snapshot.
+    if not events or any(has_preview_image(event) for event in events):
         return None
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
@@ -365,6 +367,8 @@ async def get_session(
     d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
     await asyncio.to_thread(_r._decorate_session_title, svc, session, d)
     events = await asyncio.to_thread(svc.store.list_events, session_id, tail=tail)
+    if session.surface == "agent":
+        await asyncio.to_thread(restore_preview_images, session, events)
     if session.surface == "jarvis":
         events = await asyncio.to_thread(
             mark_archived_speech, events, getattr(request.app.state, "session_store", None)
