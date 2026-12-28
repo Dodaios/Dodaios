@@ -583,7 +583,6 @@ export function DodaiosComposer({
       <ComposerTypeahead
         anchorRef={cardRef}
         open={typeahead.open}
-        grouped
         trigger={typeahead.token?.trigger ?? null}
         items={typeahead.items}
         loading={typeahead.loading}

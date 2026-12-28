@@ -349,6 +349,24 @@
     "main_chat_failed": "Could not open the main window. Try again.",
     "nav_home": "Home"
   },
+  "ide_command_menu": {
+    "actions": "Dodaios actions",
+    "clear": "Start with an empty context",
+    "handover": "Pass context to a fresh session or another model",
+    "model": "View or switch the model",
+    "effort": "Adjust reasoning effort",
+    "plan": "Switch to plan mode",
+    "permissions": "Manage agent permissions",
+    "rename": "Rename this conversation",
+    "status": "Show the current settings",
+    "diff": "Show changes in the project",
+    "review": "Review code changes",
+    "compact": "Summarize the conversation",
+    "init": "Set up project instructions",
+    "btw": "Ask a side question",
+    "ask": "Switch to Ask mode or ask a question",
+    "usage": "Show current usage"
+  },
   "ide_review": {
     "REVIEWER": "Request a review",
     "ADD_LABEL": "Add label",

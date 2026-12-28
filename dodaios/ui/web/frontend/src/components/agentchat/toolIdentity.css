@@ -112,18 +112,3 @@
   mask: var(--tool-logo) center / contain no-repeat;
   -webkit-mask: var(--tool-logo) center / contain no-repeat;
 }
-.tool-picker-row[aria-pressed="true"] {
-  background: var(--tool-wash);
-}
-.tool-picker-row:hover {
-  background: hsl(var(--secondary));
-}
-.tool-picker-row[aria-pressed="true"]:hover {
-  background: var(--tool-wash);
-}
-.tool-picker-row .tool-picker-name {
-  color: hsl(var(--foreground));
-}
-.tool-picker-row[aria-pressed="true"] .tool-picker-name {
-  color: var(--tool-ink);
-}

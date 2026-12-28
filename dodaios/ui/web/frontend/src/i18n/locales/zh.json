@@ -349,6 +349,24 @@
     "update_blocked_no_appimage": "此副本不是从其 AppImage 文件启动的，因此没有可替换的内容。请改为下载新的 AppImage。",
     "update_open_release": "打开下载页面"
   },
+  "ide_command_menu": {
+    "actions": "Dodaios 操作",
+    "clear": "清空上下文并重新开始",
+    "handover": "将上下文交给新会话或其他模型",
+    "model": "查看或切换模型",
+    "effort": "调整推理强度",
+    "plan": "切换到规划模式",
+    "permissions": "管理智能体权限",
+    "rename": "重命名对话",
+    "status": "查看当前设置",
+    "diff": "查看项目更改",
+    "review": "审查代码更改",
+    "compact": "总结对话",
+    "init": "设置项目说明",
+    "btw": "临时提问",
+    "ask": "切换到问答模式或提出问题",
+    "usage": "查看当前用量"
+  },
   "ide_review": {
     "REVIEWER": "请求审查",
     "ADD_LABEL": "添加标签",

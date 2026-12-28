@@ -349,6 +349,24 @@
     "main_chat_failed": "Das Hauptfenster ließ sich nicht öffnen. Versuch es erneut.",
     "nav_home": "Startseite"
   },
+  "ide_command_menu": {
+    "actions": "Dodaios-Aktionen",
+    "clear": "Mit leerem Kontext neu starten",
+    "handover": "Kontext an eine neue Sitzung oder ein anderes Modell übergeben",
+    "model": "Modell anzeigen oder wechseln",
+    "effort": "Denkaufwand anpassen",
+    "plan": "In den Planungsmodus wechseln",
+    "permissions": "Berechtigungen verwalten",
+    "rename": "Gespräch umbenennen",
+    "status": "Aktuelle Einstellungen anzeigen",
+    "diff": "Änderungen im Projekt anzeigen",
+    "review": "Codeänderungen prüfen",
+    "compact": "Gespräch zusammenfassen",
+    "init": "Projektanweisungen einrichten",
+    "btw": "Zwischenfrage stellen",
+    "ask": "In den Fragemodus wechseln oder eine Frage stellen",
+    "usage": "Aktuellen Verbrauch anzeigen"
+  },
   "ide_review": {
     "REVIEWER": "Review anfragen",
     "ADD_LABEL": "Label hinzufügen",
