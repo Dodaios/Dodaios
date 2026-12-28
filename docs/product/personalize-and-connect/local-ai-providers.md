@@ -8,7 +8,7 @@ order: 7
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [providers, local-ai, ollama, speech-recognition, text-to-speech, privacy, self-hosting]
@@ -20,7 +20,7 @@ you control. Make one part local first, then add the others when ready.
 
 ## Before You Start
 
-- Open **API Keys & Providers**; no settings-file editing is needed. Local
+- Open **Settings > API Keys**; no settings-file editing is needed. Local
   speech recognition serves Dictation and is set up under **Voice > API Keys**.
   Voice conversations run on a realtime provider; only the experimental
   **Local voice** entry on the **Live calls** tab keeps a call on your hardware.
@@ -37,7 +37,7 @@ you control. Make one part local first, then add the others when ready.
 | **Whisper (on this machine)** | Multilingual speech recognition with large-v3 | About 3 GB; best local accuracy here, but slower without a suitable GPU | None |
 | **Nemotron (on this machine)** | Streaming recognition in 40 languages | About 690 MB; designed to run several times faster than real time on a CPU | None |
 | **Parakeet (on this machine)** | One-pass recognition in 25 European languages, with punctuation | About 490 MB; reads a recording many times faster than real time on a CPU | None |
-| **Piper (on this machine)** | Read-aloud voice in English, German, or Spanish | About 200 MB; faster than real time on CPU, but fewer and less natural voices than hosted services | None |
+| **Piper (on this machine)** | Read-aloud voice in English, German, Spanish, European Portuguese, or French | About 340 MB; faster than real time on CPU, but fewer and less natural voices than hosted services | None |
 
 Sizes are estimates. Choose Nemotron for lower delay and Whisper for accuracy.
 Dictation uses Parakeet by itself once it is downloaded: as the stand-in
@@ -51,8 +51,7 @@ or Piper.
 ### Ollama
 
 **One click:** select **Use a free local model** in the setup window's
-Connect step, in the first conversation, or in the chat's model picker on the
-Ollama page. The app reads this computer's graphics memory and RAM, installs
+Connect step or in the chat's model picker on the Ollama page. The app reads this computer's graphics memory and RAM, installs
 Ollama if it is missing, starts it, downloads the model that fits (or uses a
 suitable one you already have), and makes it the Brain. A progress bar shows
 the download. If the download stops, **Try again** continues where it
@@ -61,14 +60,18 @@ stopped.
 To set it up by hand instead:
 
 1. Install and start Ollama.
-2. Open **API Keys & Providers > Brain > Ollama (local)**.
-3. Keep the default server address for this computer, or enter a trusted
+2. Open **Settings > API Keys > Agents** and select **On this computer** at the
+   end of the list. Ollama and the compatible server each have their own section
+   there.
+3. Keep the default **Server URL** for this computer, or enter a trusted
    Ollama host and select **Save**.
-4. Under **Models on this machine**, download a model without leaving the app.
-   Each entry shows its approximate size, what it is for, and whether it fits
-   this computer's memory. Any other model name from Ollama's library can be
-   entered directly. A download runs in the background and reports progress.
-5. Select a downloaded model, choose **Test**, then **Set active**.
+4. Open **Download models** to get a model without leaving the app. The list
+   shows sizes and marks what suits this computer best. Any other model name from
+   Ollama's library can be searched or entered directly. A download runs in the
+   background and reports progress.
+5. Choose **Test** beside **Connection**, then **Make default** to send new
+   agent tasks there. To chat with a downloaded model, pick it in the model
+   picker of the message box.
 
 If no model is selected, the app can choose the smallest suitable download. A
 text-only model cannot gain unsupported tools or vision: for screen questions
@@ -79,11 +82,11 @@ advice, not a limit — a graphics card can run a model the note calls tight.
 
 1. Start llama.cpp, vLLM, LM Studio, Hugging Face Transformers Serve, TGI, or
    another compatible server and load one model there.
-2. Open **Brain > Local server (OpenAI-compatible)**, enter the server address,
-   and select **Save**. The app normalizes a copied `/v1` ending.
+2. In the same place, find **Local server (OpenAI-compatible)**, enter its
+   **Server URL**, and select **Save**. The app normalizes a copied `/v1` ending.
 3. Leave the optional key empty unless that server requires one. If required,
-   enter it only in this provider card.
-4. Choose **Test**, then **Set active**.
+   enter it only in this section.
+4. Choose **Test** beside **Connection**, then **Make default**.
 
 Generic image support is treated as unknown. Use capable Ollama or a hosted
 provider for images; tools still depend on the loaded model.
@@ -124,13 +127,13 @@ VRAM even when the model weights appear to fit.
    **Speech to text**.
 2. Select **Install**. The app remains usable while it works.
 3. When the row shows **On this computer**, select **Use**.
-4. For a local read-aloud voice, open **API Keys & Providers > Live calls >
-   Read-aloud voice**, select **Install on this machine** on Piper, wait until
-   the engine and model show ready, then select **Test** and **Set active**.
 
-The card probes the engine and model separately, so incomplete files are not
+The row probes the engine and model separately, so incomplete files are not
 called ready. A second click joins the same installation. After an error,
 check its message and disk space, then select **Try again**.
+
+The app currently has no page that installs or selects the read-aloud voice. If
+Piper is already installed, ask your assistant to switch the voice to Piper.
 
 ## Privacy, Fallbacks, and Removal
 
@@ -150,8 +153,8 @@ check its message and disk space, then select **Try again**.
   fallback is hosted, the request may leave the device. Ollama is therefore
   not an airplane-mode setting.
 
-Review every **Active** badge, including tools, Realtime, agents, and wording,
-before calling a workflow fully local.
+Review every selected provider, including live calls, agents, and wording, before
+calling a workflow fully local.
 
 Weak laptops can use a trusted server. Headless hosts can serve text,
 but cannot offer normal voice without desktop audio devices.
@@ -159,8 +162,8 @@ but cannot offer normal voice without desktop audio devices.
 To stop using a model, first activate and test another provider. Remove
 server-managed models through that server's manager, never during a request.
 The app currently has no one-model removal action for Whisper, Nemotron, or
-Piper. Leave them after switching and use **Help** for guided cleanup instead
-of deleting runtime folders behind the running app.
+Piper. Leave them after switching; do not delete runtime folders behind the
+running app.
 
 ## How It Fits Together
 
@@ -168,12 +171,12 @@ of deleting runtime folders behind the running app.
 |---|---|---|
 | **Dictation** | Parakeet, Whisper or Nemotron turns speech into text locally. | Polish and translation have a separate local or cloud choice. |
 | **Voice conversations** | Calls run on one realtime provider. | Local recognition and Piper are not used in calls; only the experimental Local voice entry keeps a call local. |
-| **API Keys & Providers** | Shows installation, readiness, server address, test, and active state. | Making one category local does not change the others. |
+| **API Keys & Providers** | Shows installed models, server address, and test. | Making one category local does not change the others. |
 | **Privacy and local data** | Local inference reduces data sent to model vendors. | History, connected sources, tools, and LAN servers keep their own storage and network rules. |
 
 ## Check That It Works
 
-1. Test and activate the local Brain, then send a short message in **Chats**.
+1. Test the local model, pick it in the message box, then send a short message.
 2. Dictate one sentence and check its raw Dictation history.
 3. With Piper as the read-aloud voice, have one answer read aloud.
 
@@ -185,14 +188,14 @@ tools are local.
 | What you see | Likely cause | What to do |
 |---|---|---|
 | Engine installed, model not ready | Missing or incomplete model files | Keep the app open, check space and the error, then select **Try again**. |
-| Ollama test reports no model | Ollama is running with no downloaded model | Download one under **Models on this machine** on the Ollama card, then retest. |
-| Ollama card says "dictation polish: No answer within 8s" | The optional wording test uses a separate model (`qwen3.5:4b` by default), not the chat model | Run `ollama pull qwen3.5:4b`, or choose an installed dictation polish model, then test again. |
+| Ollama test reports no model | Ollama is running with no downloaded model | Get one under **Download models**, then retest. |
+| Ollama reports "dictation polish: No answer within 8s" | The optional wording test uses a separate model (`qwen3.5:4b` by default), not the chat model | Run `ollama pull qwen3.5:4b`, or choose an installed dictation polish model, then test again. |
 | Whisper downloads, but readiness reports missing files | Older readiness checks also expected repository metadata | Update to a release containing [the readiness fix](https://github.com/Dodaios/Dodaios/pull/841). On older versions, use [the full-snapshot workaround](https://github.com/Dodaios/Dodaios/issues/835) in Dodaios's Python environment, then reopen the app. |
 | Self-hosted server is unreachable | Stopped server, wrong address, or blocked network | Restart it, copy its address, select **Save**, and retest. |
 | Chat works, but an action or image fails | The model lacks tools or vision | Choose a capable Ollama model or another suitable provider. |
 | Replies are very slow | The model is too large for available memory or compute | Choose a smaller Brain, use Nemotron for faster speech, or move the server. |
 | Local speech is active but a call does not use it | Calls always run on the selected realtime provider | Use local recognition for Dictation; for a local call, pick the experimental **Local voice** entry under **Live calls**. |
-| You still see network use | Another slot, fallback, tool, or wording choice is hosted | Review all active cards and test the exact feature again. |
+| You still see network use | Another slot, fallback, tool, or wording choice is hosted | Review all selected providers and test the exact feature again. |
 
 ## Next Steps
 

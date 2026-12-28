@@ -1,175 +1,112 @@
 ---
 title: "Complete First-Run Setup"
 slug: first-run-setup
-summary: "Your pet explains the app, then you add one key, connect a subscription, choose voice activation and try ten first steps."
+summary: "Connect an AI in the setup window, choose how you start a call, and let your pet show you around the app."
 section: "Start here"
 section_order: 1
 order: 3
 diataxis: tutorial
 status: active
 owner: maintainers
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [setup, onboarding, tour, language, permissions, microphone, wake-word, providers]
 related: [providers-and-api-keys, audio-and-wake-word, permissions, start-your-first-chat]
 ---
 
-First-run setup happens inside the real app. There is no separate setup
-screen: the window dims and your pet (chosen under **Settings > My
-Pets**) walks you to the places where each thing is really set, explains them
-in a speech bubble, and waits there. A short tour and ten small first steps
-follow and let you try the assistant for real.
+First-run setup opens as a window over the dimmed app. It has three steps:
+**Name**, **Connect**, and **Voice**. A short tour follows, in which your pet
+walks through the real app and explains each part in a speech bubble.
 
 ## Before You Start
 
 - Open the installed desktop app. The first launch may take several seconds.
-- Have one API key ready (OpenAI or Google Gemini is the shortest path), or run
-  Ollama with one installed model for a keyless Brain.
+- Have a subscription sign-in or one API key ready (an OpenAI or Google Gemini
+  key is the shortest path), or let setup install a free local model.
 - On macOS, launch the installed app from its application bundle; permissions
   belong to that exact app identity. Setup does not ask for any of them.
 
-> [!warning] Paste a provider credential only into the masked key field on the
-> **API Keys** page. Never paste one into chat, speak it, put it in a wake word,
+> [!warning] Paste a provider credential only into the masked key field in the
+> setup window or on the **API Keys** page. Never paste one into chat, speak it,
 > add it to configuration, or include it in a screenshot.
 
 ## Complete the Setup
 
-While setup runs, only the highlighted part of the app and the card can be
-used. The dots on the card show where you are. **Back** returns to the
-previous step, never to the welcome. If the window reloads, setup reopens on
-the step you were on.
+The numbered steps at the top of the window show where you are. Select a
+finished step or **Back** to return to it. The language buttons at the top
+right switch the interface at once: English, German, Spanish, Simplified
+Chinese, or European Portuguese. If the window reloads, setup reopens on the
+step you were on.
 
-### 1. Welcome
+### 1. Name
 
-Pick **English**, **Deutsch** or **Español** on the card if you want another
-interface language (you can change it later under **Settings > Languages**),
-then select **Let's start**. There is nothing to agree to: the app is open
-source. **Skip setup, I know my way around** ends the whole first-run guide
-at once; it is recorded as done and the app restarts once.
+The assistant is called **Dodaios**, and that is also the word that starts a
+conversation. There is nothing to agree to. Select **Continue**.
 
-### 2. How it works
+### 2. Connect your AI
 
-Before anything is set up, the pet walks the real interface and explains how
-everything runs through one assistant: you talk to it in the composer, it
-thinks with an AI model, uses tools (your computer, the browser and connected
-apps from **Plugins**), hands bigger jobs to **Agents**, works with coding
-agents in the **Agentic IDE**, keeps results in **Artifacts**, remembers what
-matters, and asks before anything with real consequences. **Next** and
-**Back** move through it, the dots show where you are, **Skip** goes straight
-to the keys. Nothing is changed while the pet explains.
+Every row is one provider: Claude, OpenAI, Google Gemini, xAI Grok, and Devin.
+Providers that only take a key are under **More providers**.
 
-### 3. Add one API key
+- **Use subscription** signs in with a plan you already pay for. A sign-in
+  page opens; the row changes to **Ready** when it is done. If the provider's
+  command-line tool is missing, the row shows the command that installs it and
+  **Check again**.
+- **Add API key** opens a masked key field in the row. Setup switches the key on
+  right away. An **OpenAI** or **Gemini** key also brings live voice; any other
+  key becomes the Brain when none is active yet.
+- **Use a free local model** needs no account: **Download and use** installs
+  Ollama if needed and downloads a model that fits this computer.
 
-Setup opens the **API Keys** page and highlights it. Paste one key into a
-provider card and save it:
+**Continue** moves on once something is connected. Until then the button says
+**Skip for now**; chat and voice stay off until a provider is connected.
 
-- An **OpenAI** or **Gemini** key is enough on its own and also brings live
-  voice: setup points live voice and its thinking model at it and confirms
-  **Connected**.
-- Any other provider's key becomes the Brain when none is active yet. Chat
-  works, and voice runs the classic way (speech to text, answer read aloud),
-  a little slower. The card says which of the two you have.
-- For a keyless start, turn on **Local Mode** on the same page and use Ollama.
+### 3. Choose how you talk
 
-Once a key is saved, the card points on to the subscriptions.
+- Pick the realtime provider for calls. An account you already connected is
+  offered when that provider supports it.
+- Turn listening for **Dodaios** on, or leave it off. The wake model runs on
+  this computer. On macOS, turning listening on requests microphone access.
+- **Call shortcut** shows the keys that start a call, F3+F4 by default. Click
+  them to record your own. On macOS a global shortcut may also require Input
+  Monitoring to work while another app is in front.
+- **Start at login** appears where the system supports it.
 
-**Continue** unlocks once a key is saved. **I'll add a key later** moves on;
-chat and voice then stay off until a key exists.
-
-### 4. Connect a subscription for your agents
-
-Setup switches the API Keys page to its **Agents** tab and scrolls to the
-**Coding CLIs** rows. Agents do the bigger
-background jobs, and they run best on a subscription you already pay for:
-**Claude** (Pro or Max) or **ChatGPT** (Codex) are recommended. Select
-**Connect** on that row; your browser opens once to sign in. A subscription is
-a flat monthly price; without one, agents use your API key and each job is
-billed per use.
-
-The card lists every subscription that is signed in, and **Continue** unlocks
-once there is one. **I'll connect one later** moves on.
-
-### 5. Choose how to start a conversation
-
-You can enable listening for **Dodaios** in the voice step or keep the
-microphone closed until you use **Call**. The model runs offline. On macOS,
-turning listening on requests microphone access. A global shortcut may also
-require Input Monitoring to work while another app is in front.
-
-### 6. All set
-
-The last card reads back the active Brain, the connected agent subscriptions
-and how voice starts, and offers **Start at login** if your system supports
-it. **Show me around** starts the tour.
+**Show me around** starts the tour.
 
 ## Take the Tour
 
-The tour follows setup straight away. It dims the window, lights up one part
-of the real interface at a time, and the pet explains it: the voice bar, a new
-chat, the agents' world, Voice, and Settings. What the setup walk already
-covered is not repeated.
+The tour follows setup straight away. It dims the window, lights up one part of
+the real interface at a time, and the pet explains it: the chat, voice, the
+Agentic IDE, plugins, and the wake word setting.
 
-- **Next** moves on; clicking the highlighted part yourself does the same.
-- The tour navigates by itself where needed (into the agents' world and back)
-  and ends on the home screen. It never starts a call or any work for you.
-- **Skip tour** or **Escape** ends it at any point.
-- When the tour ends (or is skipped), setup is saved and the app restarts once
-  so every choice takes effect together.
-- Do it all again anytime under **Settings > App > Do the onboarding again**.
-  The replay starts at the pet's explanation and never restarts anything.
-
-## Meet Your Assistant
-
-After the restart, the chat opens with your assistant introducing itself. It
-asks three things, one at a time:
-
-1. What it should call you. The name goes to your Profile and to memory.
-2. What you want help with. Tap any of the suggestions or type your own; the
-   answer is saved as a memory.
-3. Which accounts to connect. Each suggestion has a **Connect** button that
-   runs the same sign-in as the Plugins page.
-
-If nothing that can answer is connected yet, it also offers **Use a free
-local model** (see [Local AI providers](local-ai-providers)). Every question
-has **Skip**, and **Skip introduction** ends it at once. It appears only once,
-and only on a new install.
-
-## Try the First Steps
-
-After the first tour, the pet stays in the bottom-right corner with ten small
-things to try for real: wake the assistant, ask a first question, let it use a
-tool, let it look at your screen, teach it something, have it make an
-artifact, hand a big job to an agent, meet your agents, connect an app, and
-open the Agentic IDE.
-
-- Each step shows one example. **Send it for me** sends exactly that message;
-  it is a real request and bills your connected model like any other.
-- The pet waits until the app reports that the step really happened, then
-  explains what went on and where to see the result.
-- **Skip this one** moves on; the arrow tucks the pet into a small pill; the
-  cross closes the guide. It never blocks the app.
-- Start it again under **Settings > App > First steps**.
-- Stuck at any point? Ask the assistant; it can open any part of the app for
-  you.
+- **Next** and **Back**, or the arrow keys, move through it.
+- The tour navigates by itself where needed and ends in the chat. It never
+  starts a call or any work for you.
+- **Skip** ends it at any point; **Let's go** on the last stop finishes it.
+- When the tour ends (or is skipped), setup is saved and the app restarts once,
+  which takes about ten seconds, so every choice takes effect together.
 
 ## Recover a Skipped or Deferred Choice
 
-- Change the interface and reply languages under **Settings > Languages**.
-- Connect and test models under **API Keys**; the same page connects coding
-  agents by key or subscription.
+- Change the interface and reply languages under **Settings > Language & app**.
+- Connect and test models under **Settings > API Keys**; the same page connects
+  coding agents by key or subscription.
 - Repair macOS access in **System Settings > Privacy & Security**; when a feature
   you started needs a permission, Dodaios shows one short message with a
   button that opens it. [App Permissions](permissions) explains how to start over.
-- Turn listening on or off under **Settings > Wake Word**. Change the Call
+- Turn listening on or off under **Settings > Voice & wake word**. Change the Call
   shortcut under **Settings > Keyboard shortcuts**.
-- Change login startup under **Settings > App** where supported.
+- Change login startup under **Settings > Language & app** where supported.
+- To see the whole guide again, quit the app and run
+  `dodaios --reset-onboarding` in a terminal. The next start shows it.
 
 ## How It Fits Together
 
 1. Nothing asks for consent: neither the installer nor setup.
-2. Setup never has its own screens: each step uses the page you will use
-   later, so what you learn on day one is where things live.
+2. The setup window saves to the same settings as the pages the app has for
+   them later, so everything can be changed there.
 3. One key is enough to start. A starter plan points live voice and its
    thinking model at the same key; any other single Brain key works too.
 4. The bundled local model detects **Dodaios**. The Call shortcut works
@@ -182,9 +119,9 @@ open the Agentic IDE.
 ## Check That It Works
 
 1. After the tour, confirm the app restarts and reopens on the home screen.
-2. Open **API Keys**, select **Test** on the active Brain card, and look for
-   **Works**.
-3. Start a new chat and send a harmless message. Confirm a reply arrives.
+2. Open **Settings > API Keys**, choose your provider, select **Test**, and look
+   for **Works**.
+3. Send a harmless message in the chat. Confirm a reply arrives.
 4. For voice, press the Call shortcut or say your wake word.
 
 On a headless system there is no restart; verify text chat or the Control API.
@@ -194,12 +131,11 @@ Desktop-only features report their limits rather than prevent startup.
 
 | What you see | What it usually means | What to do |
 |---|---|---|
-| **Continue** stays disabled on the key step | No key was saved yet, or saving failed | Read the line under the key field, fix the key, or choose **I'll add a key later** |
+| The Connect step still says **Skip for now** | No sign-in finished and no key was saved yet | Read the line under the key field, fix the key, or skip and connect a provider later |
 | A card on the API Keys page reports a failing key | The provider refused the key or the account has no credit | Fix the account at the provider, or save a key from another provider |
-| Microphone test reports quiet, missing, or blocked | The input has no usable signal | Check OS access and **Settings > Audio devices** |
-| Saying Dodaios has no effect | The switch is off or the microphone is quiet | Use the Call shortcut and run **Check model and microphone** in **Settings > Wake Word** |
-| The tour does not appear | The tour was already seen | Replay it under **Settings > App** |
-| A first step never completes | The app did not report that action (for example no tool was needed for the answer) | Choose **Skip this one**, or try the example again |
+| Microphone test reports quiet, missing, or blocked | The input has no usable signal | Check OS access and **Audio devices** under **Settings > Voice & wake word** |
+| Saying Dodaios has no effect | The switch is off or the microphone is quiet | Use the Call shortcut and run **Check model and microphone** in **Settings > Voice & wake word** |
+| The tour does not appear | The tour was already seen | Run `dodaios --reset-onboarding` and start the app again |
 | App does not reopen | The restart could not start a fresh process | Open the app; setup was already saved |
 | First-run setup returns every launch | The completion state is not read from the same writable data location | Follow [Troubleshooting](troubleshooting) for data-directory and version checks |
 
