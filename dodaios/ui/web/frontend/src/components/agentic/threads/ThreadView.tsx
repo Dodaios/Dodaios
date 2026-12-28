@@ -38,6 +38,7 @@ import { PrepareSubagent, useSubagentDiscovery, useSubagentTranscript } from "./
 import { projectIdFor, rememberedSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
 import { forkCodingThread } from "./forkThread";
 import { openSideChatWithQuote, useComposerQuotesStore } from "./threadQuotes";
+import { IdeEmptyState } from "../IdeEmptyState";
 
 // Team threads carry their own canvas, planner, and roster choreography; load
 // them only when a team thread is selected.
@@ -76,6 +77,8 @@ export function ThreadView({ onScreen, column }: {
   const projectsLoaded = useIdeProjectsStore((state) => state.loaded);
   const activeWorkspaceId = useIdeProjectsStore((state) => state.activeWorkspaceId);
   const connectProject = useIdeProjectsStore((state) => state.connectProject);
+  const openPlayground = useIdeProjectsStore((state) => state.openPlayground);
+  const playgroundBusy = useIdeProjectsStore((state) => state.playgroundBusy);
   const picked = useIdeThreadsStore((state) => state.selection);
   const selection = useMemo<ThreadSelection>(
     () => (column ? { projectId: column.projectId, sessionId: column.sessionId } : picked),
@@ -441,12 +444,8 @@ export function ThreadView({ onScreen, column }: {
     </div>;
   }
   if (!project && projectsLoaded) {
-    return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center" data-testid="thread-view-empty">
-      <FolderPlus className="h-8 w-8 text-muted-foreground/70" />
-      <h1 className="text-lg font-medium">{t("ide_threads.connect_a_project")}</h1>
-      <p className="max-w-md text-sm text-muted-foreground">{t("ide_threads.empty_body")}</p>
-      <button type="button" onClick={connectProject} className="mt-2 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-secondary">{t("ide_threads.connect_folder")}</button>
-    </div>;
+    return <IdeEmptyState testId="thread-view-empty" title={t("ide_threads.connect_a_project")} body={t("ide_threads.empty_body")}
+      onConnect={connectProject} onPlayground={openPlayground} playgroundBusy={playgroundBusy} />;
   }
 
   if (selection.team && project) {

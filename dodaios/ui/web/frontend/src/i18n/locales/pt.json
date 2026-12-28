@@ -10825,7 +10825,10 @@
     "invalid_name": "Introduz um nome de projeto sem separadores de caminho.",
     "invalid_url": "Introduz o URL HTTPS de um repositório público.",
     "failed": "Não foi possível preparar o projeto. Verifica o Git e a fonte e tenta novamente.",
-    "git_url": "Git URL"
+    "git_url": "Git URL",
+    "playground_repo": "Repositório de demonstração (seguro)",
+    "playground_hint": "Abre um repositório local offline com um teste a falhar para experimentar em segurança",
+    "playground_failed": "Não foi possível preparar o repositório de demonstração. Verifica se o Git está instalado e tenta novamente."
   },
   "ide_projects": {
     "connect_failed": "Não foi possível ligar esta pasta. Tenta outra vez.",
@@ -11867,6 +11870,8 @@
     "connect_a_project": "Liga um projeto",
     "empty_body": "Os threads correm um agente de programação numa pasta de projeto. Liga uma para começar.",
     "connect_folder": "Ligar pasta",
+    "try_playground": "Experimentar repositório seguro",
+    "opening_playground": "A abrir repositório de demonstração…",
     "build_in": "O que vamos construir em {project}?",
     "runs_on": "Corre em",
     "runs_on_computer": "Roda em {computer}",
