@@ -33,7 +33,7 @@ Enter credentials only in **API Keys & Providers**, never in chat or speech.
 | **Spoken language** | **Voice > Language** | Speech inserted into another app or the assistant's text box |
 | **Target language** | **Voice > Language** | The fixed language in which translated dictation is delivered |
 | Call voice | **Settings > API Keys > Live calls**, below the selected provider, or the **Voice settings** gear in the call window | The sound of a call, not its words |
-| Read-aloud voice | No page; ask your assistant, for example "switch the voice to ElevenLabs" | The voice that reads answers aloud and speaks notices outside calls |
+| Read-aloud voice | No page; ask your assistant, for example "switch the voice to Piper" | The voice that reads answers aloud and speaks notices outside calls |
 
 Interface Language supports English, German, Spanish, Simplified Chinese, and
 European Portuguese. The first-run setup window offers the same five choices in

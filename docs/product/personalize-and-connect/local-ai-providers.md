@@ -50,8 +50,8 @@ or Piper.
 
 ### Ollama
 
-**One click:** select **Use a free local model** in the setup window's
-Connect step or in the chat's model picker on the Ollama page. The app reads this computer's graphics memory and RAM, installs
+**One click:** select **Use a free local model** in the setup window
+or in the chat's model picker on the Ollama page. The app reads this computer's graphics memory and RAM, installs
 Ollama if it is missing, starts it, downloads the model that fits (or uses a
 suitable one you already have), and makes it the Brain. A progress bar shows
 the download. If the download stops, **Try again** continues where it

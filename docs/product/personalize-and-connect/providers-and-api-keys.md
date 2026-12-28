@@ -168,7 +168,7 @@ it.
 
 ### Starter plans (first run)
 
-The Connect step of the setup window switches a starter plan on by itself: a
+The setup window switches a starter plan on by itself: a
 starter plan is live voice plus the thinking model it needs, all on one key.
 
 | Plan | Key | What it sets |

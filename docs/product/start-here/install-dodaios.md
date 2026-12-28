@@ -137,9 +137,11 @@ standard PyPI command above.
 
 ## Complete the First Launch
 
-1. In the setup window, connect one AI: a subscription, an API key, or a free
-   local model. The language buttons are at its top right.
-2. Choose how you start a call. Text still works without microphone or desktop
+1. The setup window lists the coding CLIs, keys, and local models it found. If
+   none is ready, connect one AI: a subscription, an API key, or a free local
+   model. The language buttons are at its top right.
+2. Select **Start coding**. Voice and the wake word are optional, under
+   **Configure voice & wake word**. Text works without microphone or desktop
    permissions.
 3. To connect more later, open **Settings > API Keys**. The page title is **API
    Keys & Providers**. Connect only the services or local models you need.
