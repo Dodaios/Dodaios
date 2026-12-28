@@ -2017,4 +2017,3 @@ Linux signed-release verification (`release qualification` was skipped in
 `52379591648`); Windows code signing (SmartScreen / Smart App Control) and
 macOS notarization / Gatekeeper acceptance remain unverified until signing
 credentials are active (see `docs/code-signing-policy.md`).
-
