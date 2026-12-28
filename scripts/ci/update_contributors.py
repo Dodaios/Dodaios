@@ -508,17 +508,39 @@ def render(people: list[dict]) -> str:
     )
 
 
-def splice(text: str, block: str) -> str:
+def readme_targets(root: Path = ROOT) -> list[Path]:
+    """Return ``README.md`` followed by every tracked translation in ``docs/i18n/``."""
+    targets = [root / "README.md"]
+    i18n_dir = root / "docs" / "i18n"
+    if i18n_dir.is_dir():
+        targets.extend(sorted(i18n_dir.glob("README.*.md")))
+    return targets
+
+
+def splice(text: str, block: str, *, label: str = "README.md") -> str:
     """Replace whatever sits between the markers with ``block``."""
     try:
         i = text.index(START) + len(START)
         j = text.index(END)
     except ValueError:
         raise SystemExit(
-            f"README.md is missing the {START} / {END} markers - add the "
+            f"{label} is missing the {START} / {END} markers - add the "
             f"Contributors section before running this.",
         ) from None
     return text[:i] + "\n\n" + block + "\n\n" + text[j:]
+
+
+def sync_files(targets: list[Path], block: str, *, check: bool = False) -> list[Path]:
+    """Sync the contributor block across ``targets``; return the files that differed."""
+    changed: list[Path] = []
+    for path in targets:
+        current = path.read_text(encoding="utf-8")
+        updated = splice(current, block, label=path.name)
+        if updated != current:
+            changed.append(path)
+            if not check:
+                path.write_text(updated, encoding="utf-8", newline="\n")
+    return changed
 
 
 def main() -> int:
@@ -530,24 +552,27 @@ def main() -> int:
     )
     args = ap.parse_args()
 
-    current = README.read_text(encoding="utf-8")
     people = fetch_contributors()
-    updated = splice(current, render(people))
+    block = render(people)
+    targets = readme_targets()
+    stale = sync_files(targets, block, check=args.check)
 
-    if updated == current:
-        print(f"contributors: up to date ({len(people)} people)")
+    if not stale:
+        print(f"contributors: up to date ({len(people)} people, {len(targets)} file(s))")
         return 0
 
     if args.check:
+        names = ", ".join(p.relative_to(ROOT).as_posix() for p in stale)
         print(
-            f"contributors: README is STALE ({len(people)} people on GitHub). "
+            f"contributors: STALE in {names} ({len(people)} people on GitHub). "
             f"Run `python scripts/ci/update_contributors.py` and commit the result.",
             file=sys.stderr,
         )
         return 1
 
-    README.write_text(updated, encoding="utf-8", newline="\n")
-    print(f"contributors: README updated ({len(people)} people)")
+    print(
+        f"contributors: updated {len(stale)}/{len(targets)} README file(s) ({len(people)} people)"
+    )
     return 0
 
 

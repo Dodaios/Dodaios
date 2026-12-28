@@ -82,8 +82,8 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
   `dodaios/agent_runtimes/acp.py`. Never hardcode a single CLI in routes or
   frontend views; gate on runner capabilities and document genuine CLI limits.
 - **No product or competitor brand names** of other coding agents in prose, code or docs.
-- **`README.md` changes only when the maintainer asks for it.** A feature pull
-  request leaves it alone (docs/positioning.md, "Updating the README").
+- **`README.md` changes only when the maintainer asks for it, and every update
+  must update all `docs/i18n/README.*.md` translations too** (gated; docs/positioning.md).
 - **Never "clean up" `openclaw` strings.** The external binary name and read-time
   aliases are load-bearing.
 

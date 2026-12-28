@@ -1,190 +1,144 @@
-<div align="center">
-
-<a href="https://dodaios.ai">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-dark.svg" />
-    <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-light.svg" alt="Dodaios" width="112" />
-  </picture>
-</a>
-
-<h1>Dodaios</h1>
-
-<!-- the promise: word for word everywhere (docs/positioning.md) -->
-<p><b>Semua agen coding Anda dalam satu chat.</b></p>
-
-<p>
-  <a href="https://github.com/Dodaios/Dodaios/releases/latest"><img src="https://img.shields.io/github/v/release/Dodaios/Dodaios?label=release&amp;labelColor=0A0A0A&amp;color=FAFAFA" alt="Rilis terbaru" /></a>
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-FAFAFA?labelColor=0A0A0A" alt="Lisensi: Apache 2.0" /></a>
-  <a href="https://github.com/Dodaios/Dodaios/stargazers"><img src="https://img.shields.io/github/stars/Dodaios/Dodaios?labelColor=0A0A0A&amp;color=FAFAFA&amp;logo=github" alt="Bintang GitHub" /></a>
-  <a href="https://discord.gg/x7USduHxbc"><img src="https://img.shields.io/badge/discord-join-FAFAFA?labelColor=0A0A0A&amp;logo=discord&amp;logoColor=white" alt="Discord" /></a>
+<p align="center">
+  <a href="https://dodaios.ai/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-dark.svg">
+      <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-light.svg" width="72" height="72" alt="Logo Dodaios">
+    </picture>
+  </a>
 </p>
 
-<p>
-  <a href="https://trendshift.io/repositories/91076?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-91076" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/91076" alt="Dodaios%2FDodaios | Trendshift" width="250" height="55"/></a>
-</p>
+<h1 align="center">Dodaios</h1>
 
-<p>
-  <a href="#instalasi">Instalasi</a> ·
-  <a href="#paket-dan-kunci-anda">Paket Anda</a> ·
-  <a href="#dokumentasi">Dokumentasi</a> ·
-  <a href="https://dodaios.ai">Situs web</a> ·
-  <a href="https://discord.gg/x7USduHxbc">Discord</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/README.md">English</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md">简体中文</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md">日本語</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md">Español</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md">हिन्दी</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md">العربية</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md">Français</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md">বাংলা</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md">Português (Brasil)</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md">Русский</a>
-</p>
-
-</div>
-
-Anda punya Claude Code di satu terminal, Codex di terminal lain, dan tab chat
-tempat Anda menyalin rencana bolak-balik. Dodaios mengakhiri itu. Dodaios
-adalah lapisan di atas semua agen coding Anda: Anda bilang apa yang Anda mau,
-lewat suara atau chat, dan satu asisten mengurus sisanya. Ia menulis brief,
-menjalankan agen yang tepat di Agentic IDE bawaannya, memantaunya selama
-bekerja, dan memberi tahu Anda saat agen selesai atau membutuhkan Anda.
-Jalankan lima agen sekaligus dan tetap tahu persis apa yang dikerjakan
-masing-masing.
-
-Open source, dan berjalan di komputer Anda. Bekerja dengan langganan Claude
-atau ChatGPT Anda, dengan API key untuk Claude, OpenAI dan Gemini, atau dengan
-model Ollama lokal.
-
-https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
+<h3 align="center">Berhenti mengelola agen coding Anda secara manual.</h3>
 
 <p align="center">
-  <sub>Rekaman asli pada 60 frame per detik, diputar dengan kecepatan yang sama seperti saat direkam; waktu tunggu model dipotong. Direkam dengan Claude Fable 5.2 dan Claude Opus 5.5 melalui Claude Code. Perubahan kode, eksekusi tes, dan commit-nya sungguhan. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>Tonton videonya</b></a> (MP4, 42 dtk, 2,5 MB)</sub>
+  <strong>Dodaios</strong> adalah agen AI pribadi sumber terbuka untuk pengembangan perangkat lunak.<br>
+  Jelaskan kebutuhan Anda lewat teks atau suara. Ia menarik keputusan proyek sebelumnya, menyusun brief berbasis repositori untuk Claude Code, Codex, Cursor CLI, dan OpenCode menggunakan paket, kunci API, atau model lokal Anda sendiri, menjalankannya secara paralel, dan membawa semua hasilnya kembali ke satu chat.
+</p>
+
+<p align="center">
+  <a href="#instalasi"><strong>Instalasi</strong></a> ·
+  <a href="https://github.com/Dodaios/Dodaios/releases/latest">Unduh</a> ·
+  <a href="#mengapa-dodaios">Mengapa Dodaios</a> ·
+  <a href="#dokumentasi">Dokumentasi</a> ·
+  <a href="https://discord.gg/x7USduHxbc">Discord</a> ·
+  <a href="https://dodaios.ai/">Situs web</a>
+</p>
+
+![Demo desktop Dodaios: asisten menugaskan Codex untuk memeriksa pengaturan kecepatan di sepuluh runner dan Antigravity untuk menambahkan kutipan balasan sebaris, lalu membawa kedua hasilnya kembali ke chat yang sama.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+
+<p align="center">
+  <sub>Panduan terskrip di aplikasi desktop Dodaios: satu asisten menugaskan dua alat coding pada pekerjaan terpisah (pemeriksaan mode kecepatan di sepuluh runner dan kutipan balasan sebaris) lalu membawa kedua hasilnya kembali ke chat yang sama.</sub>
 </p>
 
 ## Instalasi
 
-macOS dan Linux:
+**macOS / Linux**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash
 ```
 
-Windows, di PowerShell:
+**Windows (PowerShell)**
 
 ```powershell
 irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex
 ```
 
-Installer menyiapkan lingkungan Python-nya sendiri, menambahkan launcher, lalu
-membuka aplikasi. Saat pertama kali dijalankan, Anda memberi nama pada asisten (nama
-itu sekaligus menjadi wake word), menghubungkan satu model, dan memilih cara Anda
-ingin berbicara dengannya. Untuk pekerjaan coding, instal minimal satu agen coding,
-seperti Claude Code atau Codex, lalu masuk ke akunnya.
+**Pemasang langsung:** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage)
 
-```bash
-dodaios            # start the desktop app
-dodaios update     # install the newest release
+[Kode sumber pemasang](https://github.com/Dodaios/Dodaios/tree/main/install) · [Pemasangan manual](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Linux tanpa layar](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
+
+Buka Dodaios dari menu aplikasi atau jalankan aplikasi desktop dari terminal:
+
+```sh
+dodaios
 ```
 
-<details>
-<summary>Installer desktop, pipx, dan server</summary>
+Membutuhkan sistem 64-bit [Windows, macOS (dengan Xcode Command Line Tools), atau Linux berbasis glibc](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md), Python 3.11–3.14, dan Git. Pemasang Windows belum ditandatangani secara digital ([kebijakan penandatanganan kode](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)).
 
-<br />
+## Mengapa Dodaios
 
-Unduh installer untuk sistem Anda dari rilis terbaru:
+Menjalankan lima tab agen coding berdampingan tetap membuat Anda menjadi manajer proyek penuh waktu: mengulang keputusan kemarin, menulis prompt secara manual, berpindah-pindah jendela, dan memeriksa apakah tiap alat benar-benar menguji perubahan yang dibuatnya.
 
-| Windows | macOS | Linux |
-| --- | --- | --- |
-| [Dodaios-Setup-x64.exe](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) | [Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) | [AppImage, x86_64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage) |
+Dodaios berada satu lapisan di atas alat coding Anda dan menempatkan Agentic IDE lengkap tepat di sebelah chat.
 
-Setiap rilis mencantumkan checksum di `installers-SHA256SUMS.txt`. Installer
-belum ditandatangani: Windows menampilkan peringatan, dan macOS meminta Anda
-mengizinkan aplikasi sekali di Pengaturan Sistem, pada bagian Privasi & Keamanan.
-[Kebijakan penandatanganan kode](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)
-menjelaskan perkembangannya.
+- **Satu asisten yang mengingat, mengklarifikasi, dan mendelegasikan.** Jelaskan perubahan lewat teks atau suara. Asisten menelusuri keputusan proyek sebelumnya di [log percakapan](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md), mengajukan pertanyaan terarah saat kebutuhan masih ambigu, menulis [brief berbasis repositori](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) dengan jalur file dan perintah tes yang nyata, menjalankan alat coding Anda, lalu melapor kembali di utas yang sama.
+- **Agentic IDE lengkap dalam satu jendela.** Klik tugas terdelegasi mana pun untuk memantau [utas coding](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md) secara langsung, membandingkan hingga empat utas berdampingan, membaca diff, menjalankan tes di kisi terminal, mengisolasi perubahan dalam Git worktree, atau meninjau pull request di [Code Review](https://github.com/Dodaios/Dodaios/blob/main/docs/code-review.md). Berpindah tampilan tidak pernah menghentikan alat yang sedang berjalan.
+- **Team Threads multi-model.** Berikan satu prompt ke 2–8 agen coding dari berbagai keluarga model di dalam satu [Team Thread](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-team-threads.md). Koordinator tingkat aplikasi mengatur rencana independen, saling kritik, rencana induk bersama, implementasi, dan tinjauan lintas model hingga setiap peninjau menyetujui secara eksplisit, tanpa salin-tempel manual antarmodel.
+- **Langganan, kunci API, atau model lokal Anda sendiri.** Dodaios menggerakkan tiap CLI coding lewat biner resminya sendiri, mempertahankan alat bawaan, skill, server MCP, dan sesi masuknya. Ganti penyedia di tengah utas dengan serah terima konteks otomatis (termasuk failover opsional saat terkena batas laju), atau jalankan secara lokal dengan model [Ollama](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) yang ditandai jelas sebagai lokal atau cloud.
+- **Pemeriksaan diff, bukan sekadar "semua tes lulus".** Untuk eksekusi yang didelegasikan asisten, [verifikasi eksekusi coding](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) mencatat commit, versi CLI, dan diff, memindai pemeriksaan yang dilemahkan atau dihapus, serta mengambil status pemeriksaan GitHub untuk commit tersebut sebelum Anda melakukan merge.
+- **Suara, ponsel, dan mesin jarak jauh.** [Dikte](https://github.com/Dodaios/Dodaios/blob/main/docs/product/everyday-use/dictation.md) dengan pengenalan suara lokal offline opsional (NVIDIA Parakeet), pasangkan ponsel lewat kode QR dengan [aplikasi web seluler](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md) untuk menyetujui perintah dan memantau progres saat bepergian, atau serahkan pekerjaan yang belum di-commit lewat SSH dengan [serah terima sesi](https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md).
 
-Dengan pipx, Anda mendapatkan paket server yang lebih kecil, tanpa launcher desktop.
-Di server Linux tanpa layar, installer menerima opsi `--headless`, dan
-`dodaios serve` hanya menjalankan antarmuka browser:
+## Bekerja dengan
 
-```bash
-pipx install dodaios
-curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash -s -- --headless
-dodaios serve      # browser interface only, for a server without a screen
-```
+| Kategori | Didukung langsung |
+| --- | --- |
+| **CLI coding (10)** | Claude Code, OpenAI Codex, Cursor CLI, OpenCode, Kimi Code, GLM Coding Plan *(menjalankan Claude Code)*, Grok Build, Antigravity, DeepSeek Harness, Devin |
+| **Penyedia model (11)** | OpenAI, Anthropic, Google Gemini, Vertex AI, xAI, DeepSeek, OpenRouter, NVIDIA NIM, LiteLLM, [Ollama](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) *(lokal & cloud)*, Server lokal yang kompatibel dengan OpenAI |
 
-Dodaios berjalan di Windows, macOS, dan Linux berbasis glibc, semuanya 64-bit.
-Installer terminal bekerja di x86-64 dan Arm64 serta membutuhkan Python 3.11
-hingga 3.14 dan Git; Python yang belum ada akan diunduh, dan Git yang belum ada
-akan ditawarkan untuk diinstal. Kartu grafis bersifat opsional. Sejauh ini, baru
-Windows 11 yang memiliki persetujuan uji langsung yang tercatat.
-[Panduan instalasi](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) ·
-[Dukungan platform](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md) ·
-[Menjalankannya di server](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
+Ruang kerja yang sama juga mencakup dokumen, presentasi, spreadsheet, dan papan tulis ([nodes](https://github.com/Dodaios/Dodaios/blob/main/docs/nodes.md)), otomatisasi browser, serta penyetelan prompt dan perutean berbasis pengukuran ([pembelajaran](https://github.com/Dodaios/Dodaios/blob/main/docs/dodaios-learning.md)). Lihat [tur fitur](https://github.com/Dodaios/Dodaios/blob/main/docs/feature-tour.md) selengkapnya.
 
-</details>
+## Mulai cepat
 
-## Paket dan kunci Anda
-
-Dodaios gratis: tidak ada akun Dodaios, tidak ada paket berbayar. Dodaios tidak
-menjual akses model dan tidak pernah masuk ke akun atas nama Anda. Dodaios menjalankan
-tool command-line resmi dari setiap agen coding, dan Anda masuk ke masing-masing
-sendiri, sehingga agen berjalan dengan paket dan kunci yang sudah Anda miliki.
-Claude Code, misalnya, membutuhkan paket Claude berbayar. Penggunaan Anda atas
-setiap layanan tunduk pada ketentuan layanan tersebut.
-[Penyedia dan kunci API](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md)
+1. **Jalankan Dodaios** dari menu aplikasi atau jalankan `dodaios` di terminal.
+2. **Hubungkan model dan CLI coding** pada [pengaturan pertama kali](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md). Tambahkan kunci API, masuk ke CLI yang sudah ada (`claude`, `codex`, dll.), atau pilih model Ollama lokal.
+3. **Buka repositori tepercaya dan berikan tugas nyata.** Untuk percobaan pertama yang hanya-baca, pilih mode **Plan** dan minta asisten melacak sebuah bug atau meninjau branch terbuka tanpa mengedit file.
 
 ## Perlu diketahui
 
-- **Data Anda.** Chat, memori, dokumen, dan pengaturan disimpan sebagai file di
-  komputer yang menjalankan Dodaios. Model atau layanan yang terhubung hanya
-  mendapatkan apa yang dibutuhkan untuk bagiannya dalam sebuah permintaan. Masuk ke
-  plugin Google, Slack, atau Figma melewati layanan token kecil yang dijalankan
-  oleh proyek ini.
-  [Privasi dan data lokal](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)
-- **Bertanya dulu.** Chat baru dimulai dalam Bypass permissions, di mana tidak ada
-  yang ditanyakan. Pilih mode yang bertanya, maka keempat batas keras di atas selalu
-  menunggu persetujuan Anda.
-  [Keamanan dan persetujuan](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md)
-- **Belum selesai.** Panggilan telepon memerlukan nomor Twilio Anda sendiri dan masih
-  berupa pratinjau awal. Sebagian besar plugin masih membawa lencana Preview.
-  Aplikasi ponselnya adalah aplikasi web yang disajikan oleh komputer Anda.
+**Apakah kalian menjual kembali token atau mewajibkan akun?**  
+Tidak. Dodaios gratis dan sumber terbuka di bawah lisensi Apache 2.0, tanpa akun Dodaios dan tanpa paket berbayar. Ia menjalankan biner resmi tiap CLI coding menggunakan paket, kunci API, atau model lokal yang sudah Anda miliki. Penggunaan tiap penyedia mengikuti ketentuan penyedia tersebut.
+
+**Apa yang tetap lokal dan apa yang keluar dari komputer saya?**  
+Chat, memori, dokumen/presentasi/spreadsheet/papan tulis (nodes), catatan eksekusi, dan pengaturan tetap tersimpan sebagai file di komputer Anda ([data lokal dan privasi](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)). Model cloud, transkripsi jarak jauh, dan CLI yang terhubung hanya menerima konteks yang diperlukan untuk bagian permintaannya. Login opsional Google, Slack, dan Figma menggunakan layanan token OAuth milik proyek ini. Inferensi sepenuhnya offline dapat berjalan dengan model Ollama yang diunduh dan pengenalan suara lokal.
+
+**Apa yang mencegah asisten atau CLI coding melakukan tindakan destruktif?**  
+Chat baru dimulai dalam mode **Bypass permissions**, di mana tidak ada yang berhenti kecuali blokir keras terpicu. Beralihlah ke [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md) untuk menyetujui pengeditan, perintah shell, dan tindakan berisiko tinggi (uang, kredensial, penghapusan permanen, kontak pertama). Setiap CLI coding tetap menyimpan [pengaturan izinnya](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md) sendiri.
+
+**Apa yang masih perlu disempurnakan?**  
+Dodaios masih dalam tahap beta aktif (`v7.3.1`). Pemasang Windows belum ditandatangani sehingga SmartScreen menampilkan peringatan pada peluncuran pertama, macOS dan Linux menerima pengujian otomatis lebih sedikit dibandingkan Windows 11, pemanggilan ulang percakapan panjang bergantung pada ringkasan sehingga bisa melewatkan redaksi lama, dan hanya eksekusi yang didelegasikan asisten yang melalui verifikasi diff.
 
 ## Dokumentasi
 
-[Tur fitur](https://github.com/Dodaios/Dodaios/blob/main/docs/feature-tour.md)
-menampilkan setiap bagian dalam satu halaman, lengkap dengan gambar. Panduan yang
-sama ada di dalam aplikasi pada **Docs**, lengkap dengan pencarian.
-[Penyiapan awal](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md) ·
-[Pemecahan masalah](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) ·
-[Arsitektur](https://github.com/Dodaios/Dodaios/blob/main/docs/architecture-overview.md)
+| Saya ingin… | Panduan |
+| --- | --- |
+| Menghubungkan langganan, kunci, atau Ollama | [Penyedia dan kunci API](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md) · [Model lokal](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) |
+| Menjalankan utas coding paralel atau multi-model | [Utas dan ruang kerja](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md) · [Team Threads](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-team-threads.md) |
+| Memeriksa brief, memori, dan verifikasi | [Brief agen](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) · [Pemanggilan ulang percakapan](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) · [Verifikasi](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) |
+| Menggunakan suara, ponsel, atau serah terima SSH | [Suara](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/start-your-first-voice-conversation.md) · [Pendamping seluler](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md) · [Serah terima sesi](https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md) |
+| Melihat perintah CLI, keamanan, atau perbaikan | [Referensi CLI](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md) · [Pemecahan masalah](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) · [Keamanan](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md) |
 
-## Berkontribusi
+<details>
+<summary>Bahasa lain</summary>
 
-Perbaikan, tes, laporan platform, dan dokumentasi sangat diterima.
-[Panduan kontribusi](https://github.com/Dodaios/Dodaios/blob/main/CONTRIBUTING.md#your-first-contribution-in-10-minutes)
-membawa Anda dari fork hingga pemeriksaan yang lolos dalam sekitar sepuluh menit.
-Pertanyaan dan ide bisa disampaikan di [Discord](https://discord.gg/x7USduHxbc).
+[English](https://github.com/Dodaios/Dodaios/blob/main/README.md) · [简体中文](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md) · [Español](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md) · [हिन्दी](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md) · [العربية](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md) · [Français](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md) · [বাংলা](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md) · [Português (Brasil)](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md) · [Русский](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md) · [日本語](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md)
 
-Terima kasih kepada semua yang telah menyumbangkan sesuatu di sini:
+</details>
+
+## Pengembangan
+
+Untuk menjalankan rangkaian tes dari kode sumber, pasang Git, Python 3.11–3.14, dan [uv](https://docs.astral.sh/uv/):
+
+```bash
+git clone https://github.com/Dodaios/Dodaios.git
+cd Dodaios
+uv sync --frozen --extra dev --no-editable
+uv run --no-sync python -m pytest tests/contract/test_workspace_chat_threads.py
+```
+
+[Panduan kontribusi](https://github.com/Dodaios/Dodaios/blob/main/.github/CONTRIBUTING.md) · [Laporkan bug](https://github.com/Dodaios/Dodaios/issues/new/choose) · [Diskusi](https://github.com/Dodaios/Dodaios/discussions) · [Discord](https://discord.gg/x7USduHxbc)
+
+## Kontributor
 
 <!-- contributors:start -->
 
-<a href="https://github.com/rubenluetke"><img src="https://avatars.githubusercontent.com/u/226271791?v=4&s=96" width="48" height="48" alt="rubenluetke" title="rubenluetke"></a> <a href="https://github.com/dannyward630"><img src="https://avatars.githubusercontent.com/u/71604164?v=4&s=96" width="48" height="48" alt="dannyward630" title="dannyward630"></a> <a href="https://github.com/dennisheidederamirez-coder"><img src="https://avatars.githubusercontent.com/u/338621144?v=4&s=96" width="48" height="48" alt="dennisheidederamirez-coder" title="dennisheidederamirez-coder"></a> <a href="https://github.com/ANO3457"><img src="https://avatars.githubusercontent.com/u/187025195?v=4&s=96" width="48" height="48" alt="ANO3457" title="ANO3457"></a> <a href="https://github.com/PilarJ"><img src="https://avatars.githubusercontent.com/u/2921746?v=4&s=96" width="48" height="48" alt="PilarJ" title="PilarJ"></a> <a href="https://github.com/Idee-Wird-App"><img src="https://avatars.githubusercontent.com/u/330157118?v=4&s=96" width="48" height="48" alt="Idee-Wird-App" title="Idee-Wird-App"></a> <a href="https://github.com/CodeByPeace"><img src="https://avatars.githubusercontent.com/u/228503734?v=4&s=96" width="48" height="48" alt="CodeByPeace" title="CodeByPeace"></a> <a href="https://github.com/jaydenhawkes123"><img src="https://avatars.githubusercontent.com/u/7899343?v=4&s=96" width="48" height="48" alt="jaydenhawkes123" title="jaydenhawkes123"></a> <a href="https://github.com/alibaba080290"><img src="https://avatars.githubusercontent.com/u/59247334?v=4&s=96" width="48" height="48" alt="alibaba080290" title="alibaba080290"></a> <a href="https://github.com/dovellx"><img src="https://avatars.githubusercontent.com/u/109219673?u=fdc67e8b78b3aa9cd5fb58f3c5a55c3445585c9e&v=4&s=96" width="48" height="48" alt="dovellx" title="dovellx"></a> <!-- i18n-allow -->
-<a href="https://github.com/eljeffeg"><img src="https://avatars.githubusercontent.com/u/161904?u=38ce201214d8460536ec43ebb967955704d51345&v=4&s=96" width="48" height="48" alt="eljeffeg" title="eljeffeg"></a> <a href="https://github.com/martiroca06"><img src="https://avatars.githubusercontent.com/u/229811558?v=4&s=96" width="48" height="48" alt="martiroca06" title="martiroca06"></a> <a href="https://github.com/morfeus48235-glitch"><img src="https://avatars.githubusercontent.com/u/297425892?v=4&s=96" width="48" height="48" alt="morfeus48235-glitch" title="morfeus48235-glitch"></a> <a href="https://github.com/Oscar-Williams"><img src="https://avatars.githubusercontent.com/u/319719771?u=43c7bbf42a4f99b44a66bae0c1972b7ed72c44f2&v=4&s=96" width="48" height="48" alt="Oscar-Williams" title="Oscar-Williams"></a> <a href="https://github.com/Sgangalossa"><img src="https://avatars.githubusercontent.com/u/336517156?u=0a255499355232fbf86ae8f56c11ec59c43f76b9&v=4&s=96" width="48" height="48" alt="Sgangalossa" title="Sgangalossa"></a> <a href="https://github.com/tianxingjian2406"><img src="https://avatars.githubusercontent.com/u/247943876?v=4&s=96" width="48" height="48" alt="tianxingjian2406" title="tianxingjian2406"></a> <a href="https://github.com/Uddoo"><img src="https://avatars.githubusercontent.com/u/19704816?v=4&s=96" width="48" height="48" alt="Uddoo" title="Uddoo"></a> <a href="https://github.com/Virtuluso-azores"><img src="https://avatars.githubusercontent.com/u/263487091?v=4&s=96" width="48" height="48" alt="Virtuluso-azores" title="Virtuluso-azores"></a> <a href="https://github.com/xiangnuans"><img src="https://avatars.githubusercontent.com/u/24558814?v=4&s=96" width="48" height="48" alt="xiangnuans" title="xiangnuans"></a> <a href="https://github.com/YannisG23"><img src="https://avatars.githubusercontent.com/u/132681092?u=f7c0391b17c8490513e6bf5571256291527c12ff&v=4&s=96" width="48" height="48" alt="YannisG23" title="YannisG23"></a> <!-- i18n-allow -->
+<a href="https://github.com/rubenluetke"><img src="https://avatars.githubusercontent.com/u/226271791?v=4&s=96" width="48" height="48" alt="rubenluetke" title="rubenluetke"></a> <a href="https://github.com/dannyward630"><img src="https://avatars.githubusercontent.com/u/71604164?v=4&s=96" width="48" height="48" alt="dannyward630" title="dannyward630"></a> <a href="https://github.com/dennisheidederamirez-coder"><img src="https://avatars.githubusercontent.com/u/338621144?v=4&s=96" width="48" height="48" alt="dennisheidederamirez-coder" title="dennisheidederamirez-coder"></a> <a href="https://github.com/ANO3457"><img src="https://avatars.githubusercontent.com/u/187025195?v=4&s=96" width="48" height="48" alt="ANO3457" title="ANO3457"></a> <a href="https://github.com/PilarJ"><img src="https://avatars.githubusercontent.com/u/2921746?v=4&s=96" width="48" height="48" alt="PilarJ" title="PilarJ"></a> <a href="https://github.com/Idee-Wird-App"><img src="https://avatars.githubusercontent.com/u/330157118?v=4&s=96" width="48" height="48" alt="Idee-Wird-App" title="Idee-Wird-App"></a> <a href="https://github.com/CodeByPeace"><img src="https://avatars.githubusercontent.com/u/228503734?v=4&s=96" width="48" height="48" alt="CodeByPeace" title="CodeByPeace"></a> <a href="https://github.com/jaydenhawkes123"><img src="https://avatars.githubusercontent.com/u/7899343?v=4&s=96" width="48" height="48" alt="jaydenhawkes123" title="jaydenhawkes123"></a> <a href="https://github.com/alibaba080290"><img src="https://avatars.githubusercontent.com/u/59247334?v=4&s=96" width="48" height="48" alt="alibaba080290" title="alibaba080290"></a> <a href="https://github.com/DevDominic1"><img src="https://avatars.githubusercontent.com/u/216425531?v=4&s=96" width="48" height="48" alt="DevDominic1" title="DevDominic1"></a> <!-- i18n-allow -->
+<a href="https://github.com/dovellx"><img src="https://avatars.githubusercontent.com/u/109219673?u=fdc67e8b78b3aa9cd5fb58f3c5a55c3445585c9e&v=4&s=96" width="48" height="48" alt="dovellx" title="dovellx"></a> <a href="https://github.com/eljeffeg"><img src="https://avatars.githubusercontent.com/u/161904?u=38ce201214d8460536ec43ebb967955704d51345&v=4&s=96" width="48" height="48" alt="eljeffeg" title="eljeffeg"></a> <a href="https://github.com/eltociear"><img src="https://avatars.githubusercontent.com/u/22633385?v=4&s=96" width="48" height="48" alt="eltociear" title="eltociear"></a> <a href="https://github.com/martiroca06"><img src="https://avatars.githubusercontent.com/u/229811558?v=4&s=96" width="48" height="48" alt="martiroca06" title="martiroca06"></a> <a href="https://github.com/morfeus48235-glitch"><img src="https://avatars.githubusercontent.com/u/297425892?v=4&s=96" width="48" height="48" alt="morfeus48235-glitch" title="morfeus48235-glitch"></a> <a href="https://github.com/Oscar-Williams"><img src="https://avatars.githubusercontent.com/u/319719771?u=43c7bbf42a4f99b44a66bae0c1972b7ed72c44f2&v=4&s=96" width="48" height="48" alt="Oscar-Williams" title="Oscar-Williams"></a> <a href="https://github.com/Sgangalossa"><img src="https://avatars.githubusercontent.com/u/336517156?u=0a255499355232fbf86ae8f56c11ec59c43f76b9&v=4&s=96" width="48" height="48" alt="Sgangalossa" title="Sgangalossa"></a> <a href="https://github.com/tianxingjian2406"><img src="https://avatars.githubusercontent.com/u/247943876?v=4&s=96" width="48" height="48" alt="tianxingjian2406" title="tianxingjian2406"></a> <a href="https://github.com/Uddoo"><img src="https://avatars.githubusercontent.com/u/19704816?v=4&s=96" width="48" height="48" alt="Uddoo" title="Uddoo"></a> <a href="https://github.com/Virtuluso-azores"><img src="https://avatars.githubusercontent.com/u/263487091?v=4&s=96" width="48" height="48" alt="Virtuluso-azores" title="Virtuluso-azores"></a> <!-- i18n-allow -->
+<a href="https://github.com/xiangnuans"><img src="https://avatars.githubusercontent.com/u/24558814?v=4&s=96" width="48" height="48" alt="xiangnuans" title="xiangnuans"></a> <a href="https://github.com/YannisG23"><img src="https://avatars.githubusercontent.com/u/132681092?u=f7c0391b17c8490513e6bf5571256291527c12ff&v=4&s=96" width="48" height="48" alt="YannisG23" title="YannisG23"></a> <!-- i18n-allow -->
 
 <!-- contributors:end -->
 
 ## Lisensi
 
-[MIT License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE),
-dengan atribusi di
-[NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE). Nama dan
-logonya diatur oleh
-[kebijakan merek dagang](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/TRADEMARK.md).
-Dodaios adalah proyek independen: produk yang digunakan bersamanya adalah milik
-pembuatnya masing-masing, dan dukungan terhadap suatu tool tidak berarti pembuatnya
-menyetujui Dodaios. Hingga Oktober 2026, proyek ini bernama Personal Jarvis
-([mengapa namanya berubah](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/)).
-Daftar sponsor ada di [SPONSORS.md](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/SPONSORS.md).
+[Apache License 2.0](https://github.com/Dodaios/Dodaios/blob/main/LICENSE) · Sebelumnya *Personal Jarvis* ([catatan perubahan nama](https://dodaios.ai/renamed/)).
