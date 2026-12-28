@@ -1,6 +1,7 @@
 import { Code2, Download, ExternalLink, FolderOpen, Loader2, RotateCw, Trees } from "lucide-react";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import preview from "@/assets/canopy.webp";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { OverlayModal } from "@/components/layout/OverlayModal";
 import { Button } from "@/components/ui/button";
@@ -149,10 +150,13 @@ function CanopyUnavailable({ retry, retryDisabled, windows, packageName, action,
 
   return (
     <div className="flex min-h-0 flex-1 overflow-y-auto p-6">
-      <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
-        <Trees aria-hidden className="h-9 w-9 text-muted-foreground" strokeWidth={1.5} />
+      <div className="m-auto flex w-full max-w-2xl flex-col items-center gap-3 text-center">
+        {retry ? (
+          <img src={preview} alt={t("sidebar.canopy.preview")} width={1200} height={676}
+            className="mb-2 aspect-video max-h-[42vh] w-full rounded-xl object-cover object-[65%_50%]" />
+        ) : <Trees aria-hidden className="h-9 w-9 text-muted-foreground" strokeWidth={1.5} />}
         <h2 className="text-title font-semibold">{t("sidebar.canopy.tip")}</h2>
-        <p role="status" className="text-reading text-muted-foreground">
+        <p role="status" className="max-w-lg text-reading text-muted-foreground">
           {here ? t("sidebar.canopy.continue_hint") : separate ? t("sidebar.canopy.separate")
             : retry ? instructions : t("sidebar.canopy.local_only")}
         </p>
@@ -201,6 +205,7 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
   const [status, setStatus] = useState<Status>("checking");
   const [showAddress, setShowAddress] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  const [installer, setInstaller] = useState<"idle" | "choosing" | "opened" | "error">("idle");
   const [launch, setLaunch] = useState<"idle" | "starting" | "failed">("idle");
   const [update, setUpdate] = useState<UpdateStatus>(detached && native && windows ? "due" : "idle");
   const [slowUpdate, setSlowUpdate] = useState(false);
@@ -210,10 +215,32 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
 
   useEffect(() => () => pending.current?.abort(), []);
 
+  async function install() {
+    if (!packageName || pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    setLaunch("idle");
+    setInstaller("choosing");
+    try {
+      const reply = await fetch("/api/downloads/canopy/install", {
+        method: "POST", mode: "same-origin", credentials: "same-origin",
+        cache: "no-store", redirect: "error", signal: request.signal,
+      });
+      const opened = reply.ok && (await reply.json())?.opened;
+      if (!reply.ok || typeof opened !== "boolean") throw new Error("Installer unavailable");
+      if (!request.signal.aborted) setInstaller(opened ? "opened" : "idle");
+    } catch {
+      if (!request.signal.aborted) setInstaller("error");
+    } finally {
+      pending.current = null;
+    }
+  }
+
   const startInstalled = useCallback(async () => {
     if (!native || !origin || pending.current || (status !== "offline" && status !== "unreachable")) return;
     const request = new AbortController();
     pending.current = request;
+    setInstaller("idle");
     setLaunch("starting");
     setSaveStatus("idle");
     const timeout = window.setTimeout(() => {
@@ -337,13 +364,21 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
   const threadLabel = desk.resolve || desk.openInHost ? t(OPEN_THREAD) : "";
   const title = t("sidebar.canopy.title");
   const browser = t("sidebar.canopy.browser");
-  const busy = saveStatus === "saving" || launch === "starting";
+  const busy = installer === "choosing" || saveStatus === "saving" || launch === "starting";
   const revealed = saveStatus === "saved";
   const saveLabel = revealed ? t("sidebar.canopy.reveal") : t("sidebar.canopy.save");
   const action = native && (windows || !ready) && (
     <>
+      {packageName && (
+        <Button type="button" variant={installer === "opened" ? "outline" : "default"}
+          disabled={busy} aria-busy={installer === "choosing"} onClick={install}>
+          {installer === "choosing" ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> :
+            <FolderOpen aria-hidden />}
+          {t("sidebar.canopy.install")}
+        </Button>
+      )}
       {!ready && (
-        <Button type="button" disabled={busy} onClick={startInstalled} aria-busy={launch === "starting"}>
+        <Button type="button" variant={packageName && installer !== "opened" ? "outline" : "default"} disabled={busy} onClick={startInstalled} aria-busy={launch === "starting"}>
           {launch === "starting" ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> :
             <Trees aria-hidden />}
           {t(launch === "starting" ? "sidebar.canopy.starting" : "sidebar.canopy.start")}
@@ -367,10 +402,13 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
   );
   const outdated = update === "failed" || update === "missing"
     ? t(update === "failed" ? "sidebar.canopy.update_failed" : "sidebar.canopy.update_missing") : null;
-  const failure = launch === "failed" && !ready ? t(packageName ? "sidebar.canopy.offline" : "sidebar.canopy.start_failed")
+  const failure = installer === "error" ? t("sidebar.canopy.package_error")
+    : launch === "failed" && !ready ? t(packageName ? "sidebar.canopy.unavailable" : "sidebar.canopy.start_failed")
     : saveStatus === "save_failed" || saveStatus === "legacy" ? t("sidebar.canopy.save_failed")
     : saveStatus === "reveal_failed" ? t("sidebar.canopy.reveal_failed") : outdated;
-  const notice = (failure || saveStatus === "saved" || saveStatus === "manual") && (
+  const notice = installer === "opened" ? (
+    <p role="status" className="max-w-lg text-sm">{t("sidebar.canopy.package_opened")}</p>
+  ) : (failure || saveStatus === "saved" || saveStatus === "manual") && (
     <p role={failure ? "alert" : "status"} className="px-5 py-2 text-sm">
       {failure || t(saveStatus === "manual" ? "sidebar.canopy.manual" : "sidebar.canopy.saved")}
     </p>
@@ -473,6 +511,7 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
           retry={origin ? () => {
             if (launch === "starting") return;
             setLaunch("idle");
+            setInstaller("idle");
             setStatus("checking");
           } : undefined}
         />

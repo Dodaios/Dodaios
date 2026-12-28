@@ -584,3 +584,54 @@ def test_same_size_edit_to_staged_bytes_never_becomes_an_executable(
     monkeypatch.setattr(canopy_download.os, "fsync", tamper)
     assert _client().post(_PATH).status_code == 409
     assert not list(user_dirs.downloads_dir().iterdir())
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_interactive_canopy_install(
+    source: Path, monkeypatch: pytest.MonkeyPatch, platform: str,
+) -> None:
+    from dodaios.ui.web import canopy_installer
+
+    monkeypatch.setattr(downloads_routes, "detect_platform", lambda: platform)
+    endpoint = _PATH + "/install"
+    client = _client()
+    mac = platform == "darwin"
+    package = source.with_name("Canopy.pkg" if mac else "Canopy.deb")
+    package.write_bytes(b"test")
+    calls = []
+    selection = ""
+    metadata = "other"
+
+    def run(*args: str, picker: bool = False) -> str:
+        calls.append(args)
+        if picker:
+            return selection
+        return metadata
+
+    monkeypatch.setattr(canopy_installer, "_run", run)
+    assert _client(native=False).post(endpoint).status_code == 404
+    assert _client(peer="192.0.2.1").post(endpoint).status_code == 403
+    assert client.post(endpoint, headers={"sec-fetch-site": "cross-site"}).status_code == 403
+    assert client.post(endpoint, json={"path": str(package)}).status_code == 400
+    assert client.post(endpoint + "?path=file").status_code == 400
+    assert not calls
+    assert client.post(endpoint).json() == {"opened": False}
+    assert len(calls) == 1
+    selection = str(source)
+    assert client.post(endpoint).status_code == 409
+    assert len(calls) == 2
+    selection = str(package)
+    assert client.post(endpoint).status_code == 409
+    assert len(calls) == 4
+    metadata = (
+        '<pkg-info identifier="com.dodaios.canopy.station" '
+        'install-location="/Library/Dodaios/Canopy"/>'
+        if mac else "dodaios-canopy"
+    )
+    response = client.post(endpoint)
+    assert response.json() == {"opened": True}
+    assert response.headers["cache-control"] == "no-store"
+    assert calls[-1] == (
+        ("/usr/bin/open", "-b", "com.apple.installer", selection)
+        if mac else ("/usr/bin/xdg-open", selection)
+    )
