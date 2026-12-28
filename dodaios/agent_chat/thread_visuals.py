@@ -72,8 +72,8 @@ def draws_visuals(session: Any) -> bool:
     return bool(kit_for(str(getattr(session, "surface", "") or "agent")).turn_prompts)
 
 
-def tell_claude_code(argv: list[str], session: Any) -> None:
-    """Add the guide to a Claude Code thread's system prompt, in place.
+def tell_claude_code(argv: list[str], session: Any, guide: str = VISUALS_GUIDE) -> None:
+    """Add ``guide`` to a Claude Code thread's system prompt, in place.
 
     The planner may already append text (the Dodaios tools' preamble); the
     guide joins it, since the flag counts once. A turn whose prompt comes from
@@ -83,10 +83,10 @@ def tell_claude_code(argv: list[str], session: Any) -> None:
         return
     if _APPEND_FLAG in argv:
         at = argv.index(_APPEND_FLAG) + 1
-        if at < len(argv) and VISUALS_GUIDE not in argv[at]:
-            argv[at] = f"{argv[at]} {VISUALS_GUIDE}"
+        if at < len(argv) and guide not in argv[at]:
+            argv[at] = f"{argv[at]} {guide}"
         return
-    argv += [_APPEND_FLAG, VISUALS_GUIDE]
+    argv += [_APPEND_FLAG, guide]
 
 
 __all__ = ["VISUALS_GUIDE", "VISUAL_FENCES", "VISUAL_TOKENS", "draws_visuals", "tell_claude_code"]

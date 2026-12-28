@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 
 import type { ComposerChipFieldHandle } from "@/components/agentchat/ComposerChipField";
 import { fetchTypeahead, type AgentChatSurface } from "@/lib/agentChatApi";
-import { searchTools } from "@/components/agentchat/toolChoices";
+import { searchTools, type ToolChoice } from "@/components/agentchat/toolChoices";
 import { nodeChipLabel } from "@/components/nodes/NodeRequestChip";
 import { NODE_TYPES, type NodeType } from "@/components/nodes/nodeModel";
-import { loadLocaleChunk, translate } from "@/i18n";
+import { loadDeferredLocalePartition, loadLocaleChunk, translate } from "@/i18n";
 import {
   activeToken,
   applyPick,
@@ -125,14 +125,15 @@ export function nodeTypeMentions(query: string): TypeaheadItem[] {
 }
 
 async function jarvisMentions(seat: Seat, query: string, signal: AbortSignal): Promise<TypeaheadItem[]> {
-  const [, agents, tools] = await Promise.allSettled([
-    // The curated tools' plain names (browseToolRows) live in this chunk.
-    loadLocaleChunk("chat_tools"),
+  const [agents, tools] = await Promise.allSettled([
     fetchTypeahead({ surface: seat.surface, provider: seat.provider, cwd: seat.cwd, trigger: "@", q: query }, signal),
     searchTools(
       { provider: seat.provider, model: seat.model ?? "", cwd: seat.cwd, stance: seat.stance ?? "ask", q: query },
       signal,
     ),
+    // The curated tools' plain names (browseToolRows) live in this chunk, the node types' in the partition.
+    loadLocaleChunk("chat_tools"),
+    seat.nodes ? loadDeferredLocalePartition("workspace") : undefined,
   ]);
   if (signal.aborted) throw new DOMException("aborted", "AbortError");
   if (agents.status === "rejected" && tools.status === "rejected") throw agents.reason;
@@ -218,6 +219,8 @@ export function useComposerTypeahead(
   fieldRef?: RefObject<ComposerChipFieldHandle | null>,
   /** A node type was picked from the `@` list: set its chip. */
   onNodeType?: (type: NodeType) => void,
+  /** A catalog tool was picked in a plain text box, which cannot hold its chip. */
+  onChoice?: (choice: ToolChoice) => void,
 ): ComposerTypeahead {
   const [token, setToken] = useState<ActiveToken | null>(null);
   const [fetched, setFetched] = useState<{ key: string; items: TypeaheadItem[] } | null>(null);
@@ -545,6 +548,8 @@ export function useComposerTypeahead(
         const choices = field.getDraft().choices;
         const chosen = item.choice;
         field.hydrate(applied.text, chosen && !choices.some((c) => c.id === chosen.id) ? [...choices, chosen] : choices);
+      } else if (item.choice) {
+        onChoice?.(item.choice);
       }
       dismissedStart.current = null;
       setToken(null);
@@ -559,7 +564,7 @@ export function useComposerTypeahead(
         if (item.kind === "folder") refresh();
       });
     },
-    [token, textareaRef, fieldRef, value, setValue, refresh, onNodeType],
+    [token, textareaRef, fieldRef, value, setValue, refresh, onNodeType, onChoice],
   );
 
   const open = Boolean(token) && (effectiveLoading || items.length > 0 || query.length > 0);

@@ -12,6 +12,7 @@ import { fetchFileDiff, type DiffHunk } from "./explorerApi";
 import { DiffView, type DiffReviewConfig } from "./DiffView";
 import { FileTypeIcon } from "./FileTypeIcon";
 import type { ReviewRow } from "./reviewModel";
+import { fetchTurnFileDiff } from "../../threads/turnFileDiff";
 
 export function Counts({ added, removed }: { added: number | null; removed: number | null }) {
   if (added === null && removed === null) return null;
@@ -28,8 +29,11 @@ interface Preview {
   error?: boolean;
 }
 
-function usePreview(row: ReviewRow, refresh: number) {
+function usePreview(row: ReviewRow, session: string | null, refresh: number) {
   const { project, path } = row;
+  const kept = useRef(row.recorded);
+  if (JSON.stringify(kept.current) !== JSON.stringify(row.recorded)) kept.current = row.recorded;
+  const recordedByGit = kept.current;
   // Project polls recreate the row while immutable tool diffs retain identity.
   const recorded = useRef(row.edits);
   if (!row.edits || recorded.current?.length !== row.edits.length
@@ -39,7 +43,18 @@ function usePreview(row: ReviewRow, refresh: number) {
   useEffect(() => {
     let live = true;
     async function read() {
-      if (edits) {
+      if (recordedByGit && session) {
+        try {
+          const diffs = await Promise.all(recordedByGit.map((change) => fetchTurnFileDiff(session, change)));
+          if (live) setPreview({
+            hunks: [...(edits ?? []).flatMap((edit) => editHunks(edit, null)), ...diffs.flatMap((diff) => diff.hunks)],
+            binary: diffs.some((diff) => diff.binary),
+            truncated: diffs.some((diff) => diff.truncated),
+          });
+        } catch {
+          if (live) setPreview({ hunks: [], error: true });
+        }
+      } else if (edits) {
         // Recorded edits are immutable. Current text can supply missing line
         // numbers when a hunk still matches, never replace an older turn.
         const fallback = edits.flatMap((edit) => editHunks(edit, null));
@@ -63,7 +78,7 @@ function usePreview(row: ReviewRow, refresh: number) {
     }
     void read();
     return () => { live = false; };
-  }, [project?.id, path, edits, refresh, row.added, row.removed, row.status]);
+  }, [project?.id, path, edits, recordedByGit, session, refresh, row.added, row.removed, row.status]);
   return preview;
 }
 
@@ -122,7 +137,7 @@ interface Display {
 
 function PreviewBody({ row, session, wrap, split, refresh, full, showFull, anchor }: Display) {
   const t = useT();
-  const reading = usePreview(row, refresh);
+  const reading = usePreview(row, session, refresh);
   const text = useFullText(row, full, refresh);
   // `expandFullFileHunks` hands the hunks back unchanged when they cannot be placed in the file.
   const whole = useMemo(() => {

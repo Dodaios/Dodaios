@@ -2,7 +2,7 @@
 
 from math import ceil, cos, hypot, pi, sin, tau
 
-from pavement import Network
+from pavement import Network, joint
 from redwood_blocks import BRIDGES, LANDINGS, LOTS, Setbacks, avenue, links
 from redwood_land import UP, frames, heading, resample, strip, v
 from redwood_survey import PIER, QUAY, STATIONS, WALK, bridge_level, elevation
@@ -11,6 +11,8 @@ from stations_kit import xf
 
 # Pale cedar outside, then a dark drain, on both sides of every walk.
 KERB = ((0.056, "beam"), (0.087, "slate"))
+SIDES = ("South", "East", "North", "West")
+COURTS = ("South court", "East court", "West court", "North court")
 
 
 def curve(controls):
@@ -175,9 +177,10 @@ def bridge(b, pts, suspension):
     for i in (0, length):
         p, t, n = path[i]
         z = elevation(p.x, p.y)
+        # Stop well below the walk that ends above the inner half.
         b.box(
-            p - UP * ((p.z - z) * 0.5 + 0.341),
-            (1.217, 2 * w - 0.18, p.z - z + 0.681),
+            p - UP * ((p.z - z) * 0.5 + 0.371),
+            (1.217, 2 * w - 0.18, p.z - z + 0.621),
             "guide",
             rot=heading(t),
         )
@@ -256,40 +259,55 @@ def pavement(routes, streets, lanes, steps):
     """Every walk of the town in one plane, main routes before their branches."""
     town = Network()
     edge = sum(w for w, _ in KERB)
-    for pts, w in routes[:4]:
+    for court, (pts, w) in zip(COURTS, routes, strict=False):
         # The four courts keep their split stone. Only the kerb runs round them.
         start, end = pts[0], pts[-1]
         t = (end - start).normalized()
-        town.path((start - t * edge, end + t * edge), w + edge, None)
-        for p, side in ((start, -1), (end, 1)):
+        town.path((start - t * edge, end + t * edge), w + edge + 0.012, None, court)
+        for p, side, name in (
+            (start, -1, f"Creek bridge at {court}"),
+            (end, 1, f"Pavilion at {court}"),
+        ):
             if side < 0 or p.y > -40:
                 q = p + t * side * edge
-                town.void(q.x, q.y, 2 * edge, 2 * w + 1, (t.x, t.y))
-    for pts, w, key in streets:
-        town.path(pts, w, key, loop=True)
-    town.path(*routes[4], "dune")
-    for pts, w in lanes:
-        town.path(pts, w, "chalk")
+                town.void(q.x, q.y, 2 * edge, 2 * w + 1, name, (t.x, t.y), 2 * w)
+    for pts, w, key, name in streets:
+        town.path(pts, w, key, name, loop=True)
+    town.path(*routes[4], "dune", "Woodland loop")
+    for j, (pts, w) in enumerate(lanes):
+        town.path(pts, w, "chalk", f"Walkway {j}")
     away, length, width, corner = FORECOURT
     for j, (x, y) in enumerate(STATIONS):
         c, s = ((1, 0), (0, 1), (-1, 0), (0, -1))[j]
-        town.slab(x - s * away, y + c * away, length, width, "dune", corner, (c, s))
-    for pts, lot in zip(steps, LOTS, strict=True):
-        town.path(pts, 1.21, "dune")
-        x, y = lot.door(-1)
-        town.void(x, y, 2, 3.4, (sin(lot.yaw), -cos(lot.yaw)))
+        place = (x - s * away, y + c * away, length, width)
+        name = f"{SIDES[j]} station"
+        town.slab(*place, "dune", name, corner, (c, s))
+    for j, (pts, lot) in enumerate(zip(steps, LOTS, strict=True)):
+        name = f"{lot.style.capitalize()} {j}"
+        town.path(pts, 1.21, "dune", name)
+        # Lap 4 cm over the bevelled rim of the building base.
+        x, y = lot.door(-1.04)
+        out = (sin(lot.yaw), -cos(lot.yaw))
+        town.void(x, y, 2, 3.4, f"Door of {name}", out, 2.42)
     # Each deck continues a short spur, so it opens into the walk without a lip.
-    for x, y, u, t, half in (
-        (PIER, QUAY, 0, -1, 1.874),
-        *(
-            (a, b, x - a, y - b, 1.79 if j else 2.04)
-            for j, ((a, b), (x, y), _) in enumerate(BRIDGES)
+    decks = ("Marsh landing", "South bridge", "Tern bridge")
+    for name, (x, y, u, t, half) in zip(
+        decks,
+        (
+            (PIER, QUAY, 0, -1, 1.874),
+            *(
+                (a, b, x - a, y - b, 1.79 if j else 2.04)
+                for j, ((a, b), (x, y), _) in enumerate(BRIDGES)
+            ),
         ),
+        strict=True,
     ):
         n = hypot(u, t)
         u, t = u / n, t / n
-        town.path(((x - u * 4, y - t * 4), (x + u, y + t)), half, "dune")
-        town.void(x + u, y + t, 2, 2 * half + 1, (u, t))
+        town.path(
+            ((x - u * 4, y - t * 4), (x + u, y + t)), half, "dune", f"{name} spur"
+        )
+        town.void(x + u, y + t, 2, 2 * half + 1, f"{name} deck", (u, t), 2 * half)
     return town
 
 
@@ -306,7 +324,8 @@ def promenades(site, routes):
         route = "Shore" if outer else "Civic"
         for index, pt in enumerate(pts):
             site.anchor(f"{route}_{index:03}", xf((pt.x, pt.y, WALK)))
-        streets.append((pts, w, "dune" if outer else "cloud"))
+        name = "Shore walk" if outer else "Civic avenue"
+        streets.append((pts, w, "dune" if outer else "cloud", name))
         paths.append((resample(pts, 640, True), w))
     for j, knots in enumerate(links()):
         paths.append((curve(knots), 1.52 if j else 1.344))
@@ -345,4 +364,6 @@ def promenades(site, routes):
             xf(),
             lambda mesh: lookout(mesh, LANDINGS[j], z, j == 1),
         )
+        name = "Signal tower" if j else "Heron point"
+        joint(f"Bridge end at {name}", *b, z, (b[0] - a[0], b[1] - a[1]), 3.6)
     return reserve

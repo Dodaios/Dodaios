@@ -544,7 +544,11 @@ def _api_system_prompt(
         if kit_for(session.surface).turn_prompts:
             from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
             from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
-            from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
+            from dodaios.agent_chat.turn_prompts import (
+                ASK_PROTOCOL,
+                NEXT_PROTOCOL,
+                PROGRESS_GUIDE,
+            )
             from dodaios.briefs import standing
 
             system += (
@@ -552,6 +556,8 @@ def _api_system_prompt(
                 + PROGRESS_GUIDE.strip()
                 + "\n\n"
                 + ASK_PROTOCOL.strip()
+                + "\n\n"
+                + NEXT_PROTOCOL
                 + "\n\n"
                 + VISUALS_GUIDE
                 + "\n\n"

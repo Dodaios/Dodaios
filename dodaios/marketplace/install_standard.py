@@ -5,9 +5,9 @@ CLI / npx / Prompt pattern the comparable stores converged on, adapted to a
 Python app):
 
 - ``cli``    — the curated one-liner for a machine that already has the CLI:
-               ``jarvis marketplace install <name>``.
+               ``dodaios marketplace install <name>``.
 - ``runner`` — the zero-install equivalent of ``npx``: ``uvx`` resolves the
-               published ``personal-jarvis`` package into a throwaway
+               published ``dodaios`` package into a throwaway
                environment and runs the same curated command, so the line
                works on a machine that never ran ``pip install``.
 - ``prompt`` — a plain-language sentence to paste at the assistant, which
@@ -51,9 +51,9 @@ def install_block(name: str, kind: EntryKind) -> InstallBlock | None:
     """
     if not _NAME_RE.fullmatch(name) or ".." in name:
         return None
-    cli = f"jarvis marketplace install {name}"
+    cli = f"dodaios marketplace install {name}"
     return {
         "cli": cli,
-        "runner": f"uvx --from personal-jarvis {cli}",
+        "runner": f"uvx --from dodaios {cli}",
         "prompt": f'Install the "{name}" {kind} from the community marketplace.',
     }

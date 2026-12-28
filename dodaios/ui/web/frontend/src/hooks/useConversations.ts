@@ -48,6 +48,67 @@ function waitForVoiceIdle(): Promise<void> {
   });
 }
 
+/** Return to the running call without resuming an archive over its live state. */
+export function reopenLiveConversation(id: string): boolean {
+  const home = useHomeStore.getState();
+  const voiceState = useEventStore.getState().voiceState;
+  if (
+    !home.liveSessionId
+    || home.voiceSwitchStopping
+    || !["listening", "thinking", "speaking", "paused", "connecting"].includes(voiceState)
+    || (id !== home.liveSessionId && id !== home.liveConversationId)
+  ) return false;
+  // A previous archive read must not overwrite the call after this click.
+  ++selectionGeneration;
+  useEventStore.getState().setActiveConversation("voice", id);
+  useHomeStore.setState({ voiceSelectionPending: false, freshVoicePending: false });
+  return true;
+}
+
+/**
+ * Make a conversation the active one and resume it on the backend (the
+ * brain is seeded with it, so the next typed OR spoken turn continues it).
+ * Resolves to the stored messages — empty when the backend had none or
+ * could not be reached — so a caller can show them elsewhere too. A superseded
+ * selection returns null so callers leave the newer transcript alone.
+ */
+export async function openConversation(kind: ConversationKind, id: string): Promise<ChatMessage[] | null> {
+  const generation = ++selectionGeneration;
+  useHomeStore.setState({ voiceSelectionPending: kind === "voice", freshVoicePending: false });
+  useEventStore.getState().setActiveConversation(kind, id);
+  let messages: ChatMessage[] = [];
+  let traces = {};
+  try {
+    if (kind === "voice" && ["listening", "thinking", "speaking", "paused", "connecting"].includes(useEventStore.getState().voiceState)) {
+      useHomeStore.setState({ voiceSwitchStopping: true });
+      try {
+        await requestVoiceHangup();
+        await waitForVoiceIdle();
+      } finally {
+        useHomeStore.setState({ voiceSwitchStopping: false });
+      }
+    }
+    const selected = useEventStore.getState();
+    if (generation !== selectionGeneration || selected.activeKind !== kind || selected.activeThreadId !== id) return null;
+    const detail = await resumeConversation(kind, id);
+    messages = detailToMessages(detail);
+    traces = detailToTraces(detail);
+  } catch (error) {
+    if (generation === selectionGeneration) {
+      useEventStore.getState().pushToast("error", error instanceof Error ? error.message : translate("sidebar.open_conversation_failed"));
+    }
+  } finally {
+    if (generation === selectionGeneration) useHomeStore.setState({ voiceSelectionPending: false });
+  }
+  // The stored traces replace the previous conversation's, so a reply
+  // in the new thread never wears the steps of an old one.
+  const active = useEventStore.getState();
+  if (generation !== selectionGeneration || active.activeKind !== kind || active.activeThreadId !== id) return null;
+  active.seedThinkingTraces(traces);
+  active.setMessages(messages);
+  return messages;
+}
+
 /**
  * The unified chat history (text threads + voice sessions) and the three
  * things anyone does with it: open one, start a new one, delete one.
@@ -79,70 +140,6 @@ export function useConversations({ poll = false }: { poll?: boolean } = {}) {
     // in-flight read also prevents its pre-event snapshot replacing fresh data.
   }, [poll, voiceEvent]);
   useHistoryPolling(refresh, poll);
-
-  /** Return to the running call without resuming an archive over its live state. */
-  const reopenLiveConversation = useCallback((id: string): boolean => {
-    const home = useHomeStore.getState();
-    const voiceState = useEventStore.getState().voiceState;
-    if (
-      !home.liveSessionId
-      || home.voiceSwitchStopping
-      || !["listening", "thinking", "speaking", "paused", "connecting"].includes(voiceState)
-      || (id !== home.liveSessionId && id !== home.liveConversationId)
-    ) return false;
-    // A previous archive read must not overwrite the call after this click.
-    ++selectionGeneration;
-    setActiveConversation("voice", id);
-    useHomeStore.setState({ voiceSelectionPending: false, freshVoicePending: false });
-    return true;
-  }, [setActiveConversation]);
-
-  /**
-   * Make a conversation the active one and resume it on the backend (the
-   * brain is seeded with it, so the next typed OR spoken turn continues it).
-   * Resolves to the stored messages — empty when the backend had none or
-   * could not be reached — so a caller can show them elsewhere too. A superseded
-   * selection returns null so callers leave the newer transcript alone.
-   */
-  const openConversation = useCallback(
-    async (kind: ConversationKind, id: string): Promise<ChatMessage[] | null> => {
-      const generation = ++selectionGeneration;
-      useHomeStore.setState({ voiceSelectionPending: kind === "voice", freshVoicePending: false });
-      setActiveConversation(kind, id);
-      let messages: ChatMessage[] = [];
-      let traces = {};
-      try {
-        if (kind === "voice" && ["listening", "thinking", "speaking", "paused", "connecting"].includes(useEventStore.getState().voiceState)) {
-          useHomeStore.setState({ voiceSwitchStopping: true });
-          try {
-            await requestVoiceHangup();
-            await waitForVoiceIdle();
-          } finally {
-            useHomeStore.setState({ voiceSwitchStopping: false });
-          }
-        }
-        const selected = useEventStore.getState();
-        if (generation !== selectionGeneration || selected.activeKind !== kind || selected.activeThreadId !== id) return null;
-        const detail = await resumeConversation(kind, id);
-        messages = detailToMessages(detail);
-        traces = detailToTraces(detail);
-      } catch (error) {
-        if (generation === selectionGeneration) {
-          useEventStore.getState().pushToast("error", error instanceof Error ? error.message : translate("sidebar.open_conversation_failed"));
-        }
-      } finally {
-        if (generation === selectionGeneration) useHomeStore.setState({ voiceSelectionPending: false });
-      }
-      // The stored traces replace the previous conversation's, so a reply
-      // in the new thread never wears the steps of an old one.
-      const active = useEventStore.getState();
-      if (generation !== selectionGeneration || active.activeKind !== kind || active.activeThreadId !== id) return null;
-      seedThinkingTraces(traces);
-      setMessages(messages);
-      return messages;
-    },
-    [seedThinkingTraces, setActiveConversation, setMessages],
-  );
 
   const newChat = useCallback(() => resetTextConversation(), []);
 

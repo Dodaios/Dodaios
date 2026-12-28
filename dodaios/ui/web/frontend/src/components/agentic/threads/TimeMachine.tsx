@@ -9,9 +9,9 @@ import { changeApi, type Changes, type ChangeFile, type Conflict, type Review } 
 import { cn } from "@/lib/utils";
 import { RevertTurnButton, TurnDiffButton } from "./threadMessageActions";
 
-type Props = { sessionId: string; turn: TurnItem; disabled?: boolean };
+type Props = { sessionId: string; turn: TurnItem; disabled?: boolean; /** The changed-files card's plain "Undo". */ asUndo?: boolean };
 
-export function TimeMachine({ sessionId, turn, disabled }: Props) {
+export function TimeMachine({ sessionId, turn, disabled, asUndo }: Props) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [writing, setWriting] = useState(false);
@@ -24,8 +24,10 @@ export function TimeMachine({ sessionId, turn, disabled }: Props) {
     className="p-1 text-muted-foreground/60"><History className="h-3.5 w-3.5" /></span>;
   return <Dialog.Root open={open} onOpenChange={(value) => { if (!writing) setOpen(value); }}>
     <Dialog.Trigger asChild>
-      <button type="button" className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-foreground-secondary hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
-        data-testid="turn-time-machine"><History className="h-3.5 w-3.5" />{t("thread_turn.time_title")}</button>
+      {asUndo ? <button type="button" data-testid="thread-changed-files-undo"
+        className="shrink-0 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t("thread_turn.undo")}</button>
+        : <button type="button" className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-foreground-secondary hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
+          data-testid="turn-time-machine"><History className="h-3.5 w-3.5" />{t("thread_turn.time_title")}</button>}
     </Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim/50 backdrop-blur-[2px]" />

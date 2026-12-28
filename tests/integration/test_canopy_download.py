@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import socket
 import stat
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -19,6 +20,7 @@ from dodaios.ui.web import (
     canopy_download,
     canopy_start,
     canopy_unix,
+    canopy_update,
     downloads_routes,
     missions_auth,
     peer_owner,
@@ -52,6 +54,7 @@ def installed(source: Path, monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     pin = hashlib.sha256("\n".join(rows).encode("ascii")).hexdigest()
     monkeypatch.setattr(canopy_start, "CANOPY_ACTIVE_SHA256", pin)
     monkeypatch.setattr(canopy_start, "_process", None)
+    monkeypatch.setattr(canopy_start, "_answers", lambda: False)
     calls = []
 
     def spawn(args: list[str], **kwargs: object) -> object:
@@ -99,9 +102,22 @@ def test_starts_only_the_current_installed_station(
     assert "CANOPY_TEST_PRIVATE" not in kwargs["env"]
     assert "PYTHONPATH" not in kwargs["env"]
     assert kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+    assert kwargs["env"]["CANOPY_ARRIVAL"] == "1"
     assert kwargs["cwd"] == source.parent
     assert "shell" not in kwargs
     assert not user_dirs.downloads_dir().exists()
+
+
+def test_joins_a_station_that_outlived_the_app(
+    installed: list[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.undo()
+    monkeypatch.setattr(canopy_start, "_process", None)
+    with socket.create_server(("127.0.0.1", 0)) as station:
+        monkeypatch.setattr(canopy_start, "_PORT", station.getsockname()[1])
+        canopy_start.start_installed_studio("win32")
+    assert not installed
+    assert not canopy_start._answers()
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
@@ -206,6 +222,7 @@ def test_start_rejects_linked_station_even_if_bytes_match(
         "_KESTREL_FLIGHT_SHA256",
         "_KESTREL_INTERIOR_SHA256",
         "_KESTREL_060_SHA256",
+        "_DESKS_SHA256",
     ],
 )
 def test_earlier_station_keeps_its_own_game_inventory(
@@ -246,6 +263,28 @@ def test_previous_pinned_release_still_opens_but_mixed_files_do_not(
     (source.parent / "Portal" / "canopy.js").write_bytes(b"Files from another build")
     assert _client().post(_PATH + "/start").status_code == 409
     assert len(installed) == 1
+
+
+def test_update_is_a_local_desktop_action_and_reports_its_outcome(
+    source: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    update = _PATH + "/update"
+    outcome: list[object] = ["updated", ValueError("Unverified campus package")]
+
+    def run() -> str:
+        result = outcome.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return str(result)
+
+    monkeypatch.setattr(canopy_update, "update_installed_studio", run)
+    assert _client(native=False).post(update).status_code == 404
+    assert _client(peer="192.0.2.1").post(update).status_code == 403
+    assert _client().post(update, json={"path": "untrusted"}).status_code == 400
+    assert len(outcome) == 2
+    reply = _client().post(update)
+    assert reply.status_code == 200 and reply.json() == {"state": "updated"}
+    assert _client().post(update).status_code == 409
 
 
 def test_missing_application_never_runs_setup(installed: list[tuple], source: Path) -> None:

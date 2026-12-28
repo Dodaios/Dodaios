@@ -96,20 +96,19 @@ void Freight::Surface(const Film& Camera)
             const int X = Sight::Cell(Item.Anchor.X), Y = Sight::Cell(Item.Anchor.Y);
             for (int I = FMath::Max(-Sight::Bound, X - 3); I <= FMath::Min(Sight::Bound - 1, X + 3); ++I)
                 for (int K = FMath::Max(-Sight::Bound, Y - 3); K <= FMath::Min(Sight::Bound - 1, Y + 3); ++K)
-                    if (const auto* Bin = Wall->Bins.Find(Sight::Key(I, K)))
-                        for (const int32 Index : *Bin)
-                        {
-                            bool Seen;
-                            Used.Add(Index, &Seen);
-                            if (Seen)
-                                continue;
-                            const auto& Face = Wall->Geometry[Index];
-                            if (Face.Water)
-                                continue;
-                            Indices.Add(Points.Add(V(Face.Origin)));
-                            Indices.Add(Points.Add(V(Face.Origin + Face.One)));
-                            Indices.Add(Points.Add(V(Face.Origin + Face.Two)));
-                        }
+                    for (const int32 Index : Wall->Bins[Sight::Key(I, K)])
+                    {
+                        bool Seen;
+                        Used.Add(Index, &Seen);
+                        if (Seen)
+                            continue;
+                        const auto& Face = Wall->Geometry[Index];
+                        if (Face.Water)
+                            continue;
+                        Indices.Add(Points.Add(V(Face.Origin)));
+                        Indices.Add(Points.Add(V(Face.Origin + Face.One)));
+                        Indices.Add(Points.Add(V(Face.Origin + Face.Two)));
+                    }
         }
     }
     Floor->CreateMeshSection(0, Points, Indices, {}, {}, TArray<FColor>(), {}, true);

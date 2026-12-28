@@ -146,6 +146,52 @@ describe("ThreadComposer", () => {
     expect(box.value).toBe("");
   });
 
+  describe("with the agent's suggested next message", () => {
+    const suggest = (store: ReturnType<typeof mount>["store"], more: Partial<typeof EMPTY_TIMELINE> = {}) =>
+      act(() => store.setState({ timeline: { ...EMPTY_TIMELINE, promptSuggestion: "run the tests", ...more } }));
+
+    it.each(["Tab", "ArrowRight"])("offers it greyed, takes it with %s unsent, and sends it on Enter", async (key) => {
+      const { store, box, send } = mount();
+      suggest(store);
+      expect(screen.getByTestId("thread-suggestion").textContent).toContain("run the tests");
+      expect(box.placeholder).toContain("run the tests");
+      expect(box.value).toBe("");
+
+      expect(fireEvent.keyDown(box, { key })).toBe(false);
+      expect(box.value).toBe("run the tests");
+      expect(screen.queryByTestId("thread-suggestion")).toBeNull();
+      expect(send).not.toHaveBeenCalled();
+      fireEvent.keyDown(box, { key: "Enter" });
+      await waitFor(() => expect(send).toHaveBeenCalledOnce());
+      expect(send.mock.calls[0][0]).toBe("run the tests");
+    });
+
+    it("hides while something is typed, and Escape gives Tab back to the page", () => {
+      const { store, box, write } = mount();
+      suggest(store);
+      write("a");
+      expect(screen.queryByTestId("thread-suggestion")).toBeNull();
+      expect(fireEvent.keyDown(box, { key: "Tab" })).toBe(true);
+      write("");
+      expect(screen.queryByTestId("thread-suggestion")).not.toBeNull();
+      expect(fireEvent.keyDown(box, { key: "Tab", shiftKey: true })).toBe(true);
+      fireEvent.keyDown(box, { key: "Escape" });
+      expect(screen.queryByTestId("thread-suggestion")).toBeNull();
+      expect(fireEvent.keyDown(box, { key: "Tab" })).toBe(true);
+      expect(box.value).toBe("");
+    });
+
+    it("is taken by its key hint, and not offered while the agent works", () => {
+      const { store, box } = mount();
+      suggest(store);
+      fireEvent.click(screen.getByRole("button", { name: "Use the suggested message" }));
+      expect(box.value).toBe("run the tests");
+      fireEvent.change(box, { target: { value: "" } });
+      act(() => store.setState({ busy: true }));
+      expect(screen.queryByTestId("thread-suggestion")).toBeNull();
+    });
+  });
+
   it("keeps a separate unsent draft when switching threads", () => {
     const { box, write, show, threadKey } = mount();
     write("First draft");

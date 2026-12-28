@@ -1,8 +1,10 @@
 import { create } from "zustand";
 
 import { setReloadHold } from "@/lib/reloadHold";
+import { panelWorkspace } from "@/store/ideChat";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
-import type { LineEnding, TextEncoding } from "@/components/agentic/editor/editorApi";
+import { notePlace, registerPlacePart } from "@/store/viewHistory";
+import { fetchFileVersion, type LineEnding, type TextEncoding } from "@/components/agentic/editor/editorApi";
 import { prefetchWorkspaceFile } from "@/components/agentic/editor/filePrefetch";
 import type { ViewKind } from "@/components/agentic/editor/fileKinds";
 
@@ -689,4 +691,44 @@ useCodeEditorStore.subscribe((state) => {
     "code-editor",
     Object.values(state.files).some((file) => file.dirty),
   );
+});
+
+/** The file the editor shows over the coding view, for Back; null while it is hidden. */
+type EditorPlace = (Pick<EditorTab, "key" | "workspaceId" | "path" | "mode" | "group"> & { base?: DiffBase }) | null;
+
+registerPlacePart<EditorPlace>({
+  name: "ide-editor",
+  window: "agentic-ide",
+  read: () => {
+    const { visible, active, tabs, diffBases } = useCodeEditorStore.getState();
+    const workspaceId = visible ? panelWorkspace()?.id : undefined;
+    const tab = workspaceId ? tabs.find((entry) => entry.key === active[workspaceId]) : undefined;
+    if (!tab) return null;
+    const { key, path, mode, group } = tab;
+    return { key, workspaceId: tab.workspaceId, path, mode, group, base: mode === "diff" ? diffBases[tab.fileKey] : undefined };
+  },
+  key: (file) => (file ? `${file.key} ${file.base?.ref ?? ""}` : ""),
+  // Side by side, a press in the other group only moves the keyboard.
+  sameStep: (from, to) => {
+    if (!from || !to || from.workspaceId !== to.workspaceId || from.group === to.group) return false;
+    const shown = groupsOf(useCodeEditorStore.getState(), to.workspaceId).map((group) => group.active?.key);
+    return shown.includes(from.key) && shown.includes(to.key);
+  },
+  gone: async (file) => {
+    if (!file) return false;
+    const { files } = useCodeEditorStore.getState();
+    const open = files[fileKeyOf(file.workspaceId, file.path)];
+    // An open tab keeps its text even when the file was deleted; a diff shows a deleted file too.
+    if (open || file.mode === "diff") return false;
+    return (await fetchFileVersion(file.workspaceId, file.path)) === null;
+  },
+  show: (file) => {
+    const editor = useCodeEditorStore.getState();
+    if (!file) editor.setVisible(false);
+    else if (file.mode === "edit" && editor.tabs.some((tab) => tab.key === file.key)) editor.activate(file.key);
+    else editor.openFile(file.workspaceId, file.path, { mode: file.mode, base: file.base, group: file.group });
+  },
+});
+useCodeEditorStore.subscribe((state, previous) => {
+  if (state.visible !== previous.visible || state.active !== previous.active || state.diffBases !== previous.diffBases) notePlace();
 });

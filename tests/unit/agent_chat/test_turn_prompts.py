@@ -315,6 +315,8 @@ def test_every_cli_without_a_question_channel_learns_the_protocol(
     assert prompt == (
         turn_prompts.PROGRESS_GUIDE
         + turn_prompts.ASK_PROTOCOL
+        + turn_prompts.NEXT_PROTOCOL
+        + "\n\n"
         + VISUALS_GUIDE
         + "\n\n"
         + DRAFT_PROTOCOL

@@ -261,6 +261,19 @@ def _content_text(content: Any, *, include_reasoning: bool = False) -> str:
     return str(content.get("text") or "") if "text" in content else ""
 
 
+def _first_text_suggestion(suggestions: Any) -> str:
+    """The likeliest suggested prompt that is only text: all a composer can offer greyed."""
+    for row in suggestions if isinstance(suggestions, list) else []:
+        blocks = row.get("prompt") if isinstance(row, dict) else None
+        if isinstance(blocks, list) and all(
+            isinstance(block, dict) and block.get("type") == "text" for block in blocks
+        ):
+            text = _content_text(blocks).strip()
+            if text:
+                return text
+    return ""
+
+
 _ACP_DIFF_TEXT_CAP: Final[int] = 6_000
 _ACP_DIFF_PATCH_CAP: Final[int] = 16_000
 _ACP_DIFF_MAX_SOURCE_CHARS: Final[int] = 500_000
@@ -1076,12 +1089,9 @@ class AcpTurn:
             self._on_available_commands(update)
         elif kind == "session_info_update":
             self._on_session_info(update)
-        elif kind == "prompt_suggestion":
-            # Not in the protocol today: a runtime that predicts the person's
-            # next message sends it as an update of its own, read here so the
-            # composer shows it like any other runner's.
+        elif kind == "prompt_suggestions_update":
             suggestion = prompt_suggestion_event(
-                update.get("suggestion") or update.get("text"), self.turn_id
+                _first_text_suggestion(update.get("suggestions")), self.turn_id
             )
             if suggestion is not None:
                 await io.emit(suggestion)
@@ -1664,6 +1674,8 @@ def initialize_request(
             "clientCapabilities": {
                 "fs": {"readTextFile": False, "writeTextFile": False},
                 "terminal": False,
+                # An agent may only send its predicted next message when told so.
+                "session": {"promptSuggestions": {}},
             },
             "clientInfo": {"name": client_name, "version": client_version or "0"},
         },

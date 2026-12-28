@@ -1,14 +1,11 @@
 import type { CredentialKind, CredentialState, QuestionAnswerState, QuestionItem, QuestionKind, QuestionOption, QuestionState } from "./personCardTypes";
 export type { CredentialKind, CredentialState, QuestionAnswerState, QuestionItem, QuestionKind, QuestionOption, QuestionState } from "./personCardTypes";
 import { teamEventOf, type TeamEvent } from "./teamEvent";
-import { appendChatNotice, updateNetworkProbe, type NoticeItem } from "./chatNotice";
+import { appendChatNotice, endNetworkWait, type NoticeItem } from "./chatNotice";
 export type { NoticeItem } from "./chatNotice";
 import { isNodeInspectionReceipt } from "./nodeInspection";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
 import type { ChatControlState } from "@/lib/chatControlApi";
-import { hideAskBlocks } from "./askFence";
-import { hideDraftBlocks } from "./draftFence";
-import { hideMeetingPass } from "./meetingPass";
 import { receiptOf, type ToolReceipt } from "./toolReceipt";
 export type { ToolReceipt } from "./toolReceipt";
 import { callImage, clearFrame, previewFrame, type CallImage } from "./imageActivity";
@@ -20,7 +17,10 @@ import { userAttachments, withAttachedMemories, type UserAttachment } from "./us
 import { resultPreview, toolPreview, taskSnapshot, waitingAgentsFrom, type ActivityState, type ToolPreview, type WaitingAgent } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
 import { messageAuthor, parseReplyTo, type ReplyToMeta } from "./replyTo";
+import { parseTurnFiles, type TurnFiles } from "./turnFiles";
 import { foldSuggestion, type SuggestionState } from "./promptSuggestion";
+import { textBlock } from "./textBlock";
+import { afterLimit, limitOfTurn, resumeOfTurn, type AfterLimit, type TurnLimit } from "./turnLimit";
 
 export { parseReplyTo, userAttachments, type ReplyToMeta, type UserAttachment };
 
@@ -205,7 +205,7 @@ export type TurnBlock = TextBlock | ReasoningBlock | ToolBlock;
 
 export type TurnStatus = "running" | "done" | "cancelled" | "error";
 
-export interface UserItem {
+export interface UserItem extends AfterLimit {
   /**
    * Not typed by the person: "control" is a chat command's own turn,
    * "background" opens the result of an earlier request whose agents
@@ -255,7 +255,7 @@ export interface SetupStep {
 
 export type { WaitingAgent };
 
-export interface TurnItem extends ActivityState {
+export interface TurnItem extends ActivityState, TurnLimit {
   context?: ContextReading;
   permissionMode?: string;
   cwd?: string;
@@ -322,7 +322,10 @@ export interface TurnItem extends ActivityState {
   codingThreads?: CodingThreadRef[];
   /** Per-turn git checkpoint saved when this turn finished (`checkpoint_created`). */
   checkpoint?: { ref: string; commit: string; filesChanged: number; paired?: boolean };
+  /** What Git says the finished turn changed (`turn_files`), whichever way the agent wrote it. */
+  changedFiles?: TurnFiles;
 }
+
 
 /** A coding agent a turn started: its thread, and what the notice called it. */
 export interface CodingThreadRef {
@@ -574,14 +577,6 @@ function updateQuestion(
 }
 
 /** Attach a question to its tool row: the open ask call, else a row of its own. */
-/** A text block whose question block, if any, is hidden behind its card. */
-function textBlock(id: string, raw: string, tsMs?: number, phase?: "commentary"): TextBlock {
-  const text = hideMeetingPass(hideDraftBlocks(hideAskBlocks(raw)));
-  const at = tsMs ? { tsMs } : {};
-  const tag = phase ? { phase } : {};
-  return text === raw ? { kind: "text", id, text, ...at, ...tag } : { kind: "text", id, text, raw, ...at, ...tag };
-}
-
 /**
  * A new turn settles the cards the last one left waiting: an end-of-turn
  * question nobody answered and a plan nobody approved. The person moved on —
@@ -994,7 +989,6 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
   // A sub-agent's own step names the agent; it folds into that agent's conversation.
   const agentId = str(p.agent_id);
   switch (ev.kind) {
-    case "network_probe": return updateNetworkProbe(base, ev);
     case "agent_message": {
       const id = str(p.message_id);
       if (!id || base.items.some((item) => item.type === "internal" && item.id === id)) return base;
@@ -1045,7 +1039,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             type: "user",
             id: `u-${seq || ev.ts_ms}`,
             ...(p.origin === "control" ? { origin: "control" as const } : {}),
-            ...(p.origin === "background" ? { origin: "background" as const } : {}),
+            ...(p.origin === "background" ? { origin: "background" as const, ...afterLimit(base.items) } : {}),
             ...(messageAuthor(p.author) ? { author: messageAuthor(p.author) } : {}),
             ...(teamEventOf(str(p.text)) ? { teamEvent: teamEventOf(str(p.text)) } : {}),
             ...(replyTo ? { replyTo } : {}),
@@ -1576,7 +1570,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       if (existing?.type === "turn" && existing.durationMs !== null && !existing.provisional) return base;
       const status = str(p.status, "done") as TurnStatus;
       const provisional = p.provisional === true;
-      const finished = updateTurn(updateNetworkProbe(base, ev), turnId, (prior) => {
+      const finished = updateTurn(endNetworkWait(base, turnId), turnId, (prior) => {
         const turn = { ...prior };
         delete turn.provisional;
         if (provisional) turn.provisional = true;
@@ -1610,7 +1604,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           p.usage && typeof p.usage === "object" && Object.keys(p.usage as object).length > 0
             ? (p.usage as Record<string, unknown>)
             : turn.liveUsage,
-        costUsd: num(p.cost_usd),
+        costUsd: num(p.cost_usd), ...limitOfTurn(p),
         ...(typeof p.billed_via_key === "boolean" ? { billedViaKey: p.billed_via_key } : {}),
         // A runtime's own error event earlier in the turn stays its reason
         // when the end of the turn names none.
@@ -1849,6 +1843,13 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         ...turn,
         checkpoint: { ref, commit: str(p.commit), filesChanged: num(p.files_changed) ?? 0, paired: !!str(p.before) && !!str(p.workspace) },
       }));
+    }
+
+    case "limit_resume": return updateTurn(base, turnId, (turn) => ({ ...turn, ...resumeOfTurn(p) }));
+    case "turn_files": {
+      if (!turnId) return base;
+      const changedFiles = parseTurnFiles(p);
+      return updateTurn(base, turnId, (turn) => ({ ...turn, changedFiles }));
     }
 
     case "checkpoint_reverted": {

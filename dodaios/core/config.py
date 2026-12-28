@@ -2653,6 +2653,15 @@ class AgenticIdeConfig(ProviderFailoverConfigMixin, BaseModel):
         ),
     )
 
+    resume_after_limit: bool = Field(
+        default=False,
+        description=(
+            "When a usage limit stops a coding thread that you or Dodaios wrote to, "
+            "and the provider names the reset time, continue that thread by itself at "
+            "the reset. Off leaves it stopped until you press Continue on the failed turn."
+        ),
+    )
+
     model_fallback_chains: dict[str, list[str]] = Field(
         default_factory=dict,
         description=(

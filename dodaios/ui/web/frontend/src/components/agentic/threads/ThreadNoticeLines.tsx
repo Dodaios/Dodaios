@@ -46,6 +46,12 @@ export function ClearedLine() {
   return <p role="note" data-testid="thread-cleared" className="text-center text-xs text-muted-foreground">{t("thread_turn.cleared")}</p>;
 }
 
+/** Where the thread went on by itself after a usage limit reset (`limit_resume.py`): nobody typed that message. */
+export function ContinuedLine() {
+  const t = useT();
+  return <p role="note" data-testid="thread-continued" className="text-center text-xs text-muted-foreground">{t("thread_turn.limit_resume.continued")}</p>;
+}
+
 /** The `notice.kind` a move of the thread to another machine leaves (`thread_moves.py`). */
 export const THREAD_MOVED_KIND = "thread_moved";
 
@@ -173,11 +179,13 @@ export function ThreadMovedLine({ item }: { item: NoticeItem }) {
   );
 }
 
-export function networkWorkLog(network: NoticeItem[] = [], extras: { key: string; node: ReactNode }[] = []) {
+/** The wait a running turn is in now (it stands where the working line does), and its outages once the turn is over. */
+export function networkWorkLog(running: boolean, network: NoticeItem[] = [], extras: { key: string; node: ReactNode }[] = []) {
+  const last = network.at(-1);
   return {
-    offline: network.at(-1)?.kind === NETWORK_WAITING_KIND,
-    extraRows: network.length ? [...extras, ...network.map((notice) => ({
+    offline: running && last?.kind === NETWORK_WAITING_KIND ? last : null,
+    extraRows: running ? extras : [...extras, ...network.map((notice) => ({
       key: notice.id, node: <NetworkResumeLine item={notice} />,
-    }))] : extras,
+    }))],
   };
 }

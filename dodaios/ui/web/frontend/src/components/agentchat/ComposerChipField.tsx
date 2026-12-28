@@ -13,6 +13,7 @@ import { choiceLookup, choiceToken } from "./composerChips";
 import type { ToolChoice } from "./toolChoices";
 import { toolIdentity, toolIdentityStyle } from "./toolIdentity";
 import type { TokenSpan } from "./typeahead";
+import { usePromptSuggestion } from "./usePromptSuggestion";
 import "./toolIdentity.css";
 
 export interface ComposerDraft {
@@ -227,8 +228,9 @@ export const ComposerChipField = forwardRef<
     tokenSpans?: (text: string) => TokenSpan[];
     /**
      * A next message the agent proposes: drawn greyed while the box is empty,
-     * with `suggestionHint` (the key to press) behind it. Right Arrow writes it
-     * into the box as if typed; it is never sent by itself.
+     * with `suggestionHint` (the key to press) behind it. Tab or Right Arrow
+     * writes it into the box as if typed; it is never sent by itself. Escape
+     * waves it off, and Tab moves the focus again.
      */
     suggestion?: string;
     suggestionHint?: string;
@@ -237,7 +239,7 @@ export const ComposerChipField = forwardRef<
 >(function ComposerChipField(
   {
     placeholder,
-    suggestion,
+    suggestion: proposed,
     suggestionHint,
     disabled,
     autoFocus,
@@ -256,6 +258,7 @@ export const ComposerChipField = forwardRef<
   onDraftChangeRef.current = onDraftChange;
   const tokenSpansRef = useRef(tokenSpans);
   tokenSpansRef.current = tokenSpans;
+  const { suggestion, onSuggestionKey } = usePromptSuggestion(proposed);
   const suggestionRef = useRef(suggestion);
   suggestionRef.current = suggestion;
 
@@ -419,25 +422,23 @@ export const ComposerChipField = forwardRef<
     if (elRef.current) dropLeftoverBreak(elRef.current);
   }, [suggestion]);
 
-  /** Right Arrow in the empty box takes the suggestion: typed in, not sent. */
-  function acceptSuggestion(ev: KeyboardEvent<HTMLDivElement>): boolean {
+  function answerSuggestion(ev: KeyboardEvent<HTMLDivElement>): boolean {
     const root = elRef.current;
-    if (!root || !suggestion || ev.key !== "ArrowRight") return false;
-    if (ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey || ev.nativeEvent.isComposing) return false;
+    if (!root || !suggestion) return false;
     const draft = serialize(root);
     if (draft.text !== "" || draft.choices.length > 0) return false;
-    ev.preventDefault();
-    hydrateRoot(root, suggestion);
-    savedRange.current = rangeAtEnd(root).cloneRange();
-    const sel = root.ownerDocument.getSelection();
-    sel?.removeAllRanges();
-    sel?.addRange(savedRange.current);
-    emit();
-    return true;
+    return onSuggestionKey(ev, (text) => {
+      hydrateRoot(root, text);
+      savedRange.current = rangeAtEnd(root).cloneRange();
+      const sel = root.ownerDocument.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(savedRange.current);
+      emit();
+    });
   }
 
   function onKeyDown(ev: KeyboardEvent<HTMLDivElement>) {
-    if (acceptSuggestion(ev)) return;
+    if (answerSuggestion(ev)) return;
     if (onKeyDownProp?.(ev)) return;
     if (ev.defaultPrevented) return;
     if (ev.key === "Enter" && !ev.shiftKey) {
@@ -460,12 +461,12 @@ export const ComposerChipField = forwardRef<
       ref={elRef}
       role="textbox"
       aria-multiline="true"
-      aria-placeholder={suggestion ? `${suggestion} (${suggestionHint ?? "→"})` : placeholder}
+      aria-placeholder={suggestion ? `${suggestion} (${suggestionHint ?? "Tab"})` : placeholder}
       aria-disabled={disabled || undefined}
       contentEditable={!disabled}
       data-placeholder={placeholder}
       data-suggestion={suggestion || undefined}
-      data-suggestion-hint={suggestion ? (suggestionHint ?? "→") : undefined}
+      data-suggestion-hint={suggestion ? (suggestionHint ?? "Tab") : undefined}
       data-testid="composer-chip-field"
       data-jarvis-chat-input=""
       suppressContentEditableWarning

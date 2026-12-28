@@ -371,7 +371,7 @@ _HEADLESS_MSG = (
 )
 _NO_BACKEND_MSG = (
     "Cannot control mouse/keyboard: no input backend is installed. "
-    "Install the desktop extras (pip install 'personal-jarvis[desktop]') "
+    "Install the desktop extras (pip install 'dodaios[desktop]') "
     "to get pynput/pyautogui."
 )
 

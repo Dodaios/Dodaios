@@ -26,7 +26,7 @@ import {
   resolveNavLabel,
   type NavItem,
 } from "@/components/layout/navGroups";
-import { useEventStore } from "@/store/events";
+import { useEventStore, type SectionId } from "@/store/events";
 import { useSettingsJump } from "@/store/settingsJump";
 import { useSectionHealth } from "@/hooks/useProviders";
 import { useT, useUiLanguage } from "@/i18n";
@@ -37,6 +37,7 @@ import {
 } from "@/views/settings/settingsSearch";
 import { apiKeysHealthError } from "@/lib/apiKeysTab";
 import { cn } from "@/lib/utils";
+import { useNavState } from "@/store/viewHistory";
 
 /**
  * The Settings & Plugins hub — centered floating modal over the dimmed main
@@ -172,12 +173,15 @@ export function SettingsHubView({ inModal = false }: { inModal?: boolean } = {})
   const [searchTarget, setSearchTargetState] = useState<string | null>(null);
   // The slice of the General page picked in the nav ("Voice & wake word" …);
   // null shows the first one. View state only: the section stays "settings".
-  const [pickedPage, setPickedPage] = useState<HubPageKey | null>(null);
+  const [pickedPage, setPickedPage] = useNavState<HubPageKey | null>("settings", "settings-page", null);
   // Clicking Plugins inside Settings stays inside the Settings modal so the
   // Settings rail remains visible for effortless switching back and forth.
-  const [localPluginsOpen, setLocalPluginsOpen] = useState(false);
+  // Holds the section it was opened over, so any other section hides it.
+  const [localPluginsOn, setLocalPluginsOn] = useNavState<SectionId | null>("settings", "settings-plugins", null);
+  const localPluginsOpen = localPluginsOn === active;
+  const setLocalPluginsOpen = (open: boolean) => setLocalPluginsOn(open ? active : null);
   const [openedOnCapture] = useState(active === "appshots");
-  const [recordings, setRecordings] = useState(() =>
+  const [recordings, setRecordings] = useNavState<boolean>("settings", "settings-recordings", () =>
     openedOnCapture && new URLSearchParams(window.location.search).get("tab") === "recordings",
   );
   const prefetchCapture = useSectionPrefetch("appshots");
@@ -223,13 +227,11 @@ export function SettingsHubView({ inModal = false }: { inModal?: boolean } = {})
   }, [openedOnCapture, prefetchProfile]);
 
   // Leaving the General page forgets the slice; any external section change
-  // clears the inline Plugins tab.
+  // forgets the inline Plugins tab.
   useEffect(() => {
     if (active !== "settings") setPickedPage(null);
     if (active !== "appshots") setRecordings(false);
-    if (active !== "plugins" && active !== "mcps" && active !== "skills") {
-      setLocalPluginsOpen(false);
-    }
+    setLocalPluginsOn((on) => (on === active ? on : null));
   }, [active]);
 
   const resolved = localPluginsOpen

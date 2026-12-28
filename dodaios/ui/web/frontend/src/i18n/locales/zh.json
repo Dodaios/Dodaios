@@ -1232,6 +1232,9 @@
       "desktop": "可在这里启动已安装的园区。首次安装时，请先保存安装程序，再打开“下载”文件夹中选中的文件。",
       "start": "启动 Canopy",
       "starting": "正在启动 Canopy…",
+      "updating": "正在将园区更新到当前版本，可能需要几分钟…",
+      "update_failed": "无法更新园区。当前显示的是已安装的版本。请关闭并重新打开园区后再试。",
+      "update_missing": "有更新的园区版本，但此电脑上没有对应的安装包。当前显示的是已安装的版本。",
       "start_failed": "无法启动 Canopy。请打开桌面上的“Dodaios – Canopy”，或安装当前版本。",
       "save": "保存并显示安装程序",
       "saved": "安装程序已通过验证并保存到“下载”文件夹。",
@@ -1506,7 +1509,7 @@
     "delivery_failed": "失败",
     "placeholder": "随便问点什么…",
     "placeholder_jarvis": "随便问点什么，输入 @ 提及，输入 / 执行操作",
-    "suggestion_hint": "按 →",
+    "suggestion_hint": "⇥ Tab",
     "memories_used_one": "使用了 1 条记忆",
     "memories_used_many": "使用了 {n} 条记忆",
     "memories_used_none": "未使用记忆",
@@ -4561,6 +4564,9 @@
       "ru": {
         "label": "Русский（俄语）",
         "description": "俄语唤醒词识别。"
+      },
+      "fr": {
+        "label": "Français（法语）"
       }
     },
     "reply_options": {
@@ -4568,7 +4574,8 @@
       "en": "{name} 用英语回答。",
       "de": "{name} 用德语回答。",
       "es": "{name} 用西班牙语回答。",
-      "pt": "{name} 用葡萄牙语回答。"
+      "pt": "{name} 用葡萄牙语回答。",
+      "fr": "{name} 用法语回答。固定提示仍为英语。"
     },
     "stt_options": {
       "auto": "自动检测你说的语言。",
@@ -8431,6 +8438,9 @@
     "waiting_background_other": "正在等待 {count} 个后台任务",
     "files_changed_one": "已编辑 {count} 个文件",
     "files_changed_other": "已编辑 {count} 个文件",
+    "view_changes": "查看更改",
+    "undo": "撤销",
+    "changes_partial": "部分更改可能未列出。",
     "changed_files": "已更改的文件",
     "show_all": "全部显示",
     "show_less": "收起",
@@ -8461,13 +8471,9 @@
     "compacted_from": "对话已从 {before} tokens 压缩",
     "cleared": "对话已清空",
     "runner_switched": "已从 {from} 切换到 {to}",
-    "network_active": "网络已断开，恢复后我会自动继续。",
-    "network_attempt": "第 {count} 次尝试",
-    "network_next": "{seconds} 秒后再次检测",
-    "network_checking": "正在检测网络连接…",
     "network_paused": "网络断开，任务曾暂停",
-    "network_waiting": "连接已断开 — 正在等待网络恢复…",
-    "network_resumed": "网络已恢复 — 正在自动继续",
+    "network_waiting": "正在重新连接… 等待网络",
+    "network_resumed": "已重新连接",
     "compaction_failed": "无法压缩对话",
     "compaction_hint": "上下文窗口已满：智能体总结了到目前为止的对话，并基于该总结继续工作。",
     "compaction_manual_hint": "应你的要求，智能体总结了到目前为止的对话，并基于该总结继续工作。",
@@ -8523,6 +8529,14 @@
       "here": "这台电脑",
       "cloud": "云端",
       "computer": "另一台电脑"
+    },
+    "limit_resume": {
+      "at": "{time} 继续",
+      "now": "立即继续",
+      "scheduled": "将在 {time} 自动继续",
+      "cancel": "不继续",
+      "failed": "操作未成功，请重试。",
+      "continued": "限额已重置，已自动继续。"
     }
   },
   "work_trace": {
@@ -9415,6 +9429,8 @@
         "auto_tip": "当某个订阅额度将尽或达到上限时，正在运行的智能体会迁移到剩余额度最多的订阅并继续工作。",
         "model_fallback": "达到上限时切换模型",
         "model_fallback_tip": "编程线程的模型达到用量或速率上限时，同一线程会改用下一个模型继续（Claude Code：Fable 5.2 → Opus 5.5 → Sonnet 5.5）。",
+        "limit_resume": "限额重置后继续",
+        "limit_resume_tip": "当用量限额让编程线程停下且没有其他模型或服务可以接手时，线程会在限额重置后自动继续。如果届时应用已关闭，则在下次启动时继续。",
         "threshold": "切换时机",
         "at_left": "剩余 {left}% 时",
         "at_limit": "仅在达到上限时",
@@ -10184,7 +10200,8 @@
         "needs_plan": "计划待审阅",
         "needs_access": "需要访问权限",
         "auto_merge": "将自动合并",
-        "open": "拉取请求已打开"
+        "open": "拉取请求已打开",
+        "resumes": "限额重置后继续"
       },
       "finished": "已完成",
       "show_older": "显示较早的 {count} 个",
@@ -11852,7 +11869,7 @@
     "connect_folder": "连接文件夹",
     "build_in": "我们要在 {project} 中构建什么？",
     "runs_on": "运行于",
-    "runs_on_computer": "运行于 {computer}",
+    "runs_on_computer": "在 {computer} 上运行",
     "machine_local": "本地",
     "machine_cloud": "云端",
     "cloud_live": "实时",
@@ -11891,7 +11908,6 @@
     "forked_thread": "分叉对话",
     "forked_from": "分叉自 {thread}",
     "runs_in_cloud": "在服务商的云端运行",
-    "runs_on_computer": "在 {computer} 上运行",
     "open_cloud_session": "在 {cloud} 中打开",
     "pr_state_open": "打开",
     "pr_state_draft": "草稿",
@@ -11942,6 +11958,7 @@
     "files_one": "{count} 个文件",
     "files_other": "{count} 个文件",
     "remove_queued": "移除排队的消息",
+    "use_suggestion": "使用建议的消息",
     "message_agent": "给编程智能体发消息",
     "aside_label": "旁问 · 不属于对话内容",
     "aside_thinking": "正在工作之余作答…",
@@ -11990,6 +12007,11 @@
       "open_tab": "在侧边面板中打开{tab}",
       "edited_files": "已编辑的文件",
       "show_todos": "显示待办清单",
+      "servers": "开发服务器",
+      "open_server": "打开 {address}",
+      "stop_server": "停止端口 {port} 上的 {server}",
+      "stopping_server": "正在停止…",
+      "stop_server_failed": "{server} 仍在端口 {port} 上运行。",
       "background_tasks": "后台任务",
       "links": "链接",
       "open_agent": "打开此代理的对话",
@@ -12104,6 +12126,24 @@
       "thread_created": "远程线程已启动",
       "thread_failed": "无法启动远程线程",
       "unreachable": "主机无法访问"
+    },
+    "find": {
+      "label": "在对话中查找",
+      "count": "第 {n} 条，共 {count} 条",
+      "none": "无匹配",
+      "older": "更早的消息 (Enter)",
+      "newer": "更晚的消息 (Shift+Enter)",
+      "close": "关闭 (Esc)"
+    },
+    "also": {
+      "add": "同时发送给另一个模型",
+      "label": "同时发送给",
+      "hint": "每个模型都有自己的线程和自己的 Git worktree",
+      "remove": "移除 {model}",
+      "more_access": "该智能体没有与所选模式同样严格的模式，因此询问较少",
+      "access_unknown": "访问权限未知",
+      "starting": "同时启动：{models}",
+      "failed": "{model} 未启动：{reason}"
     }
   },
   "plan_review": {

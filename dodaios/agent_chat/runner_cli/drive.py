@@ -191,6 +191,9 @@ class _Outcome:
     #: ``error`` is a tool's output or the CLI's stderr, not the CLI's own
     #: words: a 429 a tool hit is not the model's limit.
     tool_error: bool = False
+    #: ... and it is the stderr of a CLI that failed: for some CLIs the only
+    #: place that names a lost connection (``network_resume``).
+    from_stderr: bool = False
 
     def merged_with(self, later: _Outcome) -> _Outcome:
         """Combine usage, cost, and vendor session across a resumed run."""
@@ -208,6 +211,7 @@ class _Outcome:
             later.vendor_session or self.vendor_session,
             later.limit,
             later.tool_error,
+            later.from_stderr,
         )
 
 
@@ -481,10 +485,12 @@ async def _run_cli_once(
                 if runner in _CLAUDE_CODE_RUNNERS:
                     from dodaios.agent_chat.draft_cards import tell_claude_code as tell_drafts
                     from dodaios.agent_chat.thread_visuals import tell_claude_code
+                    from dodaios.agent_chat.turn_prompts import tell_claude_code as tell_next
 
                     # A coding thread draws pictures and outbound draft cards; its agent is told so.
                     tell_claude_code(plan.argv, session)
                     tell_drafts(plan.argv)
+                    tell_next(plan, session)
                     from dodaios.briefs import standing
 
                     # A thread an agent opened takes work orders: the rules for them.
@@ -1704,6 +1710,7 @@ async def _drive_cli(
         vendor_session,
         signal if isinstance(signal, LimitSignal) and signal.hit else None,
         tool_error=bool(error_text) and error_text in not_the_cli,
+        from_stderr=bool(stderr_said) and error_text == stderr_said,
     )
 
 

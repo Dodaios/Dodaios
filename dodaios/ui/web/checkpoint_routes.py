@@ -6,6 +6,7 @@ import asyncio
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -230,6 +231,33 @@ def apply_changes(
     with _changes(request, session_id, turn_id, body.source, writing=True) as book:
         review = plan(book, body.selected, body.decisions, body.state)
         return {"action": review.apply(book, body.token)}
+
+
+@router.get(
+    "/sessions/{session_id}/turns/{turn_id}/file-diff",
+    summary="How a finished turn changed one of its files",
+)
+def turn_file_change(
+    session_id: str, turn_id: str, folder: str, path: str, request: Request
+) -> dict[str, Any]:
+    """The diff behind one row of the changed-files card (a ``turn_files`` entry)."""
+    from dodaios.agentic_ide.turn_files import turn_file_diff
+
+    svc = _require_service(request)
+    session = svc.store.get_session(session_id)
+    events = (
+        svc.store.list_events_matching(
+            session_id, ["turn_files"], field="turn_id", value=turn_id
+        )
+        if session is not None
+        else []
+    )
+    for item in events[-1]["payload"].get("files") or [] if events else []:
+        if item.get("folder") == folder and item.get("path") == path:
+            diff = turn_file_diff(session.cwd, item)
+            if diff is not None:
+                return asdict(diff)
+    raise HTTPException(status_code=404, detail="This change is no longer available.")
 
 
 __all__ = ["RevertCheckpointBody", "router"]

@@ -15,6 +15,56 @@ Each release below records its own measurements. Historical media and local
 test reports under `Out/` are workstation artifacts, excluded from Git.
 They are available only on machines that retained those specific runs.
 
+# Canopy 0.6.4 on Windows
+
+The campus opens in seconds. `Tools/opening.py` measured the time from the
+start of the launcher to the open scene in 4K on a Ryzen 7 7800X3D with a
+GeForce RTX 5070 Ti, with a real roster of 38 sessions and other builds that
+kept the processor between 74 % and 100 % busy.
+
+| | 0.6.2 | 0.6.4 |
+| --- | --- | --- |
+| First opening | 32 to 46 s | 5.0 s, median of five runs (4.8 to 6.1 s) |
+| Build of the scene | 15 to 21 s | 0.2 to 0.4 s |
+| Return to a parked campus | not measured | 0.7 s |
+| Change of the district | not measured | 0.4 to 0.5 s |
+| Setup file | 797 MB | 602 MB |
+
+A second program that fills the graphics card still delays the first picture.
+With another 4K campus beside it three openings took 13 to 20 s. Without the
+raised priority the same openings took 18 to 32 s. An unwatched campus used
+0.2 processor cores and drew no pictures.
+
+`Tools/qualify_native.py` passed on the packaged game: four districts, three
+resolutions, the four graphics profiles, every material and the display paint
+on each start. Pictures of the old and the new game show the same scene. The
+native game was not run on macOS or Linux.
+
+# Canopy 0.6.3 on Windows
+
+Every place where two paths or roads meet, and both ends of every bridge, is
+marked in the exported scene: 115 joints in Redwood Grove, 20 at the circuit,
+14 at the port and 12 in the canyon. `Tools/jointcheck.py` reads the same
+files as the game and rejects a hole, a step above 15 mm, two surfaces within
+2.5 mm, an edge course inside another way and an object standing in the way.
+The same marks applied to 0.6.0 gave 119 faulty joints, to 0.6.2 it was 26,
+and 0.6.3 has none. The build stops when a joint fails.
+
+The photographs added three faults to that list. The audit now finds the first
+two: a leg of the landing deck in front of the north footbridge, the shoulder
+of an island that rose through the channel crossing, and an open wedge at the
+rim ramp.
+
+The audit covers 72 % of the width of each way, and a middle strip of the
+station squares. 36 of the marks lie at a door or at a flight of stairs. A
+step is right there, so only the level way in front of it is held to these
+limits. The audit does not judge light, colour or plants at the edge of a way.
+The release was therefore also photographed at each mark.
+
+An installed campus is replaced by the pinned release when it is opened from
+the Windows desktop app. On macOS and Linux an older campus still opens, and
+the person installs the new package.
+
 # Canopy 0.6.2 on Windows
 
 The operators type the recorded edits and commands of their sessions. The

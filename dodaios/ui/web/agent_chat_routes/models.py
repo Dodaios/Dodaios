@@ -148,6 +148,17 @@ class MessageBody(BaseModel):
     reply_to: ReplyToBody | None = None
 
 
+class SiblingBody(MessageBody):
+    """A new thread's first message for one more model (``agent_chat_routes/siblings.py``)."""
+
+    provider: str = Field(min_length=1, max_length=120)
+    model: str = Field(default="", max_length=200)
+    #: The checkout its worktree is made from.
+    folder: str = Field(min_length=1, max_length=4096)
+    #: The branch or commit the worktree starts from; empty = the checkout's own.
+    base: str = Field(default="", max_length=400)
+
+
 class PlanCommentBody(BaseModel):
     #: The passage of the plan the comment is about; empty for none.
     quote: str = Field(default="", max_length=4000)

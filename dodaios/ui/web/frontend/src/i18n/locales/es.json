@@ -1232,6 +1232,9 @@
       "desktop": "Inicia el campus instalado desde aquí. Para instalarlo por primera vez, guarda el instalador y abre el archivo seleccionado en Descargas.",
       "start": "Iniciar Canopy",
       "starting": "Iniciando Canopy…",
+      "updating": "Actualizando el campus a la versión actual. Puede tardar unos minutos …",
+      "update_failed": "No se pudo actualizar el campus. Ves la versión instalada. Cierra y vuelve a abrir el campus para intentarlo de nuevo.",
+      "update_missing": "Hay una versión más reciente del campus, pero su paquete no está en este ordenador. Ves la versión instalada.",
       "start_failed": "No se pudo iniciar Canopy. Abre «Dodaios – Canopy» en el escritorio o instala la versión actual.",
       "save": "Guardar y mostrar el instalador",
       "saved": "El instalador se ha verificado y guardado en Descargas.",
@@ -1506,7 +1509,7 @@
     "delivery_failed": "Error",
     "placeholder": "Pregunta lo que quieras…",
     "placeholder_jarvis": "Pregunta lo que quieras, @ para mencionar, / para acciones",
-    "suggestion_hint": "Pulsa →",
+    "suggestion_hint": "⇥ Tab",
     "memories_used_one": "1 recuerdo usado",
     "memories_used_many": "{n} recuerdos usados",
     "memories_used_none": "Ningún recuerdo usado",
@@ -4561,6 +4564,9 @@
       "ru": {
         "label": "Русский (Ruso)",
         "description": "Reconocimiento de palabra de activación en ruso."
+      },
+      "fr": {
+        "label": "Français (Francés)"
       }
     },
     "reply_options": {
@@ -4568,7 +4574,8 @@
       "en": "{name} responde en inglés.",
       "de": "{name} responde en alemán.",
       "es": "{name} responde en español.",
-      "pt": "{name} responde en portugués."
+      "pt": "{name} responde en portugués.",
+      "fr": "{name} responde en francés. Los avisos fijos siguen en inglés."
     },
     "stt_options": {
       "auto": "Detecta automáticamente el idioma que hablas.",
@@ -8431,6 +8438,9 @@
     "waiting_background_other": "Esperando {count} tareas en segundo plano",
     "files_changed_one": "{count} archivo editado",
     "files_changed_other": "{count} archivos editados",
+    "view_changes": "Ver cambios",
+    "undo": "Deshacer",
+    "changes_partial": "Puede que falten algunos cambios en la lista.",
     "changed_files": "Archivos cambiados",
     "show_all": "Mostrar todo",
     "show_less": "Mostrar menos",
@@ -8461,13 +8471,9 @@
     "compacted_from": "Conversación compactada desde {before} tokens",
     "cleared": "Conversación borrada",
     "runner_switched": "Cambiado de {from} a {to}",
-    "network_active": "Sin conexión. Continuaré automáticamente cuando vuelva la conexión.",
-    "network_attempt": "Intento {count}",
-    "network_next": "Próxima comprobación en {seconds} s",
-    "network_checking": "Comprobando la conexión…",
     "network_paused": "Pausa por pérdida de conexión",
-    "network_waiting": "Conexión perdida — esperando a que vuelva internet…",
-    "network_resumed": "La conexión a internet ha vuelto — continuando automáticamente",
+    "network_waiting": "Reconectando… esperando la red",
+    "network_resumed": "Conexión restablecida",
     "compaction_failed": "No se pudo compactar la conversación",
     "compaction_hint": "La ventana de contexto estaba llena: el agente resumió la conversación hasta ahora y sigue a partir de ese resumen.",
     "compaction_manual_hint": "A petición, el agente resumió la conversación hasta ahora y sigue a partir de ese resumen.",
@@ -8523,6 +8529,14 @@
       "here": "este ordenador",
       "cloud": "la nube",
       "computer": "el otro ordenador"
+    },
+    "limit_resume": {
+      "at": "Continuar a las {time}",
+      "now": "Continuar ahora",
+      "scheduled": "Continúa solo a las {time}",
+      "cancel": "No continuar",
+      "failed": "No ha funcionado. Inténtalo de nuevo.",
+      "continued": "El límite se ha restablecido. Ha continuado solo."
     }
   },
   "work_trace": {
@@ -9415,6 +9429,8 @@
         "auto_tip": "Cuando una suscripción se queda corta o llega a su límite, los agentes en marcha pasan a la suscripción con más presupuesto y siguen trabajando.",
         "model_fallback": "Cambiar de modelo al llegar al límite",
         "model_fallback_tip": "Cuando el modelo de un hilo de código alcanza su límite de uso o de frecuencia, el mismo hilo continúa con el siguiente modelo (Claude Code: Fable 5.2 → Opus 5.5 → Sonnet 5.5).",
+        "limit_resume": "Continuar cuando se restablezca el límite",
+        "limit_resume_tip": "Si un límite de uso detiene un hilo de programación y nada más puede tomar el relevo, el hilo continúa solo en cuanto el límite se restablece. Si la aplicación está cerrada, continúa la próxima vez que se inicie.",
         "threshold": "Cuándo cambiar",
         "at_left": "con un {left} % restante",
         "at_limit": "solo al llegar al límite",
@@ -10184,7 +10200,8 @@
         "needs_plan": "Plan por revisar",
         "needs_access": "Necesita acceso",
         "auto_merge": "Se fusiona automáticamente",
-        "open": "Pull request abierta"
+        "open": "Pull request abierta",
+        "resumes": "Continúa al restablecerse el límite"
       },
       "finished": "Terminados",
       "show_older": "Mostrar {count} más antiguos",
@@ -11891,7 +11908,6 @@
     "forked_thread": "Chat bifurcado",
     "forked_from": "Bifurcado de {thread}",
     "runs_in_cloud": "Se ejecuta en la nube del proveedor",
-    "runs_on_computer": "Se ejecuta en {computer}",
     "open_cloud_session": "Abrir en {cloud}",
     "pr_state_open": "Abierto",
     "pr_state_draft": "Borrador",
@@ -11942,6 +11958,7 @@
     "files_one": "{count} archivo",
     "files_other": "{count} archivos",
     "remove_queued": "Quitar mensaje en cola",
+    "use_suggestion": "Usar el mensaje sugerido",
     "message_agent": "Mensaje al agente de programación",
     "aside_label": "Pregunta aparte · no forma parte de la conversación",
     "aside_thinking": "Respondiendo junto al trabajo…",
@@ -11990,6 +12007,11 @@
       "open_tab": "Abrir {tab} en el panel lateral",
       "edited_files": "Archivos editados",
       "show_todos": "Mostrar la lista de tareas",
+      "servers": "Servidores de desarrollo",
+      "open_server": "Abrir {address}",
+      "stop_server": "Detener {server} en el puerto {port}",
+      "stopping_server": "Deteniendo…",
+      "stop_server_failed": "{server} sigue en ejecución en el puerto {port}.",
       "background_tasks": "Tareas en segundo plano",
       "links": "Enlaces",
       "open_agent": "Abrir la conversación de este agente",
@@ -12104,6 +12126,24 @@
       "thread_created": "Hilo remoto iniciado",
       "thread_failed": "No se pudo iniciar el hilo remoto",
       "unreachable": "Host inaccesible"
+    },
+    "find": {
+      "label": "Buscar en la conversación",
+      "count": "{n} de {count}",
+      "none": "Sin resultados",
+      "older": "Mensaje anterior (Intro)",
+      "newer": "Mensaje posterior (Mayús+Intro)",
+      "close": "Cerrar (Esc)"
+    },
+    "also": {
+      "add": "Enviar también a otro modelo",
+      "label": "También a",
+      "hint": "Cada modelo recibe su propio hilo y su propio worktree de Git",
+      "remove": "Quitar {model}",
+      "more_access": "Este agente no tiene un modo tan estricto como el elegido, así que pregunta menos",
+      "access_unknown": "Acceso desconocido",
+      "starting": "También se inicia: {models}",
+      "failed": "{model} no se ha iniciado: {reason}"
     }
   },
   "plan_review": {

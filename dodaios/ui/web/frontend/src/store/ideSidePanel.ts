@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { notePlace, registerPlacePart } from "@/store/viewHistory";
 import {
   MAX_PANES,
   evenOut,
@@ -332,4 +333,31 @@ export const useIdeSidePanelStore = create<IdeSidePanelState>((set, get) => {
       commit({ tabs: rest, active: active === id ? rest[Math.max(0, index - 1)] : active });
     },
   };
+});
+
+/** The side panel's tab, for Back; null while the panel is closed. */
+registerPlacePart<SidePanelTabId | null>({
+  name: "ide-side-panel",
+  window: "agentic-ide",
+  read: () => {
+    const { open, active } = useIdeSidePanelStore.getState();
+    return open ? active : null;
+  },
+  // Side by side, a press in the other pane only moves the focus.
+  sameStep: (from, to) => {
+    const { layout } = useIdeSidePanelStore.getState();
+    return from !== null && to !== null && Boolean(findLeafByTab(layout, from) && findLeafByTab(layout, to));
+  },
+  // A closed terminal took its shell with it.
+  gone: (tab) => tab !== null && !isTabId(tab) && !useIdeSidePanelStore.getState().tabs.includes(tab),
+  show: (tab) => {
+    const panel = useIdeSidePanelStore.getState();
+    if (tab === null) panel.setOpen(false);
+    // The launcher shows while no tab is open; its stand-in id is not a tab to add.
+    else if (tab === NO_TAB && panel.tabs.length === 0) panel.setOpen(true);
+    else panel.openTab(tab);
+  },
+});
+useIdeSidePanelStore.subscribe((state, previous) => {
+  if (state.open !== previous.open || state.active !== previous.active) notePlace();
 });

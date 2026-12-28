@@ -36,11 +36,16 @@ const installed = { app: "dodaios-canopy", installed: true, version: "0.5.6" };
 function nativeWindows() {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
   vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ state: "current" }));
 }
+const UPDATE = "/api/downloads/canopy/update";
 
 it.each(["Win32", "MacIntel", "Linux x86_64"])("wakes the verified %s desktop once and joins without a second click", async platform => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
   vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+  // Only the Windows package can replace an older installation by itself.
+  const first = platform === "Win32" ? [UPDATE] : [];
+  if (first.length) vi.mocked(fetch).mockResolvedValueOnce(Response.json({ state: "current" }));
   vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"))
     .mockResolvedValueOnce(Response.json({ started: true, url: "https://example.invalid" }))
     .mockResolvedValueOnce(Response.json(installed));
@@ -49,9 +54,9 @@ it.each(["Win32", "MacIntel", "Linux x86_64"])("wakes the verified %s desktop on
   expect(frame.getAttribute("src")).toBe("http://127.0.0.1:7820/?lang=de&host=desktop&join=1");
   rerender(<CanopyWindow />);
   expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
-    "http://127.0.0.1:7820/ready", "/api/downloads/canopy/start", "http://127.0.0.1:7820/ready",
+    ...first, "http://127.0.0.1:7820/ready", "/api/downloads/canopy/start", "http://127.0.0.1:7820/ready",
   ]);
-  expect(fetch).toHaveBeenNthCalledWith(2, "/api/downloads/canopy/start", expect.objectContaining({
+  expect(fetch).toHaveBeenNthCalledWith(first.length + 2, "/api/downloads/canopy/start", expect.objectContaining({
     method: "POST", mode: "same-origin", credentials: "same-origin", redirect: "error",
   }));
   expect(screen.getByTitle("Canopy")).toBe(frame);
@@ -68,7 +73,7 @@ it("does not automatically download a missing installation or launch it on every
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByRole("button", { name: "Retry" });
   expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
-    "http://127.0.0.1:7820/ready", "/api/downloads/canopy/start", "http://127.0.0.1:7820/ready",
+    UPDATE, "http://127.0.0.1:7820/ready", "/api/downloads/canopy/start", "http://127.0.0.1:7820/ready",
   ]);
   expect(document.querySelector("iframe")).toBeNull();
 });
@@ -79,7 +84,7 @@ it("never sends a join request to an uninstalled studio", async () => {
   render(<CanopyWindow />);
   await screen.findByText(installed.version);
   expect(document.querySelector("iframe")?.src).toBe("http://127.0.0.1:7820/?lang=de&host=desktop");
-  expect(fetch).toHaveBeenCalledOnce();
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([UPDATE, "http://127.0.0.1:7820/ready"]);
 });
 
 it("leaves a conflicting local service untouched in the desktop window", async () => {
@@ -87,8 +92,37 @@ it("leaves a conflicting local service untouched in the desktop window", async (
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...installed, app: "other" }));
   render(<CanopyWindow />);
   await screen.findByRole("button", { name: "Canopy starten" });
-  expect(fetch).toHaveBeenCalledOnce();
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([UPDATE, "http://127.0.0.1:7820/ready"]);
   expect(document.querySelector("iframe")).toBeNull();
+});
+
+it("replaces an older installation before it opens the campus", async () => {
+  nativeWindows();
+  useI18nStore.getState().setUi("en", { push: false });
+  vi.mocked(fetch).mockReset();
+  let finish: (reply: Response) => void = () => {};
+  vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce(Response.json(installed));
+  render(<CanopyWindow />);
+  await screen.findByText(/Updating the campus to the current version/, {}, { timeout: 3000 });
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([UPDATE]);
+  expect(document.querySelector("iframe")).toBeNull();
+  await act(async () => finish(Response.json({ state: "updated" })));
+  await screen.findByTitle("Canopy");
+  expect(screen.queryByText(/Updating the campus to the current version/)).toBeNull();
+});
+
+it.each([
+  [() => Response.json({ state: "missing" }), /its package is not on this computer/],
+  [() => new Response(null, { status: 409 }), /could not be updated/],
+])("opens the installed version and says that it is an older one", async (reply, text) => {
+  nativeWindows();
+  useI18nStore.getState().setUi("en", { push: false });
+  vi.mocked(fetch).mockReset();
+  vi.mocked(fetch).mockResolvedValueOnce(reply()).mockResolvedValueOnce(Response.json(installed));
+  render(<CanopyWindow />);
+  await screen.findByTitle("Canopy");
+  expect(screen.getByRole("alert").textContent).toMatch(text);
 });
 
 it("offers an explicit same-window handoff on an unrecognized local browser port", async () => {
