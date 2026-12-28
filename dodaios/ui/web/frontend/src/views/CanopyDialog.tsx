@@ -1,7 +1,7 @@
 import { Code2, Download, ExternalLink, FolderOpen, Loader2, RotateCw, Trees } from "lucide-react";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import preview from "@/assets/canopy.webp";
+import preview from "../../../../../../canopy/Portal/redwood.jpg";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { OverlayModal } from "@/components/layout/OverlayModal";
 import { Button } from "@/components/ui/button";

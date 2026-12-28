@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useI18nStore } from "@/i18n";
+import { translate, useI18nStore } from "@/i18n";
 import CanopyWindow from "./CanopyWindow";
 
 const initialUrl = window.location.href;
@@ -91,7 +91,7 @@ it("leaves a conflicting local service untouched in the desktop window", async (
   nativeWindows();
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...installed, app: "other" }));
   render(<CanopyWindow />);
-  await screen.findByRole("button", { name: "Canopy starten" });
+  await screen.findByRole("button", { name: translate("sidebar.canopy.start") });
   expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([UPDATE, "http://127.0.0.1:7820/ready"]);
   expect(document.querySelector("iframe")).toBeNull();
 });
@@ -247,22 +247,22 @@ it.each(["MacIntel", "Linux x86_64"])("previews the campus and opens the %s inst
     .mockResolvedValueOnce(Response.json({ started: true }))
     .mockResolvedValueOnce(Response.json(installed));
   render(<CanopyWindow />);
-  const button = await screen.findByRole("button", { name: "Canopy installieren" });
-  expect(screen.getByRole("img", { name: /Canopy-Vorschau/ })).toBeTruthy();
+  const button = await screen.findByRole("button", { name: translate("sidebar.canopy.install") });
+  expect(screen.getByRole("img", { name: translate("sidebar.canopy.preview") })).toBeTruthy();
   expect(fetch).toHaveBeenCalledTimes(2);
   fireEvent.click(button);
   expect(button.hasAttribute("disabled")).toBe(true);
   await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(button);
-  expect((await screen.findByRole("alert")).textContent).toContain("Installationsprogramm");
+  expect((await screen.findByRole("alert")).textContent).toContain(translate("sidebar.canopy.package_error"));
   fireEvent.click(button);
-  await screen.findByText(/Schließe die Installation/);
+  await screen.findByText(translate("sidebar.canopy.package_opened"));
   expect(screen.queryByTitle("Canopy")).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(5);
   expect(fetch).toHaveBeenLastCalledWith("/api/downloads/canopy/install", expect.objectContaining({
     method: "POST", mode: "same-origin", redirect: "error",
   }));
-  fireEvent.click(screen.getByRole("button", { name: "Canopy starten" }));
+  fireEvent.click(screen.getByRole("button", { name: translate("sidebar.canopy.start") }));
   await screen.findByTitle("Canopy");
 });
