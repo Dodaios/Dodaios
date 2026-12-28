@@ -136,7 +136,7 @@ Pydantic and TypeScript, parity-tested), and each surface is one kit in
 
 | Surface | What a typed turn is | Runner per seat | Permission ladder |
 |---|---|---|---|
-| `"jarvis"` — the front page's Chat section | **Dodaios with a keyboard**: the same assistant the microphone talks to (soul, persona, profile, identity card, memory, skills, ALL tools through the risk tiers) on the model the composer picked for THIS chat | API and local seats → `runner_brain` (`BrainManager.generate` + a `TurnOverride`); a seat on a subscription CLI → `runner_cli` as Dodaios (below) | ONE ladder in Claude Code's words: `ask` / `accept-edits` / `bypass` (default) + `plan` |
+| `"jarvis"` — the front page's Chat section | **Dodaios with a keyboard**: the same assistant the microphone talks to (soul, persona, profile, identity card, memory, skills, ALL tools through the risk tiers) on the model the composer picked for THIS chat | API and local seats → `runner_brain` (`BrainManager.generate` + a `TurnOverride`); a seat on a subscription CLI → `runner_cli` as Dodaios (below) | ONE ladder in Claude Code's words: `ask` (default) / `accept-edits` / `bypass` + `plan` |
 | `"agent"` — the Agentic IDE's chat mode | a plain coding-agent session in a folder | `runner_api` (tool loop) or a plain `runner_cli` | the vendor's own ladder |
 
 The others are `"local-models"` (the setup assistant of the Local models

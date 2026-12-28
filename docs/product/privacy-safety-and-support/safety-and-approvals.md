@@ -52,14 +52,13 @@ approval card are listed under **Settings > Trust and privacy > Without
 asking**, each with **Revoke**.
 
 For voice requests, Dodaios also checks whether the transcript and wake timing
-look plausible. Uncertainty is logged for monitored calls. Ask-level calls
-still require confirmation. This check does not turn a monitored action into
-an approval prompt.
+look plausible. Uncertainty is only logged; it never adds an approval prompt.
 
 ## Bypass Permissions in a Chat
 
 A chat's permission pill sets how much the assistant may do without asking.
-**Bypass permissions** is the setting a new chat starts with. It runs tool calls
+A new chat starts in **Ask before acting**; up to version 7.4.0 it started in
+**Bypass permissions**, and an existing chat keeps its mode. Bypass runs tool calls
 without a card, including deleting for good and messages to people you have
 written to before. In the assistant's chat a few actions still ask even then:
 
@@ -67,13 +66,14 @@ written to before. In the assistant's chat a few actions still ask even then:
   access to an account;
 - reading stored passwords or keys with a command, and commands that erase a
   disk or your home folder;
-- the first message to someone you have never written to from Dodaios;
+- the first message to someone new;
 - admin operations, marketplace installs, and adding or enabling an MCP server.
 
 A **block** always stops a call, and the outbound check still refuses an email
-that carries something that looks like a secret. On a coding agent the top
+that seems to carry a secret. On a coding agent the top
 rung, such as Claude Code's Bypass permissions or Codex's Full access, is that
-tool's own mode: its built-in edits and commands run without asking.
+tool's own mode: its built-in edits and commands run without asking. Coding
+threads your assistant opens start there; you can lower it in the thread.
 
 In **Ask before acting** and **Auto-accept edits**, a consequential call shows
 an approval card in the chat: the app's logo, the action in plain words ("Send
@@ -114,8 +114,7 @@ confident decision. Deny the call when the preview is incomplete or unclear.
 
 When a voice action needs your approval, Dodaios asks a short yes-or-no
 question instead of waiting silently for the desktop UI. A clear **yes** runs
-the stored action once. A clear **no** drops it. Give a clear no or close the call
-when you change your mind.
+the stored action once. A clear **no** drops it.
 
 A call has no visible countdown for a pending action. It keeps the action until
 you clearly answer or close the call; changing the subject is not a reliable

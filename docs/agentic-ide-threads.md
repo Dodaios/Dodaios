@@ -624,7 +624,7 @@ plan leaves the thread's access mode as it is.
 
 A thread in Plan Mode that kept no mode to return to (one from before the
 field existed) shows and returns to the lowest rung of its ladder ("Ask before
-edits" on Claude Code), never the ladder's default "Bypass permissions". A
+edits" on Claude Code), never a wider one. A
 fork keeps its source's mode. **Build it** sends the mode the pill shows, so
 the button's words are what runs. "Always allow" on the plan card approves
 the plan only: the CLI's own suggestion to switch the session to another
@@ -732,8 +732,8 @@ only when you ask for one: a terminal, a pane, or the grid.
   refused unless the call carries a new `request_id` of its own
   (`dodaios/agentic_ide/creation_claims.py`).
 - **Access:** the app's default access mode, the one a grid pane opens in
-  too. For Claude Code and Codex that is the mode that never asks (bypass
-  permissions, full access). You can lower it in the thread's composer.
+  too: the one that asks (Ask before edits on Claude Code), or a sandboxed one
+  (Auto on Codex). You can change it in the thread's composer.
 - **What you see:** after a spoken request the IDE comes forward in Chat on
   the new thread. Dodaios's chat adds no line for the start: you asked for it,
   and the thread is in the IDE.

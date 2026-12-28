@@ -56,7 +56,7 @@ Answer them before they are asked:
   recorded live check; name them only once one exists.
 - A native phone app. The phone app is a web app that the desktop serves.
 - WhatsApp, or phone calls as a finished feature.
-- That all 48 plugins are proven. Two passed a recorded end-to-end run. The
+- That all 17 built-in plugins are proven. Two passed a recorded end-to-end run. The
   others carry a Preview badge in the app.
 - A full marketplace. Publishing works, and the community catalog is nearly
   empty.
@@ -104,7 +104,7 @@ Answer them before they are asked:
 | Number | Source |
 | --- | --- |
 | Ten coding agents | `dodaios/workspace/agents.py`, `dodaios/agent_chat/catalog.py` |
-| 48 plugins | `dodaios/marketplace/seed_catalog.json` |
+| 17 plugins | `dodaios/marketplace/seed_catalog.json` |
 | Seven kinds of node | `dodaios/nodes/types.py` |
 | Four threads side by side | `dodaios/ui/web/frontend/src/store/ideThreads.ts` |
 | Team threads of two to eight | `dodaios/agent_chat/team/engine.py` |

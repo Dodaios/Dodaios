@@ -94,10 +94,10 @@ Dodaios はコーディングツールのひとつ上の層に立ち、完全な
 チャット、メモリ、ドキュメント／スライド／スプレッドシート／ホワイトボード（ノード）、実行記録、設定はすべてあなたの PC 上にファイルとして保存されます（[ローカルデータとプライバシー](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)）。クラウドモデル、リモート音声文字起こし、接続された CLI には、それぞれの処理に必要なコンテキストのみが送信されます。オプションの Google・Slack・Figma サインインには本プロジェクトの OAuth トークンサービスを使用します。ダウンロード済みの Ollama モデルとローカル音声認識を使えば、完全オフライン推論も可能です。
 
 **アシスタントやコーディング CLI による破壊的な操作はどう防ぎますか？**  
-新しいチャットは **Bypass permissions** で開始され、ハードブロックが作動しない限り一時停止しません。編集、シェルコマンド、高リスク操作（金銭、認証情報、完全削除、初回連絡）を承認制にするには、[Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md) に切り替えてください。各コーディング CLI は独自の[権限設定](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md)を保持します。
+新しいチャットは [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md) で開始されます。編集、シェルコマンド、高リスク操作（金銭、認証情報、完全削除、初回連絡）は、あなたの承認を待ちます。7.4.0 以前は **Bypass permissions** で開始されていました。音声とバックグラウンド作業は現在もこのモードを使います。このモードではほとんど一時停止しませんが、支払い、管理者操作、ファイルを消去したり保存済みパスワードを読み取ったりするコマンド、新しい相手への最初のメッセージなどでは確認を求めます。ブロック対象の操作はどのモードでも拒否されます。アシスタントがあなたの代わりに開くコーディングスレッドはフルアクセスで動作し、確認を求めません。権限はスレッド内で下げられます。各コーディング CLI は独自の[権限設定](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md)を保持します。
 
 **まだ荒削りな部分はどこですか？**  
-Dodaios は活発なベータ版（`v7.3.1`）です。Windows インストーラーは未署名のため初回起動時に SmartScreen の警告が表示され、macOS と Linux の自動テストは Windows 11 より少なく、長い会話の記憶呼び出しは要約に依存するため古い言い回しを見落とすことがあり、差分検証の対象はアシスタントが委任した実行のみです。
+Dodaios は活発なベータ版です。Windows インストーラーは未署名のため初回起動時に SmartScreen の警告が表示され、macOS と Linux は実機確認の記録が Windows 11 より少なく、長い会話の記憶呼び出しは要約に依存するため古い言い回しを見落とすことがあり、差分検証の対象はアシスタントが委任した実行のみです。
 
 ## ドキュメント
 

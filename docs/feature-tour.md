@@ -35,11 +35,11 @@ Three things hold everywhere:
   provider's own command-line tool, paste an API key, or run a local model.
   Chat, voice, computer use and agents can each use a different provider.
 - **You set how much it does alone.** Each chat has a permission mode. A new
-  chat starts at Bypass permissions: almost nothing asks. Moving money, a
+  chat starts at Ask before acting: edits, commands and anything consequential
+  wait for your yes. At Bypass permissions almost nothing asks. Moving money, a
   command that would wipe your files or read stored passwords, an administrator
   action and a first message in your name to someone new still do, and a
-  blocked call is refused. In the asking modes, passwords and keys and deleting
-  something for good always wait for your yes as well. A routine that runs without you may only do what can be
+  blocked call is refused. A routine that runs without you may only do what can be
   taken back, unless a rule you saved allows more.
 - **Your files, on your computer.** Chats, memory, nodes, settings and results
   are files on the computer that runs Dodaios. There is no Dodaios account and
@@ -188,12 +188,12 @@ your computer or an account:
 
 How much runs without a question is set per chat, by its permission mode:
 
-- **Bypass permissions**, where a new chat starts: a call runs without a card,
+- **Bypass permissions**, where a new chat started up to 7.4.0: a call runs without a card,
   except moving money, a command that would wipe your files or read stored
   passwords, an administrator action, installing a plugin and a first message
   to someone new. A block is refused, and so is an email that seems to carry a
   secret.
-- **Ask before acting, Auto-accept edits, Always ask:** a consequential call
+- **Ask before acting**, where a new chat starts, **Auto-accept edits** and **Always ask:** a consequential call
   shows a card with the app, the action and exactly what will be sent, and
   waits for Allow once, Always allow or Deny. Moving money, passwords and
   keys, deleting something for good and a first message in your name to
