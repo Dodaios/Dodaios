@@ -205,7 +205,7 @@ sandbox and not an undo: it covers the tool calls Dodaios makes, and your
 operating system's permissions still apply.
 [Safety and approvals](product/privacy-safety-and-support/safety-and-approvals.md) ·
 [Privacy and local data](product/privacy-safety-and-support/privacy-and-local-data.md) ·
-[Security policy](../SECURITY.md)
+[Security policy](../.github/SECURITY.md)
 
 ## What runs where
 

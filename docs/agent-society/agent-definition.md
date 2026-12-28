@@ -302,8 +302,7 @@ Gmail agent stood on the island. The team card (`dodaios/society/lead_card.py`) 
   into the originating front-page chat session (rendered as a muted result line).
   Explicit voice requests also return through the active voice conversation, with the
   original request and evidence. Results are batched and wait for a conversational pause;
-  no separate paid summary model is called. See
-  [delegation follow-through](../architecture/delegation-followthrough.md).
+  no separate paid summary model is called.
 - **Words.** The section is "Agents" (`nav.agents`); the Agentic IDE holds "coding terminals"
   in every prompt and directive; `navigate` maps "society", "team", "island", "my agents" to
   the section and "terminals", "terminal grid" to the IDE.
@@ -440,7 +439,7 @@ vault cannot: taint state, curation cursors, FTS over agent notes — derived, r
 
 ## 8. Roadmap — where this lands in the build plan
 
-Maps onto [`build-plan-m1-m2.md`](build-plan-m1-m2.md); new items are marked **+**.
+The roadmap maps onto the historical `build-plan-m1-m2.md` (not included in this repository); new items are marked **+**.
 
 | Wave | Adds from this document |
 |---|---|

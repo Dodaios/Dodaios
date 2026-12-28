@@ -6,10 +6,9 @@
 - **Date:** 2026-10-01
 - **Decision record:** [ADR-0037](adr/0037-dodaios-owned-local-voice-engine.md)
 - **Supersedes:** the recovery plan in
-  [`local-realtime-runtime-deep-dive.md`](local-realtime-runtime-deep-dive.md)
-  (2026-08-08) and the backlog in
-  [`local-realtime-supervisor-assessment.md`](local-realtime-supervisor-assessment.md)
-  (2026-08-11). Both stay as history.
+  `local-realtime-runtime-deep-dive.md` (2026-08-08) and the backlog in
+  `local-realtime-supervisor-assessment.md` (2026-08-11). These historical
+  documents are not included in this repository.
 - **Scope:** the `local-realtime` provider (the "Local voice" card): live,
   full-duplex voice with every model on the user's machine. GPT-Live, Gemini
   Live, OpenAI Realtime and the classic pipeline are out of scope, except where

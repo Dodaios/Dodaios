@@ -1,7 +1,7 @@
 # Self-Mod Pipeline — User Documentation (Phase 7)
 
-Plan reference: [docsplansphase-7-self-mod/DODAIOS_SELFMOD_PLAN.md](../docsplansphase-7-self-mod/DODAIOS_SELFMOD_PLAN.md)
-Bootstrap context: [docsplansphase-7-self-mod/PROJEKT_KONTEXT.md](../docsplansphase-7-self-mod/PROJEKT_KONTEXT.md)
+Historical Phase 7 plan and bootstrap context: `DODAIOS_SELFMOD_PLAN.md` and
+`PROJEKT_KONTEXT.md` (not included in this repository).
 
 ## 1. What can I (the user) do, and what not?
 

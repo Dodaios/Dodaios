@@ -5,8 +5,7 @@
 this document remains the design record · **Written:** 2026-08-14 ·
 **Consumes:** [community-registry.md](community-registry.md) (the shipped
 consumer half) · [agent-plugins-standard.md](agent-plugins-standard.md)
-(the packaging policy) · [public-marketplace-analysis.md](public-marketplace-analysis.md)
-(the decisions that led there)
+(the packaging policy)
 
 The registry is live and the app installs from it. What is missing is the
 door: **there is no way to publish that a normal person can walk through.**
@@ -182,9 +181,8 @@ in a text field.
 
 The only path that reaches someone who has *not* installed Dodaios, and the
 one the README already promises. **In build since 2026-08-14** in a parallel
-effort — see [github-signin-implementation.md](github-signin-implementation.md)
-(GitHub App, cookie session, Cloudflare Pages Functions, bot opens the PR)
-and [github-login-analysis.md](github-login-analysis.md) for the decision.
+effort (GitHub App, cookie session, Cloudflare Pages Functions, bot opens the PR).
+The historical sign-in implementation and decision documents are not included in this repository.
 The registry repo is private until that gate is green, so no submission path
 is open at all right now. Nothing in this plan duplicates that work: it
 supplies the *format* the form will upload and the *validator* it should

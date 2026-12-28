@@ -138,8 +138,7 @@ use the same handoff and release their temporary lease for the actual viewer.
 Local browser instructions explicitly stop at human-verification requirements.
 They do not assume the browser library's cloud CAPTCHA-solving service is
 available. This is agent guidance, not a guarantee that every provider challenge
-can be detected automatically. See the [browser review](browser-verification-review.md)
-for confirmed findings and the remaining live acceptance checks.
+can be detected automatically.
 
 This does not promise that every service accepts automation after sign-in;
 service-side restrictions and session revocation still apply. Google's

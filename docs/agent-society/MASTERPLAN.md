@@ -37,11 +37,9 @@ pause (`agent-definition.md` §3.5). **M3
 world** is the maintainer's parallel track. Open in M4: rooms live under the scheduler, the
 curator.
 
-The research behind every claim here lives in [`research/`](research/):
-[Branch A — product & UI](research/branch-a-product-ui.md) (Hermes Agent, the named-teammate bot pattern, 3D stack,
-codebase reuse map), [Branch B — societies, memory, cost, safety](research/branch-b-society-memory-cost.md)
-(DeepMind/Hutter paper, the reported OpenAI/Hugging Face incident, frameworks, knowledge store,
-cost model), and the [gap check](research/gap-check.md) that found the contradictions §2 resolves.
+The historical research behind this plan covered Branch A (product and UI),
+Branch B (societies, memory, cost and safety), and the gap check that found the
+contradictions §2 resolves. The research files are not included in this repository.
 
 ---
 
