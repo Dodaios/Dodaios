@@ -355,6 +355,40 @@ def put_sound_effects(body: BoolToggleBody, request: Request) -> dict[str, objec
     }
 
 
+@router.get("/tts-speak-calls")
+def get_tts_speak_calls(request: Request) -> dict[str, object]:
+    cfg = _r._config(request)
+    tts = getattr(cfg, "tts", None)
+    return {"enabled": bool(getattr(tts, "speak_calls", False))}
+
+
+@router.put("/tts-speak-calls")
+def put_tts_speak_calls(body: BoolToggleBody, request: Request) -> dict[str, object]:
+    """Toggle ``[tts] speak_calls`` so live calls use the configured app voice."""
+    enabled = bool(body.enabled)
+    cfg = _r._config(request)
+    tts = getattr(cfg, "tts", None)
+    if tts is not None:
+        try:
+            tts.speak_calls = enabled
+        except (AttributeError, TypeError, ValueError) as exc:
+            _r.log.debug("in-memory tts.speak_calls update skipped: %s", exc)
+    persisted = False
+    try:
+        from dodaios.core import config_writer
+
+        config_writer.set_tts_speak_calls(enabled)
+        persisted = True
+    except (OSError, ValueError, RuntimeError) as exc:
+        _r.log.warning("tts.speak_calls persist failed: %s", exc)
+    return {
+        "ok": True,
+        "enabled": enabled,
+        "persisted": persisted,
+        "applies": "next_call",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Optional browser lock ("ask for the Control Key in a browser"). Off by
 # default: the local (loopback) user walks straight into the UI; non-loopback

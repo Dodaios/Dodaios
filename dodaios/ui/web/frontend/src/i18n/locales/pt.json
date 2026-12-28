@@ -4016,6 +4016,14 @@
       "open_title": "Abrir os nós enquanto são criados",
       "open_description": "Quando um agente cria um documento, uma planilha ou outro nó na conversa que você está vendo, ele abre ao lado da conversa e você acompanha a escrita."
     },
+    "orb_only_call": {
+      "title": "Chamadas só com a esfera",
+      "description": "Durante uma chamada, mostra apenas a aparência do assistente sobre fundo escuro. Passe o ponteiro pela borda inferior para o microfone e desligar; Escape desliga."
+    },
+    "speak_calls": {
+      "title": "Usar voz do app em chamadas ao vivo",
+      "description": "Fala as respostas de chamadas ao vivo com sua voz de leitura configurada em vez da voz do provedor. Vale a partir da próxima chamada."
+    },
     "thread_columns": {
       "title": "Threads lado a lado",
       "description": "Quantos threads é possível abrir lado a lado. Mais colunas combinam com um ecrã largo. Com um número menor, os threads já abertos continuam abertos. Guardado neste computador."

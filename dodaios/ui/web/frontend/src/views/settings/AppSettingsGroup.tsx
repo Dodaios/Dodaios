@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { LookPickerRow } from "@/views/settings/LookPickerRow";
+import { OrbOnlyCallRow, SpeakCallsRow } from "@/views/settings/CallBehaviorRows";
 import { HtmlLinkRow } from "@/views/settings/HtmlLinkRow";
 import { ThreadColumnsRow } from "@/views/settings/ThreadColumnsRow";
 import { AppWindow, ExternalLink, MessageCircleQuestion, Monitor, Moon, Sun, Zap } from "lucide-react";
@@ -36,6 +37,8 @@ export function AppSettingsGroup() {
       <SettingsCard>
         <AppearanceRow />
         <LookPickerRow />
+        <OrbOnlyCallRow />
+        <SpeakCallsRow />
         <HtmlLinkRow />
         <ThreadColumnsRow />
         <AutostartRow />

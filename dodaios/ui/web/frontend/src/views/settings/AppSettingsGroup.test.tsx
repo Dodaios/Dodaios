@@ -15,8 +15,12 @@ vi.mock("@/hooks/useTheme", async (importOriginal) => ({
   }),
 }));
 
-// Same reason: the HTML links row reads its own setting.
+// Same reason: the HTML links and call-behavior rows read their own settings.
 vi.mock("@/views/settings/HtmlLinkRow", () => ({ HtmlLinkRow: () => null }));
+vi.mock("@/views/settings/CallBehaviorRows", () => ({
+  OrbOnlyCallRow: () => null,
+  SpeakCallsRow: () => null,
+}));
 
 import { AppSettingsGroup } from "./AppSettingsGroup";
 

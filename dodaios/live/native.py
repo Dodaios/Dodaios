@@ -257,6 +257,21 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         self._sent_memory = ""
         self._cue_planner = AudioAnchoredCuePlanner()
         self._active_user_turn: tuple[str, str, int, bool] | None = None
+        # [tts] speak_calls: answers are spoken with the app's own TTS voice.
+        self._voice_swap: Any = None
+        if getattr(getattr(self._config, "tts", None), "speak_calls", False):
+            from dodaios.live.voice_swap import VoiceSwap  # lazy: loads TTS plugins
+
+            self._voice_swap = VoiceSwap(
+                self._config,
+                output_rate=self._provider.output_sample_rate,
+                send_pcm=self._send_app_voice,
+                language=lambda: self._language,
+            )
+
+    async def _send_app_voice(self, pcm: bytes) -> None:
+        await self._note_speaking()
+        await self._send_binary(pcm)
 
     def _output_transport(self) -> str:
         return "timed_pcm" if self._surface != PHONE_SURFACE else "raw_pcm"
@@ -595,6 +610,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
 
     async def _interrupt_reply(self) -> None:
         """Barge-in: stop the provider's reply and flush what the browser holds."""
+        if self._voice_swap is not None:
+            self._voice_swap.cancel()
         interrupt = getattr(self._connection, "interrupt", None)
         if callable(interrupt):
             try:
@@ -741,7 +758,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                         if await self._wait_for_connection():
                             break
                         return
-                    await self._native_event(event)
+                    await self._provider_event(event)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -756,9 +773,37 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 }
             )
         finally:
+            if self._voice_swap is not None:
+                self._voice_swap.cancel()
             unregister(self.session_id, owner=self)
             self._notify_ended()
             self._closed.set()
+
+    async def _provider_event(self, event: Any) -> None:
+        """One provider event, after the app voice (if enabled) handles its part."""
+        if self._voice_swap is not None and self._app_voice_event(event):
+            return
+        await self._native_event(event)
+
+    def _app_voice_event(self, event: Any) -> bool:
+        """Steer the app voice; True when the event is provider audio it replaces."""
+        swap = self._voice_swap
+        if event.type == "audio_delta":
+            self._native_turn_complete = False
+            if not self._hangup_suppress_output:
+                self._report_started()
+            return True
+        if event.type == "output_transcript_delta":
+            if not self._hangup_suppress_output:
+                swap.feed(event.text or "")
+        elif event.type == "turn_complete":
+            if not self._hangup_suppress_output:
+                swap.flush()
+        elif event.type == "interrupted" or (
+            event.type == "speech_started" and (self._speaking or self.playback_active)
+        ):
+            swap.cancel()
+        return False
 
     async def _native_event(self, event: Any) -> None:
         assert self._tools is not None and self._ledger is not None

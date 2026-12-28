@@ -4016,6 +4016,14 @@
       "open_title": "Open nodes as they are built",
       "open_description": "When an agent makes a document, a sheet or another node in the conversation you are looking at, it opens beside the conversation and you watch it being written."
     },
+    "orb_only_call": {
+      "title": "Orb-only calls",
+      "description": "During a call, show only the assistant's look on a dark screen. Hover the bottom edge for microphone and hang-up; Escape hangs up."
+    },
+    "speak_calls": {
+      "title": "Use app voice in live calls",
+      "description": "Speak live call answers with your configured read-aloud voice instead of the provider's voice. Applies on the next call."
+    },
     "thread_columns": {
       "title": "Threads side by side",
       "description": "How many threads you can open next to each other. More columns suit a wide screen. A lower number keeps the threads already open. Saved on this computer."

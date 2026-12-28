@@ -7,9 +7,11 @@ import { resolveAgentChatApproval } from "@/lib/agentChatApi";
 import { requestApiKeysTab } from "@/lib/apiKeysTab";
 import type { TranscriptLine } from "@/lib/homeTranscript";
 import { cn } from "@/lib/utils";
+import { useCallView } from "@/store/callView";
 import { useEventStore, type VoiceState } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 import { CallConversation } from "./CallConversation.tsx";
+import { CallOrbStage } from "./CallOrbStage";
 import { CallRim, callRimMode } from "./CallRim";
 import { selectCallConversation } from "./callConversationItems";
 import { useCallMute } from "./useCallMute";
@@ -92,6 +94,7 @@ export function CallWindow() {
   const ringing = useHomeStore((s) => s.ringing);
   const setRinging = useHomeStore((s) => s.setRinging);
   const { active, busy, connecting, toggleCall } = useVoiceCall();
+  const orbOnly = useCallView((s) => s.orbOnly);
   const [voicePanel, setVoicePanel] = useState(false);
   const live = active || connecting;
   const { muted, toggleMute } = useCallMute(live);
@@ -313,6 +316,21 @@ export function CallWindow() {
     : muted && live
       ? t("home.call.muted")
       : t(STATUS_KEY[shown] ?? STATUS_KEY.idle);
+  if (orbOnly && (live || pending)) {
+    return (
+      <CallOrbStage
+        state={shown}
+        status={status}
+        label={label}
+        active={active}
+        busy={busy}
+        muted={muted}
+        live={live}
+        onHangUp={() => void toggleCall()}
+        onToggleMute={toggleMute}
+      />
+    );
+  }
   const elapsedSeconds = effectiveStart ? (now - effectiveStart) / 1000 : 0;
   const headerSpeaker = shown === "thinking" || shown === "speaking" ? "assistant" : lastSpeaker;
   const showTimer = active && !ended;

@@ -1,6 +1,6 @@
 # Fork ideas: implementation status
 
-Last reviewed: 2026-12-28, against `main` (through PR #159) plus branch `antigravity/fork-ideas-13-2-media-control`.
+Last reviewed: 2026-12-28, against `main` (through PR #160) plus branch `antigravity/fork-ideas-12-2-live-voice-looks`.
 
 This is the working checklist for the fork ideas catalogued in the owner's local
 `l.md`. That report is an audit snapshot, not a current implementation tracker.
@@ -35,10 +35,10 @@ were tested.
 | 11.2 Push and timed approval | Merged | PR #69: presence-aware Web Push and timed approve-always. | Live phone delivery was not established by the merge evidence. |
 | 11.3 Mobile voice and responsive shell | Partial | In `main`, `mobile_routes.py` and `mobile/app.ts` provide voice notes and playback; PR #92 added `MobileNavDrawer`, and PR #156 added 16px mobile inputs and two-tap Restart confirmation. | Physical iPhone/Android acceptance remains open. |
 | 12.1 Local TTS choices | Partial | In `main`, PR #68 added Piper voices, PRs #84/#91 added Kokoro support and speaker tests, Pocket TTS is selectable in `LocalVoicePanel`, and PR #156 added Piper DSP config and `piper-custom/` discovery. | Live Kokoro playback awaits local model weights; DSP still needs runtime listening acceptance. |
-| 12.2 Live call voice and looks | Review | The upstream call card is present. | Check app-voice output, orb-only view and Sentinel Ring separately; no landing evidence for this full idea. |
+| 12.2 Live call voice and looks | Partial | The upstream call card is present; this branch adds opt-in `[tts] speak_calls` (`dodaios/live/voice_swap.py` + `GET/PUT /api/settings/tts-speak-calls`), opt-in `CallOrbStage` orb-only call view (`store/callView.ts`), and the built-in `sentinel-ring` look pack (`dodaios/looks/builtin/sentinel-ring/`), keeping existing defaults (`orb`, `jarvis_bar`, docked `CallWindow`). | Live audio call acceptance and optional Win32 desktop-overlay Sentinel Ring renderer remain separate. |
 | 12.3 Capture and language ergonomics | Partial | In `main`, mic cancel cleanup, STT preview/final, Vosk OOV fallback, Hold-to-Talk, mic picker and key-free weather are present; PR #156 added separate subtitle language and a sequential spoken-command queue with STOP checks. | Provider-backed subtitle translation and hardware microphone acceptance remain open. |
 | 13.1 Navigation oracle | Merged | PR #158: `dodaios/cu/navigation_oracle.py`, per-mission `local_only` hard-block (`JARVIS_CU_LOCAL_ONLY` / `ctx.local_only`), bounded deep UI-tree lookup + UIA evidence in `click_element.py`, and structured per-step diagnostics in `engine.py`/`loop_steps.py`. | Live native computer-use run acceptance remains separate from merge status. |
-| 13.2 Browser and desktop safeguards | Partial | PR #159 added UI prompt-injection sanitization, Windows black-frame recovery, Chromium/Brave/Edge profiles, and cross-monitor window movement. This branch adds OAuth-free `media_control` tool, query-targeted `media_session`, ordinary YouTube fast-path, and unified `plan_music_reroute` across `ToolUseLoop`/`LiveTools`/`RealtimeToolBridge`. | Live desktop and OS media acceptance remain open; heavy local OmniParser skipped due to hardware limits. |
+| 13.2 Browser and desktop safeguards | Merged | PR #159 added UI prompt-injection sanitization, Windows black-frame recovery, Chromium/Brave/Edge profiles, and cross-monitor window movement. PR #160 added OAuth-free `media_control` tool, query-targeted `media_session`, ordinary YouTube fast-path, and unified `plan_music_reroute` across `ToolUseLoop`/`LiveTools`/`RealtimeToolBridge`. | Live desktop and OS media acceptance remain open; heavy local OmniParser skipped due to hardware limits. |
 | 13.3 Voice fast route and local model readiness | Partial | PR #83: direct Git status and workspace-list voice routes. | Local Ollama readiness/RAM-guard work skipped by owner decision (local machine cannot run Ollama). |
 | 14.1 Command center and work ledger | Merged | PR #70; command center and `ops/work_ledger.py` are in `main`. | Live workflow acceptance remains separate from merge status. |
 | 14.2 Controlled memory and import | Merged | PR #70; project memory sync and import are in `main`. | Live external-vault acceptance remains separate from merge status. |
@@ -54,16 +54,18 @@ were tested.
 - [ ] 12.1: validate live Kokoro audio playback once the Kokoro weights are
   downloaded locally (Pocket selection is in `main`; Piper custom voices and
   pure-NumPy DSP merged in PR #156).
-- [ ] 12.2: audit and, where missing, add app-voice live calls, orb-only mode and
-  Sentinel Ring without replacing the fork's voice stack.
+- [ ] 12.2: opt-in `[tts] speak_calls` (`VoiceSwap`), opt-in `CallOrbStage`
+  orb-only view, and built-in `sentinel-ring` look pack added in this branch;
+  live voice-call audio acceptance and optional desktop-overlay renderer remain
+  open.
 - [ ] 12.3: mic cancel cleanup, STT preview/final and Vosk OOV fallback audited;
   separate subtitle language selection and multi-command spoken queue merged in
   PR #156, pending hardware microphone and provider-backed translation acceptance.
 - [ ] 13.1: merged in PR #158 with offline unit tests; live native
   computer-use acceptance remains open.
-- [ ] 13.2: Wave 1 safeguards merged in PR #159; OAuth-free `media_control`,
-  query-targeted `media_session` and unified YouTube/media rerouting are in this
-  branch; live desktop and OS media acceptance remain open.
+- [ ] 13.2: Wave 1 safeguards merged in PR #159 and Part 2 (`media_control`,
+  query-targeted `media_session`, unified YouTube/media rerouting) merged in
+  PR #160; live desktop and OS media acceptance remain open.
 - [x] 13.3: Git status and workspace-list voice fast routes merged in PR #83;
   local Ollama readiness/RAM-guard work skipped by owner decision.
 - [ ] 14.3: decide the optional Canvas LMS and `pt-PT` scope separately;
@@ -84,11 +86,11 @@ feature. `docs/upstream-sync.md` records the held-back files and tests.
 
 ## Next audit order
 
-1. Audit 12.2's live call voice swap, orb-only view and Sentinel Ring (13.2 Wave 1
-   merged in PR #159; Part 2 `media_control` is in this branch pending landing).
-2. Design the permission and data contracts for 11.1's remaining controls.
-3. Close hardware/download acceptance checks for 11.3 (real phone), 12.1
-   (downloaded Kokoro model playback), and 13.1/13.2 live desktop/media runs.
+1. Design the permission and data contracts for 11.1's remaining controls
+   (resumable transfers and remote model/brain switching).
+2. Close live audio/visual acceptance checks for 12.2 (after landing this
+   branch), plus 11.3 (real phone), 12.1 (downloaded Kokoro model playback),
+   and 13.1/13.2 live desktop/media runs.
 
 Update a row only with a merged PR, a cited source check, or a concrete
 runtime observation. Split a partial row when its subfeatures need separate

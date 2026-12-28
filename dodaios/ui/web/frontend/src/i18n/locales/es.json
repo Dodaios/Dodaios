@@ -4016,6 +4016,14 @@
       "open_title": "Abrir los nodos mientras se crean",
       "open_description": "Cuando un agente crea un documento, una hoja u otro nodo en la conversación que estás viendo, se abre junto a la conversación y ves cómo se escribe."
     },
+    "orb_only_call": {
+      "title": "Llamadas solo con la esfera",
+      "description": "Durante una llamada, muestra solo el aspecto del asistente sobre fondo oscuro. Pasa el puntero por el borde inferior para el micrófono y colgar; Escape cuelga."
+    },
+    "speak_calls": {
+      "title": "Usar la voz de la app en llamadas en vivo",
+      "description": "Lee las respuestas de llamadas en vivo con tu voz de lectura configurada en lugar de la voz del proveedor. Se aplica en la próxima llamada."
+    },
     "thread_columns": {
       "title": "Hilos en paralelo",
       "description": "Cuántos hilos puedes abrir uno al lado del otro. Más columnas convienen a una pantalla ancha. Con un número menor, los hilos ya abiertos siguen abiertos. Se guarda en este equipo."

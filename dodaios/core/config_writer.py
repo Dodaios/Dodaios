@@ -497,21 +497,22 @@ def set_tts_model(model: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
 
 
 def set_tts_volume(volume: float, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Set the master TTS output volume (``[tts] volume``), a 0.0–1.0 gain.
-
-    Clamped to the same bounds the config field enforces (``ge=0.0, le=1.0``) so
-    a stray value can never over-drive (>1.0 clips) or invert (<0) playback. The
-    ``[tts]`` block is drift-guard pinned (its reference snapshot already tracks
-    other ``[tts]`` keys), so a TOML-only write would be reverted — we sync that
-    snapshot too, exactly like :func:`set_tts_voice`. The Settings route applies
-    the change live to the running player; this persists the boot default.
-    """
+    """Set master TTS output volume (``[tts] volume``, clamped 0.0–1.0)."""
     v = max(0.0, min(1.0, float(volume)))
     _patch_table(path, "tts", "volume", v)
     try:
         _update_config_soll_section("tts", {"volume": v})  # i18n-allow
     except Exception as exc:  # noqa: BLE001 — best-effort, must not propagate
         log.warning("Could not sync tts.volume to config-soll.json: %s", exc)  # i18n-allow
+
+
+def set_tts_speak_calls(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Set ``[tts] speak_calls``: live calls speak with the read-aloud voice."""
+    _patch_table(path, "tts", "speak_calls", bool(enabled))
+    try:
+        _update_config_soll_section("tts", {"speak_calls": bool(enabled)})  # i18n-allow
+    except (OSError, ValueError) as exc:
+        log.warning("Could not sync tts.speak_calls to config-soll.json: %s", exc)  # i18n-allow
 
 
 def set_audio_device(kind: str, value: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:

@@ -89,6 +89,7 @@ from dodaios.ui.web.settings_routes.audio_bar import (
     get_silence_window,
     get_sound_effects,
     get_speaker_mute,
+    get_tts_speak_calls,
     get_tts_volume,
     put_approval_modes,
     put_audio_devices,
@@ -99,6 +100,7 @@ from dodaios.ui.web.settings_routes.audio_bar import (
     put_mute_music,
     put_silence_window,
     put_sound_effects,
+    put_tts_speak_calls,
     put_tts_volume,
     toggle_speaker_mute,
 )
