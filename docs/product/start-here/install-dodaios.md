@@ -31,9 +31,10 @@ You need:
 - an internet connection and writable space for the app and models; and
 - permission to approve a package-manager prompt when a tool is missing.
 
-The installer can offer to add Python or Git through a supported system package
-manager. The macOS desktop launcher also needs the Xcode Command Line Tools.
-When automatic setup is unavailable, the installer shows the manual next step.
+A missing Python is downloaded as a private copy, and so is a missing Git on
+Windows; macOS and Linux offer Git through the system package manager. The macOS
+desktop launcher also needs the Xcode Command Line Tools. When automatic setup is
+unavailable, the installer shows the manual next step.
 
 Node.js 18 or newer enables some Dodaios-Agent worker tools and integrations but
 is optional. A graphics processor is also optional.
@@ -47,14 +48,14 @@ is optional. A graphics processor is also optional.
 | Choice | What you get | How updates work | Best for |
 |---|---|---|---|
 | One-line desktop installer | Full app, local voice support, launcher, and managed environment | In-app published releases | Most users |
-| Native desktop installers (`.exe`, `.dmg`, `.deb`, `.AppImage`) | Packaged desktop app and `dodaios` CLI with no Python setup | In-app releases (`.exe`, `.dmg`, `.AppImage`) or `apt` (`.deb`) | Direct downloads from GitHub Releases |
-| One-line `--headless` installer | Smaller browser-based server | Manual restart and maintenance | Linux without a display |
+| Native desktop installers (`.exe`, `.dmg`, `.deb`, `.AppImage`) | Packaged desktop app and `dodaios` CLI with no Python setup | In-app published releases (`.exe`, `.dmg`, `.AppImage`) or `apt` (`.deb`) | A desktop install without a terminal |
+| One-line `--headless` installer | Smaller browser-based server | `dodaios update` while the server is stopped | Linux without a display |
 | PyPI with `pipx` | Isolated base package and `dodaios serve` | `pipx upgrade dodaios` | Existing `pipx` users |
 | Manual clone or environment | Source and profile you choose | Your Git and Python workflow | Contributors and custom hosts |
 
-Managed one-line installs and packaged desktop installs (`.exe`, `.dmg`, and
-`.AppImage`) can receive published releases inside Dodaios. Linux `.deb`,
-`pipx`, and manual installs do not show the in-app update button.
+The one-line desktop installer and downloaded `.exe`, `.dmg`, and `.AppImage`
+installers update inside the app. Linux `.deb`, PyPI (`pipx`), and manual
+copies update outside it, and their update button says so.
 
 ## Install with the Recommended Installer
 
@@ -238,11 +239,14 @@ standard PyPI command above.
 
 ## Complete the First Launch
 
-1. Choose the interface and reply language.
-2. Review microphone, activation, and operating-system permissions. Text still
-   works without microphone or desktop permissions.
-3. Finish onboarding, then open **API Keys**. The page title is **API Keys &
-   Providers**. Connect only the services or local models you need.
+1. The setup window lists the coding CLIs, keys, and local models it found. If
+   none is ready, connect one AI: a subscription, an API key, or a free local
+   model. The language buttons are at its top right.
+2. Select **Start coding**. Voice and the wake word are optional, under
+   **Configure voice & wake word**. Text works without microphone or desktop
+   permissions.
+3. To connect more later, open **Settings > API Keys**. The page title is **API
+   Keys & Providers**. Connect only the services or local models you need.
 4. On macOS, grant permissions to the installed app, not Terminal or Python,
    so they remain attached to the registered app.
 
@@ -251,22 +255,26 @@ providers](local-ai-providers) to run a compatible model on your computer.
 
 ## Update or Repair an Installation
 
-Managed desktop installs show **Update available** for a newer **published
-GitHub Release**. The button stages that exact release and restarts Dodaios to
-refresh dependencies and desktop files. It never offers unpublished `main`
-changes. A failed post-restart installation rolls back and reports the result.
+The download icon beside your name at the bottom of the sidebar shows **Update
+available** for a newer **published GitHub Release**. **Update & restart** stages
+that exact release and restarts Dodaios to refresh dependencies and desktop
+files. It never offers unpublished `main` changes. A failed post-restart installation rolls back and reports the result.
 
 Finish important work first. Restarting interrupts live terminal panes, which
 reattach or resume where supported. Dodaios asks before interrupting missions.
 
 Rerun the original one-line command to repair the managed checkout, Python
-environment, models, or launcher. It keeps completed onboarding. The command
-uses the public `main` installer source, so use the in-app button for normal
-release updates.
+environment, models, or launcher. It keeps completed onboarding and installs
+the newest published release.
+
+A managed copy can also be updated from a terminal: quit the app, then run
+`dodaios update`. `dodaios update --check` only reports whether a newer version
+exists.
 
 For a damaged checkout, repair moves the old folder to a dated backup and tries
-to restore `data/`, `jarvis.toml`, `.env`, and `wiki/`. It reports failed copies
-and leaves the backup in place. Operating-system credential storage is outside
+to restore `data/`, the configuration file (`dodaios.toml`, or `jarvis.toml` on
+older installs), `.env`, and `wiki/`. It reports failed copies and leaves the
+backup in place. Operating-system credential storage is outside
 the checkout and is not replaced.
 
 Repair resets tracked application files, so it does **not** preserve arbitrary
@@ -278,8 +286,8 @@ For other installation types:
 - Linux `.deb` installs update through `sudo apt install ./dodaios_<version>_amd64.deb`;
 - `pipx` follows PyPI through `pipx upgrade dodaios`;
 - manual clones follow your Git and Python workflow; and
-- headless Linux needs a maintenance window because it cannot complete the
-  desktop restart flow.
+- headless Linux cannot complete the desktop restart flow: stop the server, run
+  `dodaios update`, and start the server again.
 
 ## How It Fits Together
 
@@ -293,8 +301,9 @@ For other installation types:
 3. **Setup connects features.** Language and activation feed voice; providers
    supply chat, speech, and connected capabilities. Dodaios uses another
    compatible configured path or states what is missing.
-4. **The install type controls maintenance.** Managed desktop copies receive
-   published releases in-app. PyPI and manual copies use their own workflow.
+4. **The install type controls maintenance.** Managed and downloaded desktop
+   copies receive published releases in-app. PyPI and manual copies use their
+   own workflow.
 
 ## Check That It Works
 
@@ -314,7 +323,7 @@ guide loads. Do not expose that administration address directly to the internet.
 | **Update available** never appears | The install is manual, offline, or already current | Use the package or Git workflow for an unmanaged copy. |
 | Repair cannot copy data | A file is locked or unwritable | Keep the dated backup and follow [Troubleshooting](troubleshooting) before copying manually. |
 | Windows antivirus quarantines a file | The antivirus recorded a detection | Leave the file in quarantine. Record the detection name, affected filename and release version for the antivirus vendor and Dodaios maintainers. |
-| PowerShell reports **Desktop app registration failed** and mentions a stable launcher identity | The managed installer stopped while registering the app with Windows | Read the warnings below the message. The installer prints the full log path when it can save it (`data/logs/install-desktop-integration.log` in the install folder). Include the relevant warning when reporting the failure. |
+| PowerShell reports **Desktop app registration failed** and mentions a stable launcher identity | The managed installer stopped while registering the app with Windows | Read the warnings below the message. The installer prints the full log path when it can save it (`data/logs/install-desktop-integration.log` in the install folder, normally `~/.dodaios`). Include the relevant warning when reporting the failure. |
 | Windows: a download or **Dependencies** step fails once | A dropped connection, or a file the antivirus still holds open | The installer retries on its own. If it still fails, run it again; finished parts are kept. |
 | The window stays on **Updating…** | The installed interface build is missing | The page says so after a short wait, and the log names the missing folder. Run the installer again to restore it. |
 

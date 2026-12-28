@@ -32,21 +32,21 @@ Try the picker by hand, without GitHub: `python scripts/cleanup_pick.py --no-gh`
 
 Nothing is scheduled by the repository. The person does this once:
 
-1. Open the Agents section, pick the agent that should own the job (the lead is fine),
-   open its Routines rail and choose "New routine".
-2. Paste `title`, `prompt` and the schedule from `docs/cleanup-agent-routine.json`.
-   Set the timezone to your own IANA zone (for example `Europe/Berlin`).
+1. Open the Agents section, pick the agent that should own the job (the lead is fine)
+   and choose the plus button ("Add a routine") in its Routines list.
+2. Paste `title` and `prompt` from `docs/cleanup-agent-routine.json` and type the time
+   under "When" (for example `every day at 2:30`, in this computer's time zone).
 3. Or say to the assistant: "create the routine from docs/cleanup-agent-routine.json
    for me". It calls `society-create-routine`.
 4. Check the readiness answer. It must say `ready`: the `gh` login and the coding CLI
-   have to work on this computer. Use "Run now" once to see the first brief.
+   have to work on this computer. Use "Test run now" once to see the first brief.
 
 The routine runs on the seat of its owner. With a subscription connected, an unattended
 run never bills an API key (see `docs/routines.md`, "Unattended runs and API keys").
 
 ## Pause or stop it
 
-- Pause: in the Routines rail pause the routine, or say "pause the nightly cleanup
+- Pause: in the Routines list pause the routine, or say "pause the nightly cleanup
   routine" (`society-routine-operation`). Resume the same way.
 - Stop for good: delete the routine. Nothing else is installed.
 - An open cleanup PR is closed like any other PR. Closing it also lets the next night run.

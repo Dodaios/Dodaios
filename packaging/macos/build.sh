@@ -396,7 +396,7 @@ if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
     --sign "${APPLE_SIGNING_IDENTITY}" "${APP_BUNDLE}"
   run codesign --verify --strict --verbose=2 "${APP_BUNDLE}"
 else
-  log "NOTICE: APPLE_SIGNING_IDENTITY is not set - ad-hoc signing this build. It is NOT notarized; macOS will refuse the first double-click and the user must right-click the app once and choose Open."
+  log "NOTICE: APPLE_SIGNING_IDENTITY is not set - ad-hoc signing this build. It is NOT notarized; macOS will refuse the first double-click. On macOS 15 Sequoia and newer, dismiss the warning and use System Settings > Privacy & Security > Open Anyway (see packaging/macos/README.md)."
   run codesign --force --deep -s - "${APP_BUNDLE}"
 fi
 

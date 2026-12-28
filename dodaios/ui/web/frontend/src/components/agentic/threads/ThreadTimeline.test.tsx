@@ -60,6 +60,25 @@ describe("thread work log", () => {
     expect(screen.getByTestId("thread-working").textContent).toMatch(/^Working for /);
   });
 
+  it.each(["running", "done"] as const)("shows no bar that counts commands, only the work line (%s)", (status) => {
+    show(turn([
+      tool("c1", "npm run build"),
+      tool("c2", "npm test", { output: "1 failed", isError: true }),
+      tool("c3", "npm run lint", status === "running" ? { output: null, durationMs: null } : {}),
+      ...(status === "done" ? [{ kind: "text", id: "n1", text: "All green." } as TurnBlock] : []),
+    ], status));
+    expect(document.body.textContent).not.toMatch(/\d+ (shells?|Failed|Finished)/);
+    if (status === "done") {
+      expect(screen.getByText("All green.")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("thread-worked-for"));
+    } else {
+      expect(screen.getByTestId("thread-working")).toBeTruthy();
+    }
+    // Every command stays in the work log.
+    fireEvent.click(screen.getByRole("button", { name: /Ran 3 commands/ }));
+    for (const command of ["npm run build", "npm test", "npm run lint"]) expect(screen.getByText(command)).toBeTruthy();
+  });
+
   it("reads every thought as one short sentence between the lines, a repeat once", () => {
     show(turn([
       thought("r1", "Checking the workflow."),

@@ -325,6 +325,12 @@ components:
     textColor: "{colors.dark-ink-strong}"
 ---
 
+> **Superseded in part.** This is the 3.1 specification. The app's current colours,
+> type steps and fonts are in `dodaios/ui/web/frontend/src/index.css`,
+> `dodaios/ui/web/frontend/tailwind.config.ts` and [BRAND.md](../BRAND.md); where they
+> differ from this page, they win. Space Grotesk is no longer bundled, and the gates
+> listed under "Enforcement" do not exist in `scripts/ci/`.
+
 ## Overview
 
 This document specifies the **Dodaios desktop application** through

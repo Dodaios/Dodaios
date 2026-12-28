@@ -1,13 +1,11 @@
 /**
- * First-run setup as data, in two acts.
+ * First-run setup as data, in one fast screen plus optional voice & tour.
  *
- * 1. The setup window: one centred dialog with three steps — the
- *    assistant's name (which is also its wake word), connecting an AI
- *    (subscriptions and an API key), and how the user talks to it.
- * 2. The walk: the user's pet walks the REAL app and explains each section
- *    in place — chat, voice, agents, the Agentic IDE, plugins and where the
- *    wake word lives. The walk is one persisted step (`tour`); its stops
- *    resume from session storage.
+ * 1. The setup window opens straight on connecting an AI/CLI (the assistant
+ *    defaults to "Dodaios" and stays editable in Settings), with an optional
+ *    voice step reachable from a secondary link.
+ * 2. The walk (`tour`): optional guided tour where the user's pet walks the
+ *    real app and explains each section in place.
  */
 import type { PetState } from "@/lib/petStates";
 import type { SectionId } from "@/store/events";
@@ -15,12 +13,12 @@ import type { HomeSurface } from "@/lib/homeSurface";
 import type { TourPlacement } from "../tour/tourSteps";
 
 /** Must match `ONBOARDING_STEPS` in dodaios/setup/onboarding_meta.py. */
-export const SETUP_STEP_IDS = ["name", "connect", "voice", "tour"] as const;
+export const SETUP_STEP_IDS = ["connect", "voice", "tour"] as const;
 
 export type SetupStepId = (typeof SETUP_STEP_IDS)[number];
 
 /** The steps shown inside the setup window, in order. */
-export const WIZARD_STEP_IDS = ["name", "connect", "voice"] as const;
+export const WIZARD_STEP_IDS = ["connect", "voice"] as const;
 
 export type WizardStepId = (typeof WIZARD_STEP_IDS)[number];
 
@@ -31,11 +29,11 @@ export function isWizardStep(id: SetupStepId): id is WizardStepId {
 /**
  * Where a resumed setup starts. The backend remembers the last step, so a
  * window reload lands where the user was; a fresh start (or an unknown, older
- * step id) begins with the name.
+ * step id such as "name" or "permissions") begins at "connect".
  */
 export function resumeStep(saved: string | null): SetupStepId {
   const hit = SETUP_STEP_IDS.find((id) => id === saved);
-  return hit ?? "name";
+  return hit ?? "connect";
 }
 
 export interface WalkStop {
