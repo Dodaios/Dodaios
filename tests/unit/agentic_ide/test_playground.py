@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -145,9 +146,18 @@ def test_ensure_playground_is_idempotent_and_reset_restores_initial_commit(
     assert _git(repo, "status", "--porcelain") == ""
 
 
+def _rmtree_writable(path: Path) -> None:
+    def _on_error(func: object, target: str, _exc: object) -> None:
+        os.chmod(target, stat.S_IWRITE)
+        if callable(func):
+            func(target)
+
+    shutil.rmtree(path, onerror=_on_error)
+
+
 def test_reset_recovers_when_git_directory_is_missing(isolated_playground: Path) -> None:
     repo = playground.ensure_playground()
-    shutil.rmtree(repo / ".git")
+    _rmtree_writable(repo / ".git")
 
     recovered = playground.ensure_playground(reset=True)
     assert recovered == repo
