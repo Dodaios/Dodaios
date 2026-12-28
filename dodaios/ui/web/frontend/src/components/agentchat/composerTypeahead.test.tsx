@@ -222,7 +222,7 @@ describe("composer typeahead", () => {
     composer();
     type("$sh");
     const action = await screen.findByTestId("composer-typeahead-item");
-    expect(action.closest('[role="group"]')?.getAttribute("aria-label")).toBe("Dodaios actions");
+    await waitFor(() => expect(action.closest('[role="group"]')?.getAttribute("aria-label")).toBe("Dodaios actions"));
     expect(action.querySelector(".lucide-rocket")).toBeTruthy();
     expect(action.getAttribute("aria-selected")).toBe("true");
     fireEvent.click(action);

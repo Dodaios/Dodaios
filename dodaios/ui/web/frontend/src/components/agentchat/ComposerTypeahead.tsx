@@ -54,7 +54,7 @@ export function ComposerTypeahead({
             onMouseMove={() => { if (!active) onHover(index); }} onClick={() => onPick(item)}>
             <MenuLine icon={<Mark item={item} />} name={name} hint={hint} />
             {["agent", "capability", "command", "file", "folder", "skill"].includes(item.kind) &&
-              <span data-testid="composer-typeahead-kind" className="sr-only">{t("agent_chat.typeahead_kind_" + item.kind)}</span>}
+              <span data-testid="composer-typeahead-kind" className="sr-only">{t(`agent_chat.typeahead_kind_${item.kind}`)}</span>}
             {active && usage && <span data-testid="composer-typeahead-usage" className="sr-only">{usage}</span>}
           </div>;
         })}
@@ -99,8 +99,9 @@ function groupLabel(group: string, t: (key: string) => string): string {
   if (group.startsWith("tool:")) return t("chat_tools." + group.slice(5));
   if (group === "teammates") return t("nav.agents");
   if (group === "nodes") return t("nodes.title");
-  if (["project", "account", "plugins", "cli", "jarvis", "agents", "files", "ide"].includes(group)) {
-    return t("agent_chat.typeahead_group_" + group);
+  if (group === "ide") return t("ide_command_menu.actions");
+  if (["project", "account", "plugins", "cli", "jarvis", "agents", "files"].includes(group)) {
+    return t(`agent_chat.typeahead_group_${group}`);
   }
   return t("agent_chat.typeahead_label");
 }

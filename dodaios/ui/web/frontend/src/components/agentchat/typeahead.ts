@@ -99,7 +99,9 @@ const descriptions = new Set([
 /** The same local wording is visible and searchable. Keep custom and plugin descriptions intact. */
 export function itemHint(item: TypeaheadItem, t: (key: string) => string): string {
   if (item.group === "cli" && item.kind === "command" && descriptions.has(item.value)) {
-    return t("agent_chat.command_hint_" + item.value);
+    const key = `ide_command_menu.${item.value}`;
+    const hint = t(key);
+    return hint === key ? item.hint : hint;
   }
   return item.hint;
 }
