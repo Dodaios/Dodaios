@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download, RotateCcw, Play, Box, Code2 } from "lucide-react";
+import { BrandedSelect } from "@/components/ui/select";
 import { useT } from "@/i18n";
 import { useThreadChatStore } from "../../threads/threadModel";
 import { useCadTarget } from "./command";
@@ -29,8 +30,10 @@ export default function CadTab() {
   return <div className="flex h-full min-h-0 flex-col overflow-auto text-xs">
     <div className="flex items-center gap-2 border-b border-border px-3 py-2">
       <Box size={15} />
-      {latest ? <select className="min-w-0 bg-background" value={current?.id} onChange={e => choose(e.target.value === latest.id ? "" : e.target.value)}
-        aria-label={t("version")}>{versions.map((v, i) => <option key={v.id} value={v.id}>v{i + 1} · {v.program.entry}</option>)}</select>
+      {latest ? <BrandedSelect ariaLabel={t("version")} value={current?.id ?? latest.id}
+        className="h-7 w-auto min-w-0 gap-1 bg-transparent px-2 py-0 text-xs hover:bg-muted"
+        options={versions.map((v, i) => ({ value: v.id, label: `v${i + 1} · ${v.program.entry}` }))}
+        onValueChange={id => choose(id === latest.id ? "" : id)} />
         : <span>{t("sample")}</span>}
       <span className="ml-auto text-muted-foreground">mm</span>
     </div>
