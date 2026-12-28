@@ -140,9 +140,9 @@
     "dodaios/ui/pets/builtin/toasty/acts.png": "39adb09c6331506c78bb10e55dd99ccfd5394c407675328283487aea2ca95582",
     "dodaios/ui/pets/builtin/toasty/sheet.png": "9402ce15c0ff70457b20fcb75f1fde466c3b58e583afd58db94466815fb91c5a",
     "dodaios/ui/pets/template/template.png": "379cf8411e9d3b404a6467b09c4bc5995d143b89c7e313e24e3def44460aa737",
-    "dodaios/ui/web/frontend/package-lock.json": "58b21346bcbddab55daa9ffa06ca18cbf287f079ba3dcb7e462fd0da33630a66",
-    "dodaios/ui/web/frontend/package.json": "c110d36d1b8e14565a90e5e9899fd927b987b5ccf18d3ff1df4245035c0fb4a7",
-    "dodaios/ui/web/frontend/public/THIRD_PARTY_NOTICES.txt": "45ec3fac8643526a6693dd763064d2a80e6ce89eb5fe8deba6f3b0b926aaa61a",
+    "dodaios/ui/web/frontend/package-lock.json": "610f954697f14a8ebf7efcdff1b9d399087c540247d9e0688e96e74877989a83",
+    "dodaios/ui/web/frontend/package.json": "2ec3038bbcfe4dddfc41263b89a382c270d54a39268b2b73531d7da307f132aa",
+    "dodaios/ui/web/frontend/public/THIRD_PARTY_NOTICES.txt": "6adaf8655d8cf1f789942a3affad07a78509bc4aba71b435772fb50d70266193",
     "dodaios/ui/web/frontend/public/dodaios-gigi-256.png": "4f1e3423b647efbd5638fba893f69a8faf600e7995fa89aa923d108885f4575f",
     "dodaios/ui/web/frontend/public/dodaios-gigi.ico": "8c14535b043038ba822d944f41f2d0378a2e1bbfa841078ce5c0754c026f958c",
     "dodaios/ui/web/frontend/public/dodaios-logo.png": "4f1e3423b647efbd5638fba893f69a8faf600e7995fa89aa923d108885f4575f",
@@ -398,6 +398,7 @@
     "dodaios/ui/web/frontend/src/assets/tool-brands/obsidian.svg": "004a9784bbce8c2bce241d6ff8a69741740a222df583064a3f634bee08e5509f",
     "dodaios/ui/web/frontend/src/assets/tool-brands/postgresql.svg": "51d73b7638999e907138076918408f778d35525c9e591c5ced612de44f814762",
     "dodaios/ui/web/frontend/src/assets/tool-brands/stripe.svg": "130c6d957b8977f5eda2928267b9df531ca038a400a801765d263801bb1bd870",
+    "dodaios/ui/web/frontend/src/components/agentic/sidePanel/cad/open-partdown.wasm": "52db46483a0fb54e2e7268c2a41d0f8299677dc7924bfedffd01d986c6a5cf7c",
     "dodaios/voice_engine/models.py": "9aea1fa3cf0ff682602e5bc473df574a5d3ad9c53a96b9d51dfc2171ba8258f1",
     "dodaios/voice_engine/requirements-engine.txt": "fd0416bf699b350dc1dd10a1f71fa95f60e0d89a79ca807369cd0d90568505ad",
     "external-licenses/config.json": "85a96758ef823b632a35bea07d197ac9005d0db009aa56fb51c4b802963bc0c6",
@@ -1013,6 +1014,17 @@
         "dodaios/ui/web/frontend/package-lock.json"
       ],
       "url": "https://registry.npmjs.org/@dimforge/rapier3d-compat/-/rapier3d-compat-0.12.0.tgz"
+    },
+    "npm:@dimforge/rapier3d-compat@0.21.0": {
+      "documents": {
+        "package/LICENSE": "aea2d9588e9871353fce3495b3f8e970efe350c0ddb30a116274cf61050d8ce3"
+      },
+      "integrity": "sha512-tCl1HPGwOhn5aCQbgqWbOH+Nx/5fnr3IPAnzQuR7zIhC/raqi2yxC6LhvZqjdI2El5hQgY5RDAwDrAjAi2FdPA==",
+      "license": "Apache-2.0",
+      "scopes": [
+        "dodaios/ui/web/frontend/package-lock.json"
+      ],
+      "url": "https://registry.npmjs.org/@dimforge/rapier3d-compat/-/rapier3d-compat-0.21.0.tgz"
     },
     "npm:@electron-internal/extract-zip@1.0.11": {
       "documents": {

@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
+import wasmUrl from "./open-partdown.wasm?url&inline";
 import { describe, expect, it } from "vitest";
 import { compile, readProgram, sample, stress } from "./model";
 
-const binary = readFileSync("src/components/agentic/sidePanel/cad/open-partdown.wasm");
+const binary = Uint8Array.from(atob(wasmUrl.split(",")[1]), c => c.charCodeAt(0));
 const module = new WebAssembly.Module(binary);
 const program = { entry: "model.part", files: { "model.part": sample } };
 

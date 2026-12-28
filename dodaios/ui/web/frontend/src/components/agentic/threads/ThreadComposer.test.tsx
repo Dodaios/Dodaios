@@ -96,6 +96,7 @@ describe("ThreadComposer", () => {
     const item = await screen.findByTestId("composer-typeahead-item");
     fireEvent.mouseDown(item);
     fireEvent.click(item);
+    expect(box.value.trim()).toBe("$3d");
     expect(useIdeSidePanelStore.getState().active).toBe("3d");
     expect(send).not.toHaveBeenCalled();
     write("$3d");
