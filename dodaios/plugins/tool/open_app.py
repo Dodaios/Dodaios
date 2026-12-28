@@ -289,6 +289,89 @@ def _validate_launch_args(app_name: str, cli_args: str) -> str | None:
     return _blocked_launch_reason(app_name, cli_args)
 
 
+def _apply_chromium_profile_args(
+    app_name: str,
+    target_value: str,
+    cli_args: str,
+    requested_profile: str,
+) -> str:
+    """Append ``--profile-directory`` when launching a Chromium-family browser."""
+    from dodaios.platform.chromium_profile import (  # noqa: PLC0415
+        build_profile_directory_arg,
+        detect_chromium_browser,
+        extract_profile_directory_arg,
+        resolve_chromium_profile_dir,
+    )
+
+    if extract_profile_directory_arg(cli_args) is not None:
+        return cli_args
+    browser = detect_chromium_browser(target_value) or detect_chromium_browser(app_name)
+    if browser is None:
+        return cli_args
+    profile_dir = resolve_chromium_profile_dir(browser, requested=requested_profile)
+    if not profile_dir:
+        return cli_args
+    switch = build_profile_directory_arg(profile_dir)
+    return f"{cli_args} {switch}".strip() if cli_args else switch
+
+
+def _chromium_picker_suffix(
+    app_name: str,
+    target_value: str,
+    *,
+    is_url: bool,
+    is_path: bool,
+    raised: bool,
+) -> str:
+    """Hint suffix when a Chromium launch stops on the profile-picker window."""
+    if is_url or is_path or raised:
+        return ""
+    from dodaios.platform.chromium_profile import (  # noqa: PLC0415
+        detect_chromium_browser,
+        find_chromium_profile_picker_window,
+    )
+
+    if (detect_chromium_browser(target_value) or detect_chromium_browser(app_name)) is None:
+        return ""
+    if find_chromium_profile_picker_window() is None:
+        return ""
+    logger.warning(
+        "[open_app] Chromium profile-picker window detected after launching %r",
+        app_name,
+    )
+    return " (Browser profile picker is open — select a profile or pass the profile parameter.)"
+
+
+def _spawn_launch_target(launch_target: Any, cli_args: str) -> None:
+    """Spawn a validated launch target using platform-native shell=False calls."""
+    kind = launch_target.kind
+    value = launch_target.value
+    no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if kind == "open_a":
+        argv = ["open", "-a", value]
+        if cli_args:
+            argv += ["--args", *cli_args.split()]
+        subprocess.Popen(argv, shell=False)  # noqa: S606
+    elif kind == "xdg_open":
+        subprocess.Popen(["xdg-open", value], shell=False)  # noqa: S606
+    elif kind == "executable":
+        if cli_args:
+            extra = [cli_args] if detect_platform() == "win32" else cli_args.split()
+            subprocess.Popen(  # noqa: S606
+                [value, *extra], shell=False, creationflags=no_window
+            )
+        else:
+            subprocess.Popen([value], shell=False, creationflags=no_window)  # noqa: S606
+    elif hasattr(os, "startfile"):
+        if cli_args:
+            os.startfile(value, "open", cli_args)  # type: ignore[attr-defined]  # noqa: S606
+        else:
+            os.startfile(value)  # type: ignore[attr-defined]  # noqa: S606
+    else:
+        opener = "open" if detect_platform() == "darwin" else "xdg-open"
+        subprocess.Popen([opener, value], shell=False)  # noqa: S606
+
+
 class OpenAppTool:
     name: str = "open_app"
     risk_tier: str = "monitor"
@@ -317,6 +400,14 @@ class OpenAppTool:
                     "false to force a fresh window."
                 ),
                 "default": True,
+            },
+            "profile": {
+                "type": "string",
+                "description": (
+                    "Optional browser profile name, email, or directory "
+                    "(Chrome, Brave, Edge)"
+                ),
+                "default": "",
             },
         },
         "required": ["app_name"],
@@ -428,77 +519,19 @@ class OpenAppTool:
             # focus failed (e.g. foreground-lock) -> fall through to launch
 
         try:
+            requested_profile = str(args.get("profile") or "").strip()
             launch_target = resolve_app_launch_target(app_name)
-            kind = launch_target.kind
-            value = launch_target.value
-            no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            # NOTE: every launch below is an intentional, plausibility-gated,
-            # shell=False process start (the whole purpose of this tool). The
-            # ASYNC220 (subprocess in async fn) / S606 (no-shell start) lints are
-            # suppressed per-line — the gate ran above and shell=False is hard.
-            if kind == "open_a":
-                # macOS: `open -a <AppName> [--args <split-args>]`. shell=False.
-                argv = ["open", "-a", value]
-                if cli_args:
-                    argv += ["--args", *cli_args.split()]
-                subprocess.Popen(argv, shell=False)  # noqa: ASYNC220, S606
-            elif kind == "xdg_open":
-                # Linux: `xdg-open <name>` (MIME/.desktop handler; takes no args).
-                subprocess.Popen(["xdg-open", value], shell=False)  # noqa: ASYNC220, S606
-            elif kind == "executable":
-                # Direct executable on PATH/absolute. The Windows verb passes the
-                # raw cli_args string verbatim (AD-7, unchanged); the POSIX
-                # launchers split it into separate argv tokens.
-                if cli_args:
-                    extra = (
-                        [cli_args] if detect_platform() == "win32" else cli_args.split()
-                    )
-                    subprocess.Popen(  # noqa: ASYNC220, S606
-                        [value, *extra], shell=False, creationflags=no_window
-                    )
-                else:
-                    subprocess.Popen(  # noqa: ASYNC220, S606
-                        [value], shell=False, creationflags=no_window
-                    )
-            else:  # kind == "startfile" — Windows-only shell verb (AD-7).
-                if hasattr(os, "startfile"):
-                    if cli_args:
-                        # The shell verb takes the arguments itself. They used
-                        # to go through ``cmd /c start``, where the command
-                        # interpreter reads ``&``, ``|`` and quotes in them as
-                        # its own syntax and runs what follows.
-                        os.startfile(value, "open", cli_args)  # type: ignore[attr-defined]  # noqa: S606
-                    else:
-                        os.startfile(value)  # type: ignore[attr-defined]  # noqa: S606
-                else:
-                    # POSIX: URLs/paths resolve to "startfile" on every OS
-                    # (the resolver's escape hatch runs before the platform
-                    # branch), but exec'ing a URL dies with FileNotFoundError.
-                    # Hand it to the OS opener instead (browser+URL fast-path).
-                    opener = "open" if detect_platform() == "darwin" else "xdg-open"
-                    subprocess.Popen([opener, value], shell=False)  # noqa: ASYNC220, S606
-            # Actively bring the freshly launched window to the foreground. A
-            # bare Popen / os.startfile is fire-and-forget: the new window is
-            # frequently left in the background (Windows foreground-lock-steal,
-            # a secondary monitor, or restored-minimized), which makes the
-            # foreground-following Computer-Use screenshot capture the WRONG
-            # screen and the mission fail. Best-effort — the launch already
-            # succeeded, so a raise miss never flips the result, it only softens
-            # the readback. Skipped for URLs/paths (the OS opener reuses an
-            # existing browser window; the app-name match would not apply).
+            if not is_url and not is_path:
+                cli_args = await asyncio.to_thread(
+                    _apply_chromium_profile_args,
+                    app_name,
+                    launch_target.value,
+                    cli_args,
+                    requested_profile,
+                )
+            _spawn_launch_target(launch_target, cli_args)
             raised = False
             if not is_url and not is_path:
-                # Also MAXIMIZE the freshly launched window so it fills its
-                # monitor instead of sitting tiny in the middle of a big desktop
-                # (user request 2026-07-23: Chrome/apps opened small + off-centre
-                # looked broken). Best-effort inside raise_after_launch: a
-                # fixed-size dialog, Wayland, or a headless session is left as-is,
-                # and it never changes the raise result. Skipped for URLs/paths
-                # (those reuse an existing browser window we must not resize).
-                # Hard overall cap: the poll (3s) plus a slow AX raise must
-                # never approach the CU dispatcher's 15s action budget — the
-                # launch already succeeded, the raise only softens the
-                # readback.
                 try:
                     async with asyncio.timeout(6.0):
                         raised, _ = await asyncio.to_thread(
@@ -521,6 +554,14 @@ class OpenAppTool:
                 "open_app_launched_raised" if raised else "open_app_launched",
                 lang,
                 app=app_name,
+            )
+            output += await asyncio.to_thread(
+                _chromium_picker_suffix,
+                app_name,
+                launch_target.value,
+                is_url=is_url,
+                is_path=is_path,
+                raised=raised,
             )
             return ToolResult(success=True, output=output)
         except FileNotFoundError:

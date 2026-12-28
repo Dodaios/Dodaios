@@ -551,7 +551,11 @@ def _prompt_builder(
                 "an elliptical GOAL refers to, do NOT redo them):\n" + m.prior_missions,
             )
         if p.window_title:
-            lines.append(f"FOREGROUND WINDOW: {p.window_title}")
+            from dodaios.cu.text_sanitize import sanitize_window_title  # noqa: PLC0415
+
+            safe_title = sanitize_window_title(p.window_title)
+            if safe_title:
+                lines.append(f"FOREGROUND WINDOW: {safe_title}")
         if p.labels:
             lines.append("CLICKABLE ELEMENTS: " + ", ".join(p.labels))
         if p.field_hint:
