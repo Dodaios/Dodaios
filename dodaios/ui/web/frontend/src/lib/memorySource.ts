@@ -85,7 +85,8 @@ function reveal(el: HTMLElement) {
 /**
  * Bring the message into view and mark it for a moment. With `navigate`, the
  * front page (the one conversation) opens first. Resolves false when the
- * message is not on screen (further back than the loaded conversation).
+ * message is not on screen (further back than the loaded conversation), and
+ * not at all once the page is gone.
  */
 export function jumpToMessage(anchor: MessageAnchor, { navigate = false, timeoutMs = 2500 } = {}): Promise<boolean> {
   if (navigate) {
@@ -96,11 +97,8 @@ export function jumpToMessage(anchor: MessageAnchor, { navigate = false, timeout
   return new Promise((resolve) => {
     const look = () => {
       // The page is gone while this was still waiting for the message (the
-      // window closed, a test's document was torn down): nothing to find.
-      if (typeof document === "undefined") {
-        resolve(false);
-        return;
-      }
+      // window closed, a test's document was torn down): nobody left to answer.
+      if (typeof document === "undefined") return;
       completeChatHistory();
       const el = findMessage(anchor);
       if (el) {
