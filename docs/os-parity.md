@@ -1964,3 +1964,57 @@ Unit tests cover every CoreAudio property branch with fakes, voicing/model v2
 regressions, and a macOS-only live CoreAudio smoke test on macOS CI; real
 physical-Mac speaker acoustics, human voices, and live routing transitions
 remain unverified (see `docs/local-wakeword/RESEARCH-AND-DESIGN.md`).
+
+## Full cross-OS CI and installer-smoke sweep (2026-12-28)
+
+Verified on `main` commit `e82eeff55582377badf3aab7e4e62e6e9244eb26` (following
+PR `#2765`, redacted run-summary export for single and team threads) across
+three GitHub Actions runs on 2026-12-28:
+
+- **Full CI dispatch (`ci.yml`, `full=true`, `include_macos=true`, `run_contract_soak=false`) — run `52379591648`:**
+  `success` (74 jobs passed, 5 skipped by design, 0 failed).
+  - **Linux:** `tests-linux (1..6)` passed **50,171 passed, 0 failed, 786 skipped**
+    (0 flaky files, 0 timed-out files); `static gates`, `python contracts (fast)`,
+    `deps-sync + portable install matrix`, `zizmor (workflow audit)`,
+    `test report + floor`, `frontend (build + budget)`, `frontend (test 1/3..3/3)`,
+    `agent-runtimes-unit`, `agent-runtimes-e2e` (`hermes`, `openclaw`),
+    `agent runtimes on python:3.11-slim`, `browser runtime` (`ubuntu-latest`,
+    `ubuntu-24.04-arm`), `dragdrop`, `jarvisctl`, `realtime-contract`,
+    `realtime on python:3.11-slim (no PortAudio)`, `updater` (Python 3.11/3.12),
+    and the nested `installer smoke` Linux legs all passed.
+  - **macOS:** `tests-macos (1..3)` passed **50,713 passed, 0 failed, 255 skipped**
+    (0 flaky files, 0 timed-out files); `macOS desktop` (Apple Silicon / Python 3.13,
+    Intel / Python 3.12, Intel standalone `uv` / Python 3.12), `native crypto`
+    (`macos-15` and `macos-15-intel`, Python 3.11/3.14), `browser runtime`
+    (`macos-latest`, `macos-15-intel`), `agent-runtimes-unit`, `agent-runtimes-e2e`
+    (`hermes`, `openclaw`), `dragdrop`, `jarvisctl`, `realtime-contract`,
+    `updater` (`macos-latest` Python 3.11/3.12 and `macos-15-intel` Python 3.12),
+    and the nested `installer smoke / fresh-install (macos-latest)` leg all passed.
+  - **Windows:** `tests-windows (1..6)` passed **50,687 passed, 0 failed, 304 skipped**
+    (0 flaky files, 0 timed-out files); `native crypto` (`windows-11-arm`,
+    Python 3.12/3.14), `browser runtime` (`windows-latest`, `windows-11-arm`),
+    `agent-runtimes-unit`, `agent-runtimes-e2e` (`hermes`, `openclaw`), `dragdrop`,
+    `jarvisctl`, `realtime-contract`, and `updater` (Python 3.11/3.12) all passed.
+  - **Skipped by workflow gating (5 jobs):** `dependency review` (PR-only),
+    `live third-party sites (nightly, non-blocking)` (schedule-only),
+    `realtime contract soak (not release evidence)` (`run_contract_soak=false`),
+    `release qualification` (not triggered by manual `workflow_dispatch`), and
+    `tests-macos-impact` (merge-queue-only; covered by full `tests-macos (1..3)`).
+- **Standalone installer smoke (`installer-smoke.yml`, `force=true`, `include_macos=true`) — run `52379596202`:**
+  `success` (5/5 jobs passed, 0 failed): `configure (matrix + per-job paths)`,
+  `fresh-install (ubuntu-latest)`, `fresh-install (macos-latest)`, and
+  `verify signed release wrapper` resolving and verifying latest published
+  release `v7.3.1` on `ubuntu-latest`.
+- **Post-merge macOS main sweep (`macos-main-sweep.yml`, push on `main`) — run `52379012942`:**
+  `success` (4/4 jobs passed, 0 failed): `duration snapshot` and
+  `whole suite on macOS (1..3)` (**50,713 passed, 0 failed, 255 skipped**).
+
+**Limits not proven by these CI runs:** hosted runners do not exercise physical
+microphones, speaker acoustics, native desktop window/clipboard interactions on
+a physical Mac or Linux Wayland/X11 session, or packaged desktop installer
+trust flows. `installer-smoke.yml` covers Linux and macOS fresh-install plus
+Linux signed-release verification (`release qualification` was skipped in
+`52379591648`); Windows code signing (SmartScreen / Smart App Control) and
+macOS notarization / Gatekeeper acceptance remain unverified until signing
+credentials are active (see `docs/code-signing-policy.md`).
+
