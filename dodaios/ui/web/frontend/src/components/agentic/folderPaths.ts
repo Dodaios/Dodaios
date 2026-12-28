@@ -249,7 +249,7 @@ export function matchByName<T extends { name: string }>(entries: T[], word: stri
 }
 
 /** `owner/name` as GitHub allows it; the backend checks the same pattern. */
-const GITHUB_REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
+export const GITHUB_REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
 
 /**
  * The `owner/name` of a GitHub repository address, or null when the text is

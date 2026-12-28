@@ -5,6 +5,9 @@ import { ProjectConnectDialog } from "./ProjectConnectDialog";
 const git = vi.hoisted(() => ({ startProject: vi.fn(), cloneGitHubRepo: vi.fn() }));
 vi.mock("@/lib/gitApi", async (original) => ({ ...await original<typeof import("@/lib/gitApi")>(), ...git }));
 
+const fetchRepos = vi.hoisted(() => vi.fn());
+vi.mock("./sidePanel/git/gitOverviewApi", () => ({ fetchGitHubRepos: fetchRepos }));
+
 const api = vi.hoisted(() => ({
   fetchFolders: vi.fn(),
   fetchRecents: vi.fn(),
@@ -29,6 +32,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView = vi.fn();
   vi.resetAllMocks();
+  fetchRepos.mockResolvedValue({ connected: false, repos: [] });
   api.fetchFolders.mockImplementation(async (path: string | null = null) => listing(path));
   api.fetchRecents.mockResolvedValue({ recents: [] });
   api.fetchNativePickerSupport.mockResolvedValue({ available: false });
@@ -57,6 +61,58 @@ describe("ProjectConnectDialog", () => {
     const input = await screen.findByRole("textbox", { name: "GitHub repository" });
     fireEvent.keyDown(input, { key: "Backspace" });
     expect(screen.getAllByRole("option")).toHaveLength(4);
+  });
+
+  it("loads the full list on demand and confirms a private repository before cloning", async () => {
+    const onConnect = vi.fn();
+    fetchRepos.mockResolvedValue({
+      connected: true, login: "octo",
+      repos: [{ name: "team/notes", private: true, description: "My notes" }, { name: "octo/site" }],
+    });
+    git.cloneGitHubRepo.mockResolvedValue({ folder: "/projects/notes" });
+    render(<ProjectConnectDialog onClose={vi.fn()} onConnect={onConnect} />);
+    expect(fetchRepos).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("GitHub repository"));
+    expect(await screen.findByText(/@octo/)).toBeTruthy();
+    expect(fetchRepos).toHaveBeenCalledWith(false, true);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    fireEvent.click(screen.getByText("team/notes"));
+    expect(screen.getByRole("textbox")).toHaveProperty("value", "team/notes");
+    expect(git.cloneGitHubRepo).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Clone" }));
+    await waitFor(() => expect(onConnect).toHaveBeenCalledWith("/projects/notes"));
+    expect(git.cloneGitHubRepo).toHaveBeenCalledWith("team/notes");
+  });
+
+  it("searches beyond the visible batch and picks by keyboard", async () => {
+    const repos = Array.from({ length: 321 }, (_, i) => ({ name: `team/site-${i}` }));
+    fetchRepos.mockResolvedValue({ connected: true, repos });
+    render(<ProjectConnectDialog onClose={vi.fn()} onConnect={vi.fn()} />);
+    fireEvent.click(screen.getByText("GitHub repository"));
+    await screen.findByText("team/site-0");
+    fireEvent.click(screen.getByText(/See more/));
+    expect(screen.getByText("team/site-99")).toBeTruthy();
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "SITE-320" } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveProperty("value", "team/site-320");
+    expect(fetchRepos).toHaveBeenCalledTimes(1);
+    expect(git.cloneGitHubRepo).not.toHaveBeenCalled();
+  });
+
+  it("refreshes after failure and keeps manual entry available without an account", async () => {
+    fetchRepos.mockRejectedValueOnce(new Error("offline"));
+    render(<ProjectConnectDialog onClose={vi.fn()} onConnect={vi.fn()} />);
+    fireEvent.click(screen.getByText("GitHub repository"));
+    await screen.findByText(/Could not load repositories/);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(/GitHub is not connected/);
+    expect(fetchRepos).toHaveBeenLastCalledWith(true, true);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "https://github.com/team/demo.git" } });
+    expect(input).toHaveProperty("value", "team/demo");
   });
 
   it.each([

@@ -297,3 +297,53 @@ def test_project_source_route_returns_folder_or_validation_error() -> None:
         routes.start_project(routes.ProjectSourceRequest(source="url", value="file:///demo"))
     assert exc.value.status_code == 422
     assert exc.value.detail["code"] == "bad_url"
+
+
+def test_project_picker_reads_beyond_cached_recent_repositories(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.ui.web import agentic_ide_git_routes as routes
+
+    cred = github_link.Credential("fixture", "app")
+    monkeypatch.setattr(github_link, "credential", lambda: cred)
+    monkeypatch.setattr(github_link, "_repos_cache", {})
+    calls = []
+
+    def page(token: str, query: str, variables: dict) -> dict:
+        start = int(variables["after"] or 0)
+        calls.append(start)
+        return {
+            "data": {
+                "viewer": {
+                    "login": "octo",
+                    "repositories": {
+                        "nodes": [
+                            {"nameWithOwner": f"team/repo-{i}", "isPrivate": True}
+                            for i in range(start, min(start + 100, 321))
+                        ],
+                        "pageInfo": {"hasNextPage": start < 300, "endCursor": str(start + 100)},
+                    },
+                }
+            }
+        }
+
+    monkeypatch.setattr(github_link, "graphql", page)
+    assert len(routes.github_repositories(refresh=False)["repos"]) == 300
+    result = routes.github_repositories(refresh=False, complete=True)
+    assert len(result["repos"]) == 321
+    assert result["repos"][-1]["name"] == "team/repo-320"
+    assert result["repos"][-1]["private"]
+    assert calls == [0, 100, 200, 0, 100, 200, 300]
+    assert routes.github_repositories(refresh=False, complete=True) == result
+    assert len(calls) == 7
+
+
+def test_repeated_repository_cursor_stops_pagination(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = {"pageInfo": {"hasNextPage": True, "endCursor": "same"}, "nodes": []}
+    monkeypatch.setattr(
+        github_link, "graphql", lambda *_: {"data": {"viewer": {"repositories": page}}}
+    )
+    with pytest.raises(github_link.GitHubError, match="next page"):
+        github_link.list_repositories(
+            github_link.Credential("fixture", "app"), complete=True, refresh=True
+        )
