@@ -3699,6 +3699,7 @@
         "activation_not_persisted": "Die Einstellung konnte nicht in dodaios.toml gespeichert werden. Details stehen im Dodaios-Log.",
         "ready": "Bereit: „{phrase}“ mit Engine „{engine}“ (Sprache „{language}“). Sag es, um mich zu wecken.",
         "model_missing": "Das Dodaios-Modell fehlt oder ist beschädigt.",
+        "dodaios": "Mitgelieferter Aktivierungswort-Detektor für „{phrase}“.",
         "custom_onnx": "Eigenes ONNX-Wake-Modell: {path}",
         "vosk_kws": "Vosk-Schlüsselworterkennung für beliebige Wörter für „{phrase}“ (Modell: {model}).",
         "custom_onnx_missing": "Eigenes ONNX-Modell nicht gefunden ({path}); stattdessen wird der lokale Whisper-Transkriptabgleich verwendet.",
@@ -3744,6 +3745,7 @@
         "openwakeword": "openWakeWord (benutzerdefiniertes Modell)",
         "vosk_kws": "Keyword-Spotting (beliebige Phrase, überall gleich)",
         "stt_match": "STT-Abgleich (beliebige Phrase, braucht lokales Whisper)",
+        "dodaios": "Dodaios-Detektor (nur das Wort „Dodaios“)",
         "custom_onnx": "Eigenes ONNX-Modell"
       },
       "enable_local_button": "Beliebiges Wake-Word aktivieren",

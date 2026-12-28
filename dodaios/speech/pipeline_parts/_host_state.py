@@ -22,6 +22,7 @@ from dodaios.core.events import AnnouncementRequested
 from dodaios.core.protocols import AudioChunk
 from dodaios.plugins.stt.fwhisper import FasterWhisperProvider
 from dodaios.plugins.tts.gemini_flash_tts import GeminiFlashTTS
+from dodaios.plugins.wake.dodaios_provider import DodaiosWakeProvider
 from dodaios.plugins.wake.openwakeword_provider import OpenWakeWordProvider
 from dodaios.plugins.wake.vosk_kws_provider import VoskKwsProvider
 from dodaios.speech.echo_guard import SelfEchoGuard
@@ -182,7 +183,7 @@ class SpeechPipelineHostState:
     _voice_start_monotonic: float | Any
     _voice_stt_warmup_provider: Any
     _voice_stt_warmup_task: asyncio.Task | None
-    _wake: OpenWakeWordProvider | VoskKwsProvider
+    _wake: DodaiosWakeProvider | OpenWakeWordProvider | VoskKwsProvider
     _wake_cancel_event: asyncio.Event
     _wake_capture_released: asyncio.Event
     _wake_detected_monotonic: float

@@ -11,6 +11,7 @@
     "dodaios/assets/browser/LICENSE.browser-use": "Browser automation helper (https://github.com/browser-use/browser-use)",
     "dodaios/assets/lexicon/SOURCES.txt": "Speech dictionary",
     "dodaios/assets/vad/LICENSE": "Silero voice activity detection (https://github.com/snakers4/silero-vad)",
+    "dodaios/assets/wakeword/NOTICE.txt": "Dodaios offline wake detector",
     "dodaios/skills/builtin/skill-creator/LICENSE.txt": "Skill creation reference guide (https://github.com/anthropics/skills/tree/main/skills/skill-creator). Dodaios added local usage notes.",
     "external-licenses/sources/CC-BY-4.0.txt": "https://github.com/spdx/license-list-data/blob/v3.26.0/text/CC-BY-4.0.txt",
     "external-licenses/sources/CC-BY-NC-SA-4.0.txt": "https://github.com/spdx/license-list-data/blob/v3.26.0/text/CC-BY-NC-SA-4.0.txt",
@@ -57,7 +58,8 @@
     "wakeword": "Review the synthetic training and evaluation inputs before external reuse of the detector or its fixtures."
   },
   "pinned_assets": {
-    "dodaios/assets/vad/silero_vad.onnx": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"
+    "dodaios/assets/vad/silero_vad.onnx": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+    "dodaios/assets/wakeword/dodaios.npz": "b93727fdd5dfcb4d3dd8a8205197a71fa475ab42669e5aad4082f1d54653dc76"
   },
   "review": {
     "npm:@vscode/codicons@0.0.40": {

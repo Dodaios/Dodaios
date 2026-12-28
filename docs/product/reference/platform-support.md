@@ -120,8 +120,7 @@ name.
   views, missions, and file work still run.
 
 On macOS, answer the permission dialogs for the installed app, not Terminal or
-Python, so they stay attached to the app bundle. Until the next installer,
-macOS still names that app **Personal Jarvis**. The Bar and mascot use its desktop
+Python, so they stay attached to the app bundle. The Bar and mascot use its desktop
 companion.
 
 Linux overlays are best effort. With no compatible X11, compositor, and Tk

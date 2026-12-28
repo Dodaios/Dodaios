@@ -892,6 +892,39 @@ from dodaios.core.wake_constants import (  # noqa: E402
 ACK_PHRASE = ""
 
 
+def _wake_provider_for(plan: Any, config: Any, early_candidate_listener: Any) -> Any:
+    """Build the detector a resolved wake plan names, at boot and on a live switch."""
+    engine = getattr(plan, "engine", "")
+    if engine == "vosk_kws":
+        # Any-word Vosk grammar KWS (design spec 2026-07-05): identical
+        # CPU-only detector on every OS, phrase is pure configuration.
+        from dodaios.plugins.wake.vosk_kws_provider import VoskKwsProvider
+
+        return VoskKwsProvider(
+            phrase=plan.phrase,
+            model_path=getattr(plan, "vosk_model_path", None) or "",
+            model_paths=getattr(plan, "vosk_model_paths", ()),
+            keyword=plan.oww_keyword,
+            early_candidate_listener=early_candidate_listener,
+        )
+    if engine == "dodaios":
+        from dodaios.plugins.wake.dodaios_provider import DodaiosWakeProvider
+
+        audio = getattr(config, "audio", None)
+        return DodaiosWakeProvider(compare_output=bool(getattr(audio, "echo_cancellation", True)))
+    return OpenWakeWordProvider(
+        keywords=(plan.oww_keyword,),
+        activation_threshold=plan.threshold,
+        model_path=plan.oww_model_path,
+        # A user-trained custom_onnx model fires on normal-volume speech
+        # (~0.9) and must NOT be fed the amplify-only AGC: it lifts quiet
+        # BREATH to full scale, which the model then fires on at ~1.0 (live
+        # 2026-07-01 "triggers on breathing"). Raw audio scores breath ~0.
+        # The pretrained OWW models DO need the AGC (they fire at 0.15-0.23).
+        gain_normalization=engine != "custom_onnx",
+    )
+
+
 def _wake_catchup_budget(detector: Any) -> tuple[int, int]:
     """Resolve a wake detector's fanout budgets: (coalesce chunks, queue depth).
 
@@ -1412,29 +1445,9 @@ class SpeechPipeline(
         self._hotkey_reload_event = asyncio.Event()
         if wake is not None:
             self._wake = wake
-        elif wake_plan is not None and getattr(wake_plan, "engine", "") == "vosk_kws":
-            # Any-word Vosk grammar KWS (design spec 2026-07-05): identical
-            # CPU-only detector on every OS, phrase is pure configuration.
-            from dodaios.plugins.wake.vosk_kws_provider import VoskKwsProvider
-
-            self._wake = VoskKwsProvider(
-                phrase=wake_plan.phrase,
-                model_path=wake_plan.vosk_model_path or "",
-                model_paths=getattr(wake_plan, "vosk_model_paths", ()),
-                keyword=wake_plan.oww_keyword,
-                early_candidate_listener=self._vosk_early_candidate_listener,
-            )
         elif wake_plan is not None:
-            self._wake = OpenWakeWordProvider(
-                keywords=(wake_plan.oww_keyword,),
-                activation_threshold=wake_plan.threshold,
-                model_path=wake_plan.oww_model_path,
-                # A user-trained custom_onnx model fires on normal-volume speech
-                # (~0.9) and must NOT be fed the amplify-only AGC: it lifts quiet
-                # BREATH to full scale, which the model then fires on at ~1.0 (live
-                # 2026-07-01 "triggers on breathing"). Raw audio scores breath ~0.
-                # The pretrained OWW models DO need the AGC (they fire at 0.15-0.23).
-                gain_normalization=getattr(wake_plan, "engine", "") != "custom_onnx",
+            self._wake = _wake_provider_for(
+                wake_plan, config, self._vosk_early_candidate_listener
             )
         else:
             self._wake = OpenWakeWordProvider(
@@ -2111,6 +2124,7 @@ class SpeechPipeline(
         wired ONCE at construction, so a UI/toml change never reached the
         running detector. This rebuilds the wake detection in place:
 
+        - dodaios -> swap in the bundled single-word detector.
         - openwakeword / custom_onnx -> swap in a new OpenWakeWordProvider for
           the plan's model; the neural model is reloaded lazily on the next
           wake-loop entry.
@@ -2206,34 +2220,12 @@ class SpeechPipeline(
                 "enable the wake word.",
                 self._wake_phrase_label,
             )
-        elif engine == "vosk_kws":
-            # Any-word Vosk grammar KWS (design spec 2026-07-05) — same
-            # detector on every OS; the phrase is pure configuration, so a
-            # live wake-word change is just a new provider instance.
-            from dodaios.plugins.wake.vosk_kws_provider import VoskKwsProvider
-
-            self._wake = VoskKwsProvider(
-                phrase=plan.phrase,
-                model_path=getattr(plan, "vosk_model_path", None) or "",
-                model_paths=getattr(plan, "vosk_model_paths", ()),
-                keyword=plan.oww_keyword,
-                early_candidate_listener=self._vosk_early_candidate_listener,
+        elif engine in ("vosk_kws", "dodaios", "openwakeword", "custom_onnx"):
+            self._wake = _wake_provider_for(
+                plan, self._config, self._vosk_early_candidate_listener
             )
             self._openwakeword_enabled = wake_enabled
-            if self._whisper_wake is not None and self._wake_matcher is not None:
-                self._whisper_wake._pattern = self._wake_matcher  # noqa: SLF001
-            self._whisper_wake_enabled = False
-        elif engine in ("openwakeword", "custom_onnx"):
-            self._wake = OpenWakeWordProvider(
-                keywords=(plan.oww_keyword,),
-                activation_threshold=plan.threshold,
-                model_path=plan.oww_model_path,
-                # No amplify-only AGC for a user-trained custom model — it lifts
-                # quiet breath to full scale and false-fires (see the ctor site).
-                gain_normalization=engine != "custom_onnx",
-            )
-            self._openwakeword_enabled = wake_enabled
-            # OWW stands alone for a live switch (lightweight default). The heavy
+            # The detector stands alone for a live switch (lightweight default). The heavy
             # RollingWhisperWake backstop is a boot-time opt-in (heavy_local_whisper),
             # not part of a live wake-word change — turn it off here so switching
             # back to "Hey Jarvis" does not leave a stale custom-phrase matcher

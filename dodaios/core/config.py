@@ -390,7 +390,7 @@ class TriggerConfig(BaseModel):
 
     # False (default): lightweight local wake (openWakeWord only, CPU, no faster-whisper). True adds
     # the heavy RollingWhisperWake backstop + VAD probe (see
-    # docs/local-wakeword/RESEARCH-AND-DESIGN.md).
+    # docs/local-wakeword/LIGHTWEIGHT-WAKE-HISTORY.md).
     heavy_local_whisper: bool = False
     # True (default): an OpenWakeWord hit is only a candidate, confirmed by cloud STT against a
     # strict "hey/hi/hallo + jarv" pattern to remove bare-"Jarvis" false fires. False restores

@@ -29,6 +29,8 @@ from typing import Any
 
 from dodaios.core.wake_constants import (
     DEFAULT_WAKE_PHRASE,
+    DODAIOS_WAKE_PHRASE,
+    DODAIOS_WAKE_THRESHOLD,
     WAKE_ENGINES,
     WAKE_PREFIXES,
     normalize_phrase_for_match,
@@ -37,6 +39,7 @@ from dodaios.core.wake_constants import (
     resolve_vosk_model_paths,
     sound_fold,
 )
+from dodaios.core.wake_model import wake_model_verified
 from dodaios.plugins.wake.openwakeword_provider import PRODUCTION_WAKE_THRESHOLD
 
 log = logging.getLogger("jarvis.wake.phrase")
@@ -331,7 +334,7 @@ class WakeWordPlan:
     # ONNX, no local Whisper) we do NOT silently substitute a branded fallback
     # model — we return wake_available=False so the app arms NO detector and the
     # honest alternative is Call-shortcut activation. True for every
-    # real engine (custom_onnx / vosk_kws / stt_match).
+    # real engine (custom_onnx / dodaios / vosk_kws / stt_match).
     wake_available: bool = True
     # Extracted Vosk model directory for the vosk_kws engine (None otherwise).
     vosk_model_path: str | None = None
@@ -355,6 +358,54 @@ def _read(cfg: Any, name: str, default: Any) -> Any:
     return default if value is None else value
 
 
+def _engine_preference(cfg: Any) -> str:
+    engine = str(_read(cfg, "engine", "auto")).strip().lower()
+    if engine in WAKE_ENGINES:
+        return engine
+    log.warning("Unknown wake engine %r — coercing to 'auto'.", engine)
+    return "auto"
+
+
+def _bundled_detector_plan(
+    phrase: str, engine_pref: str, matcher: WakeMatcher, canonical: str
+) -> tuple[WakeWordPlan | None, str]:
+    """The bundled detector's plan, or None and the engine to resolve with instead.
+
+    It knows exactly one word, so "auto" picks it only for that bare word: with
+    "Hey Dodaios" it would also fire without the "hey". Any other phrase must
+    never reach it, not even when the engine is forced.
+    """
+    if engine_pref not in ("auto", "dodaios"):
+        return None, engine_pref
+    forced = engine_pref == "dodaios"
+    tokens = phrase_core_for_match(phrase) if forced else normalize_phrase_for_match(phrase)
+    if tokens == [DODAIOS_WAKE_PHRASE.lower()] and wake_model_verified():
+        plan = WakeWordPlan(
+            phrase=phrase,
+            engine="dodaios",
+            oww_model_path=None,
+            oww_keyword=canonical,
+            threshold=DODAIOS_WAKE_THRESHOLD,
+            matcher=matcher,
+            needs_local_whisper=False,
+            degraded=False,
+            message=f"Bundled wake detector for '{phrase}'.",
+            message_code="dodaios",
+            message_params={"phrase": phrase},
+            # Two confirming windows plus the voicing check are built in.
+            verify_prefix=False,
+        )
+        return plan, engine_pref
+    if forced:
+        log.warning(
+            "The bundled wake detector cannot serve %r (it only knows %r, or its "
+            "model is damaged); resolving the phrase automatically.",
+            phrase,
+            DODAIOS_WAKE_PHRASE,
+        )
+    return None, "auto"
+
+
 def resolve_wake_plan(
     cfg: Any,
     *,
@@ -376,10 +427,7 @@ def resolve_wake_plan(
     ``importlib.util.find_spec("vosk")``.
     """
     phrase = str(_read(cfg, "phrase", DEFAULT_WAKE_PHRASE)).strip()
-    engine_pref = str(_read(cfg, "engine", "auto")).strip().lower()
-    if engine_pref not in WAKE_ENGINES:
-        log.warning("Unknown wake engine %r — coercing to 'auto'.", engine_pref)
-        engine_pref = "auto"
+    engine_pref = _engine_preference(cfg)
     custom_path = str(_read(cfg, "custom_model_path", "")).strip()
     fuzzy = float(_read(cfg, "fuzzy_match_ratio", 0.8))
 
@@ -436,12 +484,17 @@ def resolve_wake_plan(
                 phrase,
             )
 
-    # (The former step 2 — "known pretrained openWakeWord model" — was removed
+    # 2. The bundled one-word detector, only for its own word.
+    bundled, engine_pref = _bundled_detector_plan(phrase, engine_pref, matcher, canonical)
+    if bundled is not None:
+        return bundled
+
+    # (The former "known pretrained openWakeWord model" step was removed
     # 2026-07-07: the product ships no named wake model and never resolves a
     # phrase against the openwakeword package's pretrained third-party models.
     # engine="openwakeword" in an old config simply falls through this chain.)
 
-    # 2. Any-word Vosk grammar keyword spotting — the one-identical-system-
+    # 3. Any-word Vosk grammar keyword spotting — the one-identical-system-
     # everywhere engine (design spec 2026-07-05): per-language model, CPU-only,
     # no training, no cloud, no GPU; spike-measured 79-100 % recall at
     # 1/0/0 % false accepts where the transcription path is machine- and
@@ -518,7 +571,7 @@ def resolve_wake_plan(
                 ),
             )
 
-    # 3. Arbitrary phrase via local-Whisper transcript match.
+    # 4. Arbitrary phrase via local-Whisper transcript match.
     want_stt = (
         engine_pref in ("auto", "stt_match", "vosk_kws")
         or bool(custom_path)                       # custom file missing -> best effort
@@ -591,7 +644,7 @@ def resolve_wake_plan(
             verify_prefix=False,
         )
 
-    # 4. No local model for the user's OWN word. The product rule (2026-07-04)
+    # 5. No local model for the user's OWN word. The product rule (2026-07-04)
     # forbids silently substituting a branded fallback (the retired degrade
     # made the app listen for a word the user never says). Instead we
     # return wake_available=False: the app arms NO wake detector, and the honest
@@ -626,6 +679,7 @@ def resolve_wake_plan(
 #: test ``tests/unit/ui/test_backend_message_codes.py`` keeps both sides in step.
 WAKE_PLAN_MESSAGE_CODES: tuple[str, ...] = (
     "custom_onnx",
+    "dodaios",
     "vosk_kws",
     "custom_onnx_missing",
     "custom_onnx_other_phrase",

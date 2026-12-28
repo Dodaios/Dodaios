@@ -10,10 +10,10 @@ Why this module exists:
 - ``WAKE_ENGINES`` is the SoT for the five-layer enum (Python ↔ TOML ↔ Pydantic
   ↔ TS ↔ UI). The TS mirror (``frontend/src/constants/wakeEngines.ts``) is held
   in lockstep by ``tests/unit/speech/test_wake_engine_parity.py``.
-- The product ships NO named wake model and never resolves a phrase against a
-  pretrained one (design 2026-07-07): every phrase goes through the generic
-  engine chain in ``wake_phrase.resolve_wake_plan`` (user-trained custom .onnx
-  -> any-word Vosk KWS -> local-Whisper transcript match -> honest degrade).
+- No phrase is a default. Every phrase goes through the engine chain in
+  ``wake_phrase.resolve_wake_plan`` (user-trained custom .onnx -> the bundled
+  detector when the phrase is exactly "Dodaios" -> any-word Vosk KWS ->
+  local-Whisper transcript match -> honest degrade).
 """
 
 from __future__ import annotations
@@ -33,7 +33,21 @@ from pathlib import Path
 #:                   Vosk model directory — see ``resolve_vosk_model_path``).
 #: ``stt_match``   — local-Whisper transcript match (any phrase, needs whisper).
 #: ``custom_onnx`` — a user-supplied/trained .onnx model (CPU, any phrase).
-WAKE_ENGINES: tuple[str, ...] = ("auto", "openwakeword", "vosk_kws", "stt_match", "custom_onnx")
+#: ``dodaios``     — the bundled detector for the single word "Dodaios" (CPU,
+#:                   NumPy only, every OS and language, nothing to download).
+WAKE_ENGINES: tuple[str, ...] = (
+    "auto",
+    "openwakeword",
+    "vosk_kws",
+    "stt_match",
+    "custom_onnx",
+    "dodaios",
+)
+
+#: The one word the bundled detector knows, and the score two overlapping
+#: windows must both clear. Any other phrase stays with the engines above.
+DODAIOS_WAKE_PHRASE = "Dodaios"
+DODAIOS_WAKE_THRESHOLD = 0.99
 
 DEFAULT_WAKE_PHRASE = ""  # empty = neutral pre-onboarding default; user must opt in
 
@@ -332,6 +346,8 @@ def resolve_vosk_model_paths(primary_language: str | None = None) -> list[str]:
 
 
 __all__ = [
+    "DODAIOS_WAKE_PHRASE",
+    "DODAIOS_WAKE_THRESHOLD",
     "WAKE_ENGINES",
     "DEFAULT_WAKE_PHRASE",
     "WAKE_PREFIXES",

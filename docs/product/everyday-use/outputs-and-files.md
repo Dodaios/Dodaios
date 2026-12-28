@@ -70,9 +70,11 @@ no stored steps are available.
 ## Keep or Download a Generated File
 
 Approved files are copied to a visible folder on the host running Dodaios.
-Windows normally uses **Downloads > Jarvis-Outputs**, falling back to the
-Desktop or home folder. macOS, Linux, and headless hosts normally use
-`~/jarvis-outputs`; an unwritable home can fall back to a temporary folder.
+Windows normally uses **Downloads > Dodaios-Outputs** (keeping an existing
+`Jarvis-Outputs` folder if present), falling back to the Desktop or home
+folder. macOS, Linux, and headless hosts normally use `~/dodaios-outputs`
+(or an existing `~/jarvis-outputs`); an unwritable home can fall back to a
+temporary folder.
 The delivered copy uses the file name rather than the mission's internal path,
 and name collisions never overwrite a different file.
 

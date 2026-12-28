@@ -15,6 +15,7 @@ export const WAKE_ENGINES = [
   "vosk_kws",
   "stt_match",
   "custom_onnx",
+  "dodaios",
 ] as const;
 
 export type WakeEngine = (typeof WAKE_ENGINES)[number];
@@ -27,4 +28,5 @@ export const WAKE_ENGINE_I18N_KEY: Record<WakeEngine, string> = {
   vosk_kws: "settings_view.wake_word.engine_options.vosk_kws",
   stt_match: "settings_view.wake_word.engine_options.stt_match",
   custom_onnx: "settings_view.wake_word.engine_options.custom_onnx",
+  dodaios: "settings_view.wake_word.engine_options.dodaios",
 };

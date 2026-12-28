@@ -345,13 +345,30 @@ class JarvisTray:
         """Runs fn on the AppKit main thread for the detached darwin icon.
 
         macOS drives the NSStatusItem behind the icon on the main thread only
-        (BUG-056), so mutations from worker threads are marshaled through
-        PyObjCTools.AppHelper.callAfter. Other backends run directly; a failed
-        AppKit marshal loses the tray capability instead of risking a native abort.
+        (BUG-056), so mutations from worker threads (or while the Cocoa run
+        loop is actively pumping) are marshaled through
+        PyObjCTools.AppHelper.callAfter. When already on the main thread with
+        no running AppKit loop (for example during browser-UI fallback or
+        post-loop shutdown), execute directly so teardown is never stranded in
+        an unpumped queue.
         """
         if not self._darwin_detached:
             fn()
             return
+        if threading.current_thread() is threading.main_thread():
+            running = False
+            try:
+                from AppKit import NSApplication  # type: ignore[import-not-found]
+
+                nsapp = NSApplication.sharedApplication()
+                is_running = getattr(nsapp, "isRunning", None)
+                running = bool(is_running()) if callable(is_running) else False
+            except Exception as exc:  # noqa: BLE001  # broad-except: treat unknown NSApp state as not running on main
+                log.debug("Could not query NSApplication.isRunning on main thread: %s", exc)
+                running = False
+            if not running:
+                fn()
+                return
         try:
             from PyObjCTools import AppHelper  # type: ignore[import-not-found]
 

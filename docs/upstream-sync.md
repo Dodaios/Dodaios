@@ -22,7 +22,7 @@ rebase merge drops the second parent, and the next sync re-conflicts on everythi
 
 | Area | Rule |
 |---|---|
-| Voice, wake word, TTS, realtime | The fork keeps its own stack. Upstream moved to a single wake engine, a live call card and `google_call_*`; that redesign is not imported. |
+| Voice, wake word, TTS, realtime | The fork keeps its own stack. Upstream's bundled "Dodaios" detector is one more wake engine here (`engine = "dodaios"`), never the only one; the live call card and `google_call_*` are not imported. |
 | `dodaios/agent_chat`, `agent_runtimes`, `ui/web/agent_chat_routes` | The fork keeps its own `AgentChatStore` and its mixins. Upstream re-architected the store (blob offload, handoff store, selection and PR mixins, new columns) and a hybrid corrupts the chat database. Port these by feature, with a migration. |
 | Everything else | Upstream wins unless it deletes a product feature the fork ships. Never accept an upstream deletion of a feature. |
 | JSON catalogs, locales, snapshots | Merge by key; regenerate generated files instead of hand-merging them. |
@@ -140,6 +140,22 @@ from 277 to 62.
   constant and the board method it needs, so it failed on import.
 - **Sidebar:** the fork's rail with the thread list, plus upstream's Code Review entry.
 
+## Merge of upstream `c21a2dac52` (v7.4.0, base `b64e264bec`)
+
+Nine upstream commits, all taken.
+
+- **The bundled wake detector is in the tree and wired.** `dodaios_provider.py`,
+  `playback_reference.py`, `macos_output.py`, `core/wake_model.py`, the model and
+  `scripts/wake/` follow upstream. Upstream supports only the word "Dodaios", the fork any
+  phrase, so `resolve_wake_plan` picks this engine when the phrase is exactly "Dodaios" and
+  leaves every other phrase on Vosk, a custom model or Whisper. Keep that on later merges:
+  upstream's `wake_constants.py`, `wake_phrase.py` and pipeline wiring would remove the choice.
+- **Fork edits to those files:** the provider imports `DODAIOS_WAKE_PHRASE` and
+  `DODAIOS_WAKE_THRESHOLD` (the fork's `DEFAULT_WAKE_PHRASE` is empty), and
+  `offline_smoke.py` no longer asserts that the other wake engines are absent.
+- **Wake docs:** `docs/local-wakeword/RESEARCH-AND-DESIGN.md` is upstream's page about the
+  detector. The fork's older research moved to `LIGHTWEIGHT-WAKE-HISTORY.md`.
+
 ## What is not imported
 
 `docs/upstream-sync/not-imported.txt` lists every file upstream added that this fork does
@@ -149,7 +165,7 @@ Features still open, grouped by the reason they were held back:
 
 - **Chat store re-architecture:** `AgentChatStore` keeps the fork's own class and event
   methods. Upstream's handoff, search, reviews and selection modules are in the tree.
-- **Voice:** single-engine wake word, live call card, `google_call_*`, the dictation
+- **Voice:** live call card, `google_call_*`, the dictation
   responsiveness changes.
 - **Boot:** the non-blocking bar writer and the desktop host's parallel start.
 - **Other:** the QA harness, the file-access roots restriction on local

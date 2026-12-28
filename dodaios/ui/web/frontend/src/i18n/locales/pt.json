@@ -3699,6 +3699,7 @@
         "activation_not_persisted": "Não foi possível guardar a definição em dodaios.toml. Os detalhes estão no registo do Dodaios.",
         "ready": "Pronto: «{phrase}» no motor «{engine}» (idioma «{language}»). Di-la para me ativares.",
         "model_missing": "O modelo do Dodaios está ausente ou danificado.",
+        "dodaios": "Detetor de ativação incluído para «{phrase}».",
         "custom_onnx": "Modelo de ativação ONNX personalizado: {path}",
         "vosk_kws": "Deteção de palavras-chave Vosk para qualquer palavra para «{phrase}» (modelo: {model}).",
         "custom_onnx_missing": "ONNX personalizado não encontrado ({path}); em vez disso, é usada a correspondência com a transcrição do Whisper local.",
@@ -3744,6 +3745,7 @@
         "openwakeword": "openWakeWord (modelo personalizado)",
         "vosk_kws": "Deteção de palavras-chave (qualquer frase, igual em todos os dispositivos)",
         "stt_match": "Correspondência STT (qualquer frase, precisa do Whisper local)",
+        "dodaios": "Detetor Dodaios (só a palavra «Dodaios»)",
         "custom_onnx": "Modelo ONNX personalizado"
       },
       "enable_local_button": "Ativar qualquer palavra de ativação",

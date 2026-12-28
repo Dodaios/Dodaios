@@ -19,7 +19,6 @@ test tests.unit.audio.test_capture_responsiveness::test_stalled_query_is_bounded
 module tests.unit.audio.test_dictation_cue_latency
 module tests.unit.audio.test_isolated_capture
 module tests.unit.dictation.test_dictation_cue
-module tests.unit.plugins.wake.test_dodaios_provider
 module tests.unit.speech.test_dictation_shortcut_capture
 module tests.unit.test_single_dodaios_pet
 test tests.unit.speech.test_wake_russian::test_cyrillic_normalization_preserves_letters_and_folds_yo
@@ -49,7 +48,6 @@ test tests.unit.dictation.test_in_app_delivery::test_a_window_that_took_the_text
 test tests.unit.dictation.test_in_app_delivery::test_an_answer_to_another_dictation_is_dropped
 test tests.unit.dictation.test_in_app_delivery::test_no_window_with_the_keyboard_falls_back_to_the_paste_route
 test tests.unit.dictation.test_recent_use::test_the_engine_is_warmed_at_start_for_somebody_who_was_dictating
-test tests.unit.perf.test_resource_optimizations::test_wake_detector_skips_features_for_silence_and_still_detects_speech
 test tests.unit.perf.test_resource_optimizations::test_ws_hub_broadcasts_once_for_multiple_clients_and_detaches
 test tests.unit.ui.test_electron_host::test_schedule_restart_recognizes_electron_host
 test tests.unit.ui.test_electron_parallel_boot::test_desktop_app_accepts_broker_token_kwarg

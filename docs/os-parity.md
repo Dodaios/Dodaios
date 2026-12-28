@@ -1422,9 +1422,9 @@ verifies against before it replaces anything.
 
 | OS | Artifact | Built by | Native window | Signing | Shell registration | Where it has actually run |
 |---|---|---|---|---|---|---|
-| Windows 10/11 x64 | `Dodaios-Setup-x64.exe`, published with identical bytes as `PersonalJarvis-Setup-x64.exe` too, the name the build signs under because SignPath pins it (Inno Setup, per-user, no admin prompt, fixed AppId for in-place upgrades) | `packaging/windows/build.ps1`, `scripts/ci/installer_aliases.py` | Yes — WebView2, the shipping desktop window | Owned by the Windows packaging work; see `packaging/windows/` | The installer creates and removes the Start-Menu / Desktop entries | Owned by the Windows packaging work — not verified from here |
+| Windows 10/11 x64 | `Dodaios-Setup-x64.exe`, published with identical bytes as `PersonalJarvis-Setup-x64.exe` too for earlier installs (Inno Setup, per-user, no admin prompt, fixed AppId for in-place upgrades) | `packaging/windows/build.ps1`, `scripts/ci/installer_aliases.py` | Yes — WebView2, the shipping desktop window | Owned by the Windows packaging work; see `packaging/windows/` | The installer creates and removes the Start-Menu / Desktop entries | Owned by the Windows packaging work — not verified from here |
 | macOS 12+, arm64 and x64 | `Dodaios-macOS-arm64.dmg`, `Dodaios-macOS-x64.dmg`, published with identical bytes under the earlier `PersonalJarvis-macOS-<arch>.dmg` names too (`Dodaios.app` + an `/Applications` symlink) | `packaging/macos/build.sh` | Yes — WKWebView through pywebview | Developer ID + Hardened Runtime + notarization when `APPLE_SIGNING_IDENTITY`/`APPLE_ID`/`APPLE_TEAM_ID`/`APPLE_APP_SPECIFIC_PASSWORD` are set; ad-hoc signing and a printed notice otherwise (as of v2.5.0 every published image is the ad-hoc one; the certificate itself comes from the `APPLE_CERTIFICATE_P12_BASE64` / `APPLE_CERTIFICATE_PASSWORD` secrets, which `build.sh` imports into a temporary keychain) | The user drags the app to `/Applications`; the app registers nothing | The ad-hoc path runs for real on the macOS runners (every published image comes from it). The signed/notarized path has **never run**: only `bash -n`, ShellCheck 0.11.0 `-S style` (zero findings), a `DRY_RUN=1` rehearsal of both paths and the certificate import against a stand-in `security` command. A Mac with the Apple secrets is the outstanding gate |
-| Linux x86_64 | `Dodaios-Linux-x86_64.AppImage` (published with identical bytes as `PersonalJarvis-Linux-x86_64.AppImage` too), `dodaios_<version>_amd64.deb` (`personal-jarvis_<version>_amd64.deb` up to 4.1.2) | `packaging/linux/build.sh` | **No** — serves its interface over loopback HTTP and opens the default browser (P-38) | None. AppImage has no signing story in this project; the release's SHA-256 sums are the integrity check | `.deb` installs a `.desktop` entry, the hicolor icon, `/usr/bin/jarvis` and `/usr/bin/personal-jarvis`. The AppImage carries its `.desktop` inside itself for AppImageLauncher/`appimaged` | Full build proven in a `python:3.12-bookworm` container on 2026-08-25 (~2 min, 156 MB AppImage + 172 MB `.deb`): `appimagetool` digest check, `desktop-file-validate`, both executables out of one freeze, `--version` through the packaged AppImage and through `AppRun`, `AppRun serve` answering `/api/health` in 1-3 s, and the browser hand-off calling the opener with the right URL. Not run on a real desktop distribution or with FUSE |
+| Linux x86_64 | `Dodaios-Linux-x86_64.AppImage` (published with identical bytes as `PersonalJarvis-Linux-x86_64.AppImage` too), `dodaios_<version>_amd64.deb` (`personal-jarvis_<version>_amd64.deb` up to 4.1.2) | `packaging/linux/build.sh` | **No** — serves its interface over loopback HTTP and opens the default browser (P-38) | None. AppImage has no signing story in this project; the release's SHA-256 sums are the integrity check | `.deb` installs a `.desktop` entry, the hicolor icon, `/usr/bin/dodaios`, and the earlier `/usr/bin/jarvis` and `/usr/bin/personal-jarvis` aliases. The AppImage carries its `.desktop` inside itself for AppImageLauncher/`appimaged` | Full build proven in a `python:3.12-bookworm` container on 2026-08-25 (~2 min, 156 MB AppImage + 172 MB `.deb`): `appimagetool` digest check, `desktop-file-validate`, both executables out of one freeze, `--version` through the packaged AppImage and through `AppRun`, `AppRun serve` answering `/api/health` in 1-3 s, and the browser hand-off calling the opener with the right URL. Not run on a real desktop distribution or with FUSE |
 
 **Frozen builds register nothing themselves.** For a native install the
 installer owns every shell artifact, so `dodaios/setup/desktop_integration.py`
@@ -2020,3 +2020,39 @@ inbound port, reverse proxy, or paid provider is activated by pairing.
 The protocol, auth-boundary, persistence, and frontend tests run on Windows and
 use portable Python/HTTP paths. Actual macOS/Linux keychains and external
 HTTPS deployments have not been exercised. See [server pairing](server-pairing.md).
+
+## Local wake-word playback guard and prefilter (2026-12-27, T2)
+
+The bundled pure-NumPy wake detector (`dodaios/plugins/wake/dodaios_provider.py`,
+model v2) uses identical feature extraction, two-hit `0.99` confirmation, and
+hardened voicing prefiltering (local autocorrelation peak across 67–400 Hz plus
+250–4000 Hz spectral dominance) on Windows, macOS, and Linux, with zero extra
+runtime dependencies. Computer-playback guarding when `audio.echo_cancellation`
+is enabled differs by what each OS permits without privacy prompts:
+
+- **Windows:** WASAPI render loopback (`PlaybackReference`) plus default render
+  peak meter (`IAudioMeterInformation`) fallback when the monitor is opening or
+  unavailable.
+- **Linux:** PulseAudio/PipeWire monitor loopback (`PlaybackReference`); no
+  separate render peak meter. Headless hosts skip native capture and wake
+  detection as before.
+- **macOS:** zero-prompt read-only CoreAudio/AudioToolbox HAL metadata probe
+  loaded directly from `/System/Library/Frameworks/`
+  (`dodaios/plugins/wake/macos_output.py`: `kAudioDevicePropertyDeviceIsRunningSomewhere`
+  `'gone'` and process-local `'goin'` on global scope, input/output streams
+  `'stm#'` on `'inpt'`/`'outp'`, mute, CoreAudio-first `'vmvc'` / `'volm'`
+  volume with `'dch2'` preferred stereo channels, CoreAudio + USB Audio Class
+  headphone/speaker terminal matching with Multi-Output speaker precedence,
+  virtual exclusion, and duplex self-trigger guard for both `dOut == dIn` and
+  in-process capture on a duplex device). Suppresses loud speaker playback
+  when `compare_output=True` while letting headphones (wired, USB-C, and
+  Bluetooth), muted/zero-volume speakers, duplex devices, and
+  `audio.echo_cancellation = false` wake normally. Because macOS has no
+  zero-prompt render peak meter or loopback PCM, an open silent output IOProc
+  on built-in speakers (such as a muted call or paused browser tab before
+  release) can temporarily suppress wake until closed.
+
+Unit tests cover every CoreAudio property branch with fakes, voicing/model v2
+regressions, and a macOS-only live CoreAudio smoke test on macOS CI; real
+physical-Mac speaker acoustics, human voices, and live routing transitions
+remain unverified (see `docs/local-wakeword/RESEARCH-AND-DESIGN.md`).

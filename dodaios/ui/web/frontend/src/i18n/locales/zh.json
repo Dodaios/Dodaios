@@ -3699,6 +3699,7 @@
         "activation_not_persisted": "无法将设置保存到 dodaios.toml。详情见 Dodaios 日志。",
         "ready": "已就绪：“{phrase}”，引擎“{engine}”（语言“{language}”）。说出它即可唤醒。",
         "model_missing": "Dodaios 模型缺失或已损坏。",
+        "dodaios": "内置唤醒词检测器：“{phrase}”。",
         "custom_onnx": "自定义 ONNX 唤醒模型：{path}",
         "vosk_kws": "Vosk 任意词关键词识别：“{phrase}”（模型：{model}）。",
         "custom_onnx_missing": "未找到自定义 ONNX（{path}）；改用本地 Whisper 转写匹配。",
@@ -3744,6 +3745,7 @@
         "openwakeword": "openWakeWord（自定义模型）",
         "vosk_kws": "关键词检测（任意短语，所有设备上表现一致）",
         "stt_match": "STT 匹配（任意短语，需要本地 Whisper）",
+        "dodaios": "Dodaios 检测器（仅限“Dodaios”一词）",
         "custom_onnx": "自定义 ONNX 模型"
       },
       "enable_local_button": "启用任意唤醒词",

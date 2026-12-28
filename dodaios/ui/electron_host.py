@@ -404,8 +404,14 @@ class ElectronDesktopHost:
         body: dict[str, Any] | None = None,
         *,
         timeout_s: float = _RPC_TIMEOUT_S,
+        _allow_closed: bool = False,
     ) -> dict[str, Any]:
-        if not self._control_url or not self.is_running:
+        proc_alive = (
+            self._proc is not None and self._proc.poll() is None
+            if _allow_closed
+            else self.is_running
+        )
+        if not self._control_url or not proc_alive:
             return {"ok": False, "reason": "shell_not_running"}
         if not self._control_url.startswith("http://127.0.0.1:"):
             return {"ok": False, "reason": "invalid_control_url"}
@@ -541,7 +547,7 @@ class ElectronDesktopHost:
                 return
             self._closed = True
         if self._control_url and self._proc is not None and self._proc.poll() is None:
-            self._rpc("POST", "/shell/shutdown", {}, timeout_s=1.5)
+            self._rpc("POST", "/shell/shutdown", {}, timeout_s=1.5, _allow_closed=True)
         with self._rpc_lock:
             self._close_rpc_conn_locked()
         proc = self._proc
@@ -1016,7 +1022,9 @@ def try_run_electron_shell(desktop_app: Any) -> int | None:
     desktop_app._start_desktop_integration_repair()
     exit_code = 0
     try:
-        exit_code = host.wait()
+        from dodaios.ui.macos_app_lifecycle import wait_for_electron_host_macos  # noqa: PLC0415
+
+        exit_code = wait_for_electron_host_macos(host, desktop_app)
     finally:
         desktop_app._window_visible = False
         desktop_app._electron_host = None

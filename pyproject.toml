@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 # that depends on this one at the same version and re-declares its extras and
 # [project.scripts] (scripts/ci/build_distributions.py).
 name = "dodaios"
-version = "7.3.1"
+version = "7.4.0"
 description = "All your coding agents in one chat. Open source, installed on your own machine."
 requires-python = ">=3.11,<3.15"
 readme = "README.md"
@@ -249,7 +249,7 @@ dependencies = [
     # IDE's drop analysis: pypdf is the one non-stdlib parser those need, and
     # it is a pure-Python universal wheel. Lazy-imported, with honest
     # per-file degradation when absent.
-    "pypdf>=6.21.4",  # security floor: parser advisories fixed through 6.21.4
+    "pypdf>=7.2.0",  # CVE-2026-150312
     # Phase F1 — Telegram channel bot via long-polling (ChannelAdapter).
     "python-telegram-bot>=22,<23",
 ]
@@ -545,6 +545,7 @@ jctl = "dodaios.cli_ctl.__main__:main"
 
 [project.entry-points."jarvis.wakeword"]
 openwakeword = "dodaios.plugins.wake.openwakeword_provider:OpenWakeWordProvider"
+dodaios = "dodaios.plugins.wake.dodaios_provider:DodaiosWakeProvider"
 
 [project.entry-points."jarvis.turn"]
 # Phase L turn-detection providers are not implemented yet — slot kept for forward
