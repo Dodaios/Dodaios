@@ -8,7 +8,7 @@ order: 2
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-10-01
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [installation, setup, updates, windows, macos, linux, headless, pipx]
@@ -47,12 +47,14 @@ is optional. A graphics processor is also optional.
 | Choice | What you get | How updates work | Best for |
 |---|---|---|---|
 | One-line desktop installer | Full app, local voice support, launcher, and managed environment | In-app published releases | Most users |
+| Native desktop installers (`.exe`, `.dmg`, `.deb`, `.AppImage`) | Packaged desktop app and `dodaios` CLI with no Python setup | In-app releases (`.exe`, `.dmg`, `.AppImage`) or `apt` (`.deb`) | Direct downloads from GitHub Releases |
 | One-line `--headless` installer | Smaller browser-based server | Manual restart and maintenance | Linux without a display |
 | PyPI with `pipx` | Isolated base package and `dodaios serve` | `pipx upgrade dodaios` | Existing `pipx` users |
 | Manual clone or environment | Source and profile you choose | Your Git and Python workflow | Contributors and custom hosts |
 
-Only the official one-line installer marks its checkout as managed. Package and
-manual installs do not show the in-app update button.
+Managed one-line installs and packaged desktop installs (`.exe`, `.dmg`, and
+`.AppImage`) can receive published releases inside Dodaios. Linux `.deb`,
+`pipx`, and manual installs do not show the in-app update button.
 
 ## Install with the Recommended Installer
 
@@ -79,10 +81,12 @@ If Windows names **Smart App Control** or **VerifiedAndReputableDesktop** in
 a block, note the exact file it blocked. In that file’s **Properties**,
 look for **Digital Signatures** and inspect the signer and signature status.
 A matching SHA-256 checksum confirms you have the published bytes. Windows
-checks publisher trust and reputation separately. The [v5.7.0 setup](https://github.com/Dodaios/Dodaios/releases/tag/v5.7.0)
-has no embedded publisher signature. If Windows blocks the setup or an
-installed executable, keep the protection enabled and report the release,
-filename and block message to the maintainers.
+checks publisher trust and reputation separately. See the
+[Code signing policy](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)
+for the current Windows signing status and signer details; each release's
+workflow log states whether its setup was signed. If Windows blocks the setup
+or an installed executable, keep the protection enabled and report the release,
+filename, and block message to the maintainers.
 
 ### macOS or Linux
 
@@ -107,6 +111,105 @@ filename and block message to the maintainers.
 > [Windows source](https://github.com/Dodaios/Dodaios/blob/main/install/install.ps1)
 > or [macOS and Linux source](https://github.com/Dodaios/Dodaios/blob/main/install/install.sh)
 > first if you want to inspect it.
+
+## Download a Native Desktop Installer
+
+Prebuilt installers are published on
+[GitHub Releases](https://github.com/Dodaios/Dodaios/releases) for every
+release tag.
+
+### Windows (`.exe`)
+
+Download `Dodaios-Setup-x64.exe` and run the per-user wizard (no administrator
+rights required). The setup installs **Dodaios** into
+`%LOCALAPPDATA%\Programs\Dodaios`, optionally adds `dodaios` to `PATH`, and
+supports in-app updates. Check the
+[Code signing policy](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)
+for Windows Authenticode signing details.
+
+### macOS (`.dmg`)
+
+Download `Dodaios-macOS-arm64.dmg` (Apple Silicon) or `Dodaios-macOS-x64.dmg`
+(Intel), open the disk image, and drag `Dodaios.app` into **Applications**.
+
+- **Signed and notarized releases:** Open **Dodaios** with a normal
+  double-click.
+- **Unsigned or ad-hoc releases on macOS 15 Sequoia and newer:** Double-click
+  **Dodaios** once and dismiss the warning, then open **System Settings >
+  Privacy & Security**, scroll to **Security**, and choose **Open Anyway**.
+  The failed launch is required so **Open Anyway** appears (Apple removed the
+  Finder right-click shortcut for unsigned apps in Sequoia).
+- **Unsigned or ad-hoc releases on macOS 14 Sonoma and earlier:** Right-click
+  (or Control-click) `Dodaios.app` in Finder, choose **Open**, then choose
+  **Open** again.
+- From **Terminal** on any macOS version, you can clear quarantine directly:
+
+  ```bash
+  xattr -dr com.apple.quarantine "/Applications/Dodaios.app"
+  ```
+
+### Linux (`.deb` and `.AppImage`)
+
+On Debian and Ubuntu systems, download `dodaios_<version>_amd64.deb` from
+[GitHub Releases](https://github.com/Dodaios/Dodaios/releases) and install it
+with `apt`:
+
+```bash
+sudo apt install ./dodaios_<version>_amd64.deb
+```
+
+The Debian package registers **Dodaios** in the application menu and puts
+`dodaios` on `PATH`. Update a `.deb` install by installing a newer `.deb`
+package with `apt`.
+
+For other 64-bit glibc Linux distributions, download
+`Dodaios-Linux-x86_64.AppImage`, mark it executable, and run it:
+
+```bash
+chmod +x Dodaios-Linux-x86_64.AppImage
+./Dodaios-Linux-x86_64.AppImage
+```
+
+On hosts without FUSE, run the AppImage with `--appimage-extract-and-run` (or
+set `APPIMAGE_EXTRACT_AND_RUN=1`).
+
+## Verify a Download
+
+Before running a downloaded desktop installer, verify both its checksum and
+its GitHub Actions build provenance.
+
+1. Download `installers-SHA256SUMS.txt` from the same release alongside the
+   installer and compare the SHA-256 digest:
+
+   ```bash
+   # Linux
+   sha256sum --ignore-missing -c installers-SHA256SUMS.txt
+
+   # macOS
+   shasum -a 256 --ignore-missing -c installers-SHA256SUMS.txt
+   ```
+
+   ```powershell
+   # Windows PowerShell
+   Get-FileHash .\Dodaios-Setup-x64.exe -Algorithm SHA256
+   Select-String -Path .\installers-SHA256SUMS.txt -Pattern 'Dodaios-Setup-x64\.exe'
+   ```
+
+2. Verify the Sigstore build provenance attestation with the GitHub CLI
+   (replace `<file>` and `<version>` with the downloaded file and release
+   version):
+
+   ```bash
+   gh attestation verify <file> -R Dodaios/Dodaios \
+     --signer-workflow Dodaios/Dodaios/.github/workflows/desktop-installers.yml \
+     --source-ref refs/tags/v<version>
+   ```
+
+Checksums confirm the bytes match the release manifest, and
+`gh attestation verify` confirms the file was built by the official
+`Desktop installers` workflow for that release tag. See the
+[Code signing policy](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)
+for Windows Authenticode signing status.
 
 ## Install the Isolated PyPI Package
 
@@ -172,6 +275,7 @@ Wiki content separately.
 
 For other installation types:
 
+- Linux `.deb` installs update through `sudo apt install ./dodaios_<version>_amd64.deb`;
 - `pipx` follows PyPI through `pipx upgrade dodaios`;
 - manual clones follow your Git and Python workflow; and
 - headless Linux needs a maintenance window because it cannot complete the
