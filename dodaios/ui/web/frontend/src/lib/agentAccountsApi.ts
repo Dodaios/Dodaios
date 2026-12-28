@@ -56,8 +56,22 @@ export interface AccountPlatformGroup {
   accounts: AgentAccount[];
 }
 
+/** A CLI that holds one subscription, signed in or not. */
+export interface SingleLogin {
+  platform: AccountPlatform;
+  display_name: string;
+  /** In the app, in the CLI's own terminal window, or with a saved key. */
+  sign_in: "guided" | "terminal" | "key";
+  /** `key` only: the credential slot, and where to get the key. */
+  key_slot: string;
+  key_url: string;
+  account: AgentAccount;
+}
+
 export interface AgentAccountsResponse {
   platforms: AccountPlatformGroup[];
+  /** Absent on an older backend, and on the answer to a change. */
+  single_logins?: SingleLogin[];
 }
 
 /**

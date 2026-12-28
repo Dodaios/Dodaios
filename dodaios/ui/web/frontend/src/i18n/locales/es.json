@@ -9362,7 +9362,9 @@
         "done": "{account} está conectada.",
         "duplicate": "{account} ya estaba conectada, así que este inicio de sesión no aporta más presupuesto. Para añadir otra cuenta, abre el enlace en una ventana privada.",
         "other_account": "Usar otra cuenta",
-        "keep": "Conservarla igualmente"
+        "keep": "Conservarla igualmente",
+        "connected": "Conectado",
+        "key_hint": "Este plan usa una clave API en lugar de iniciar sesión en el navegador."
       },
       "error": "No se pudieron cargar las suscripciones ({error}).",
       "active": "Activa",

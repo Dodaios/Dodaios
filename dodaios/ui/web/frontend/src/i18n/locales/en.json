@@ -9362,7 +9362,9 @@
         "done": "{account} is connected.",
         "duplicate": "{account} was already connected, so this sign-in brings no extra budget. To add a different account, open the link in a private window.",
         "other_account": "Use a different account",
-        "keep": "Keep it anyway"
+        "keep": "Keep it anyway",
+        "connected": "Connected",
+        "key_hint": "This plan signs in with an API key instead of a browser sign-in."
       },
       "error": "Subscriptions could not be loaded ({error}).",
       "active": "Active",

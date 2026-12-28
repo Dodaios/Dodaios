@@ -100,6 +100,9 @@ class _Flow:
     url: str | None = None
     #: True once the CLI asked for a code — the UI shows the input then.
     code_expected: bool = False
+    #: The command shows its own code and ends by itself once the login is
+    #: stored: it is never asked for a code, and never stopped early.
+    self_contained: bool = False
     message: str = ""
     tail: str = ""
     created_at: float = field(default_factory=time.monotonic)
@@ -255,7 +258,7 @@ def _ingest(flow: _Flow, data: str) -> None:
             or (_AUTH_URL_HINT.search(candidate) and not _AUTH_URL_HINT.search(flow.url))
         ):
             flow.url = candidate
-        if not flow.code_expected and _CODE_PROMPT_RE.search(cleaned):
+        if not flow.code_expected and not flow.self_contained and _CODE_PROMPT_RE.search(cleaned):
             flow.code_expected = True
         if flow.status == "starting" and (flow.url or flow.code_expected):
             flow.status = "awaiting_input"
@@ -294,7 +297,7 @@ def _reader(flow: _Flow) -> None:
         # An old CLI's first-run TUI never exits after a successful login, and
         # codex signs in via a browser redirect with no code at all — so the
         # directory, not the process, is what says "done".
-        if now - last_verify >= _VERIFY_EVERY_S:
+        if not flow.self_contained and now - last_verify >= _VERIFY_EVERY_S:
             last_verify = now
             if _connected(flow.account):
                 _finish(flow, "success", "Signed in.")
@@ -334,6 +337,7 @@ def start_flow(account: AgentAccount) -> dict[str, Any]:
     command / unusable directory) and :class:`GuidedLoginUnavailable` (no PTY
     capability on this host) — each a distinct, actionable answer.
     """
+    from dodaios import single_logins
     from dodaios.core.process_tree import make_process_tree
     from dodaios.terminal.backend import make_pty_backend
 
@@ -366,7 +370,11 @@ def start_flow(account: AgentAccount) -> dict[str, Any]:
             "use the terminal-window sign-in instead."
         ) from exc
 
-    flow = _Flow(flow_id=uuid4().hex, account=account)
+    flow = _Flow(
+        flow_id=uuid4().hex,
+        account=account,
+        self_contained=single_logins.get(account.platform) is not None,
+    )
     flow.handle = handle
     flow.message = "Starting the sign-in…"
     flow.tree = make_process_tree(f"login:{account.id}")
