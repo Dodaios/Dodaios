@@ -18,8 +18,13 @@ Answer them before they are asked:
    needs for its part of a request). Name the token service the project runs
    for Google, Slack and Figma sign-ins. Never write "nothing leaves" or
    "nothing passes our servers".
-3. **"What stops the agent?"** Say that a new chat starts at Bypass
-   permissions, where nothing asks, and what the asking modes hold back.
+3. **"What stops the agent?"** Say that new interactive chats and coding
+   threads start in a safe approval or sandboxed mode by default (asking before
+   edits/commands or running inside a workspace-write sandbox; CLIs without an
+   ask mode keep their own policy), with one-click switching to Auto or Bypass
+   permissions. Background, voice, and Society automation
+   (`SafetyConfig.approval_mode`) still defaults to Bypass permissions unless
+   changed in Settings or config.
 
 ## Do not claim
 
@@ -60,10 +65,15 @@ Answer them before they are asked:
 - Rituals as a finished feature. In 5.3.3 a spoken or typed phrase starts
   one and the assistant writes them; the panel and the dialog that writes one
   came after that release (#1721).
-- That a new chat asks before it acts. The trust layer's hard limits
-  (money, credentials, permanent deletion, first contact) ask in every mode
-  except Bypass permissions, which a new chat starts in; say so wherever
-  the limits are named.
+- That every automated or background run asks before it acts. New interactive
+  chats and coding threads start in a safe approval or sandboxed mode (CLIs
+  without an approval mode, such as Kimi Code and DeepSeek Harness, still
+  follow their own policy), and the trust layer's hard limits (money,
+  credentials, permanent deletion, first contact) ask in asking modes;
+  however, background, voice, and Society automation still defaults to Bypass
+  permissions (`SafetyConfig.approval_mode = "bypass"`), and switching a chat
+  to Bypass permissions skips asking prompts, so say so wherever the limits
+  are named.
 - That macOS and Linux are checked as thoroughly as Windows 11.
 - That a model maker approves of its plan being used this way. The person's
   use of each service follows that service's terms.
@@ -93,7 +103,7 @@ Answer them before they are asked:
 
 | Number | Source |
 | --- | --- |
-| Nine coding agents | `dodaios/workspace/agents.py`, `dodaios/agent_chat/catalog.py` |
+| Ten coding agents | `dodaios/workspace/agents.py`, `dodaios/agent_chat/catalog.py` |
 | 48 plugins | `dodaios/marketplace/seed_catalog.json` |
 | Seven kinds of node | `dodaios/nodes/types.py` |
 | Four threads side by side | `dodaios/ui/web/frontend/src/store/ideThreads.ts` |
