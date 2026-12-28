@@ -83,8 +83,8 @@ or **Start at login**:
 ### 3. Take the 30-second tour (optional)
 
 Setup does not force a spotlight tour before you can work. If you would like a
-quick walkthrough, select **Take 30s tour** from the setup footer (or replay it
-anytime under **Settings > App > Do the onboarding again**):
+quick walkthrough, select **Take 30s tour** from the setup footer. To see setup
+and the tour again later, quit the app and run `dodaios --reset-onboarding`:
 
 - Your pet highlights **Chat**, **Voice chat**, **Agentic IDE**, **Plugins**,
   and **Wake word** without starting any paid call or agent task.
@@ -121,7 +121,7 @@ or coding workflow:
   **API Keys**.
 - Configure Ollama or local OpenAI-compatible servers anytime (see [Local AI
   providers](local-ai-providers)).
-- Turn wake-word listening on or off under **Settings > Wake Word** and update
+- Turn wake-word listening on or off under **Settings > Voice & wake word** and update
   the **Call** shortcut under **Settings > Keyboard shortcuts**.
 - Repair macOS permissions in **System Settings > Privacy & Security** (see
   [App Permissions](permissions)).
@@ -135,8 +135,8 @@ or coding workflow:
    Ollama.
 3. One ready CLI, API key, or local Ollama model unlocks **Start coding** on
    the first screen.
-4. Voice, wake word, and the 30-second tour are opt-in during first run and
-   always reachable later in **Settings**.
+4. Voice, wake word, and the 30-second tour are opt-in during first run. Voice
+   and wake word are always reachable later in **Settings**.
 5. Desktop restarts only happen when wake-word activation or interface language
    changed during setup; fast-track setup enters the workspace in place.
 6. Permissions are requested just in time when a feature needs them and never
@@ -162,8 +162,8 @@ threads, or the Control API directly.
 | An installed coding CLI is listed as not installed | The binary is not on the `PATH` visible to the desktop app | Open the collapsible **Install command** helper, verify the CLI is on `PATH`, then select **Check again** |
 | **Start coding** is replaced by **Skip for now** | No coding CLI, API key, or local Ollama model is ready yet | Sign in to an installed CLI, paste an API key, run **Use a free local model**, or choose **Skip for now** |
 | A provider card reports a failing key | The provider refused the key or the account has no credit | Fix the account at the provider or save a key from another provider on **API Keys** |
-| Saying Dodaios has no effect | Wake-word listening was left off during fast setup, or the microphone is quiet | Use the **Call** shortcut or enable listening under **Settings > Wake Word** |
-| The optional tour does not appear automatically | Fast-track completion marks the tour seen so it never blocks work | Replay it anytime under **Settings > App** |
+| Saying Dodaios has no effect | Wake-word listening was left off during fast setup, or the microphone is quiet | Use the **Call** shortcut or enable listening under **Settings > Voice & wake word** |
+| The optional tour does not appear automatically | Fast-track completion marks the tour seen so it never blocks work | Quit the app, run `dodaios --reset-onboarding`, and start it again |
 | First-run setup returns every launch | The completion state is not read from the same writable data location | Follow [Troubleshooting](troubleshooting) for data-directory and version checks |
 
 ## Next Steps

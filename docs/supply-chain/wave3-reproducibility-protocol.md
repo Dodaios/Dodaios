@@ -10,6 +10,12 @@
 > Wave-5 rename. See `docs/supply-chain/wave5-audit-fixes-validation.md`
 > §2 Finding 3 and `install/TRUST_ROOT.md` §10.4.
 >
+> The two `*.yml.tmpl` templates named below are gone as well:
+> `cross-runner-hash.yml.tmpl` is the active workflow
+> `.github/workflows/cross-runner-hash.yml`, and `slsa-provenance.yml` was
+> deleted; the generator pin and the `provenance` job live in
+> `.github/workflows/sign-installer.yml` (`threat-model.md` §8).
+>
 > Status: **Foundation step.** This document defines the bar. The
 > scaffolding (`slsa-provenance.yml.tmpl`, `cross-runner-hash.yml.tmpl`,
 > `install/in-toto/layout.template.json`) is checked in and ready for

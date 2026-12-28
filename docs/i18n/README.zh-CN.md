@@ -94,10 +94,10 @@ Dodaios 位于你的所有编程工具之上，并将完整的 Agentic IDE 直�
 聊天记录、记忆、文档/演示文稿/表格/白板（节点）、运行记录和设置均以文件形式保存在你的电脑上（见[本地数据与隐私](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)）。云端模型、远程语音转写和已连接的 CLI 只会收到完成各自请求部分所需的上下文。可选的 Google、Slack 和 Figma 登录会经过本项目维护的 OAuth 令牌服务。搭配已下载的 Ollama 模型和本地语音识别即可完全离线推理。
 
 **是什么防止助手或编程 CLI 执行破坏性操作？**  
-新对话默认处于 **Bypass permissions**（跳过权限确认）模式，除非触发硬性拦截，否则不会暂停询问。切换到[执行前询问（Ask before acting）](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md)即可对文件修改、Shell 命令和高风险操作（资金、凭据、永久删除、首次对外联系）逐项审批。每款编程 CLI 仍保留各自的[权限设置](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md)。
+新对话默认处于[执行前询问（Ask before acting）](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md)模式：文件修改、Shell 命令和高风险操作（资金、凭据、永久删除、首次对外联系）都要等你批准。在 7.4.0 及更早版本中，新对话默认处于 **Bypass permissions**（跳过权限确认）模式，语音和后台任务目前仍使用该模式。在该模式下几乎不会暂停询问，但付款、管理员操作、会清空文件或读取已保存密码的命令，以及首次给新联系人发消息等操作仍会询问。被拦截的操作在任何模式下都会被拒绝。助手替你打开的编程线程以完全访问权限运行，不会询问；你可以在线程中调低权限。每款编程 CLI 仍保留各自的[权限设置](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md)。
 
 **目前还有哪些不够完善的地方？**  
-Dodaios 目前处于活跃测试期（`v7.3.1`）。Windows 安装包尚未进行代码签名，因此首次启动时 SmartScreen 会弹出警告；macOS 和 Linux 上的自动化测试覆盖少于 Windows 11；长对话回溯依赖摘要，可能会遗漏较早的原话；目前只有由助手委派的运行会经过 diff 验证。
+Dodaios 目前处于活跃测试期。Windows 安装包尚未进行代码签名，因此首次启动时 SmartScreen 会弹出警告；macOS 和 Linux 上有记录的实机验证少于 Windows 11；长对话回溯依赖摘要，可能会遗漏较早的原话；目前只有由助手委派的运行会经过 diff 验证。
 
 ## 文档
 

@@ -488,8 +488,6 @@ tts-eval = [
 dodaios = "dodaios.__main__:main"
 jarvis = "dodaios.__main__:main"
 personal-jarvis = "dodaios.__main__:main"
-# Phase 8.5 — Review-Pipeline-Run-GC (Plan §6.5).
-# Phase 8.6 — Review-Pipeline-Eval-Harness (Plan §6.6).
 # dodaiosctl — control CLI for a running Dodaios instance. `jarvisctl` and
 # `jctl` are its earlier names and stay.
 dodaiosctl = "dodaios.cli_ctl.__main__:main"
@@ -656,13 +654,13 @@ search-web = "dodaios.plugins.tool.search_web:SearchWebTool"
 # Gmail (marketplace plugin, 2026-06-01) — read + send mail via the Gmail REST
 # API using the marketplace-stored OAuth token. Router-tier (persona-mandate
 # set), risk_tier "ask": send is consequential. A direct safe/ask-gated action,
-# never a spawn (AP-5/AP-14). See docs/superpowers/specs/2026-06-01-marketplace-coming-soon-plugins-design.md.
+# never a spawn (AP-5/AP-14).
 gmail = "dodaios.plugins.tool.gmail_rest:GmailRestTool"
 # Vercel (marketplace plugin, 2026-06-07) — read projects/deployments via the
 # Vercel REST API using the marketplace-stored PAT. Native tool because Vercel's
 # catalog entry used the never-implemented rest_wrapper transport (zero tools);
 # router-tier, risk_tier "monitor" (read-only). A direct gated action, never a
-# spawn (AP-5/AP-14). See docs/superpowers/plans/2026-06-07-plugin-skill-pairing-reachability.md.
+# spawn (AP-5/AP-14).
 vercel = "dodaios.plugins.tool.vercel_rest:VercelRestTool"
 # Home Assistant (marketplace plugin, 2026-07-25) — list/read entities and call
 # services over the documented REST API. Native rather than MCP on purpose:
@@ -887,8 +885,7 @@ create-skill = "dodaios.plugins.tool.create_skill:CreateSkillTool"
 # App and lets it change settings/providers/MCP by voice/chat. Router-tier;
 # direct safe/ask-gated actions, never a spawn (AP-5/AP-14). describe is read-only
 # safe; switch-provider + manage-mcp-server are ask (echo-confirm). Raw secret
-# values are never accepted (AP-2). See ADR-0011 amendment "App-Control Tools" +
-# docs/superpowers/specs/2026-05-31-app-control-tools-design.md.
+# values are never accepted (AP-2). See ADR-0011 amendment "App-Control Tools".
 describe-app-settings = "dodaios.plugins.tool.describe_app_settings:DescribeAppSettingsTool"
 switch-provider = "dodaios.plugins.tool.switch_provider:SwitchProviderTool"
 manage-mcp-server = "dodaios.plugins.tool.manage_mcp_server:ManageMcpServerTool"

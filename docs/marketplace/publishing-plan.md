@@ -2,7 +2,8 @@
 
 **Status:** SHIPPED in-app on 2026-08-22 — the Marketplace section's Publish Studio
 (`components/marketplace/PublishStudio.tsx`, routes in `marketplace_publish_routes.py`);
-this document remains the design record · **Written:** 2026-08-14 ·
+this document remains the design record. The `dodaios plugin …` commands (§4, Path 1)
+and the shared `submission_rules.py` (§5) were not built · **Written:** 2026-08-14 ·
 **Consumes:** [community-registry.md](community-registry.md) (the shipped
 consumer half) · [agent-plugins-standard.md](agent-plugins-standard.md)
 (the packaging policy) · [public-marketplace-analysis.md](public-marketplace-analysis.md)
@@ -30,7 +31,7 @@ Three concrete gaps, in order of how much they hurt:
    That storefront repo does not exist. Today the only real path is: hand-write
    `submissions/<name>.json`, fork, open a PR. Nobody outside this project
    will do that.
-2. **One file per submission.** `scripts/automerge_gate.py` matches
+2. **One file per submission.** `scripts/automerge_gate.py` in the registry repository matches
    `^submissions/[a-z0-9][a-z0-9.-]*\.json$` and requires the PR to change
    *exactly one* file. Bundled skills fit inside that file, so this is no
    longer a blocker for the standard — but a skill with `references/`, or

@@ -1,5 +1,9 @@
 # YouTube Music plugin setup
 
+> **Retired.** Version 7.0.0 removed the YouTube Music plugin from the built-in
+> catalog (`_RETIRED_SEED_PLUGIN_IDS` in `dodaios/marketplace/catalog_data.py`). A
+> fresh install does not offer it; this page is kept as the record of its setup.
+
 The YouTube Music plugin logs in with the **same Google OAuth client** as
 Gmail, Google Drive and Google Calendar. If you already connected one of those,
 this takes two minutes: enable one more API in that Cloud project and press
