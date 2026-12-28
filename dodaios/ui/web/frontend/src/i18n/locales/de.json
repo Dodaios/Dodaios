@@ -9031,6 +9031,31 @@
     }
   },
   "ide_side_panel": {
+    "cad": {
+      "hint": "3D-Modell erstellen oder bearbeiten",
+      "version": "Version",
+      "sample": "Beispiel · Flansch",
+      "model": "Modell",
+      "simulation": "Simulation",
+      "make": "Fertigung",
+      "reset": "Ansicht zurücksetzen",
+      "loading": "Modell wird erstellt…",
+      "timeout": "Zeitlimit erreicht. Vereinfache das Modell.",
+      "failed": "Berechnung fehlgeschlagen. Prüfe den Partdown-Quelltext.",
+      "retry": "Parameter zurücksetzen",
+      "intro": "Schreibe $3d mit einer Beschreibung im Chat oder bearbeite hier das Beispiel.",
+      "gauge": "Dicke",
+      "bore": "Bohrungsdurchmesser",
+      "bolts": "Schraubenlöcher",
+      "drop": "Falltest",
+      "rigid": "Starre Baugruppe mit vereinfachten Kollisionsformen.",
+      "steel": "Schätzung für Stahl · Fixiert bei −X, Last in Richtung −Z.",
+      "load": "Kraft in Newton",
+      "stress": "Spannung schätzen",
+      "export": "STL exportieren",
+      "apply": "Quelltext anwenden",
+      "graphics": "WebGL 2 fehlt. Verwende einen Browser mit Hardwarebeschleunigung."
+    },
     "changes_review": {
       "scope": "Vergleichen",
       "latest": "Letzte Antwort",
@@ -9295,6 +9320,7 @@
       "needs_restart": "Starte die App einmal neu, um den Chat zu nutzen: Sie wurde im laufenden Betrieb aktualisiert."
     },
     "tabs": {
+      "cad": "3D",
       "browser": "Browser",
       "git": "Git",
       "skills": "Skills",

@@ -98,6 +98,7 @@ export interface ComposerTypeahead {
 }
 
 interface Seat {
+  localDollar?: TypeaheadItem & { open: () => void };
   surface: AgentChatSurface;
   provider: string;
   cwd: string;
@@ -244,7 +245,9 @@ export function useComposerTypeahead(
       return;
     }
     const caret = draft?.caret ?? box?.selectionStart ?? text.length;
-    const next = activeToken(text, caret, seatRef.current.triggers);
+    const seat = seatRef.current;
+    const local = seat.localDollar && text.startsWith("$") && caret <= 3 && !/\s/.test(text.slice(0, caret));
+    const next = activeToken(text, caret, local ? ["$"] : seat.triggers);
     if (next && dismissedStart.current === next.start) {
       setToken(null);
       return;
@@ -265,7 +268,7 @@ export function useComposerTypeahead(
 
   const seatKey = `${seat.surface}|${seat.provider}|${seat.cwd}|${seat.model ?? ""}|${seat.stance ?? ""}`;
   const triggersKey = seat.triggers.join(",");
-  const trigger = token?.trigger ?? null;
+  const trigger = token?.trigger === "$" && !seat.triggers.includes("$") ? null : token?.trigger ?? null;
   const query = token?.query ?? "";
   const requestKey = trigger ? `${trigger}|${seatKey}|${isStaticTrigger(trigger) ? "" : query}` : "";
 
@@ -492,7 +495,7 @@ export function useComposerTypeahead(
     [triggers, known],
   );
 
-  const items = useMemo(() => {
+  const remoteItems = useMemo(() => {
     if (!trigger) return [];
     if (immediate) {
       return trigger === "@" && immediate.items.length > MENTION_DISPLAY_LIMIT
@@ -506,6 +509,11 @@ export function useComposerTypeahead(
     }
     return [];
   }, [trigger, immediate, fetched, requestKey, query]);
+
+  const local = token?.start === 0 && token.trigger === "$" ? seat.localDollar : undefined;
+  const items = useMemo(() => local && local.value.startsWith(query.toLowerCase())
+    ? [local, ...remoteItems.filter((item) => item.value !== local.value)]
+    : remoteItems, [local, query, remoteItems]);
 
   const effectiveLoading = Boolean(trigger) && loading && !immediate?.complete && items.length === 0;
 
@@ -529,6 +537,7 @@ export function useComposerTypeahead(
       const box = textareaRef.current;
       const field = fieldRef?.current;
       if (!token) return;
+      if (item === seatRef.current.localDollar) seatRef.current.localDollar.open();
       if (item.nodeType) {
         // The typed `@word` goes; the chip in front of the box says it instead.
         const text = field?.getDraft().text ?? box?.value ?? value;
@@ -570,7 +579,7 @@ export function useComposerTypeahead(
     [token, textareaRef, fieldRef, value, setValue, refresh, onNodeType, onChoice],
   );
 
-  const open = Boolean(token) && (effectiveLoading || items.length > 0 || query.length > 0);
+  const open = Boolean(token && (trigger || items.length)) && (effectiveLoading || items.length > 0 || query.length > 0);
 
   const onKeyDown = useCallback(
     (ev: KeyboardEvent<HTMLElement>): boolean => {

@@ -9031,6 +9031,31 @@
     }
   },
   "ide_side_panel": {
+    "cad": {
+      "hint": "Create or edit a 3D model",
+      "version": "Version",
+      "sample": "Example · Flange",
+      "model": "Model",
+      "simulation": "Simulation",
+      "make": "Make",
+      "reset": "Reset view",
+      "loading": "Building model…",
+      "timeout": "Time limit reached. Simplify the design.",
+      "failed": "Could not calculate this model. Check the Partdown source.",
+      "retry": "Reset parameters",
+      "intro": "Send $3d and a description in the thread or edit this example here.",
+      "gauge": "Thickness",
+      "bore": "Bore diameter",
+      "bolts": "Bolt holes",
+      "drop": "Drop test",
+      "rigid": "One rigid assembly with simplified collision shapes.",
+      "steel": "Estimate only · Steel, fixed at −X, load toward −Z.",
+      "load": "Force in newtons",
+      "stress": "Estimate stress",
+      "export": "Export STL",
+      "apply": "Apply source",
+      "graphics": "WebGL 2 is unavailable. Try a browser with hardware acceleration."
+    },
     "changes_review": {
       "scope": "Compare",
       "latest": "Last turn",
@@ -9295,6 +9320,7 @@
       "needs_restart": "Restart the app once to use the chat: it was updated while it was running."
     },
     "tabs": {
+      "cad": "3D",
       "browser": "Browser",
       "git": "Git",
       "skills": "Skills",

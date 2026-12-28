@@ -12,6 +12,7 @@ import { runningTurn, waitsInBackground, type PendingApproval, type Timeline, ty
 import { releaseHeldFiles, useChatAttachments, type HeldFiles } from "@/components/agentchat/useChatAttachments";
 import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
+import { useCadCommand } from "../sidePanel/cad/command";
 import { useComposerTypeahead } from "@/components/agentchat/useComposerTypeahead";
 import { usePromptSuggestion } from "@/components/agentchat/usePromptSuggestion";
 import { fill, useT } from "@/i18n";
@@ -553,12 +554,12 @@ export function ThreadComposer({
   });
   const fileComments = useComposerFileComments(threadKey, () => { dictationOwner = threadKey; textareaRef.current?.focus(); });
   const debugContext = useComposerDebugContext(threadKey, () => { dictationOwner = threadKey; textareaRef.current?.focus(); });
-  const triggers = useMemo(() => provider?.typeahead ?? [], [provider]);
+  const cad = useCadCommand(chat, threadKey, onScreen);
   const typeahead = useComposerTypeahead(textareaRef, value, setValue, {
     surface: "agent",
     provider: draft.provider,
     cwd: draft.cwd,
-    triggers,
+    triggers: provider?.typeahead ?? [], localDollar: cad,
   });
   // "ultrathink" / "ultracode" change how Claude Code runs the turn: the
   // words show in its rainbow. A slash command the agent knows (and a known
@@ -682,9 +683,6 @@ export function ThreadComposer({
       dictation.stopAndSend();
       return;
     }
-    // The draft store is written with every change, the rendered `value` only
-    // after the next render: a send right after dictated words landed must
-    // not go out without them.
     // Every thread named in it goes as a thread link: the bubble shows it as
     // that thread's link, and the agent is told which thread it is.
     const typedText = prMentionsToLinks(
@@ -694,6 +692,8 @@ export function ThreadComposer({
       ),
       draftPrMentions.get(threadKey) ?? [],
     );
+    const request = cad.prepare(typedText);
+    if (request === null) { setValue(""); return; }
     const pendingQuotes = useComposerQuotesStore.getState().byTarget[threadKey] ?? NO_QUOTES;
     const pendingAnnotations = useBrowserAnnotationsStore.getState().byTarget[threadKey] ?? NO_BROWSER_ANNOTATIONS;
     const pendingFileComments = useFileCommentsStore.getState().byTarget[threadKey] ?? NO_FILE_COMMENTS;
@@ -719,7 +719,7 @@ export function ThreadComposer({
     const takenAnnotations = useBrowserAnnotationsStore.getState().takeBundles(key);
     const takenFileComments = useFileCommentsStore.getState().takeComments(key);
     const takenDebug = useDebugContextStore.getState().take(key);
-    const text = formatDebugContextForPrompt(takenDebug, formatBrowserAnnotationsForPrompt(takenAnnotations, formatFileCommentsForPrompt(takenFileComments, formatQuotedMessage(takenQuotes, typedText))));
+    const text = formatDebugContextForPrompt(takenDebug, formatBrowserAnnotationsForPrompt(takenAnnotations, formatFileCommentsForPrompt(takenFileComments, formatQuotedMessage(takenQuotes, request))));
     const attachments = held.attachments;
     setValue("");
     setMentions([]);
@@ -909,7 +909,7 @@ export function ThreadComposer({
       </div>}
       <textarea ref={textareaRef} value={value} rows={2} data-testid="thread-composer-input"
         aria-label={t("ide_threads.message_agent")}
-        placeholder={carrying ? "" : offered ? `${offered} (${t("agent_chat.suggestion_hint")})` : working ? t("ide_threads.queue_placeholder") : placeholder ?? composerPlaceholder(triggers, t)}
+        placeholder={carrying ? "" : offered ? `${offered} (${t("agent_chat.suggestion_hint")})` : working ? t("ide_threads.queue_placeholder") : placeholder ?? composerPlaceholder(provider?.typeahead ?? [], t)}
         onChange={(event) => { setValue(event.target.value); typeahead.refresh(); }}
         onKeyDown={onKeyDown}
         onFocus={() => { dictationOwner = threadKey; rememberFocusedThreadComposer(threadKey); }}
