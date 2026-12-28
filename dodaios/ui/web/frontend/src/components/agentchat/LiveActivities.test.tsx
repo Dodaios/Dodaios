@@ -31,11 +31,31 @@ describe("LiveActivities", () => {
     expect(screen.getByText("Waiting")).toBeTruthy();
     click(/Build/);
     rerender(<LiveActivities activities={[task("Build", { status: "failed", exitCode: 2, endedMs: 16000, output: "Compilation error" }), ...rows.slice(1)]} />);
-    expect(screen.getByRole("button", { name: /2 shells.*1 monitor.*1 Failed/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /2 shells.*1 monitor/ }).textContent).toBe("2 shells1 monitor");
     const history = within(screen.getByRole("list", { name: "History" }));
     expect(history.getByText("Compilation error")).toBeTruthy();
     expect(history.getByText("15s")).toBeTruthy();
     expect(history.getByText("2")).toBeTruthy();
+  });
+
+  it("never counts finished or failed work, and hides once nothing else is left", () => {
+    const ended = [task("Lint", { status: "failed" }), task("Unit tests", { status: "finished" })];
+    const { rerender } = render(<LiveActivities activities={ended} />);
+    expect(screen.queryByTestId("live-activities")).toBeNull();
+    rerender(<LiveActivities activities={[task("Build"), ...ended]} />);
+    expect(screen.getByTestId("live-activities").textContent).toBe("1 shell");
+    rerender(<LiveActivities activities={[task("Build", { status: "timeout" }), ...ended]} />);
+    expect(screen.getByTestId("live-activities").textContent).toBe("1 Timed out");
+  });
+
+  it("keeps an open panel readable after its last activity ends, until it is closed", () => {
+    const { rerender } = render(<LiveActivities activities={[task("Build")]} />);
+    click(/1 shell/);
+    click(/Build/);
+    rerender(<LiveActivities activities={[task("Build", { status: "finished", output: "All good" })]} />);
+    expect(screen.getByText("All good")).toBeTruthy();
+    click(/^History$/);
+    expect(screen.queryByTestId("live-activities")).toBeNull();
   });
 
   it("limits the visible log, copies available output and command, and exposes clipboard failure", async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowUpRight, Check, ChevronRight, CircleAlert, CircleHelp, ClockAlert, Copy, ListChecks, Radar, Terminal, Users, WifiOff, Wrench, X } from "lucide-react";
+import { ArrowUpRight, ChevronRight, CircleHelp, ClockAlert, Copy, ListChecks, Radar, Terminal, Users, WifiOff, Wrench, X } from "lucide-react";
 import { useT } from "@/i18n";
 import { effortLabel } from "@/lib/effortLadder";
 import { robustCopy } from "@/lib/clipboard";
@@ -29,8 +29,9 @@ type Props = {
 type StopState = "pending" | "sent" | "error";
 const icons = { shell: Terminal, monitor: Radar, agent: Users, task: ListChecks, tool: Wrench };
 const kinds = Object.keys(icons) as LiveActivity["kind"][];
-const settled = { failed: CircleAlert, timeout: ClockAlert, disconnected: WifiOff, cancelled: X, unknown: CircleHelp, finished: Check };
-const active = (row: LiveActivity) => !(row.status in settled);
+/** Ended work the summary still counts. Finished and failed work is only listed inside the open panel. */
+const counted = { timeout: ClockAlert, disconnected: WifiOff, cancelled: X, unknown: CircleHelp };
+const active = (row: LiveActivity) => !(row.status in counted || row.status === "finished" || row.status === "failed");
 
 function ActivityText({ value, field }: { value: string; field: "command" | "output" | "stderr" }) {
   const t = useT();
@@ -183,6 +184,9 @@ export function LiveActivities({ activities, info, onOpenAgent, onStop, viewKey 
   if (!activities.length) return null;
   const groups = kinds.map(kind => ({ kind, rows: live.filter(row => row.kind === kind) })).filter(g => g.rows.length);
   const history = activities.filter(row => !active(row));
+  const summarized = live.length > 0 || history.some(row => row.status in counted);
+  // An open panel stays until the reader closes it, even when its last activity ends.
+  if (!summarized && !open) return null;
   const nested = activities.some(row => row.parent);
   const agents = open && nested && byAgent
     ? groupByAgent(activities, t("trace_report.live.main_agent")) : null;
@@ -229,13 +233,14 @@ export function LiveActivities({ activities, info, onOpenAgent, onStop, viewKey 
           <Icon size={14} className="text-accent" aria-hidden />{count(kind, rows.length)}
         </span>;
       })}
-      {(Object.keys(settled) as (keyof typeof settled)[]).map(status => {
+      {(Object.keys(counted) as (keyof typeof counted)[]).map(status => {
         const n = history.filter(row => row.status === status).length;
-        const Icon = settled[status];
+        const Icon = counted[status];
         return n > 0 && <span key={status} data-status={status} className="inline-flex items-center gap-1">
           <Icon size={13} aria-hidden />{n} {t(`trace_report.live.${status}`)}
         </span>;
       })}
+      {!summarized && t("trace_report.live.history")}
       <ChevronRight size={14} aria-hidden className={cn("ml-auto shrink-0", open && "rotate-90")} />
     </button>
     {open && <div id={panelId} className="activity-groups">

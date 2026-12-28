@@ -54,8 +54,7 @@
 .live-activities :is([data-status="waiting"], [data-status="queued"], [data-status="paused"], [data-status="disconnected"]) .activity-status {
   color: hsl(var(--warning));
 }
-.live-activities :is([data-status="failed"], [data-status="timeout"]) .activity-status,
-.live-activities span[data-status="failed"] {
+.live-activities :is([data-status="failed"], [data-status="timeout"]) .activity-status {
   color: hsl(var(--destructive));
 }
 @container (max-width: 22rem) {
