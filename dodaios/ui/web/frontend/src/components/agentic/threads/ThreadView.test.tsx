@@ -615,11 +615,13 @@ describe("ThreadView", () => {
       store.ingest({ seq: 4, ts_ms: 1600, kind: "background_wait", payload: { turn_id: "t1", tasks: ["Watch the build"] } });
     });
     const box = screen.getByTestId("thread-composer-input");
-    // Nothing to do but wait: the box reads as between turns, with the send arrow and no Stop.
-    await waitFor(() => expect(screen.queryByTestId("thread-stop")).toBeNull());
-    expect(box.getAttribute("placeholder")).not.toBe("Queue a follow-up for when the agent is done");
-    expect(screen.getByTestId("thread-send").getAttribute("aria-label")).toBe("Send message");
+    // Only waiting on background tasks: empty box keeps Stop so the turn can
+    // always end, while typing switches directly to Send (not Queue).
+    await waitFor(() => expect(box.getAttribute("placeholder")).not.toBe("Queue a follow-up for when the agent is done"));
+    expect(screen.getByTestId("thread-stop")).toBeTruthy();
     fireEvent.change(box, { target: { value: "also run the linter" } });
+    expect(screen.queryByTestId("thread-stop")).toBeNull();
+    expect(screen.getByTestId("thread-send").getAttribute("aria-label")).toBe("Send message");
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
     await waitFor(() => expect(api.sendAgentChatMessage.mock.calls[0]?.[1]).toBe("also run the linter"));
     // Straight to the agent, never behind the turn.
@@ -636,12 +638,12 @@ describe("ThreadView", () => {
     expect(steered.textContent).toBe("also run the linter");
     expect(within(steered).getByAltText("shot.png").getAttribute("src")).toBe("/files/shot.png");
 
-    // The agent wakes and works again: Stop is back and the next message waits.
+    // The agent wakes and works again: Stop stays available and the next message waits.
     act(() => {
       store.ingest({ seq: 6, ts_ms: 1800, kind: "background_wait", payload: { turn_id: "t1", tasks: [] } });
     });
-    await waitFor(() => expect(screen.getByTestId("thread-stop")).toBeTruthy());
-    expect(box.getAttribute("placeholder")).toBe("Queue a follow-up for when the agent is done");
+    await waitFor(() => expect(box.getAttribute("placeholder")).toBe("Queue a follow-up for when the agent is done"));
+    expect(screen.getByTestId("thread-stop")).toBeTruthy();
   });
 
   it("queues a message typed while the agent works, with no pick to make", async () => {

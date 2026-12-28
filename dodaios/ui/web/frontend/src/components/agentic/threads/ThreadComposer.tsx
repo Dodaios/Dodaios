@@ -465,7 +465,7 @@ export function ThreadComposer({
   // The agent answered and only waits for its background tasks (shells,
   // monitors, sub-agents): it has nothing to do, so the box is open the way
   // it is between turns. A message goes straight to the agent, never into
-  // the queue, and the button is the send arrow, not Stop.
+  // the queue; an empty box still shows Stop so the turn can always end.
   const free = running && steers && live !== null && waitsInBackground(live);
   const working = running && !free;
   // A thread moves to another coding agent between turns, and the new one is handed
@@ -1034,7 +1034,7 @@ export function ThreadComposer({
               <DictationButton dictating={dictation.dictating} transcribing={dictation.finishing} sendQueued={dictation.sendQueued}
                 onToggle={() => { dictationOwner = threadKey; dictation.toggle(); }} onCancel={dictation.cancel} disabled={dictation.micHeld}
                 startLabel={t("chats_view.dictation_start")} stopLabel={t("chats_view.dictation_stop")} shape="round" />
-              {working && !canSend
+              {running && !canSend
                 ? <button type="button" aria-label={t("ide_threads.stop_agent")} title={t("ide_threads.stop")} data-testid="thread-stop"
                   onClick={() => { setPaused(true); void chat.getState().cancel("thread-stop-button"); }}
                   className="flex h-8 w-8 items-center justify-center rounded-full bg-foreground text-background transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
