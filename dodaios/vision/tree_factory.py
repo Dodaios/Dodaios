@@ -26,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
-from typing import Literal
+from typing import Literal, TypedDict
 from uuid import uuid4
 
 from dodaios.core.protocols import CancelToken, Observation
@@ -88,27 +88,47 @@ class NullUITreeSource:
         return None
 
 
-def make_ui_tree_source():
+class _TreeSourceOverrides(TypedDict, total=False):
+    max_nodes: int
+    interesting_roles: tuple[str, ...]
+    depth_ladder: tuple[int, ...]
+
+
+def make_ui_tree_source(
+    *,
+    max_nodes: int | None = None,
+    interesting_roles: tuple[str, ...] | None = None,
+    depth_ladder: tuple[int, ...] | None = None,
+):
     """Select the UI-element accessibility-tree source for this host (AD-6).
 
     Returns a ``VisionSource``-conformant object. Never raises; an absent
-    capability degrades to ``NullUITreeSource``.
+    capability degrades to ``NullUITreeSource``. Optional keyword overrides
+    allow bounded deeper retries (e.g. for web content inside browsers).
     """
+    kwargs: _TreeSourceOverrides = {}
+    if max_nodes is not None:
+        kwargs["max_nodes"] = max_nodes
+    if interesting_roles is not None:
+        kwargs["interesting_roles"] = interesting_roles
+    if depth_ladder is not None:
+        kwargs["depth_ladder"] = depth_ladder
+
     plat = detect_platform()
     if plat == "win32":
         # AD-7: the Windows UIA source is untouched.
         from dodaios.vision.uia_tree import UIATreeSource  # noqa: PLC0415
 
-        return UIATreeSource()
+        return UIATreeSource(**kwargs)
     if plat == "darwin":
         from dodaios.vision.ax_tree import AXTreeSource  # noqa: PLC0415
 
-        return AXTreeSource()
+        return AXTreeSource(**kwargs)
     # Linux (and any POSIX fallback): AT-SPI when the capability is present.
     if detect_capabilities().has_ax_tree:
         from dodaios.vision.atspi_tree import AtspiTreeSource  # noqa: PLC0415
 
-        return AtspiTreeSource()
+        return AtspiTreeSource(**kwargs)
     return NullUITreeSource()
 
 

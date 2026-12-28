@@ -227,3 +227,136 @@ async def test_refuses_switch_during_async_ui_tree_observation(
     assert result.success is False
     assert "while its UI tree was being observed" in (result.error or "")
     assert recorder == []
+
+
+@pytest.mark.asyncio
+async def test_deep_lookup_rescues_missed_web_link(
+    monkeypatch: pytest.MonkeyPatch,
+    recorder: list[tuple[int, int, str, bool]],
+) -> None:
+    """Shallow miss + deep Hyperlink hit => click proceeds with stability=deep."""
+    import dodaios.plugins.tool.click_element as ce
+
+    nodes = (
+        UIANode(role="Button", name="Close", bounds=(0, 0, 20, 20), enabled=True),
+    )
+    tool = ClickElementTool(vision_source=_FakeVisionSource(nodes))
+
+    async def _deep(name: str, role: str, automation_id: str):
+        assert name == "Learn more"
+        return [
+            UIANode(
+                role="Hyperlink",
+                name="Learn more",
+                bounds=(950, 700, 120, 24),
+                enabled=True,
+            )
+        ]
+
+    monkeypatch.setattr(ce, "_deep_web_lookup", _deep)
+    result = await tool.execute({"name": "Learn more"}, _ctx())
+
+    assert result.success is True
+    assert "stability=deep" in (result.output or "")
+    assert recorder == [(1010, 712, "left", False)]
+
+
+@pytest.mark.asyncio
+async def test_deep_lookup_miss_keeps_honest_error(
+    monkeypatch: pytest.MonkeyPatch,
+    recorder: list[tuple[int, int, str, bool]],
+) -> None:
+    """Shallow miss + deep miss => the original no-match error, no click."""
+    import dodaios.plugins.tool.click_element as ce
+
+    nodes = (
+        UIANode(role="Button", name="Close", bounds=(0, 0, 20, 20), enabled=True),
+    )
+    tool = ClickElementTool(vision_source=_FakeVisionSource(nodes))
+
+    async def _empty(name: str, role: str, automation_id: str):
+        return []
+
+    monkeypatch.setattr(ce, "_deep_web_lookup", _empty)
+    result = await tool.execute({"name": "Ghost"}, _ctx())
+
+    assert result.success is False
+    assert "No matching element" in (result.error or "")
+    assert recorder == []
+
+
+@pytest.mark.asyncio
+async def test_deep_lookup_never_runs_on_shallow_hit(
+    monkeypatch: pytest.MonkeyPatch,
+    recorder: list[tuple[int, int, str, bool]],
+) -> None:
+    """Shallow hit => deep lookup is never consulted and stability=shallow."""
+    import dodaios.plugins.tool.click_element as ce
+
+    async def _boom(name: str, role: str, automation_id: str):
+        raise AssertionError("deep lookup must not run on a shallow hit")
+
+    monkeypatch.setattr(ce, "_deep_web_lookup", _boom)
+    nodes = (
+        UIANode(role="Button", name="Save", bounds=(10, 20, 100, 40), enabled=True),
+    )
+    tool = ClickElementTool(vision_source=_FakeVisionSource(nodes))
+
+    result = await tool.execute({"name": "save"}, _ctx())
+
+    assert result.success is True
+    assert "stability=shallow" in (result.output or "")
+    assert recorder == [(60, 40, "left", False)]
+
+
+@pytest.mark.asyncio
+async def test_tree_sources_honor_depth_ladder_override() -> None:
+    """All three OS tree sources honor an explicit depth_ladder via injected traversers."""
+    from dodaios.vision.atspi_tree import AtspiTreeSource
+    from dodaios.vision.ax_tree import AXTreeSource
+    from dodaios.vision.pruning import RawNode
+    from dodaios.vision.uia_tree import UIATreeSource
+
+    seen: dict[str, list[int]] = {"uia": [], "ax": [], "atspi": []}
+
+    def _make_traverser(key: str):
+        def _traverse(depth: int, _title: str | None):
+            seen[key].append(depth)
+            return (
+                "Win",
+                1,
+                [
+                    RawNode(
+                        role="Button",
+                        name="Deep",
+                        automation_id="",
+                        bounds=(10, 10, 40, 20),
+                        enabled=True,
+                        is_offscreen=False,
+                        depth=min(depth, 8),
+                        parent_index=-1,
+                    )
+                ],
+            )
+
+        return _traverse
+
+    bounds = (0, 0, 800, 600)
+    uia = UIATreeSource(monitor_bounds=bounds, traverser=_make_traverser("uia"), depth_ladder=(12,))
+    ax = AXTreeSource(
+        monitor_bounds=bounds,
+        traverser=_make_traverser("ax"),
+        permission_check=lambda: True,
+        depth_ladder=(12,),
+    )
+    atspi = AtspiTreeSource(
+        monitor_bounds=bounds,
+        traverser=_make_traverser("atspi"),
+        bus_check=lambda: True,
+        depth_ladder=(12,),
+    )
+    for src in (uia, ax, atspi):
+        obs = await src.observe()
+        assert obs.pruning_stats["depth_used"] == 12
+        await src.close()
+    assert seen == {"uia": [12], "ax": [12], "atspi": [12]}

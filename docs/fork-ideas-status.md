@@ -1,6 +1,6 @@
 # Fork ideas: implementation status
 
-Last reviewed: 2026-12-28, against `main` plus branch `antigravity/fork-ideas-11-3-12-1-12-3`.
+Last reviewed: 2026-12-28, against `main` plus branch `antigravity/fork-ideas-13-1-navigation-oracle`.
 
 This is the working checklist for the fork ideas catalogued in the owner's local
 `l.md`. That report is an audit snapshot, not a current implementation tracker.
@@ -33,13 +33,13 @@ were tested.
 | --- | --- | --- | --- |
 | 11.1 Phone companion | Partial | PR #69: paired mobile chat. PR #85: read-only reminders and monthly spend. | Audit resumable file transfers and remote model/brain switching, including permission boundaries. |
 | 11.2 Push and timed approval | Merged | PR #69: presence-aware Web Push and timed approve-always. | Live phone delivery was not established by the merge evidence. |
-| 11.3 Mobile voice and responsive shell | Partial | In `main`, `mobile_routes.py` and `mobile/app.ts` provide voice notes and playback; PR #92 added `MobileNavDrawer`. This branch adds 16px mobile inputs and two-tap Restart confirmation. | Browser proof and physical iPhone/Android acceptance remain open. |
-| 12.1 Local TTS choices | Partial | In `main`, PR #68 added Piper voices, PRs #84/#91 added Kokoro support and speaker tests, and Pocket TTS is selectable in `LocalVoicePanel`. This branch adds Piper DSP config and `piper-custom/` discovery. | Live Kokoro playback awaits local model weights; DSP still needs runtime listening acceptance. |
+| 11.3 Mobile voice and responsive shell | Partial | In `main`, `mobile_routes.py` and `mobile/app.ts` provide voice notes and playback; PR #92 added `MobileNavDrawer`, and PR #156 added 16px mobile inputs and two-tap Restart confirmation. | Physical iPhone/Android acceptance remains open. |
+| 12.1 Local TTS choices | Partial | In `main`, PR #68 added Piper voices, PRs #84/#91 added Kokoro support and speaker tests, Pocket TTS is selectable in `LocalVoicePanel`, and PR #156 added Piper DSP config and `piper-custom/` discovery. | Live Kokoro playback awaits local model weights; DSP still needs runtime listening acceptance. |
 | 12.2 Live call voice and looks | Review | The upstream call card is present. | Check app-voice output, orb-only view and Sentinel Ring separately; no landing evidence for this full idea. |
-| 12.3 Capture and language ergonomics | Partial | In `main`, mic cancel cleanup, STT preview/final, Vosk OOV fallback, Hold-to-Talk, mic picker and key-free weather are present. This branch adds separate subtitle language and a sequential spoken-command queue with STOP checks. | Browser proof, provider-backed subtitle translation and hardware microphone acceptance remain open. |
-| 13.1 Navigation oracle | Review | No merged fork PR is recorded for this idea. | Compare the current computer-use engine with upstream #1690 before porting. |
+| 12.3 Capture and language ergonomics | Partial | In `main`, mic cancel cleanup, STT preview/final, Vosk OOV fallback, Hold-to-Talk, mic picker and key-free weather are present; PR #156 added separate subtitle language and a sequential spoken-command queue with STOP checks. | Provider-backed subtitle translation and hardware microphone acceptance remain open. |
+| 13.1 Navigation oracle | Partial | This branch adds `dodaios/cu/navigation_oracle.py` (deterministic M5 follow-the-link corroboration), per-mission `local_only` hard-block (`JARVIS_CU_LOCAL_ONLY` / `ctx.local_only`), bounded deep UI-tree lookup + UIA evidence in `click_element.py` (Windows/macOS/Linux), and structured per-step diagnostics in `engine.py`/`loop_steps.py`. | Landing and live native run acceptance remain open. |
 | 13.2 Browser and desktop safeguards | Review | `cu/engine.py` contains a page-injection warning. | Audit outline sanitization, Windows black-frame recovery, browser profiles and media/window controls individually. |
-| 13.3 Voice fast route and local model readiness | Partial | PR #83: direct Git status and workspace-list voice routes. | Audit actual-generation readiness, RAM guard and compact local-model prompts. |
+| 13.3 Voice fast route and local model readiness | Partial | PR #83: direct Git status and workspace-list voice routes. | Local Ollama readiness/RAM-guard work skipped by owner decision (local machine cannot run Ollama). |
 | 14.1 Command center and work ledger | Merged | PR #70; command center and `ops/work_ledger.py` are in `main`. | Live workflow acceptance remains separate from merge status. |
 | 14.2 Controlled memory and import | Merged | PR #70; project memory sync and import are in `main`. | Live external-vault acceptance remains separate from merge status. |
 | 14.3 Providers, CI and extras | Partial | PRs #70, #71, #74 and #89: provider/gateway work, backtesting and extra language catalogs including Japanese. | Audit each remaining optional item, especially Canvas LMS and a distinct `pt-PT` catalog; no complete Canvas landing evidence. |
@@ -49,22 +49,23 @@ were tested.
 - [ ] 11.1: assess resumable transfers and remote model switching, including
   device permissions and recovery after interruption.
 - [ ] 11.3: verify the mobile voice flow, 16px iOS input sizing and two-tap
-  restart on a real phone (drawer PR #92; 16px rule and two-tap restart are
-  in this branch and have unit tests).
+  restart on a real phone (drawer PR #92; 16px rule and two-tap restart merged
+  in PR #156 with browser proof).
 - [ ] 12.1: validate live Kokoro audio playback once the Kokoro weights are
   downloaded locally (Pocket selection is in `main`; Piper custom voices and
-  pure-NumPy DSP are tested in this branch).
+  pure-NumPy DSP merged in PR #156).
 - [ ] 12.2: audit and, where missing, add app-voice live calls, orb-only mode and
   Sentinel Ring without replacing the fork's voice stack.
 - [ ] 12.3: mic cancel cleanup, STT preview/final and Vosk OOV fallback audited;
-  separate subtitle language selection and multi-command spoken queue have
-  unit and UI tests in this branch, pending landing and runtime acceptance.
-- [ ] 13.1: compare navigation oracle behavior with upstream #1690 and port
-  only the missing computer-use contracts.
+  separate subtitle language selection and multi-command spoken queue merged in
+  PR #156, pending hardware microphone and provider-backed translation acceptance.
+- [ ] 13.1: offline unit tests cover navigation oracle, per-mission `local_only`
+  gate, deep UI lookup/evidence and per-step diagnostics in this branch; landing
+  and live native computer-use acceptance remain open.
 - [ ] 13.2: audit page-outline injection handling, black-frame recovery,
   browser profiles and media/window controls before selecting ports.
-- [ ] 13.3: verify generation-based local-model readiness, memory budgeting
-  and prompt size; implement gaps supported by a reproducible case.
+- [x] 13.3: Git status and workspace-list voice fast routes merged in PR #83;
+  local Ollama readiness/RAM-guard work skipped by owner decision.
 - [ ] 14.3: decide the optional Canvas LMS and `pt-PT` scope separately;
   validate any external account integration before marking it complete.
 
@@ -83,8 +84,9 @@ feature. `docs/upstream-sync.md` records the held-back files and tests.
 
 ## Next audit order
 
-1. Audit 13.3's local-model readiness and 13.1/13.2 against the current
-   computer-use implementation.
+1. Audit 13.2's browser and desktop safeguards against the current
+   computer-use implementation (13.3's Ollama work skipped by owner; 13.1 is
+   in this branch pending landing and live verification).
 2. Audit 12.2's live call voice swap, orb-only view and Sentinel Ring.
 3. Design the permission and data contracts for 11.1's remaining controls.
 4. Close hardware/download acceptance checks for 11.3 (real phone) and 12.1

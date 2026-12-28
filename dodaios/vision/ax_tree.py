@@ -101,11 +101,14 @@ class AXTreeSource:
         # Test seam for the permission gate: returns True when AX access is
         # granted. Defaults to the real ``AXIsProcessTrusted()`` lazy probe.
         permission_check: Callable[[], bool] | None = None,
+        # Depth ladder override: ``None`` keeps the default (6, 5, 4) ladder.
+        depth_ladder: tuple[int, ...] | None = None,
     ) -> None:
         self._max_nodes = max_nodes
         self._interesting_roles = interesting_roles
         self._min_overlap = min_on_screen_overlap
         self._monitor_bounds = monitor_bounds
+        self._depth_ladder = depth_ladder or _DEPTH_RETRY_LADDER
         self._traverser = traverser
         self._permission_check = permission_check
         self._closed = False
@@ -156,13 +159,13 @@ class AXTreeSource:
         traverse_fn = self._traverser or self._traverse_via_pyobjc
         window_title, active_pid, raw_nodes = await asyncio.to_thread(
             traverse_fn,
-            _DEPTH_RETRY_LADDER[0],
+            self._depth_ladder[0],
             window_title_filter,
         )
         nodes_before = len(raw_nodes)
-        depth_used = _DEPTH_RETRY_LADDER[0]
+        depth_used = self._depth_ladder[0]
         pruned: list[RawNode] = []
-        for depth in _DEPTH_RETRY_LADDER:
+        for depth in self._depth_ladder:
             if cancel_token is not None and cancel_token.is_cancelled():
                 raise RuntimeError(f"cancelled: {cancel_token.reason}")
             pruned = prune_tree(

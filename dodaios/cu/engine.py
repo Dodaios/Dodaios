@@ -216,6 +216,20 @@ _JUDGE_SYSTEM = (
     "* When done:false, state briefly in proof what is still missing."
 )
 
+#: Navigation-following missions: the source page is the INTERMEDIATE state
+#: and the linked destination page is the FINAL state. A goal that explicitly
+#: asks to follow a link is achieved when the linked destination is shown —
+#: even when its host differs from the source — and is NOT achieved while the
+#: source page with the unclicked link is still shown.
+_NAVIGATION_JUDGE_ADDENDUM = (
+    "\n* FOLLOW-THE-LINK goals: when the GOAL explicitly asks to click/follow "
+    "a link and finish on the destination page, the source page still showing "
+    "the unclicked link is NOT done (it is the intermediate state). The "
+    "destination page reached through that link IS done, even when its host "
+    "or title differs from the source. Quote the destination evidence "
+    "(host/page cues) in proof."
+)
+
 def _proof_language_directive(output_language: str | None) -> str:
     """Judge directive: write ``proof`` in the user's turn language."""
     from dodaios.i18n.locales import LANGUAGE_NAMES
@@ -797,6 +811,7 @@ async def _zoom_refine_point(
     goal: str,
     target: str,
     expected_window_signature: tuple[Any, ...],
+    local_only: bool = False,
 ) -> tuple[int, int] | None:
     """One coarse-to-fine grounding round after a VERIFIED miss.
 
@@ -849,6 +864,7 @@ async def _zoom_refine_point(
             ],
             max_tokens=64,
             early_stop_json=True,
+            local_only=local_only,
         )
     except Exception:  # noqa: BLE001 — refine is strictly best-effort
         log.debug("[cu] zoom refine call failed", exc_info=True)
@@ -879,6 +895,60 @@ async def _zoom_refine_point(
     return _crop_norm_to_screen(bbox, raw[0], nx, ny)
 
 
+def _is_local_only_mission(task: Any, ctx: Any) -> bool:
+    """Whether this mission must run on local vision brains only.
+
+    Per-mission only, never global: ``HarnessTask.env`` wins
+    (``JARVIS_CU_LOCAL_ONLY=1``), then an explicit ``ctx.local_only`` opt-in
+    for harness-level callers.
+    """
+    env = getattr(task, "env", None)
+    if isinstance(env, dict):
+        raw = str(env.get("JARVIS_CU_LOCAL_ONLY", "") or "").strip().lower()
+        if raw in ("1", "true", "yes", "on"):
+            return True
+    return bool(getattr(ctx, "local_only", False))
+
+
+def _redact_proof(proof: str, limit: int = 220) -> str:
+    """Proof text safe for logs: trimmed, single-line, no image data."""
+    return " ".join(str(proof or "").split())[:limit]
+
+
+def _corroborate_navigation_verdict(
+    goal: str,
+    llm_done: bool,
+    llm_proof: str,
+    *,
+    history: list[str] | None,
+    labels: list[str] | None,
+    window_title: str | None,
+    field_hint: str | None,
+) -> tuple[bool, str]:
+    """Corroborate the LLM verdict with the deterministic M5 navigation oracle."""
+    try:
+        from dodaios.cu.navigation_oracle import (  # noqa: PLC0415
+            navigation_oracle_verdict,
+        )
+
+        applicable, oracle_done, oracle_proof = navigation_oracle_verdict(
+            goal, history or [], labels or [], window_title or "", field_hint or "",
+        )
+    except Exception:  # broad-except: oracle corroboration must never crash a finished mission
+        log.debug("[cu] navigation oracle failed", exc_info=True)
+        return (llm_done, llm_proof)
+    if applicable:
+        log.info(
+            "[cu] navigation oracle applicable=%s done=%s proof=%s llm_done=%s",
+            applicable, oracle_done, _redact_proof(oracle_proof, 160), llm_done,
+        )
+        if oracle_done and not llm_done:
+            return (True, oracle_proof)
+        if not oracle_done and llm_done and "still on the" in oracle_proof:
+            return (False, oracle_proof)
+    return (llm_done, llm_proof)
+
+
 async def _judge_done(
     ctx: Any,
     goal: str,
@@ -887,8 +957,13 @@ async def _judge_done(
     output_language: str | None,
     *,
     frame: Frame | None = None,
+    history: list[str] | None = None,
+    labels: list[str] | None = None,
+    window_title: str | None = None,
+    field_hint: str | None = None,
+    local_only: bool = False,
 ) -> tuple[bool, str]:
-    """Strict completion judge.
+    """Strict completion judge with deterministic M5 navigation corroboration.
 
     Verifies against ``frame`` when the caller passes one — the perception
     frame of the CURRENT step, valid when no action executed since it was
@@ -912,7 +987,13 @@ async def _judge_done(
             )
         except Exception:  # noqa: BLE001 — judge is best-effort; reject on no frame
             return (False, "")
-    system = _JUDGE_SYSTEM + _proof_language_directive(output_language)
+        if frame is None:
+            return (False, "")
+    system = (
+        _JUDGE_SYSTEM
+        + _NAVIGATION_JUDGE_ADDENDUM
+        + _proof_language_directive(output_language)
+    )
     user = (
         f"GOAL: {goal}\n\nThe attached screenshot shows the CURRENT screen. "
         "Is the goal fully achieved? Reply with the JSON object only."
@@ -929,12 +1010,27 @@ async def _judge_done(
             images=[image],
             max_tokens=_JUDGE_MAX_TOKENS,
             early_stop_json=True,
+            local_only=local_only,
+        )
+        log.info(
+            "[cu] judge brain=%s(%s)",
+            reply.provider,
+            reply.model or "provider default",
         )
     except Exception:  # noqa: BLE001 — an unreachable judge must not crash a
         # finished mission; the caller treats it as "not confirmed".
         log.debug("[cu] done-judge call failed", exc_info=True)
         return (False, "")
-    return _parse_verdict(reply.text)
+    llm_done, llm_proof = _parse_verdict(reply.text)
+    return _corroborate_navigation_verdict(
+        goal,
+        llm_done,
+        llm_proof,
+        history=history,
+        labels=labels,
+        window_title=window_title,
+        field_hint=field_hint,
+    )
 
 
 async def run_cu_loop(
@@ -954,6 +1050,13 @@ async def run_cu_loop(
 
     m = steps.new_mission(task, ctx, cancel_token)
     yield m.progress(f"[cu] Start (v2): {m.goal[:80]}")
+
+    if m.local_only:
+        log.info(
+            "[cu] local-only mission: nonlocal providers hard-blocked "
+            "(local vision brains only, fail closed)"
+        )
+        yield m.progress("[cu] local-only: nonlocal providers hard-blocked")
 
     wl = _wayland_refusal()
     if wl is not None:
