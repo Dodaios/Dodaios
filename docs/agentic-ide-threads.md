@@ -68,17 +68,18 @@ window frame's darkest ground with the caption: the house (it always brings
 the list back; from another page it returns to the chat page that was open
 last, from the assistant's conversation it shows the coding chats, and from a
 coding chat it opens the assistant's conversation), the pages reached most
-(Extensions, Voice, Nodes, Folio, Factory, Appshots), what needs the person, and at its
+(Plugins, Dictation, Nodes, Code Review, Ideas & Implementation, Factory,
+Appshots), what needs the person, and at its
 foot the marketplace, the update button and the person's own button. It is
 52 px wide with 36 px tiles. The list beside it is a panel one step lighter,
 with a line along its left and top edge; the top line runs straight on over
 the main area, whose corner is square. The first caption button folds the list
 away and brings it back, and the list can be dragged wider or shut; shut, the
 rail stands alone with the assistant under the house. On a page that fills the
-window (Agents, Docs, Memory, Factory) or lies over it (Plugins, MCPs, Skills
-and the Settings pages) there is no sidebar, so the first caption button is
-Home there and does what the house does (`SectionNavButtons.tsx`,
-`lib/fullscreenSections.ts`). Beside it stand Back and Forward over the places
+window (Docs, Memory, Factory) or lies over it (the Settings pages) there is no
+sidebar, so the first caption button is Home there and does what the house does
+(`SectionNavButtons.tsx`, `lib/fullscreenSections.ts`). Plugins, MCPs and Skills
+stand beside the rail with a list of their own, which the button folds. Beside it stand Back and Forward over the places
 visited (`store/viewHistory.ts`). A place is the page plus what is open in it:
 the thread, the file, the side panel's tab, a page's own detail. One press is
 one step; typing, and what the app changes on its own, is none. Back passes
@@ -495,7 +496,7 @@ runner names:
 
 | Runner | Mode | Environment / project ID | CLI execution (`cloud_runner.py` / `drive.py`) |
 |---|---|---|---|
-| `claude-cli` | `session` | Optional | `claude -p --output-format json --cloud [session_id]`, with `--environment <id>` on a new session when one is picked (`stream-json` is unsupported with `--cloud`); supports local apply/teleport and portal links |
+| `claude-cli` | `session` | Optional; self-hosted `ccpool_…` IDs only | `claude --cloud "<prompt>"` opens a session, with `--environment <id>` when a self-hosted one is picked; follow-ups run `claude -p --output-format json --cloud <session_id>` (`stream-json` is unsupported with `--cloud`); supports local apply/teleport and portal links |
 | `codex-cli` | `task` | Resolved from the repository on creation | WHAM creates the task. A follow-up carries the stored task ID and the preceding assistant turn ID. The CLI fallback supports initial submission, status, diff and apply. |
 | `devin-cli` | `session` | Provider default | The first cloud prompt opens a session. Follow-ups pass its ID with `-r`. |
 
@@ -865,7 +866,7 @@ one thread (`dodaios/agent_chat/model_fallback.py`, called from
   with its own error, on the model the thread had.
 - **Chain:** `[agentic_ide] model_fallback_chains`, one list per runner, most
   preferred first. Without it, Claude Code uses Fable 5.2, Opus 5.5, Sonnet
-  5.5, and Codex uses GPT-5.6 Sol, Terra, Luna. A thread walks down the chain
+  5.5, and Codex uses GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Terra. A thread walks down the chain
   from its own model and never up: an Opus thread goes on on Sonnet, not on
   Fable. A model outside the chain tries it from the top. A limit that names
   a family ("Fable limit") skips every model of that family. An empty list

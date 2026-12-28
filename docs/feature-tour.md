@@ -35,10 +35,11 @@ Three things hold everywhere:
   provider's own command-line tool, paste an API key, or run a local model.
   Chat, voice, computer use and agents can each use a different provider.
 - **You set how much it does alone.** Each chat has a permission mode. A new
-  chat starts at Bypass permissions: nothing asks, and only a blocked call is
-  refused. In the asking modes, moving money, passwords and keys, deleting
-  something for good and a first message in your name to someone new always
-  wait for your yes. A routine that runs without you may only do what can be
+  chat starts at Bypass permissions: almost nothing asks. Moving money, a
+  command that would wipe your files or read stored passwords, an administrator
+  action and a first message in your name to someone new still do, and a
+  blocked call is refused. In the asking modes, passwords and keys and deleting
+  something for good always wait for your yes as well. A routine that runs without you may only do what can be
   taken back, unless a rule you saved allows more.
 - **Your files, on your computer.** Chats, memory, nodes, settings and results
   are files on the computer that runs Dodaios. There is no Dodaios account and
@@ -101,8 +102,8 @@ All of it runs while Dodaios is running.
   logins of a browser you already use.
 - **Computer use.** It reads the screen and uses the mouse and keyboard in
   desktop apps.
-- **Plugins.** 48 plugins are in the catalog, among them GitHub, Slack,
-  Notion, Linear, Gmail, Google Calendar, Home Assistant and Spotify.
+- **Plugins.** 17 plugins are built in, among them GitHub, Slack, Notion,
+  Linear, Figma and AWS. You can add your own or one from the community.
 - **MCP servers and skills.** Add any Model Context Protocol server, or let
   another MCP client hand work to Dodaios. A skill is a written procedure the
   assistant follows; you can write one or ask for one.
@@ -160,7 +161,7 @@ it. Passwords and keys are never stored.
   </tr>
   <tr>
     <td valign="top"><b>Pets.</b> A pixel companion that the app draws for the assistant, and that an agent can wear. Twenty are built in, and you can make your own. <a href="pets.md">Pets</a></td>
-    <td valign="top"><b>Side by side.</b> Put up to four sections next to each other, for example a project and your command-line tools. The interface comes in English, German, Spanish, Chinese and Portuguese.</td>
+    <td valign="top"><b>Side by side.</b> Put up to six sections next to each other, for example a project and your command-line tools. The interface comes in English, German, Spanish, Chinese and Portuguese.</td>
   </tr>
 </table>
 
@@ -187,8 +188,10 @@ your computer or an account:
 
 How much runs without a question is set per chat, by its permission mode:
 
-- **Bypass permissions**, where a new chat starts: nothing asks. Every call
-  runs; only a block is refused, and so is an email that seems to carry a
+- **Bypass permissions**, where a new chat starts: a call runs without a card,
+  except moving money, a command that would wipe your files or read stored
+  passwords, an administrator action, installing a plugin and a first message
+  to someone new. A block is refused, and so is an email that seems to carry a
   secret.
 - **Ask before acting, Auto-accept edits, Always ask:** a consequential call
   shows a card with the app, the action and exactly what will be sent, and
