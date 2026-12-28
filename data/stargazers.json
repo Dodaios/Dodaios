@@ -1,10 +1,10 @@
 {
   "repo": "Dodaios/Dodaios",
-  "count": 512,
+  "count": 513,
   "forks": 217,
-  "placed": 110,
-  "stated": 131,
-  "generatedAt": "2026-12-27T22:36:06.218Z",
+  "placed": 111,
+  "stated": 132,
+  "generatedAt": "2026-12-28T01:14:13.553Z",
   "clusters": [
     {
       "lat": 22.687,
@@ -480,6 +480,13 @@
       "lon": -98.509,
       "label": "San Antonio",
       "country": "United States",
+      "count": 1
+    },
+    {
+      "lat": 18.472,
+      "lon": -69.902,
+      "label": "Santo Domingo",
+      "country": "Dominican Republic",
       "count": 1
     },
     {
