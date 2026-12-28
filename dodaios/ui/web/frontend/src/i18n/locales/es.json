@@ -10825,7 +10825,10 @@
     "invalid_name": "Escribe un nombre de proyecto sin separadores de ruta.",
     "invalid_url": "Introduce la URL HTTPS de un repositorio público.",
     "failed": "No se pudo preparar el proyecto. Comprueba Git y la fuente e inténtalo de nuevo.",
-    "git_url": "Git URL"
+    "git_url": "Git URL",
+    "playground_repo": "Repositorio de prueba (demo segura)",
+    "playground_hint": "Abre un repositorio local sin conexión con una prueba fallida para probar sin riesgos",
+    "playground_failed": "No se pudo preparar el repositorio de prueba. Comprueba que Git esté instalado e inténtalo de nuevo."
   },
   "ide_projects": {
     "connect_failed": "No se pudo conectar esta carpeta. Inténtalo de nuevo.",
@@ -11867,6 +11870,8 @@
     "connect_a_project": "Conecta un proyecto",
     "empty_body": "Los hilos ejecutan un agente de programación en una carpeta de proyecto. Conecta una para empezar.",
     "connect_folder": "Conectar carpeta",
+    "try_playground": "Probar repositorio de prueba seguro",
+    "opening_playground": "Abriendo repositorio de prueba…",
     "build_in": "¿Qué construimos en {project}?",
     "runs_on": "Se ejecuta en",
     "runs_on_computer": "Se ejecuta en {computer}",

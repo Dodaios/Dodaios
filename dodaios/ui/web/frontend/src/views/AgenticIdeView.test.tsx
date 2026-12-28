@@ -5,6 +5,7 @@ import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { balancedLayout } from "@/components/agentic/workspaceDocking";
+import { threadDrafts } from "@/components/agentic/threads/threadDraftText";
 
 const api = vi.hoisted(() => ({
   fetchIdeState: vi.fn(), fetchIdeProjects: vi.fn(), fetchIdeAgents: vi.fn(),
@@ -19,7 +20,7 @@ vi.mock("@/lib/computersApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/computersApi")>();
   return { ...actual, computersApi: { ...actual.computersApi, ...computers } };
 });
-const git = vi.hoisted(() => ({ inspectGit: vi.fn(), prepareGit: vi.fn() }));
+const git = vi.hoisted(() => ({ inspectGit: vi.fn(), prepareGit: vi.fn(), openPlayground: vi.fn() }));
 vi.mock("@/lib/gitApi", async (importOriginal) => ({ ...(await importOriginal<object>()), ...git }));
 vi.mock("@/lib/agenticIdeApi", () => api);
 vi.mock("@/lib/ideViewApi", () => ({ reportIdeView: vi.fn(() => Promise.resolve()) }));
@@ -460,5 +461,30 @@ describe("Agentic IDE on a connected computer", () => {
     act(() => useIdeProjectsStore.getState().newWorkspace("p1"));
     const dialog = await screen.findByRole("dialog", { name: "New workspace" });
     await waitFor(() => expect(within(dialog).getByRole("radio", { name: /This computer/ }).getAttribute("aria-checked")).toBe("true"));
+  });
+
+  it("opens the safe playground repo from the empty state and pre-fills the composer without auto-sending", async () => {
+    const starter = "Find why `test_pricing.py` fails, fix the bug in `pricing.py`, re-run `python -m unittest`, and summarize the diff.";
+    const playgroundProject = { ...project, id: "pg1", path: "/data/playground", name: "Dodaios Playground" };
+    threadDrafts.delete("draft:pg1");
+    git.openPlayground.mockResolvedValue({
+      folder: "/data/playground",
+      name: "Dodaios Playground",
+      starter_prompt: starter,
+    });
+    openProject.mockResolvedValue(playgroundProject);
+    api.fetchIdeProjects
+      .mockResolvedValueOnce({ projects: [], active_project_id: null, active_workspace_id: null, max_terminals: 8 })
+      .mockResolvedValue({ projects: [playgroundProject], active_project_id: null, active_workspace_id: null, max_terminals: 8 });
+    render(<AgenticIdeView />);
+    const btn = await screen.findByRole("button", { name: "Try safe playground repo" });
+    fireEvent.click(btn);
+    await waitFor(() => expect(git.openPlayground).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(openProject).toHaveBeenCalledWith("/data/playground", "Dodaios Playground"));
+    await waitFor(() => expect(useIdeThreadsStore.getState().layout).toBe("threads"));
+    expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "pg1", sessionId: null });
+    expect(threadDrafts.get("draft:pg1")).toBe(starter);
+    expect(api.startIdeSession).not.toHaveBeenCalled();
+    threadDrafts.delete("draft:pg1");
   });
 });

@@ -53,6 +53,7 @@ import {
 } from "../sidePanel/browser/browserAnnotations";
 import { QuestionPanel, useOpenQuestion } from "./ThreadQuestionPanel";
 import { ThreadCloudShortcut } from "./ThreadHandoff";
+import { subscribeThreadDraft, threadDrafts as drafts } from "./threadDraftText";
 
 /**
  * Runners that take a message while their turn is open, at work or waiting
@@ -60,9 +61,6 @@ import { ThreadCloudShortcut } from "./ThreadHandoff";
  * runner, never a provider id: the Claude row is "claude-api" run by "claude-cli".
  */
 const STEERABLE_RUNNERS = new Set(["claude-cli", "glm-cli"]);
-
-/** Draft text per thread, so switching threads never loses a half-written message. */
-const drafts = new Map<string, string>();
 
 /** The other threads named in each draft (dragged in from the sidebar), by thread key. */
 const draftMentions = new Map<string, ThreadMention[]>();
@@ -502,6 +500,7 @@ export function ThreadComposer({
     setPrMentionsState(draftPrMentions.get(threadKey) ?? []);
     setPaused(false);
     setProblem("");
+    return subscribeThreadDraft((key, text) => { if (key === threadKey) setValueState(text); });
   }, [threadKey]);
 
   // The server owns the pause: a reloaded page shows a queue Stop paused as paused.

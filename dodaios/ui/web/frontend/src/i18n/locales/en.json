@@ -10825,7 +10825,10 @@
     "invalid_name": "Enter a project name without path separators.",
     "invalid_url": "Enter a public HTTPS repository URL.",
     "failed": "Could not prepare this project. Check Git and the source, then try again.",
-    "git_url": "Git URL"
+    "git_url": "Git URL",
+    "playground_repo": "Playground repo (safe demo)",
+    "playground_hint": "Open an offline sample repo with one failing test to try safely",
+    "playground_failed": "Could not prepare the playground repository. Check that Git is installed and try again."
   },
   "ide_projects": {
     "connect_failed": "Could not connect this folder. Try again.",
@@ -11867,6 +11870,8 @@
     "connect_a_project": "Connect a project",
     "empty_body": "Threads run a coding agent in a project folder. Connect one to start.",
     "connect_folder": "Connect folder",
+    "try_playground": "Try safe playground repo",
+    "opening_playground": "Opening playground…",
     "build_in": "What should we build in {project}?",
     "runs_on": "Runs on",
     "runs_on_computer": "Runs on {computer}",

@@ -10825,7 +10825,10 @@
     "invalid_name": "Gib einen Projektnamen ohne Pfadtrenner ein.",
     "invalid_url": "Gib die HTTPS-URL eines öffentlichen Repositorys ein.",
     "failed": "Projekt konnte nicht vorbereitet werden. Prüfe Git und die Quelle und versuche es erneut.",
-    "git_url": "Git-URL"
+    "git_url": "Git-URL",
+    "playground_repo": "Playground-Repository (sichere Demo)",
+    "playground_hint": "Offline-Übungsrepository mit einem fehlschlagenden Test sicher ausprobieren",
+    "playground_failed": "Playground-Repository konnte nicht vorbereitet werden. Prüfe, ob Git installiert ist, und versuche es erneut."
   },
   "ide_projects": {
     "connect_failed": "Dieser Ordner konnte nicht verbunden werden. Versuch es noch einmal.",
@@ -11867,6 +11870,8 @@
     "connect_a_project": "Projekt verbinden",
     "empty_body": "Threads führen einen Coding-Agent in einem Projektordner aus. Verbinde einen, um zu starten.",
     "connect_folder": "Ordner verbinden",
+    "try_playground": "Sicheres Playground-Repo testen",
+    "opening_playground": "Playground wird geöffnet…",
     "build_in": "Was sollen wir in {project} bauen?",
     "runs_on": "Läuft auf",
     "runs_on_computer": "Läuft auf {computer}",
