@@ -420,12 +420,19 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, className }: { te
   const fallbackLabel = t("chat_media.image_fallback");
   const gallery = useMemo(() => extractMarkdownImages(body, fallbackLabel), [body, fallbackLabel]);
   const openFrom = useMemo(() => /```|~~~/.test(body) && endsInOpenFence(body) ? body.trimEnd().length : -1, [body]);
+  // Kept while the text stands: a running turn changes the contexts below on
+  // its own events, and only the file references reading them may draw again.
+  // Parsing every answer of the turn on each event hung the desktop window.
+  const drawn = useMemo(
+    () => <ReactMarkdown remarkPlugins={REMARK_PLUGINS} urlTransform={markdownUrlTransform} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown>,
+    [body],
+  );
   return <div className={cn("min-w-0 [overflow-wrap:anywhere]", className)} data-file-folders={folders.length ? JSON.stringify(folders) : undefined}>
     <ChatPathOpener.Provider value={openFromAnswer}><ChatPathPrefetch.Provider value={prefetchFromAnswer}><ChatPathDrag.Provider value={dragFromAnswer}><ChatFileStat.Provider value={statFromAnswer}><ImageKeysContext.Provider value={imageKeys}>
       <MediaGalleryContext.Provider value={gallery}>
         <OpenFenceContext.Provider value={openFrom}>
           <FileRefSuffixContext.Provider value={suffixes}>
-            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} urlTransform={markdownUrlTransform} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown>
+            {drawn}
           </FileRefSuffixContext.Provider>
         </OpenFenceContext.Provider>
       </MediaGalleryContext.Provider>

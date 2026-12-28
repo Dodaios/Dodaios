@@ -753,6 +753,22 @@ describe("thread running state stays in step with the turn", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows the first event at once and applies the burst behind it together, in order", () => {
+    vi.useFakeTimers();
+    const store = make("burst");
+    const ws = openWith(store, session("burst", "agent"), []);
+    const said = (seq: number) => ws.frame({ type: "event", event: { seq, ts_ms: seq, kind: "user_message", payload: { text: `m${seq}` } } });
+    const texts = () => store.getState().timeline.items.map((item) => (item as { text: string }).text);
+    for (let seq = 1; seq <= 40; seq += 1) said(seq);
+    expect(texts()).toEqual(["m1"]);
+    vi.advanceTimersByTime(50);
+    expect(texts()).toEqual(Array.from({ length: 40 }, (_, i) => `m${i + 1}`));
+    // A socket that closes mid-burst resumes after what it already delivered.
+    said(41);
+    ws.onclose?.();
+    expect(store.getState().timeline.lastSeq).toBe(41);
+  });
+
   /** A store with the row's session open on a live socket whose snapshot held `events`. */
   function openWith(store: ReturnType<typeof createAgentChatStore>, row: AgentChatSession, events: AgentChatEvent[]) {
     store.setState({ sessions: [row] });
@@ -1333,7 +1349,7 @@ describe("a thread read ahead opens painted", () => {
     expect(ScriptedSocket.last()).toBe(first);
   });
 
-  it("keeps only post-clear messages from a mixed excerpt while opening", () => {
+  it("keeps only post-clear messages from a mixed excerpt while opening", async () => {
     const row = { ...session("mixed", "agent"), cleared_seq: 5 };
     const store = make("mixed");
     store.setState({ sessions: [row] });
@@ -1346,7 +1362,7 @@ describe("a thread read ahead opens painted", () => {
     expect(store.getState().timeline.items).toMatchObject([{ text: "after" }]);
     ws.frame({ type: "event", event: at(4, "user_message", { text: "late" }) });
     ws.frame({ type: "event", event: at(0, "user_message", { text: "live" }) });
-    expect(store.getState().timeline.items).toMatchObject([{ text: "after" }, { text: "live" }]);
+    await vi.waitFor(() => expect(store.getState().timeline.items).toMatchObject([{ text: "after" }, { text: "live" }]));
     expect(store.getState().timeline.lastSeq).toBe(6);
   });
 

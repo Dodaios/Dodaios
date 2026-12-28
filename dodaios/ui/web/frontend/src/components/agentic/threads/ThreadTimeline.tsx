@@ -29,7 +29,7 @@ import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { ImageActivityStrip, useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
-import { localeForUiLanguage } from "@/components/runs/format";
+import { fmtClock, localeForUiLanguage } from "@/components/runs/format";
 import { ApprovalActionCard, type ApprovalDecide } from "@/components/agentchat/actionCard/ApprovalActionCard";
 import { dismissAside } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
@@ -266,7 +266,7 @@ const THOUGHT_PROSE = cn(PROSE, "text-foreground-secondary dark:text-foreground-
  * whole thought, a step quieter, so the thread shows the path without a wall
  * of reasoning.
  */
-function ThoughtSentence({ text }: { text: string }) {
+const ThoughtSentence = memo(function ThoughtSentence({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const gist = thoughtGist(text);
   const more = flattenMarks(text).length > gist.length + 3;
@@ -279,7 +279,7 @@ function ThoughtSentence({ text }: { text: string }) {
       : <p className={cn(sentence, "m-0")}>{gist}</p>}
     {open && <div className={cn(THOUGHT_PROSE, "mt-2 select-text text-sm leading-[21px] prose-p:leading-[21px]")}><ChatMarkdown text={text} /></div>}
   </div>;
-}
+});
 
 /**
  * A picture in the agent's words — an image it viewed or made — reads as a
@@ -575,7 +575,7 @@ function Elapsed({ since }: { since: number }) {
 }
 
 function clock(ms: number): string {
-  return new Date(ms).toLocaleTimeString(localeForUiLanguage(useI18nStore.getState().ui), { hour: "2-digit", minute: "2-digit" });
+  return fmtClock(ms, localeForUiLanguage(useI18nStore.getState().ui));
 }
 
 /** Whether this thread's agent acts on "ultrathink" / "ultracode" (Claude Code), so they show in its rainbow. */

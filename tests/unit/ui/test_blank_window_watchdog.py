@@ -470,6 +470,17 @@ def test_a_hung_reload_ends_the_renderer_first_and_gets_a_fresh_probe() -> None:
     assert wd._caller is not old_caller
 
 
+def test_every_recovery_navigates_to_a_new_address() -> None:
+    """The web view drops a navigation to the address it already has."""
+    from dodaios.ui.window_watchdog import Verdict
+
+    window = _FakeWindow()
+    wd = _watchdog(window, end_hung_renderer=list)
+    for _ in range(3):
+        assert wd._apply(window, Verdict(Action.RELOAD, after_up=True, hung=True))
+    assert len(set(window.loaded_urls)) == 3
+
+
 def test_an_ordinary_reload_never_ends_a_renderer() -> None:
     from dodaios.ui.window_watchdog import Verdict
 

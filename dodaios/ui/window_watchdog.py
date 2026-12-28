@@ -742,6 +742,7 @@ class BlankWindowWatchdog:
         # Names the script a hung page is stuck in before the renderer, and
         # with it the evidence, is ended (``dodaios/ui/webview_hang_probe.py``).
         self._stack_probe = stack_probe
+        self._recoveries = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -812,6 +813,11 @@ class BlankWindowWatchdog:
                 self._recover_hung_page()
             target = self._url
             if verdict.after_up:
+                # A new address every time. The web view ignores a navigation to
+                # the address it already has, and a window left on its error
+                # screen still has the last recovery's: with a fixed marker every
+                # retry did nothing (reproduced 2026-12-28).
+                self._recoveries += 1
                 parts = urlsplit(target)
                 query = f"{parts.query}&" if parts.query else ""
                 target = urlunsplit(
@@ -819,7 +825,7 @@ class BlankWindowWatchdog:
                         parts.scheme,
                         parts.netloc,
                         parts.path,
-                        f"{query}jarvis_recovery=1",
+                        f"{query}jarvis_recovery={self._recoveries}",
                         parts.fragment,
                     )
                 )

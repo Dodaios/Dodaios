@@ -5015,15 +5015,11 @@ class DesktopApp:
         # NSApplication (a bare interpreter run otherwise shows the Python
         # rocket). Each is a no-op on the other platforms.
         try:
-            from dodaios.ui.icon_utils import (
-                apply_macos_dock_icon,
-                ensure_linux_desktop_entry,
-                pin_linux_wm_class,
-            )
+            from dodaios.ui import icon_utils
 
-            pin_linux_wm_class()
-            ensure_linux_desktop_entry()
-            apply_macos_dock_icon()
+            icon_utils.pin_linux_wm_class()
+            icon_utils.ensure_linux_desktop_entry()
+            icon_utils.apply_macos_dock_icon()
         except Exception:  # noqa: BLE001, S110 - icon/identity pins are never load-bearing
             pass
 
@@ -5052,6 +5048,10 @@ class DesktopApp:
             install_native_text_menu()
         except Exception:  # noqa: BLE001, S110 - the app's own menu stays
             pass
+
+        from dodaios.ui.webview_renderer_recovery import install_renderer_recovery
+
+        install_renderer_recovery()
 
         # macOS share sheet for the Artifacts stage's "Share" button: the page
         # posts a staged file and AppKit opens NSSharingServicePicker beside the

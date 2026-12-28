@@ -70,6 +70,7 @@ import { passDevinGates } from "@/store/devinGate";
 import { onLadder } from "@/lib/effortLadder";
 import { catalogRereads } from "@/lib/catalogRereads";
 import { runningForTimeline, withRunning } from "./agentChatRunning";
+import { eventBurst } from "./agentChatEventBurst";
 
 export { draftKey, type ComposerDraft } from "./agentChatDraft";
 export { runningForTimeline, TURN_START_GRACE_MS } from "./agentChatRunning";
@@ -520,6 +521,7 @@ export function createAgentChatStore(
       socket = ws;
       receivedFrame = false;
       armFrameWatchdog(ws, sessionId);
+      const burst = eventBurst((event) => get().ingest(event), () => socket === ws, () => get().activeSession?.cleared_seq ?? 0);
       ws.onopen = () => {
         if (socket !== ws) return;
         // A socket that opened is proof the backend is back: the next outage
@@ -541,6 +543,8 @@ export function createAgentChatStore(
         }
         if (!page) return;
         const { frame, history } = page;
+        if (frame.type === "event" && frame.event) { burst.push(frame.event); return; }
+        burst.flush(); // Frames keep their order.
         if (frame.type === "recent" && afterSeq === 0 && get().opening) {
           set({ recent: reduceHistory(EMPTY_TIMELINE, frame.events ?? [], get().activeSession?.cleared_seq).items });
           return;
@@ -578,15 +582,11 @@ export function createAgentChatStore(
           if (surface !== "jarvis") writeDraft(DRAFT_KEY, get().draft);
           if (typeof session.running === "boolean") announceRunning(session.session_id, session.running);
           if (prev.activeSession?.account_id !== frame.session.account_id) void get().loadCatalog();
-          return;
-        }
-        if (frame.type === "event" && frame.event) {
-          // Live deltas use seq 0 and are not part of the persisted history.
-          if (!frame.event.seq || frame.event.seq >= (get().activeSession?.cleared_seq ?? 0)) get().ingest(frame.event);
         }
       };
       ws.onclose = () => {
         if (socket !== ws) return;
+        burst.flush(); // The reconnect resumes after the last applied event.
         socket = null;
         set({ socketState: "closed", recent: undefined });
         // Reconnect while this session is still the open one; the backend

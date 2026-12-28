@@ -279,7 +279,7 @@
         if (splashName) splashName.textContent = "Dodaios";
         var updating = false;
         var recoveryQuery = new URLSearchParams(location.search);
-        var recoveryFromQuery = recoveryQuery.get("jarvis_recovery") === "1";
+        var recoveryFromQuery = recoveryQuery.has("jarvis_recovery");
         var recoveryFromHash = location.hash === "#jarvis-interface-recovery";
         var recovering = recoveryFromQuery || recoveryFromHash;
         try {

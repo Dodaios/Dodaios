@@ -41,16 +41,6 @@ export interface TurnFileChanges {
   sinceMs: number;
 }
 
-const DIFF_CACHE = new WeakMap<object, DiffFile[] | null>();
-
-function cachedDiff(block: Extract<TurnBlock, { kind: "tool" }>): DiffFile[] | null {
-  const known = DIFF_CACHE.get(block);
-  if (known !== undefined) return known;
-  const diff = toolDiff(block.name, block.input, block.output);
-  DIFF_CACHE.set(block, diff);
-  return diff;
-}
-
 function normPath(path: string): string {
   return path.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
 }
@@ -133,6 +123,53 @@ function pushCommit(out: string[], seen: Set<string>, raw: string, strict = fals
   out.push(sha);
 }
 
+/** What one block adds on its own, its sub-agent's blocks left out. */
+interface BlockChanges {
+  files: readonly DiffFile[];
+  touched: readonly string[];
+  prose: readonly string[];
+  shell: readonly string[];
+}
+
+/**
+ * The reducer replaces a block it changes and keeps every other one, so an
+ * event of a running turn only scans the block it is about, not the whole
+ * thread's text and shell output again.
+ */
+const BLOCK_CHANGES = new WeakMap<TurnBlock, BlockChanges>();
+
+function blockChanges(block: TurnBlock): BlockChanges {
+  const known = BLOCK_CHANGES.get(block);
+  if (known) return known;
+  const changes = scanBlock(block);
+  BLOCK_CHANGES.set(block, changes);
+  return changes;
+}
+
+function scanBlock(block: TurnBlock): BlockChanges {
+  const prose: string[] = [];
+  const shell: string[] = [];
+  const seen = new Set<string>();
+  if (block.kind === "text") {
+    for (const match of block.text.matchAll(PROSE_COMMIT)) pushCommit(prose, seen, match[1], true);
+    for (const match of block.text.matchAll(MARKED_COMMIT)) pushCommit(prose, seen, match[1], true);
+  }
+  if (block.kind !== "tool" || block.isError || block.output === null) return { files: [], touched: [], prose, shell };
+
+  const files = (toolDiff(block.name, block.input, block.output) ?? []).filter((file) => file.path);
+  const touched = files.length ? files.map((file) => file.path)
+    : isDiffTool(block.name) ? touchedInputPaths(block.input) : [];
+  const out = SHELL_TOOL.test(block.name) ? outputText(block.output) : "";
+  if (out) {
+    for (const match of out.matchAll(SHELL_COMMIT_SUMMARY)) pushCommit(shell, seen, match[1]);
+    for (const match of out.matchAll(SHELL_COMMIT_PAREN)) pushCommit(shell, seen, match[1], true);
+    if (/commit|agent_land/i.test(commandText(block.input))) {
+      for (const match of out.matchAll(FULL_SHA)) pushCommit(shell, seen, match[0]);
+    }
+  }
+  return { files, touched, prose, shell };
+}
+
 function collectBlocks(
   blocks: readonly TurnBlock[],
   byPath: Map<string, EditedFile>,
@@ -144,50 +181,23 @@ function collectBlocks(
   starts: number[],
 ): void {
   for (const block of blocks) {
-    if (block.kind === "text") {
-      for (const match of block.text.matchAll(PROSE_COMMIT)) {
-        pushCommit(proseCommits, proseSeen, match[1], true);
-      }
-      for (const match of block.text.matchAll(MARKED_COMMIT)) {
-        pushCommit(proseCommits, proseSeen, match[1], true);
-      }
-      continue;
-    }
-    if (block.kind !== "tool") continue;
-    if (block.subagent?.blocks.length) {
+    if (block.kind === "tool" && block.subagent?.blocks.length) {
       collectBlocks(block.subagent.blocks, byPath, touched, proseCommits, proseSeen, shellCommits, shellSeen, starts);
     }
-    if (block.isError || block.output === null) continue;
-
-    const files = cachedDiff(block) ?? [];
-    for (const file of files) {
-      if (!file.path) continue;
-      touched.add(file.path);
+    const own = blockChanges(block);
+    const blockMs = block.kind === "tool" ? block.startedMs : 0;
+    for (const sha of own.prose) pushCommit(proseCommits, proseSeen, sha);
+    for (const sha of own.shell) pushCommit(shellCommits, shellSeen, sha);
+    for (const path of own.touched) touched.add(path);
+    if (own.touched.length && blockMs > 0) starts.push(blockMs);
+    for (const file of own.files) {
       const key = normPath(file.path);
       const row = byPath.get(key) ?? { path: file.path, added: 0, removed: 0, files: [], atMs: 0 };
       row.added += file.added;
       row.removed += file.removed;
       row.files.push(file);
-      row.atMs = Math.max(row.atMs, block.startedMs);
+      row.atMs = Math.max(row.atMs, blockMs);
       byPath.set(key, row);
-      if (block.startedMs > 0) starts.push(block.startedMs);
-    }
-    if (files.length === 0 && isDiffTool(block.name)) {
-      for (const path of touchedInputPaths(block.input)) {
-        touched.add(path);
-        if (block.startedMs > 0) starts.push(block.startedMs);
-      }
-    }
-    if (SHELL_TOOL.test(block.name)) {
-      const cmd = commandText(block.input);
-      const out = outputText(block.output);
-      if (out) {
-        for (const match of out.matchAll(SHELL_COMMIT_SUMMARY)) pushCommit(shellCommits, shellSeen, match[1]);
-        for (const match of out.matchAll(SHELL_COMMIT_PAREN)) pushCommit(shellCommits, shellSeen, match[1], true);
-        if (/commit|agent_land/i.test(cmd)) {
-          for (const match of out.matchAll(FULL_SHA)) pushCommit(shellCommits, shellSeen, match[0]);
-        }
-      }
     }
   }
 }
@@ -287,6 +297,42 @@ function scanThreadChanges(items: readonly TimelineItem[]): TurnFileChanges {
   };
 }
 
+interface Candidate {
+  item: unknown;
+  /** The path as recorded, normalized. */
+  path: string;
+  /** The same path under the thread's folder. */
+  absolute: string;
+}
+
+/** A list's paths by lower-case file name: every match below ends in the clicked name. */
+const CANDIDATES = new WeakMap<object, { folder: string; byName: Map<string, Candidate[]> }>();
+
+function fileName(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+}
+
+function candidatesNamed<T>(
+  name: string,
+  folder: string,
+  items: readonly T[],
+  pathOf: (item: T) => string,
+): readonly Candidate[] {
+  let index = CANDIDATES.get(items);
+  if (index?.folder !== folder) {
+    index = { folder, byName: new Map() };
+    for (const item of items) {
+      const path = normPath(pathOf(item));
+      const absolute = folder ? normPath(absoluteFilePath(pathOf(item), folder)) : path;
+      const named = index.byName.get(fileName(path));
+      if (named) named.push({ item, path, absolute });
+      else index.byName.set(fileName(path), [{ item, path, absolute }]);
+    }
+    CANDIDATES.set(items, index);
+  }
+  return index.byName.get(name) ?? [];
+}
+
 function matchPathCandidates<T>(
   clickedPath: string,
   folder: string,
@@ -298,6 +344,8 @@ function matchPathCandidates<T>(
   if (!trimmed || /[\\/]$/.test(trimmed)) return [];
   const raw = normPath(trimmed);
   if (!raw) return [];
+  const named = candidatesNamed(fileName(raw), folder, items, pathOf);
+  if (!named.length) return [];
 
   const exactTargets = new Set<string>([raw]);
   const relFromFolder = stripFolderPrefix(trimmed, folder);
@@ -311,13 +359,11 @@ function matchPathCandidates<T>(
   // Pass 1: exact normalized path match (absolute or relative).
   const exactCase: T[] = [];
   const exactLoose: T[] = [];
-  for (const item of items) {
-    const cand = normPath(pathOf(item));
-    const candAbs = folder ? normPath(absoluteFilePath(pathOf(item), folder)) : cand;
+  for (const { item, path: cand, absolute: candAbs } of named) {
     if (exactTargets.has(cand) || exactTargets.has(candAbs)) {
-      exactCase.push(item);
+      exactCase.push(item as T);
     } else if (exactTargetsLower.has(cand.toLowerCase()) || exactTargetsLower.has(candAbs.toLowerCase())) {
-      exactLoose.push(item);
+      exactLoose.push(item as T);
     }
   }
   if (exactCase.length) return exactCase;
@@ -332,17 +378,15 @@ function matchPathCandidates<T>(
 
   const suffixCase: T[] = [];
   const suffixLoose: T[] = [];
-  for (const item of items) {
-    const cand = normPath(pathOf(item));
-    const candAbs = folder ? normPath(absoluteFilePath(pathOf(item), folder)) : cand;
+  for (const { item, path: cand, absolute: candAbs } of named) {
     if (cand === suffixTarget || cand.endsWith(tail) || candAbs.endsWith(tail)) {
-      suffixCase.push(item);
+      suffixCase.push(item as T);
     } else if (
       cand.toLowerCase() === targetLower
       || cand.toLowerCase().endsWith(tailLower)
       || candAbs.toLowerCase().endsWith(tailLower)
     ) {
-      suffixLoose.push(item);
+      suffixLoose.push(item as T);
     }
   }
   const hits = suffixCase.length ? suffixCase : suffixLoose;
