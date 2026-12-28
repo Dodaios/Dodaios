@@ -1,6 +1,6 @@
 # Fork ideas: implementation status
 
-Last reviewed: 2026-12-28, against `main` (through PR #160) plus branch `antigravity/fork-ideas-12-2-live-voice-looks`.
+Last reviewed: 2026-12-28, against `main` (through PR #161) plus branch `antigravity/fork-ideas-11-1-phone-transfers-brain`.
 
 This is the working checklist for the fork ideas catalogued in the owner's local
 `l.md`. That report is an audit snapshot, not a current implementation tracker.
@@ -31,11 +31,11 @@ were tested.
 
 | Idea | Status | Evidence in `main` and current branch | Next check or remaining work |
 | --- | --- | --- | --- |
-| 11.1 Phone companion | Partial | PR #69: paired mobile chat. PR #85: read-only reminders and monthly spend. | Audit resumable file transfers and remote model/brain switching, including permission boundaries. |
+| 11.1 Phone companion | Partial | PR #69: paired mobile chat. PR #85: read-only reminders and monthly spend. This branch adds crash-safe per-device resumable file transfers (`dodaios/mobile/transfers.py`, HTTP `Range`, SHA-256) and remote brain/model switching behind opt-in desktop-granted capabilities (`files.transfer`, `brain.switch`, off-edge per ADR-0045). | Live phone acceptance over LAN/HTTPS remains open. |
 | 11.2 Push and timed approval | Merged | PR #69: presence-aware Web Push and timed approve-always. | Live phone delivery was not established by the merge evidence. |
 | 11.3 Mobile voice and responsive shell | Partial | In `main`, `mobile_routes.py` and `mobile/app.ts` provide voice notes and playback; PR #92 added `MobileNavDrawer`, and PR #156 added 16px mobile inputs and two-tap Restart confirmation. | Physical iPhone/Android acceptance remains open. |
 | 12.1 Local TTS choices | Partial | In `main`, PR #68 added Piper voices, PRs #84/#91 added Kokoro support and speaker tests, Pocket TTS is selectable in `LocalVoicePanel`, and PR #156 added Piper DSP config and `piper-custom/` discovery. | Live Kokoro playback awaits local model weights; DSP still needs runtime listening acceptance. |
-| 12.2 Live call voice and looks | Partial | The upstream call card is present; this branch adds opt-in `[tts] speak_calls` (`dodaios/live/voice_swap.py` + `GET/PUT /api/settings/tts-speak-calls`), opt-in `CallOrbStage` orb-only call view (`store/callView.ts`), and the built-in `sentinel-ring` look pack (`dodaios/looks/builtin/sentinel-ring/`), keeping existing defaults (`orb`, `jarvis_bar`, docked `CallWindow`). | Live audio call acceptance and optional Win32 desktop-overlay Sentinel Ring renderer remain separate. |
+| 12.2 Live call voice and looks | Merged | PR #161 added opt-in `[tts] speak_calls` (`dodaios/live/voice_swap.py` + `GET/PUT /api/settings/tts-speak-calls`), opt-in `CallOrbStage` orb-only call view (`store/callView.ts`), toggles in **Settings → Language & app** (`CallBehaviorRows.tsx`), and the built-in `sentinel-ring` look pack (`dodaios/looks/builtin/sentinel-ring/`). | Live audio call acceptance and optional Win32 desktop-overlay Sentinel Ring renderer remain separate. |
 | 12.3 Capture and language ergonomics | Partial | In `main`, mic cancel cleanup, STT preview/final, Vosk OOV fallback, Hold-to-Talk, mic picker and key-free weather are present; PR #156 added separate subtitle language and a sequential spoken-command queue with STOP checks. | Provider-backed subtitle translation and hardware microphone acceptance remain open. |
 | 13.1 Navigation oracle | Merged | PR #158: `dodaios/cu/navigation_oracle.py`, per-mission `local_only` hard-block (`JARVIS_CU_LOCAL_ONLY` / `ctx.local_only`), bounded deep UI-tree lookup + UIA evidence in `click_element.py`, and structured per-step diagnostics in `engine.py`/`loop_steps.py`. | Live native computer-use run acceptance remains separate from merge status. |
 | 13.2 Browser and desktop safeguards | Merged | PR #159 added UI prompt-injection sanitization, Windows black-frame recovery, Chromium/Brave/Edge profiles, and cross-monitor window movement. PR #160 added OAuth-free `media_control` tool, query-targeted `media_session`, ordinary YouTube fast-path, and unified `plan_music_reroute` across `ToolUseLoop`/`LiveTools`/`RealtimeToolBridge`. | Live desktop and OS media acceptance remain open; heavy local OmniParser skipped due to hardware limits. |
@@ -46,18 +46,19 @@ were tested.
 
 ### Remaining fork-idea checks
 
-- [ ] 11.1: assess resumable transfers and remote model switching, including
-  device permissions and recovery after interruption.
+- [ ] 11.1: resumable per-device file transfers and remote brain/model switching
+  implemented in this branch behind opt-in desktop-only capabilities
+  (`files.transfer`, `brain.switch`); live phone acceptance over LAN/HTTPS
+  remains open.
 - [ ] 11.3: verify the mobile voice flow, 16px iOS input sizing and two-tap
   restart on a real phone (drawer PR #92; 16px rule and two-tap restart merged
   in PR #156 with browser proof).
 - [ ] 12.1: validate live Kokoro audio playback once the Kokoro weights are
   downloaded locally (Pocket selection is in `main`; Piper custom voices and
   pure-NumPy DSP merged in PR #156).
-- [ ] 12.2: opt-in `[tts] speak_calls` (`VoiceSwap`), opt-in `CallOrbStage`
-  orb-only view, and built-in `sentinel-ring` look pack added in this branch;
-  live voice-call audio acceptance and optional desktop-overlay renderer remain
-  open.
+- [ ] 12.2: merged in PR #161 with offline unit tests and isolated browser
+  proof; live voice-call audio acceptance and optional desktop-overlay renderer
+  remain open.
 - [ ] 12.3: mic cancel cleanup, STT preview/final and Vosk OOV fallback audited;
   separate subtitle language selection and multi-command spoken queue merged in
   PR #156, pending hardware microphone and provider-backed translation acceptance.
@@ -86,11 +87,11 @@ feature. `docs/upstream-sync.md` records the held-back files and tests.
 
 ## Next audit order
 
-1. Design the permission and data contracts for 11.1's remaining controls
-   (resumable transfers and remote model/brain switching).
-2. Close live audio/visual acceptance checks for 12.2 (after landing this
-   branch), plus 11.3 (real phone), 12.1 (downloaded Kokoro model playback),
-   and 13.1/13.2 live desktop/media runs.
+1. Close hardware/download/live acceptance checks across 11.1 (real phone),
+   11.3 (real phone), 12.1 (downloaded Kokoro model playback), 12.2 (live audio
+   call), and 13.1/13.2 (live desktop/media runs).
+2. Decide scope of remaining optional items in 14.3 (Canvas LMS, distinct
+   `pt-PT` catalog).
 
 Update a row only with a merged PR, a cited source check, or a concrete
 runtime observation. Split a partial row when its subfeatures need separate

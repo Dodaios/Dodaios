@@ -183,6 +183,11 @@ export function PhoneView() {
     mutationFn: mobileApi.revoke,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: phoneKeys.status }),
   });
+  const setCaps = useMutation({
+    mutationFn: ({ id, caps }: { id: string; caps: Record<string, boolean> }) =>
+      mobileApi.setCapabilities(id, caps),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: phoneKeys.status }),
+  });
   const whatsapp = useMutation({
     mutationFn: mobileApi.whatsapp,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: phoneKeys.status }),
@@ -293,7 +298,41 @@ export function PhoneView() {
                     {t("mobile.settings.device_remove")}
                   </Button>
                 }
-              />
+              >
+                {device.policy !== "legacy" && (
+                  <div className="space-y-2 pb-1 pt-2" data-testid={`phone-caps-${device.id}`}>
+                    <label className="flex items-center justify-between gap-3 text-sm">
+                      <span className="min-w-0">
+                        <span className="block font-medium text-foreground">{t("mobile.settings.cap_files_title")}</span>
+                        <span className="block text-xs text-muted-foreground">{t("mobile.settings.cap_files_desc")}</span>
+                      </span>
+                      <Switch
+                        checked={Boolean(device.capabilities?.includes("files.transfer"))}
+                        disabled={setCaps.isPending}
+                        onCheckedChange={(checked) => setCaps.mutate({ id: device.id, caps: { "files.transfer": checked } })}
+                        aria-label={t("mobile.settings.cap_files_title")}
+                        data-testid={`phone-cap-files-${device.id}`}
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 text-sm">
+                      <span className="min-w-0">
+                        <span className="block font-medium text-foreground">{t("mobile.settings.cap_brain_title")}</span>
+                        <span className="block text-xs text-muted-foreground">{t("mobile.settings.cap_brain_desc")}</span>
+                      </span>
+                      <Switch
+                        checked={Boolean(device.capabilities?.includes("brain.switch"))}
+                        disabled={setCaps.isPending}
+                        onCheckedChange={(checked) => setCaps.mutate({ id: device.id, caps: { "brain.switch": checked } })}
+                        aria-label={t("mobile.settings.cap_brain_title")}
+                        data-testid={`phone-cap-brain-${device.id}`}
+                      />
+                    </label>
+                    {setCaps.isError && (
+                      <p role="alert" className="text-xs text-destructive">{t("mobile.settings.cap_save_failed")}</p>
+                    )}
+                  </div>
+                )}
+              </Row>
             ))}
           </Section>
 

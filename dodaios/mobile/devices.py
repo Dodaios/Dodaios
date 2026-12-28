@@ -48,6 +48,9 @@ DECISION_CAPABILITIES = ("decisions.read", "decisions.respond", "operations.read
 #: existed keep decisions only until they pair again.
 LEAD_CAPABILITIES = ("lead.chat",)
 GRANTED_CAPABILITIES = DECISION_CAPABILITIES + LEAD_CAPABILITIES
+#: Extended capabilities denied by default; the owner enables them per device at
+#: the desktop (off-edge). Legacy pre-V1 records can never hold them.
+OPT_IN_CAPABILITIES: tuple[str, ...] = ("files.transfer", "brain.switch")
 #: Seven days absolute, one day idle (spec A-02 / NFR-04).
 GRANT_TTL_S = 7 * 24 * 3600.0
 GRANT_IDLE_S = 24 * 3600.0
@@ -99,6 +102,10 @@ class PairedDevice(BaseModel):
     def has_lead_chat(self) -> bool:
         """Whether this phone may open the companion chat (its own grant)."""
         return "lead.chat" in (self.capabilities or [])
+
+    def has_capability(self, capability: str) -> bool:
+        """Whether this restricted V1 device explicitly holds *capability*."""
+        return self.is_restricted() and capability in (self.capabilities or [])
 
     def public(self) -> dict[str, Any]:
         """What the settings page shows: never the digest, never the endpoint."""
@@ -310,6 +317,39 @@ class MobileDevices:
                     return device
         raise PairingError("No such phone.", 404)
 
+    def set_opt_in_capabilities(
+        self, device_id: str, updates: dict[str, bool]
+    ) -> PairedDevice:
+        """Grant or revoke opt-in capabilities on a restricted V1 device."""
+        if not updates:
+            raise PairingError("No capability updates supplied.", 422)
+        for key in updates:
+            if key not in OPT_IN_CAPABILITIES:
+                raise PairingError("Unknown or non-configurable capability.", 422)
+        with self._lock:
+            state = self._read()
+            for device in state.devices:
+                if device.id != device_id:
+                    continue
+                if not device.is_restricted():
+                    raise PairingError(
+                        "Re-pair this phone to grant extended capabilities.", 409
+                    )
+                base = [c for c in device.capabilities if c not in OPT_IN_CAPABILITIES]
+                active_opt_in = {
+                    c for c in device.capabilities if c in OPT_IN_CAPABILITIES
+                }
+                for cap, enabled in updates.items():
+                    if enabled:
+                        active_opt_in.add(cap)
+                    else:
+                        active_opt_in.discard(cap)
+                ordered = [c for c in OPT_IN_CAPABILITIES if c in active_opt_in]
+                device.capabilities = base + ordered
+                self._write(state)
+                return device
+        raise PairingError("No such phone.", 404)
+
     def revoke(self, device_id: str) -> bool:
         """Forget a phone: its token and its push subscription stop working."""
         with self._lock:
@@ -404,6 +444,7 @@ __all__ = [
     "GRANT_TTL_S",
     "MAX_SESSION_IDS",
     "LEAD_CAPABILITIES",
+    "OPT_IN_CAPABILITIES",
     "PRESENCE_TTL_S",
     "MobileDevices",
     "POLICY_VERSION",

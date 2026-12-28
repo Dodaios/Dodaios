@@ -155,6 +155,60 @@ describe("PhoneView", () => {
     mount();
     await screen.findByTestId("phone-device-d9");
     expect(screen.getByText(/Legacy pairing/)).toBeTruthy();
+    expect(screen.queryByTestId("phone-caps-d9")).toBeNull();
+  });
+
+  it("toggles opt-in file transfer and brain switch capabilities per paired phone", async () => {
+    const devices = [
+      {
+        id: "d1",
+        name: "Work phone",
+        created_at: 1,
+        last_seen_at: 2,
+        push: false,
+        policy: "mobile_decisions_v1",
+        capabilities: ["decisions.read", "decisions.respond", "operations.read", "lead.chat"],
+      },
+    ];
+    const calls = installFetch({
+      "GET /api/mobile/status": () => status({ devices }),
+      "GET /api/mobile/sessions": () => [],
+      "PATCH /api/mobile/devices/d1/capabilities": (body) => {
+        const caps = (body as { capabilities: Record<string, boolean> }).capabilities;
+        for (const [k, v] of Object.entries(caps)) {
+          if (v && !devices[0].capabilities.includes(k)) devices[0].capabilities.push(k);
+          if (!v) devices[0].capabilities = devices[0].capabilities.filter((c) => c !== k);
+        }
+        return devices[0];
+      },
+    });
+    mount();
+    const filesSwitch = await screen.findByTestId("phone-cap-files-d1");
+    const brainSwitch = screen.getByTestId("phone-cap-brain-d1");
+    expect(filesSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(brainSwitch.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(filesSwitch);
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "PATCH" &&
+            c.url === "/api/mobile/devices/d1/capabilities" &&
+            JSON.stringify(c.body) === JSON.stringify({ capabilities: { "files.transfer": true } }),
+        ),
+      ).toBe(true),
+    );
+    fireEvent.click(brainSwitch);
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "PATCH" &&
+            c.url === "/api/mobile/devices/d1/capabilities" &&
+            JSON.stringify(c.body) === JSON.stringify({ capabilities: { "brain.switch": true } }),
+        ),
+      ).toBe(true),
+    );
   });
 
   it("turns the WhatsApp channel on through its switch", async () => {

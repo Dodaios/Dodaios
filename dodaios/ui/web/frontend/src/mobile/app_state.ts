@@ -4,8 +4,10 @@ import type {
   FieldError,
   Glance,
   MobileApi,
+  MobileBrainState,
   Receipt,
   Timeline,
+  TransferItem,
 } from "./api";
 import type { Recorder } from "./audio";
 
@@ -27,12 +29,14 @@ interface Draft {
 }
 
 export interface State {
-  screen: "pairing" | "inbox" | "question" | "approval" | "receipt" | "chat" | "glance";
+  screen: "pairing" | "inbox" | "question" | "approval" | "receipt" | "chat" | "glance" | "transfers" | "brain";
   assistant: string;
   pushKey: string;
   pushOn: boolean;
   devicePolicy: string;
   canChat: boolean;
+  canTransfer: boolean;
+  canSwitchBrain: boolean;
   page: DecisionPage | null;
   detail: Decision | null;
   draft: Draft;
@@ -46,6 +50,8 @@ export interface State {
   recording: Recorder | null;
   lastSeq: number;
   glance: Glance | null;
+  transfers: TransferItem[];
+  brainState: MobileBrainState | null;
 }
 
 export function el<K extends keyof HTMLElementTagNameMap>(

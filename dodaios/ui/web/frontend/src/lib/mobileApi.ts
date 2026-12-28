@@ -11,6 +11,7 @@ export interface PairedPhone {
   push: boolean;
   /** "mobile_decisions_v1" grant, or "legacy" for pre-V1 credentials. */
   policy?: string;
+  capabilities?: string[];
   session_count?: number;
   /** Grant expiry (unix seconds); null/absent for legacy records. */
   expires_at?: number | null;
@@ -94,6 +95,11 @@ export const mobileApi = {
     request<PairedPhone>(`/api/mobile/devices/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify({ name }),
+    }),
+  setCapabilities: (id: string, capabilities: Record<string, boolean>) =>
+    request<PairedPhone>(`/api/mobile/devices/${encodeURIComponent(id)}/capabilities`, {
+      method: "PATCH",
+      body: JSON.stringify({ capabilities }),
     }),
   whatsapp: (enabled: boolean) =>
     request<WhatsAppState>("/api/mobile/whatsapp", { method: "PUT", body: JSON.stringify({ enabled }) }),

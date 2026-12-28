@@ -34,6 +34,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from dodaios.mobile.devices import PairedDevice, PairingError, PushSubscription, get_devices
+from dodaios.ui.web.mobile_extended_routes import build_extended_router
 from dodaios.ui.web.surface_security import (
     MOBILE_COOKIE_NAME,
     build_clear_mobile_cookie_header,
@@ -1043,5 +1044,7 @@ async def phone_push_test(
         raise HTTPException(502, "The push service did not accept the note.")
     return _json({"sent": True})
 
+
+router.include_router(build_extended_router(require_device))
 
 __all__ = ["APP_PREFIX", "MOBILE_INDEX", "lan_addresses", "require_device", "router"]

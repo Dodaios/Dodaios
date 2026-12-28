@@ -29,9 +29,14 @@ _WEB = _REPO / "dodaios" / "ui" / "web"
 _SERVER = _WEB / "server.py"
 _SERVER_PARTS = _WEB / "server_parts"
 
-# Route modules that are intentionally NOT mounted from server.py. Add a stem
-# here only with a written reason; the gate stays fail-closed otherwise.
-_ALLOWLIST: set[str] = set()
+# Route modules that are intentionally NOT mounted directly from server.py. Add a
+# stem here only with a written reason; the gate stays fail-closed otherwise.
+_ALLOWLIST: set[str] = {
+    # Sub-router factory mounted by dodaios/ui/web/mobile_routes.py via
+    # router.include_router(build_extended_router(require_device)), so it is
+    # reachable everywhere mobile_routes is mounted (app_setup.py + lazy_routes.py).
+    "mobile_extended_routes",
+}
 # Intentionally empty: frontier_routes and self_mod_routes were the last two
 # unmounted modules and are now include_router'd in server.py, so the gate fully
 # covers every route module again. Add a stem here only with a written reason.

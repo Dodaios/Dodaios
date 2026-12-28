@@ -17,6 +17,7 @@ import {
 } from "./api";
 import { blobToPcm16k, canRecord, startRecording } from "./audio";
 import { el, newOperationId, urlBase64ToUint8Array, type AppOptions, type State } from "./app_state";
+import { deleteTransferItem, openBrainScreen, openTransfersScreen, switchBrainFromForm, uploadTransferFromForm, type ControlsHost } from "./controls";
 import { renderRows } from "./rows";
 import { language, t } from "./strings";
 
@@ -32,6 +33,8 @@ export class PhoneApp {
     pushOn: false,
     devicePolicy: "",
     canChat: false,
+    canTransfer: false,
+    canSwitchBrain: false,
     page: null,
     detail: null,
     draft: { picks: new Map(), texts: new Map() },
@@ -44,6 +47,8 @@ export class PhoneApp {
     timeline: null,
     recording: null,
     lastSeq: -1,
+    transfers: [],
+    brainState: null,
   };
   private timer: number | null = null;
   private readonly now: () => number;
@@ -129,7 +134,10 @@ export class PhoneApp {
       this.state.pushKey = me.push_key;
       this.state.pushOn = me.push_subscribed;
       this.state.devicePolicy = me.device.policy || "";
-      this.state.canChat = (me.device.capabilities ?? []).includes("lead.chat");
+      const caps = me.device.capabilities ?? [];
+      this.state.canChat = caps.includes("lead.chat");
+      this.state.canTransfer = caps.includes("files.transfer");
+      this.state.canSwitchBrain = caps.includes("brain.switch");
       document.title = me.assistant_name || document.title;
     } catch (cause) {
       if (cause instanceof Unpaired) {
@@ -154,6 +162,8 @@ export class PhoneApp {
       <div class="menu" data-menu hidden>
         ${this.state.canChat && this.state.screen !== "chat" ? `<button type="button" class="menu-item" data-action="open-chat">${t("chat")}</button>` : ""}
         ${this.state.canChat && this.state.screen !== "glance" ? `<button type="button" class="menu-item" data-action="open-glance">${t("glance")}</button>` : ""}
+        ${this.state.canTransfer && this.state.screen !== "transfers" ? `<button type="button" class="menu-item" data-action="open-transfers">${t("files")}</button>` : ""}
+        ${this.state.canSwitchBrain && this.state.screen !== "brain" ? `<button type="button" class="menu-item" data-action="open-brain">${t("brain")}</button>` : ""}
         <button type="button" class="menu-item" data-action="toggle-push">${this.state.pushOn ? t("notifications_off") : t("notifications_on")}</button>
         <button type="button" class="menu-item is-danger" data-action="unpair">${t("unpair")}</button>
       </div>`;
@@ -604,7 +614,7 @@ export class PhoneApp {
       await this.refreshChat(immediate);
       return;
     }
-    if (this.state.screen === "pairing" || this.state.screen === "receipt" || this.state.screen === "glance") return;
+    if (this.state.screen === "pairing" || this.state.screen === "receipt" || this.state.screen === "glance" || this.state.screen === "transfers" || this.state.screen === "brain") return;
     this.stopPolling();
     if (immediate || this.state.page === null) {
       try {
@@ -664,11 +674,10 @@ export class PhoneApp {
       const input = form.elements.namedItem("code") as HTMLInputElement | null;
       const code = (input?.value ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
       if (code) void this.pair(code);
-    } else if (form.dataset.form === "answers") {
-      void this.submitAnswers();
-    } else if (form.dataset.form === "send") {
-      void this.sendTyped(form);
-    }
+    } else if (form.dataset.form === "answers") void this.submitAnswers();
+    else if (form.dataset.form === "send") void this.sendTyped(form);
+    else if (form.dataset.form === "upload-file") void uploadTransferFromForm(this.extHost(), form);
+    else if (form.dataset.form === "switch-brain") void switchBrainFromForm(this.extHost(), form);
   }
 
   private clearFieldError(qIndex: number): void {
@@ -870,6 +879,9 @@ export class PhoneApp {
       case "open-glance":
         void this.openGlance();
         break;
+      case "open-transfers": void openTransfersScreen(this.extHost()); break;
+      case "delete-transfer": if (id) void deleteTransferItem(this.extHost(), id); break;
+      case "open-brain": void openBrainScreen(this.extHost()); break;
       case "record":
         void this.toggleRecording();
         break;
@@ -922,61 +934,26 @@ export class PhoneApp {
     }
   }
 
-  private async actInsightOption(target: HTMLElement): Promise<void> {
-    const insightId = target.dataset.insightId ?? "";
-    const optionId = target.dataset.insightOption ?? "";
-    const prompt = (target.dataset.insightPrompt ?? "").trim();
-    const optionLabel = target.dataset.insightLabel ?? "";
-    const category = target.dataset.insightCategory ?? "";
-    if (target instanceof HTMLButtonElement) target.disabled = true;
-    try {
-      if (prompt) await this.options.api.sendMessage(prompt);
-      if (insightId) {
-        await this.options.api.insightFeedback(insightId, {
-          outcome: "acted",
-          option_id: optionId,
-          option_label: optionLabel,
-          ...(category ? { category } : {}),
-        });
-      }
-      this.setNote("");
-      await this.refresh(true);
-    } catch (cause) {
-      if (cause instanceof Unpaired) {
-        this.state.note = t("unpaired");
-        this.renderPairing();
-        return;
-      }
-      this.setNote(cause instanceof ApiError ? cause.message : t("send_failed"));
-      await this.refresh(true);
-    }
+  private extHost(): ControlsHost {
+    return { state: this.state, api: this.options.api, root: this.options.root, header: (title) => this.header(title), stopPolling: () => this.stopPolling(), onUnpaired: () => this.renderPairing() };
   }
-
-  private async sendInsightFeedback(target: HTMLElement): Promise<void> {
-    const insightId = target.dataset.insightId ?? "";
-    const raw = target.dataset.insightFeedback ?? "";
-    const category = target.dataset.insightCategory ?? "";
-    const outcome =
-      raw === "less_like_this" || raw === "not_useful" || raw === "snoozed" ? raw : "dismissed";
+  private async actInsightOption(target: HTMLElement): Promise<void> {
+    const { insightId = "", insightOption = "", insightPrompt = "", insightLabel = "", insightCategory = "" } = target.dataset;
     if (target instanceof HTMLButtonElement) target.disabled = true;
     try {
-      if (insightId) {
-        await this.options.api.insightFeedback(insightId, {
-          outcome,
-          ...(category ? { category } : {}),
-        });
-      }
-      this.setNote("");
-      await this.refresh(true);
-    } catch (cause) {
-      if (cause instanceof Unpaired) {
-        this.state.note = t("unpaired");
-        this.renderPairing();
-        return;
-      }
-      this.setNote(cause instanceof ApiError ? cause.message : t("send_failed"));
-      await this.refresh(true);
-    }
+      if (insightPrompt.trim()) await this.options.api.sendMessage(insightPrompt.trim());
+      if (insightId) await this.options.api.insightFeedback(insightId, { outcome: "acted", option_id: insightOption, option_label: insightLabel, ...(insightCategory ? { category: insightCategory } : {}) });
+      this.setNote(""); await this.refresh(true);
+    } catch (cause) { if (cause instanceof Unpaired) { this.state.note = t("unpaired"); this.renderPairing(); return; } this.setNote(cause instanceof ApiError ? cause.message : t("send_failed")); await this.refresh(true); }
+  }
+  private async sendInsightFeedback(target: HTMLElement): Promise<void> {
+    const { insightId = "", insightFeedback = "", insightCategory = "" } = target.dataset;
+    const outcome = insightFeedback === "less_like_this" || insightFeedback === "not_useful" || insightFeedback === "snoozed" ? insightFeedback : "dismissed";
+    if (target instanceof HTMLButtonElement) target.disabled = true;
+    try {
+      if (insightId) await this.options.api.insightFeedback(insightId, { outcome, ...(insightCategory ? { category: insightCategory } : {}) });
+      this.setNote(""); await this.refresh(true);
+    } catch (cause) { if (cause instanceof Unpaired) { this.state.note = t("unpaired"); this.renderPairing(); return; } this.setNote(cause instanceof ApiError ? cause.message : t("send_failed")); await this.refresh(true); }
   }
 
   private async togglePush(): Promise<void> {

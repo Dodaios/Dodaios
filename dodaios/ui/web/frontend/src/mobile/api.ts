@@ -28,10 +28,41 @@ export class ApiError extends Error {
     public readonly status: number,
     message: string,
     public readonly fieldErrors: FieldError[] = [],
+    public readonly expectedOffset?: number,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+export interface TransferItem {
+  id: string;
+  filename: string;
+  mime_type: string;
+  total_bytes: number;
+  received_bytes: number;
+  chunk_size: number;
+  sha256: string;
+  state: "uploading" | "complete" | "failed";
+  created_at: number;
+  updated_at: number;
+  completed_at: number | null;
+}
+
+export interface BrainProviderOption {
+  id: string;
+  label: string;
+  configured: boolean;
+  active: boolean;
+  model: string;
+  models: string[];
+}
+
+export interface MobileBrainState {
+  available: boolean;
+  active_provider: string;
+  active_model: string;
+  providers: BrainProviderOption[];
 }
 
 export interface ProactiveInsightOption {
@@ -227,14 +258,17 @@ export class MobileApi {
     if (!response.ok) {
       let detail = `${response.status}`;
       let fieldErrors: FieldError[] = [];
+      let expectedOffset: number | undefined;
       try {
         const body = (await response.json()) as {
           detail?: unknown;
           message?: unknown;
           field_errors?: unknown;
+          expected_offset?: unknown;
         };
         if (typeof body.detail === "string") detail = body.detail;
         else if (typeof body.message === "string") detail = body.message;
+        if (typeof body.expected_offset === "number") expectedOffset = body.expected_offset;
         if (Array.isArray(body.field_errors)) {
           fieldErrors = body.field_errors.filter(
             (e): e is FieldError =>
@@ -248,7 +282,7 @@ export class MobileApi {
       } catch {
         /* a plain-text error keeps the status code */
       }
-      throw new ApiError(response.status, detail, fieldErrors);
+      throw new ApiError(response.status, detail, fieldErrors, expectedOffset);
     }
     return (await response.json()) as T;
   }
@@ -382,6 +416,116 @@ export class MobileApi {
 
   receipt(receiptId: string): Promise<Receipt> {
     return this.send<Receipt>(`/api/mobile/app/receipts/${encodeURIComponent(receiptId)}`);
+  }
+
+  // ------------------------------------------------ transfers & brain (11.1)
+
+  listTransfers(): Promise<{ transfers: TransferItem[] }> {
+    return this.send<{ transfers: TransferItem[] }>("/api/mobile/app/transfers");
+  }
+
+  createTransfer(input: {
+    filename: string;
+    total_bytes: number;
+    sha256: string;
+    mime_type?: string;
+    chunk_size?: number;
+  }): Promise<TransferItem> {
+    return this.send<TransferItem>("/api/mobile/app/transfers", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  getTransfer(id: string): Promise<TransferItem> {
+    return this.send<TransferItem>(`/api/mobile/app/transfers/${encodeURIComponent(id)}`);
+  }
+
+  uploadTransferChunk(id: string, offset: number, chunk: ArrayBuffer): Promise<TransferItem> {
+    return this.send<TransferItem>(
+      `/api/mobile/app/transfers/${encodeURIComponent(id)}/chunk?offset=${offset}`,
+      {
+        method: "PUT",
+        body: chunk,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Upload-Offset": String(offset),
+        },
+      },
+    );
+  }
+
+  completeTransfer(id: string): Promise<TransferItem> {
+    return this.send<TransferItem>(`/api/mobile/app/transfers/${encodeURIComponent(id)}/complete`, {
+      method: "POST",
+    });
+  }
+
+  deleteTransfer(id: string): Promise<{ deleted: boolean }> {
+    return this.send<{ deleted: boolean }>(`/api/mobile/app/transfers/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async uploadFileResumable(
+    file: File,
+    options: { existingId?: string; chunkSize?: number; onProgress?: (sent: number, total: number) => void } = {},
+  ): Promise<TransferItem> {
+    const buffer = await file.arrayBuffer();
+    const digestBuf = await crypto.subtle.digest("SHA-256", buffer);
+    const sha256 = Array.from(new Uint8Array(digestBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    let record: TransferItem;
+    if (options.existingId) {
+      record = await this.getTransfer(options.existingId);
+    } else {
+      record = await this.createTransfer({
+        filename: file.name || "upload.bin",
+        total_bytes: buffer.byteLength,
+        sha256,
+        mime_type: file.type || "application/octet-stream",
+        chunk_size: options.chunkSize,
+      });
+    }
+    let offset = record.received_bytes;
+    const step = record.chunk_size || 512 * 1024;
+    let retries = 0;
+    while (offset < buffer.byteLength) {
+      const end = Math.min(offset + step, buffer.byteLength);
+      const slice = buffer.slice(offset, end);
+      try {
+        record = await this.uploadTransferChunk(record.id, offset, slice);
+        offset = record.received_bytes;
+        options.onProgress?.(offset, buffer.byteLength);
+        retries = 0;
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status === 409 && typeof cause.expectedOffset === "number" && retries < 3) {
+          offset = cause.expectedOffset;
+          retries += 1;
+          continue;
+        }
+        throw cause;
+      }
+    }
+    return this.completeTransfer(record.id);
+  }
+
+  getBrain(): Promise<MobileBrainState> {
+    return this.send<MobileBrainState>("/api/mobile/app/brain");
+  }
+
+  switchBrain(provider: string, model?: string, persist = false): Promise<{
+    ok: boolean;
+    provider: string;
+    model: string;
+    persisted: boolean;
+    applied_live: boolean;
+  }> {
+    return this.send("/api/mobile/app/brain", {
+      method: "PUT",
+      body: JSON.stringify({ provider, ...(model ? { model } : {}), persist }),
+    });
   }
 
   async unpair(): Promise<void> {
