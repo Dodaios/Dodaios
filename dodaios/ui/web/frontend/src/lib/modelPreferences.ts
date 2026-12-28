@@ -1,11 +1,20 @@
 import { useCallback } from "react";
 
+import { brainValue, splitBrainValue } from "@/components/agentchat/brainValue";
+import type { AgentChatCatalog } from "@/lib/agentChatApi";
+import type { CuratedModel } from "@/lib/curatedModel";
+import { rankModels } from "@/lib/modelRanking";
 import { idList, storedValue } from "@/lib/storedValue";
 
 /**
  * The models a person starred and the order they dragged them into, shared by
  * every model picker. Both hold picker values (provider and model together).
  */
+
+const idLists = (stored: unknown): Record<string, string[]> =>
+  stored && typeof stored === "object" && !Array.isArray(stored)
+    ? Object.fromEntries(Object.entries(stored).map(([key, ids]) => [key, idList(ids)]))
+    : {};
 
 const favoriteModels = storedValue<string[]>("jarvis.chat.favoriteModels", idList);
 
@@ -15,10 +24,50 @@ const chatFavoritesOnly = storedValue<boolean>(
 );
 
 /** Picker group (a provider's id) -> its models in the person's order. */
-const modelOrder = storedValue<Record<string, string[]>>("jarvis.chat.modelOrder", (stored) =>
-  stored && typeof stored === "object" && !Array.isArray(stored)
-    ? Object.fromEntries(Object.entries(stored).map(([group, ids]) => [group, idList(ids)]))
-    : {});
+const modelOrder = storedValue<Record<string, string[]>>("jarvis.chat.modelOrder", idLists);
+
+/** "provider/list" -> every model id that list has held; one provider's CLI and API lists differ. */
+const knownModels = storedValue<Record<string, string[]>>("jarvis.chat.knownModels", idLists);
+
+/**
+ * Stars the models that are new on a provider's list, so the star filter does
+ * not hide a release. Only for a provider the person already has stars at, and
+ * where it lists several makers (OpenRouter), only for a starred maker. The
+ * first list seen just sets the baseline, and an earlier version of a model
+ * line gets no star. Each model is starred once: a star taken off stays off.
+ */
+export function noteOfferedModels(provider: string, list: string, models: CuratedModel[]): void {
+  const key = `${provider}/${list}`;
+  const known = knownModels.read();
+  const seen = new Set(known[key]);
+  const fresh = models.map((model) => model.id).filter((id) => id && !seen.has(id));
+  if (!fresh.length) return;
+  knownModels.write({ ...known, [key]: [...(known[key] ?? []), ...fresh] });
+  if (!known[key]) return;
+
+  // `known` is from before this list: a model is new when no list of the provider had it.
+  const seenAnywhere = new Set(Object.entries(known)
+    .flatMap(([other, ids]) => (other.startsWith(`${provider}/`) ? ids : [])));
+  const vendors = new Map(models.map((model) => [model.id, model.vendor]));
+  const makerOf = (id: string) => vendors.get(id) ?? (id.includes("/") ? id.split("/")[0] : "");
+  const favorites = favoriteModels.read();
+  const starredMakers = new Set(favorites.map(splitBrainValue)
+    .flatMap(([owner, id]) => (owner === provider ? [makerOf(id)] : [])));
+  const added = rankModels(models).current.map((model) => model.id)
+    .filter((id) => id && !seenAnywhere.has(id) && starredMakers.has(makerOf(id)))
+    .map((id) => brainValue(provider, id))
+    .filter((value) => !favorites.includes(value));
+  if (added.length) favoriteModels.write([...favorites, ...added]);
+}
+
+/** `noteOfferedModels` for each list a catalog holds itself. */
+export function noteCatalogModels({ providers, models_loading }: AgentChatCatalog): void {
+  // A CLI that has not answered yet shows the shipped list, which is no baseline.
+  if (models_loading) return;
+  for (const row of providers) {
+    if (row.models_source === "curated" && row.cli_installed !== false) noteOfferedModels(row.id, row.runner, row.curated_models);
+  }
+}
 
 export function useFavoriteModels(): [string[], (value: string) => void, (next: string[]) => void] {
   const favorites = favoriteModels.use();

@@ -13,6 +13,7 @@ import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChat
 import { isCloudTarget } from "@/lib/agentCloudApi";
 import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder } from "@/lib/effortLadder";
+import { noteOfferedModels } from "@/lib/modelPreferences";
 import { rankModels } from "@/lib/modelRanking";
 import { planReturnMode, type ComposerDraft, type ProviderOption } from "@/store/agentChat";
 
@@ -133,6 +134,7 @@ export function AgentModelPicker({
       if (!response.ok) throw new Error("inventory unavailable");
       const rows = await response.json();
       if (!Array.isArray(rows)) throw new Error("invalid inventory");
+      noteOfferedModels("ollama", "coding", (rows as CuratedModel[]).filter((model) => model.tools));
       if (token === request.current) setInventory(rows);
     }).catch(() => { if (token === request.current) setInventory(null); });
   };
