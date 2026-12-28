@@ -13,6 +13,14 @@ from dodaios.core.events import VoiceTranscriptUpdated
 from dodaios.core.redact import redact_secrets
 
 
+def _display_translation_for_revision(
+    old: VoiceTranscriptUpdated, next_text: str
+) -> tuple[str | None, str | None]:
+    if next_text == old.text:
+        return old.display_text, old.display_language
+    return None, None
+
+
 class LiveTranscript:
     """Retain each speaker's segment independently, including overlapping speech."""
 
@@ -106,18 +114,49 @@ class LiveTranscript:
             )
         else:
             assert old is not None
+            next_text = redact_secrets(text if snapshot else old.text + text)
+            display_text, display_language = _display_translation_for_revision(old, next_text)
             result = replace(
                 old,
-                text=redact_secrets(text if snapshot else old.text + text),
+                text=next_text,
                 end_ms=max(old.end_ms, end_ms),
                 revision=old.revision + 1,
                 timestamp_ns=time.time_ns(),
                 attachments=attachments or old.attachments,
+                display_text=display_text,
+                display_language=display_language,
             )
         self._keep_recent(role, old if not new else None, result)
         if not late:
             self._current[role] = result
         return result
+
+    def attach_display_translation(
+        self,
+        *,
+        role: Literal["user", "assistant"],
+        segment_id: str,
+        display_text: str,
+        display_language: str,
+    ) -> VoiceTranscriptUpdated | None:
+        """Attach a translated display caption without mutating spoken ``text``."""
+        target = next(
+            (item for item in reversed(self._recent[role]) if item.segment_id == segment_id),
+            None,
+        )
+        if target is None:
+            return None
+        updated = replace(
+            target,
+            display_text=redact_secrets(display_text),
+            display_language=display_language,
+            revision=target.revision + 1,
+            timestamp_ns=time.time_ns(),
+        )
+        self._keep_recent(role, target, updated)
+        if self._current.get(role) is target:
+            self._current[role] = updated
+        return updated
 
     def _keep_recent(
         self, role: str, old: VoiceTranscriptUpdated | None, updated: VoiceTranscriptUpdated,

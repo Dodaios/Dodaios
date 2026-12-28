@@ -639,11 +639,18 @@ def _build_piper_local(tts_cfg: Any) -> Any:
     # instead of silently changing who is speaking (voice-profile
     # continuity, 2026-07-17).
     from dodaios.plugins.tts.curated_catalog import voice_gender
+    from dodaios.plugins.tts.piper_dsp import PiperDspSettings
 
     profile = voice_gender(getattr(tts_cfg, "voice_de", None)) or voice_gender(
         getattr(tts_cfg, "voice_en", None)
     )
-    return PiperLocalTTS(gender=profile, speed=tts_cfg.speed)
+    dsp = PiperDspSettings(
+        pitch_semitones=getattr(tts_cfg, "piper_pitch_semitones", 0.0),
+        warmth_db=getattr(tts_cfg, "piper_warmth_db", 0.0),
+        presence_db=getattr(tts_cfg, "piper_presence_db", 0.0),
+        room_mix=getattr(tts_cfg, "piper_room_mix", 0.0),
+    )
+    return PiperLocalTTS(gender=profile, speed=tts_cfg.speed, dsp=dsp)
 
 
 def _build_kokoro_local(tts_cfg: Any) -> Any:

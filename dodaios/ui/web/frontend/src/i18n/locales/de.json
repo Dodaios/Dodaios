@@ -4446,12 +4446,18 @@
     "ui_hint": "Betrifft jede Beschriftung, Schaltfläche und Nachricht in der App.",
     "reply_section": "Antwort-Sprache",
     "reply_hint": "In welcher Sprache {name} antwortet. Eigennamen, Code-Bezeichner und Fachbegriffe bleiben in ihrer Originalform.",
+    "subtitle_section": "Untertitel-Sprache",
+    "subtitle_hint": "Optionale Sprache für Live-Untertitel auf dem Bildschirm, unabhängig von der gesprochenen Antwortsprache.",
     "stt_section": "Erkennungssprache (Stimme)",
     "stt_hint": "In welcher Sprache deine Stimme erkannt und in Text umgewandelt wird. Automatisch erkennt sie selbst. Beende nach einer Änderung jeden laufenden Anruf; der nächste nutzt die neue Sprache.",
     "options": {
       "auto": {
         "label": "Automatisch",
         "description": "Passt sich der Sprache an, die du nutzt."
+      },
+      "same": {
+        "label": "Wie die Stimme",
+        "description": "Zeigt Live-Untertitel in der gesprochenen Antwortsprache."
       },
       "en": {
         "label": "English (Englisch)",
@@ -4494,6 +4500,15 @@
       "en": "Erkennt deine Stimme immer als Englisch.",
       "de": "Erkennt deine Stimme immer als Deutsch.",
       "es": "Erkennt deine Stimme immer als Spanisch."
+    },
+    "subtitle_options": {
+      "same": "Zeigt Untertitel in derselben Sprache wie die gesprochene Antwort.",
+      "en": "Übersetzt Live-Untertitel ins Englische.",
+      "de": "Übersetzt Live-Untertitel ins Deutsche.",
+      "es": "Übersetzt Live-Untertitel ins Spanische.",
+      "pt": "Übersetzt Live-Untertitel ins Portugiesische.",
+      "fr": "Übersetzt Live-Untertitel ins Französische.",
+      "zh": "Übersetzt Live-Untertitel ins vereinfachte Chinesisch."
     }
   },
   "cli_connect_poller": {

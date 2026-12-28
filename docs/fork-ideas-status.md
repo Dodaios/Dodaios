@@ -1,6 +1,6 @@
 # Fork ideas: implementation status
 
-Last reviewed: 2026-12-20, against `main` at `ebecdc19fe`.
+Last reviewed: 2026-12-28, against `main` plus branch `antigravity/fork-ideas-11-3-12-1-12-3`.
 
 This is the working checklist for the fork ideas catalogued in the owner's local
 `l.md`. That report is an audit snapshot, not a current implementation tracker.
@@ -29,14 +29,14 @@ were tested.
 
 ## Lots 11–14, by idea
 
-| Idea | Status | Present in `main` | Next check or remaining work |
+| Idea | Status | Evidence in `main` and current branch | Next check or remaining work |
 | --- | --- | --- | --- |
 | 11.1 Phone companion | Partial | PR #69: paired mobile chat. PR #85: read-only reminders and monthly spend. | Audit resumable file transfers and remote model/brain switching, including permission boundaries. |
 | 11.2 Push and timed approval | Merged | PR #69: presence-aware Web Push and timed approve-always. | Live phone delivery was not established by the merge evidence. |
-| 11.3 Mobile voice and responsive shell | Partial | `mobile_routes.py` exposes voice notes and WAV speech; `mobile/app.ts` records and plays them. | Audit the responsive drawer, iOS input sizing and two-step restart on a phone. |
-| 12.1 Local TTS choices | Partial | PR #68: user-installed Piper voices. PR #84: Kokoro. `voice_engine/tts/pocket.py` contains a Pocket engine. | Audit Pocket selection in the app and Piper colour/DSP controls; Kokoro model playback was not tested locally. |
+| 11.3 Mobile voice and responsive shell | Partial | In `main`, `mobile_routes.py` and `mobile/app.ts` provide voice notes and playback; PR #92 added `MobileNavDrawer`. This branch adds 16px mobile inputs and two-tap Restart confirmation. | Browser proof and physical iPhone/Android acceptance remain open. |
+| 12.1 Local TTS choices | Partial | In `main`, PR #68 added Piper voices, PRs #84/#91 added Kokoro support and speaker tests, and Pocket TTS is selectable in `LocalVoicePanel`. This branch adds Piper DSP config and `piper-custom/` discovery. | Live Kokoro playback awaits local model weights; DSP still needs runtime listening acceptance. |
 | 12.2 Live call voice and looks | Review | The upstream call card is present. | Check app-voice output, orb-only view and Sentinel Ring separately; no landing evidence for this full idea. |
-| 12.3 Capture and language ergonomics | Partial | Existing hold-to-talk and microphone selection; `search_web.py` uses key-free Open-Meteo weather. | Audit mic cancel cleanup, STT preview/final, dual-language subtitles and multi-command speech queue. |
+| 12.3 Capture and language ergonomics | Partial | In `main`, mic cancel cleanup, STT preview/final, Vosk OOV fallback, Hold-to-Talk, mic picker and key-free weather are present. This branch adds separate subtitle language and a sequential spoken-command queue with STOP checks. | Browser proof, provider-backed subtitle translation and hardware microphone acceptance remain open. |
 | 13.1 Navigation oracle | Review | No merged fork PR is recorded for this idea. | Compare the current computer-use engine with upstream #1690 before porting. |
 | 13.2 Browser and desktop safeguards | Review | `cu/engine.py` contains a page-injection warning. | Audit outline sanitization, Windows black-frame recovery, browser profiles and media/window controls individually. |
 | 13.3 Voice fast route and local model readiness | Partial | PR #83: direct Git status and workspace-list voice routes. | Audit actual-generation readiness, RAM guard and compact local-model prompts. |
@@ -48,14 +48,17 @@ were tested.
 
 - [ ] 11.1: assess resumable transfers and remote model switching, including
   device permissions and recovery after interruption.
-- [ ] 11.3: verify the mobile voice flow and responsive shell on a real phone;
-  implement any missing drawer, input sizing or restart confirmation behavior.
-- [ ] 12.1: establish Pocket availability in the app and audit Piper DSP;
-  validate Kokoro playback with an installed model.
+- [ ] 11.3: verify the mobile voice flow, 16px iOS input sizing and two-tap
+  restart on a real phone (drawer PR #92; 16px rule and two-tap restart are
+  in this branch and have unit tests).
+- [ ] 12.1: validate live Kokoro audio playback once the Kokoro weights are
+  downloaded locally (Pocket selection is in `main`; Piper custom voices and
+  pure-NumPy DSP are tested in this branch).
 - [ ] 12.2: audit and, where missing, add app-voice live calls, orb-only mode and
   Sentinel Ring without replacing the fork's voice stack.
-- [ ] 12.3: audit mic cleanup and STT stages; add separate subtitle language
-  selection and a multi-command speech queue where missing.
+- [ ] 12.3: mic cancel cleanup, STT preview/final and Vosk OOV fallback audited;
+  separate subtitle language selection and multi-command spoken queue have
+  unit and UI tests in this branch, pending landing and runtime acceptance.
 - [ ] 13.1: compare navigation oracle behavior with upstream #1690 and port
   only the missing computer-use contracts.
 - [ ] 13.2: audit page-outline injection handling, black-frame recovery,
@@ -71,21 +74,21 @@ These are not part of the 26 numbered ideas above. Track them independently
 from the fork audit so an upstream merge commit is not mistaken for an imported
 feature. `docs/upstream-sync.md` records the held-back files and tests.
 
-- [ ] Responsiveness changes from upstream #2599/#2581: reconcile the chat
-  store and its fork-only pagination/move behavior; protect history integrity.
-- [ ] Prompt rail from upstream #2523: reconcile timeline dependencies and
-  check the browser behavior.
+- [x] Responsiveness changes from upstream #2599/#2581: landed across PRs
+  #94–#98, #103 and #123; remaining held-back items tracked in
+  `docs/upstream-sync.md` (synced through v7.4.0 in PR #151).
+- [x] Prompt rail from upstream #2523: landed in PR #93 (`devin/prompt-rail-2523`).
 - [ ] Canopy runtime: source is in the tree, but there is no mounted product
   surface while its external installer is unavailable.
 
 ## Next audit order
 
-1. Close the small, independently checkable gaps in 11.3, 12.1 and 12.3.
-2. Audit 13.3's local-model readiness and 13.1/13.2 against the current
+1. Audit 13.3's local-model readiness and 13.1/13.2 against the current
    computer-use implementation.
+2. Audit 12.2's live call voice swap, orb-only view and Sentinel Ring.
 3. Design the permission and data contracts for 11.1's remaining controls.
-4. Reconcile the upstream prompt rail and chat-store responsiveness in
-   separate branches, with focused history and browser checks.
+4. Close hardware/download acceptance checks for 11.3 (real phone) and 12.1
+   (downloaded Kokoro model playback).
 
 Update a row only with a merged PR, a cited source check, or a concrete
 runtime observation. Split a partial row when its subfeatures need separate

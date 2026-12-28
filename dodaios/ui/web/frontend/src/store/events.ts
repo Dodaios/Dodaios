@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { browserPlaybackIsActive } from "@/lib/voiceOutputLevel";
-import type { MessageRole } from "@/types/messages";
+import type { ChatMessage } from "./chatMessage";
 import {
   applyEventTopicPatch,
   deriveEventTopicSlots,
@@ -20,6 +20,8 @@ import {
   type ThinkingStep,
   type ThinkingTraceSnapshot,
 } from "@/lib/thinkingSteps";
+
+export type { ChatMessage };
 
 /** The typed chat's reply while it is still being written. */
 export interface LiveReply {
@@ -342,23 +344,6 @@ export interface PushToastOptions {
   action?: ToastAction;
   /** How long the toast stays, in ms. Default: 3.5 s, or 12 s for a saved file. */
   ttlMs?: number;
-}
-
-export interface ChatMessage {
-  attachments?: import("@/components/agentchat/reduce").UserAttachment[];
-  id: string;
-  role: MessageRole;
-  content: string;
-  ts: number;
-  thread_id?: string;
-  /**
-   * The reasoning trace behind a stored assistant reply (replayed from the
-   * backend's record when a conversation is opened). Live replies carry
-   * theirs in `thinkingTraces` instead; this travels with a loaded message
-   * so every surface that seeds itself from the list — the voice lane, the
-   * chat column — can show the steps without a second lookup.
-   */
-  trace?: ThinkingTraceSnapshot;
 }
 
 // Mirror of dodaios/state/conversation_constants.py (5-layer anti-drift: this

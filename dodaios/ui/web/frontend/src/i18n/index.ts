@@ -33,6 +33,8 @@ export type UiLanguage = "en" | "de" | "es" | "zh" | "pt";
 // Mirrors dodaios/i18n/locales.py::REPLY_LANGUAGE_CHOICES (single source of truth).
 // French is a reply language only: the interface is not translated into it.
 export type ReplyLanguage = "auto" | "en" | "de" | "es" | "pt" | "fr";
+// Live-caption display language, separate from spoken reply language ("same" follows speech).
+export type SubtitleLanguage = "same" | "en" | "de" | "es" | "pt" | "fr" | "zh";
 // "auto" lets the recogniser detect the spoken language per utterance (the
 // default); a concrete code forces what it transcribes into. Deliberately a
 // plain string, not a union: the accepted set is every language the recogniser
@@ -47,9 +49,11 @@ export type SttLanguage = string;
 const STT_FALLBACK_OPTIONS: readonly string[] = ["auto"];
 
 const REPLY_LANGUAGE_ENDPOINT = "/api/settings/reply-language";
+const SUBTITLE_LANGUAGE_ENDPOINT = "/api/settings/subtitle-language";
 const UI_LANGUAGE_ENDPOINT = "/api/settings/ui-language";
 const STT_LANGUAGE_ENDPOINT = "/api/settings/stt-language";
 const REPLY_VALUES: readonly ReplyLanguage[] = ["auto", "en", "de", "es", "pt", "fr"];
+const SUBTITLE_VALUES: readonly SubtitleLanguage[] = ["same", "en", "de", "es", "pt", "fr", "zh"];
 
 export function normalizeUiLanguage(v: unknown): UiLanguage | null {
   if (typeof v !== "string") return null;
@@ -71,6 +75,16 @@ function normalizeReplyLanguage(v: unknown): ReplyLanguage | null {
 
 function isReplyLanguage(v: unknown): v is ReplyLanguage {
   return typeof v === "string" && (REPLY_VALUES as readonly string[]).includes(v);
+}
+
+export function normalizeSubtitleLanguage(v: unknown): SubtitleLanguage | null {
+  if (typeof v !== "string") return null;
+  const raw = v.trim().toLowerCase();
+  if (raw === "same" || raw === "auto" || raw === "off" || raw === "none") return "same";
+  const primary = raw.replace(/_/g, "-").split("-", 1)[0];
+  return (SUBTITLE_VALUES as readonly string[]).includes(primary)
+    ? (primary as SubtitleLanguage)
+    : null;
 }
 
 // A shape check, not a membership check: the authoritative set lives on the
@@ -510,12 +524,14 @@ export function useLocaleChunk(chunk: LocaleChunk): boolean {
 
 const UI_KEY = "jarvis.ui.language";
 const REPLY_KEY = "jarvis.reply.language";
+const SUBTITLE_KEY = "jarvis.subtitle.language";
 const STT_KEY = "jarvis.stt.language";
 
 // Monotonic epochs incremented on every local write so a slow, in-flight
 // hydrate GET can never overwrite a newer user click.
 let uiWriteEpoch = 0;
 let replyWriteEpoch = 0;
+let subtitleWriteEpoch = 0;
 let sttWriteEpoch = 0;
 
 function readUi(): UiLanguage {
@@ -536,6 +552,16 @@ function readReply(): ReplyLanguage {
     /* ignore */
   }
   return "auto";
+}
+
+function readSubtitle(): SubtitleLanguage {
+  try {
+    const norm = normalizeSubtitleLanguage(localStorage.getItem(SUBTITLE_KEY));
+    if (norm) return norm;
+  } catch {
+    /* ignore */
+  }
+  return "same";
 }
 
 function readStt(): SttLanguage {
@@ -572,6 +598,36 @@ export async function hydrateReplyLanguage(): Promise<void> {
     const norm = normalizeReplyLanguage(body.language);
     if (norm) {
       useI18nStore.getState().setReply(norm, { push: false });
+    }
+  } catch {
+    /* keep the local value */
+  }
+}
+
+function pushSubtitle(lang: SubtitleLanguage): void {
+  try {
+    void fetch(SUBTITLE_LANGUAGE_ENDPOINT, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language: lang }),
+    }).catch(() => {
+      /* offline / headless — localStorage re-syncs on next mount */
+    });
+  } catch {
+    /* fetch unavailable (SSR / tests without stub) */
+  }
+}
+
+export async function hydrateSubtitleLanguage(): Promise<void> {
+  const epoch = subtitleWriteEpoch;
+  try {
+    const res = await fetch(SUBTITLE_LANGUAGE_ENDPOINT);
+    if (!res.ok || epoch !== subtitleWriteEpoch) return;
+    const body = (await res.json()) as { language?: unknown };
+    if (epoch !== subtitleWriteEpoch) return;
+    const norm = normalizeSubtitleLanguage(body.language);
+    if (norm) {
+      useI18nStore.getState().setSubtitle(norm, { push: false });
     }
   } catch {
     /* keep the local value */
@@ -652,6 +708,7 @@ function applyDocumentLanguage(lang: UiLanguage): void {
 interface I18nState {
   ui: UiLanguage;
   reply: ReplyLanguage;
+  subtitle: SubtitleLanguage;
   stt: SttLanguage;
   /** Languages the recogniser accepts, as reported by the backend. */
   sttOptions: readonly string[];
@@ -659,6 +716,7 @@ interface I18nState {
   chunkRevision: number;
   setUi: (lang: UiLanguage, opts?: { push?: boolean }) => void;
   setReply: (lang: ReplyLanguage, opts?: { push?: boolean }) => void;
+  setSubtitle: (lang: SubtitleLanguage, opts?: { push?: boolean }) => void;
   setStt: (lang: SttLanguage, opts?: { push?: boolean }) => void;
   setSttOptions: (options: readonly string[]) => void;
 }
@@ -666,6 +724,7 @@ interface I18nState {
 export const useI18nStore = create<I18nState>((set) => ({
   ui: readUi(),
   reply: readReply(),
+  subtitle: readSubtitle(),
   stt: readStt(),
   sttOptions: STT_FALLBACK_OPTIONS,
   chunkRevision: 0,
@@ -700,6 +759,20 @@ export const useI18nStore = create<I18nState>((set) => ({
     set({ reply: lang });
     if (opts?.push !== false) {
       pushReply(lang);
+    }
+  },
+  setSubtitle: (lang, opts) => {
+    if (opts?.push !== false) {
+      subtitleWriteEpoch += 1;
+    }
+    try {
+      localStorage.setItem(SUBTITLE_KEY, lang);
+    } catch {
+      /* ignore */
+    }
+    set({ subtitle: lang });
+    if (opts?.push !== false) {
+      pushSubtitle(lang);
     }
   },
   setStt: (lang, opts) => {
@@ -807,6 +880,10 @@ export function useReplyLanguage(): ReplyLanguage {
   return useI18nStore((s) => s.reply);
 }
 
+export function useSubtitleLanguage(): SubtitleLanguage {
+  return useI18nStore((s) => s.subtitle);
+}
+
 export function useSttLanguage(): SttLanguage {
   return useI18nStore((s) => s.stt);
 }
@@ -821,6 +898,10 @@ export function setUiLanguage(lang: UiLanguage): void {
 
 export function setReplyLanguage(lang: ReplyLanguage): void {
   useI18nStore.getState().setReply(lang);
+}
+
+export function setSubtitleLanguage(lang: SubtitleLanguage): void {
+  useI18nStore.getState().setSubtitle(lang);
 }
 
 export function setSttLanguage(lang: SttLanguage): void {

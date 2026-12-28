@@ -8,7 +8,7 @@ import sys
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from dodaios.core.config import RECOGNITION_LANGUAGE_CHOICES
+from dodaios.core.config import RECOGNITION_LANGUAGE_CHOICES, SUBTITLE_LANGUAGE_CHOICES
 from dodaios.ui.web import settings_routes as _r
 
 router = APIRouter()
@@ -914,4 +914,76 @@ def put_wake_language(body: WakeLanguageBody, request: Request) -> dict[str, obj
         "persisted": persisted,
         "applied_live": applied_live,
         "restart_required": not applied_live,
+    }
+
+
+# ----------------------------------------------------------------------
+# Subtitle / display caption language — lets live captions show in a
+# language independent of the spoken reply voice (e.g. English voice with
+# Portuguese subtitles). "same" (default) keeps captions in the spoken
+# language with zero translation cost.
+# ----------------------------------------------------------------------
+
+_SUBTITLE_LANGUAGES: tuple[str, ...] = SUBTITLE_LANGUAGE_CHOICES
+
+
+class SubtitleLanguageBody(BaseModel):
+    language: str = Field(..., min_length=1)
+    persist: bool = Field(default=True, description="Persist as boot default in jarvis.toml")
+
+
+def _current_subtitle_language(request: Request) -> str:
+    cfg = _r._config(request)
+    raw = str(getattr(getattr(cfg, "speech", None), "subtitle_language", "same") or "same")
+    norm = raw.strip().lower().replace("_", "-").split("-", 1)[0]
+    return norm if norm in _r._SUBTITLE_LANGUAGES else "same"
+
+
+@router.get("/subtitle-language")
+def get_subtitle_language(request: Request) -> dict[str, object]:
+    return {
+        "language": _r._current_subtitle_language(request),
+        "options": list(_r._SUBTITLE_LANGUAGES),
+    }
+
+
+@router.put("/subtitle-language")
+def put_subtitle_language(
+    body: SubtitleLanguageBody, request: Request
+) -> dict[str, object]:
+    lang = (body.language or "").strip().lower().replace("_", "-").split("-", 1)[0]
+    if lang not in _r._SUBTITLE_LANGUAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Unknown subtitle language {body.language!r} "
+                f"(allowed: {list(_r._SUBTITLE_LANGUAGES)})"
+            ),
+        )
+
+    persisted = False
+    if body.persist:
+        try:
+            from dodaios.core import config_writer
+            from dodaios.core.config import resolve_config_path
+
+            config_writer.set_subtitle_language(lang, path=resolve_config_path())
+            persisted = True
+        except Exception as exc:  # noqa: BLE001  # broad-except: persistence is best-effort
+            _r.log.warning("subtitle-language persist failed: %s", exc)
+
+    cfg = getattr(request.app.state, "config", None) or getattr(
+        request.app.state, "cfg", None
+    )
+    if cfg is not None and getattr(cfg, "speech", None) is not None:
+        try:
+            cfg.speech.subtitle_language = lang
+        except Exception as exc:  # noqa: BLE001  # broad-except: live config may be frozen
+            _r.log.debug("in-memory cfg.speech.subtitle_language update skipped: %s", exc)
+
+    return {
+        "ok": True,
+        "language": lang,
+        "persisted": persisted,
+        "applied_live": True,
     }

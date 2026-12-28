@@ -48,6 +48,7 @@ import {
   useI18nStore,
   hydrateUiLanguage,
   hydrateReplyLanguage,
+  hydrateSubtitleLanguage,
   hydrateSttLanguage,
   normalizeUiLanguage,
   translate,
@@ -747,6 +748,7 @@ export function useWebSocket(): void {
           const keys = Array.isArray(p.changed_keys) ? (p.changed_keys as string[]) : [];
           if (keys.includes("ui.language")) void hydrateUiLanguage();
           if (keys.includes("brain.reply_language")) void hydrateReplyLanguage();
+          if (keys.includes("speech.subtitle_language")) void hydrateSubtitleLanguage();
           if (keys.includes("stt.language")) void hydrateSttLanguage();
           if (keys.includes("ui.theme")) void hydrateUiTheme();
           // Relayed for cards that own a config value nothing else tracks (the

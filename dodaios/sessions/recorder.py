@@ -1318,6 +1318,8 @@ def _payload_for(event: Event) -> dict[str, Any]:
         "session_id",
         "segment_id",
         "role",
+        "display_text",
+        "display_language",
         "start_ms",
         "end_ms",
         "revision",

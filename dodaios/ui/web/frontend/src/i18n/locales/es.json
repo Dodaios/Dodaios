@@ -4446,12 +4446,18 @@
     "ui_hint": "Afecta cada etiqueta, botón y mensaje en la aplicación.",
     "reply_section": "Idioma de Respuesta",
     "reply_hint": "En qué idioma habla {name} al responderte. Nombres propios, identificadores de código y términos técnicos se mantienen en su forma original.",
+    "subtitle_section": "Idioma de Subtítulos",
+    "subtitle_hint": "Idioma opcional para los subtítulos en vivo en pantalla, independiente del idioma hablado.",
     "stt_section": "Idioma de Reconocimiento (Voz)",
     "stt_hint": "En qué idioma se reconoce tu voz y se convierte en texto. Automático lo detecta por ti. Tras cambiarlo, termina cualquier llamada en curso; la siguiente usará el nuevo idioma.",
     "options": {
       "auto": {
         "label": "Automático",
         "description": "Se adapta al idioma que uses."
+      },
+      "same": {
+        "label": "Igual que la voz",
+        "description": "Muestra los subtítulos en el idioma hablado."
       },
       "en": {
         "label": "English (Inglés)",
@@ -4494,6 +4500,15 @@
       "en": "Reconoce tu voz siempre como inglés.",
       "de": "Reconoce tu voz siempre como alemán.",
       "es": "Reconoce tu voz siempre como español."
+    },
+    "subtitle_options": {
+      "same": "Muestra los subtítulos en el mismo idioma que la respuesta hablada.",
+      "en": "Traduce los subtítulos en vivo al inglés.",
+      "de": "Traduce los subtítulos en vivo al alemán.",
+      "es": "Traduce los subtítulos en vivo al español.",
+      "pt": "Traduce los subtítulos en vivo al portugués.",
+      "fr": "Traduce los subtítulos en vivo al francés.",
+      "zh": "Traduce los subtítulos en vivo al chino simplificado."
     }
   },
   "cli_connect_poller": {

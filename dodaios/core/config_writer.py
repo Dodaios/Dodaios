@@ -1109,21 +1109,17 @@ def set_missions_paid_api_fallback(enabled: bool, *, path: Path = DEFAULT_CONFIG
 
 
 def set_reply_language(name: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist the user-facing reply-language pin in ``[brain] reply_language``.
-
-    ``name`` is one of ``auto`` | ``de`` | ``en`` | ``es`` (validated by the
-    caller). Takes effect as a boot default on the next ``load_config`` call — the
-    live switch happens via ``BrainManager.set_reply_language``.
-    """
+    """Persist reply-language boot default; BrainManager.set_reply_language switches live."""
     _patch_table(path, "brain", "reply_language", name)
 
 
-def set_proactivity(level: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist the assistant's initiative level in ``[brain] proactivity``.
+def set_subtitle_language(name: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist the caller-validated live-caption display language."""
+    _patch_table(path, "speech", "subtitle_language", name)
 
-    ``level`` is one of ``off`` | ``balanced`` | ``high`` (validated by the
-    caller). The live switch happens via ``dodaios.brain.proactivity.apply_level``.
-    """
+
+def set_proactivity(level: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist proactivity; brain.proactivity.apply_level switches it live."""
     _patch_table(path, "brain", "proactivity", level)
 
 

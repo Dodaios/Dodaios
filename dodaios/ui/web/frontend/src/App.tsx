@@ -35,7 +35,9 @@ import { GlobalCommandPalette } from "@/components/command/GlobalCommandPalette"
 import { useMacWindowCloseFallback } from "@/lib/macWindowClose";
 import {
   hydrateReplyLanguage,
+  hydrateSubtitleLanguage,
   hydrateUiLanguage,
+  normalizeSubtitleLanguage,
   normalizeUiLanguage,
   useI18nStore,
   useT,
@@ -184,6 +186,7 @@ export default function App() {
           appearance?: { theme?: unknown };
           ui_language?: { language?: unknown } | string;
           reply_language?: { language?: unknown } | string;
+          subtitle_language?: { language?: unknown } | string;
           voice_status?: { ready?: unknown };
         };
         if (cancelled) return;
@@ -213,6 +216,17 @@ export default function App() {
           void hydrateReplyLanguage();
         }
 
+        const subtitleRaw =
+          typeof data.subtitle_language === "string"
+            ? data.subtitle_language
+            : data.subtitle_language?.language;
+        const subtitleNorm = normalizeSubtitleLanguage(subtitleRaw);
+        if (subtitleNorm) {
+          useI18nStore.getState().setSubtitle(subtitleNorm, { push: false });
+        } else {
+          void hydrateSubtitleLanguage();
+        }
+
         const theme = data.appearance?.theme;
         if (theme === "dark" || theme === "light" || theme === "system") {
           window.dispatchEvent(new CustomEvent("jarvis:theme-changed", { detail: { theme } }));
@@ -224,6 +238,7 @@ export default function App() {
         if (cancelled) return;
         void hydrateUiLanguage();
         void hydrateReplyLanguage();
+        void hydrateSubtitleLanguage();
       }
     })();
     return () => {

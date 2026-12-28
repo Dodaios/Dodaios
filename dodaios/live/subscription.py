@@ -470,7 +470,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         self._captions[role] = caption.text
         self._last_end[role] = max(end, self._last_end[role])
         if self._bus is not None:
-            await self._bus.publish(display_caption(caption))
+            published = display_caption(caption)
+            await self._bus.publish(published)
+            self._observe_subtitle_caption(published)
         if role == "user":
             await self._note_user_caption(event, segment, caption.segment_id, text)
         elif (

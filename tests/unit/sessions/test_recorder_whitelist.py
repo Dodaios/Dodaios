@@ -7,6 +7,7 @@ from dodaios.core.events import (
     ErrorOccurred,
     IntentClassified,
     LatencySpan,
+    VoiceTranscriptUpdated,
 )
 from dodaios.sessions.recorder import _RAW_EVENT_KINDS, _payload_for
 
@@ -83,3 +84,17 @@ def test_payload_ignores_non_string_or_oversized_action():
     assert "action" not in p
     p2 = _payload_for(ActionProposed(tool_name="weird", args={"action": "x" * 500}))
     assert "action" not in p2
+
+
+def test_live_caption_display_translation_is_recorded_for_replay():
+    payload = _payload_for(VoiceTranscriptUpdated(
+        session_id="call",
+        segment_id="a1",
+        role="assistant",
+        text="Good morning!",
+        display_text="Bom dia!",
+        display_language="pt",
+    ))
+
+    assert payload["display_text"] == "Bom dia!"
+    assert payload["display_language"] == "pt"

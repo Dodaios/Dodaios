@@ -1,7 +1,8 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "@/App";
+import { useI18nStore } from "@/i18n";
 import { useEventStore } from "@/store/events";
 
 vi.mock("@/hooks/useWebSocket", () => ({ useWebSocket: () => undefined }));
@@ -71,6 +72,7 @@ vi.mock("@/components/onboarding/OnboardingGate", () => ({
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+  useI18nStore.getState().setSubtitle("same", { push: false });
   useEventStore.setState({
     activeSection: "chats",
     solo: false,
@@ -83,6 +85,22 @@ afterEach(() => {
 });
 
 describe("App shell", () => {
+  it("hydrates the subtitle language from the shell bootstrap", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      if (String(input).includes("/api/ui/bootstrap")) {
+        return {
+          ok: true,
+          json: async () => ({ subtitle_language: { language: "pt" } }),
+        };
+      }
+      return { ok: false, json: async () => ({}) };
+    }));
+
+    render(<App />);
+
+    await waitFor(() => expect(useI18nStore.getState().subtitle).toBe("pt"));
+  });
+
   it("keeps the main sidebar while Settings floats over the app", () => {
     render(<App />);
     expect(screen.getByTestId("sidebar")).toBeTruthy();

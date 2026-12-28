@@ -4446,12 +4446,18 @@
     "ui_hint": "Afeta todas as etiquetas, botões e mensagens da aplicação.",
     "reply_section": "Idioma de resposta",
     "reply_hint": "Em que idioma o {name} fala quando te responde. Nomes próprios, identificadores de código e termos técnicos ficam na forma original.",
+    "subtitle_section": "Idioma das legendas",
+    "subtitle_hint": "Idioma opcional para as legendas de voz ao vivo no ecrã, independente do idioma falado.",
     "stt_section": "Idioma de reconhecimento de voz",
     "stt_hint": "Em que idioma a tua voz é reconhecida e convertida em texto. Automático deteta-o por ti. Depois de alterar, termina qualquer chamada em curso; a seguinte usa o novo idioma.",
     "options": {
       "auto": {
         "label": "Automático",
         "description": "Acompanha o idioma que usares."
+      },
+      "same": {
+        "label": "Igual à voz",
+        "description": "Mostra as legendas ao vivo no idioma da resposta falada."
       },
       "en": {
         "label": "English (Inglês)",
@@ -4494,6 +4500,15 @@
       "en": "Reconhecer sempre a tua voz como inglês.",
       "de": "Reconhecer sempre a tua voz como alemão.",
       "es": "Reconhecer sempre a tua voz como espanhol."
+    },
+    "subtitle_options": {
+      "same": "Mostra as legendas no mesmo idioma da resposta falada.",
+      "en": "Traduz as legendas de voz ao vivo para inglês.",
+      "de": "Traduz as legendas de voz ao vivo para alemão.",
+      "es": "Traduz as legendas de voz ao vivo para espanhol.",
+      "pt": "Traduz as legendas de voz ao vivo para português.",
+      "fr": "Traduz as legendas de voz ao vivo para francês.",
+      "zh": "Traduz as legendas de voz ao vivo para chinês simplificado."
     }
   },
   "cli_connect_poller": {

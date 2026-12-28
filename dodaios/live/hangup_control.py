@@ -202,7 +202,9 @@ async def handle_live_transcript_event(
     )
     session._captions[role] = caption.text
     if session._bus is not None:
-        await session._bus.publish(display_caption(caption))
+        published = display_caption(caption)
+        await session._bus.publish(published)
+        session._observe_subtitle_caption(published)
     current = fragment.end_ms >= session._last_end[role]
     session._last_end[role] = max(session._last_end[role], fragment.end_ms)
     if role == "user" and current:

@@ -8,6 +8,8 @@ the session before the live archive arrived, and the call was stored empty.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from dodaios.core.bus import EventBus
@@ -168,5 +170,25 @@ async def test_captions_never_replace_an_authoritative_text(tmp_path) -> None:
 
         (turn,) = store.get_turns("call")
         assert turn.user_text == "The archived words."
+    finally:
+        store.close()
+
+@pytest.mark.asyncio
+async def test_live_caption_translation_reaches_the_raw_event_store(tmp_path) -> None:
+    store = SessionStore(tmp_path / "sessions.db")
+    store.open()
+    try:
+        bus = EventBus()
+        SessionRecorder(store).attach(bus)
+        await _start_call(bus, "call", "turn")
+        original = _caption("call", "u1", "user", " Hello", 100)
+        translated = replace(original, display_text=" Olá", display_language="pt", revision=2)
+        await bus.publish(original)
+        await bus.publish(translated)
+
+        captions = [row for row in store.get_events("call") if row.kind == "VoiceTranscriptUpdated"]
+        assert len(captions) == 2
+        assert captions[-1].payload["display_text"] == " Olá"
+        assert captions[-1].payload["display_language"] == "pt"
     finally:
         store.close()

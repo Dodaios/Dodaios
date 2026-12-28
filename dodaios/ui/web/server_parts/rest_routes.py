@@ -59,6 +59,7 @@ def _config_cache_key(cfg: Any) -> tuple[Any, ...]:
         getattr(getattr(cfg, "brain", None), "reply_language", None),
         getattr(getattr(cfg, "ui", None), "theme", None),
         getattr(getattr(cfg, "ui", None), "language", None),
+        getattr(getattr(cfg, "speech", None), "subtitle_language", None),
     )
 
 
@@ -200,7 +201,11 @@ def _collect_agent_status_io(
 
 def _bootstrap_static_sections(cfg: Any) -> dict[str, Any]:
     """Read disk-backed bootstrap sections, cached via SWR keyed on config file stat."""
-    from dodaios.core.config import load_config, resolve_config_path
+    from dodaios.core.config import (
+        SUBTITLE_LANGUAGE_CHOICES,
+        load_config,
+        resolve_config_path,
+    )
 
     cfg_path = resolve_config_path()
     try:
@@ -232,6 +237,11 @@ def _bootstrap_static_sections(cfg: Any) -> dict[str, Any]:
         ui_theme = str(getattr(getattr(live_cfg, "ui", None), "theme", "dark"))
         ui_lang = str(getattr(getattr(live_cfg, "ui", None), "language", "en"))
         cfg_reply_lang = str(getattr(getattr(live_cfg, "brain", None), "reply_language", "auto"))
+        subtitle_lang = str(
+            getattr(getattr(live_cfg, "speech", None), "subtitle_language", "same") or "same"
+        ).strip().lower().replace("_", "-").split("-", 1)[0]
+        if subtitle_lang not in SUBTITLE_LANGUAGE_CHOICES:
+            subtitle_lang = "same"
 
         try:
             from dodaios.core.locales import supported_ui_locales
@@ -262,6 +272,10 @@ def _bootstrap_static_sections(cfg: Any) -> dict[str, Any]:
             "ui_language": {"language": ui_lang, "options": ui_options},
             "cfg_reply_lang": cfg_reply_lang,
             "reply_options": reply_options,
+            "subtitle_language": {
+                "language": subtitle_lang,
+                "options": list(SUBTITLE_LANGUAGE_CHOICES),
+            },
             "onboarding_state": onboarding_state,
         }
 
@@ -283,6 +297,7 @@ def _bootstrap_config_and_settings(request: Request, cfg: Any) -> dict[str, Any]
         "appearance": cached["appearance"],
         "ui_language": cached["ui_language"],
         "reply_language": {"language": reply_lang, "options": cached["reply_options"]},
+        "subtitle_language": cached["subtitle_language"],
         "onboarding_state": cached["onboarding_state"],
     }
 

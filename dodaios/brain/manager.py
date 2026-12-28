@@ -5254,9 +5254,8 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             )
             return ()
 
-    # Pipeline-Adapter
     async def __call__(self, text: str) -> str:
-        return await self.generate(text)
+        return await self.generate(text, source_layer="speech.pipeline")
 
     async def generate_stream(
         self,
@@ -5326,6 +5325,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
                     on_progress=on_progress,
                     allow_voice_confirm=allow_voice_confirm,
                     conversation_id=conversation_id,
+                    source_layer="speech.pipeline",
                     consume_pending_voice_attachments=(
                         consume_pending_voice_attachments
                     ),

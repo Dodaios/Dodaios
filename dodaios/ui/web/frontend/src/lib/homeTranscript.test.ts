@@ -235,6 +235,25 @@ describe("transcriptFromMessages", () => {
     expect(lines.map((l) => l.ts)).toEqual([1_000, 2_000]);
   });
 
+  it("keeps a stored display caption beside its original words", () => {
+    const lines = transcriptFromMessages([
+      {
+        role: "assistant",
+        content: "Good morning!",
+        ts: 1_000,
+        displayText: "Bom dia!",
+        displayLanguage: "pt",
+      },
+    ]);
+
+    expect(lines[0]).toMatchObject({
+      who: "assistant",
+      text: "Good morning!",
+      displayText: "Bom dia!",
+      displayLanguage: "pt",
+    });
+  });
+
   it("lets live events append after the archive without joining old lines", () => {
     const seeded = transcriptFromMessages([
       { role: "user", content: "hello", ts: 1_000 },

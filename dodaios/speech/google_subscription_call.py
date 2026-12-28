@@ -28,6 +28,7 @@ from dodaios.speech.google_voice_tools import (
     ToolsUnavailableError,
     current_tools_fingerprint,
 )
+from dodaios.voice.subtitle_bridge import LiveSubtitleTranslationBridge
 
 log = logging.getLogger(__name__)
 #: Calls whose client is still hanging up; held so the task is not collected.
@@ -37,6 +38,23 @@ _LANGUAGE_WAIT_S = 1.5
 #: The client usually writes its record within ~2 s after hang-up. Waiting much
 #: longer blocks immediate dictation handover even after the microphone is closed.
 _RECORD_WAIT_S = 2.5
+
+
+def _start_subtitle_bridge(pipe: Any, captions: CallCaptions) -> LiveSubtitleTranslationBridge | None:
+    if getattr(pipe, "_bus", None) is None:
+        return None
+    bridge = LiveSubtitleTranslationBridge(
+        pipe._config,
+        attach=captions.attach_display_translation,
+        publish=pipe._publish_event,
+    )
+    captions.set_subtitle_observer(bridge.observe)
+    return bridge
+
+
+async def _close_subtitle_bridge(bridge: LiveSubtitleTranslationBridge | None) -> None:
+    if bridge is not None:
+        await bridge.aclose()
 
 
 def _closed(task: asyncio.Task[None]) -> None:
@@ -276,6 +294,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
     #: What the client's status row said last, whether or not it was passed on.
     row = "listening"
     captions = CallCaptions(pipe._publish_event, call_id)
+    subtitle_bridge = _start_subtitle_bridge(pipe, captions)
     hangup = GoogleCallHangup(pipe, captions, language)
 
     async def words(heard: str, line: str, answer: str) -> None:
@@ -506,5 +525,6 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
         else:
             await asyncio.gather(call, return_exceptions=True)
         await asyncio.gather(stop, voice_stop, lost, return_exceptions=True)
+        await _close_subtitle_bridge(subtitle_bridge)
         media.forget(pipe._bus)
     return reason

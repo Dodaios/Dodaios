@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { RotateCw, X } from "lucide-react";
 
 import { Sidebar } from "@/components/layout/Sidebar";
+import { useRestartApp } from "@/hooks/useRestartApp";
 import { useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 
 const MOBILE_QUERY = "(max-width: 767px)";
 const FOCUSABLE =
@@ -41,11 +43,20 @@ export function MobileNavDrawer({
 }) {
   const t = useT();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const {
+    restart,
+    restarting,
+    confirmArmed,
+    cancelConfirm,
+    forceArmed,
+    buttonLabel: restartLabel,
+  } = useRestartApp({ confirmBeforeRestart: true });
 
   const closeAndRestore = useCallback(() => {
+    cancelConfirm();
     onClose();
     requestAnimationFrame(() => returnFocusTo?.current?.focus());
-  }, [onClose, returnFocusTo]);
+  }, [cancelConfirm, onClose, returnFocusTo]);
 
   useEffect(() => {
     if (!open) return;
@@ -91,7 +102,27 @@ export function MobileNavDrawer({
         aria-label={t("topbar.sidebar_show")}
         className="relative flex h-full w-[min(360px,calc(100vw-24px))] flex-col overflow-hidden bg-background shadow-xl"
       >
-        <div className="flex h-12 shrink-0 items-center justify-end border-b border-border px-2">
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-2">
+          <button
+            type="button"
+            data-testid="mobile-navigation-restart"
+            data-armed={confirmArmed || forceArmed ? "true" : "false"}
+            aria-pressed={confirmArmed || forceArmed}
+            aria-label={restartLabel}
+            title={t("topbar.restart_hint")}
+            disabled={restarting}
+            onClick={() => void restart({ failureMessage: t("topbar.restart_failed") })}
+            className={cn(
+              "inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+              confirmArmed || forceArmed
+                ? "bg-destructive/15 text-destructive ring-1 ring-inset ring-destructive/40"
+                : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+            )}
+          >
+            <RotateCw className={cn("h-3.5 w-3.5 shrink-0", restarting && "animate-spin")} aria-hidden />
+            <span>{restartLabel}</span>
+          </button>
           <button
             type="button"
             data-testid="mobile-navigation-close"

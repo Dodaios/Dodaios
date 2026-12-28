@@ -2772,3 +2772,16 @@ textarea:not(:focus)::selection {
 .thread-title-caret-done {
   opacity: 0;
 }
+
+/* Mobile responsive shell: keep text-entry controls at >= 16px on narrow
+   viewports (<= 767px, matching MobileNavDrawer) so iOS Safari never triggers
+   automatic focus zoom when tapping composers, search fields or selects. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="hidden"]),
+  textarea,
+  select,
+  [contenteditable="true"],
+  [contenteditable="true"][role="textbox"] {
+    font-size: 16px;
+  }
+}

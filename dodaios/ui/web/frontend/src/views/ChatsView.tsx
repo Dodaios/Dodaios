@@ -444,6 +444,10 @@ function MessageBubble({ message }: { message: ChatMessage }) {
   const isUser = message.role === "user";
   const isSystem = message.role === "system";
   const isPreamble = message.role === "preamble";
+  const secondarySubtitle =
+    message.displayText && message.displayText.trim() && message.displayText.trim() !== message.content.trim()
+      ? message.displayText.trim()
+      : null;
   // Finished reasoning trace for this reply (assistant messages only) —
   // renders as the collapsible "Thought for Xs" disclosure above the text.
   const trace = useEventStore((s) => s.thinkingTraces[message.id]);
@@ -487,6 +491,18 @@ function MessageBubble({ message }: { message: ChatMessage }) {
       >
         {!isUser && trace && <ThoughtTraceDisclosure trace={trace} />}
         <div className="whitespace-pre-wrap">{message.content}</div>
+        {secondarySubtitle && (
+          <p
+            data-testid="transcript-subtitle"
+            lang={message.displayLanguage || undefined}
+            className={cn(
+              "mt-1 border-t pt-1 text-sm",
+              isUser ? "border-current/20 opacity-80" : "border-border/50 text-muted-foreground",
+            )}
+          >
+            {secondarySubtitle}
+          </p>
+        )}
       </div>
     </div>
   );

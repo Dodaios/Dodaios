@@ -151,6 +151,8 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
                 key={m.id}
                 who={m.who === "user" ? t("home.transcript_you") : assistantName}
                 text={m.text}
+                displayText={m.displayText}
+                displayLanguage={m.displayLanguage}
                 attachments={m.attachments}
                 lineId={m.id}
                 user={m.who === "user"}
@@ -201,6 +203,8 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
 export function TranscriptLine({
   who,
   text,
+  displayText,
+  displayLanguage,
   user,
   live = false,
   playbackEligible = false,
@@ -210,6 +214,8 @@ export function TranscriptLine({
 }: {
   who: string;
   text: string;
+  displayText?: string;
+  displayLanguage?: string;
   user: boolean;
   live?: boolean;
   playbackEligible?: boolean;
@@ -219,6 +225,10 @@ export function TranscriptLine({
 }) {
   const spoken = useSpokenCursor(text, !user && playbackEligible, lineId) ?? estimatedSpokenChars ?? null;
   const reading = !user && spoken !== null;
+  const secondarySubtitle =
+    displayText && displayText.trim() && displayText.trim() !== text.trim()
+      ? displayText.trim()
+      : null;
   return (
     <div
       className={cn("flex", user ? "justify-end" : "justify-start")}
@@ -245,6 +255,15 @@ export function TranscriptLine({
           </>
         ) : (
           text
+        )}
+        {secondarySubtitle && (
+          <p
+            data-testid="transcript-subtitle"
+            lang={displayLanguage || undefined}
+            className="mt-1 border-t border-border/50 pt-1 text-sm text-muted-foreground not-italic"
+          >
+            {secondarySubtitle}
+          </p>
         )}
         {user && attachments.length > 0 && (
           <Suspense fallback={null}>

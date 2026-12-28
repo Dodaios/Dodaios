@@ -28,10 +28,22 @@ export default function CallTranscriptWindow({ callId }: { callId?: string }) {
             : !messages.length ? <p>{t("home.call.no_words")}</p> : null}
           {messages.map((message, i) => {
             const user = message.role === "user";
+            const subtitle = message.display_text?.trim() && message.display_text.trim() !== message.text.trim()
+              ? message.display_text.trim()
+              : null;
             return <p key={i} data-speaker={message.role}
               className={`w-fit max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed [overflow-wrap:anywhere] ${user
                 ? "self-end rounded-br-md bg-blue-800 text-white" : "self-start rounded-bl-md bg-secondary text-foreground"}`}>
               <span className="sr-only">{user ? t("home.transcript_you") : t("sessions_view.assistant")} </span>{message.text}
+              {subtitle && (
+                <span
+                  data-testid="transcript-subtitle"
+                  lang={message.display_language || undefined}
+                  className={`mt-1 block border-t pt-1 text-sm ${user ? "border-white/20 text-white/75" : "border-border/50 text-muted-foreground"}`}
+                >
+                  {subtitle}
+                </span>
+              )}
             </p>;
           })}
         </div>

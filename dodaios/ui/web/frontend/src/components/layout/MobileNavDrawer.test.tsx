@@ -60,4 +60,26 @@ describe("MobileNavDrawer", () => {
     fireEvent.click(button);
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
+
+  it("guards restart in the mobile drawer behind a two-tap confirmation without closing the drawer", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }) as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const onClose = vi.fn();
+      render(<MobileNavDrawer open onClose={onClose} />);
+      const restartBtn = screen.getByTestId("mobile-navigation-restart");
+
+      expect(restartBtn.dataset.armed).toBe("false");
+      fireEvent.click(restartBtn);
+      expect(restartBtn.dataset.armed).toBe("true");
+      expect(onClose).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      fireEvent.click(restartBtn);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith("/api/settings/restart-app", { method: "POST" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

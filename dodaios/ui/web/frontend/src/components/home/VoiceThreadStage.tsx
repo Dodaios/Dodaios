@@ -152,6 +152,10 @@ function SpokenTurn({ message }: { message: ChatMessage }) {
   const assistantName = useEventStore((s) => s.assistantName);
   const trace = useEventStore((s) => s.thinkingTraces[message.id]);
   const isUser = message.role === "user";
+  const secondarySubtitle =
+    message.displayText && message.displayText.trim() && message.displayText.trim() !== message.content.trim()
+      ? message.displayText.trim()
+      : null;
 
   if (message.role === "system") {
     return (
@@ -179,6 +183,18 @@ function SpokenTurn({ message }: { message: ChatMessage }) {
         )}
         {!isUser && trace && <ThoughtTraceDisclosure trace={trace} />}
         {isUser ? <div className="whitespace-pre-wrap">{message.content}</div> : <ChatMarkdown text={message.content} className="prose prose-sm mt-1.5 max-w-none dark:prose-invert" />}
+        {secondarySubtitle && (
+          <p
+            data-testid="transcript-subtitle"
+            lang={message.displayLanguage || undefined}
+            className={cn(
+              "mt-1 border-t pt-1 text-sm",
+              isUser ? "border-current/20 opacity-80" : "border-border/50 text-muted-foreground",
+            )}
+          >
+            {secondarySubtitle}
+          </p>
+        )}
         {isUser && <MessageAttachments files={message.attachments ?? []} />}
       </div>
     </div>

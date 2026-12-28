@@ -4446,12 +4446,18 @@
     "ui_hint": "Affects every label, button and message in the app.",
     "reply_section": "Reply Language",
     "reply_hint": "Which language {name} speaks when answering you. Proper names, code identifiers and technical terms stay in their original form.",
+    "subtitle_section": "Subtitle Language",
+    "subtitle_hint": "Optional language for on-screen live voice captions, independent of the spoken reply language.",
     "stt_section": "Voice Recognition Language",
     "stt_hint": "Which language your spoken voice is recognised and turned into text. Automatic detects it for you. After changing this, end any running call; the next one uses the new language.",
     "options": {
       "auto": {
         "label": "Automatic",
         "description": "Match whichever language you use."
+      },
+      "same": {
+        "label": "Same as voice",
+        "description": "Show live captions in the spoken reply language."
       },
       "en": {
         "label": "English",
@@ -4494,6 +4500,15 @@
       "en": "Always recognise your voice as English.",
       "de": "Always recognise your voice as German.",
       "es": "Always recognise your voice as Spanish."
+    },
+    "subtitle_options": {
+      "same": "Show captions in the same language as the spoken reply.",
+      "en": "Translate live voice captions into English.",
+      "de": "Translate live voice captions into German.",
+      "es": "Translate live voice captions into Spanish.",
+      "pt": "Translate live voice captions into Portuguese.",
+      "fr": "Translate live voice captions into French.",
+      "zh": "Translate live voice captions into Simplified Chinese."
     }
   },
   "cli_connect_poller": {

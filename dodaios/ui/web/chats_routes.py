@@ -80,6 +80,8 @@ class ChatTurn(BaseModel):
     text: str
     ts_ms: int = 0
     attachments: list[dict[str, Any]] = Field(default_factory=list)
+    display_text: str | None = None
+    display_language: str | None = None
     # The reasoning trace behind an assistant reply — the event list
     # ``dodaios.state.turn_trace`` stores (``{started_ms, ended_ms, events}``),
     # replayed by the UI into the "Thought for Ns" steps. None for user and
@@ -308,6 +310,8 @@ def _live_voice_messages(events: list[Any]) -> list[ChatTurn]:
         segments[segment_id] = {
             "attachments": payload.get("attachments") or (previous or {}).get("attachments", []),
             "role": role, "text": str(payload.get("text", "")), "revision": revision,
+            "display_text": payload.get("display_text"),
+            "display_language": payload.get("display_language"),
             "start": previous["start"] if previous else event.ts_ms,
             "end": event.ts_ms, "audio_start": int(payload.get("start_ms", 0)),
         }
@@ -337,6 +341,7 @@ def _live_voice_messages(events: list[Any]) -> list[ChatTurn]:
         messages.append(ChatTurn(
             role=item["role"], text=item["text"], ts_ms=item["start"], trace=trace,
             attachments=item["attachments"],
+            display_text=item["display_text"], display_language=item["display_language"],
         ))
     return messages
 
