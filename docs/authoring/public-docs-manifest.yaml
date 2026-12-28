@@ -65,8 +65,10 @@ pages:
     file: docs/product/start-here/first-run-setup.md
     title: Complete First-Run Setup
     diataxis: tutorial
-    summary: Your pet explains the app, then you add one key, connect a subscription, choose voice activation and try ten first steps.
+    summary: Connect detected coding CLIs, an API key, or local Ollama in under a minute, then enter your workspace with optional voice and tour.
     authoritative_sources:
+      - dodaios/ui/web/frontend/src/components/onboarding/setup/ConnectStep.tsx
+      - dodaios/ui/web/frontend/src/components/onboarding/setup/SetupWizard.tsx
       - dodaios/ui/web/frontend/src/components/onboarding/setup/SetupTour.tsx
       - dodaios/ui/web/frontend/src/components/onboarding/setup/setupSteps.ts
       - dodaios/ui/web/frontend/src/components/onboarding/tour/tourSteps.ts

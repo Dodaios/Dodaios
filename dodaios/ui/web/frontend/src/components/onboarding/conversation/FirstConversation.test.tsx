@@ -133,6 +133,18 @@ describe("FirstConversation", () => {
     );
   });
 
+  it("lets a user jump straight to the Agentic IDE without blocking", async () => {
+    useEventStore.setState({ activeSection: "chats" });
+    renderIt();
+    await screen.findByTestId("first-conversation-hello");
+    fireEvent.click(screen.getByTestId("first-conversation-open-ide"));
+    expect(screen.queryByTestId("first-conversation")).toBeNull();
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+    await waitFor(() =>
+      expect(posted("/api/onboarding/first-conversation")[0]?.body).toEqual({ outcome: "skipped" }),
+    );
+  });
+
   it("shows the GitHub device user code during onboarding and pre-warms on hover", async () => {
     const child = {
       closed: false,

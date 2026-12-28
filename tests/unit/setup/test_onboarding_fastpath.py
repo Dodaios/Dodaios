@@ -86,10 +86,18 @@ async def test_complete_persists_and_next_state_is_completed(tmp_path: Path) -> 
     fp._STATE_PATH_OVERRIDE = tmp_path / "setup_state.json"
     try:
         sent, send = _collector()
-        await fp.handle(_scope("POST", "/api/onboarding/complete"), _receive_empty, send)
+        body = json.dumps({"restart_required": False}).encode("utf-8")
+
+        async def receive() -> dict:
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await fp.handle(_scope("POST", "/api/onboarding/complete"), receive, send)
+        assert sent[0]["status"] == 200
+        assert _body_json(sent) == {"ok": True, "restarting": False}
         sent2, send2 = _collector()
         await fp.handle(_scope("GET", "/api/onboarding/state"), _receive_empty, send2)
         assert _body_json(sent2)["completed"] is True
+        assert _body_json(sent2)["steps"] == ["connect", "voice", "tour"]
     finally:
         fp._STATE_PATH_OVERRIDE = None
 
