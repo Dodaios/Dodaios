@@ -18,19 +18,17 @@ logger = logging.getLogger(__name__)
 CURRENT_TERMS_VERSION = "1.1"
 
 # Canonical step order — must match SETUP_STEP_IDS in the frontend
-# (components/onboarding/setup/setupSteps.ts). Setup is one window with three
-# steps — the assistant's name (which is its wake word), connecting an AI
-# (subscriptions and an API key), and how the user talks to it — followed by
-# "tour": the user's pet walks the real app and explains each section. The
-# walk is one persisted step; onboarding completes, with its one unconditional
-# fresh restart (onboarding_routes._schedule_fresh_restart), when it ends, so
-# the wake-word and macOS permission changes made during setup take effect.
+# (components/onboarding/setup/setupSteps.ts). Setup opens directly on
+# "connect" (the assistant defaults to "Dodaios" and stays editable in
+# Settings), with optional "voice" configuration and an optional "tour" walk
+# through the real app. Fast-track completion skips the forced tour and only
+# schedules a fresh restart (onboarding_routes._schedule_fresh_restart) when a
+# restart-requiring setting such as wake-word activation or UI language changed.
 # There is NO permissions step (just-in-time permissions, AP-35): nothing asks
 # macOS for anything during first run except where a switch IS the gesture.
-# A stored legacy step id (e.g. "permissions") resumes at "name" (frontend
-# ``resumeStep``); the backend never validates the stored id.
+# A stored legacy step id (e.g. "name", "permissions") resumes at "connect"
+# (frontend ``resumeStep``); the backend never validates the stored id.
 ONBOARDING_STEPS: list[str] = [
-    "name",
     "connect",
     "voice",
     "tour",
