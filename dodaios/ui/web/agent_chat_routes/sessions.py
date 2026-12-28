@@ -18,6 +18,7 @@ from dodaios.agent_chat.permissions import (
     permission_modes,
 )
 from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+from dodaios.agent_chat.runner_cli.titles import AUTO_NATIVE_TITLE_AGENTS
 from dodaios.agent_chat.thread_state import ThreadStates
 from dodaios.agentic_ide import thread_finder
 from dodaios.ui.web import agent_chat_routes as _r
@@ -129,11 +130,9 @@ _CLI_TITLE_IMPL = _cli_title
 
 
 #: Coding agents whose CLI (or native title hook) generates a native session title automatically.
-#: Runners outside this set (e.g. DeepSeek Harness, Kimi headless, custom CLIs, API providers)
-#: never show a prolonged pending-title skeleton while running.
-_AUTO_NATIVE_TITLE_AGENTS: frozenset[str] = frozenset(
-    {"claude", "glm", "codex", "grok-build", "opencode", "antigravity", "cursor", "devin"}
-)
+#: Runners outside this set (e.g. DeepSeek Harness, Kimi headless, Antigravity print mode,
+#: custom CLIs, API providers) never show a prolonged pending-title skeleton while running.
+_AUTO_NATIVE_TITLE_AGENTS: frozenset[str] = AUTO_NATIVE_TITLE_AGENTS
 
 
 def _provider_generates_native_title(provider: str) -> bool:
@@ -147,7 +146,9 @@ def _title_pending(svc: Any, session: Any, *, cli_title: str, running: bool) -> 
     """Whether a coding thread is still waiting for its coding CLI to generate a title."""
     if session.surface != "agent" or cli_title:
         return False
-    if int(getattr(session, "message_count", 0) or 0) <= 0:
+    # Only a brand-new opening turn hides its provisional preview behind a skeleton;
+    # resumed threads already carry a visible title and must never blank out mid-turn.
+    if int(getattr(session, "message_count", 0) or 0) != 1:
         return False
     # Cloud sessions may stay active at a prompt indefinitely. Keep the
     # stored title visible until the remote service supplies a native one.
@@ -155,11 +156,11 @@ def _title_pending(svc: Any, session: Any, *, cli_title: str, running: bool) -> 
         return False
     from dodaios.agent_chat.runner_cli import titles as _cli_titles
 
+    if _cli_titles.is_title_settled(session.session_id):
+        return False
     in_flight = _cli_titles.is_title_pending(session.session_id)
     if not in_flight:
         if not running:
-            return False
-        if _cli_titles.is_title_settled(session.session_id):
             return False
         if not _provider_generates_native_title(str(getattr(session, "provider", "") or "")):
             return False

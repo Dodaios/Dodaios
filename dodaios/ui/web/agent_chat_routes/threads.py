@@ -572,6 +572,9 @@ def _carry_conversations(
         fields["vendor_session"], fields["account_id"] = svc.store.switch_conversation(
             before.session_id, target_provider, account_id=explicit_account
         )
+        existing_cli_title = str(getattr(before, "cli_title", "") or "")
+        if not fields["vendor_session"] and existing_cli_title and "title" not in fields:
+            fields["cli_title"] = existing_cli_title
 
 
 def _apply_computer_patch(
@@ -659,6 +662,9 @@ def _reset_acp_vendor_on_model_change(
 
         if supports_acp_runner(runner):
             fields["vendor_session"] = ""
+            existing_cli_title = str(getattr(current, "cli_title", "") or "")
+            if existing_cli_title and "title" not in fields:
+                fields["cli_title"] = existing_cli_title
 
 
 async def _announce_move(

@@ -831,7 +831,9 @@ class AgentChatStore(
         updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
         if not updates:
             return self.get_session(session_id)
-        if "title" in updates or updates.get("vendor_session") == "":
+        if "title" in updates or (
+            updates.get("vendor_session") == "" and "cli_title" not in updates
+        ):
             updates["cli_title"] = ""
         updates["updated_ms"] = now_ms()
         with self._lock:

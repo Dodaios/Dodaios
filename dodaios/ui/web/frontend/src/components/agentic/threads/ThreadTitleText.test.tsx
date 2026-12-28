@@ -87,6 +87,13 @@ describe("ThreadTitleText and threadTitleReveal", () => {
     expect(
       isThreadTitlePending(makeSession({ title_pending: true, cli_title: "Named Thread" })),
     ).toBe(false);
+    // Resumed multi-turn threads keep their visible title instead of flashing a skeleton.
+    expect(
+      isThreadTitlePending(makeSession({ title_pending: true, running: true, message_count: 20 })),
+    ).toBe(false);
+    expect(
+      isThreadTitlePending(makeSession({ title_pending: undefined, running: true, message_count: 38 })),
+    ).toBe(false);
   });
 
   it("does not trigger typewriter animation on initial mount for already-named threads", () => {

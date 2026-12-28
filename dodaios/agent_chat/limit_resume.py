@@ -743,14 +743,16 @@ async def _reseat(
     vendor_session, held_account = await asyncio.to_thread(
         store.switch_conversation, session_id, provider, account_id or None
     )
-    await asyncio.to_thread(
-        store.update_session,
-        session_id,
-        provider=provider,
-        model=model,
-        vendor_session=vendor_session,
-        account_id=held_account or account_id,
-    )
+    existing_cli_title = str(getattr(session, "cli_title", "") or "")
+    update_kwargs: dict[str, Any] = {
+        "provider": provider,
+        "model": model,
+        "vendor_session": vendor_session,
+        "account_id": held_account or account_id,
+    }
+    if not vendor_session and existing_cli_title:
+        update_kwargs["cli_title"] = existing_cli_title
+    await asyncio.to_thread(store.update_session, session_id, **update_kwargs)
     await service._emit(
         session_id,
         make_event(

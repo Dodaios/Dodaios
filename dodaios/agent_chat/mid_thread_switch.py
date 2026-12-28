@@ -197,6 +197,55 @@ def switch_session_runner(
     return result
 
 
+def _switch_update_fields(
+    session: Any,
+    *,
+    from_provider: str,
+    to_provider: str,
+    to_model: str,
+    to_runtime: str,
+    permission: str,
+    build: str,
+    cross_family: bool,
+    active_turn_id: str,
+    pending_handover: str,
+) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "provider": to_provider,
+        "model": to_model,
+        "runtime": to_runtime,
+        "permission_mode": permission,
+        "build_mode": build,
+    }
+    if not cross_family:
+        return fields
+    fields["vendor_session"] = ""
+    existing_cli_title = str(getattr(session, "cli_title", "") or "")
+    if existing_cli_title:
+        fields["cli_title"] = existing_cli_title
+    # A live failover consumes this packet immediately. Only an idle
+    # switch needs to keep it for the next turn.
+    fields["pending_handover"] = "" if active_turn_id else pending_handover
+    if to_provider != from_provider:
+        fields["account_id"] = ""
+    return fields
+
+
+def _switch_session_patch(updated: Any, *, cross_family: bool) -> dict[str, Any]:
+    patch: dict[str, Any] = {
+        "provider": updated.provider,
+        "model": updated.model,
+        "runtime": updated.runtime,
+        "permission_mode": updated.permission_mode,
+        "build_mode": updated.build_mode,
+    }
+    if cross_family:
+        patch["vendor_session"] = ""
+        if updated.cli_title:
+            patch["cli_title"] = updated.cli_title
+    return patch
+
+
 def switch_session_runner_internal(
     store: Any,
     session_id: str,
@@ -254,20 +303,18 @@ def switch_session_runner_internal(
             pending_handover = packet.block
 
     permission, build = carried_permissions(session, from_runner, to_runner)
-    fields: dict[str, Any] = {
-        "provider": to_provider,
-        "model": to_model,
-        "runtime": to_runtime,
-        "permission_mode": permission,
-        "build_mode": build,
-    }
-    if cross_family:
-        fields["vendor_session"] = ""
-        # A live failover consumes this packet immediately. Only an idle
-        # switch needs to keep it for the next turn.
-        fields["pending_handover"] = "" if active_turn_id else pending_handover
-        if to_provider != from_provider:
-            fields["account_id"] = ""
+    fields = _switch_update_fields(
+        session,
+        from_provider=from_provider,
+        to_provider=to_provider,
+        to_model=to_model,
+        to_runtime=to_runtime,
+        permission=permission,
+        build=build,
+        cross_family=cross_family,
+        active_turn_id=active_turn_id,
+        pending_handover=pending_handover,
+    )
 
     updated = store.update_session(session_id, **fields)
     if updated is None:
@@ -279,16 +326,7 @@ def switch_session_runner_internal(
         else:
             store.append_event(session_id, event)
 
-    session_patch = {
-        "provider": updated.provider,
-        "model": updated.model,
-        "runtime": updated.runtime,
-        "permission_mode": updated.permission_mode,
-        "build_mode": updated.build_mode,
-    }
-    if cross_family:
-        session_patch["vendor_session"] = ""
-    _emit(make_event("session_updated", session_patch))
+    _emit(make_event("session_updated", _switch_session_patch(updated, cross_family=cross_family)))
 
     switch_payload: dict[str, Any] = {
         "from_runner": from_runner,

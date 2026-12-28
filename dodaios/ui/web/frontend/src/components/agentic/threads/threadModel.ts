@@ -80,8 +80,9 @@ export function isThreadTitlePending(
 ): boolean {
   if (!session) return false;
   if (session.cli_title?.trim()) return false;
+  if (session.message_count > 1) return false;
   if (typeof session.title_pending === "boolean") return session.title_pending;
-  return Boolean(session.running && session.message_count > 0);
+  return Boolean(session.running && session.message_count === 1);
 }
 
 const GITHUB_ITEM = /\bhttps?:\/\/(?:www\.)?github\.com\/[\w.-]+\/[\w.-]+\/(issues|pull)\/(\d+)\S*/gi;

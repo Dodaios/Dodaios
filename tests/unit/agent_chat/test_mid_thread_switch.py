@@ -77,6 +77,7 @@ def test_cross_family_switch_preserves_session_clears_vendor_and_builds_handover
         surface="agent",
     )
     svc.store.update_session(session.session_id, vendor_session="codex-native-123")
+    svc.store.set_cli_title(session.session_id, "JWT Refresh Investigation")
     _seed_conversation(
         svc,
         session.session_id,
@@ -110,9 +111,12 @@ def test_cross_family_switch_preserves_session_clears_vendor_and_builds_handover
     assert reloaded.provider == "antigravity"
     assert reloaded.model == "gemini-3-pro"
     assert reloaded.vendor_session == ""
+    assert reloaded.cli_title == "JWT Refresh Investigation"
     assert reloaded.pending_handover == result.pending_handover
 
     events = svc.store.list_events(session.session_id)
+    session_updates = [ev for ev in events if ev["kind"] == "session_updated"]
+    assert session_updates[-1]["payload"]["cli_title"] == "JWT Refresh Investigation"
     switched = [ev for ev in events if ev["kind"] == RUNNER_SWITCHED_EVENT]
     assert len(switched) == 1
     assert switched[0]["payload"]["from_runner"] == "codex-cli"
