@@ -37,7 +37,6 @@
     "dodaios/ui/web/frontend/src/components/nodes/editors/slides/index.tsx": 1687,
     "dodaios/ui/web/frontend/src/components/nodes/whiteboard/WhiteboardEditor.tsx": 1188,
     "dodaios/ui/web/frontend/src/components/society/chat/AgentChatPanel.tsx": 1761,
-    "dodaios/ui/web/frontend/src/components/society/world/islandLayout.ts": 2490,
     "dodaios/ui/web/frontend/src/hooks/useProviders.ts": 2053,
     "dodaios/ui/web/frontend/src/lib/agentChatApi.ts": 1094,
     "dodaios/ui/web/frontend/src/lib/agenticIdeApi.ts": 2211,

@@ -600,9 +600,7 @@ def _posts_result(tags: tuple[str, ...]) -> bool:
     with the task. Not for a ritual's preparation: what it gathered is kept
     back until the person starts the ritual (``rituals.prepare.after_run``).
     Not for a routine whose update lands elsewhere: a living
-    page's refresh and a kept-current node's show it on the page, a team
-    check-in's work shows in the team's reports (its "nothing is needed"
-    every interval would only be noise), and a trigger's preparation hands
+    page's refresh and a kept-current node's show it on the page, and a trigger's preparation hands
     its answer back to the code that asked for it. Every other routine posts,
     a scheduled skill (``skill-cron:``) and a quiet lead routine included:
     quiet only means no start card. Comments worked into a node post too:
@@ -614,11 +612,9 @@ def _posts_result(tags: tuple[str, ...]) -> bool:
     from dodaios.rituals.prepare import ritual_id_of
     from dodaios.standing_tasks.service import standing_id_of
 
-    from .team_lead import CHECKIN_TAG
-
     if standing_id_of(tags) or ritual_id_of(tags):
         return False
-    elsewhere = (PAGE_PREFIX, NODE_PREFIX, CHECKIN_TAG)
+    elsewhere = (PAGE_PREFIX, NODE_PREFIX)
     return not any(
         str(tag) == _PREPARE_TAG or str(tag).startswith(elsewhere) for tag in tags
     )

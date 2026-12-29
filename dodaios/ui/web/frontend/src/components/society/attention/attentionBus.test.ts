@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useEventStore } from "@/store/events";
-import { useAgentNavigation } from "@/views/society/agentNavigation";
 
 import { currentFocus, onAgentAttention, presentAttention } from "./attentionBus";
 import { applyTitleBadge, resetAttentionStore, useAttentionStore } from "./attentionStore";
@@ -17,7 +16,6 @@ beforeEach(() => {
   resetAttentionStore();
   resetNotificationPrefs();
   useEventStore.setState({ toasts: [], activeSection: "skills" });
-  useAgentNavigation.setState({ request: null, onScreen: null });
   document.title = "Dodaios";
   queryClient.invalidateQueries.mockClear();
 });
@@ -80,9 +78,8 @@ describe("presentAttention", () => {
 
   it("stays silent while the person looks at that agent", () => {
     focusApp(true);
-    useEventStore.setState({ activeSection: "agents" });
-    useAgentNavigation.setState({ onScreen: { agentId: "scout" } });
-    expect(presentAttention(NEEDS)).toBe("looking");
+    useEventStore.setState({ activeSection: "chats" });
+    expect(presentAttention({ ...NEEDS, agent_id: "jarvis" })).toBe("looking");
     expect(useEventStore.getState().toasts).toHaveLength(0);
   });
 
@@ -135,14 +132,11 @@ describe("presentAttention", () => {
 });
 
 describe("focus report", () => {
-  it("names the agent on screen, and the lead on the front-page chat", () => {
+  it("names the lead on the front-page chat and nobody elsewhere", () => {
     focusApp(true);
     useNotificationPrefs.setState({ muted: ["quiet"] });
-    useEventStore.setState({ activeSection: "agents" });
-    useAgentNavigation.setState({ onScreen: { agentId: "scout" } });
-    expect(currentFocus()).toEqual({ agentId: "scout", sessionId: "", appFocused: true, muted: ["quiet"] });
     useEventStore.setState({ activeSection: "chats" });
-    expect(currentFocus().agentId).toBe("jarvis");
+    expect(currentFocus()).toEqual({ agentId: "jarvis", sessionId: "", appFocused: true, muted: ["quiet"] });
     useEventStore.setState({ activeSection: "skills" });
     expect(currentFocus().agentId).toBe("");
   });

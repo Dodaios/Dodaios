@@ -19,7 +19,6 @@ export interface EventTopicSlots {
   lastVoiceSessionEvent: EventItem | null;
   lastBrowserVoiceEvent: EventItem | null;
   lastAppshotTakenEvent: EventItem | null;
-  lastSocietyTeamEvent: EventItem | null;
 }
 
 export const EMPTY_EVENT_TOPIC_SLOTS: EventTopicSlots = {
@@ -27,7 +26,6 @@ export const EMPTY_EVENT_TOPIC_SLOTS: EventTopicSlots = {
   lastVoiceSessionEvent: null,
   lastBrowserVoiceEvent: null,
   lastAppshotTakenEvent: null,
-  lastSocietyTeamEvent: null,
 };
 
 const VOICE_RUNTIME_EVENT_NAMES = new Set([
@@ -57,8 +55,6 @@ export function applyEventTopicPatch<T extends Partial<EventTopicSlots>>(
     patch.lastBrowserVoiceEvent = event;
   } else if (name === "AppshotTaken") {
     patch.lastAppshotTakenEvent = event;
-  } else if (name === "SocietyTeamChanged") {
-    patch.lastSocietyTeamEvent = event;
   }
   return patch;
 }
@@ -70,7 +66,6 @@ export function deriveEventTopicSlots(events: readonly EventItem[]): EventTopicS
     lastVoiceSessionEvent: events.find((e) => VOICE_SESSION_EVENT_NAMES.has(e.name)) ?? null,
     lastBrowserVoiceEvent: events.find((e) => e.name === "BrowserVoiceRequested") ?? null,
     lastAppshotTakenEvent: events.find((e) => e.name === "AppshotTaken") ?? null,
-    lastSocietyTeamEvent: events.find((e) => e.name === "SocietyTeamChanged") ?? null,
   };
 }
 
@@ -85,7 +80,6 @@ export function needsTopicSlotSync(
     !("lastVoiceRuntimeEvent" in obj) &&
     !("lastVoiceSessionEvent" in obj) &&
     !("lastBrowserVoiceEvent" in obj) &&
-    !("lastAppshotTakenEvent" in obj) &&
-    !("lastSocietyTeamEvent" in obj)
+    !("lastAppshotTakenEvent" in obj)
   );
 }

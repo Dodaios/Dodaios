@@ -70,7 +70,6 @@ from .roster import (
 from .routine_runner import is_routine_session
 from .runtime import current_runtime
 from .share_tool import ShareTemplateTool
-from .team_tools import team_lead_tools
 
 log = logging.getLogger(__name__)
 
@@ -361,8 +360,6 @@ def society_tools(cfg: Any, brain: Any, session: Any) -> dict[str, Tool]:
     from dodaios.plugins.tool.thread_tools import SocietyHandbackEventTool
 
     tools[SocietyHandbackEventTool.name] = cast(Tool, SocietyHandbackEventTool())
-    # A team's lead plans, assigns and reports with three more tools.
-    tools.update(cast(dict[str, Tool], team_lead_tools(rt, agent_id)))
     if agent_id == LEAD_AGENT_ID:
         # A standing-task run is a lead routine and reports through this tool; a check
         # or a trigger may propose one. The lead's chat gets it from the tool gateway.
@@ -1062,9 +1059,6 @@ async def society_system_extra(cfg: Any, brain: Any, session: Any) -> str:
             "\nThis is an unattended routine run: society_request_credential is unavailable; name "
             "any missing credential in your result."
         )
-    team = rt.team_leads.briefing(agent.agent_id)
-    if team:
-        context += "\n\n" + team
     # A routine has no Connect card to offer (society_tools), so it hears no offer.
     routine = is_routine_session(str(getattr(session, "session_id", "") or ""))
     unconnected = [] if routine else rt.unconnected_plugins()

@@ -11,7 +11,6 @@ import { useCodingMode } from "@/hooks/useCodingMode";
 import { useFileDropGuard } from "@/hooks/useFileDropGuard";
 import { useSectionUrlMemory } from "@/hooks/useSectionUrlMemory";
 import { useGridSectionLayout } from "@/components/agentic/threads/openCodingThread";
-import { useSocietyWarmup } from "@/hooks/useSocietyWarmup";
 import {
   Sidebar,
   SIDEBAR_DEFAULT_WIDTH,
@@ -289,7 +288,6 @@ export default function App() {
   useAppZoom();
   useSectionUrlMemory();
   useGridSectionLayout();
-  useSocietyWarmup();
 
   useEffect(() => installDictationFocusTracker(), []);
 

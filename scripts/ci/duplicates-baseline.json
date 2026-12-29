@@ -140,8 +140,6 @@
     "dodaios/ui/web/frontend/src/components/nodes/editors/slides/deckModel.ts": 12,
     "dodaios/ui/web/frontend/src/components/providers/tier/ProviderControls.tsx": 40,
     "dodaios/ui/web/frontend/src/components/society/chat/MentionPicker.tsx": 30,
-    "dodaios/ui/web/frontend/src/components/society/roster/AgentRosterActions.tsx": 15,
-    "dodaios/ui/web/frontend/src/components/society/roster/GroupRosterActions.tsx": 15,
     "dodaios/ui/web/frontend/src/hooks/useHotkey.ts": 14,
     "dodaios/ui/web/frontend/src/lib/appZoom.ts": 16,
     "dodaios/ui/web/frontend/src/lib/clipboard.ts": 26,
