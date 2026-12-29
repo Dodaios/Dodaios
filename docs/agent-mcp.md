@@ -15,21 +15,29 @@ the roster a client reads normally holds the assistant alone.
 
 ---
 
-## 1. Two surfaces, one mount
+## 1. Three surfaces, one mount
 
 | URL | What it offers | For whom |
 |---|---|---|
-| `/api/control/mcp` | Dodaios' **tools** — `open-app`, `google-calendar`, `memory-search` and other registered tools | a session Dodaios itself spawned, reaching back in |
+| `/api/control/mcp` | Dodaios' **tools** — `open-app`, `google-calendar`, `memory-search` and other registered tools; only `find-app-action` and `run-app-action` with the header `X-Jarvis-Tool-Set: app-actions` | a session Dodaios itself spawned, reaching back in |
 | `/api/control/mcp/agents` | the **ecosystem** — roster, board, rooms, assignments, approvals | any client holding the control key |
+| `/api/control/mcp/threads` | one tool, `create_agent_threads`: open other coding agents as threads | a coding thread of the IDE, named in the session header |
 
-Both are Streamable HTTP, both authenticate with the Control API's bearer key,
+All are Streamable HTTP, all authenticate with the Control API's bearer key,
 and **loopback does not bypass it**: anything on the machine could otherwise
 open a socket and start driving somebody's team.
 
 Note the trailing slash: the tools surface is addressed as
 `/api/control/mcp/` (what `dodaios_harness` has always sent). Without it
 Starlette answers a redirect that MCP clients do not follow. The agents URL
-needs no slash — `/api/control/mcp/agents` is a path *inside* the mount.
+needs no slash — `/api/control/mcp/agents` is a path *inside* the mount, and so
+is the threads URL.
+
+The threads surface is separate from the tools surface because most coding CLIs
+get none of the person's tools in a thread, and opening an agent is no reason to
+change that. An agent whose protocol takes no HTTP server reaches it through the
+stdio bridge, which the app starts with `DODAIOS_MCP_SURFACE=threads`. How it
+behaves: [threads a coding agent opens](agentic-ide-threads.md#threads-a-coding-agent-opens).
 
 They share one Starlette mount and dispatch on the rest of the path. This is
 not a stylistic choice. A `Mount` on `/api/control/mcp/agents` compiles to

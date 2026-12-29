@@ -16,6 +16,8 @@ import { useTeamThreads } from "@/lib/teamThreadsApi";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useIdeThreadsStore } from "@/store/ideThreads";
+import { groupOfThread, useThreadGroupsStore } from "@/store/threadGroups";
+import { projectsWithGroups } from "./threadGroupModel";
 import { SearchThreadsIcon, TeamThreadIcon } from "./ThreadStartIcons";
 import { projectIdFor, shortAge, threadOrderMs, threadTitle, useThreadChatStore } from "./threadModel";
 
@@ -58,13 +60,14 @@ export function ThreadSearch({ open, onClose, projects, onOpened }: {
   onClose: () => void;
   /** The projects the sidebar shows; a thread outside all of them is not listed. */
   projects: readonly IdeProject[];
-  /** After a thread opened: the sidebar unfolds its project. */
-  onOpened?: (projectId: string) => void;
+  /** After a thread opened: the sidebar unfolds its project and group. */
+  onOpened?: (projectId: string, id: string) => void;
 }) {
   const t = useT();
   const sessions = useThreadChatStore((state) => state.sessions);
   const catalog = useThreadChatStore((state) => state.catalog);
-  const projectOf = useIdeThreadsStore((state) => state.projectOf);
+  const groups = useThreadGroupsStore((state) => state.groups);
+  const startedIn = useIdeThreadsStore((state) => state.projectOf);
   const openThread = useIdeThreadsStore((state) => state.openThread);
   const openTeam = useIdeThreadsStore((state) => state.openTeam);
   const teams = useTeamThreads().data;
@@ -97,6 +100,7 @@ export function ThreadSearch({ open, onClose, projects, onOpened }: {
 
   const rows = useMemo<Row[]>(() => {
     const projectName = new Map(projects.map((project) => [project.id, project.name]));
+    const projectOf = projectsWithGroups(startedIn, groups);
     const byId = new Map(sessions.map((session) => [session.session_id, session]));
     const out = new Map<string, Row>();
     const fold = needle.toLowerCase();
@@ -109,7 +113,8 @@ export function ThreadSearch({ open, onClose, projects, onOpened }: {
       return {
         key: `thread:${sessionId}`, kind: "thread", id: sessionId, projectId,
         title: session ? threadTitle(session) : threadTitle({ title: fallback.title }),
-        project: projectName.get(projectId) ?? "",
+        // Its group stands with the project, so typing the group's name finds its chats.
+        project: [projectName.get(projectId), groupOfThread(groups, sessionId)?.name].filter(Boolean).join(" · "),
         updated: session?.updated_ms ?? fallback.updated,
         provider: session?.provider ?? fallback.provider,
         snippet: "", matches: 0, ...extra,
@@ -150,7 +155,7 @@ export function ThreadSearch({ open, onClose, projects, onOpened }: {
       if (row) add(row);
     }
     return [...out.values()];
-  }, [needle, sessions, teams, hits, projects, projectOf, t]);
+  }, [needle, sessions, teams, hits, projects, startedIn, groups, t]);
 
   // The first row stays selected as results arrive.
   const firstKey = rows[0]?.key ?? "";
@@ -161,7 +166,7 @@ export function ThreadSearch({ open, onClose, projects, onOpened }: {
   const choose = (row: Row) => {
     if (row.kind === "team") openTeam(row.id, row.projectId);
     else openThread(row.id, row.projectId);
-    onOpened?.(row.projectId);
+    onOpened?.(row.projectId, row.id);
     onClose();
   };
 

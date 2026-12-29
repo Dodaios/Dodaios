@@ -74,7 +74,7 @@ macOS bundle does too. The whole Python suite on macOS runs after the merge
 (see "macOS after the merge" below). What neither proves runs nightly and on
 release tags: the lanes themselves on macOS (realtime contract, updater,
 agent-runtime unit suite on the portable base install, native crypto on
-Intel), both real runtimes and the real browser. A macOS failure there is
+Intel), the real Hermes and the real browser. A macOS failure there is
 found by the next nightly run, which opens the issue "Nightly CI is red",
 and at the latest by the release run, which blocks publication. A branch can ask for all of it at any time with
 `gh workflow run ci.yml --ref <branch> -f full=false -f include_macos=true`.
@@ -109,7 +109,7 @@ request, merge queue, and again on the push of the same commit).
 | `tests macos impact` | Merge queue: the macOS tests the change can reach, before it lands, on one runner. A change that reaches everything (the pipeline, conftest, the lockfile) runs the macOS-focused set instead: the tests of the code that asks for or acts on a macOS facility, about 200 files. Either selection is filled up to about five minutes with the tests that name macOS or belong to the macOS lane. Selected once, in `detect`. | `scripts/ci/select_tests.py --one-runner` |
 | `test report + floor` | Proves the six Linux shards cover every discovered file exactly once, enforces the min-passed floor. Detection freezes one shared duration snapshot for all shards, including partial reruns. | `scripts/ci/ratchet_tests.py` |
 | `duration cache` | Runs on main only (nightly, a manual run, a push that bypassed the queue) and only after every Linux and Windows shard succeeded: merges the shard timings into one history per OS, on top of the history the run started from, so a file that was flaky in one run keeps its timing. Windows shards by its own history; until one exists it uses the Linux one. | `scripts/ci/ratchet_tests.py durations` |
-| Lanes | `frontend` (three test shards and the build, side by side), `jarvisctl`, `deps`, `realtime` (+ slim container), `updater` (in-app update, native handover, restart helper), `agent runtimes` (+ slim container + the real Hermes and OpenClaw at their pinned version; see [agent-runtimes.md](agent-runtimes.md#ci-and-release-gates)), `dragdrop`, `browser`, `macOS desktop`, `installer smoke` — each only when its paths change, each as wide as the tier: Linux + Windows on a pull request, + macOS in the merge queue, + Intel and ARM in the wide matrix. | `scripts/ci/plan_run.py` |
+| Lanes | `frontend` (three test shards and the build, side by side), `jarvisctl`, `deps`, `realtime` (+ slim container), `updater` (in-app update, native handover, restart helper), `agent runtimes` (+ slim container + the real Hermes at its pinned version; see [agent-runtimes.md](agent-runtimes.md#ci-and-release-gates)), `dragdrop`, `browser`, `macOS desktop`, `installer smoke` — each only when its paths change, each as wide as the tier: Linux + Windows on a pull request, + macOS in the merge queue, + Intel and ARM in the wide matrix. | `scripts/ci/plan_run.py` |
 | `release qualification` | Tag CI requires a full run with macOS and the browser-auth E2E evidence gate: a plugin labeled verified needs a completed journey, every completed journey ships as verified, and every other plugin ships labeled preview. The step summary counts both. Ordinary branch/PR/nightly CI skips this release-only job. | `scripts/ci/check_plugin_auth_contract.py --require-e2e-pass` |
 | `CI gate` | Aggregates every job. **The only required check**, on the pull request and again on its merge-queue group. A missing or skipped selected lane fails. Unselected lanes may skip; nightly is strict except event-specific jobs. | `scripts/ci/required_results.py` |
 
@@ -211,6 +211,12 @@ scan). `duplicates` finds copy-pasted blocks of 12+ identical normalized lines a
 `dodaios/` Python and frontend TS/TSX (about 4 s); `check_duplicates.py --clusters`
 lists the biggest pairs. The frontend keeps `strict` on; `noUncheckedIndexedAccess`
 is off because it reports about 4,200 errors.
+
+`ui-state` (`check_ui_state.py`) keeps what a person can set in the window within an
+agent's reach. It finds every localStorage key, coding-view key action, palette action
+and side-panel tab, and fails on one that `scripts/ci/ui-state.json` does not explain:
+the route that does it, the field of `POST /api/ui/open` or `/api/ui/layout`, the tool,
+or in one line why an agent has no use for it.
 
 `package-interfaces` (`check_package_interfaces.py`, about 4 s) follows the same rules for
 imports that cross a top-level package of `dodaios/` and reach a private module (a path

@@ -600,13 +600,13 @@ each of them:
 |---|---|---|
 | `agent-runtimes-unit` | Linux and Windows on every pull request and merge group, macOS nightly and on release; the portable base install | The runtime drivers, gateway, ACP runner, chat service, send queue, controls, society binding, roster, routines and society routes (`python scripts/ci/agent_runtime_suite.py`). Fakes only. |
 | `agent-runtimes-headless` | `python:3.11-slim` | The runtime package imports and its tests pass on a server with no GPU, audio or desktop stack, and the app's Hermes setup without curl stops with "Setup needs curl". |
-| `agent-runtimes-e2e` | Every pull request and merge group: Linux × Hermes, OpenClaw and Windows × OpenClaw. Nightly and release: macOS × Hermes, OpenClaw and Windows × Hermes added | `scripts/ci/agent_runtime_e2e.py`: the app's own setup job (`manager.wait_ready`) installs the release pinned in `dodaios/agent_runtimes/runtime-versions.json` with a desktop app's PATH, never npm or a manual installer. Then two turns per model-gateway protocol against scripted providers (`--replay`), the fake-model driver check with turn-1 budgets (Hermes 30 s, OpenClaw 90 s), `pytest tests/unit/agent_runtimes`, and proof that the Windows user PATH gained no `agent_runtimes` entry and OpenClaw edited no shell profile. No key and no network to a model. |
+| `agent-runtimes-e2e` | Hermes only: Linux on every pull request and merge group, macOS and Windows added nightly and on release. OpenClaw has no leg since 2026-12-29, because the app no longer offers it; only the weekly canary still drives it | `scripts/ci/agent_runtime_e2e.py`: the app's own setup job (`manager.wait_ready`) installs the release pinned in `dodaios/agent_runtimes/runtime-versions.json` with a desktop app's PATH, never npm or a manual installer. Then two turns per model-gateway protocol against scripted providers (`--replay`), the fake-model driver check with a turn-1 budget of 30 s, `pytest tests/unit/agent_runtimes`, and proof that the Windows user PATH gained no `agent_runtimes` entry. No key and no network to a model. |
 
 Before a change lands, the merge queue has run the unit suite on Linux and
-Windows, both real runtimes on Linux and OpenClaw on Windows
+Windows and the real Hermes on Linux
 (`scripts/ci/plan_run.py` sizes the matrices), and on macOS the tests of
 this suite through the impact selection (`tests-macos-impact`). The lane
-itself on macOS, both real runtimes on macOS (10 and 7 minutes of one of
+itself on macOS, the real Hermes on macOS (10 minutes of one of
 five shared macOS slots) and the Hermes install on Windows (14 to 23
 minutes a job, 13 of them the upstream installer) run nightly, on release
 tags and on request
@@ -622,7 +622,7 @@ it points the pin at upstream latest (`agent_runtime_suite.py
 `hermes --version`, never a local checkout's HEAD; the installers pin Hermes
 by `--commit` / `-Commit`) and opens a pull request that changes
 `runtime-versions.json`. That pull request is the admission of a new upstream
-release: its CI run is the pinned check above. A failed scheduled canary opens
+release: for Hermes its CI run is the pinned check above, for OpenClaw the canary run is the only one. A failed scheduled canary opens
 an issue and leaves the pin where it is.
 
 ## Code map

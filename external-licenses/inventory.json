@@ -424,8 +424,8 @@
     "external-licenses/sources/saxes.txt": "0fac2374380621b22e6b50451057721a9c52935b02d16d106a9f04897f061d0e",
     "external-licenses/sources/strictdom.txt": "2c0cd14e6202a458ca4831c68bbd5c6f22458fb95e9edce3c48a25db8cbb9273",
     "external-licenses/sources/uri.txt": "c03c6bc1445ed4283d9334d648cb8de3baa3c66da1aeb786a33fbe9ef5cda235",
-    "pyproject.toml": "4c39cdd5a9c705cfcfb6f62960bdabb1b4d14fd1601d4a449923b1b56039fbdb",
-    "requirements.in": "78909ddbbf57fac04d50cd5d1638837215a2f2af808c5cc55e74cc924bbe71be",
+    "pyproject.toml": "c76dd1bc009fe04f15e3a4b2e8c85ecced26a65a57067b43539e940ae22302fe",
+    "requirements.in": "63ee8d811e85f83afd1224ff1dc6a59448ce6aa8844b89cc256eba8ae054a0ff",
     "requirements.txt": "4b8249d3d5635f70a64c7cba4b245bfbafe58161890f0e0420be1d1c51f6b46a",
     "scripts/bench/data/dictation_synthetic_1.wav": "2aacf47e71051dc73258646427cd66b6c3537d0c1c1bfce57e3d65be57fbf239",
     "scripts/bench/data/dictation_synthetic_2.wav": "91edcfa69cc3c3d2c5df3bbed5c550864bd627bd1744ab2a1c2ba124f9b3377c",
@@ -590,7 +590,7 @@
     "unreal/FjordWorks/SourceArt/Terrain/Scans/shrub_02/textures/shrub_02_diff_1k.jpg": "9956eff294034d70516d867e9668428a23d782feb3d4c34061dce5e44bacd5a8",
     "unreal/FjordWorks/SourceArt/Terrain/Scans/shrub_02/textures/shrub_02_nor_gl_1k.jpg": "54c24e433365d5410223b7ebd2b33042b80831f80976e10768114db5ef6911d7",
     "unreal/FjordWorks/SourceArt/Terrain/T_Bathymetry.png": "691394bc9363c86e3bce849b6a678b1568d8f0be196ef212369f08854069da06",
-    "uv.lock": "c611d4205390701d6185d74a51d128db5339566c1f928e5b95965197fc556195"
+    "uv.lock": "5cdd596a5e03e71ddf24ea10b8628361dfebc171b830f5361c38d3edfafb6200"
   },
   "manual_review": {
     "canopy": "Check the separate native game, engine runtime, embedded browser, monitor fonts and studio assets for each platform before distributing a Canopy release.",
@@ -12204,7 +12204,7 @@
       "license": "Apache-2.0",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
-        "pyproject.toml [base] openai>=1.30"
+        "pyproject.toml [base] openai>=1.30,<3"
       ],
       "sha256": "6151bf8f83802f036117f06cc8a57b3a4da60da9926826cc96747888b57f394f",
       "url": "https://files.pythonhosted.org/packages/c6/2e/3f73e8ca53718952222cacd0cf7eecc9db439d020f0c1fe7ae717e4e199a/openai-2.26.0-py3-none-any.whl"
@@ -12216,7 +12216,7 @@
       "license": "Apache-2.0",
       "scopes": [
         "uv.lock",
-        "pyproject.toml [base] openai>=1.30"
+        "pyproject.toml [base] openai>=1.30,<3"
       ],
       "sha256": "65a670b54fadf2268c9e1330133373c963eb779ee969e5cbad419ec2c21dce97",
       "url": "https://files.pythonhosted.org/packages/a3/d2/ba767f4bbb30776c03d40906a2d3afad716a165ffa1771fc23b8992f7920/openai-2.43.0-py3-none-any.whl"
@@ -12228,7 +12228,7 @@
       "license": "Apache-2.0",
       "scopes": [
         "requirements.txt",
-        "pyproject.toml [base] openai>=1.30"
+        "pyproject.toml [base] openai>=1.30,<3"
       ],
       "sha256": "0a2a3ab2e29aeda368700f662ff9ba0f9df17ba4c54577a64e08b8115a3cc0ad",
       "url": "https://files.pythonhosted.org/packages/ae/f4/561ed79fd94876160018a5e75254cfcb9b0e62d4dded9dcb20072e86d623/openai-2.44.0-py3-none-any.whl"

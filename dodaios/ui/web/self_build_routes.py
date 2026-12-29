@@ -363,7 +363,7 @@ async def _act(coro: Any) -> dict[str, Any]:
     return {"build": record.to_json()}
 
 
-@router.post("/{build_id}/undo")
+@router.post("/{build_id}/undo", summary="Take back something the self-building loop made")
 async def undo(request: Request, build_id: str, body: NoteBody | None = None) -> dict[str, Any]:
     note = body.note if body is not None else ""
     return await _act(_service(request).undo_build(build_id, note))

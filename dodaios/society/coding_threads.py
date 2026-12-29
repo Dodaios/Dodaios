@@ -108,7 +108,15 @@ def match_provider(words: str) -> Any | None:
     for row in rows:
         if want in row.label.lower() or row.agent.lower() in want:
             return row
-    return None
+    from dodaios.agent_chat.catalog import API_TWIN
+    from dodaios.agentic_ide.pane_launch import coding_cli
+
+    spoken = coding_cli(want)
+    if spoken is None:
+        # A brand that has its own coding CLI here: "a Gemini agent" is Antigravity.
+        brands = {brand: seat for seat, brand in API_TWIN.items()}
+        spoken = next((brands[word] for word in want.split() if word in brands), None)
+    return next((row for row in rows if spoken in (row.agent, row.id)), None)
 
 
 async def _launch_selection(
@@ -778,6 +786,7 @@ async def _checked_brief(
     folder: str,
     provider: str,
     first_order: bool = True,
+    send_back: bool = True,
 ) -> Any | None:
     """Pass a society agent's brief through the shared check (``dodaios.briefs``).
 
@@ -799,7 +808,8 @@ async def _checked_brief(
             first_order=first_order, system_channel=True,
         )
         decision = await handoff.check(
-            {"prompt": prompt}, [recipient], writer=WRITER_SOCIETY, session=owner_session
+            {"prompt": prompt}, [recipient], writer=WRITER_SOCIETY, session=owner_session,
+            send_back=send_back,
         )
     except Exception:  # noqa: BLE001 - the check must not cost the agent its hand-off
         log.warning("coding session: brief check failed; the brief goes out", exc_info=True)

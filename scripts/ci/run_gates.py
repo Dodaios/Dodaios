@@ -64,6 +64,7 @@ def _gates(base: str) -> list[Gate]:
         Gate("type-ignore", ((PY, ci + "check_type_ignore.py"),)),
         Gate("source-text-tests", ((PY, ci + "check_source_text_tests.py"),)),
         Gate("frontend-escapes", ((PY, ci + "check_frontend_escapes.py"),)),
+        Gate("ui-state", ((PY, ci + "check_ui_state.py"),)),
         Gate("duplicates", ((PY, ci + "check_duplicates.py"),)),
         Gate("layers", ((PY, ci + "check_layers.py"),)),
         Gate("package-interfaces", ((PY, ci + "check_package_interfaces.py"),)),
