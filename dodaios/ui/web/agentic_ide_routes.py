@@ -950,6 +950,20 @@ class AgentStatus(BaseModel):
             "surface that opens a CHAT has to know before it offers the entry."
         ),
     )
+    login: Literal["", "ready", "needs_login", "unverified"] = Field(
+        default="",
+        description=(
+            "Whether this coding agent is signed in. 'unverified' = it keeps its "
+            "own login where Dodaios cannot read it. Empty for a plain terminal."
+        ),
+    )
+    login_command: str = Field(
+        default="", description="What signs this agent in when typed into a terminal."
+    )
+    key_slot: str = Field(
+        default="",
+        description="The secret slot of the API key this agent signs in with, if it uses one.",
+    )
     # --- What a pane of this entry can be OPENED on -------------------------
     #
     # Deliberately the agent chat's own catalog shape (``AgentChatProvider`` in
@@ -1426,6 +1440,7 @@ async def get_agents(quick: bool = False) -> AgentsResponse:
     # come from the CLI itself (a subprocess and a file read), and an entry
     # asking for its own would run them once per row.
     live = await launch_picks.live_models()
+    logins = await asyncio.to_thread(_agent_logins)
     agents = [
         AgentStatus(
             name=info.name,
@@ -1438,6 +1453,7 @@ async def get_agents(quick: bool = False) -> AgentsResponse:
             custom=info.custom,
             logo_url=info.logo_url,
             accepts_prompts=accepts_prompts(info.name),
+            **logins.get(info.name, {}),
             **launch_picks.offered(info.name, live),
         )
         for info in infos
@@ -1450,11 +1466,27 @@ async def get_agents(quick: bool = False) -> AgentsResponse:
     )
 
 
+def _agent_logins() -> dict[str, dict[str, str]]:
+    """Per coding agent: its login state and how the person signs it in."""
+    from dodaios.agentic_ide.default_selection import login_state
+    from dodaios.workspace.agents import coding_agents
+
+    return {
+        agent.name: {
+            "login": login_state(agent.name),
+            "login_command": agent.login_command or agent.launch_command or agent.binary,
+            "key_slot": agent.key_slot,
+        }
+        for agent in coding_agents()
+    }
+
+
 def _quick_agent_catalog() -> AgentsResponse:
     """Resolve launchable terminals, including plain shells, without CLI probes."""
     from dodaios.workspace import agents as workspace_agents
     from dodaios.workspace import launch_picks
 
+    logins = _agent_logins()
     agents = [
         AgentStatus(
             name=spec.name,
@@ -1467,6 +1499,7 @@ def _quick_agent_catalog() -> AgentsResponse:
             custom=spec.custom,
             logo_url=spec.logo_url,
             accepts_prompts=accepts_prompts(spec.name),
+            **logins.get(spec.name, {}),
             **launch_picks.offered(spec.name),
         )
         for spec in workspace_agents.list_agents()
@@ -2568,7 +2601,7 @@ async def restore_workspace_entry(
 ) -> dict[str, object]:
     folder = await _workspace_folder(workspace_id)
     try:
-        restored = await asyncio.to_thread(delete_undo.restore, folder, req.token)
+        restored = await asyncio.to_thread(delete_undo.restore, folder, req.undo_id)
     except file_editing.EditError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except OSError as exc:
@@ -2969,7 +3002,9 @@ _NEW_CODING_AGENT_INSTEAD = (
     "To start a new coding agent (Claude Code, Codex, ...) call the workspace-orchestrate "
     "tool with action create: cli, model, effort, count, folder or project or workspace, "
     "and the task as prompt. Or delegate with target coding_agent. It opens as a chat "
-    "thread; pass mode grid ONLY when the person asked for a terminal, a pane or the grid."
+    "thread; pass mode grid ONLY when the person asked for a terminal, a pane or the grid. "
+    "A coding chat has neither tool: it calls its own create_agent_threads, or, where it does "
+    "not have that one, runs the app action Create a chat session."
 )
 _NOT_AN_APP_ACTION = {"x-jarvis-exclude": True, "x-jarvis-instead": _NEW_CODING_AGENT_INSTEAD}
 
@@ -3465,7 +3500,7 @@ async def get_ui_preferences() -> dict:
     }
 
 
-@router.put("/ui-preferences", summary="Remember a workspace display preference")
+@router.put("/ui-preferences", summary="Change the text size in the terminals")
 async def set_ui_preferences(req: TerminalTextSizeRequest) -> dict:
     """Remember the terminal text size until it is changed again.
 
@@ -5040,10 +5075,21 @@ async def _analyze_drops(
 # Not an app action (``x-jarvis-exclude``): a model reaches coding panes through
 # workspace-orchestrate, which addresses them by ID and keeps a delivery receipt.
 # These routes pick a pane by call-sign in whichever workspace is in front.
+_BRIEF_AGENTS_INSTEAD = {
+    "x-jarvis-exclude": True,
+    "x-jarvis-instead": (
+        "To brief running coding agents call the workspace-orchestrate tool: it addresses them "
+        "by id and keeps a receipt. A coding chat does not have that tool and cannot write "
+        "into a terminal. It can use the app actions for chats: send a message to a chat, or "
+        "give a team of coding agents one task (a team thread)."
+    ),
+}
+
+
 @router.post(
     "/fanout",
     summary="Run one task across several coding agents",
-    openapi_extra={"x-jarvis-exclude": True},
+    openapi_extra=_BRIEF_AGENTS_INSTEAD,
 )
 async def fanout(request: Request, req: FanOutRequest) -> dict:
     """Brief a fleet: open the panes if asked, divide the work, deliver it.
@@ -5286,7 +5332,7 @@ def _unknown_terminal_detail(registry: object, wanted: str) -> str:
 @router.post(
     "/terminals/{name}/prompt",
     summary="Send a prompt to one terminal",
-    openapi_extra={"x-jarvis-exclude": True},  # see /fanout
+    openapi_extra=_BRIEF_AGENTS_INSTEAD,
 )
 async def terminal_prompt(
     request: Request, name: str, req: PromptRequest, workspace: str | None = None

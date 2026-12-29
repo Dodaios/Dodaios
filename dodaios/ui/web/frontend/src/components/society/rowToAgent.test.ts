@@ -11,7 +11,7 @@ function row(avatar: Record<string, unknown> | null, extra: Partial<SocietyAgent
     permission_ceiling: "ask", approval_mode: "bypass",
     approval_rules: { require_approval: [], always_allow: [] }, daily_budget_usd: 0,
     max_concurrent_runs: 1, browser_mode: "own", browser_allowed_domains: [], computer_id: null,
-    runtime: "openclaw", session_id: "society:agent-1", created_ms: 0, updated_ms: 0,
+    session_id: "society:agent-1", created_ms: 0, updated_ms: 0,
     stats: { runs: 0, total_cost_usd: 0, last_active_ms: null },
     ...extra,
   } as SocietyAgentRow;
@@ -23,10 +23,5 @@ describe("rowToAgent", () => {
     const agent = rowToAgent(row({ companion }));
     expect(agent.figure?.companion).toEqual(companion);
     expect(agent.figure?.contract).toBe(1);
-  });
-
-  test("the runtime comes through and defaults to Jarvis", () => {
-    expect(rowToAgent(row(null)).runtime).toBe("openclaw");
-    expect(rowToAgent(row(null, { runtime: undefined as never })).runtime).toBe("jarvis");
   });
 });

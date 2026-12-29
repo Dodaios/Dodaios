@@ -1,7 +1,7 @@
 """In-place mid-thread runner and model switching for agent-chat sessions.
 
-Allows a coding thread (or society/agent chat) to switch coding-agent runners,
-ACP runtimes, or models mid-conversation while preserving the same
+Allows a coding thread (or society/agent chat) to switch coding-agent runners
+or models mid-conversation while preserving the same
 ``session_id``, working directory / worktree, and event timeline.
 
 When switching across CLI families, the previous CLI's native resume id
@@ -23,14 +23,12 @@ from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import PLAN_MODES, ladder_key, normalize_permission
 from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
 from dodaios.agent_chat.service import (
-    EXTERNAL_RUNTIME_RUNNERS,
     NoSuchSession,
     SessionBusy,
     resolve_runner,
     session_runner,
 )
 from dodaios.agent_chat.store import AgentChatSession
-from dodaios.agent_runtimes import RUNNER_RUNTIMES
 
 log = logging.getLogger(__name__)
 
@@ -71,10 +69,7 @@ class SwitchResult:
 
 
 def _current_runner(session: AgentChatSession) -> str:
-    """Resolve the session's active runner, including ACP external runtimes."""
-    runtime = str(getattr(session, "runtime", "") or "").strip().lower()
-    if runtime in EXTERNAL_RUNTIME_RUNNERS:
-        return EXTERNAL_RUNTIME_RUNNERS[runtime]
+    """Resolve the session's active runner."""
     resolved = session_runner(session)
     if resolved != "unknown":
         return resolved
@@ -82,33 +77,24 @@ def _current_runner(session: AgentChatSession) -> str:
     return row.runner if row is not None else session.provider
 
 
-def _resolve_target(session: AgentChatSession, target: str) -> tuple[str, str, str]:
-    """Map a requested runner id, ACP runtime, or provider id to ``(provider, runner, runtime)``."""
+def _resolve_target(session: AgentChatSession, target: str) -> tuple[str, str]:
+    """Map a requested runner id or provider id to ``(provider, runner)``."""
     raw = (target or "").strip().lower()
     if not raw:
         raise ValueError("Target runner is required.")
 
-    # 1. ACP runtime runner id (e.g. from RUNNER_RUNTIMES)
-    if raw in RUNNER_RUNTIMES:
-        return session.provider, raw, RUNNER_RUNTIMES[raw]
-
-    # 2. ACP runtime name (e.g. value in RUNNER_RUNTIMES)
-    for runner_id, runtime_name in RUNNER_RUNTIMES.items():
-        if raw == runtime_name:
-            return session.provider, runner_id, runtime_name
-
-    # 3. Registered CLI runner id from runner_cli/plans.py
+    # 1. Registered CLI runner id from runner_cli/plans.py
     if raw in CLI_RUNNERS:
         matched = next((r for r in PROVIDER_ROWS if r.runner == raw), None)
-        return (matched.id if matched is not None else raw), raw, ""
+        return (matched.id if matched is not None else raw), raw
 
-    # 4. Catalog provider id (CLI-backed or API-backed)
+    # 2. Catalog provider id (CLI-backed or API-backed)
     row = provider_row(raw)
     if row is not None:
         resolved = resolve_runner(row.id, surface=session.surface)
         if resolved == "unknown":
             resolved = row.runner
-        return row.id, resolved, ""
+        return row.id, resolved
 
     raise ValueError(f"Unsupported runner or provider: {target!r}")
 
@@ -219,7 +205,7 @@ def switch_session_runner_internal(
     from_runner = _current_runner(session)
     from_provider = session.provider
     from_model = session.model
-    to_provider, to_runner, to_runtime = _resolve_target(session, runner)
+    to_provider, to_runner = _resolve_target(session, runner)
     to_model = model.strip()
     if not to_model and to_provider != from_provider:
         target_row = provider_row(to_provider)
@@ -257,7 +243,6 @@ def switch_session_runner_internal(
     fields: dict[str, Any] = {
         "provider": to_provider,
         "model": to_model,
-        "runtime": to_runtime,
         "permission_mode": permission,
         "build_mode": build,
     }
@@ -282,7 +267,6 @@ def switch_session_runner_internal(
     session_patch = {
         "provider": updated.provider,
         "model": updated.model,
-        "runtime": updated.runtime,
         "permission_mode": updated.permission_mode,
         "build_mode": updated.build_mode,
     }

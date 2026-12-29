@@ -84,7 +84,7 @@ export function AgentSandboxSection({ agent, show = "all", layout = "field" }: {
     await client.invalidateQueries({ queryKey: ["society", "roster"] });
   });
   return <section className={layout === "row" ? "flex flex-col" : "flex flex-col gap-3"} data-testid="agent-sandbox">
-    {show !== "files" ? <SandboxChoice layout={layout} value={enabled ? "sandbox" : "local"} disabled={busy || agent.runtime !== "jarvis" && !!agent.runtime}
+    {show !== "files" ? <SandboxChoice layout={layout} value={enabled ? "sandbox" : "local"} disabled={busy}
       onChange={(value) => {
         if (enabled && value === "local") setConfirmLocal(true);
         else place(value);

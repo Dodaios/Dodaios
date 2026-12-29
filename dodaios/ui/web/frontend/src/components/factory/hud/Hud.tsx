@@ -19,11 +19,11 @@ import { AgentMark } from "@/components/agentic/AgentMark";
 import { cn } from "@/lib/utils";
 
 import type { FactoryOrder } from "../data/orders";
-import type { Say } from "../line/plateArt";
+import type { Say } from "../say";
 import { STATION_IDS, type StationId } from "../sim/types";
 import type { CameraMode } from "../world/cameraRig";
 import type { HudState, Prompt } from "../world/engine";
-import { hashUnit } from "../world/textures";
+import { hashUnit } from "../hash";
 
 export interface HudProps {
   say: Say;

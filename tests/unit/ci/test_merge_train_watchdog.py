@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from subprocess import CompletedProcess
 
 from scripts.ci import agent_integrate, merge_freeze
 
@@ -103,6 +104,19 @@ def test_an_unresolved_conflict_is_stuck_without_a_second_comment():
     assert verdict["reason"] == "conflict" and verdict["comment"] is False
     # A conflict the train has not tried yet is its own job, not stuck.
     assert _verdict(merge_state="DIRTY", action="wait") is None
+
+
+def test_plan_knows_a_conflict_without_the_merge_state_github_times_out_on(monkeypatch):
+    pr = {**_pr(labels=("auto-merge", "needs-rebase"), isDraft=False), "headRefOid": "a" * 40}
+    fake = _FakeGhJson({"pr list": [{**pr, "mergeable": "CONFLICTING"}]})
+    monkeypatch.setattr(agent_integrate, "gh_json", fake)
+    monkeypatch.setattr(
+        agent_integrate, "git", lambda *args, **_: CompletedProcess(args, 0, stdout="b" * 40)
+    )
+    entry = agent_integrate.plan(REPO, max_updates=0, now=NOW)["entries"][0]
+    assert entry["watch"]["reason"] == "conflict"
+    listing = next(args for args in fake.asked if args[:2] == ("pr", "list"))
+    assert "mergeStateStatus" not in " ".join(listing)
 
 
 def test_run_finished_at_reads_the_newest_completed_pull_request_run():

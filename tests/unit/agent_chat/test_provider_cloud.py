@@ -296,7 +296,6 @@ def test_cloud_capability_contract_covers_every_runner_honestly() -> None:
         "grok-cli",
         "glm-cli",
         "cursor-cli",
-        "hermes-acp",
     ):
         assert cloud_mod.cloud_capability(runner) is None
 

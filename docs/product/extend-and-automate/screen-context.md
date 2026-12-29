@@ -8,7 +8,7 @@ order: 9
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-29
 phase: "-"
 audience: end-user
 tags: [screen-context, vision, privacy, accessibility, ocr, desktop]
@@ -36,9 +36,15 @@ name; this guide says “your assistant” so it fits every chosen name.
 ## Ask for One Look
 
 Make the request explicit: “Look at this error on my screen” or “What does this
-dialog say?” You can also show the window in front with an appshot: press both
-Alt keys together, or both Option keys on macOS. The picture goes to the running
-voice call or to your next message.
+dialog say?” In your assistant's conversation, “this” counts too: “Summarize this”
+or “What is that?” takes one look, and your assistant ignores the picture if you
+meant the conversation. Messages you send from your phone through a connected
+channel never look. In a voice call, the model you talk to takes the look when your
+question is about the screen, or before it operates the screen for you.
+
+You can also show something yourself with an appshot. Press both Alt keys together
+(both Option keys on macOS) for the window in front, or both Shift keys to drag
+over an area. The picture goes to the running voice call or to your next message.
 
 A screen request captures the monitor under the pointer at trigger time. If the
 pointer is unreadable, it uses the bar's monitor, then the primary monitor.
@@ -47,16 +53,19 @@ A request naming the current window, tab, dialog, app, or document prefers the
 focused window. If it cannot be measured, the receipt reports a monitor
 fallback. Available app and window facts accompany either capture.
 
-“What is that?” is ambiguous. Your assistant asks first and captures nothing
-until you confirm. A refusal or unrelated reply closes that short confirmation.
+When your wording leaves it open whether you mean the screen, your assistant may ask
+first. It then captures nothing until you confirm, and a refusal or unrelated reply
+closes that short confirmation.
 
-A flash right after the shutter shows that a capture was taken, and a
-completion notice reports size and redactions.
+A short flash and a thumbnail in the screen corner show that a capture was taken,
+unless you switched off **Show the flash** under **Settings > Appshots**. Each
+capture carries a receipt with its size, its redactions, and its limits. The model
+reads it with the picture, and the CLI returns it.
 
 ## Understand What It Can Do
 
-Screen Context is read-only. A captured look turn receives no tools, and text
-inside the image is untrusted evidence, never an instruction.
+Screen Context is read-only: it takes one picture and never clicks or types. Text
+inside the image is treated as untrusted evidence, never as an instruction.
 
 [Computer Use](computer-use) separately clicks, types, scrolls, or opens apps.
 Inspect first, verify the answer, then make a clear action request. A capture
@@ -66,11 +75,10 @@ Screen Context reads text in this order:
 
 1. The accessibility layer supplies exact visible labels and values when
    available; password fields are excluded.
-2. Optional OCR runs only when that text is sparse, you enabled it, and a local
-   OCR engine is installed.
+2. Optional OCR (text recognition in the picture) runs when you enabled it and a
+   local OCR engine is installed. It finds sensitive text to black out, and its
+   text is added only when the accessibility layer had little.
 3. Without either, the image remains usable and the receipt names the limit.
-
-OCR is slower and less exact, so it only fills a real gap.
 
 ## Configure Privacy and Retention
 
@@ -88,21 +96,30 @@ object from standard input:
 | `denylist` | App-name or title fragments that are never captured. Matching is case-insensitive and blocks before capture. A monitor look also refuses when its visible windows cannot be checked safely against this list. |
 | `include_default_patterns` | Keeps the built-in patterns for common cards, IBANs, keys, authorization headers, password assignments, and private-key headers. On by default. |
 | `sensitive_patterns` | Your own `label:regular expression` rules. Broad expressions can hide ordinary text too. |
-| `ocr_enabled` | Turns on text recognition for windows with sparse accessibility text. It needs a working local engine and is off by default. |
+| `ocr_enabled` | Turns on text recognition in the picture. It needs a working local engine and is off by default. |
 | `ttl_s` | How long an unused capture stays in memory, from 1 to 600 seconds. The default is 120. |
 
 Sensitive accessibility regions are blacked out before encoding. Matching text
 becomes a marker such as `[redacted:card]`; the receipt reports it.
 
 Pixels and extracted text stay in memory until the capture is consumed or
-expires. To interpret the screen, the selected model receives the filtered
+expires. The last picture stays in memory for two more minutes, for the corner
+thumbnail and the preview under **Settings > Appshots**.
+
+Two kinds of pictures are written to this computer's disk:
+
+- A look you ask for by typing in your assistant's conversation. The filtered
+  picture is saved in that chat's folder so the model can open it. Copies older than
+  seven days are removed when the next picture or file is saved there.
+- Appshots you take yourself. They stay in the Appshots history until you delete
+  them, unless you switch the history off.
+
+To interpret the screen, the selected model receives the filtered
 image, extracted accessibility or OCR text, and relevant active-app and window
 facts. A remote vision provider therefore receives that filtered context; a
 capable local provider keeps the model step on hardware you control. An API
-capture creates a once-only handle that otherwise expires. Screen Context does
-not write captures to disk; appshots you take yourself are kept in the Appshots
-history on this computer until you delete them. Changing settings clears held
-captures made under old rules.
+capture creates a once-only handle that otherwise expires. Changing settings clears
+held captures made under old rules.
 
 ## Platform and Permission Support
 

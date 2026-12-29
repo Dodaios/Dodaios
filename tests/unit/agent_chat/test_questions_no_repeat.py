@@ -1,6 +1,6 @@
 """A question is never put to the person twice, and a default is never their choice.
 
-Replays the Hermes run where the person answered "green", a stale receipt of an
+Replays the run where the person answered "green", a stale receipt of an
 earlier malformed call restarted the agent, the agent asked again and the
 second card's timeout default ("red") was reported as the person's choice.
 """
@@ -159,7 +159,7 @@ def turn(monkeypatch: pytest.MonkeyPatch):
         current_chat_turn.reset(token)
 
 
-@pytest.mark.parametrize("runner", ["hermes-cli", "openclaw-cli", "claude-cli", "codex-cli"])
+@pytest.mark.parametrize("runner", ["devin-cli", "claude-cli", "codex-cli"])
 async def test_an_answered_question_never_restarts_the_turn(turn, monkeypatch, runner) -> None:
     handle, events, origin = turn
     attempts: list[str] = []

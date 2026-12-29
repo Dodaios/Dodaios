@@ -13,19 +13,12 @@ not import from ``dodaios.*``" (see AGENTS.md plugin section).
 """
 from __future__ import annotations
 
-import asyncio
 import inspect
-import io
-import json
-import wave
 from dataclasses import dataclass
 from importlib import metadata as importlib_metadata
-from pathlib import Path
 
 import httpx
 import pytest
-
-from dodaios.core.protocols import STTProvider
 
 ENTRY_POINT_GROUP = "jarvis.stt"
 # faster-whisper entry-point removed 2026-05-18 along with the dependency

@@ -24,7 +24,7 @@ vi.mock("@/i18n", () => ({
 }));
 
 // ViewHeader lives in ChatsView, which pulls in the whole chat surface.
-vi.mock("@/views/ChatsView", () => ({
+vi.mock("@/components/layout/ViewHeader", () => ({
   ViewHeader: ({ title, subtitle }: { title: string; subtitle?: string }) => (
     <header data-testid="view-header">
       <span data-testid="view-header-title">{title}</span>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronRight, Loader2, LogIn, Pencil, Plus, Trash2 } from "lucide-react";
 import { AccountUsageMeters } from "@/components/AccountUsageMeters";
-import { LoginFlowBox } from "@/components/AgentAccountsPanel";
+import { LoginFlowBox } from "@/components/LoginFlowBox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useT } from "@/i18n";

@@ -18,6 +18,7 @@ from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
     LeadBriefBody,
     LeadCheckinBody,
+    LeadFirstSeatBody,
     LeadInsightFeedbackBody,
     LeadLifeAdminBody,
     LeadProactiveBody,
@@ -42,6 +43,32 @@ async def get_lead_session(request: Request) -> dict[str, Any]:
     d["running"] = svc.is_running(session.session_id)
     d["lead"] = True
     return d
+
+
+@router.get(
+    "/lead/first-seat",
+    summary="Whether a first message to the lead would get an answer, and from where",
+)
+async def first_chat_seat(request: Request) -> dict[str, str]:
+    from dodaios.ui.web.agent_chat_routes.first_seat import seat_state
+    from dodaios.ui.web.provider_routes import _resolve_cfg
+
+    svc = await _r._async_service(request)
+    state, label = await seat_state(svc, _resolve_cfg(request))
+    return {"state": state, "label": label}
+
+
+@router.post(
+    "/lead/first-seat",
+    summary="Put a still unused lead conversation on a provider that works here (end of setup)",
+)
+async def seat_first_chat(body: LeadFirstSeatBody, request: Request) -> dict[str, bool]:
+    from dodaios.ui.web.agent_chat_routes.first_seat import seat_unused_lead
+    from dodaios.ui.web.provider_routes import _resolve_cfg
+
+    svc = await _r._async_service(request)
+    pick = body.provider.strip().lower()
+    return {"changed": await seat_unused_lead(svc, _resolve_cfg(request), pick, body.model.strip())}
 
 
 @router.get(
@@ -520,7 +547,12 @@ async def get_lead_triggers() -> dict[str, Any]:
     return await _r._trigger_view()
 
 
-@router.put("/lead/triggers", summary="Set the accept mode, source rules and policies")
+@router.put(
+    "/lead/triggers",
+    summary="Set the accept mode, source rules and policies",
+    # The accept mode decides what the assistant does without being asked.
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 async def put_lead_triggers(body: dict[str, Any]) -> dict[str, Any]:
     from dodaios.lead_triggers import TriggerSettings
 

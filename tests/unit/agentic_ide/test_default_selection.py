@@ -707,3 +707,11 @@ def test_lead_health_note_and_turn_context_visibility(monkeypatch: pytest.Monkey
 def test_select_default_coding_agent_falls_back_cleanly_when_empty() -> None:
     picked = select_default_coding_agent(installed={}, fallback_cli=None, chat_only=True)
     assert picked is None
+
+
+def test_a_plan_on_another_clis_binary_needs_its_own_key(monkeypatch) -> None:
+    """That binary being installed or signed in says nothing about the plan."""
+    monkeypatch.setattr("dodaios.workspace.agents.glm_spawn_env", lambda: None)
+    assert default_selection.login_state("glm") == default_selection.LOGIN_NEEDED
+    monkeypatch.setattr("dodaios.workspace.agents.glm_spawn_env", lambda: {"K": "v"})
+    assert default_selection.login_state("glm") == default_selection.LOGIN_READY

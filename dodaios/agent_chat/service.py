@@ -264,14 +264,6 @@ def _claude_cli_installed() -> bool:
     return bool(shutil.which("claude") or shutil.which("claude.cmd") or shutil.which("claude.exe"))
 
 
-#: Society agent runtimes that replace the provider's runner (``AgentRuntime``
-#: minus ``jarvis``), each answered by its ACP driver in ``runner_cli``.
-EXTERNAL_RUNTIME_RUNNERS: Final[dict[str, str]] = {
-    "hermes": "hermes-cli",
-    "openclaw": "openclaw-cli",
-}
-
-
 async def society_execution_environment(session_id: str) -> str | None:
     """Where a society agent's tools execute; ``None`` when it cannot be read."""
     from dodaios.society.runtime import current_runtime
@@ -285,7 +277,7 @@ async def society_execution_environment(session_id: str) -> str | None:
 
 
 def resolve_runner(
-    provider: str, *, surface: str = "agent", runtime: str = "", account_id: str = ""
+    provider: str, *, surface: str = "agent", account_id: str = ""
 ) -> str:
     """Which runner answers for ``provider`` on this machine, right now.
 
@@ -305,10 +297,6 @@ def resolve_runner(
     (``catalog.ACCESS_ACCOUNTS``) that pins the dual Claude row to its API key
     or to its subscription for one agent, over the API Keys page's setting.
     """
-    if runtime in EXTERNAL_RUNTIME_RUNNERS and surface == "society":
-        # A Hermes / OpenClaw agent: that runtime's loop answers every turn and
-        # the provider only names the model it is configured with.
-        return EXTERNAL_RUNTIME_RUNNERS[runtime]
     kit = kit_for(surface)
     api_runner = "brain" if kit.brain_runner else "api"
     row = provider_row(provider)
@@ -336,11 +324,10 @@ def resolve_runner(
 
 
 def session_runner(session: Any) -> str:
-    """:func:`resolve_runner` for a stored chat session (its runtime included)."""
+    """:func:`resolve_runner` for a stored chat session."""
     runner = resolve_runner(
         session.provider,
         surface=session.surface,
-        runtime=str(getattr(session, "runtime", "") or ""),
         account_id=str(getattr(session, "account_id", "") or ""),
     )
     target = getattr(session, "computer_id", "")

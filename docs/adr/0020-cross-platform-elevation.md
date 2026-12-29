@@ -12,7 +12,8 @@ supersedes: adr-0001-ipc-named-pipe-hmac
 
 # ADR-0020 — Cross-platform privileged execution: `AdminTransport` + `Elevator` seams
 
-**Status:** Accepted (2026-05-29) — supersedes ADR-0001.
+**Status:** Superseded (2026-12-29) — the admin helper and its tool were removed: no model was ever
+offered the tool, so nothing could start the helper. Accepted 2026-05-29, superseding ADR-0001.
 **Phase:** 5 — Admin capability (cross-platform port, Wave 3).
 **Context plan:** `docs/plans/cross-platform-mac-linux/_FROZEN-DECISIONS.md` (AD-12),
 `docs/plans/cross-platform-mac-linux/WELLE-3-admin.md`.

@@ -1,6 +1,6 @@
 """The society's one memory service — the Memory House's backend.
 
-``docs/agent-society/memory-house.md`` §3. The memory is plain Markdown in the
+See ``docs/agent-society/memory-house.md``. The memory is plain Markdown in the
 society folder (``resolve_society_vault``); this service is the only code path
 an agent's memory goes through:
 
