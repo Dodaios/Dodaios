@@ -41,7 +41,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import blob_offload, handoff_store, session_reader
+from dodaios.agent_chat import blob_offload, handoff_store, session_reader, thread_groups
 from dodaios.agent_chat.activity_recovery import ActivityRecovery, clean_preview
 from dodaios.agent_chat.events import CLEARED_KIND, is_transient, now_ms, shown_text
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
@@ -346,7 +346,9 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
                 # disk only at a checkpoint, not at each commit, and still never
                 # corrupts the file; at worst a power cut loses the last events.
                 self._conn.execute("PRAGMA synchronous=NORMAL")
-            schema = _SCHEMA + handoff_store.SCHEMA + blob_offload.REFS_SCHEMA + ";"
+            schema = (
+                _SCHEMA + handoff_store.SCHEMA + thread_groups.SCHEMA + blob_offload.REFS_SCHEMA + ";"
+            )
             self._conn.executescript(schema)
             self.handoffs = handoff_store.HandoffStore(self._conn, self._lock)
             self._migrate()
@@ -357,6 +359,7 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
             )
             self._conn.commit()
         self._sessions = session_reader.SessionReader(self._path, self._conn, self._lock)
+        self.groups = thread_groups.ThreadGroupStore(self._conn, self._lock, self._sessions)
         self._opening = session_reader.HistoryReader(self._path, self._conn, self._lock)
         self._history = session_reader.HistoryReader(self._path, self._conn, self._lock)
         self._history.hydrate_json = lambda raw: blob_offload.hydrate_json(raw, self.blobs)
@@ -911,7 +914,7 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
                 "agent_chat_thread_owners", "agent_chat_approval_memory",
                 "agent_chat_parked_work", "agent_chat_queued_messages",
                 "agent_chat_side_threads", "agent_chat_thread_prs", "agent_chat_remote_turns",
-                "agent_chat_handoffs",
+                "agent_chat_handoffs", "agent_chat_thread_group_members",
             ):
                 self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))  # noqa: S608
             self._conn.commit()

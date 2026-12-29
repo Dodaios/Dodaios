@@ -297,6 +297,11 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
         row = provider_row(body.provider)
         if account is None or row is None or account.platform != row.agent:
             raise HTTPException(400, "This subscription account does not belong to the provider")
+    if body.group_id:
+        try:
+            svc.store.groups.get(body.group_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
     if body.surface == "jarvis":
         # Reopening the lead changes its seat only. A cached composer draft
         # can carry an old mode, but the lead keeps its stored permissions.
@@ -370,6 +375,8 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if vendor:
         session = svc.store.update_session(session.session_id, vendor_session=vendor) or session
+    if body.group_id and session.surface == "agent":
+        svc.store.groups.add(body.group_id, [session.session_id])
     if session.surface == "jarvis":
         from dodaios.agent_chat.store import ChatSelection
 

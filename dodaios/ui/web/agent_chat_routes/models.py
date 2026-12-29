@@ -64,6 +64,8 @@ class CreateSessionBody(BaseModel):
     cloud_repo: str = Field(default="", max_length=200)
     #: Remote branch name targeted in provider cloud mode.
     cloud_branch: str = Field(default="", max_length=200)
+    #: The sidebar group a coding thread starts in; "" = none.
+    group_id: str = Field(default="", max_length=64)
 
 
 class ForkSessionBody(BaseModel):
