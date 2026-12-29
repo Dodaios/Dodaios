@@ -287,6 +287,88 @@ async def test_every_line_carries_the_time_it_got_its_words(
     assert charter._line({**legacy, "at_ms": "12"})["at_ms"] == 0
 
 
+def as_sent(read: dict[str, Any], section: str, *added: str) -> dict[str, list[dict[str, Any]]]:
+    """Every line of ``read`` as the page sends it with each change, ``added`` at the end."""
+    lines = {
+        s: [{"id": r["id"], "text": r["text"]} for r in read["sections"][s]]
+        for s in charter.SECTIONS
+    }
+    lines[section] += [{"id": "", "text": text} for text in added]
+    return lines
+
+
+async def test_a_later_edit_keeps_the_time_of_the_persons_lines_it_leaves_as_they_are(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page sends every line with each change, so an edit gets back lines it did not touch.
+
+    Adding "No ads." after "No telemetry." must not make "No telemetry." read as written now,
+    nor move it to the top of the newest-first list: a line keeps the time of the edit that
+    gave it its present words, also when it is the person's own.
+    """
+    project = await looked_after(world, repo(tmp_path))
+    path = world.store.path
+    model(monkeypatch, GOOD)
+    page = await charter.draft_now(world.folio, project.key)
+    drafted = page["changed_ms"]
+
+    lines = as_sent(page, "limits", "No telemetry.")
+    lines["limits"][0]["text"] = "Nothing may need a server we run."
+    first = charter.page(charter.edit(path, project.key, lines, page["stamp"]))
+    first_ms = first["changed_ms"]
+    second = charter.page(
+        charter.edit(path, project.key, as_sent(first, "limits", "No ads."), first["stamp"])
+    )
+    second_ms = second["changed_ms"]
+
+    assert drafted < first_ms < second_ms
+    assert [(r["text"], r["by"], r["at_ms"]) for r in second["sections"]["limits"]] == [
+        ("Nothing may need a server we run.", "person", first_ms),  # reworded in the first
+        ("Every feature works on three operating systems.", "folio", drafted),
+        ("No telemetry.", "person", first_ms),  # written in the first
+        ("No ads.", "person", second_ms),
+    ]
+    assert [r["at_ms"] for r in second["sections"]["audience"]] == [drafted]
+
+
+async def test_a_charter_takes_its_times_from_the_clock(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A line added three days after the draft reads as added then, not as a moment after the
+    draft; a confirmation two days later reads as made then."""
+    project = await looked_after(world, repo(tmp_path))
+    path = world.store.path
+    model(monkeypatch, GOOD)
+    day = 86_400_000
+    clock = {"now": charter.now_ms()}
+    monkeypatch.setattr(charter, "now_ms", lambda: clock["now"])
+
+    page = await charter.draft_now(world.folio, project.key)
+    drafted = clock["now"]
+    assert page["changed_ms"] == drafted
+    assert {r["at_ms"] for s in charter.SECTIONS for r in page["sections"][s]} == {drafted}
+
+    clock["now"] += 3 * day
+    edited = charter.page(
+        charter.edit(path, project.key, as_sent(page, "limits", "No telemetry."), page["stamp"])
+    )
+    assert edited["changed_ms"] == drafted + 3 * day
+    assert [r["at_ms"] for r in edited["sections"]["limits"]] == [
+        drafted,
+        drafted,
+        drafted + 3 * day,
+    ]
+
+    clock["now"] += 2 * day
+    confirmed = charter.page(charter.confirm(path, project.key, edited["stamp"]))
+    assert confirmed["confirmed_ms"] == drafted + 5 * day
+    assert [r["at_ms"] for r in confirmed["sections"]["limits"]] == [
+        drafted,
+        drafted,
+        drafted + 3 * day,
+    ]
+
+
 async def test_a_line_reworded_back_to_its_confirmed_words_leaves_nothing_waiting(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

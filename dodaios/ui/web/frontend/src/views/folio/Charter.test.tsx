@@ -478,6 +478,48 @@ describe("a line opens over the list", () => {
     await waitFor(() => expect(draft().disabled).toBe(false));
     expect(within(again).queryByTestId("folio-charter-action-error")).toBeNull();
   });
+
+  it.each([
+    ["went through", undefined],
+    ["was refused", [409, "charter_no_model"] as [number, string]],
+  ])("says it is working at the head while the head's draft runs, and not while a line's change after it does (the draft %s)", async (_, refusal) => {
+    if (refusal) failing = { "/charter/draft": refusal };
+    // Every change waits until the test lets it through, one at a time, in the order it was sent.
+    const held: (() => void)[] = [];
+    const answer = backend();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method ?? "GET") !== "GET") await new Promise<void>((resolve) => held.push(resolve));
+        return answer(input, init);
+      }),
+    );
+    const release = async () => {
+      await waitFor(() => expect(held).toHaveLength(1));
+      held.shift()!();
+    };
+    const page = await openCharter();
+    const draft = () => within(page).getByTestId("folio-charter-draft") as HTMLButtonElement;
+
+    fireEvent.click(draft());
+    await waitFor(() => expect(draft().textContent).toBe("Working on it"));
+    expect(draft().disabled).toBe(true);
+    await release();
+    await waitFor(() => expect(draft().disabled).toBe(false));
+    expect(draft().textContent).toBe("Read the files again");
+    expect(within(page).queryByTestId("folio-charter-action-error") !== null).toBe(Boolean(refusal));
+
+    const removing = await openLine(section(page, "limits"), 1);
+    fireEvent.click(within(removing).getByTestId("folio-charter-remove"));
+    await waitFor(() => expect(draft().disabled).toBe(true));
+    // One change at a time still holds, but the head's own button did not start this one.
+    expect(draft().textContent).toBe("Read the files again");
+    expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
+    await release();
+    await waitFor(() => expect(titles(section(page, "limits"))).toEqual(["No change may need a server of our own."]));
+    await waitFor(() => expect(draft().disabled).toBe(false));
+    expect(draft().textContent).toBe("Read the files again");
+  });
 });
 
 describe("the field at the top", () => {

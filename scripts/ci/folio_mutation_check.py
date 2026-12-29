@@ -591,6 +591,46 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_CHARTER}::test_a_line_reworded_back_to_its_confirmed_words_leaves_nothing_waiting",),
         "whether a change waits is decided by the words alone",
     ),
+    Mutant(
+        "edit-restamps-their-lines",
+        "charter",
+        "charter.py",
+        'at = when if text != old["text"] else old["at_ms"]',
+        'at = when if theirs else old["at_ms"]',
+        (
+            f"{_CHARTER}::test_a_later_edit_keeps_the_time_of_the_persons_lines_it_leaves_as_they_are",
+        ),
+        "an edit gives its time only to the lines the person wrote or reworded in it",
+    ),
+    Mutant(
+        "edit-restamps-persons-kept-lines",
+        "charter",
+        "charter.py",
+        'at = when if text != old["text"] else old["at_ms"]',
+        'at = when if (text != old["text"] or old["by"] == "person") else old["at_ms"]',
+        (
+            f"{_CHARTER}::test_a_later_edit_keeps_the_time_of_the_persons_lines_it_leaves_as_they_are",
+        ),
+        "every line an edit sends back word for word keeps its time, the person's own included",
+    ),
+    Mutant(
+        "edit-time-is-the-stamp",
+        "charter",
+        "charter.py",
+        "when = max(now_ms(), charter.stamp + 1)",
+        "when = charter.stamp + 1",
+        (f"{_CHARTER}::test_a_charter_takes_its_times_from_the_clock",),
+        "a line the person wrote or reworded carries the time the edit was made",
+    ),
+    Mutant(
+        "confirm-time-is-the-stamp",
+        "charter",
+        "charter.py",
+        "charter.confirmed_ms = max(now_ms(), charter.stamp + 1)",
+        "charter.confirmed_ms = charter.stamp + 1",
+        (f"{_CHARTER}::test_a_charter_takes_its_times_from_the_clock",),
+        "the page says when the charter was confirmed",
+    ),
 )
 
 #: The worlds whose fingerprints must match across processes.

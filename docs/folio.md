@@ -639,11 +639,15 @@ until then. A later draft keeps the person's lines, does not bring back a
 drafted line they removed, and leaves out a drafted line that rests on the
 passage of a line they reworded. An edit and a confirmation carry the stamp of
 what the person read; a charter that moved since is not touched. Every line
-carries the time it got its present words (`at_ms`: the draft's time for a
-drafted line, the edit's time for a line the person wrote or reworded), and
-the page says when what waits was made (`changed_ms`). A later draft or an
-amendment gives its own time only to the lines it adds: a line it keeps, the
-person's or a confirmed one, keeps its time.
+carries the time it got its present words (`at_ms`: when the draft was made,
+for a drafted line; when the edit was made, for a line the person wrote or
+reworded in it), and the page says when what waits was made (`changed_ms`)
+and when the charter was confirmed (`confirmed_ms`). These times are read from
+the clock. The page sends every line with each change, so an edit gives its
+time only to the lines the person wrote or reworded in it: every line it gets
+back word for word, the person's own included, keeps its time. A later draft
+or an amendment gives its own time only to the lines it adds: a line it keeps,
+the person's or a confirmed one, keeps its time.
 
 **A changed revision** never rewrites a confirmed charter. When the files it
 was read from changed, Folio may draft an amendment, at most once in 7 days

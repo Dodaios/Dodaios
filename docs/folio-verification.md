@@ -252,7 +252,7 @@ reason in the pull request).
 - GitHub, the scouts, research, the capability map and the charter are not
   part of a world. The capability map's rules have mutants all the same
   (area `map`), judged by its own tests on real git repositories, and so do
-  the charter's line times and what makes a change wait (area `charter`,
+  the charter's times and what makes a change wait (area `charter`,
   judged by `test_charter.py`).
 - The daily cap of four self-started runs is never reached at three runs a day.
 
