@@ -68,11 +68,12 @@ def test_no_shipped_module_spells_the_server_name_into_a_tool_prefix() -> None:
         if "node_modules" in path.parts:
             continue
         source = path.read_text(encoding="utf-8-sig")
-        if "jarvis" not in source and "dodaios" not in source:
+        if "mcp__" not in source and "mcp_servers." not in source:
             continue
         relative = path.relative_to(_ROOT).as_posix()
-        docstrings = _docstring_nodes(ast.parse(source))
-        for node in ast.walk(ast.parse(source)):
+        tree = ast.parse(source)
+        docstrings = _docstring_nodes(tree)
+        for node in ast.walk(tree):
             if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
                 continue
             if (node.lineno, node.col_offset) in docstrings:
