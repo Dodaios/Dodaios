@@ -726,23 +726,23 @@ yielding to the person's own sessions):
 1. One call writes many cheap candidates: at most 6 per source, 24 in all, each
    a job in at most 12 words and one or two sentences. It is shown the
    charter, the map's current jobs, the person's needs, the public readings,
-   the jobs of the 40 newest earlier candidates, and the 6 newest cases the
-   person said no to (at the case or at the prototype), numbered, each with its
-   title, its problem and the person's reason in their own words. A candidate
-   that resembles one of them says how it differs, naming its number
-   (`differs`: the case and one sentence of at most 240 characters). What
-   cannot be read (no known source or move, no job or text) is counted, not
-   stored.
+   the jobs of the 40 newest earlier candidates (none left `unjudged`), and the
+   6 newest cases the person said no to (at the case or at the prototype),
+   numbered, each with its title, its problem and the person's reason in their
+   own words. A candidate that resembles one of them says how it differs,
+   naming its number (`differs`: the case and one sentence of at most 240
+   characters). A source's entries beyond its 6 are left out. What cannot be
+   read (no known source or move, no job or text) is counted, not stored.
 2. Python checks the evidence rule of each source and move (above), then
    **what the person turned down**: a candidate whose job resembles one of
    those cases by words (at least 2 words in common and a Dice score of at
    least 0.4 over the words that can name a job, against the case's title or
    the job of the candidate it was drafted from, whichever is nearer) and does
-   not say how it differs from that very case is refused (`reason.code` `turned_down`, with the case, its
-   title and the person's reason). A sentence about another case does not
-   count. Each case is measured on its own: which other cases the person
-   turned down changes nothing about it. A reshaped candidate (step 3) is
-   checked again.
+   not say how it differs from that very case is refused (`reason.code`
+   `turned_down`, with the case, its title and the person's reason). A
+   sentence about another case does not count. Each case is measured on its
+   own: which other cases the person turned down changes nothing about it. A
+   reshaped candidate (step 3) is checked again.
 3. **The charter.** A call judges the remaining candidates against every hard
    limit, at most 48 candidate-limit pairs to a call (24 candidates against two
    limits in one call, against six limits in three), each call with a budget
@@ -757,14 +757,19 @@ yielding to the person's own sessions):
    `reason.unanswered`). A candidate the judgement left unanswered, and named
    no crossing for, is asked about once more; if it is still unanswered it is
    refused as `unjudged`, with the limits left unanswered and none named as
-   crossed. One call reshapes the candidates refused for a named limit ("the
-   same job without crossing this limit"), and the reshaped ones are judged
-   again against every limit: a second refusal is final (`reason.final`). The
-   reshaped candidate keeps its source, move and evidence and names the one it
-   reshapes (`reshaped_from`). A charter without limits needs no judgement.
+   crossed. An answer that says nothing plain at all (prose, cut off before its
+   first verdict, numbers written as text) leaves every candidate it was asked
+   about unanswered; when the answer asked once more cannot be read either,
+   the round could not finish (below). One call reshapes the candidates
+   refused for a named limit ("the same job without crossing this limit"), and
+   the reshaped ones are judged again against every limit: a second refusal is
+   final (`reason.final`). The reshaped candidate keeps its source, move and
+   evidence and names the one it reshapes (`reshaped_from`). A charter without
+   limits needs no judgement.
 4. **Novelty**, in Python: the distance (1 minus the score) of the candidate's
    job to the nearest current capability of the map (`capabilities.nearest`) and
-   to the nearest earlier candidate of the project, any round, any state, or a
+   to the nearest earlier candidate of the project, any round, any state but
+   `unjudged` (no judgement could judge it, so it may come again), or a
    candidate that passed earlier in the same round (the same weighted measure
    over the candidates' jobs). Below 0.4 it is a duplicate, with what it
    restates. A stale entry is a capability the project lost and does not count.
@@ -786,15 +791,16 @@ yielding to the person's own sessions):
    and marked on its candidate (`detail.draft.refused`), and is not asked
    again.
 
-The round is written to `folio.db` at once, before its cases are drafted: a
-round that stops before that (no seat answered, the loop needed the seat)
-leaves nothing. Nor does a proposal that cannot be read (not JSON, or cut off):
-it is not a round in which the model proposed nothing, so nothing is counted
-and the week is not used up. Drafting that stops half way keeps the round and
-the cases drafted so far; a chosen candidate of the newest round with no case
-yet (drafting stopped, or there was no room) is drafted on a later pass, before
-any new round (`opportunities.undrafted`), under the same conditions as a
-round except the 7 days and the complete map.
+The round is written to `folio.db` at once, at its end and before its cases are
+drafted: a round that stops half way (no seat answered, the loop needed the
+seat) leaves nothing. Nor does a proposal or a judgement that cannot be read
+(not JSON, or cut off): it is not a round in which the model proposed nothing
+or the judge refused everything, so nothing is counted and the week is not
+used up. Drafting that stops half way keeps the round and the cases drafted so
+far; a chosen candidate of the newest round with no case yet (drafting
+stopped, or there was no room) is drafted on a later pass, before any new
+round (`opportunities.undrafted`), under the same conditions as a round except
+the 7 days and the complete map.
 
 **When a round runs.** In the slot of a research pass, when no investigation
 has a step to take, for a project whose charter is in force, whose capability
@@ -808,16 +814,20 @@ with a discovery.
 
 **A round that could not finish** (no seat answered half way, say a local
 model that cannot write the proposal in time or a subscription at its limit,
-or the proposal could not be read) waits an hour before it runs again; the
-wait doubles with every such round in a row, up to a day, and a round that
-finishes ends the wait. Drafting the round's cases that no seat answered waits
-the same way, and a drafting pass that finishes ends the wait too. The passes
-in between go to discovery, so the large proposal call is not repeated every
-pass and discovery is not starved. When no seat answered, the loop is told as
-well: research backs off as for a discovery the seat did not answer. When the
-person takes the seat half way, the loop waits for them, as for any research
-step; a round not yet stored is still due, and the cases a stored round still
-owes are drafted on a later pass.
+or the proposal or the judgement could not be read) waits an hour before it
+runs again; the wait doubles with every such round in a row, up to a day, and
+a round that finishes ends the wait. Drafting the round's cases that no seat
+answered waits the same way, and a drafting pass that finishes ends the wait
+too. The passes in between go to discovery, so the large proposal call is not
+repeated every pass and discovery is not starved. When no seat answered, the
+loop is told as well: research backs off as for a discovery the seat did not
+answer. A seat that was free and gave nothing counts as no seat answering even
+while another seat is the person's (they code on their subscription while the
+local model cannot finish): waiting for them would repeat, every pass, the call
+the free seat could not answer. Only when the person's own sessions alone kept
+every seat from answering (a seat theirs, or taken half way) does the loop wait
+for them, as for any research step: a round not yet stored is still due, and
+the cases a stored round still owes are drafted on a later pass.
 
 **No private word in a public search.** The `outside` source reads one public
 subject per round, a name of the fixed list in `sources.py`: one this project's

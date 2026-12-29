@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -219,20 +220,29 @@ async def test_a_candidate_crossing_a_limit_is_refused_naming_it_and_its_reshapi
 ) -> None:
     project, _refs, _search, threads = await ready(world, tmp_path)
     model = Model(monkeypatch)
+    mailed = "email the board to everyone on the team"
     model.propose = lambda kind, data: {
         "candidates": [
             cand("transfer", "transfer", "sync boards through a hosted relay", field="aviation"),
             cand("need", "automate", "move finished cards to the archive", refs=["thread:1"]),
+            cand("need", "automate", mailed, refs=["thread:1"]),
         ]
     }
-    model.check = lambda kind, data: crossing(data, {"sync boards through a hosted relay": 1})
+    model.check = lambda kind, data: crossing(
+        data, {"sync boards through a hosted relay": 1, mailed: 2}
+    )
     model.reshape = lambda kind, data: {
         "candidates": [
             {
                 "candidate": 1,
                 "job": "sync boards between two laptops directly",
                 "text": "Peer to peer.",
-            }
+            },
+            {
+                "candidate": 2,
+                "job": "show the team what changed since yesterday",
+                "text": "A list.",
+            },
         ]
     }
     assert await run(world, project, threads)
@@ -247,18 +257,28 @@ async def test_a_candidate_crossing_a_limit_is_refused_naming_it_and_its_reshapi
     assert again.reshaped_from == refused.id and refused.reason["reshaped_into"] == again.id
     assert (again.source, again.move, again.detail["field"]) == ("transfer", "transfer", "aviation")
     assert again.state in ("passed", "chosen")
+    # A reshaped candidate keeps the evidence of the one it reshapes.
+    shown = found["show the team what changed since yesterday"]
+    assert shown.reshaped_from == found[mailed].id
+    assert (shown.source, shown.move) == ("need", "automate")
+    assert (
+        shown.evidence
+        == found[mailed].evidence
+        == [{"ref": "thread:1", "text": "move cards by hand"}]
+    )
     # The reshaped candidate went through the charter again, against every limit.
     assert model.kinds() == ["propose", "check", "reshape", "check"]
     rejudged = model.data("check", 1)
     assert [c["job"] for c in rejudged["candidates"]] == [
-        "sync boards between two laptops directly"
+        "sync boards between two laptops directly",
+        "show the team what changed since yesterday",
     ]
     assert [li["text"] for li in rejudged["limits"]] == LIMITS
-    assert model.data("reshape")["candidates"][0]["limits"] == [LIMITS[0]]
+    assert [c["limits"] for c in model.data("reshape")["candidates"]] == [[LIMITS[0]], [LIMITS[1]]]
     # Counted as it ended: each written candidate once, a reshaped one as its reshaping.
     summary = opp.last_round(world.store, project.key)
-    assert (summary["written"], summary["reshaped"], summary["calls"]) == (2, 1, 4)
-    assert (summary["refused"], summary["passed"] + summary["chosen"]) == (0, 2)
+    assert (summary["written"], summary["reshaped"], summary["calls"]) == (3, 2, 4)
+    assert (summary["refused"], summary["passed"] + summary["chosen"]) == (0, 3)
 
 
 async def test_a_second_refusal_is_final(
@@ -428,6 +448,20 @@ async def test_a_candidate_the_judgement_leaves_out_is_asked_again_and_never_nam
     }
     assert opp.last_round(world.store, project.key)["calls"] == 4
 
+    # A week later the same idea comes back and is judged: one no judgement could judge
+    # is no earlier idea, neither shown as one nor a duplicate of it.
+    monkeypatch.setattr(opp, "now_ms", lambda: 10**15)
+    model.propose = lambda kind, data: {
+        "candidates": [cand("transfer", "transfer", never, field="aviation")]
+    }
+    model.check = lambda kind, data: passes_all(data)
+    assert await run(world, project, threads)
+    shown = model.data("propose", 1)["earlier"]
+    assert never not in shown and later in shown and relay in shown
+    newest = opp.last_round(world.store, project.key)
+    (again,) = opp.candidates(world.store, project.key, round_id=newest["id"])
+    assert (again.job, again.state, again.reason) == (never, "chosen", {})
+
 
 async def test_the_judgement_is_asked_in_calls_sized_so_no_answer_is_cut_off(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -468,6 +502,36 @@ async def test_the_judgement_is_asked_in_calls_sized_so_no_answer_is_cut_off(
     # Every answer fit: no candidate is refused for a verdict its answer lost.
     summary = opp.last_round(world.store, project.key)
     assert (summary["written"], summary["refused"], summary["calls"]) == (24, 0, 4)
+
+
+async def test_a_round_keeps_six_candidates_a_source_and_24_in_all(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, refs, _search, threads = await ready(world, tmp_path)
+    founded = {
+        "need": {"refs": ["thread:1"]},
+        "adjacent": {"refs": [refs[job] for job, _area in MAP[:2]]},
+        "outside": {"refs": ["source:1"]},
+        "transfer": {"field": "aviation"},
+    }
+    # Seven of every source, in the order written.
+    written = [
+        cand(source, "combine", f"{source} idea number {n}", **founded[source])
+        for source in opp.SOURCES
+        for n in range(1, opp.PER_SOURCE + 2)
+    ]
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {"candidates": written}
+    assert await run(world, project, threads)
+    kept = opp.candidates(world.store, project.key)
+    assert Counter(row.source for row in kept) == {source: 6 for source in opp.SOURCES}
+    assert sorted(row.job for row in kept) == sorted(
+        entry["job"] for entry in written if not entry["job"].endswith(" 7")
+    )
+    summary = opp.last_round(world.store, project.key)
+    # Kept beyond the share, not unreadable: just never read.
+    assert (summary["written"], summary["unreadable"]) == (opp.ROUND_CANDIDATES, 0) == (24, 0)
+    assert len(model.data("check")["candidates"]) == 24
 
 
 # ------------------------------------------------------------------ novelty
@@ -562,6 +626,27 @@ def test_closest_measures_by_the_words_that_name_a_job() -> None:
     assert near[0] == "a" and 1 - near[2] < opp.MIN_DISTANCE
 
 
+async def test_a_round_is_shown_the_jobs_of_the_40_newest_earlier_candidates(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+
+    def earlier(job: str, n: int, at: int) -> opp.Candidate:
+        return opp.Candidate(
+            id=new_id(), project=project.key, round=f"r{at}", n=n, source="transfer",
+            move="transfer", job=job, text="t", state="passed", created_ms=at,
+        )  # fmt: skip
+
+    oldest = earlier("an idea from the first week", 1, 1)
+    newer = [earlier(f"an idea of the second week, number {n}", n, 2) for n in range(1, 41)]
+    opp._save(world.store, [oldest, *newer], {"id": "r2", "project": project.key, "at_ms": 2})
+    model = Model(monkeypatch)
+    assert await run(world, project, threads)
+    shown = model.data("propose")["earlier"]
+    assert len(shown) == opp.EARLIER_SHOWN == 40
+    assert shown == [row.job for row in newer] and oldest.job not in shown
+
+
 # ------------------------------------------------------------------ evidence
 
 
@@ -573,6 +658,11 @@ async def test_need_evidence_from_anything_but_the_persons_own_actions_is_refuse
         make_issue(11, title="Copy cards into the weekly report", author="me"),
         make_issue(12, title="Please add a dark theme", author="stranger"),
     )
+    world.folio._research.opportunities.noticed = lambda: [
+        {"ref": "noticed:7", "text": "copy the board's cards into the weekly report"},
+        {"ref": "issue:12", "text": "add a dark theme"},  # not a counted request's ref
+        {"ref": "noticed:8", "text": ""},
+    ]
     model = Model(monkeypatch)
     model.propose = lambda kind, data: {
         "candidates": [
@@ -869,10 +959,27 @@ async def test_with_no_free_seat_nothing_runs_and_nothing_fails(
     # Every seat is the person's.
     engine.occupied_seats = lambda: {"*"}
     assert not await run(world, project, threads)
-    engine.occupied_seats = None
+    # Each seat, by name, is the person's.
+    seats = [brain.Seat("sub", None, "subscription"), brain.Seat("local", None, "local")]
+    monkeypatch.setattr(brain, "seats", lambda config: list(seats))
+    engine.occupied_seats = lambda: {"sub", "local"}
+    assert not await run(world, project, threads)
     assert model.calls == [] and search.asked == []
     assert opp.last_round(world.store, project.key) == {}
     assert opp.deferred(world.store, project.key) == {}
+    # With one of them free, the round runs on that one.
+    answer = brain._override
+    assert answer is not None
+    asked: list[str] = []
+
+    async def ask_seat(seat: brain.Seat, system: str, prompt: str, **kwargs: Any) -> str:
+        asked.append(seat.provider)
+        return await answer(system, prompt, int(kwargs.get("max_tokens", 0)))
+
+    monkeypatch.setattr(brain, "ask_seat", ask_seat)
+    engine.occupied_seats = lambda: {"sub"}
+    assert await run(world, project, threads)
+    assert asked == ["local"] and model.kinds() == ["propose"]
 
 
 def gone(kind: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -951,6 +1058,45 @@ async def test_a_round_no_seat_finishes_backs_research_off_and_discovery_takes_t
     assert world.store.meta(f"research.failures.{project.key}") == "0"
 
 
+async def test_a_free_seat_that_cannot_finish_backs_off_while_the_other_is_the_persons(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, _threads = await ready(world, tmp_path)
+    seats = [brain.Seat("sub", None, "subscription"), brain.Seat("local", None, "local")]
+    monkeypatch.setattr(brain, "seats", lambda config: list(seats))
+    monkeypatch.setattr(brain, "available", lambda config: True)
+    asked: list[tuple[str, str]] = []
+
+    async def ask_seat(seat: brain.Seat, system: str, prompt: str, **kwargs: Any) -> str | None:
+        kind = "propose" if system.startswith(opp.PROPOSE) else system[:40]
+        asked.append((seat.provider, kind))
+        # The local model cannot write the proposal in time; it answers the rest.
+        return None if kind == "propose" else "{}"
+
+    def busy() -> set[str]:
+        return {"sub"}  # the person codes on their subscription the whole time
+
+    monkeypatch.setattr(brain, "ask_seat", ask_seat)
+    world.folio._research.occupied_seats = busy
+    world.folio._research.opportunities.occupied_seats = busy
+    folio = world.folio
+    await folio._research_step(project)
+    assert asked == [("local", "propose")]
+    # Not the person's need of the seat: the free seat failed, so research backs off
+    # and the round waits, as when no seat answered at all.
+    assert world.store.meta(f"research.failures.{project.key}") == "1"
+    assert int(world.store.meta(f"research.retry.{project.key}", "0")) > opp.now_ms()
+    assert folio._research_wait == "retry"
+    assert opp.deferred(world.store, project.key)["times"] == 1
+    # The passes after it are discoveries, not the same large call again.
+    for _ in range(3):
+        await folio._research_step(project)
+    kinds = [kind for _seat, kind in asked]
+    assert kinds.count("propose") == 1
+    assert kinds.count(inv.QUESTION[:40]) == 3
+    assert {seat for seat, _kind in asked} == {"local"}
+
+
 async def test_the_person_taking_the_seat_mid_round_stores_nothing_and_leaves_the_round_due(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1014,6 +1160,54 @@ async def test_a_proposal_that_cannot_be_read_is_not_counted_as_a_round_and_runs
     assert opp.deferred(world.store, project.key) == {}
 
 
+async def test_a_judgement_that_cannot_be_read_is_not_a_round_and_its_ideas_come_again(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    clock = {"now": 10**13}
+    monkeypatch.setattr(opp, "now_ms", lambda: clock["now"])
+    ideas = [
+        cand("transfer", "transfer", "plan cards like a flight roster", field="aviation"),
+        cand("need", "automate", "carry unfinished cards over", refs=["thread:1"]),
+        cand("transfer", "serve", "hand a board over at shift change", field="nursing"),
+    ]
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {"candidates": ideas}
+    numbers_as_text = {
+        "verdicts": [
+            {"candidate": str(n), "limits": [{"limit": "1", "crosses": False}]} for n in (1, 2, 3)
+        ]
+    }
+    unreadable = ["I checked them all; none crosses a limit.", json.dumps(numbers_as_text)]
+    judge = brain._override
+    assert judge is not None
+
+    async def ask(system: str, prompt: str, max_tokens: int) -> str:
+        if system.startswith(opp.CHECK) and unreadable:
+            model.calls.append(("check", json.loads(prompt)))
+            return unreadable.pop(0)
+        return await judge(system, prompt, max_tokens)
+
+    monkeypatch.setattr(brain, "_override", ask)
+    assert await run(world, project, threads)  # a model was asked: research's slot is taken
+    # Asked once more, then the round could not finish: nothing stored, nothing counted.
+    assert model.kinds() == ["propose", "check", "check"]
+    assert opp.candidates(world.store, project.key) == []
+    assert opp.last_round(world.store, project.key) == {}
+    assert opp.page(world.store, project.key)["round"] is None
+    start = clock["now"]
+    assert opp.deferred(world.store, project.key) == {"at_ms": start + opp.RETRY_MS, "times": 1}
+    assert not opp.due(world.store, project.key, start + opp.RETRY_MS - 1)
+    # An hour later, not a week, the judge reads; the same ideas are new, not duplicates.
+    clock["now"] = start + opp.RETRY_MS
+    assert await run(world, project, threads)
+    assert sorted(p["job"] for p in opp.chosen(world.store, project.key)) == sorted(
+        idea["job"] for idea in ideas
+    )
+    assert opp.last_round(world.store, project.key)["duplicate"] == 0
+    assert opp.deferred(world.store, project.key) == {}
+
+
 async def test_a_round_runs_once_a_week_never_with_a_full_queue_nor_an_unfinished_map(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1027,6 +1221,10 @@ async def test_a_round_runs_once_a_week_never_with_a_full_queue_nor_an_unfinishe
         f"capabilities.status.{project.key}", json.dumps({**json.loads(status), "sorted": 3})
     )
     assert not await run(world, project, threads)
+    # Nor for a map never built: no revision surveyed, nothing sorted of nothing.
+    for never_built in ("", json.dumps({"revision": "", "sorted": 0, "of": 0})):
+        world.store.set_meta(f"capabilities.status.{project.key}", never_built)
+        assert not await run(world, project, threads)
     world.store.set_meta(f"capabilities.status.{project.key}", status)
     assert model.calls == []
     assert await run(world, project, threads)
@@ -1070,6 +1268,11 @@ async def test_no_private_name_path_or_thread_text_leaves_the_machine_in_a_publi
     await world.folio.sync()
     second = world.store.project(key)
     assert second is not None
+    # A subject research once noted that is no public subject name is never read.
+    world.store.start_investigation(
+        Investigation(new_id(), key, "How does Globex plan?", "", "closed", {"subject": "Globex"})
+    )
+    assert opp._subject(world.store, key) in sources.SUBJECTS
     world.store.start_investigation(
         Investigation(
             new_id(), key, "How do teams plan?", "", "closed", {"subject": "accessibility"}

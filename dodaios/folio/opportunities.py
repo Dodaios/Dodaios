@@ -24,12 +24,15 @@ A round asks for many cheap candidates in one call, then filters them in Python:
    candidate unless the answer says, for each limit, that it does not cross it
    (:func:`crossed`). A refused candidate stays in the table with the limit it
    crossed; one the answer left unjudged is asked about once more, and refused
-   as unjudged if it still is, never as crossing a limit nobody named. One
+   as unjudged if it still is, never as crossing a limit nobody named. An
+   answer with no plain verdict in it at all (:func:`plain`) could not be read:
+   asked again, it ends the round unfinished if it still cannot be. One
    reshaping call asks for the same job without crossing that limit, and the
    reshaped candidates are judged again; a second refusal is final.
 3. **Novelty.** The distance to the nearest current capability
    (:func:`dodaios.folio.capabilities.nearest`) and to the nearest earlier
-   candidate (:func:`closest`); below :data:`MIN_DISTANCE` it is a duplicate.
+   candidate (:func:`closest`), one no judgement left unjudged; below
+   :data:`MIN_DISTANCE` it is a duplicate.
 
 What passes is ranked by spread first (:func:`spread`): no two of the top
 candidates share a source and a move. At most :data:`PASS_ON` of them are
@@ -48,10 +51,10 @@ sentence how it differs is refused (``turned_down``).
 A round runs only for a project whose charter is in force, whose capability map
 is complete, with room in its build queue and a free model seat, and at most once
 in :data:`ROUND_EVERY_MS`. A round that could not finish (no seat answered, or the
-proposal could not be read) stores nothing and waits :data:`RETRY_MS`, doubling,
-before it runs again (:func:`defer`). Every call goes the way research asks
-(:func:`dodaios.folio.investigate.answer`): a subscription or a local model, never
-a per-token key, yielding to the person's own sessions.
+proposal or the judgement could not be read) stores nothing and waits
+:data:`RETRY_MS`, doubling, before it runs again (:func:`defer`). Every call goes
+the way research asks (:func:`dodaios.folio.investigate.answer`): a subscription
+or a local model, never a per-token key, yielding to the person's own sessions.
 
 The table ``opportunities`` lives in ``folio.db`` and belongs to this module (the
 store lends its connection, as for the capability map). Nothing here is a
@@ -136,9 +139,9 @@ CHECK_PAIRS: Final[int] = 48
 CHECK_BASE_TOKENS: Final[int] = 600
 #: A verdict with a one-sentence reason, indented, at about 3 characters a token.
 CHECK_TOKENS_PER_PAIR: Final[int] = 60
-#: A round that could not finish (no seat answered, or the proposal could not be
-#: read) is tried again after an hour, so the large proposal call is not repeated
-#: every research pass and discovery takes the passes in between.
+#: A round that could not finish (no seat answered, or the proposal or the
+#: judgement could not be read) is tried again after an hour, so the large proposal
+#: call is not repeated every research pass and discovery takes the passes in between.
 RETRY_MS: Final[int] = 3_600_000
 #: The wait doubles with every such round in a row, up to a day: a seat that never
 #: finishes the round costs one attempt a day.
@@ -334,6 +337,12 @@ def candidates(
             args,
         ).fetchall()
     return [_row(row) for row in rows]
+
+
+def _earlier(store: FolioStore, project: str) -> list[Candidate]:
+    """The earlier candidates a round is shown and measures novelty against: all but
+    those no judgement could judge (``unjudged``), which may come again."""
+    return [row for row in candidates(store, project) if row.reason.get("code") != "unjudged"]
 
 
 def chosen(store: FolioStore, project: str) -> list[dict[str, Any]]:
@@ -676,6 +685,17 @@ def crossed(answer: Mapping[str, Any], count: int, limits: Sequence[str]) -> dic
             tuple(limit for limit, level, _why in levels if level == _UNCLEAR),
         )
     return out
+
+
+def plain(verdicts: Mapping[int, Judged], limits: int) -> bool:
+    """Whether a judgement (:func:`crossed`) says anything plain: of one candidate and
+    one limit, that it crosses it or does not. An answer that says nothing plain was
+    not read (prose, cut off before its first verdict, numbers written as text)."""
+    return any(v.crosses or len(v.unanswered) < limits for v in verdicts.values())
+
+
+class Unreadable(ValueError):
+    """An answer the round cannot read: the round could not finish (:func:`defer`)."""
 
 
 def scores(job: str, others: Sequence[tuple[str, str]]) -> list[tuple[str, str, float]]:
@@ -1061,8 +1081,6 @@ class Round:
     calls: int = 0
     unreadable: int = 0
     rows: list[Candidate] = field(default_factory=list)
-    #: The round was stored (:func:`_save`); a proposal that could not be read is not.
-    stored: bool = False
 
     def summary(self) -> dict[str, Any]:
         """Counts, never a share: ``written`` candidates, and how each of them ended
@@ -1155,11 +1173,14 @@ class Opportunities:
 
         When the person takes the seat mid-round or mid-drafting, :class:`ForegroundActive`
         goes up to the loop, which waits for them as for any research step. When no seat
-        answers, the round (or the drafting) waits (:func:`defer`) and the
-        :class:`CapacityDeferred` goes up to the loop, which backs off as for a discovery
-        the seat did not answer; the passes in between go to discovery. A round that
-        stops before it is stored leaves nothing; one that stops while drafting keeps
-        what it stored and drafted, and its other chosen candidates wait for a pass."""
+        answers (a seat that was free gave nothing, even while another is the person's),
+        the round or the drafting waits (:func:`defer`) and the :class:`CapacityDeferred`
+        goes up to the loop, which backs off as for a discovery the seat did not answer;
+        the passes in between go to discovery. An answer that could not be read
+        (:class:`Unreadable`) waits the same way; it took research's slot, so the pass is
+        over. A round that stops before it is stored leaves nothing; one that stops while
+        drafting keeps what it stored and drafted, and its other chosen candidates wait
+        for a pass."""
         if room <= 0 or project.blocked:
             return False
         stamp = now_ms()
@@ -1186,23 +1207,19 @@ class Opportunities:
         try:
             if not owed:
                 work = await self.round(project, threads, lines)
-                if not work.stored:
-                    return True  # the proposal could not be read: it waits (``defer``)
                 # It counts against the bets share of self-started work (``bets.within_shares``).
                 await asyncio.to_thread(bets.note_discovery, self.store, project.key, work.at_ms)
                 owed = [row for row in work.rows if row.state == "chosen"]
             await self.cases(project, owed, lines)
         except ForegroundActive:
             raise  # the person took the seat: the loop waits, as for research
-        except CapacityDeferred as exc:
+        except (CapacityDeferred, Unreadable) as exc:
+            # A round that stopped is not stored or counted and the week is not used up; a
+            # drafting that stopped keeps its round, and the rest of it waits (``undrafted``).
             until = await asyncio.to_thread(defer, self.store, project.key, now_ms())
-            logger.info(
-                "folio: opportunities of {} wait for a seat until {} ({})",
-                project.name,
-                until,
-                exc,
-            )
-            raise
+            logger.info("folio: opportunities of {} wait until {} ({})", project.name, until, exc)
+            if isinstance(exc, CapacityDeferred):
+                raise  # no seat answered: research backs off as well
         return True
 
     def _waiting(self, project: str) -> int:
@@ -1296,7 +1313,8 @@ class Opportunities:
         self, project: Project, threads: Sequence[str], lines: Mapping[str, list[str]]
     ) -> Round:
         """One round: write, found, judge against the charter (and reshape once), measure
-        novelty, rank, and store it all at once."""
+        novelty, rank, and store it all at once. Raises :class:`Unreadable` when the
+        proposal or the judgement could not be read: then nothing is stored."""
         store = self.store
         stamp = now_ms()
         work = Round(new_id(), project.key, stamp)
@@ -1306,7 +1324,7 @@ class Opportunities:
         need = await self._need(project, threads)
         work.subject = _subject(store, project.key)
         readings = await self._readings(work.subject)
-        earlier = candidates(store, project.key)
+        earlier = _earlier(store, project.key)
         known = await asyncio.to_thread(taste, store, project.key, stamp)
         principles = list(lines.get("principles") or [])
         limits = list(lines.get("limits") or [])
@@ -1337,14 +1355,8 @@ class Opportunities:
         work.calls += 1
         if not isinstance(raw.get("candidates"), list):
             # Not a round in which the model proposed nothing: its answer could not be
-            # read (not JSON, or cut off). Nothing is stored or counted; it runs again.
-            until = await asyncio.to_thread(defer, store, project.key, now_ms())
-            logger.info(
-                "folio: opportunities of {}: the proposal could not be read, again at {}",
-                project.name,
-                until,
-            )
-            return work
+            # read (not JSON, or cut off).
+            raise Unreadable("the proposal could not be read")
         written, work.unreadable = parse(raw, project=project.key, round_id=work.id, stamp=stamp)
         open_ = _screen(
             written,
@@ -1360,7 +1372,6 @@ class Opportunities:
         open_ = await self._charter(work, open_, limits)
         self._novelty(work, open_, earlier, known)
         await asyncio.to_thread(_save, store, work.rows, work.summary())
-        work.stored = True
         read = [
             s for s in _loads(store.meta(_META_SUBJECTS + project.key), []) if isinstance(s, str)
         ]
@@ -1378,10 +1389,12 @@ class Opportunities:
         return work
 
     async def _check(
-        self, work: Round, rows: Sequence[Candidate], limits: Sequence[str]
+        self, work: Round, rows: Sequence[Candidate], limits: Sequence[str], *, last: bool
     ) -> list[Judged]:
         """One judgement call per :data:`CHECK_PAIRS` candidate-limit pairs, each with a
-        budget sized to what it is asked, so no answer is cut off; ``rows`` in order."""
+        budget sized to what it is asked, so no answer is cut off; ``rows`` in order.
+        An answer that says nothing plain (:func:`plain`) leaves its candidates
+        unanswered; on the ``last`` asking it raises :class:`Unreadable`."""
         per_call = max(1, CHECK_PAIRS // len(limits))
         out: list[Judged] = []
         for start in range(0, len(rows), per_call):
@@ -1399,6 +1412,8 @@ class Opportunities:
             )
             work.calls += 1
             verdicts = crossed(answer, len(batch), limits)
+            if last and not plain(verdicts, len(limits)):
+                raise Unreadable("the judgement could not be read")
             out.extend(verdicts[i] for i in range(1, len(batch) + 1))
         return out
 
@@ -1406,13 +1421,14 @@ class Opportunities:
         self, work: Round, rows: Sequence[Candidate], limits: Sequence[str]
     ) -> list[Judged]:
         """What the judgement says of each of ``rows``. A candidate whose answer left a
-        limit unanswered, and named none it crosses, is asked about once more."""
-        judged = await self._check(work, rows, limits)
+        limit unanswered, and named none it crosses, is asked about once more; an
+        answer that could not be read at all leaves all of its candidates so."""
+        judged = await self._check(work, rows, limits, last=False)
         again = [
             i for i, verdict in enumerate(judged) if verdict.unanswered and not verdict.crosses
         ]
         if again:
-            later = await self._check(work, [rows[i] for i in again], limits)
+            later = await self._check(work, [rows[i] for i in again], limits, last=True)
             for i, verdict in zip(again, later, strict=True):
                 judged[i] = judged[i].then(verdict)
         return judged
