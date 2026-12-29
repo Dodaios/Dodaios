@@ -19,6 +19,8 @@
                                        closest to a text by words, the closest first
     PUT    /capabilities/{id}          The person's words for an entry of the map
     DELETE /capabilities/{id}          Take an entry off the map (it stays as a tombstone)
+    GET    /projects/{key}/opportunities/{id}  One candidate of an opportunity round, from
+                                       whichever round wrote it
     GET    /projects/{key}/charter           The project's charter: what waits, what is in force
     POST   /projects/{key}/charter/draft     Draft it now from the project's own files
     PUT    /projects/{key}/charter           The person's own version of its lines
@@ -29,7 +31,8 @@
     PUT    /projects/{key}/shares            The person's split of self-started work
     PUT    /bets/{id}                        The person's words for a case, before its trial
     POST   /bets/{id}/{step}                 The person's decision: prototype, trial, drop,
-                                             shelve or restore (take a removal back)
+                                             shelve or restore (take a removal back); a
+                                             drop keeps ``reason`` word for word
     POST   /bets/{id}/uses                   The person used a trial once
 
 What raises how far Folio may go by itself is the person's alone: the choice
@@ -56,7 +59,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from dodaios.core.trigger_context import CapacityDeferred
-from dodaios.folio import Folio, bets, charter
+from dodaios.folio import Folio, bets, charter, opportunities
 from dodaios.folio import current as current_folio
 from dodaios.folio.capabilities import LISTED, CapabilityMap, Entry
 from dodaios.folio.capabilities import Refused as CapabilityRefused
@@ -320,6 +323,21 @@ async def capability_remove(request: Request, entry_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+@router.get("/projects/{key}/opportunities/{opportunity_id}")
+async def opportunity_one(request: Request, key: str, opportunity_id: str) -> dict[str, Any]:
+    """One candidate of the project's opportunity rounds, the newest or an earlier one: a
+    bet names only the candidate it was drafted from, and the page shows its source and
+    move long after its round."""
+    folio = _folio(request)
+    project = folio.store.project(key)
+    if project is None or project.gone:
+        raise HTTPException(status_code=404, detail="opportunity_no_project")
+    found = await asyncio.to_thread(opportunities.candidate, folio.store, key, opportunity_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="opportunity_unknown")
+    return found.to_json()
+
+
 @router.get("/projects/{key}/charter")
 async def charter_page(request: Request, key: str) -> dict[str, Any]:
     try:
@@ -385,6 +403,13 @@ class BetBody(BaseModel):
     measure: dict[str, Any] = Field(default_factory=dict)
 
 
+class DecisionBody(BaseModel):
+    """The person's reason with a "no" (drop), kept word for word by ``bets.py``, which
+    refuses one longer than ``bets.MAX_REASON_CHARS``."""
+
+    reason: str | None = Field(default=None, max_length=8_000)
+
+
 @router.get("/projects/{key}/bets")
 async def bets_page(request: Request, key: str) -> dict[str, Any]:
     try:
@@ -433,9 +458,10 @@ async def bet_decide(
     request: Request,
     bet_id: str,
     step: Literal["prototype", "trial", "drop", "shelve", "restore"],
+    body: DecisionBody | None = None,
 ) -> dict[str, Any]:
     _person(request)
     try:
-        return await bets.decide(_folio(request), bet_id, step)
+        return await bets.decide(_folio(request), bet_id, step, body.reason if body else None)
     except BuildError as exc:
         raise _refused(exc) from exc

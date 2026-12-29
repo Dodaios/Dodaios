@@ -4,11 +4,14 @@
  * capability map").
  *
  * One section per area, each a quiet label over one bordered container, six
- * rows before "View all". A row is a state icon, the job in the user's words,
- * and one quiet line of facts: whether it is still found in the code (a stale
- * entry is marked), whether the person worded it, and in how many of its places
- * it was found, "x of n". A click opens the entry over the list with where it
- * shows in the code, and the person's reword and "take off the map".
+ * rows before "View all", the entry that changed last first. A row is a state
+ * icon, the job in the user's words, and one quiet line of facts: whether it is
+ * still found in the code (a stale entry is marked), whether the person worded
+ * it, in how many of its places it was found, "x of n", and last when it came
+ * onto the map or last changed. A click opens the entry over the list with where
+ * it shows in the code, and the person's reword and "take off the map", which
+ * asks once more first: a removed entry stays a tombstone that later rounds
+ * never bring back, and nothing takes it back.
  *
  * Data: `capabilities` of `GET /api/folio`; the edits go to
  * `PUT` and `DELETE /api/folio/capabilities/{id}` (lib/folioBetsApi.ts).
@@ -18,6 +21,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowLeft, CircleCheck, CircleOff } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { useRunLocale } from "@/components/runs/format";
+import { relativeTime } from "@/views/selfBuild/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useFolio, type FolioActions } from "@/hooks/useFolio";
@@ -32,11 +36,19 @@ import { capital, word, type Translate } from "./words";
 const JOB_LIMIT = 160;
 const AREA_LIMIT = 40;
 
-/** The map's entries by area, in the order the map holds them; an entry without an area last. */
+/** When an entry last changed: its wording, area or evidence, else when it came onto the map. */
+const changedAt = (entry: FolioCapability) => entry.updated_ms || entry.created_ms;
+
+/**
+ * The map's entries by area, the areas in the order the map holds them (an entry
+ * without an area last), and in each area the entry that changed last first.
+ */
 export function byArea(entries: readonly FolioCapability[]): [string, FolioCapability[]][] {
   const areas = new Map<string, FolioCapability[]>();
   for (const entry of entries) areas.set(entry.area, [...(areas.get(entry.area) ?? []), entry]);
-  return [...areas].sort(([a], [b]) => Number(a === "") - Number(b === ""));
+  return [...areas]
+    .sort(([a], [b]) => Number(a === "") - Number(b === ""))
+    .map(([area, held]): [string, FolioCapability[]] => [area, [...held].sort((a, b) => changedAt(b) - changedAt(a))]);
 }
 
 function facts(t: Translate, entry: FolioCapability): string {
@@ -46,6 +58,13 @@ function facts(t: Translate, entry: FolioCapability): string {
     entry.edited && t("folio.capabilities.edited"),
     entry.evidence.length > 0 && fill(t("folio.capabilities.found"), { n: found, total: entry.evidence.length }),
   ]);
+}
+
+/** The time a row ends with: when the entry last changed, else when it came onto the map; "" when the backend says neither. */
+function when(t: Translate, entry: FolioCapability, locale: string): string {
+  if (entry.updated_ms > entry.created_ms && entry.created_ms > 0) return fill(t("folio.row.updated"), { when: relativeTime(entry.updated_ms, locale) });
+  const at = changedAt(entry);
+  return at > 0 ? fill(t("folio.capabilities.added"), { when: relativeTime(at, locale) }) : "";
 }
 
 const stateIcon = (entry: FolioCapability) =>
@@ -125,9 +144,7 @@ export function CapabilitySections({ project, actions }: { project: FolioProject
                         >
                           {entry.job}
                         </span>
-                        <span className="truncate text-meta text-muted-foreground" data-testid="folio-capability-meta">
-                          {facts(t, entry)}
-                        </span>
+                        <RowMeta facts={facts(t, entry)} when={when(t, entry, locale)} />
                       </span>
                     </button>
                   </li>
@@ -159,12 +176,29 @@ export function CapabilitySections({ project, actions }: { project: FolioProject
   );
 }
 
+/** The row's quiet line: its facts give way first, the time it ends with always stands whole. */
+function RowMeta({ facts: said, when: at }: { facts: string; when: string }) {
+  if (!said && !at) return null;
+  return (
+    <span className="flex min-w-0 text-meta text-muted-foreground" data-testid="folio-capability-meta">
+      {said && <span className="min-w-0 truncate">{said}</span>}
+      {at && (
+        <span className="shrink-0 whitespace-pre" data-testid="folio-capability-when">
+          {said ? ` · ${at}` : at}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function EntryBody({ entry, actions, locale, onGone }: { entry: FolioCapability; actions: FolioActions; locale: string; onGone: () => void }) {
   const t = useT();
   const key = `capability:${entry.id}`;
   const busy = actions.busy(key);
   const error = actions.error(key);
   const [editing, setEditing] = useState(false);
+  // "Take off the map" asks once more: nothing brings a removed entry back.
+  const [removing, setRemoving] = useState(false);
   const [job, setJob] = useState(entry.job);
   const [area, setArea] = useState(entry.area);
 
@@ -197,7 +231,7 @@ function EntryBody({ entry, actions, locale, onGone }: { entry: FolioCapability;
             {entry.job}
           </Dialog.Title>
           <p className="mt-1 text-meta text-muted-foreground" data-testid="folio-capability-detail-meta">
-            {joinFacts([entry.area ? capital(entry.area, locale) : t("folio.capabilities.no_area"), facts(t, entry)])}
+            {joinFacts([entry.area ? capital(entry.area, locale) : t("folio.capabilities.no_area"), facts(t, entry), when(t, entry, locale)])}
           </p>
         </div>
       </div>
@@ -257,12 +291,24 @@ function EntryBody({ entry, actions, locale, onGone }: { entry: FolioCapability;
             </Button>
           </div>
         </form>
+      ) : removing ? (
+        <div className="mt-6 flex flex-col gap-2" data-testid="folio-capability-remove-ask">
+          <p className="text-body text-foreground">{t("folio.capabilities.remove_ask")}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="destructive" disabled={busy} data-testid="folio-capability-remove-confirm" onClick={() => void remove()}>
+              {t("folio.capabilities.remove_confirm")}
+            </Button>
+            <Button type="button" variant="ghost" disabled={busy} data-testid="folio-capability-keep" onClick={() => setRemoving(false)}>
+              {t("folio.capabilities.keep")}
+            </Button>
+          </div>
+        </div>
       ) : (
         <div className="mt-6 flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" disabled={busy} data-testid="folio-capability-edit" onClick={() => setEditing(true)}>
             {t("folio.charter.edit")}
           </Button>
-          <Button type="button" variant="ghost" disabled={busy} data-testid="folio-capability-remove" onClick={() => void remove()}>
+          <Button type="button" variant="ghost" disabled={busy} data-testid="folio-capability-remove" onClick={() => setRemoving(true)}>
             {t("folio.capabilities.remove")}
           </Button>
         </div>

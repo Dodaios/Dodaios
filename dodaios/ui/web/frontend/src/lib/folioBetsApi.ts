@@ -11,8 +11,13 @@
  * A backend without bets answers the read with 404: `read` gives `null` then,
  * and the page shows nothing of bets. Every refusal comes back as a code
  * (`bet_one_at_a_time`, ...) that the page has words for.
+ *
+ * A bet names only the candidate it was drafted from (`opportunity`); the page
+ * reads that candidate by its id (`candidate`), since its round is soon not the
+ * newest one `GET /api/folio` carries.
  */
-import { FolioApiError, type FolioCapability } from "@/lib/folioApi";
+import { FolioApiError, normalizeCapability, type FolioCapability } from "@/lib/folioApi";
+import { normalizeCandidate, type FolioOpportunity } from "@/lib/folioOpportunities";
 
 export const BET_STAGES = ["case", "prototype", "trial", "removing", "restoring", "kept", "removed", "dropped", "shelved"] as const;
 export type BetStage = (typeof BET_STAGES)[number];
@@ -44,7 +49,7 @@ export interface FolioBetDecision {
   /** `prototype`, `trial`, `drop`, `shelve` or `restore`. */
   step: string;
   at_ms: number;
-  /** The person's own words with a "not this", as they wrote them; "" when none came with it. */
+  /** The person's own words with a "not this", as they wrote them; "" for every other step. */
   reason: string;
 }
 
@@ -250,19 +255,19 @@ export const folioBetsApi = {
   use: (id: string) => call(`${bet(id)}/uses`, "POST", {}),
   /** The person's split of self-started work. */
   setShares: async (key: string, shares: Record<ShareKind, number>) => normalizeShares(await call(`${project(key)}/shares`, "PUT", shares)),
-  /** The entries of the capability map nearest to a text, the closest first. */
+  /** The entries of the capability map nearest to a text, the closest first; a stale one among them. */
   async nearest(key: string, words: string, signal?: AbortSignal): Promise<FolioCapability[]> {
     const answer = record(await call(`${project(key)}/capabilities/nearest?text=${encodeURIComponent(words)}`, "GET", undefined, signal));
-    return rows(answer.entries).map((entry) => ({
-      id: text(entry.id),
-      project: text(entry.project),
-      job: text(entry.job),
-      area: text(entry.area),
-      state: entry.state === "stale" ? "stale" : "current",
-      edited: Boolean(entry.edited),
-      revision: text(entry.revision),
-      evidence: [],
-    }));
+    return rows(answer.entries).map((entry) => normalizeCapability(entry as Partial<FolioCapability>));
+  },
+  /** One candidate of the project's opportunity rounds by its id, from whichever round; `null` once none has it. */
+  async candidate(key: string, id: string, signal?: AbortSignal): Promise<FolioOpportunity | null> {
+    try {
+      return normalizeCandidate(record(await call(`${project(key)}/opportunities/${encodeURIComponent(id)}`, "GET", undefined, signal)));
+    } catch (error) {
+      if (error instanceof FolioApiError && error.status === 404) return null;
+      throw error;
+    }
   },
   /** The person's words for an entry of the capability map. */
   editCapability: (id: string, change: { job?: string; area?: string }) => call(`/capabilities/${encodeURIComponent(id)}`, "PUT", change),

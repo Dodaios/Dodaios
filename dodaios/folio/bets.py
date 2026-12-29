@@ -35,6 +35,9 @@ by measured use (docs/folio.md, "Feature bets")::
   again. A removal the person rejects in review keeps the bet too.
 * **Guards against overload**: at most :data:`MAX_CASES` cases wait per
   project, and at most :data:`MAX_PAST_CASE` bet is past the case stage.
+* **The person's reasons.** A "no" at the case (:func:`drop`) keeps the
+  person's reason word for word with the bet: on its result and on the
+  decision.
 * **Shares.** The person splits Folio's self-started work per project into
   upkeep, improvement and bets (:data:`DEFAULT_SHARES`). The next run Folio
   starts by itself comes from the share that is furthest behind
@@ -151,6 +154,9 @@ MAX_USES: Final[int] = MAX_AT_LEAST
 ESTABLISHED_CHARS: Final[int] = 900
 #: Shelved prototypes a later prototype's prompt names, newest first.
 EARLIER_PROTOTYPES: Final[int] = 3
+#: The person's reason for a "no", kept word for word: a few sentences, never trimmed;
+#: a longer one is refused (``bet_reason_too_long``) rather than cut.
+MAX_REASON_CHARS: Final[int] = 2_000
 DAY_MS: Final[int] = 86_400_000
 #: A switch is a name a setting, a variable or a flag can carry.
 _SWITCH: Final[re.Pattern[str]] = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{1,62}")
@@ -475,8 +481,21 @@ def _end(store: FolioStore, bet: Bet, stage: str, result: dict[str, Any], stamp:
     return _save(store, bet, stamp)
 
 
-def _decided(bet: Bet, step: str, stamp: int) -> None:
-    bet.data.setdefault("decisions", []).append({"step": step, "at_ms": stamp})
+def _decided(bet: Bet, step: str, stamp: int, reason: str = "") -> None:
+    bet.data.setdefault("decisions", []).append({"step": step, "at_ms": stamp, "reason": reason})
+
+
+def check_reason(raw: Any) -> str:
+    """The person's reason for a "no", word for word: nothing is trimmed or reworded. A
+    reason of spaces only is no reason (``""``); one longer than :data:`MAX_REASON_CHARS`
+    is refused (``bet_reason_too_long``), never cut."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise Refused("bet_reason")
+    if len(raw) > MAX_REASON_CHARS:
+        raise Refused("bet_reason_too_long")
+    return raw if raw.strip() else ""
 
 
 # ------------------------------------------------------------------ writing a case
@@ -732,14 +751,15 @@ def go_prototype(
         return _save(store, bet, stamp)
 
 
-def drop(store: FolioStore, bet_id: str, *, stamp: int = 0) -> Bet:
-    """The person's no at the case."""
+def drop(store: FolioStore, bet_id: str, *, reason: Any = None, stamp: int = 0) -> Bet:
+    """The person's no at the case, with their reason kept word for word."""
+    said = check_reason(reason)
     stamp = stamp or now_ms()
     bet = _bet_or_refuse(store, bet_id)
     if bet.stage != "case":
         raise Refused("bet_not_a_case")
-    _decided(bet, "drop", stamp)
-    return _end(store, bet, "dropped", {"code": "dropped"}, stamp)
+    _decided(bet, "drop", stamp, said)
+    return _end(store, bet, "dropped", {"code": "dropped", "reason": said}, stamp)
 
 
 def _prototype_ready(store: FolioStore, bet: Bet) -> Run | None:
@@ -1524,8 +1544,9 @@ async def change_case(folio: Folio, bet_id: str, raw: Mapping[str, Any]) -> dict
     return to_json(bet)
 
 
-async def decide(folio: Folio, bet_id: str, step: str) -> dict[str, Any]:
-    """One of :data:`STEPS`, taken by the person at the app's window."""
+async def decide(folio: Folio, bet_id: str, step: str, reason: Any = None) -> dict[str, Any]:
+    """One of :data:`STEPS`, taken by the person at the app's window. A "no" at the case
+    (``drop``) keeps ``reason`` word for word."""
     if step not in STEPS:
         raise Refused("bet_unknown_step")
     store, say = folio.store, folio.deps.say
@@ -1539,7 +1560,7 @@ async def decide(folio: Folio, bet_id: str, step: str) -> dict[str, Any]:
         in_force = await asyncio.to_thread(_in_force, folio, project.key)
         bet = await asyncio.to_thread(go_prototype, store, bet_id, say=say, in_force=in_force)
     elif step == "drop":
-        bet = await asyncio.to_thread(drop, store, bet_id)
+        bet = await asyncio.to_thread(lambda: drop(store, bet_id, reason=reason))
     elif step == "trial":
         bet, prototype = await asyncio.to_thread(go_trial, store, bet_id, say=say)
         await close_prototype(folio.deps, prototype)

@@ -413,6 +413,10 @@ export interface FolioCapability {
   /** The last revision its evidence was seen at. */
   revision: string;
   evidence: FolioCapabilityEvidence[];
+  /** When it came onto the map; 0 from a backend that does not say. */
+  created_ms: number;
+  /** When its wording, area or evidence last changed; 0 from a backend that does not say. */
+  updated_ms: number;
 }
 
 /** The capability map of one project that is switched on. */
@@ -822,7 +826,7 @@ function normalizeGoal(raw: Partial<FolioGoal>): FolioGoal {
 
 const EVIDENCE_KINDS: readonly string[] = ["command", "route", "setting", "page", "doc", "file"];
 
-function normalizeCapability(raw: Partial<FolioCapability>): FolioCapability {
+export function normalizeCapability(raw: Partial<FolioCapability>): FolioCapability {
   return {
     id: text(raw.id),
     project: text(raw.project),
@@ -837,6 +841,8 @@ function normalizeCapability(raw: Partial<FolioCapability>): FolioCapability {
       text: text(item.text),
       gone: Boolean(item.gone),
     })),
+    created_ms: count(raw.created_ms),
+    updated_ms: count(raw.updated_ms),
   };
 }
 

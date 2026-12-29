@@ -707,7 +707,9 @@
         "limit": "Die harte Grenze, die er überschritt",
         "limits": "Die harten Grenzen, die er überschritt",
         "final": "Einmal umgeformt und wieder abgelehnt: endgültig.",
-        "reshaped": "Ein umgeformter Kandidat."
+        "stands": "Keine umgeformte Fassung kam zurück: die Ablehnung bleibt.",
+        "reshaped": "Einmal umgeformt: die neue Fassung wurde für sich geprüft.",
+        "invert": "Sein Zug kehrt diese harte Grenze um."
       },
       "error": {
         "bet_first_visit": "Bestätige zuerst, um welche Projekte sich Folio kümmert.",
@@ -754,6 +756,7 @@
       "stale": "nicht mehr im Code gefunden",
       "edited": "von dir formuliert",
       "found": "an {n} von {total} Stellen gefunden",
+      "added": "hinzugefügt {when}",
       "partial": "Die Karte ist noch nicht vollständig: {n} von {total} Teilen sortiert.",
       "empty": "Noch nichts auf der Karte.",
       "no_area": "Sonstiges",
@@ -762,6 +765,9 @@
       "job": "Was jemand damit erledigen kann",
       "area": "Bereich",
       "remove": "Von der Karte nehmen",
+      "remove_ask": "Endgültig von der Karte nehmen? Spätere Runden finden es nicht wieder, und es lässt sich nicht zurückholen.",
+      "remove_confirm": "Entfernen",
+      "keep": "Behalten",
       "error": {
         "capability_needs_job": "Sag in einem Satz, was jemand damit erledigen kann.",
         "capability_unknown": "Dieser Eintrag ist nicht mehr auf der Karte."

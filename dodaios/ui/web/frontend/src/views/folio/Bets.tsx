@@ -10,14 +10,17 @@
  *   Without a charter in force the section opens with one row that invites the
  *   person to confirm one: bets are proposed inside a charter only.
  * - "Refused", folded: the candidates a hard limit of the charter stopped, each
- *   with the limit it crossed.
+ *   with the limit it crossed, newest first, six before "View all". A candidate
+ *   a round refused for another reason (its source's evidence, a limit left
+ *   unjudged) is not the charter's refusal and is not listed there.
  * - A bet that ended (kept, removed, not this, stopped) joins the history.
  *
  * A click opens the bet over the list: the decision right under the title
  * ("Build a prototype", "Not this" with the person's reason kept word for
  * word; later "Start the trial" and "Remove"), then the case as written, where
- * it came from, the nearest existing capability, the stage, the prototype or
- * the trial with its counts, and how it ended.
+ * it came from (its candidate is read by its id, whichever round wrote it), the
+ * nearest existing capability, the stage, the prototype or the trial with its
+ * counts, and how it ended.
  *
  * The share of self-started work between upkeep, improvement and bets is one
  * control in the project's head, beside the mode (`SharesControl`). Those three
@@ -62,13 +65,13 @@ import {
   type ShareKind,
 } from "@/lib/folioBetsApi";
 import type { Charter } from "@/lib/folioCharterApi";
-import type { FolioOpportunity, FolioOpportunityRound } from "@/lib/folioOpportunities";
+import { refusedByCharter, type FolioOpportunity, type FolioOpportunityRound } from "@/lib/folioOpportunities";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { Block, DetailHead, ErrorLine, PANE, TEXT_LINK, TextLink, joinFacts, tone } from "./parts";
 import { capital, inkDay, timeOf, word, type Inbox, type InboxItem, type Translate } from "./words";
 
-/** The longest reason a "not this" takes; a reason is a sentence or two, kept word for word. */
+/** The longest reason a "not this" takes here: a sentence or two, kept word for word (bets.py keeps up to MAX_REASON_CHARS, 2,000). */
 const MAX_REASON_CHARS = 600;
 
 export function useBets(project: string) {
@@ -106,7 +109,7 @@ export function betRows(
   const refused = rounds
     .filter((round) => round.project === project)
     .flatMap((round) => round.candidates)
-    .filter((candidate) => candidate.state === "refused")
+    .filter(refusedByCharter)
     .map((candidate): InboxItem => ({ key: `refused:${candidate.id}`, type: "refused", candidate }));
   if (!page) return { ...NO_ROWS, refused: newestFirst(refused) };
   const bets = page.bets.map((bet): InboxItem => ({ key: `bet:${bet.id}`, type: "bet", bet }));
@@ -239,10 +242,9 @@ function takesUses(bet: FolioBet, now: number): boolean {
   return bet.stage === "trial" && bet.measure.kind === "uses" && bet.trial.landed_ms > 0 && now < bet.trial.deadline_ms;
 }
 
-/** The reason of a "not this", word for word: where the backend keeps it on the bet. */
+/** The reason of a "not this", word for word, as bets.py keeps it on the bet's result. */
 export function dropReason(bet: FolioBet): string {
-  if (bet.result.reason) return bet.result.reason;
-  return [...bet.decisions].reverse().find((decision) => decision.step === "drop" && decision.reason)?.reason ?? "";
+  return bet.result.reason;
 }
 
 export function BetDetail({
@@ -400,7 +402,7 @@ export function BetDetail({
         </dl>
       </Block>
 
-      <SourceBlock bet={bet} rounds={rounds} />
+      <SourceBlock bet={bet} project={project} rounds={rounds} />
       <NearestBlock bet={bet} project={project} map={map} locale={locale} />
       <StageBlock bet={bet} locale={locale} />
     </article>
@@ -515,19 +517,32 @@ function TrialBlock({ bet, locale }: { bet: FolioBet; locale: string }) {
   );
 }
 
-/** The move and the source the case was drafted from, or that the case was written as it stands. */
-function SourceBlock({ bet, rounds }: { bet: FolioBet; rounds: readonly FolioOpportunityRound[] }) {
+/**
+ * The move and the source the case was drafted from, or that the case was written
+ * as it stands. The newest round the page holds names its candidate at once; one
+ * from an earlier round is read by its id, so a prototype or a trial that outlives
+ * its round still says where it came from.
+ */
+function SourceBlock({ bet, project, rounds }: { bet: FolioBet; project: FolioProject; rounds: readonly FolioOpportunityRound[] }) {
   const t = useT();
-  const candidate = bet.opportunity
-    ? rounds.flatMap((round) => round.candidates).find((known) => known.id === bet.opportunity)
-    : undefined;
+  const held = bet.opportunity ? rounds.flatMap((round) => round.candidates).find((known) => known.id === bet.opportunity) : undefined;
+  const earlier = useQuery({
+    queryKey: [...folioKeys.all, "opportunity", project.key, bet.opportunity] as const,
+    queryFn: ({ signal }) => folioBetsApi.candidate(project.key, bet.opportunity, signal),
+    enabled: Boolean(bet.opportunity) && !held,
+    retry: false,
+  });
+  const candidate = held ?? earlier.data ?? undefined;
+  const waiting = !candidate && Boolean(bet.opportunity) && earlier.isPending;
   return (
     <Block title={t("folio.bets.section.source")} testid="folio-bet-source">
-      <p className="text-foreground" data-testid="folio-bet-source-text">
-        {candidate
-          ? fill(t("folio.bets.came_from"), { source: word(t, "bets.source", candidate.source), what: word(t, "bets.move", candidate.move) })
-          : t(bet.opportunity ? "folio.bets.came_from_round" : "folio.bets.written_case")}
-      </p>
+      {!waiting && (
+        <p className="text-foreground" data-testid="folio-bet-source-text">
+          {candidate
+            ? fill(t("folio.bets.came_from"), { source: word(t, "bets.source", candidate.source), what: word(t, "bets.move", candidate.move) })
+            : t(bet.opportunity ? "folio.bets.came_from_round" : "folio.bets.written_case")}
+        </p>
+      )}
     </Block>
   );
 }
@@ -603,9 +618,22 @@ function StageBlock({ bet, locale }: { bet: FolioBet; locale: string }) {
 
 // ------------------------------------------------------------------ a refused candidate
 
+/**
+ * How a refusal stands, in words true to how the round ended it: a reshaped
+ * candidate refused again is final; an original whose reshaping did not come back
+ * stands as it is; one that was reshaped left a new version, judged on its own.
+ */
+function refusalStands(candidate: FolioOpportunity): string {
+  const { reason } = candidate;
+  if (candidate.reshaped_from) return reason.final ? "folio.bets.refused.final" : "";
+  if (reason.reshaped_into) return "folio.bets.refused.reshaped";
+  return reason.final ? "folio.bets.refused.stands" : "";
+}
+
 export function RefusedDetail({ candidate, locale }: { candidate: FolioOpportunity; locale: string }) {
   const t = useT();
   const limits = candidate.reason.limits.length > 0 ? candidate.reason.limits : [candidate.reason.limit].filter(Boolean);
+  const stands = refusalStands(candidate);
   return (
     <article className={PANE} data-testid="folio-refused" data-candidate={candidate.id}>
       <DetailHead
@@ -631,10 +659,15 @@ export function RefusedDetail({ candidate, locale }: { candidate: FolioOpportuni
             </li>
           ))}
         </ul>
+        {candidate.reason.code === "invert_limit" && (
+          <p className="mt-2" data-testid="folio-refused-invert">
+            {t("folio.bets.refused.invert")}
+          </p>
+        )}
         {candidate.reason.why && <p className="mt-2">{candidate.reason.why}</p>}
-        {(candidate.reason.final || candidate.reshaped_from) && (
-          <p className="mt-2 text-meta text-muted-foreground" data-testid="folio-refused-final">
-            {t(candidate.reason.final ? "folio.bets.refused.final" : "folio.bets.refused.reshaped")}
+        {stands && (
+          <p className="mt-2 text-meta text-muted-foreground" data-testid="folio-refused-final" data-stands={stands.split(".").pop()}>
+            {t(stands)}
           </p>
         )}
       </Block>

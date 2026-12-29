@@ -300,6 +300,20 @@ def candidates(
     return [_row(row) for row in rows]
 
 
+def candidate(store: FolioStore, project: str, candidate_id: str) -> Candidate | None:
+    """One candidate of ``project`` by its id, from whichever round wrote it; ``None``
+    when the project has none by that id. A bet keeps only its candidate's id, and its
+    round is soon not the newest."""
+    _ensure(store)
+    conn, lock = store.database()
+    with lock:
+        row = conn.execute(
+            f"SELECT {_COLS} FROM opportunities WHERE project = ? AND id = ?",  # noqa: S608 - fixed columns, bound values
+            (project, candidate_id),
+        ).fetchone()
+    return _row(row) if row else None
+
+
 def chosen(store: FolioStore, project: str) -> list[dict[str, Any]]:
     """What the newest round passed on: at most :data:`PASS_ON`, best first. The
     feature bets read this (``id``, ``title``, ``text``, ``source``, ``move``)."""

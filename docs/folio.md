@@ -592,11 +592,16 @@ was; a blank job is refused with `capability_needs_job`), and
 (`views/folio/Capabilities.tsx`): one section per area, the entries without an
 area last, each a quiet label over one container, six rows before "View all".
 A row is a state icon, the job and one line of facts: a stale entry is marked
-"no longer found in the code", an entry the person worded says so, and the
-places it was found in read "x of n". While the map is a part, a line under it
-says how many surfaces were sorted, "x of n". A click opens the entry over the
-list with where it shows in the code (a place no longer found is struck
-through), the person's reword and "Take off the map".
+"no longer found in the code", an entry the person worded says so, the places
+it was found in read "x of n", and the line ends in when the entry last changed
+(`updated_ms`) or came onto the map (`created_ms`). In each area the entry that
+changed last comes first. While the map is a part, a line under it says how
+many surfaces were sorted, "x of n". Under "Can do" the charter's field for a
+new line is not shown: the map is not a charter list. A click opens the entry
+over the list with where it shows in the code (a place no longer found is
+struck through), the person's reword and "Take off the map", which asks once
+more before it removes: a removed entry is a tombstone that later rounds never
+bring back, and no route restores it.
 
 `nearest(store, project, text)` returns the entries closest to a text by words,
 current and stale ones, each with its state and a score from 0 to 1: a
@@ -803,8 +808,13 @@ issues and counted requests reach only the model call.
 `refused`, `duplicate`, `passed`, `chosen`, which add up to `written`; `reshaped`,
 `unreadable`, `calls`, `subject`, `at_ms`), `next_ms` (when the next may run,
 also after a round that could not finish; 0 when it may run now and none ran
-yet) and its candidates, the chosen first. Before the first round `round` is
-`null`. There is no page for it yet.
+yet) and its candidates, the chosen first (at most 60). Before the first round
+`round` is `null`. `GET /api/folio/projects/{key}/opportunities/{id}` reads one
+candidate of the project by its id, from whichever round wrote it: a bet names
+only the candidate it was drafted from, and a prototype or a trial outlives its
+round (404 `opportunity_unknown`, or `opportunity_no_project` for a project that
+is not in the library). The page shows them on the project's list (feature
+bets on the page, below).
 
 Limits fixed in code (`opportunities.py`): 6 candidates per source and 24 per
 round, 320 characters of text and 160 of job, 8 refs per candidate, 5,000
@@ -846,6 +856,13 @@ go at the case queues the prototype; the person's go after seeing the
 prototype queues the trial. Each is a sealed proposal of source `bet`, built by
 Folio's ordinary runs; a bet's proposal that goes back to the list waits for
 the person again, in every mode.
+
+**The person's reasons.** A "not this" at the case (`POST /bets/{id}/drop`)
+may carry `{"reason": ...}`: the person's words, kept exactly as sent, spaces and
+line breaks included, on the bet's result (`result.reason`) and on the `drop`
+decision. Nothing is trimmed or reworded; a reason of spaces only is no reason
+(`""`), and one longer than 2,000 characters is refused
+(`bet_reason_too_long`), never cut. Every other decision carries `reason: ""`.
 
 **The prototype** is one run on its own branch and is never merged: its run is
 opened in mode 1 whatever the project's mode, and an approval of it is refused
@@ -914,7 +931,8 @@ case, before its trial), `POST /bets/{id}/{step}` with `step` one of
 `PUT /projects/{key}/shares`. A refusal answers 409 with its code.
 
 Limits fixed in code (`bets.py`): 600 characters per field of the case, 120 per
-title, 8 services, trials of 7 to 60 days, 2 tries of a removal.
+title, 8 services, trials of 7 to 60 days, 2 tries of a removal, 2,000 characters
+of a reason.
 
 ## Feature bets on the page (`views/folio/Bets.tsx`)
 
@@ -931,7 +949,14 @@ route answers 404, and the page shows nothing of bets.
   person to confirm one, and that row opens the charter.
 - **"Refused"**, folded under "Show": the candidates of the newest opportunity
   round (`opportunities` of `GET /api/folio`, #2358) that a hard limit of the
-  charter stopped, each with the limit it crossed in its line of facts.
+  charter stopped, each with the limit it crossed in its line of facts, the
+  newest first, six before "View all". Only the charter's refusals stand there:
+  `reason.code` `limit`, or `invert_limit`, a move that turns a hard limit
+  around. A candidate the round refused by the evidence rule of its source or
+  move, or left unjudged, crossed no limit and is not listed. Its detail names
+  the limits it crossed and how the refusal stands: reshaped and refused again
+  (final), refused with no reshaped version back, or reshaped into a new version
+  judged on its own.
 - A bet that ended (kept, removed, "not this", stopped at the prototype) joins
   the history with its result.
 - A list cut down to one kind of work holds no bet.
@@ -941,15 +966,16 @@ stage takes: "Build a prototype" and "Not this" at the case; "Start the trial"
 (once the prototype can be looked at) and "Remove" at the prototype; "Keep it
 after all" for a removal; "I used it" while a trial measured by reported uses
 runs. "Not this" asks for the reason in the person's own words and sends it
-exactly as written, nothing trimmed; the ended bet shows it in a quotation
-(`result.reason`, else the reason of the `drop` decision). A case that waits
+exactly as written, nothing trimmed; `bets.py` keeps it as sent, and the ended
+bet shows `result.reason` in a quotation. A case that waits
 while another bet is past its case says so ("1 of 1"); a removal that waits
 for the person says why. Then, in order: how it ended, the prototype (its pull
 request, or its local branch and a link to its run, and what it established),
 the trial (its measure, the counts so far "x of n" and the day it ends), the
 case as written with its services, new place, switch and measure, where it
-came from (the source and the move of the candidate it was drafted from, or
-that it was written as a case), the nearest entry of the capability map with
+came from (the source and the move of the candidate it was drafted from, read
+by its id when the newest round no longer holds it, or that it was written as
+a case), the nearest entry of the capability map with
 its area and whether it is stale, and the stage with every decision and its
 time. A refusal is said in words beside the decision.
 
@@ -996,8 +1022,8 @@ nothing.
 - Whether a candidate crosses a hard limit is a model's judgement; Python only
   refuses what the judgement does not clear. Novelty is measured by words, so a
   restatement in other words is not caught as a duplicate.
-- Chosen opportunities do not become anything yet: drafting a feature bet from
-  one is the next step (#2359). There is no page for them (#2360).
+- A removed entry of the capability map cannot be put back: the page asks
+  before it removes one, but no route restores a tombstone.
 - Folio does not change its own rules. The thresholds above (3 in a row, 14
   days, 4 of 5, the goal targets) are fixed in code; a missed goal leaves a
   lesson and nothing else.

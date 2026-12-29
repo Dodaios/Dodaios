@@ -707,7 +707,9 @@
         "limit": "O limite rígido que ultrapassou",
         "limits": "Os limites rígidos que ultrapassou",
         "final": "Reformulada uma vez e recusada de novo: definitivo.",
-        "reshaped": "Uma candidata reformulada."
+        "stands": "Não voltou nenhuma versão reformulada: a recusa mantém-se.",
+        "reshaped": "Reformulada uma vez: a nova versão foi julgada por si.",
+        "invert": "O seu movimento inverte este limite rígido."
       },
       "error": {
         "bet_first_visit": "Confirme primeiro de que projetos o Folio trata.",
@@ -754,6 +756,7 @@
       "stale": "já não encontrada no código",
       "edited": "redigida por si",
       "found": "encontrada em {n} de {total} lugares",
+      "added": "adicionada {when}",
       "partial": "O mapa ainda não está completo: {n} de {total} partes ordenadas.",
       "empty": "Ainda nada no mapa.",
       "no_area": "Outros",
@@ -762,6 +765,9 @@
       "job": "O que alguém consegue fazer com isto",
       "area": "Área",
       "remove": "Retirar do mapa",
+      "remove_ask": "Retirar do mapa de vez? As rondas seguintes não a voltam a encontrar, e não pode ser reposta.",
+      "remove_confirm": "Retirar",
+      "keep": "Manter",
       "error": {
         "capability_needs_job": "Diga numa frase o que alguém consegue fazer com isto.",
         "capability_unknown": "Esta entrada já não está no mapa."

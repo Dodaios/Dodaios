@@ -316,14 +316,17 @@ function CharterBody({ charter, project, actions }: { charter: Charter; project:
         locale={locale}
         now={now}
       />
-      <AddLine
-        charter={charter}
-        target={target}
-        onTarget={setTarget}
-        busy={busy}
-        error={errorAt("add")}
-        onAdd={(section, text) => save("add", section, (old) => [...old, { id: "", text }])}
-      />
+      {/* The field adds a charter line; the capability map is not a charter list, so under its pill there is none. */}
+      {pill !== CAN && (
+        <AddLine
+          charter={charter}
+          target={target}
+          onTarget={setTarget}
+          busy={busy}
+          error={errorAt("add")}
+          onAdd={(section, text) => save("add", section, (old) => [...old, { id: "", text }])}
+        />
+      )}
       <div role="group" aria-label={t("folio.charter.lists")} className="flex flex-wrap gap-2" data-testid="folio-charter-pills">
         {([ALL, ...CHARTER_SECTIONS, CAN] as Pill[]).map((name) => {
           const on = name === pill;

@@ -251,7 +251,14 @@ describe("normalizeOverview", () => {
           revision: "abc",
           surfaces: { sorted: 40 },
           entries: [
-            { id: "c", job: "schedule a firing", state: "stale", evidence: [{ kind: "route", path: "api.go", text: "POST /firings", gone: true }, { path: "README.md", kind: "riddle" }] },
+            {
+              id: "c",
+              job: "schedule a firing",
+              state: "stale",
+              evidence: [{ kind: "route", path: "api.go", text: "POST /firings", gone: true }, { path: "README.md", kind: "riddle" }],
+              created_ms: 1_000,
+              updated_ms: 2_000,
+            },
             { id: "d", job: "export a glaze list", state: "something-new", edited: true },
           ],
         },
@@ -278,8 +285,11 @@ describe("normalizeOverview", () => {
               { kind: "route", path: "api.go", text: "POST /firings", gone: true },
               { kind: "file", path: "README.md", text: "", gone: false },
             ],
+            created_ms: 1_000,
+            updated_ms: 2_000,
           },
-          { id: "d", project: "", job: "export a glaze list", area: "", state: "current", edited: true, revision: "", evidence: [] },
+          // An older backend says nothing of when: 0, and the row shows no time.
+          { id: "d", project: "", job: "export a glaze list", area: "", state: "current", edited: true, revision: "", evidence: [], created_ms: 0, updated_ms: 0 },
         ],
       },
     ]);

@@ -77,6 +77,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_opportunities.py",
     "tests/unit/folio/test_folio_learning.py",
     "tests/unit/folio/test_bets.py",
+    "tests/unit/folio/test_bets_page_routes.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -96,6 +97,8 @@ _OPPS = "tests/unit/folio/test_opportunities.py"
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
 #: Feature bets (``bets.py``): their own tests, on ``folio.db`` and once end to end.
 _BETS = "tests/unit/folio/test_bets.py"
+#: What the bets page reads of them through the real routes: a kept reason, a candidate by id.
+_BET_PAGE = "tests/unit/folio/test_bets_page_routes.py"
 
 
 @dataclass(frozen=True)
@@ -1043,6 +1046,43 @@ MUTANTS: tuple[Mutant, ...] = (
         "        best = open_shares[0]",
         (f"{_BETS}::test_the_share_furthest_behind_starts_next",),
         "the share furthest behind its part starts next",
+    ),
+    Mutant(
+        "bet-drop-reason-lost",
+        "bets",
+        "bets.py",
+        '{"code": "dropped", "reason": said}',
+        '{"code": "dropped"}',
+        (f"{_BET_PAGE}::test_a_not_this_keeps_the_reason_word_for_word_on_the_bet",),
+        'a "not this" keeps the person\'s reason word for word on the bet',
+    ),
+    Mutant(
+        "bet-drop-reason-trimmed",
+        "bets",
+        "bets.py",
+        '    return raw if raw.strip() else ""\n',
+        "    return raw.strip()\n",
+        (f"{_BET_PAGE}::test_a_not_this_keeps_the_reason_word_for_word_on_the_bet",),
+        "the reason is kept as written: nothing trimmed or reworded",
+    ),
+    Mutant(
+        "bet-drop-reason-cut",
+        "bets",
+        "bets.py",
+        '        raise Refused("bet_reason_too_long")\n',
+        "        raw = raw[:MAX_REASON_CHARS]\n",
+        (f"{_BET_PAGE}::test_a_not_this_without_words_or_with_too_many",),
+        "a reason too long is refused, never cut",
+    ),
+    Mutant(
+        "opp-candidate-any-project",
+        "opportunities",
+        "opportunities.py",
+        'WHERE project = ? AND id = ?",  # noqa: S608 - fixed columns, bound values\n'
+        "            (project, candidate_id),",
+        'WHERE id = ?",  # noqa: S608 - fixed columns, bound values\n            (candidate_id,),',
+        (f"{_BET_PAGE}::test_a_candidate_is_read_only_within_its_own_project",),
+        "a candidate is read by its id only within its own project",
     ),
 )
 

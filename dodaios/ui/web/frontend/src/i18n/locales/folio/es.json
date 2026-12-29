@@ -707,7 +707,9 @@
         "limit": "El límite estricto que cruzó",
         "limits": "Los límites estrictos que cruzó",
         "final": "Reformulada una vez y rechazada de nuevo: definitivo.",
-        "reshaped": "Una candidata reformulada."
+        "stands": "No volvió ninguna versión reformulada: el rechazo se mantiene.",
+        "reshaped": "Reformulada una vez: la nueva versión se juzgó por sí misma.",
+        "invert": "Su movimiento le da la vuelta a este límite estricto."
       },
       "error": {
         "bet_first_visit": "Confirma primero de qué proyectos se ocupa Folio.",
@@ -754,6 +756,7 @@
       "stale": "ya no se encuentra en el código",
       "edited": "redactada por ti",
       "found": "encontrada en {n} de {total} lugares",
+      "added": "añadida {when}",
       "partial": "El mapa aún no está completo: {n} de {total} partes ordenadas.",
       "empty": "Aún no hay nada en el mapa.",
       "no_area": "Otros",
@@ -762,6 +765,9 @@
       "job": "Lo que alguien puede hacer con ello",
       "area": "Área",
       "remove": "Quitar del mapa",
+      "remove_ask": "¿Quitarla del mapa para siempre? Las rondas siguientes no volverán a encontrarla y no se puede recuperar.",
+      "remove_confirm": "Quitar",
+      "keep": "Conservar",
       "error": {
         "capability_needs_job": "Di en una frase lo que alguien puede hacer con ello.",
         "capability_unknown": "Esta entrada ya no está en el mapa."

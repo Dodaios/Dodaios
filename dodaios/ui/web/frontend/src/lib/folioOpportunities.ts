@@ -4,14 +4,24 @@
  *
  * A round writes candidate capabilities the project does not have yet, each
  * from one source and by one move, and keeps every candidate with how it
- * ended: refused by a hard limit of the charter (the limit named), a duplicate
- * of what the map or an earlier candidate holds, passed, or chosen for a bet.
- * A backend without rounds sends nothing, and the page shows nothing of them.
+ * ended: refused (by a hard limit of the charter, the limit named, or by the
+ * evidence rule of its source or move), a duplicate of what the map or an
+ * earlier candidate holds, passed, or chosen for a bet. A backend without
+ * rounds sends nothing, and the page shows nothing of them. One candidate of
+ * any round is read by its id (`folioBetsApi.candidate`).
  *
  * Pure: no request is made here, so `folioApi.ts` can read it without a cycle.
  */
 
 export type OpportunityState = "refused" | "duplicate" | "passed" | "chosen";
+
+/**
+ * The refusals a hard limit of the charter made: `limit`, a candidate the judgement
+ * found crossing one; `invert_limit`, one whose move turns a hard limit around. A
+ * round refuses for other reasons too (a source's evidence rule, a limit left
+ * unjudged); those are not the charter's, and the page does not list them as such.
+ */
+export const CHARTER_REFUSALS: readonly string[] = ["limit", "invert_limit"];
 
 /** Why a candidate was not passed on; `code` "" while it passes. */
 export interface FolioOpportunityReason {
@@ -23,8 +33,10 @@ export interface FolioOpportunityReason {
   limits: string[];
   /** The one sentence the judgement gave, "" when none. */
   why: string;
-  /** A reshaped candidate that crossed a limit again: the refusal is final. */
+  /** The refusal stands: a reshaped candidate crossed a limit again, or no reshaping came back. */
   final: boolean;
+  /** The candidate this refused one was reshaped into, judged on its own; "" when none. */
+  reshaped_into: string;
 }
 
 export interface FolioOpportunity {
@@ -58,7 +70,7 @@ const count = (value: unknown): number => (typeof value === "number" && Number.i
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const rows = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.map(record) : []);
 
-function normalizeCandidate(raw: Record<string, unknown>): FolioOpportunity {
+export function normalizeCandidate(raw: Record<string, unknown>): FolioOpportunity {
   const reason = record(raw.reason);
   return {
     id: text(raw.id),
@@ -74,10 +86,16 @@ function normalizeCandidate(raw: Record<string, unknown>): FolioOpportunity {
       limits: Array.isArray(reason.limits) ? reason.limits.map(text).filter(Boolean) : [],
       why: text(reason.why),
       final: Boolean(reason.final),
+      reshaped_into: text(reason.reshaped_into),
     },
     reshaped_from: text(raw.reshaped_from),
     at_ms: count(raw.at_ms),
   };
+}
+
+/** A candidate a hard limit of the charter refused, and no other refusal. */
+export function refusedByCharter(candidate: FolioOpportunity): boolean {
+  return candidate.state === "refused" && CHARTER_REFUSALS.includes(candidate.reason.code);
 }
 
 /** Every project's newest round; an answer without rounds gives none. */

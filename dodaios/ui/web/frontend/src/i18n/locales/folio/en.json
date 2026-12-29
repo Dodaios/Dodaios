@@ -707,7 +707,9 @@
         "limit": "The hard limit it crossed",
         "limits": "The hard limits it crossed",
         "final": "Reshaped once and refused again: final.",
-        "reshaped": "A reshaped candidate."
+        "stands": "No reshaped version came back: the refusal stands.",
+        "reshaped": "Reshaped once: the new version was judged on its own.",
+        "invert": "Its move turns this hard limit around."
       },
       "error": {
         "bet_first_visit": "Confirm which projects Folio looks after first.",
@@ -754,6 +756,7 @@
       "stale": "no longer found in the code",
       "edited": "worded by you",
       "found": "found in {n} of {total} places",
+      "added": "added {when}",
       "partial": "The map is not complete yet: {n} of {total} parts sorted.",
       "empty": "Nothing on the map yet.",
       "no_area": "Other",
@@ -762,6 +765,9 @@
       "job": "What a user can get done",
       "area": "Area",
       "remove": "Take off the map",
+      "remove_ask": "Take this off the map for good? Later rounds will not find it again, and it cannot be put back.",
+      "remove_confirm": "Take it off",
+      "keep": "Keep it",
       "error": {
         "capability_needs_job": "Say in one sentence what a user can get done.",
         "capability_unknown": "This entry is no longer on the map."

@@ -707,7 +707,9 @@
         "limit": "它越过的硬性限制",
         "limits": "它越过的硬性限制",
         "final": "改写过一次后再次被拒：最终结果。",
-        "reshaped": "改写后的候选。"
+        "stands": "没有收到改写后的版本：拒绝维持不变。",
+        "reshaped": "改写过一次：新版本已单独评判。",
+        "invert": "它的做法把这条硬性限制反了过来。"
       },
       "error": {
         "bet_first_visit": "请先确认 Folio 负责哪些项目。",
@@ -754,6 +756,7 @@
       "stale": "代码中已找不到",
       "edited": "由你措辞",
       "found": "在 {n}/{total} 处找到",
+      "added": "加入于{when}",
       "partial": "地图还不完整：已整理 {n}/{total} 部分。",
       "empty": "地图上还没有内容。",
       "no_area": "其他",
@@ -762,6 +765,9 @@
       "job": "用户能用它完成什么",
       "area": "领域",
       "remove": "从地图上移除",
+      "remove_ask": "要永久从地图上移除吗？之后的轮次不会再找到它，也无法恢复。",
+      "remove_confirm": "移除",
+      "keep": "保留",
       "error": {
         "capability_needs_job": "请用一句话说明用户能用它完成什么。",
         "capability_unknown": "这个条目已经不在地图上了。"
