@@ -21,6 +21,7 @@ from typing import Final
 from .branding import LEGACY_MCP_TOOLS_SERVER_NAMES, MCP_TOOLS_SERVER_NAME
 
 __all__ = [
+    "OPEN_AGENTS_TOOL",
     "CLI_TOOL_PREFIX",
     "TOOLS_SERVER_NAMES",
     "cli_tool_name",
@@ -32,6 +33,10 @@ __all__ = [
 
 #: What Claude Code puts in front of every MCP tool name.
 CLI_TOOL_PREFIX: Final[str] = "mcp__"
+
+#: The one tool of the threads server (``dodaios.society.thread_spawn``). Not one of
+#: ``subagent_events.SPAWN_TOOLS``: those calls draw a sub-agent.
+OPEN_AGENTS_TOOL: Final[str] = "create_agent_threads"
 
 #: Every name the tools server has been registered under, the current one first.
 TOOLS_SERVER_NAMES: Final[tuple[str, ...]] = (
