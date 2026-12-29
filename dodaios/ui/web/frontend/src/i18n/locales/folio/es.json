@@ -464,7 +464,7 @@
         "proposals": "{counted} de {span} propuestas"
       },
       "composed": {
-        "mark": "redactado por {name}",
+        "mark": "redactada por {name}",
         "name": "{metric}: {about}",
         "about": {
           "project": "todo el proyecto",
@@ -488,17 +488,18 @@
         },
         "result": {
           "count": "{metric}: {value} de {counted}.",
-          "median": "La mediana en {counted} ejecuciones fue {value}."
+          "median": "La mediana en {counted} ejecuciones fue {value}.",
+          "median_one": "La mediana en 1 ejecución fue {value}.",
+          "none": "No se contó nada antes de que terminara."
         },
         "guards": "No debe empeorar mientras tanto: {metric}.",
-        "waiting": "espera a que lo pongas",
-        "why": "{name} redactó este objetivo a partir de las cifras de su propio trabajo, y se comprobó con el historial. Solo empieza cuando lo pones.",
-        "seal": "Poner este objetivo",
-        "seal_title": "Desde ahora este objetivo cuenta. Su meta y sus salvaguardas no cambian nunca después.",
+        "waiting": "espera a que la pongas",
+        "seal": "Poner esta meta",
+        "seal_title": "Desde ahora esta meta cuenta. Su valor objetivo y sus salvaguardas no cambian nunca después.",
         "discard": "Este no"
       },
       "refused": {
-        "full": "Aquí ya hay dos objetivos abiertos o en espera.",
+        "full": "Aquí ya hay dos metas abiertas o en espera.",
         "subject_unknown": "Su sujeto no es uno que este proyecto conozca.",
         "metric_unregistered": "Su medida no está en el registro.",
         "unit": "Esa medida no cuenta lo que contiene este sujeto.",
@@ -506,9 +507,9 @@
         "guardrail_unregistered": "Una de sus salvaguardas no es una medida del mismo tipo.",
         "window": "Su ventana es demasiado corta o demasiado larga.",
         "too_few": "Aún ha terminado muy poco para partir de ahí.",
-        "already_met": "El historial ya lo cumple.",
+        "already_met": "El historial ya la cumple.",
         "out_of_reach": "Está demasiado lejos de donde está el historial.",
-        "duplicate": "Un objetivo como este está abierto, espera o terminó hace poco.",
+        "duplicate": "Una meta como esta está abierta, espera o terminó hace poco.",
         "not_waiting": "Ya no espera."
       }
     },

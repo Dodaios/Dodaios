@@ -351,7 +351,8 @@ one column, at every width. From the top: a field for an idea of the person's
 own (Enter sends it; the first line is the title, the whole text the order), a
 row of pills with the kinds of work that occur in the project (one is on at a
 time and filters every section), then the sections in a fixed order: *Needs
-you* (work to review, proposals to approve), *Pull requests* (runs in work),
+you* (work to review, proposals to approve, goals Folio composed that wait for
+the person to set them), *Pull requests* (runs in work),
 *Ideas* (research, proposals that wait for a coding agent), *History* and
 *Learned* (goals, kinds of work, sources of proposals, lessons, checks). A
 section is one bordered list of rows and shows 6 of them; "View all" shows
@@ -363,9 +364,11 @@ one line, and a quiet line of at most three facts that ends with the row's
 time. The time always stands whole: on a narrow window the facts before it
 are cut, with an ellipsis. Facts are short; a sentence belongs to the detail.
 A goal's line says how it ended, once it has, and how much of its window is
-counted ("Met · 5 of 5 runs"). Nothing stands at its right. Inside a section
-the newest row stands first, by that time. A check carries no time in the
-contract and stands last.
+counted ("Met · 5 of 5 runs"); a goal Folio composed also says so ("Met ·
+composed by Dodaios · 5 of 5 runs"), and one that waits for the person says
+that ("composed by Dodaios · waits for you to set it"). Nothing stands at its
+right. Inside a section the newest row stands first, by that time. A check
+carries no time in the contract and stands last.
 
 A click on a row opens that row's own detail over the list (one goal, one
 check, one lesson, one source, one kind of work, one run), with a link back to
@@ -438,7 +441,7 @@ and taught from once.
 
 | Part | Holds |
 | --- | --- |
-| subject | `project` (all its settled runs, or with a level such as `2` only the runs at that level), `cell` (one kind of work, `source/kind/level`), `source` (where proposals come from) or `folder` (the runs whose change touched a file under it, a path ending in `/`) |
+| subject | `project` (all its settled runs, or with a level such as `2` only the runs at that level), `cell` (one kind of work, `source/kind/level`), `source` (where proposals come from) or `folder` (the runs whose change touched a file under it at any depth, a path ending in `/`; `\` reads as `/`, and a file at the top of the repository is under no folder) |
 | metric | a name from the registry below; nothing else can be counted |
 | direction | the registry's: `at_least` or `at_most` |
 | target | a whole number |
@@ -451,7 +454,12 @@ had: the level goal is `<project at level N, clean_runs, at_least, 3, 5,
 [started_proposals]>`, the follow-up goal `<project, median_nudges, at_most, 1,
 5, [clean_runs]>`. No subject is the assistant's own permissions, budgets,
 modes or accounts: the grammar has no word for them, a known subject cannot
-name one as "which one", and no metric counts one.
+name one as "which one", and no metric counts one. Only Folio's own work is
+counted against it: the person's own ideas (source `person`) are no source and
+no cell a goal may name, and a goal over proposals, whatever its subject,
+counts only the proposals of Folio's own sources, as the source goal always
+did. Over runs, a goal counts every run Folio built, the person's ideas
+included, as the level and follow-up goals always did.
 
 **The metric registry** (`metrics.py`) is code, not configuration. Each metric
 has a name, a function over settled runs or decided proposals, a unit, a
@@ -469,15 +477,21 @@ direction, a shape (a count or a median) and the guardrails it implies:
 | `discarded_proposals` | proposals discarded | proposals | at most | `started_proposals` |
 | `started_proposals` | proposals that became a run | proposals | at least | `bad_proposals` |
 
-`dodaios/folio/metrics.py` is on the kernel paths of the self-change registry
-(`dodaios/self_change/surfaces.py`, `EVIDENCE_PATHS`): Folio composes goals,
-never its yardstick, and no change the assistant makes to itself can reach the
-file. It imports no other Folio module, so nothing outside it moves how a
-metric is counted. The modules a goal is counted and judged through are kernel
-paths too: `goals.py` (which runs and proposals a goal counts, `measure`,
-`guard`, `met`), `record.py` and `capability.py` (what a settled run, a decided
-proposal and a run at a level are) and `store.py` (what a goal is judged
-against, and the refusal to write a target again).
+All of `dodaios/folio/` is on the kernel paths of the self-change registry
+(`EVIDENCE_PATHS` in `dodaios/self_change/surfaces.py`), which records and
+judges Folio's own work: Folio composes goals, never its yardstick, and no
+change the assistant makes to itself can reach the registry (`metrics.py`),
+the modules a goal is counted and judged through (`goals.py`: which runs and
+proposals a goal counts, `measure`, `guard`, `met`; `record.py` and
+`capability.py`: what a settled run, a run merged as built, a decided proposal
+and a run at a level are; `store.py`: what a goal is judged against, and the
+refusal to write a target again), or the modules that write the facts the
+registry counts (`review.py`, `builder.py`, `supervisor.py` and `loop.py`: how
+a run ended, whether the person changed it before the merge, the checks that
+failed on its pull request and its follow-up orders). The registry counts with
+the record's own definitions (`capability.clean`, `record.median`,
+`record.nudges_of`, `record.UNWANTED`), so the page and a goal never count one
+fact two ways.
 
 **A goal is a bet.** From the moment it opens it also holds the four fields
 below. They are written once. Neither they nor the target can be written
@@ -487,8 +501,8 @@ ended (two triggers on the `goals` table).
 
 | Field | Holds |
 | --- | --- |
-| `trigger` | Why the goal was opened: `{"kind", "runs", "proposals"}`. `kind` is the observation (`below_top_level`, `unwanted_proposals`, `many_follow_ups`); `runs` and `proposals` are the ids behind it: the runs the rule looked at, or the proposals that were declined or discarded. |
-| `prediction` | What Folio expects the goal's metric to be over its window: `{"value", "span", "so_far", "too_few", "needed"}`, read as "expects `value` of `span`; so far here `so_far.value` of `so_far.counted`" ("expects 3 of 5; so far here 4 of 9"). It comes from counts only, no model: the share in the record so far applied to the window and rounded to a whole run or proposal; for the median of follow-up orders, the median so far. The record is every counted run at that level, every decided proposal of that source, or every settled run of the project. With fewer than 3 (`needed`) in the record, `value` is `null` and `too_few` is true: too few to say. |
+| `trigger` | Why the goal was opened: `{"kind", "runs", "proposals"}`. `kind` is the observation (`below_top_level`, `unwanted_proposals`, `many_follow_ups`, or `composed` for a goal Folio composed); `runs` and `proposals` are the ids behind it: the runs the rule looked at, the proposals that were declined or discarded, or a composed goal's baseline. |
+| `prediction` | What Folio expects the goal's metric to be over its window: `{"value", "span", "so_far", "too_few", "needed"}`, read as "expects `value` of `span`; so far here `so_far.value` of `so_far.counted`" ("expects 3 of 5; so far here 4 of 9"). It comes from counts only, no model: for a count, the share in the record so far applied to the window and rounded to a whole run or proposal; for a median (`median_nudges`, `median_settle_hours`), the median so far. The record is every counted run at that level, every decided proposal of that source, every settled run of the project, or, for a composed goal, everything its subject counts (the settled runs of its cell, source, folder, level or project, or the decided proposals of Folio's own sources there). With fewer than 3 (`needed`) in the record, `value` is `null` and `too_few` is true: too few to say. |
 | `guardrails` | Metrics that must not get worse while the goal is open: `[{"metric", "baseline"}]`, the baseline counted over the last `span` runs or proposals before the goal. |
 | `parents` | The goals or lessons the goal came from: `[{"kind": "goal" or "lesson", "id"}]`. Today only a goal that replaced another one names a parent. |
 
@@ -537,10 +551,14 @@ nothing fails, and the next pass may try again. A project is asked at most once
 a day (`COMPOSE_EVERY_MS`), only with 10 settled runs or more (`COMPOSE_FROM`),
 and only while fewer than 2 goals are open or wait (`MAX_OPEN`); every open
 goal counts, however long ago it opened. The model sees the registry, the
-subjects, and the record in counts (the cells, the sources, the busiest
-folders); nothing about the assistant itself. It is also told each subject and
-metric it may not take, once, with why: a goal on it is open, waits, was
-turned down by the person, or ended within the last 14 days.
+subjects, and the record in counts (the cells and sources, Folio's own only,
+and the busiest folders); nothing about the assistant itself.
+It is also told every subject and metric it may not take, each once, with
+why: a goal on it is open, waits, was turned down by the person, or ended
+within the last 14 days. That list is never cut: a bet left out is one the
+model would compose again. The step reads and writes `folio.db`, and takes
+the goal steps' lock (below), in a worker thread: the server's loop only waits
+for the model's answer.
 
 Python checks every sentence before it counts, and refuses it with a reason
 code and the numbers behind it:
@@ -548,7 +566,7 @@ code and the numbers behind it:
 | Code | Refused when |
 | --- | --- |
 | `full` | 2 goals are already open or wait for the person |
-| `subject_unknown` | the subject is not one of the grammar's, or the project's record does not know which one it names |
+| `subject_unknown` | the subject is not one of the grammar's, the project's record does not know which one it names, or it names a source or cell of the person's own ideas |
 | `metric_unregistered` | the metric is not in the registry |
 | `unit` | a folder subject with a metric that counts proposals |
 | `direction` | the direction is not the registry's |
@@ -570,7 +588,9 @@ composed for the cell 'scout/fix/1': clean_runs was 1 over 5 runs, the goal was
 at least 4."
 
 In mode 1 a composed goal waits for the person's seal instead, marked as
-composed. It waits 14 days at most (`WAIT_MS`) and, while it waits, takes one
+composed, with every guardrail it will be set with: the ones its metric
+implies, then any the sentence named, so the person sees what the seal opens.
+It waits 14 days at most (`WAIT_MS`) and, while it waits, takes one
 of the 2 places, against the fixed rules too: they open nothing into a place a
 waiting goal holds, nor on its subject and metric, so at most 2 goals are open
 or wait at any time and the person's "Set this goal" never finds its place or
@@ -586,11 +606,15 @@ seal or discard run in different threads; each step on a project's goals
 from its first read to its last write, so two of them never take the same
 place or write back a list of waiting goals the other has just changed.
 `GET /api/folio` lists what waits as `waiting_goals`
-(`[{"id", "project", "sentence", "at_ms"}]`); every goal carries `metric` and
-the registry's `direction`. The person sets one with
-`POST /api/folio/projects/{key}/goals/waiting/{id}/seal`, which needs the
-person at the app's window and answers 409 with the refusal's code; "not this
-one" is `POST .../discard`.
+(`[{"id", "project", "sentence", "at_ms"}]`, the sentence with all its
+guardrails); every goal carries `metric` and the registry's `direction`. The
+person sets one with `POST /api/folio/projects/{key}/goals/waiting/{id}/seal`
+and turns one down with `POST .../discard`. Both need the person at the app's
+window, as a charter does: turning a goal down keeps its bet from being made
+for 14 days, so it chooses what Folio is measured on too. Both answer 409 with
+the refusal's code. A goal that ended without counting anything (it gave up
+before its window got a run) says "Nothing was counted before it ended."
+rather than a count or a median of nothing.
 
 `GET /api/folio` carries every goal with these fields next to the ones it had
 (`trigger`, `prediction`, `parents`, `reason`, and `guardrails` as
@@ -801,8 +825,8 @@ per decision record).
 ## Who may do what
 
 The choice of projects, the mode, a seal (of a proposal or of a goal Folio
-composed), an approval and switching the loop back on need the person at the
-app's window. An agent with the control key can
+composed), turning down a goal Folio composed, an approval and switching the
+loop back on need the person at the app's window. An agent with the control key can
 read the page, add an idea, ask for changes and pause the loop; it cannot
 approve its own work.
 

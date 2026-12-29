@@ -9,7 +9,7 @@ judged through, kernel code no learner can change.
 
 from __future__ import annotations
 
-import importlib.util
+import asyncio
 import json
 import sys
 import threading
@@ -154,17 +154,27 @@ MEASURED_WITH = (
     "dodaios/folio/record.py",
     "dodaios/folio/store.py",
 )
+#: Where the facts the registry counts are written: a run's ``corrected`` and ``ci_fixes``
+#: (the review), its follow-up orders (the builder and the supervisor), how it ended (the loop).
+WRITE_THE_FACTS = (
+    "dodaios/folio/review.py",
+    "dodaios/folio/builder.py",
+    "dodaios/folio/supervisor.py",
+    "dodaios/folio/loop.py",
+)
 
 
 def test_the_registry_is_kernel_code_no_learner_can_change() -> None:
     """The registry path is refused by the self-change registry: Folio composes goals,
-    never its yardstick. So is every module a goal is counted and judged through: a learner
-    that could edit ``_window`` or ``met`` would move the yardstick as surely as one that
-    edited the registry."""
+    never its yardstick. So is every module a goal is counted and judged through, and every
+    one that writes a fact the registry counts: a learner that could make the review stop
+    marking a corrected merge would count every merge clean, as surely as one that edited
+    the registry."""
     assert surfaces.is_kernel_path("./dodaios/folio/metrics.py")
     assert surfaces.is_kernel_path("dodaios\\folio\\metrics.py")
-    for path in MEASURED_WITH:
+    for path in (*MEASURED_WITH, *WRITE_THE_FACTS):
         assert surfaces.is_kernel_path(path), path
+        assert surfaces.core_reasons(surfaces.Surface.CODE, "x", "text", (path,)), path
         reasons = surfaces.core_reasons(surfaces.Surface.CODE, path, "x", (path,))
         assert reasons == [f"it edits protected code ({path})"], path
 
@@ -204,22 +214,22 @@ def test_the_page_has_words_for_every_metric_and_every_refusal() -> None:
         assert (metric.shape == "median") == name.startswith("median_"), name
 
 
-def test_the_metric_counting_reads_no_other_folio_module(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Nothing outside the kernel file can move how a metric is counted: loaded on its own,
-    outside its package, so a relative import would fail, the registry still counts."""
-    spec = importlib.util.spec_from_file_location("isolated_folio_metrics", metrics.__file__)
-    assert spec is not None and spec.loader is not None
-    alone = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, alone)
-    spec.loader.exec_module(alone)
-    borrowed = [
-        name
-        for name, value in vars(alone).items()
-        if isinstance(value, types.ModuleType) and value.__name__.startswith("dodaios")
-    ]
-    assert borrowed == []
-    assert set(alone.REGISTRY) == set(metrics.REGISTRY)
-    assert alone.read("clean_runs", []) == metrics.read("clean_runs", [])
+def test_the_metric_counting_reads_only_kernel_code() -> None:
+    """Nothing outside the kernel can move how a metric is counted: every module the registry
+    reads (the record's own definitions of a clean run, a median, an unwanted proposal) is a
+    kernel path, and so is every module those read."""
+    seen: set[str] = set()
+    todo: list[types.ModuleType] = [metrics]
+    while todo:
+        for value in vars(todo.pop()).values():
+            name = value.__name__ if isinstance(value, types.ModuleType) else ""
+            name = name or str(getattr(value, "__module__", "") or "")
+            if not name.startswith("dodaios.") or name in seen:
+                continue
+            seen.add(name)
+            assert surfaces.is_kernel_path(name.replace(".", "/") + ".py"), name
+            todo.append(sys.modules[name])
+    assert {"dodaios.folio.capability", "dodaios.folio.record", "dodaios.folio.store"} <= seen
 
 
 # ------------------------------------------------------------------ the grammar
@@ -353,7 +363,11 @@ def test_a_composed_goal_needs_a_known_subject_and_a_window_within_limits(
     assert _code(_offer(store, _said("source", "person", "bad_proposals", target=0))) == (
         "subject_unknown"
     )
-    assert _code(_offer(store, _said(direction="at_most"))) == "direction"
+    assert _offer(store, _said(direction="at_most"))["reason"] == {
+        "code": "direction",
+        "direction": "at_most",
+        "registered": "at_least",
+    }
     assert _offer(store, _said(span=2))["reason"] == {
         "code": "window",
         "span": 2,
@@ -394,7 +408,11 @@ def test_a_folder_subject_counts_the_runs_that_changed_a_file_under_it(
         | {"direction": "at_most", "target": 0, "window": 4}
     )
     assert wrong is not None
-    assert _code(goals.offer(store, "k", wrong, runs, proposals, NOW, mode=2)) == "unit"
+    assert goals.offer(store, "k", wrong, runs, proposals, NOW, mode=2)["reason"] == {
+        "code": "unit",
+        "metric": "bad_proposals",
+        "unit": "proposals",
+    }
 
 
 def test_what_is_not_a_sentence_is_not_offered() -> None:
@@ -716,8 +734,13 @@ async def test_the_person_seals_or_discards_a_waiting_goal(world: World, tmp_pat
     second = goals.offer(world.store, key, whole, runs, proposals, now_ms(), mode=1)
     assert second["state"] == "waiting"
     gone = f"/api/folio/projects/{key}/goals/waiting/{second['id']}/discard"
-    assert agent.post(gone).status_code == 200
-    assert agent.post(gone).status_code == 409
+    # "Not this one" keeps the bet from being made for 14 days: it chooses what Folio is
+    # measured on, so, like the charter, only the person may say it.
+    assert agent.post(gone).status_code == 403, "an agent cannot turn a goal down"
+    assert [item["id"] for item in goals.waiting(world.store, key, now_ms())] == [second["id"]]
+    assert goals.turned_down(world.store, key, now_ms()) == []
+    assert person.post(gone).status_code == 200
+    assert person.post(gone).status_code == 409
     assert goals.waiting(world.store, key, now_ms()) == []
 
 
@@ -1468,3 +1491,208 @@ async def test_a_refused_first_sentence_leaves_the_third_unread(tmp_path: Path) 
     project = Project(key="k", folder="/x", mode=2)
     assert await goals.compose_step(store, project, ask, NOW, _facts) == 1
     assert [g.subject for g in _open(store)] == [f"cell:{CELL_A}"]
+
+
+# ------------------------------------------------------------------ Folio's own work only
+
+
+async def test_a_cell_of_the_persons_own_ideas_is_no_subject(tmp_path: Path) -> None:
+    """The person's own ideas are theirs: no cell of them is a subject a goal may aim at,
+    over proposals or over the runs that built them, and the model is shown none of them."""
+    runs, proposals = _record()
+    theirs = [
+        proposal(f"m{n}", source="person", state=state, at=40 + n, run=f"m{n}-run")
+        for n, state in enumerate(["declined", "discarded", "merged", "declined", "merged"])
+    ]
+    built = [ended(f"m{n}-run", f"m{n}", "merged", 40 + n) for n in range(5)]
+    runs, proposals = runs + built, proposals + theirs
+    assert goals.known("cell", runs, proposals) == {CELL_A, CELL_B}
+    store = FolioStore(tmp_path / "f.db")
+    for metric, target in (("bad_proposals", 2), ("clean_runs", 3)):
+        said = _said("cell", "person/fix/1", metric, target=target, span=5)
+        result = goals.offer(store, "k", said, runs, proposals, NOW, mode=2)
+        assert result["reason"] == {
+            "code": "subject_unknown",
+            "subject": "cell",
+            "of": "person/fix/1",
+        }
+    ask = FakeAsk()
+    project = Project(key="k", folder="/x", mode=2)
+    assert await goals.compose_step(store, project, ask, NOW, lambda key: (runs, proposals)) == 0
+    ((_instruction, shown),) = ask.calls
+    assert {cell["cell"] for cell in shown["cells"]} == {CELL_A, CELL_B}
+    assert shown["project"]["decided_proposals"] == 2
+
+
+def test_a_project_goal_over_proposals_counts_no_idea_of_the_persons(tmp_path: Path) -> None:
+    """The fixed rules never counted the person's own ideas against Folio, and a project-wide
+    goal over proposals does not either: its baseline and its window hold Folio's own."""
+    runs, proposals = _record()
+    own = [
+        proposal(f"o{n}", source="scout", state=state, at=30 + n, run=f"o{n}-run")
+        for n, state in enumerate(["merged", "declined", "merged", "merged", "merged"])
+    ]
+    theirs = [proposal(f"m{n}", source="person", state="discarded", at=40 + n) for n in range(5)]
+    proposals += own + theirs
+    store = FolioStore(tmp_path / "f.db")
+    said = _said("project", "", "bad_proposals", target=0, span=5)
+    assert goals.offer(store, "k", said, runs, proposals, NOW, mode=2)["state"] == "open"
+    (goal,) = _open(store)
+    assert goal.baseline == {"counted": 5, "value": 1}
+    later = [
+        proposal(f"l{n}", source="person", state="declined", at=goal.after_ms + 1 + n)
+        for n in range(3)
+    ]
+    later += [
+        proposal(f"s{n}", source="issue", state="merged", at=goal.after_ms + 10 + n, run=f"s{n}")
+        for n in range(2)
+    ]
+    assert goals.measure(goal, runs, proposals + later) == {"counted": 2, "value": 0}
+
+
+# ------------------------------------------------------------------ what waits is what is set
+
+
+def test_a_waiting_goal_carries_every_guardrail_it_is_set_with(tmp_path: Path) -> None:
+    """The person sees, before the seal, exactly the guardrails the seal opens the goal with:
+    the registry's for its metric first, then any the sentence named."""
+    store = FolioStore(tmp_path / "f.db")
+    runs, proposals = _record()
+    bare = _said(target=3)
+    named = _said("project", "", target=8, span=10, guardrails=("corrected_runs",))
+    for said in (bare, named):
+        assert goals.offer(store, "k", said, runs, proposals, NOW, mode=1)["state"] == "waiting"
+    shown = goals.waiting_page(store, "k", NOW)
+    assert [item["sentence"]["guardrails"] for item in shown] == [
+        ["median_nudges"],
+        ["median_nudges", "corrected_runs"],
+    ]
+    for item in shown:
+        sealed = goals.seal(store, "k", item["id"], runs, proposals, NOW + 1)
+        (goal,) = [g for g in _open(store) if g.id == sealed["goal"]]
+        assert [rail["metric"] for rail in goal.guardrails] == item["sentence"]["guardrails"]
+
+
+# ------------------------------------------------------------------ the serving loop
+
+
+@pytest.mark.parametrize("held", ["steps", "store"])
+async def test_composing_waits_for_no_lock_on_the_serving_loop(tmp_path: Path, held: str) -> None:
+    """The composing step runs on the server's own loop (ADR-0049): while another thread
+    holds the goal steps' lock (a review, a seal) or the store's own, the loop keeps serving
+    and the step waits in a worker thread."""
+    store = FolioStore(tmp_path / "f.db")
+    project = Project(key="k", folder="/x", mode=2)
+    ask = FakeAsk({"goals": [_sentence(CELL_A, "clean_runs", "at_least", 3)]})
+    lock = goals._step(store) if held == "steps" else store._lock
+    taken, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with lock:
+            taken.set()
+            release.wait(6)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert taken.wait(5)
+    step = asyncio.create_task(goals.compose_step(store, project, ask, NOW, _facts))
+    gaps: list[float] = []
+    last = time.monotonic()
+    for _ in range(30):
+        await asyncio.sleep(0.01)
+        gaps.append(time.monotonic() - last)
+        last = time.monotonic()
+    waited = not step.done()
+    release.set()
+    assert await step == 1
+    holder.join(6)
+    assert max(gaps) < 2.0, f"the serving loop stood still for {max(gaps):.2f} s"
+    assert waited, "the step waits for the lock, in a worker thread"
+
+
+# ------------------------------------------------------------------ the limits the docs state
+
+
+@pytest.mark.parametrize(
+    ("span", "target", "reason"),
+    [
+        (2, 1, {"code": "window", "span": 2, "min": 3, "max": 10}),
+        (3, 2, None),
+        (10, 6, None),
+        (11, 6, {"code": "window", "span": 11, "min": 3, "max": 10}),
+    ],
+)
+def test_a_composed_window_is_3_to_10(
+    tmp_path: Path, span: int, target: int, reason: dict[str, Any] | None
+) -> None:
+    """docs/folio.md: a window below 3 or above 10 is refused. Cell A has 10 runs: 1 of its
+    last 3 merged as built, 4 of its last 10."""
+    result = _offer(FolioStore(tmp_path / "f.db"), _said(target=target, span=span))
+    assert result.get("reason") == reason
+    assert result["state"] == ("refused" if reason else "open")
+
+
+async def test_a_project_is_asked_to_compose_at_most_once_a_day(tmp_path: Path) -> None:
+    store = FolioStore(tmp_path / "f.db")
+    project = Project(key="k", folder="/x", mode=2)
+    ask = FakeAsk()
+    day = 86_400_000
+    for at, asked in ((NOW, 1), (NOW + day - 1, 1), (NOW + day, 2)):
+        assert await goals.compose_step(store, project, ask, at, _facts) == 0
+        assert len(ask.calls) == asked, at
+
+
+async def test_a_project_is_asked_to_compose_from_10_settled_runs(tmp_path: Path) -> None:
+    project = Project(key="k", folder="/x", mode=2)
+    for settled, asked in ((9, 0), (10, 1)):
+        ask = FakeAsk()
+
+        def first(key: str, n: int = settled) -> tuple[list[Run], list[Proposal]]:
+            runs, proposals = _record()
+            return runs[:n], proposals
+
+        store = FolioStore(tmp_path / f"{settled}.db")
+        assert await goals.compose_step(store, project, ask, NOW, first) == 0
+        assert len(ask.calls) == asked, settled
+
+
+def test_a_composed_goal_waits_14_days_for_the_seal(tmp_path: Path) -> None:
+    store = FolioStore(tmp_path / "f.db")
+    assert _offer(store, _said(target=3), mode=1)["state"] == "waiting"
+    fourteen_days = 14 * 86_400_000
+    assert len(goals.waiting_page(store, "k", NOW + fourteen_days - 1)) == 1
+    assert goals.waiting_page(store, "k", NOW + fourteen_days) == []
+
+
+def test_a_folder_holds_every_run_that_changed_a_file_under_it(tmp_path: Path) -> None:
+    """A folder subject is every folder above a changed file, at any depth and whatever the
+    separator; a file at the root is under no folder, and a file is no folder."""
+    runs, proposals = _record()
+    runs[0].data["changed"] = ["src/app/main.py", "README.md"]
+    runs[1].data["changed"] = ["\\docs\\guide\\intro.md", "src/b.py"]
+    runs[2].data["changed"] = ["/src/app/c.py"]
+    assert goals.known("folder", runs, proposals) == {"src/", "src/app/", "docs/", "docs/guide/"}
+    store = FolioStore(tmp_path / "f.db")
+    # Its three runs, c x c: 2 of 3 merged as built.
+    said = goals.Sentence("folder", "src/", "clean_runs", "at_least", 3, 3)
+    assert goals.offer(store, "k", said, runs, proposals, NOW, mode=2)["state"] == "open"
+    (goal,) = _open(store)
+    later = [ended(f"z{n}", "pb", "merged", goal.after_ms + 1 + n) for n in range(3)]
+    for run, path in zip(later, ("src/app/deep/x.py", "srcs/y.py", "app/src/z.py"), strict=True):
+        run.data["changed"] = [path]
+    assert goals.measure(goal, runs + later, proposals) == {"counted": 1, "value": 1}
+
+
+async def test_the_model_is_told_every_bet_it_may_not_take_however_many(tmp_path: Path) -> None:
+    """Twenty goals on twenty subjects ended within 14 days: the model is told all twenty, so
+    it never composes one of them again for want of being told."""
+    store = FolioStore(tmp_path / "f.db")
+    for n in range(20):
+        goal = store.open_goal(
+            Goal("", "k", "composed", f"folder:src/m{n}/", "clean_runs", 3, 5, "runs")
+        )
+        store.settle_goal(goal, "missed", {"counted": 5, "value": 1}, NOW - n, reason={})
+    ask = FakeAsk()
+    assert await goals.compose_step(store, Project(key="k", folder="/x"), ask, NOW, _facts) == 0
+    told = {g["of"] for g in ask.calls[-1][1]["goals"]}
+    assert told == {f"src/m{n}/" for n in range(20)}

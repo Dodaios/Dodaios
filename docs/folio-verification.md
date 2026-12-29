@@ -41,8 +41,10 @@ The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/folio_world/`, the harness tests, the capability map's tests,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
-page carries) or the check itself changed since the merge base (`origin/main`
-without `--base`), and skips otherwise.
+page carries), `tests/unit/folio/test_folio_goal_grammar.py` (it judges most
+mutants of the goals: the grammar, the registry, composing and the seal) or
+the check itself changed since the merge base (`origin/main` without
+`--base`), and skips otherwise.
 
 ## The world
 
@@ -229,9 +231,14 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
   moves, the check fails with "the code moved, update the mutant";
-- `tests`: the harness tests that guard the rule (for the capability map,
-  area `map`, which no world simulates: `test_capabilities.py` and
-  `test_reachable.py`, on real git repositories). The check runs them, with
+- `tests`: the tests that guard the rule, among the ones the check watches:
+  the harness tests; for the capability map, area `map`, which no world
+  simulates, `test_capabilities.py` and `test_reachable.py`, on real git
+  repositories; for what the page carries, `test_folio_learning.py`; for the
+  goal grammar and the metric registry, `test_folio_goal_grammar.py`. A rule
+  given as a number in `folio.md` (a window of 3 to 10, once a day, 14 days)
+  is pinned by a test that states the number, never by the constant itself,
+  so a mutant that moves the constant fails it. The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.

@@ -67,7 +67,8 @@ function overview(now = Date.now()): FolioOverview {
           direction: "at_most",
           target: 1,
           span: 5,
-          guardrails: [],
+          // The backend sends every guardrail it will be set with: the registry's for its metric first.
+          guardrails: ["clean_runs"],
         },
         at_ms: now - 3 * 60_000,
       },
@@ -163,6 +164,34 @@ describe("a goal sentence in words", () => {
     expect(composedLine(t, median, "en")).toBe("4 of 5 runs so far, with a median of 1.5.");
   });
 
+  it("says how an ended goal counted: one run in the singular, none as nothing counted", () => {
+    const goal = composedGoal(Date.now());
+    const median = { ...goal, metric: "median_nudges", direction: "at_most" as const, state: "given_up" as const };
+    expect(composedLine(t, { ...median, progress: { counted: 2, value: 7 } }, "en")).toBe("The median over 2 runs was 7.");
+    expect(composedLine(t, { ...median, progress: { counted: 1, value: 7 } }, "en")).toBe("The median over 1 run was 7.");
+    // A goal that gave up before its window got a run has no median, nor a count, to show.
+    expect(composedLine(t, { ...median, progress: { counted: 0, value: 0 } }, "en")).toBe("Nothing was counted before it ended.");
+    const count = { ...goal, state: "given_up" as const, progress: { counted: 0, value: 0 } };
+    expect(composedLine(t, count, "en")).toBe("Nothing was counted before it ended.");
+  });
+
+  it.each([
+    ["de", "Der Median über 1 Lauf lag bei 7.", "Bis zum Ende wurde nichts gezählt."], // i18n-allow: German UI fixture.
+    ["es", "La mediana en 1 ejecución fue 7.", "No se contó nada antes de que terminara."],
+    ["pt", "A mediana em 1 execução foi 7.", "Nada foi contado antes de terminar."],
+    ["zh", "1 次运行的中位数是 7。", "结束前没有计入任何一次。"],
+  ])("%s: one run in the singular, and nothing counted said as such", async (lang, one, none) => {
+    setUiLanguage(lang as "de");
+    await loadLocaleChunk("folio");
+    try {
+      const goal = { ...composedGoal(Date.now()), metric: "median_nudges", direction: "at_most" as const, state: "missed" as const };
+      expect(composedLine(t, { ...goal, progress: { counted: 1, value: 7 } }, lang)).toBe(one);
+      expect(composedLine(t, { ...goal, progress: { counted: 0, value: 0 } }, lang)).toBe(none);
+    } finally {
+      setUiLanguage("en");
+    }
+  });
+
   it("reads the waiting goals and the composed goals the backend sends, and counts what waits", () => {
     const data = normalizeOverview(JSON.parse(JSON.stringify(overview())));
     expect(data.goals.map((goal) => goal.kind)).toContain("composed");
@@ -189,7 +218,10 @@ describe("a goal it composed", () => {
     expect(within(row).getByTestId("folio-row-facts").textContent).toBe("composed by Nova · waits for you to set it");
     const pane = openRow("waiting_goal:w-1");
     expect(within(pane).getByTestId("folio-goal-text").textContent).toBe("Runs with checks failing on the pull request: at most 1 of the next 5.");
-    expect(within(pane).getByTestId("folio-goal-why").textContent).toContain("Nova composed this goal itself");
+    // What it will be set with, guardrails included; no paragraph explains it.
+    expect(within(pane).getByTestId("folio-goal-guards").textContent).toBe("Must not get worse meanwhile: Runs merged unchanged.");
+    expect(within(pane).queryByTestId("folio-goal-why")).toBeNull();
+    expect(pane.textContent).not.toContain("composed this goal itself");
     fireEvent.click(within(pane).getByTestId("folio-goal-seal"));
     await waitFor(() => expect(calls).toEqual(["POST /api/folio/projects/harbor-notes/goals/waiting/w-1/seal"]));
   });
@@ -209,6 +241,30 @@ describe("a goal it composed", () => {
     await screen.findByTestId("folio-project");
     fireEvent.click(within(openRow("waiting_goal:w-1")).getByTestId("folio-goal-discard"));
     await waitFor(() => expect(calls).toEqual(["POST /api/folio/projects/harbor-notes/goals/waiting/w-1/discard"]));
+  });
+
+  it("says in its detail that an ended goal counted nothing, never a median of nothing", async () => {
+    const now = Date.now();
+    const ended = {
+      ...composedGoal(now),
+      id: "g-idle",
+      subject: "folder:src/app/",
+      metric: "median_settle_hours",
+      direction: "at_most" as const,
+      target: 2,
+      baseline: { counted: 5, value: 3 },
+      state: "given_up" as const,
+      progress: { counted: 0, value: 0 },
+      settled_ms: now - DAY,
+      reason: { code: "subject_idle", guardrails: [], by: "" },
+    };
+    state = { ...overview(now), goals: [...overview(now).goals, ended] };
+    renderView();
+    await screen.findByTestId("folio-project");
+    const pane = openRow("goal:g-idle");
+    expect(within(pane).getByTestId("folio-goal-progress").textContent).toBe("Nothing was counted before it ended.");
+    expect(within(pane).getByTestId("folio-goal-baseline").textContent).toBe("When it was set: a median of 3 over the last 5 runs.");
+    expect(pane.textContent).not.toMatch(/over 0 runs|[%{}]/);
   });
 
   it("reads, once open, like any other goal: marked composed, in counts, with its guardrails", async () => {

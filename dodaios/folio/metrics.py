@@ -1,10 +1,12 @@
 """The yardstick: every metric a Folio goal can be measured with.
 
-This file is kernel code (``EVIDENCE_PATHS`` in ``dodaios/self_change/surfaces.py``):
-no learner, no self-change and nothing Folio composes can edit it. A goal only
-names a metric from :data:`REGISTRY`; how the metric is counted is fixed here,
-and nothing here reads another Folio module, so no change elsewhere moves it.
-A new metric is a code change by a person.
+This file is kernel code, like all of ``dodaios/folio/`` (``EVIDENCE_PATHS`` in
+``dodaios/self_change/surfaces.py``): no learner, no self-change and nothing
+Folio composes can edit it. A goal only names a metric from :data:`REGISTRY`;
+how the metric is counted is fixed here, with the record's own definitions of a
+run merged as built (:func:`.capability.clean`), a run's follow-up orders, a
+median and an unwanted proposal (:mod:`.record`), so the registry and the page
+never count one fact two ways. A new metric is a code change by a person.
 
 Each metric has
 
@@ -27,13 +29,12 @@ started ones.
 
 from __future__ import annotations
 
-import statistics
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 
-if TYPE_CHECKING:
-    from .store import Proposal, Run
+from . import capability, record
+from .store import Proposal, Run
 
 #: What a metric counts over.
 UNITS: Final[tuple[str, ...]] = ("runs", "proposals")
@@ -41,8 +42,6 @@ UNITS: Final[tuple[str, ...]] = ("runs", "proposals")
 WAYS: Final[tuple[str, ...]] = ("at_least", "at_most")
 #: ``count``: how many of the window; ``median``: the middle value of the window.
 SHAPES: Final[tuple[str, ...]] = ("count", "median")
-#: A proposal ends unwanted when the coding agent declined it or the person discarded it.
-_UNWANTED: Final[frozenset[str]] = frozenset({"declined", "discarded"})
 _HOUR_MS: Final[int] = 3_600_000
 
 
@@ -56,23 +55,19 @@ class Metric:
     read: Callable[[Sequence[Any]], float]
 
 
-def _median(values: list[int]) -> float:
-    return float(statistics.median(values)) if values else 0.0
-
-
 def _clean(items: Sequence[Run]) -> float:
     """Runs merged as built: the person changed nothing before the merge."""
-    return sum(1 for run in items if run.state == "merged" and not run.data.get("corrected"))
+    return sum(1 for run in items if capability.clean(run))
 
 
 def _corrected(items: Sequence[Run]) -> float:
     """Runs merged after the person changed them first."""
-    return sum(1 for run in items if run.state == "merged" and run.data.get("corrected"))
+    return sum(1 for run in items if run.state == "merged" and not capability.clean(run))
 
 
 def _nudges(items: Sequence[Run]) -> float:
     """The median number of follow-up orders a run needed."""
-    return _median([int(run.data.get("nudges") or 0) for run in items])
+    return record.median([record.nudges_of(run) for run in items])
 
 
 def _declined(items: Sequence[Run]) -> float:
@@ -87,12 +82,12 @@ def _failing_checks(items: Sequence[Run]) -> float:
 
 def _settle_hours(items: Sequence[Run]) -> float:
     """The median number of whole hours from a run's start to its end."""
-    return _median([max(0, run.updated_ms - run.started_ms) // _HOUR_MS for run in items])
+    return record.median([max(0, run.updated_ms - run.started_ms) // _HOUR_MS for run in items])
 
 
 def _bad(items: Sequence[Proposal]) -> float:
     """Proposals the coding agent declined or the person discarded."""
-    return sum(1 for proposal in items if proposal.state in _UNWANTED)
+    return sum(1 for proposal in items if proposal.state in record.UNWANTED)
 
 
 def _discarded(items: Sequence[Proposal]) -> float:

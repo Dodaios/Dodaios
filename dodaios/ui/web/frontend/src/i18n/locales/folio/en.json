@@ -488,11 +488,12 @@
         },
         "result": {
           "count": "{metric}: {value} of {counted}.",
-          "median": "The median over {counted} runs was {value}."
+          "median": "The median over {counted} runs was {value}.",
+          "median_one": "The median over 1 run was {value}.",
+          "none": "Nothing was counted before it ended."
         },
         "guards": "Must not get worse meanwhile: {metric}.",
         "waiting": "waits for you to set it",
-        "why": "{name} composed this goal itself from the counts of its own work, and it was checked against the record. It starts only once you set it.",
         "seal": "Set this goal",
         "seal_title": "From now on this goal counts. Its target and guardrails never change after that.",
         "discard": "Not this one"

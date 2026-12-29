@@ -131,6 +131,7 @@ describe("folio strings", () => {
         "window", "too_few", "already_met", "out_of_reach", "duplicate", "not_waiting",
       ],
       "folio.goals.composed.text.": ["at_least", "at_most", "median"],
+      "folio.goals.composed.result.": ["count", "median", "median_one", "none"],
       "folio.goals.composed.about.": ["project", "level", "cell", "folder"],
       "folio.record.outcome.": ["clean", "corrected", "closed", "failed", "declined"],
       "folio.record.progress.": ["too_few", "better", "worse", "same"],

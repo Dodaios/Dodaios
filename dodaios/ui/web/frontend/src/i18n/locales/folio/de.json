@@ -488,11 +488,12 @@
         },
         "result": {
           "count": "{metric}: {value} von {counted}.",
-          "median": "Der Median über {counted} Läufe lag bei {value}."
+          "median": "Der Median über {counted} Läufe lag bei {value}.",
+          "median_one": "Der Median über 1 Lauf lag bei {value}.",
+          "none": "Bis zum Ende wurde nichts gezählt."
         },
         "guards": "Darf sich derweil nicht verschlechtern: {metric}.",
         "waiting": "wartet darauf, dass du es setzt",
-        "why": "{name} hat dieses Ziel selbst aus den Zahlen seiner eigenen Arbeit verfasst, und es wurde gegen die Bilanz geprüft. Es beginnt erst, wenn du es setzt.",
         "seal": "Ziel setzen",
         "seal_title": "Ab jetzt zählt dieses Ziel. Sein Zielwert und seine Leitplanken ändern sich danach nie mehr.",
         "discard": "Dieses nicht"

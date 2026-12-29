@@ -606,7 +606,8 @@ class Folio:
         return str(result["goal"])
 
     async def discard_goal(self, project_key: str, item_id: str) -> None:
-        """The person does not want a composed goal that waits."""
+        """The person does not want a composed goal that waits ("Not this one"; the route
+        lets only the person at the app's window call it)."""
         dropped = await asyncio.to_thread(goals.discard, self.store, project_key, item_id, now_ms())
         if not dropped:
             raise BuildError("not_waiting")

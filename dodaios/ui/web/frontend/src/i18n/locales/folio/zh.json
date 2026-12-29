@@ -488,11 +488,12 @@
         },
         "result": {
           "count": "{metric}：{counted} 次中有 {value} 次。",
-          "median": "{counted} 次运行的中位数是 {value}。"
+          "median": "{counted} 次运行的中位数是 {value}。",
+          "median_one": "1 次运行的中位数是 {value}。",
+          "none": "结束前没有计入任何一次。"
         },
         "guards": "在此期间不得变差：{metric}。",
         "waiting": "等你设定",
-        "why": "{name} 根据自己工作的计数拟定了这个目标，并已对照记录做了检查。只有在你设定之后它才开始。",
         "seal": "设定这个目标",
         "seal_title": "从现在起这个目标开始计数。此后它的目标值和护栏都不会再改变。",
         "discard": "不要这个"

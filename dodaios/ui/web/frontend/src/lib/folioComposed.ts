@@ -18,7 +18,7 @@ export interface FolioSentence {
   target: number;
   /** How many runs or proposals it counts. */
   span: number;
-  /** Metrics, besides the ones its metric implies, that must not get worse. */
+  /** Every metric that must not get worse while it counts: the ones its metric implies, then any it names. */
   guardrails: string[];
 }
 

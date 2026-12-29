@@ -125,6 +125,24 @@ desktop app. To turn the work down, close the pull request on GitHub.
 assistant counted about its own work: which kinds go well, which sources of ideas
 it is resting, and the lessons it gives the next coding agent.
 
+## Set a Goal It Composed
+
+**Learned** also lists the goals your assistant set itself, such as "at least 3
+of the next 5 runs merged unchanged". Each goal counts the runs or proposals that
+end after it was set, and is judged once its window is full. Besides its fixed
+goals, your assistant may write up to two goals of its own, at most once a day per
+project, from the counts of its own work. A goal is never about your assistant's
+own permissions, budgets, modes or accounts, and never about your own ideas.
+
+In **Proposals wait**, such a goal waits for you under **Needs you**, marked
+**composed by** and your assistant's name:
+
+1. Open it. It says what it asks for and what must not get worse meanwhile.
+2. Select **Set this goal** to start counting, or **Not this one** to drop it.
+   A goal on the same thing is not proposed again for 14 days.
+
+In the other modes such a goal starts by itself.
+
 ## Write a Charter
 
 **Charter** at the top of a project holds five short lists: who the project is
@@ -153,8 +171,8 @@ not filter proposals yet.
 - Set a project back to **Proposals wait** to keep the ideas and approve each
   build yourself.
 
-Only you can switch projects on, change a mode, approve, or resume, and only in
-the app's own window. An agent can add an idea or pause the page, not approve its
+Only you can switch projects on, change a mode, approve, set or turn down a goal
+your assistant composed, or resume, and only in the app's own window. An agent can add an idea or pause the page, not approve its
 own work.
 
 ## How It Fits Together

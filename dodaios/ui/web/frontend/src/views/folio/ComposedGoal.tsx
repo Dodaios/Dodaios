@@ -72,15 +72,17 @@ function guardsLine(t: Translate, metrics: string[], locale: string): string {
   return fill(t(`${KEY}.guards`), { metric: named });
 }
 
-/** Where an open composed goal stands, or how it ended. */
+/** Where an open composed goal stands, or how it ended; a goal that counted nothing says so. */
 export function composedLine(t: Translate, goal: FolioGoal, locale: string): string {
   const { counted } = goal.progress;
   const value = plain(goal.progress.value, locale);
   const metric = metricWord(t, goal.metric);
   const shape = isMedian(goal.metric) ? "median" : "count";
-  if (goal.state !== "open") return fill(t(`${KEY}.result.${shape}`), { metric, counted, value });
-  if (counted === 0) return t(`${KEY}.progress.none`);
-  return fill(t(`${KEY}.progress.${shape}`), { metric, counted, value, span: goal.span });
+  const open = goal.state === "open";
+  if (counted === 0) return t(open ? `${KEY}.progress.none` : `${KEY}.result.none`);
+  if (open) return fill(t(`${KEY}.progress.${shape}`), { metric, counted, value, span: goal.span });
+  const result = shape === "median" && counted === 1 ? "median_one" : shape;
+  return fill(t(`${KEY}.result.${result}`), { metric, counted, value });
 }
 
 /** An open or ended composed goal: what it asks for, where it stands or how it ended, what it started from. */
@@ -137,7 +139,7 @@ export function waitingIcon(): ReactNode {
   return tone(<Target aria-hidden="true" />, "text-warning");
 }
 
-/** One composed goal that waits for the person: what it would ask for, why, and the two answers. */
+/** One composed goal that waits for the person: what it would ask for, every guardrail it would be set with, and the two answers. */
 export function WaitingGoalDetail({ waiting, actions, locale }: { waiting: FolioWaitingGoal; actions: FolioActions; locale: string }) {
   const t = useT();
   const said = waiting.sentence;
@@ -189,9 +191,6 @@ export function WaitingGoalDetail({ waiting, actions, locale }: { waiting: Folio
               {guards}
             </p>
           )}
-          <p className="text-body text-muted-foreground" data-testid="folio-goal-why">
-            {t(`${KEY}.why`)}
-          </p>
         </div>
       </Block>
     </article>
