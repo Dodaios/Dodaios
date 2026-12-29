@@ -3,7 +3,7 @@
 When code moves out of ``a.py`` into ``a_parts/x.py`` (or any new module), the lanes and the
 tests that watched ``a.py`` must watch ``x.py`` too. Some moves show in the name (``x.py`` ->
 ``x/``, ``x_parts/``, ``<area>_routes/``); the rest are listed here, once, and read by
-``classify_changes``, ``agent_runtime_suite.touches`` and ``select_tests``.
+``classify_changes`` and ``select_tests``.
 
 A split-out file gets at least every lane and every test of its origin. Add a split here in
 the commit that makes it; ``tests/unit/ci/test_split_origins.py`` fails when a path listed

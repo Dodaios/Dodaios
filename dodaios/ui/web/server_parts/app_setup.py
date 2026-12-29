@@ -74,7 +74,6 @@ class AppSetupMixin(_HostBase):
         from ..agent_accounts_routes import router as agent_accounts_router
         from ..agent_chat_routes import router as agent_chat_router
         from ..agent_chat_switch_routes import router as agent_chat_switch_router
-        from ..agent_runtime_routes import router as agent_runtime_router
         from ..agentic_ide_debug_routes import router as agentic_ide_debug_router
         from ..agentic_ide_git_routes import router as agentic_ide_git_router
         from ..agentic_ide_resources_routes import router as agentic_ide_resources_router
@@ -159,7 +158,6 @@ class AppSetupMixin(_HostBase):
         from ..remote_tunnel_routes import router as remote_tunnel_router
         from ..ritual_routes import router as ritual_router
         from ..routine_hooks_routes import router as routine_hooks_router
-        from ..runtime_gateway_routes import router as runtime_gateway_router
         from ..screen_context_routes import router as screen_context_router
         from ..self_mod_routes import router as self_mod_router
         from ..server_pairing_routes import router as server_pairing_router
@@ -397,8 +395,6 @@ class AppSetupMixin(_HostBase):
 
         set_society_factory(self._build_society_runtime)
         app.include_router(society_router)
-        app.include_router(agent_runtime_router)
-        app.include_router(runtime_gateway_router)
         app.include_router(society_browser_router)
         app.include_router(browser_profile_router)
         app.include_router(drop_router)

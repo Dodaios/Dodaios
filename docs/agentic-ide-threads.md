@@ -949,7 +949,6 @@ CLI's own sentence.
 | Grok Build | Dictation. Escape ends it and keeps the text | F8 |
 | GLM, Cursor CLI, OpenCode, Kimi, Devin | None | |
 | DeepSeek Harness | Dictation in its browser page only | |
-| Hermes, OpenClaw | None over the protocol Dodaios runs them with | |
 
 `/voice call` is not in the vendor's documentation yet. An account without it
 gets "Unknown mode", and Dodaios goes on with dictation. In a spoken call a
@@ -975,7 +974,7 @@ desktop app under the same folder. Whether it does is up to that app
 | Devin | Read from the same session store, by a user's report; not checked |
 | Antigravity | Not listed. The app keeps chats of the CLI out of its list, and the vendor has open requests for it |
 | Grok Build, Cursor CLI | Not listed. The CLI and the app keep separate stores |
-| Hermes, OpenClaw, DeepSeek Harness | Not listed, or without the folder |
+| DeepSeek Harness | Listed without the folder |
 
 Dodaios writes to no app's private storage and never records another program
 as a conversation's author, even where that would make it show up. Only a

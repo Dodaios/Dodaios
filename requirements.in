@@ -20,7 +20,7 @@
 
 # Core LLM clients
 anthropic>=0.96
-openai>=1.30
+openai>=1.30,<3
 google-genai>=1.0
 # Security floor for async clients and the web stack (CVE-2026-63374,
 # CVE-2026-64847, CVE-2026-63349).

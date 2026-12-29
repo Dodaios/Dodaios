@@ -69,7 +69,9 @@ classifiers = [
 dependencies = [
     "tzdata>=2025.2",  # IANA rules on Windows and minimal Linux installs
     "anthropic>=0.96",
-    "openai>=1.30",  # 1.30+ is the minimum version required for stream_options (June 2024)
+    # 1.30 brought stream_options. 3.0 moved to httpx2 and refuses the
+    # httpx.Timeout the OpenAI-compatible brains hand it: no turn is ever sent.
+    "openai>=1.30,<3",
     "google-genai>=1.0",
     # Async client and web-stack security fixes from AnyIO 4.14.2 onward.
     "anyio>=4.14.2",
@@ -942,9 +944,6 @@ dodaios = [
     "core/review/verdict_schema.json",
     # The New-agent dialog's starter gallery (society/starters.py).
     "society/starters/*.json",
-    # The Hermes / OpenClaw releases setup installs and accepts
-    # (agent_runtimes/versions.py); without it setup falls back to latest.
-    "agent_runtimes/runtime-versions.json",
     # Translated system phrases, one file per language (dodaios/i18n/catalog.py).
     "i18n/locales/*.json",
     # The researched settings of every game in Settings -> Game settings

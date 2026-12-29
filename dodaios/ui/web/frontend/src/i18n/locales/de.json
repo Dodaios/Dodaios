@@ -3901,7 +3901,7 @@
     "background_agents": {
       "server_title": "Unabhängiger Agentenserver",
       "server_backend_update": "Starte die Desktop-App einmal neu, um die Unterstützung für den Agentenserver zu laden.",
-      "server_description": "Dodaios, Hermes und OpenClaw laufen auf einem Server weiter, auch wenn alle Clients geschlossen sind. Gilt ab dem nächsten Desktop-Start.",
+      "server_description": "Dodaios läuft auf einem Server weiter, auch wenn alle Clients geschlossen sind. Gilt ab dem nächsten Desktop-Start.",
       "server_active": "Dieser unabhängige Server hält die Agenten am Laufen. Das Schließen dieses Clients beendet ihn nicht.",
       "server_url_label": "Serveradresse (leer lassen für diesen Computer)",
       "server_save": "Adresse speichern",
@@ -6228,11 +6228,6 @@
       "job_placeholder": "Zum Beispiel: hält mein Postfach sortiert und entwirft Antworten",
       "job_hint": "Wird der Anfang seiner Anweisungen. Du kannst sie jederzeit in seinem Chat verfeinern."
     },
-    "runtime_note": {
-      "jarvis": "Der Typ steht fest, sobald der Agent existiert; das Modell kannst du jederzeit wechseln.",
-      "hermes": "Läuft in der Hermes-Laufzeit; die Einrichtung übernehmen wir. Der Typ steht fest, sobald der Agent existiert; das Modell kannst du jederzeit wechseln.",
-      "openclaw": "Läuft in der OpenClaw-Laufzeit; die Einrichtung übernehmen wir. Der Typ steht fest, sobald der Agent existiert; das Modell kannst du jederzeit wechseln."
-    },
     "seat": {
       "runs_on": "Läuft auf",
       "change": "Ändern",
@@ -7782,19 +7777,13 @@
       "subtitle": "Gib ihm einen Namen, wähle, worauf er läuft, und such seinen kleinen Begleiter aus.",
       "name_label": "Name",
       "name_placeholder": "Leer lassen – der Agent gibt sich selbst einen Namen",
-      "type_label": "Agent-Typ",
       "type_fixed": "Der Typ lässt sich nach dem Erstellen nicht mehr ändern.",
       "provider_label": "Modell-Anbieter",
-      "no_provider": "Noch kein ChatGPT-Abo, kein API-Schlüssel und kein lokales Modell verbunden. Verbinde eines unter Einstellungen → API-Schlüssel.",
       "no_provider_jarvis": "Noch nichts verbunden, deshalb startet der Agent mit dem Modell deines Dodaios Chats. Verbinde ein Abo oder einen API-Schlüssel unter Einstellungen → API-Schlüssel, um hier eines zu wählen.",
       "access_label": "Zugang",
       "access_hint_subscription": "Läuft über dein Abo — keine Extrakosten pro Nachricht.",
       "access_hint_api": "Wird pro Nutzung über deinen API-Schlüssel abgerechnet.",
       "access_hint_local": "Läuft mit einem Modell auf diesem Computer — keine Kosten pro Nachricht.",
-      "access_extra_usage": "Läuft über deinen Claude-Code-Login. Anthropic rechnet das als Extra Usage ab, außerhalb der Limits deines Abos.",
-      "access_blocked": "Der Anbieter lehnt diese Zahlungsart gerade ab. Wähle eine andere.",
-      "access_blocked_extra_usage_off": "Nicht verfügbar: Extra Usage ist für dieses Claude-Konto ausgeschaltet, und Anthropic rechnet Hermes und OpenClaw nur als Extra Usage ab. Schalte es auf claude.ai unter Einstellungen → Nutzung ein oder nutze einen API-Schlüssel.",
-      "access_blocked_extra_usage_spent": "Nicht verfügbar: Das Extra-Usage-Limit dieses Claude-Kontos ist für diesen Monat aufgebraucht. Erhöhe es auf claude.ai unter Einstellungen → Nutzung oder nutze einen API-Schlüssel.",
       "account_label": "Konto",
       "active_account": "Aktives Konto",
       "model_label": "Modell",
@@ -7805,29 +7794,6 @@
       "create": "Agent erstellen",
       "creating": "Wird erstellt …",
       "name_taken": "Es gibt schon einen Agenten mit diesem Namen."
-    },
-    "runtime": {
-      "built_in": "Eingebaut",
-      "ready": "Bereit",
-      "auto_setup": "Richtet sich selbst ein",
-      "setting_up": "Wird eingerichtet …",
-      "runs_on": "Läuft auf {0}",
-      "title": "Laufzeit",
-      "jarvis": "Dodaios Agent",
-      "hermes": "Hermes",
-      "openclaw": "OpenClaw",
-      "jarvis_hint": "Dodaios' eigene Agenten-Schleife, mit dem Gedächtnis, den Skills und Tools dieses Agenten.",
-      "hermes_hint": "Der Hermes-Agent mit seinen eigenen Werkzeugen – dazu Gedächtnis, Skills und Werkzeuge aus Dodaios.",
-      "openclaw_hint": "Der OpenClaw-Agent mit seinen eigenen Werkzeugen – dazu Gedächtnis, Skills und Werkzeuge aus Dodaios.",
-      "setting_up_hint": "{0} wird gerade auf diesem Computer eingerichtet. Du kannst den Agenten schon anlegen; er antwortet, sobald die Einrichtung fertig ist.",
-      "auto_setup_hint": "Dodaios installiert {0} selbst und hält es aktuell.",
-      "setup_failed": "Einrichtung nicht abgeschlossen: {0}",
-      "provider_unsupported": "Hermes und OpenClaw laufen mit einem API-Schlüssel, einem lokalen Modellserver oder dem ChatGPT-Abo. Wähle eines davon für diesen Agenten.",
-      "setting_up_chat": "{0} wird auf diesem Computer eingerichtet. Beim ersten Mal dauert das ein paar Minuten; deine Nachricht wird beantwortet, sobald alles bereit ist.",
-      "routine_fallback": "Dieser Lauf nutzt Dodaios' eigene Laufzeit, nicht {0}: Das für die Routine gewählte Modell kann {0} nicht ansteuern.",
-      "ready_untested": "Bereit · neuer als getestet",
-      "untested_hint": "{0} ist neuer als die Version, die Dodaios getestet hat. Es läuft trotzdem.",
-      "retry": "Erneut versuchen"
     },
     "approval_mode": {
       "title": "Agentenberechtigungen",
@@ -8343,6 +8309,19 @@
     "skill_saved": "Gespeichert: Skill",
     "settings_updated": "Aktualisiert: Einstellungen",
     "note_saved": "Notiert"
+  },
+  "provider_errors": {
+    "missing_key": "Für dieses Modell ist kein API-Key hinterlegt. Verbinde einen Anbieter oder wähle ein anderes Modell.",
+    "bad_key": "Der Anbieter hat den API-Key für dieses Modell abgelehnt. Prüfe den Key oder wähle ein anderes Modell.",
+    "account_blocked": "Das Konto beim Anbieter ist gesperrt oder hat kein Guthaben mehr. Kläre das beim Anbieter oder verbinde einen anderen.",
+    "vision_unsupported": "Dieses Modell kann keine Bilder lesen. Wähle ein anderes Modell und sende noch einmal.",
+    "invalid_model": "Der Anbieter bietet dieses Modell nicht an. Wähle ein anderes Modell und sende noch einmal.",
+    "local_context": "Das Kontextfenster des lokalen Modells ist zu klein für dieses Gespräch. Wähle ein anderes Modell und sende noch einmal.",
+    "rate_limit": "Der Anbieter begrenzt gerade die Anfragen. Warte einen Moment und sende noch einmal.",
+    "unreachable": "Der Anbieter ist nicht erreichbar. Prüfe die Verbindung und sende noch einmal.",
+    "no_model": "Kein Modell hat geantwortet. Sende die Nachricht gleich noch einmal.",
+    "not_installed": "{runtime} ist auf diesem Computer nicht installiert. Installiere es oder verbinde einen anderen Anbieter.",
+    "signed_out": "Das Konto für dieses Modell ist abgemeldet. Melde dich neu an oder wähle ein anderes Modell."
   },
   "thread_turn": {
     "model_fallback": {

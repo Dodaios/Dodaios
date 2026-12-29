@@ -383,8 +383,7 @@ async def _run_cli_once(
     )
     if cloud_outcome is not None:
         return cloud_outcome
-    # ``None`` = an external agent runtime, planned asynchronously (runner_acp).
-    planner = _PLANNERS.get(runner)
+    planner = _PLANNERS[runner]
     vendor_session: str | None = None
     from dodaios.society.remote import placement_for_session
 
@@ -396,7 +395,7 @@ async def _run_cli_once(
     # A plain chat's instructions open every conversation the CLI starts,
     # the one a lost resume falls back to included.
     planned_prompt = plain_chat.cli_prompt(handle, user_text, resume)
-    # Set once planning succeeded; an external runtime's plan holds a turn slot.
+    # Set once planning succeeded.
     plan: CliPlan | None = None
     is_thread = getattr(session, "surface", "agent") != "society"
     if placement is not None and not is_thread and not getattr(handle, "tools_disabled", False):
@@ -444,83 +443,71 @@ async def _run_cli_once(
             )
             planned_prompt = app_tools.with_guide(handle, planned_prompt, runner, resume)
             plan: CliPlan
-            if planner is None:
-                from dodaios.agent_chat.runner_acp import plan_runtime_turn
-
-                plan = await plan_runtime_turn(
-                    handle,
-                    runner,
-                    prompt=planned_prompt,
-                    cwd=cwd,
-                    resume=resume,
-                    identity=identity,
-                )
+            if runner == "agy-cli":
+                model_ladder = _agy_model_ladder(session.model)
+            if ollama or runner == "custom-cli":
+                # No effort knob: the command line is the user's own.
+                effort = ""
+            elif identity is None and not (session.effort or "").strip():
+                # A coding thread nobody gave an effort runs on the CLI's
+                # own default, like a grid pane: no flag, no note.
+                effort = ""
             else:
-                if runner == "agy-cli":
-                    model_ladder = _agy_model_ladder(session.model)
-                if ollama or runner == "custom-cli":
-                    # No effort knob: the command line is the user's own.
-                    effort = ""
-                elif identity is None and not (session.effort or "").strip():
-                    # A coding thread nobody gave an effort runs on the CLI's
-                    # own default, like a grid pane: no flag, no note.
-                    effort = ""
-                else:
-                    effort = effort_for_model(session.provider, session.effort, model_ladder)
-                    told_effort = (
-                        _agy_effective_effort(session.model, effort)
-                        if runner == "agy-cli"
-                        else effort
+                effort = effort_for_model(session.provider, session.effort, model_ladder)
+                told_effort = (
+                    _agy_effective_effort(session.model, effort)
+                    if runner == "agy-cli"
+                    else effort
+                )
+                if not opens_with_command(planned_prompt):
+                    # A slash command runs only as the message's first word:
+                    # with the note in front, Claude Code read "/context"
+                    # as text and answered that it cannot run it.
+                    planned_prompt = (
+                        effort_note(session.provider, told_effort, model_ladder)
+                        + planned_prompt
                     )
-                    if not opens_with_command(planned_prompt):
-                        # A slash command runs only as the message's first word:
-                        # with the note in front, Claude Code read "/context"
-                        # as text and answered that it cannot run it.
-                        planned_prompt = (
-                            effort_note(session.provider, told_effort, model_ladder)
-                            + planned_prompt
-                        )
-                if runner in _CLAUDE_CODE_RUNNERS:
-                    await asyncio.to_thread(_rc.warm_claude_capabilities)
-                custom_kwargs: dict[str, Any] = (
-                    {"provider": session.provider, "session_id": session.session_id}
-                    if runner == "custom-cli"
-                    else {"cloud": cloud_mode, "cloud_env": cloud_env}
-                    if runner == "agy-cli" and cloud_mode
-                    else {}
-                )
-                plan = planner(
-                    **custom_kwargs,
-                    prompt=planned_prompt,
-                    cwd=cwd,
-                    model=session.model,
-                    effort=effort,
-                    permission_mode=plain_chat.permission_mode(
-                        handle, runner, session.permission_mode
-                    ),
-                    resume=await listing.conversation(cwd, resume),
-                    identity=identity,
-                )
-                listing.finish_plan(plan)
-                from dodaios.agent_chat.runner_cli.turn_models import apply_requested_speed
+            if runner in _CLAUDE_CODE_RUNNERS:
+                await asyncio.to_thread(_rc.warm_claude_capabilities)
+            custom_kwargs: dict[str, Any] = (
+                {"provider": session.provider, "session_id": session.session_id}
+                if runner == "custom-cli"
+                else {"cloud": cloud_mode, "cloud_env": cloud_env}
+                if runner == "agy-cli" and cloud_mode
+                else {}
+            )
+            plan = planner(
+                **custom_kwargs,
+                prompt=planned_prompt,
+                cwd=cwd,
+                model=session.model,
+                effort=effort,
+                permission_mode=plain_chat.permission_mode(
+                    handle, runner, session.permission_mode
+                ),
+                resume=await listing.conversation(cwd, resume),
+                identity=identity,
+            )
+            listing.finish_plan(plan)
+            from dodaios.agent_chat.runner_cli.turn_models import apply_requested_speed
 
-                await apply_requested_speed(plan, runner, session, placement)
-                # A thread that plans may go on in "Bypass permissions".
-                allow_bypass_after_plan(plan.argv, runner, session)
-                if runner in _CLAUDE_CODE_RUNNERS:
-                    from dodaios.agent_chat.draft_cards import tell_claude_code as tell_drafts
-                    from dodaios.agent_chat.thread_visuals import tell_claude_code
-                    from dodaios.agent_chat.turn_prompts import tell_claude_code as tell_next
+            await apply_requested_speed(plan, runner, session, placement)
+            # A thread that plans may go on in "Bypass permissions".
+            allow_bypass_after_plan(plan.argv, runner, session)
+            if runner in _CLAUDE_CODE_RUNNERS:
+                from dodaios.agent_chat.draft_cards import tell_claude_code as tell_drafts
+                from dodaios.agent_chat.thread_visuals import tell_claude_code
+                from dodaios.agent_chat.turn_prompts import tell_claude_code as tell_next
 
-                    # A coding thread draws pictures and outbound draft cards; its agent is told so.
-                    tell_claude_code(plan.argv, session)
-                    tell_drafts(plan.argv)
-                    tell_next(plan, session)
-                    from dodaios.briefs import standing
+                # A coding thread draws pictures and outbound draft cards; its agent is told so.
+                tell_claude_code(plan.argv, session)
+                tell_drafts(plan.argv)
+                tell_next(plan, session)
+                from dodaios.briefs import standing
 
-                    # A thread an agent opened takes work orders: the rules for them.
-                    standing.tell_claude_code(plan.argv, handle)
-                await asyncio.to_thread(_carry_thread_conversation, runner, resume, plan.env)
+                # A thread an agent opened takes work orders: the rules for them.
+                standing.tell_claude_code(plan.argv, handle)
+            await asyncio.to_thread(_carry_thread_conversation, runner, resume, plan.env)
             app_tools.tell_child(plan.env, runner)
             apply_child_env_drops(session.session_id, plan.env)
             if root:
@@ -549,20 +536,19 @@ async def _run_cli_once(
     finally:
         _REMOTE_PLANNING.reset(remote_token)
 
-    if plan.proc is None and handle.cancel.is_set():
+    if handle.cancel.is_set():
         _release_plan(plan)
         return _Outcome("cancelled", None, {}, None, None)
-    if planner is not None:
-        _rc._note_lead_input(
-            plan,
-            session_id=session.session_id,
-            runner=runner,
-            model=session.model,
-            effort=effort,
-            prompt=planned_prompt,
-            identity=identity,
-            resume=resume,
-        )
+    _rc._note_lead_input(
+        plan,
+        session_id=session.session_id,
+        runner=runner,
+        model=session.model,
+        effort=effort,
+        prompt=planned_prompt,
+        identity=identity,
+        resume=resume,
+    )
     vendor_session = plan.vendor_session
     if (
         getattr(handle, "goal_turn", False)
@@ -577,9 +563,7 @@ async def _run_cli_once(
     #: Where a remote thread's folder went for this turn (``remote.Placement``).
     moved: Any = None
     proc: Any
-    if plan.proc is not None:
-        proc = plan.proc
-    elif placement is not None:
+    if placement is not None:
         from dodaios.agent_chat.remote_cli_detached import spawn_remote_turn
 
         proc, moved, remote_err = await spawn_remote_turn(
@@ -804,10 +788,7 @@ async def _cancel_acp_prompt(
     write_stdin: Callable[[str], Awaitable[bool]],
     prompt_ended: asyncio.Event,
 ) -> None:
-    """Cancel upstream before killing the bridge. A gateway can outlive its process."""
-    if plan.provider_failure is not None:
-        # Revoke inference before waiting for the runtime to acknowledge stop.
-        plan.provider_failure.cancel()
+    """Let the agent end its turn itself before its process is killed."""
     if (
         plan.acp is None
         or proc.returncode is not None
@@ -893,12 +874,6 @@ async def _drive_cli(
     stderr_tail: list[str] = []
     grace_kill: asyncio.TimerHandle | None = None
     acp_prompt_ended = asyncio.Event()
-
-    def _provider_error() -> str | None:
-        signal = plan.provider_failure
-        if signal is not None and signal.done() and not signal.cancelled():
-            return signal.result()
-        return None
 
     async def _decode_output(line: str, replay: bool) -> Any:
         if plan.shape == "text":
@@ -1020,9 +995,7 @@ async def _drive_cli(
                 # output and tool requests must never reach the chat.
                 if plan.acp.is_prompt_response(obj):
                     acp_prompt_ended.set()
-                if _provider_error() or handle.cancel.is_set():
-                    # Do not present a runtime's synthetic error prose as an
-                    # assistant answer, or process tools after the failure.
+                if handle.cancel.is_set():
                     continue
                 await plan.acp.on_message(obj, acp_io)
                 _keep_conversation()
@@ -1347,38 +1320,19 @@ async def _drive_cli(
         await _acp_cancel()
         _kill(proc)
 
-    async def _watch_provider_failure() -> None:
-        nonlocal status, error_text
-        if plan.provider_failure is None:
-            return
-        error_text = await asyncio.wrap_future(plan.provider_failure)
-        status = "error"
-        await _acp_cancel()
-        if tree is not None:
-            # Descendants can hold stdout open after the runtime exits. Reap
-            # the containment group now, before waiting for either pipe.
-            tree.close()
-        _kill(proc)
-
     async def _watch_stall() -> None:
         """End an ACP turn whose runtime stopped making progress (AP-19)."""
         nonlocal status, error_text
         acp = plan.acp
         if acp is None or hosted:
             return
-        from dodaios.agent_runtimes import gateway
-
         started = time.monotonic()
         reason = ""
         while not acp.saw_result and proc.returncode is None:
             await asyncio.sleep(_rc._ACP_WATCH_TICK_S)
             now = time.monotonic()
-            if (
-                approval_pending[0]
-                or acp.tool_running()
-                or gateway.model_call_open(plan.provider_failure)
-            ):
-                activity[0] = now  # a person, a tool or the model sets this pace
+            if approval_pending[0] or acp.tool_running():
+                activity[0] = now  # a person or a tool sets this pace
                 continue
             if not acp.handshaken:
                 if now - started > _rc._ACP_HANDSHAKE_TIMEOUT_S:
@@ -1433,22 +1387,6 @@ async def _drive_cli(
 
     acp_io = _AcpIO()
     replay_acp_io = ReplayAcpIO()
-    gate_decider = None
-    if plan.acp is not None:
-        from dodaios.agent_runtimes import native_gate
-
-        acp_turn = plan.acp
-
-        async def gate_decider(
-            call_id: str, tool: str, args: dict[str, Any], title: str, read_only: bool
-        ) -> str:
-            # A native tool the runtime cannot ask about (OpenClaw's file
-            # tools, through Dodaios' gate plugin): this turn's card decides.
-            return await acp_turn.native_permission(
-                acp_io, call_id, tool, args, title, read_only=read_only
-            )
-
-        native_gate.register(handle.session.session_id, gate_decider)
     settled = asyncio.Event()
 
     async def _watch_missing_wake() -> None:
@@ -1541,7 +1479,6 @@ async def _drive_cli(
     drain = asyncio.create_task(_drain_stderr(proc, reads, stderr_tail))
     feeder = asyncio.create_task(_feed_stdin())
     watcher = asyncio.create_task(_watch_cancel())
-    provider_watcher = asyncio.create_task(_watch_provider_failure())
     stall_watcher = asyncio.create_task(_watch_stall())
     hint_watcher = asyncio.create_task(_watch_grok_idle())
     wake_watcher = asyncio.create_task(_watch_missing_wake())
@@ -1585,10 +1522,7 @@ async def _drive_cli(
         stops.close()
         if handle.on_steer is not None:
             handle.on_steer(None)
-        if gate_decider is not None:
-            native_gate.unregister(handle.session.session_id, gate_decider)
         watcher.cancel()
-        provider_watcher.cancel()
         stall_watcher.cancel()
         hint_watcher.cancel()
         wake_watcher.cancel()
@@ -1599,7 +1533,7 @@ async def _drive_cli(
             if task is not None and not task.done():
                 task.cancel()
         await asyncio.gather(
-            *(t for t in (natural, watcher, provider_watcher, stall_watcher, hint_watcher) if t),
+            *(t for t in (natural, watcher, stall_watcher, hint_watcher) if t),
             wake_watcher,
             pump,
             drain,
@@ -1637,8 +1571,6 @@ async def _drive_cli(
     stderr_said = ""
     if handle.cancel.is_set():
         status = "cancelled"
-    elif provider_error := _provider_error():
-        status, error_text = "error", provider_error
     elif status == "done":
         if state.status == "error":
             status, error_text = (
@@ -1673,28 +1605,6 @@ async def _drive_cli(
         elif (runner in {"claude-cli", "glm-cli"} or plan.acp is not None) and not state.saw_result:
             status = "error"
             error_text = f"{runner} exited without a terminal result; its output may be incomplete."
-    if (
-        status == "done"
-        and not getattr(state, "emitted_text", False)
-        and not str(getattr(state, "result_text", "") or "").strip()
-    ):
-        # The runtime swallowed a recoverable gateway failure (it may retry)
-        # and then ended with no answer: the turn failed, and says why.
-        from dodaios.agent_runtimes import gateway
-
-        if swallowed := gateway.last_failure(plan.provider_failure):
-            status, error_text = "error", swallowed
-        elif plan.failure_probe is not None:
-            # The runtime ended a failed run like a finished one (no HTTP
-            # error ever reached the gateway): its own log says why.
-            try:
-                probed = await asyncio.to_thread(plan.failure_probe, started_at)
-            except Exception:  # noqa: BLE001 — a probe never decides more than the reason
-                log.debug("agent chat %s: failure probe failed", handle.turn_id, exc_info=True)
-                probed = ""
-            if probed:
-                status, error_text = "error", probed
-
     vendor_session = state.vendor_session or vendor_session
     if (
         vendor_session is None

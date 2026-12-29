@@ -83,6 +83,10 @@ WITHHELD: Final[dict[str, str]] = {
         "which providers the agents may use is a settings page for the owner; "
         "a remote client already sees the effective seat on each agent"
     ),
+    "GET /api/society/model-access": (
+        "how the owner pays for a provider feeds the app's own model menu; "
+        "a remote client already sees the effective seat on each agent"
+    ),
     "PUT /api/society/provider-prefs": (
         "turning providers off for every agent is the owner's billing decision "
         "and is never handed to a remote client"

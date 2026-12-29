@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import HTTPConnection
 
 from dodaios.core.protocols import started_by_user
+from dodaios.core.swr_cache import SwrCache
 from dodaios.society.companion import CompanionSkin
 from dodaios.society.display_name import display_name, display_row
 from dodaios.society.events import ExecutionEnvironment, MsgType
@@ -152,30 +153,13 @@ def _typed_error(exc: RosterError | RoomError) -> HTTPException:
     )
 
 
-#: The 422 for a provider Hermes / OpenClaw cannot drive. ``reason`` lets the
-#: UI show its own translated sentence; ``detail`` is for the CLI and logs.
-_RUNTIME_PROVIDER_UNSUPPORTED: dict[str, str] = {
-    "reason": "runtime_provider_unsupported",
-    "detail": (
-        "Hermes and OpenClaw run on an API key, a local model server or the "
-        "ChatGPT subscription. Pick one of those for this agent."
-    ),
-}
-
-
 def _resolve_agent_runner(agent: AgentRecord, provider: str, account_id: str | None) -> str:
     from dodaios.agent_chat.service import resolve_runner
 
-    chosen_runtime = str(agent.runtime)
-    if chosen_runtime not in ("", "jarvis"):
-        from dodaios.agent_runtimes.model_map import supports
-
-        if not supports(provider):
-            raise HTTPException(422, _RUNTIME_PROVIDER_UNSUPPORTED)
-    elif not provider:
+    if not provider:
         return "brain"
     acct = agent.account_id if account_id is None else account_id
-    return resolve_runner(provider, surface="society", runtime=chosen_runtime, account_id=acct)
+    return resolve_runner(provider, surface="society", account_id=acct)
 
 
 def _validated_chat_runner(
@@ -245,9 +229,6 @@ class CreateAgentBody(BaseModel):
     browser_allowed_domains: list[str] | None = None
     #: Where the agent runs: "" = this computer, else a connected computer id.
     computer_id: str | None = None
-    #: The agent loop, chosen once here and fixed for the agent's life:
-    #: "jarvis" (default), "hermes" or "openclaw".
-    runtime: str | None = None
     #: Structured brief (dodaios.society.brief); rendered into ``description``.
     mission: str | None = Field(default=None, max_length=2_000)
     responsibilities: list[str] | None = None
@@ -516,11 +497,6 @@ async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any
         )
     requested_mode = str(fields.get("approval_mode") or rt.default_approval_mode())
     provider = str(fields.get("provider") or body.provider)
-    if str(fields.get("runtime") or "jarvis") != "jarvis":
-        from dodaios.agent_runtimes.model_map import supports
-
-        if not supports(provider):
-            raise HTTPException(422, _RUNTIME_PROVIDER_UNSUPPORTED)
     if provider:
         from dodaios.agent_chat.permissions import society_mode_supported
         from dodaios.agent_chat.service import resolve_runner
@@ -528,7 +504,6 @@ async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any
         runner = resolve_runner(
             provider,
             surface="society",
-            runtime=str(fields.get("runtime") or ""),
             account_id=str(fields.get("account_id") or ""),
         )
         if not society_mode_supported(runner, requested_mode):
@@ -554,15 +529,6 @@ async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any
         )
     except RosterError as exc:
         raise _typed_error(exc) from exc
-    if created and str(agent.runtime) not in ("", "jarvis"):
-        # Hermes / OpenClaw install or update themselves in the background;
-        # the agent's first turn waits for that (runner_acp._ready).
-        from dodaios.agent_runtimes import manager
-
-        try:
-            await manager.ensure(str(agent.runtime))
-        except Exception:  # noqa: BLE001 — the agent exists; its first turn retries the setup
-            log.warning("society: %s setup could not start", agent.runtime, exc_info=True)
     return {
         "agent": _agent_row(agent, request),
         "created": created,
@@ -1424,6 +1390,26 @@ def put_provider_prefs(body: ProviderPrefsBody) -> dict[str, Any]:
         raise HTTPException(422, f"Not an agent provider: {', '.join(unknown)}")
     saved = agent_provider_prefs.save(agent_provider_prefs.parse({**current, **patch}))
     return saved.to_dict()
+
+
+#: ``claude auth status`` starts a process: a menu opening again reads the last answer.
+_ACCESS_SWR: SwrCache[int, dict[str, list[str]]] = SwrCache(maxsize=4, name="model-access")
+
+
+@router.get("/model-access", summary="Which ways of paying for a provider work right now")
+async def get_model_access(refresh: bool = False) -> dict[str, Any]:
+    """Per provider that can pay two ways (Claude): ``"api"`` and/or ``"subscription"``."""
+    from dodaios.agent_chat.model_access import access_choices
+    from dodaios.core.config import secret_generation
+
+    access = await _ACCESS_SWR.get_or_compute_async(
+        secret_generation(),
+        access_choices,
+        stale_after_s=30.0,
+        hard_expire_s=600.0,
+        force_refresh=refresh,
+    )
+    return {"access": access}
 
 
 class ModelBody(BaseModel):
@@ -2716,7 +2702,6 @@ class StarterSeat(BaseModel):
     provider: str = Field(default="", max_length=80)
     model: str = Field(default="", max_length=200)
     account_id: str = Field(default="", max_length=200)
-    runtime: str | None = Field(default=None, max_length=20)
     execution_environment: ExecutionEnvironment | None = None
     companion: dict[str, Any] | None = None
 
@@ -2755,8 +2740,6 @@ def _seat_fields(seat: StarterSeat) -> dict[str, Any]:
         for key, value in seat.model_dump(exclude_none=True, exclude={"companion"}).items()
         if value not in ("", None)
     }
-    if fields.get("runtime") == "jarvis":
-        fields.pop("runtime")
     if seat.companion:
         # ``install_template`` lays it over the template's checked figure; the
         # raw template avatar never reaches the roster unchecked.

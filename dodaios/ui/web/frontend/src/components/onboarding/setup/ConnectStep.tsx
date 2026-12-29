@@ -27,11 +27,13 @@ import { SUBSCRIPTION_CLI } from "@/lib/subscriptionLogin";
 import { cn } from "@/lib/utils";
 import { planKeysComplete, primarySlot, slotConfigured, slotEffective, startableProviders } from "../brainPlans";
 import { LocalModelQuickstart } from "../localModel/LocalModelQuickstart";
+import type { QuickstartPlan } from "../localModel/localQuickstart";
 import {
   fetchDiscoveredEnvironment,
   type DiscoveredCli,
   type OllamaProbeState,
 } from "./connectDetection";
+import type { FirstSeatPick } from "./firstSeat";
 
 /** How a subscription reads its CLI login, and when it counts as signed in. */
 export interface SubscriptionSpec {
@@ -200,14 +202,15 @@ function useAllSubscriptions(
     };
   }, [specs]);
 
+  /** Signs in; true once the login is there. */
   const connect = useCallback(
-    async (spec: ProviderRowSpec) => {
+    async (spec: ProviderRowSpec): Promise<boolean> => {
       patch(spec.id, { error: null, phase: "checking" });
       const current = await readStatus(spec.subscription.statusUrl);
-      if (!alive.current) return;
+      if (!alive.current) return false;
       if (subscriptionConnected(current)) {
         patch(spec.id, { status: current, phase: "ready", installCommand: null });
-        return;
+        return true;
       }
       patch(spec.id, { status: current, phase: "starting" });
       try {
@@ -226,25 +229,26 @@ function useAllSubscriptions(
               phase: "idle",
             });
           }
-          return;
+          return false;
         }
       } catch (e) {
         patch(spec.id, { error: (e as Error).message, phase: "idle" });
-        return;
+        return false;
       }
       patch(spec.id, { installCommand: null, phase: "waiting" });
       const deadline = Date.now() + LOGIN_POLL_MAX_MS;
       while (alive.current && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, LOGIN_POLL_MS));
         const fresh = await readStatus(spec.subscription.statusUrl);
-        if (!alive.current) return;
+        if (!alive.current) return false;
         if (subscriptionConnected(fresh)) {
           patch(spec.id, { status: fresh, phase: "ready" });
-          return;
+          return true;
         }
         patch(spec.id, { status: fresh });
       }
       patch(spec.id, { phase: "idle" });
+      return false;
     },
     [patch],
   );
@@ -581,6 +585,8 @@ export interface KeyActivation {
   partial: string | null;
   /** A saved key runs live voice (a realtime starter plan is complete). */
   liveVoice: boolean;
+  /** The brain provider whose key was saved during setup. */
+  savedProvider: string | null;
 }
 
 /**
@@ -657,7 +663,10 @@ export function useKeyActivation(providers: ProviderDescriptor[]): KeyActivation
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedSlot, providers, plans]);
 
-  return { hasKey, connecting, connected, partial, liveVoice };
+  const savedProvider = savedSlot
+    ? startableNow.find((p) => p.secret_keys.includes(savedSlot) && slotEffective(p))?.id ?? null
+    : null;
+  return { hasKey, connecting, connected, partial, liveVoice, savedProvider };
 }
 
 function DetectedBanner({ labels }: { labels: readonly string[] }) {
@@ -746,8 +755,11 @@ function bucketDiscoveredClis(
  */
 export function ConnectStep({
   onConnectedChange,
+  onPick,
 }: {
   onConnectedChange: (any: boolean, checking?: boolean) => void;
+  /** What the person just connected here; the first chat starts on it. */
+  onPick: (pick: FirstSeatPick) => void;
 }) {
   const t = useT();
   const { providers, refetch } = useProviders();
@@ -844,10 +856,16 @@ export function ConnectStep({
     onConnectedChange(anything, checking);
   }, [anything, checking, onConnectedChange]);
 
+  const { savedProvider } = activation;
+  useEffect(() => {
+    if (savedProvider) onPick({ provider: savedProvider });
+  }, [savedProvider, onPick]);
+
   const toggleKey = (id: string) => setOpenKeys((prev) => ({ ...prev, [id]: !prev[id] }));
   const toggleInstall = (id: string) => setOpenInstalls((prev) => ({ ...prev, [id]: !prev[id] }));
-  const onLocalReady = () => {
+  const onLocalReady = (plan: QuickstartPlan) => {
     setLocalQuickstartReady(true);
+    onPick({ provider: "ollama", model: plan.model });
     void refetch();
   };
 
@@ -862,7 +880,7 @@ export function ConnectStep({
       installOpen={Boolean(openInstalls[spec.id])}
       onToggleKey={() => toggleKey(spec.id)}
       onToggleInstall={() => toggleInstall(spec.id)}
-      onConnect={() => void subs.connect(spec)}
+      onConnect={() => void subs.connect(spec).then((ready) => ready && onPick({ provider: spec.agent }))}
       onCheckAgain={() => void subs.checkAgain(spec)}
       onKeyChanged={onKeyChanged}
     />
