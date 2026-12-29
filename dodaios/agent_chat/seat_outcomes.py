@@ -83,25 +83,30 @@ def _observe(
     session = service.store.get_session(session_id)
     if session is None or not session.provider:
         return
+    from dodaios.agent_chat.catalog import ACCESS_ACCOUNTS
+
+    provider = str(payload.get("provider") or session.provider)
+    model = str(payload.get("model") or session.model)
+    account = str(session.account_id or "")
+    if account in ACCESS_ACCOUNTS:
+        account = ""
     health = sh.get_seat_health()
     error = payload.get("error")
     if not (isinstance(error, str) and error.strip()):
-        health.record_success(session.provider, session.account_id, model=session.model)
+        health.record_success(provider, account, model=model)
         return
-    failure = health.record_failure(
-        session.provider, session.account_id, error, model=session.model
-    )
+    failure = health.record_failure(provider, account, error, model=model)
     if failure.notify and session_id.startswith("society:"):
         if loop is not None:
             loop.call_soon_threadsafe(
-                lambda: asyncio.create_task(_post_notice(session_id, session.provider, failure))
+                lambda: asyncio.create_task(_post_notice(session_id, provider, failure))
             )
             return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:  # no running loop (sync caller): the record holds the facts
             return
-        loop.create_task(_post_notice(session_id, session.provider, failure))
+        loop.create_task(_post_notice(session_id, provider, failure))
 
 
 async def _post_notice(session_id: str, provider: str, failure: sh.SeatFailure) -> None:

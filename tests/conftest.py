@@ -288,6 +288,37 @@ def _not_the_main_instance(monkeypatch):  # noqa: ANN001
 
 
 @pytest.fixture(autouse=True)
+def _no_real_failover_state(tmp_path, monkeypatch):  # noqa: ANN001, ANN202
+    """Cross-provider failover never reads or writes the real user profile in tests.
+
+    ``provider_failover._state_path`` resolves ``user_data_dir`` — the real
+    ``%LOCALAPPDATA%`` profile, not the hermetic ``JARVIS_DATA_DIR`` — so an
+    unsealed test both inherits the machine's exhaustion marks (nondeterminism)
+    and writes its own fake session ids into the person's live state file.
+    Usage probes are sealed too: collecting them synchronously hits the real
+    subscription endpoints of whoever runs the suite. Failover suites repatch
+    both seams with their own readings.
+    """
+    from types import SimpleNamespace as _SN
+
+    from dodaios.agent_chat import model_fallback as mf
+    from dodaios.agent_chat import provider_failover as pf
+
+    monkeypatch.setattr(pf, "_state_path", lambda: tmp_path / "provider_failover_state.json")
+    monkeypatch.setattr(pf, "_collect_usage_for_platforms", lambda _platforms: {})
+    # Failover is on by default in production now. In tests it must never engage
+    # uninvited: a switch decision runs the target through its REAL CLI planner,
+    # which spends the machine's real subscription quota. Failover suites opt in
+    # by repatching ``_ide_config`` — the same seam — with their own readings.
+    monkeypatch.setattr(pf, "_ide_config", lambda: _SN(provider_failover=False))
+    pf.reset()
+    mf.reset()
+    yield
+    pf.reset()
+    mf.reset()
+
+
+@pytest.fixture(autouse=True)
 def _no_saved_cli_model_lists():
     """A test's fake CLI answer is not the next test's saved model list.
 

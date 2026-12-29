@@ -64,5 +64,8 @@ class _TurnState:
     # Tools that REALLY ran this turn.
     turn_executed: set[str] = field(default_factory=set)
     vision_capable_seen: bool = False
+    # Lazy per-provider credential probes for override fallbacks.
+    credential_ready: dict[str, bool] = field(default_factory=dict)
+    stop_chain: bool = False
     # The aggregate of the winning attempt.
     agg: Any = None

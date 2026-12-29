@@ -27,6 +27,7 @@ import asyncio
 import json
 import logging
 import platform
+import socket
 import time
 import uuid
 from collections import defaultdict, deque
@@ -34,6 +35,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import urlparse
 
 from dodaios.agent_chat.effort import effort_note, normalize_effort
 from dodaios.agent_chat.events import make_event
@@ -95,6 +97,277 @@ def build_brain(provider: str, model: str) -> Any:
     mod_name, cls_name = BRAIN_BY_PROVIDER[provider]
     mod = __import__(mod_name, fromlist=[cls_name])
     return getattr(mod, cls_name)(model=model or None)
+
+
+def _endpoint_accepts_connections(base_url: str | None, *, timeout_s: float = 0.5) -> bool:
+    """Cheap local-gateway reachability probe used only after a provider has failed."""
+    if not base_url:
+        return False
+    try:
+        parsed = urlparse(base_url if "://" in base_url else f"http://{base_url}")
+        host = parsed.hostname
+        if not host:
+            return False
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        with socket.create_connection((host, port), timeout=timeout_s):
+            return True
+    except (OSError, ValueError):
+        # A connection probe's refusal is the answer "not reachable"; there is
+        # no secondary failure to report beyond the candidate being skipped.
+        return False
+
+
+def _api_credential_ready(provider: str) -> bool:
+    """Whether one API-runner spare has a usable credential or local endpoint.
+
+    The pick itself is exempt from this check: the person chose it, and its
+    failure is what starts the fallback walk. A spare without a credential is
+    not a plan; trying it first only delays the provider that can answer.
+    """
+    try:
+        from dodaios.core.config import (
+            get_jarvis_agent_secret,
+            resolve_provider_endpoint,
+            vertex_credential_configured,
+        )
+
+        if provider == "ollama":
+            from dodaios.plugins.brain.ollama import default_server_root
+
+            endpoint = resolve_provider_endpoint(
+                provider, vendor_default_base_url=default_server_root()
+            )
+            return _endpoint_accepts_connections(endpoint.base_url or default_server_root())
+        endpoint = resolve_provider_endpoint(provider)
+        if provider == "local-openai":
+            return _endpoint_accepts_connections(endpoint.base_url)
+        if provider in {"litellm", "omniroute"} and endpoint.base_url:
+            return bool(endpoint.credential) and _endpoint_accepts_connections(endpoint.base_url)
+        if provider == "vertex" and vertex_credential_configured():
+            return True
+        return bool(get_jarvis_agent_secret(provider) or endpoint.credential)
+    except (ImportError, OSError, ValueError, RuntimeError):
+        log.debug("api fallback credential probe failed for %s", provider, exc_info=True)
+        return False
+
+
+def _api_fallback_candidates(provider: str) -> list[str]:
+    """Configured API providers that can spare ``provider``, in picker order."""
+    from dodaios.agent_chat.catalog import PROVIDER_ROWS
+    from dodaios.brain.seat_health import get_seat_health
+
+    try:
+        health = get_seat_health()
+    except (ImportError, OSError, ValueError, RuntimeError):
+        log.debug("api fallback health probe unavailable", exc_info=True)
+        health = None
+    out: list[str] = []
+    for row in PROVIDER_ROWS:
+        candidate = row.id
+        if row.runner != "api" or candidate == provider or candidate not in BRAIN_BY_PROVIDER:
+            continue
+        if not _api_credential_ready(candidate):
+            continue
+        if health is not None:
+            try:
+                if health.verdict(candidate, "") is not None:
+                    continue
+            except (OSError, ValueError, RuntimeError, TypeError):
+                log.debug("api fallback health probe failed for %s", candidate, exc_info=True)
+        out.append(candidate)
+    return out
+
+
+def _api_error_can_fallback(error: str | None) -> bool:
+    """Quota and rate refusals may move provider; prompt/schema faults may not."""
+    if not error:
+        return False
+    from dodaios.agent_chat import provider_failover
+    from dodaios.brain.seat_health import CLASS_QUOTA, CLASS_RATE, classify_seat_failure
+
+    return provider_failover.enabled() and classify_seat_failure(error) in {
+        CLASS_QUOTA,
+        CLASS_RATE,
+    }
+
+
+def _seat_account(account_id: str) -> str:
+    """The health-login key for an API seat; reserved access values are not logins."""
+    from dodaios.agent_chat.catalog import ACCESS_ACCOUNTS
+
+    return "" if account_id in ACCESS_ACCOUNTS else account_id
+
+
+def _record_api_seat_failure(
+    session: AgentChatSession, provider: str, error: str, *, model: str = ""
+) -> None:
+    """Remember the spent seat without letting health bookkeeping break the turn."""
+    try:
+        from dodaios.brain.seat_health import get_seat_health
+
+        get_seat_health().record_failure(
+            provider,
+            _seat_account(str(getattr(session, "account_id", "") or "")),
+            error,
+            model=model or str(getattr(session, "model", "") or ""),
+        )
+    except (ImportError, OSError, ValueError, RuntimeError):
+        log.debug("api fallback seat-health write failed for %s", provider, exc_info=True)
+
+
+def _api_brain_model(brain: Any, fallback: str) -> str:
+    """The model a brain says it is using, without relying on one plugin attribute."""
+    for attr in ("model", "_model"):
+        value = str(getattr(brain, attr, "") or "").strip()
+        if value:
+            return value
+    return fallback
+
+
+def _provider_model_label(provider: str, model: str) -> str:
+    """Short human label used by the existing model-fallback timeline line."""
+    try:
+        from dodaios.agent_chat.catalog import provider_row
+
+        row = provider_row(provider)
+        base = row.label if row is not None else provider
+    except (ImportError, LookupError, ValueError, AttributeError):
+        log.debug("api fallback label lookup failed for %s", provider, exc_info=True)
+        base = provider
+    return f"{base} {model}".strip()
+
+
+def _api_fallback_notice(
+    from_provider: str,
+    from_model: str,
+    to_provider: str,
+    error: str,
+) -> dict[str, Any]:
+    """Reuse the timeline's model-fallback notice for an API-provider switch."""
+    from dodaios.agent_chat.model_fallback import NOTICE_KIND
+    from dodaios.brain.seat_health import CLASS_RATE, classify_seat_failure, parse_reset_time
+
+    from_label = _provider_model_label(from_provider, from_model)
+    to_label = _provider_model_label(to_provider, "")
+    resets_at = parse_reset_time(error)
+    when = ""
+    if resets_at:
+        from datetime import datetime
+
+        when = datetime.fromtimestamp(resets_at).strftime("%H:%M")
+    text = f"{from_label} limit reached" + (f" until about {when}" if when else "")
+    text += f" - continued on {to_label}."
+    return {
+        "kind": NOTICE_KIND,
+        "text": text,
+        "limit": "rate" if classify_seat_failure(error) == CLASS_RATE else "usage",
+        "limit_label": from_label,
+        "from_label": from_label,
+        "to_label": to_label,
+        "to_model": to_provider,
+        "resets_at": resets_at,
+    }
+
+
+@dataclass
+class _ApiFallbackState:
+    """Tracks provider failover state and cached agent secrets across API turn rounds."""
+
+    handle: TurnHandle
+    provider: str
+    active_model: str
+    brain: Any
+    effort: str
+    system: str
+    cwd: Path
+    permission_mode: str
+    plain: bool
+    context_state: list[int | None]
+    visited: set[str] = field(default_factory=set)
+    candidates: list[str] | None = None
+    secret_cache: dict[str, str | None] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.visited.add(self.provider)
+
+    async def agent_secret(self, name: str) -> str | None:
+        if name not in self.secret_cache:
+            from dodaios.core.config import get_jarvis_agent_secret
+
+            self.secret_cache[name] = await asyncio.to_thread(get_jarvis_agent_secret, name)
+        return self.secret_cache[name]
+
+    async def scoped_overrides(self, name: str) -> dict[str, str]:
+        secret = await self.agent_secret(name)
+        return {name: secret} if secret else {}
+
+    async def should_retry(self, streamed: Any, round_no: int, max_rounds: int) -> bool:
+        """Return True when a round error can continue on another configured API provider."""
+        if streamed.status != "error" or not streamed.error or round_no >= max_rounds - 1:
+            return False
+        return await self.try_fallback(streamed.error)
+
+    def finish_model(self, session_model: str) -> str:
+        """Model identifier to emit in ``turn_finished`` after any provider fallback."""
+        return self.active_model or _api_brain_model(self.brain, session_model)
+
+    async def try_fallback(self, error: str) -> bool:
+        """Move the current round to a configured spare after a quota/rate refusal."""
+        from dodaios.core.config import override_provider_secrets
+
+        if not _api_error_can_fallback(error):
+            return False
+        _record_api_seat_failure(
+            self.handle.session, self.provider, error, model=self.active_model
+        )
+        if self.candidates is None:
+            self.candidates = await asyncio.to_thread(_api_fallback_candidates, self.provider)
+        for candidate in self.candidates:
+            if candidate in self.visited:
+                continue
+            self.visited.add(candidate)
+            try:
+                scoped = await self.scoped_overrides(candidate)
+                with override_provider_secrets(scoped):
+                    candidate_brain = await asyncio.to_thread(build_brain, candidate, "")
+            except Exception as exc:  # noqa: BLE001  # broad-except: plugin constructor boundary
+                build_error = f"{type(exc).__name__}: {exc}"
+                log.warning(
+                    "agent chat turn %s: fallback provider %s unavailable: %s",
+                    self.handle.turn_id,
+                    candidate,
+                    exc,
+                )
+                _record_api_seat_failure(self.handle.session, candidate, build_error, model="")
+                continue
+            notice = _api_fallback_notice(self.provider, self.active_model, candidate, error)
+            self.provider = candidate
+            self.brain = candidate_brain
+            self.active_model = ""
+            self.effort = normalize_effort(candidate, self.handle.session.effort)
+            self.system = _api_system_prompt(
+                self.handle,
+                cwd=self.cwd,
+                permission_mode=self.permission_mode,
+                provider=candidate,
+                effort=self.effort,
+                plain=self.plain,
+            )
+            raw_window = getattr(candidate_brain, "context_window", None)
+            self.context_state[1] = (
+                int(raw_window) if isinstance(raw_window, int) and raw_window > 0 else None
+            )
+            await self.handle.emit(
+                make_event("notice", {**notice, "turn_id": self.handle.turn_id})
+            )
+            log.info(
+                "agent chat turn %s: API provider fallback %s -> %s",
+                self.handle.turn_id,
+                notice["from_label"],
+                notice["to_label"],
+            )
+            return True
+        return False
 
 
 def reply_language_line(surface: str, language: str) -> str:
@@ -771,11 +1044,22 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     error_text: str | None = None
     offline_episodes = 0
     transient_retries = 0
+    fallback = _ApiFallbackState(
+        handle=handle,
+        provider=provider,
+        active_model=session.model,
+        brain=brain,
+        effort=effort,
+        system=system,
+        cwd=cwd,
+        permission_mode=permission_mode,
+        plain=plain,
+        context_state=context_state,
+    )
 
-    from dodaios.core.config import get_jarvis_agent_secret, override_provider_secrets
+    from dodaios.core.config import override_provider_secrets
 
-    secret = get_jarvis_agent_secret(provider)
-    overrides = {provider: secret} if secret else {}
+    overrides = await fallback.scoped_overrides(fallback.provider)
 
     try:
         with override_provider_secrets(overrides):
@@ -786,19 +1070,23 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                 req = BrainRequest(
                     messages=tuple(messages),
                     tools=tools,
-                    system=system,
+                    system=fallback.system,
                     temperature=0.2,
                     max_tokens=MAX_TOKENS,
                     stream=True,
-                    reasoning_effort=effort or None,  # type: ignore[arg-type]
+                    reasoning_effort=fallback.effort or None,  # type: ignore[arg-type]
                 )
-                streamed = await _stream_api_round(
-                    handle, brain, req, provider, usage_total, offline_episodes,
-                    transient_retries, context_state,
-                )
+                scoped = await fallback.scoped_overrides(fallback.provider)
+                with override_provider_secrets(scoped):
+                    streamed = await _stream_api_round(
+                        handle, fallback.brain, req, fallback.provider, usage_total,
+                        offline_episodes, transient_retries, context_state,
+                    )
                 offline_episodes = streamed.offline_episodes
                 transient_retries = streamed.transient_retries
                 if streamed.status is not None:
+                    if await fallback.should_retry(streamed, round_no, MAX_ROUNDS):
+                        continue
                     status = streamed.status
                     error_text = streamed.error
                     break
@@ -920,7 +1208,7 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
             await handle.emit(make_event("context_usage", {
                 "turn_id": handle.turn_id, "used": context_state[0],
                 "window": context_state[1],
-                "model": str(getattr(brain, "model", "") or session.model),
+                "model": _api_brain_model(fallback.brain, session.model),
             }))
         await handle.emit(
             make_event(
@@ -931,6 +1219,8 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                     "duration_ms": int((time.perf_counter() - t0) * 1000),
                     "usage": usage_total,
                     "error": error_text,
+                    "provider": fallback.provider,
+                    "model": fallback.finish_model(session.model),
                 },
             )
         )

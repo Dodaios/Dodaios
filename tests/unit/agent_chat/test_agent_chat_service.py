@@ -24,6 +24,17 @@ from dodaios.plugins.brain._openai_base import _to_openai_messages
 from dodaios.ui.web.agent_chat_routes import router
 
 
+def _allow_provider_failover(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opt this test into cross-provider failover (the root conftest seals it off
+    so an uninvited switch can never reach the machine's real CLIs)."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "dodaios.agent_chat.provider_failover._ide_config",
+        lambda: SimpleNamespace(provider_failover=True),
+    )
+
+
 class ScriptedBrain:
     """A brain that answers from a script: each entry is a list of deltas."""
 
@@ -124,6 +135,169 @@ async def _drain(q: asyncio.Queue, until_kind: str, budget_s: float = 5.0) -> li
         out.append(ev)
         if ev["kind"] == until_kind:
             return out
+
+
+async def test_api_quota_error_walks_to_another_configured_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A spent API seat is a fallback, not the turn's terminal error."""
+    builds: list[tuple[str, str]] = []
+
+    class QuotaThenAnswer:
+        def __init__(self, provider: str, model: str) -> None:
+            self.provider = provider
+            self.model = model
+            self.context_window = 128_000
+
+        async def complete(self, req: BrainRequest) -> AsyncIterator[BrainDelta]:
+            if self.provider == "openai":
+                raise RuntimeError("429 insufficient quota: purchase more credits")
+            yield BrainDelta(content="recovered")
+
+    def build(provider: str, model: str) -> QuotaThenAnswer:
+        builds.append((provider, model))
+        return QuotaThenAnswer(provider, model)
+
+    _allow_provider_failover(monkeypatch)
+    monkeypatch.setattr(runner_api, "build_brain", build)
+    monkeypatch.setattr(
+        runner_api, "_api_credential_ready", lambda provider: provider in {"openai", "gemini"}
+    )
+    events = []
+
+    async def emit(event):
+        events.append(event)
+
+    async def no_approval(*args):
+        pytest.fail("A text-only turn must not request approval")
+
+    store = AgentChatStore(":memory:")
+    try:
+        session = store.create_session(
+            provider="openai", model="gpt-6.2-sol", effort="", cwd=str(tmp_path)
+        )
+        handle = runner_api.TurnHandle(
+            session=session, turn_id="api-fallback", emit=emit, request_approval=no_approval,
+            cancel=asyncio.Event(),
+        )
+        await runner_api.run_api_turn(handle, "continue please")
+    finally:
+        store.close()
+
+    assert builds == [("openai", "gpt-6.2-sol"), ("gemini", "")]
+    assert events[-1]["payload"]["status"] == "done"
+    assert events[-1]["payload"]["provider"] == "gemini"
+    notices = [event["payload"] for event in events if event["kind"] == "notice"]
+    assert any(item.get("kind") == "model_fallback" for item in notices)
+    assert "".join(
+        event["payload"]["text"] for event in events if event["kind"] == "assistant_text"
+    ) == "recovered"
+
+
+async def test_api_quota_error_walks_several_configured_providers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fallback is a chain: a spent spare does not become the terminal error either."""
+    builds: list[tuple[str, str]] = []
+
+    class TwoSpendersThenAnswer:
+        def __init__(self, provider: str, model: str) -> None:
+            self.provider = provider
+            self.model = model or f"{provider}-default"
+
+        async def complete(self, req: BrainRequest) -> AsyncIterator[BrainDelta]:
+            if self.provider in {"openai", "gemini"}:
+                raise RuntimeError("weekly usage quota exhausted")
+            yield BrainDelta(content="third provider answered")
+
+    _allow_provider_failover(monkeypatch)
+    monkeypatch.setattr(
+        runner_api,
+        "build_brain",
+        lambda provider, model: (
+            builds.append((provider, model)), TwoSpendersThenAnswer(provider, model)
+        )[1],
+    )
+    monkeypatch.setattr(
+        runner_api,
+        "_api_credential_ready",
+        lambda provider: provider in {"openai", "gemini", "grok"},
+    )
+    events = []
+
+    async def emit(event):
+        events.append(event)
+
+    async def no_approval(*args):
+        pytest.fail("A text-only turn must not request approval")
+
+    store = AgentChatStore(":memory:")
+    try:
+        session = store.create_session(provider="openai", model="m", effort="", cwd=str(tmp_path))
+        await runner_api.run_api_turn(runner_api.TurnHandle(
+            session=session, turn_id="api-fallback-chain", emit=emit,
+            request_approval=no_approval, cancel=asyncio.Event(),
+        ), "hello")
+    finally:
+        store.close()
+
+    assert builds == [("openai", "m"), ("gemini", ""), ("grok", "")]
+    assert events[-1]["payload"]["status"] == "done"
+    assert events[-1]["payload"]["provider"] == "grok"
+    assert events[-1]["payload"]["model"] == "grok-default"
+    assert sum(
+        1
+        for event in events
+        if event["kind"] == "notice" and event["payload"].get("kind") == "model_fallback"
+    ) == 2
+
+
+async def test_api_fallback_skips_spares_without_a_usable_credential(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unconfigured provider is not a fallback plan; the configured spare is."""
+    builds: list[tuple[str, str]] = []
+
+    class FailingThenAnswer:
+        def __init__(self, provider: str, model: str) -> None:
+            self.provider = provider
+            self.model = model
+
+        async def complete(self, req: BrainRequest) -> AsyncIterator[BrainDelta]:
+            if self.provider == "openai":
+                raise RuntimeError("insufficient_quota")
+            yield BrainDelta(content="gemini answered")
+
+    _allow_provider_failover(monkeypatch)
+    monkeypatch.setattr(
+        runner_api,
+        "build_brain",
+        lambda provider, model: (
+            builds.append((provider, model)), FailingThenAnswer(provider, model)
+        )[1],
+    )
+    monkeypatch.setattr(runner_api, "_api_credential_ready", lambda provider: provider != "grok")
+    events = []
+
+    async def emit(event):
+        events.append(event)
+
+    async def no_approval(*args):
+        pytest.fail("A text-only turn must not request approval")
+
+    store = AgentChatStore(":memory:")
+    try:
+        session = store.create_session(provider="openai", model="m", effort="", cwd=str(tmp_path))
+        await runner_api.run_api_turn(runner_api.TurnHandle(
+            session=session, turn_id="api-fallback-filter", emit=emit,
+            request_approval=no_approval, cancel=asyncio.Event(),
+        ), "hello")
+    finally:
+        store.close()
+
+    assert ("grok", "") not in builds
+    assert builds[1] == ("gemini", "")
+    assert events[-1]["payload"]["status"] == "done"
 
 
 async def test_api_tool_ids_stay_paired_after_reopening_the_conversation(

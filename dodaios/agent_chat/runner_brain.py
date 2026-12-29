@@ -29,7 +29,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import Future
 from dataclasses import replace
 from pathlib import Path
@@ -551,6 +551,34 @@ async def _resolve_session_model(session: AgentChatSession, brain: Any) -> Agent
     return replace(session, model=model)
 
 
+async def _emit_turn_finished(
+    emit: Callable[[str, dict[str, Any]], Awaitable[None]],
+    *,
+    turn_id: str,
+    started: float,
+    session: Any,
+    status: str,
+    usage: dict[str, Any],
+    error: str | None = None,
+    receipt: Any | None = None,
+) -> None:
+    """Emit the final ``turn_finished`` event using the seat that actually answered."""
+    provider = getattr(receipt, "provider", None) if receipt is not None else None
+    model = getattr(receipt, "model", None) if receipt is not None else None
+    await emit(
+        "turn_finished",
+        {
+            "turn_id": turn_id,
+            "status": status,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "usage": usage,
+            "error": error,
+            "provider": provider or session.provider,
+            "model": model or session.model or "",
+        },
+    )
+
+
 async def run_brain_turn(
     handle: TurnHandle,
     text: str,
@@ -571,16 +599,21 @@ async def run_brain_turn(
     mirror = _StepMirror(emit, turn_id, handle.bus, handle.trace_id)
     ref = approval_ref(session.session_id)
 
-    async def finish(status: str, usage: dict[str, Any], error: str | None = None) -> None:
-        await emit(
-            "turn_finished",
-            {
-                "turn_id": turn_id,
-                "status": status,
-                "duration_ms": int((time.monotonic() - started) * 1000),
-                "usage": usage,
-                "error": error,
-            },
+    async def finish(
+        status: str,
+        usage: dict[str, Any],
+        error: str | None = None,
+        receipt: Any | None = None,
+    ) -> None:
+        await _emit_turn_finished(
+            emit,
+            turn_id=turn_id,
+            started=started,
+            session=session,
+            status=status,
+            usage=usage,
+            error=error,
+            receipt=receipt,
         )
 
     brain = brain_manager()
@@ -843,7 +876,7 @@ async def run_brain_turn(
         if override.receipt.guard_failure:
             status = "error"
             error = override.receipt.failure_reason or "guarded_response"
-    await finish(status, override.receipt.usage(), error)
+    await finish(status, override.receipt.usage(), error, override.receipt)
 
 
 def closing_text(reply: str, sent: list[str]) -> str:
@@ -877,7 +910,11 @@ async def _generate(
     the NEXT spoken turn would consume. The chat's stance and card decide
     (``approval_surface`` in the tool context).
     """
-    from dodaios.core.config import get_jarvis_agent_secret, override_provider_secrets
+    from dodaios.core.config import (
+        JARVIS_AGENT_SECRET_CANDIDATES,
+        get_jarvis_agent_secret,
+        override_provider_secrets,
+    )
 
     session = handle.session
     history = brain_history_from_events(handle.history, recall_ids=session.surface == "jarvis")
@@ -911,8 +948,19 @@ async def _generate(
         # English on every delegated result, forensic 2026-10-19).
         origin = current_chat_turn.get()
         kwargs["language_text"] = origin.user_text if origin is not None else ""
-    secret = _agent_secret(get_jarvis_agent_secret, session.provider)
-    overrides = {session.provider: secret} if secret else {}
+    def collect_agent_secrets() -> dict[str, str]:
+        found: dict[str, str] = {}
+        for provider in (session.provider, *JARVIS_AGENT_SECRET_CANDIDATES):
+            if provider in found:
+                continue
+            provider_secret = _agent_secret(get_jarvis_agent_secret, provider)
+            if provider_secret:
+                found[provider] = provider_secret
+        return found
+
+    # Windows Credential Manager/keyring reads are synchronous I/O; keep them
+    # off the serving loop even when every fallback family is primed.
+    overrides = await asyncio.to_thread(collect_agent_secrets)
     pending_before = set(getattr(brain, "_ide_background_tasks", ()))
     # The task inherits the credential override through its context copy, so
     # the scoped brain instance resolves the Agents-tab key on first use.

@@ -14,7 +14,7 @@ class ProviderFailoverConfigMixin(BaseModel):
     """Mixin adding ``provider_failover*`` fields to :class:`AgenticIdeConfig`."""
 
     provider_failover: bool = Field(
-        default=False,
+        default=True,
         description=(
             "Automatically switch a coding thread to another signed-in subscription "
             "provider via context handover when its current provider reaches its "

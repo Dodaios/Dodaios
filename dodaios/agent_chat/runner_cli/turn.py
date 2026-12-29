@@ -777,16 +777,21 @@ async def _continue_on_fallback_provider(
     run_on_runner: Callable[[TurnHandle, str, str, str | None], Awaitable[_Outcome]],
     raw_prompt: str,
     resume: str | None,
+    turn_seats: dict[str, str] | None = None,
 ) -> tuple[_Outcome, TurnHandle, str]:
-    """Recover a coding turn across providers via context handover when limits hit."""
+    """Recover a turn across subscription providers via context handover when limits hit."""
     from dodaios.agent_chat import provider_failover as pf
 
     visited: set[str] = {runner}
+    waited: set[str] = set()
     current_handle = handle
     current_runner = runner
     current_resume = outcome.vendor_session or resume
+    seats_map = turn_seats or {}
 
     while outcome.status == "error" and not current_handle.cancel.is_set():
+        pair = _SEAT_CONVERSATIONS.get(current_runner)
+        current_seat = seats_map.get(pair[0], "") if pair else ""
         decision = await asyncio.to_thread(
             pf.choose_reactive_target,
             current_handle.session,
@@ -794,10 +799,13 @@ async def _continue_on_fallback_provider(
             error=None if outcome.tool_error else outcome.error,
             signal=outcome.limit,
             visited_runners=visited,
+            allow_wait=current_runner not in waited,
+            seat=current_seat,
         )
         if decision is None or current_handle.cancel.is_set():
             break
         if decision.action == "wait":
+            waited.add(current_runner)
             again = await _handle_failover_wait(
                 current_handle,
                 decision,
@@ -854,7 +862,7 @@ async def _continue_on_fallback_provider(
 
 
 async def _failover_before_turn(
-    handle: TurnHandle, runner: str, resume: str | None, *, identity: bool
+    handle: TurnHandle, runner: str, resume: str | None
 ) -> tuple[TurnHandle, str, str | None]:
     """Clear a finished stop mark and apply a preemptive cross-provider switch."""
     from dodaios.agent_chat import provider_failover as pf
@@ -868,7 +876,7 @@ async def _failover_before_turn(
         getattr(handle.session, "provider", "") in OLLAMA_IDS
         or planned_session.get() == handle.session.session_id
     )
-    if pinned or identity or handle.cancel.is_set():
+    if pinned or handle.cancel.is_set():
         return handle, runner, resume
     return await _preemptive_provider_failover(handle, runner, resume)
 
@@ -877,12 +885,10 @@ async def _failover_after_error(
     handle: TurnHandle,
     outcome: _Outcome,
     runner: str,
-    *,
-    identity: bool,
     **recover: Any,
 ) -> tuple[_Outcome, TurnHandle, str]:
-    """Continue an errored coding turn on another provider when failover allows."""
-    if outcome.status != "error" or identity or handle.cancel.is_set():
+    """Continue an errored turn on another provider when failover allows."""
+    if outcome.status != "error" or handle.cancel.is_set():
         return outcome, handle, runner
     return await _continue_on_fallback_provider(handle, outcome, runner, **recover)
 
@@ -901,6 +907,41 @@ def _is_assistant_output(event: dict[str, Any]) -> bool:
 
 def _started_work(recovery: Any, output_seen: list[bool]) -> bool:
     return bool(recovery.had_tool_calls or output_seen[0])
+
+
+def _identity_with_file_for_runner(ident: Any, runner: str, turn_id: str) -> Any:
+    """Give Claude-family targets the same full identity through a prompt file.
+
+    The path stays on this turn's identity object so the runner's normal end
+    cleanup — including the keep-file-on-hosted-restart path — owns its life.
+    """
+    if ident is None or runner not in _CLAUDE_CODE_RUNNERS or ident.path is not None:
+        return ident
+    try:
+        ident.path = dodaios_harness.write_identity_file(ident.text, turn_id=turn_id)
+    except OSError:
+        log.warning("agent chat %s: failover identity file unavailable", turn_id, exc_info=True)
+    return ident
+
+
+async def _run_cli_once_with_runner_identity(
+    handle: TurnHandle,
+    prompt: str,
+    runner: str,
+    conversation: str | None,
+    *,
+    ident: Any,
+    bridge: Any,
+) -> _Outcome:
+    """Run a failover target without dropping private identity layers it can carry."""
+    return await _rc._run_cli_once(
+        handle,
+        prompt,
+        runner,
+        conversation,
+        identity=_identity_with_file_for_runner(ident, runner, handle.turn_id),
+        bridge=bridge,
+    )
 
 
 async def _surface_identity(session: Any) -> str | None:
@@ -1244,13 +1285,20 @@ async def _run_outcome_with_recovery(
             handle,
             outcome,
             runner,
-            identity=identity,
             started_work=lambda: _started_work(recovery, output_seen),
-            run_on_runner=lambda moved, prompt, target_runner, conversation: _rc._run_cli_once(
-                moved, prompt, target_runner, conversation, identity=None, bridge=bridge
+            run_on_runner=lambda moved, prompt, target_runner, conversation: (
+                _run_cli_once_with_runner_identity(
+                    moved,
+                    prompt,
+                    target_runner,
+                    conversation,
+                    ident=ident,
+                    bridge=bridge,
+                )
             ),
             raw_prompt=raw_prompt,
             resume=resume,
+            turn_seats=turn_seats,
         )
     return outcome, handle, runner, ident
 
@@ -1384,9 +1432,7 @@ async def run_cli_turn(
     raw_prompt = user_text
     from dodaios.agent_chat import thread_moves
 
-    handle, runner, resume = await _failover_before_turn(
-        handle, runner, resume, identity=identity
-    )
+    handle, runner, resume = await _failover_before_turn(handle, runner, resume)
     session = handle.session
 
     # When the thread moved between machines since its last turn, its CLI's
@@ -1591,6 +1637,7 @@ async def _hosted_failover(
             ),
             raw_prompt=user_text,
             resume=resume,
+            turn_seats=turn_seats,
         )
     return outcome, handle
 

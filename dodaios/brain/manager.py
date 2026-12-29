@@ -2458,6 +2458,14 @@ from dodaios.brain.manager_parts.tool_surface import _ToolSurfaceMixin  # noqa: 
 from dodaios.brain.manager_parts.turn_loop import _TurnLoopMixin  # noqa: E402
 
 
+from dodaios.brain.manager_parts.override_chain import (  # noqa: E402
+    build_override_chain as _build_override_chain,
+)
+from dodaios.brain.manager_parts.override_chain import (  # noqa: E402
+    override_spare_credential_ready as _override_spare_credential_ready,
+)
+
+
 class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixin, _LocalActionMixin, _TurnLoopMixin, _PromptMixin):
     """Top-level orchestrator with intent router and smart fallback."""
 
@@ -4745,14 +4753,8 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
     def _override_chain(
         self, override: TurnOverride, level: str
     ) -> list[tuple[str, str | None]]:
-        """The chain for a caller-picked turn: exactly the pick, no stand-in.
-
-        A person who chose a model in the chat gets that model or an honest
-        error — never a silent cross-provider fallback. A tool-incapable pick
-        does not authorize another provider to lead or bill this turn.
-        """
-        pick: tuple[str, str | None] = (override.provider, override.model)
-        return [pick]
+        """The chain for a caller-picked turn: the pick first, then spare seats."""
+        return _build_override_chain(self, override, level)
 
     def _build_fallback_chain(self, level: str) -> list[tuple[str, str | None]]:
         """Returns a prioritised list of (provider, model) attempts."""
