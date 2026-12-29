@@ -952,6 +952,10 @@ The sign-installer workflow:
    before any signing work. `--strict` upgrades osv.dev / PyPI advisory-
    lookup failures to exit-non-zero in addition to CVE matches —
    fail-closed posture. A CVE in any transitive dep blocks the release.
+   `scripts/ci/audit_requirements.py` wraps the call: an advisory that has no
+   fixed release passes only under a dated, reasoned entry in the root
+   `osv-scanner.toml`, and `release-cut.yml` runs the same audit before it
+   tags.
 2. **Job `cross-runner-hash`** now hashes `requirements.txt` alongside
    the five `install/*` artifacts on ubuntu+macos+windows runners. Any
    byte divergence between runners aborts the release.

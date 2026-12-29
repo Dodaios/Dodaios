@@ -658,10 +658,21 @@ A release happens **only** when the maintainer asks for one.
   lost write access fails here, before a version is computed; the first cut
   of v4.2.0 failed on exactly that), main's `CI gate`, and the version and
   notes the cut would write, shown in the run summary.
+  The `audit` job beside it runs the dependency audit (next entry).
   `gh workflow run release-cut.yml -f bump=minor -f dry_run=true` runs only
-  the preflight. It does not check the signing keys, which no run on main may
+  these two. The preflight does not check the signing keys, which no run on main may
   read (see **Release environments**); the signing jobs check them on the tag,
   and a publisher that stops leaves the release a draft.
+* **Dependency audit.** `scripts/ci/audit_requirements.py` runs
+  `pip-audit --strict` over `requirements.txt` and blocks on every known
+  vulnerability. The signing workflow runs it on the tag; the cut runs it
+  first, because a finding on the tag strands the version (v7.4.0 stopped on
+  Pillow and pypdf advisories published after the last green release). An
+  advisory without a fixed release passes only under an entry in
+  `osv-scanner.toml` beside the lock, with a reason and an `ignoreUntil` date.
+  The entry stops counting on that date, as soon as the advisory lists a fixed
+  release, or when the product starts to use the code it was accepted as not
+  using (`MUST_STAY_UNUSED` in the script).
 * **`release-gate.yml`** is the first job of `release.yml` (PyPI),
   `desktop-installers.yml` and `sign-installer.yml`. It admits a tag only
   when tag, versions and CHANGELOG agree, the commit is on main, and
@@ -907,7 +918,8 @@ CodeQL's default setup, and none is part of the required `CI gate`:
   weekly. It reports and never blocks. Every tracked hash-pinned lock is on
   its list (`tests/unit/ci/test_security_scan_scope.py`), the browser helper's
   two included; exceptions sit beside the lock they belong to, in an
-  `osv-scanner.toml` that gives each one its reason and an end date.
+  `osv-scanner.toml` that gives each one its reason and an end date. The one
+  for `requirements.txt` also counts in the release audit (section 3).
 * **OpenSSF Scorecard** publishes a weekly repository security score.
 
 ### Frontend bundle
