@@ -248,7 +248,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `charters` | per project: the confirmed charter, what waits for the person, and what the last draft read (`charter.py` owns this table) |
 | `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
-| `runs` | branch, thread, checks, critic verdict, pull request, and the kind of work of its proposal (read by an index, `runs_cell`) |
+| `runs` | branch, thread, checks, critic verdict, pull request, and the kind of work it was started in (read by an index, `runs_cell`) |
 | `journal` | one dated line per step of a run |
 | `checks` | reusable checks |
 | `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says; per lesson the kind of work it was learned in, the run it came from, how many prompts held it and the kinds of work of their runs, and whether it is active or archived (with the counts that archived it) |
@@ -518,6 +518,9 @@ project) are offered only when none of its own cell matches.
 **Where it applies.** A lesson applies in its own cell and in every cell whose
 runs it was put in front of (offered there because none of that cell's own
 lessons matched); a lesson without a cell applies in every cell of the project.
+A run's cell is the one it was started in, kept with the run: the cell it is
+offered lessons for, the one a lesson it taught is of, and the one it is counted
+in, even when its proposal's kind or level changes later.
 
 **Worth, in counts.** Among the settled runs of the cells it applies in, leaving
 out the run it came from: *with it* are the runs whose prompt held it; *without

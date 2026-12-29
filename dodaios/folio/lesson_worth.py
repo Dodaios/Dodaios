@@ -17,7 +17,9 @@ best first; lessons from elsewhere in the project only when none of its own
 cell does (``FolioStore.offer``). An archived lesson is never offered.
 
 **Where it applies**: its own cell and every cell it was put in front of
-(:func:`applies_in`); every cell of the project for a lesson without one.
+(:func:`applies_in`); every cell of the project for a lesson without one. A run's
+cell is the one it was started in (``Run.cell``): the cell it is offered lessons
+for, the one a lesson it taught is of, and the one it is counted in.
 
 **Worth**, in counts (:func:`worth`). Among the settled runs of the cells it
 applies in, leaving out the run it came from:
@@ -73,7 +75,7 @@ from functools import lru_cache
 from typing import Any, Final
 
 from . import record
-from .store import FolioStore, Lesson, Proposal, Run, scope
+from .store import FolioStore, Lesson, Run
 
 #: A verdict needs at least this many settled runs on each side: as many as the record
 #: needs before it says whether a kind of work is getting better (twice
@@ -92,11 +94,6 @@ LISTED: Final[int] = 40
 #: after :data:`MIN_RUNS` prompts and settled runs with it, so it is seldom among the newest;
 #: Folio archives a few lessons in a hundred, so this many reach back a long way.
 ARCHIVED_LISTED: Final[int] = 20
-
-
-def scope_of(proposal: Proposal) -> str:
-    """The cell a run of ``proposal`` belongs to, as lessons name it."""
-    return scope(proposal.source, proposal.kind, proposal.level)
 
 
 #: One cell's counts: ``(clean_with, runs_with, clean_without, runs_without)``.

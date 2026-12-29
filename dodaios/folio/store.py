@@ -14,7 +14,7 @@
 | ``meta`` | single values: paused, the first visit, holds |
 
 No embeddings and no vector index: look-ups are by project, by path prefix and
-by words. A run keeps the cell of its proposal, so the settled runs of a cell
+by words. A run keeps the cell it was started in, so the settled runs of a cell
 are read by an index. A lesson also holds the cell it was learned in, how many
 prompts held it and the cells of their runs, and whether it is still offered
 (``lesson_worth.py``).
@@ -208,9 +208,8 @@ _LESSON_COLS: Final[str] = (
 )
 #: The same columns, named by table, for a query that joins ``lessons_fts``.
 _LESSON_COLS_JOINED: Final[str] = ", ".join(f"lessons.{c.strip()}" for c in _LESSON_COLS.split(","))
-#: The cell of a run's proposal, in SQL: the same words as :func:`scope`. A run keeps it
-#: (``runs.cell``), so that the settled runs of one cell are read by an index, whatever
-#: else the project holds (:meth:`FolioStore.settled_runs`).
+#: The cell of a run's proposal, in SQL: the same words as :func:`scope`. Used once, for the
+#: runs of a file from before runs kept the cell they were started in (``runs.cell``).
 _PROPOSAL_CELL: Final[str] = (
     "SELECT p.source || '/' || p.kind || '/' || p.level FROM proposals p WHERE p.id = runs.proposal"
 )
@@ -352,8 +351,9 @@ class Run:
     note: str = ""
     started_ms: int = 0
     updated_ms: int = 0
-    #: The cell of its proposal (:func:`scope`), kept with the run so that the runs of one
-    #: cell are read by an index (:meth:`FolioStore.settled_runs`).
+    #: The cell of its proposal when it was opened (:func:`scope`): the kind of work it was
+    #: started in, never changed after. Every lesson rule reads a run's cell from here (which
+    #: lessons it is offered, where a lesson was shown, the runs of a cell, by an index).
     cell: str = ""
 
 
@@ -950,11 +950,6 @@ class FolioStore:
                     f"UPDATE proposals SET {assignments}, updated_ms = ? WHERE id = ?",  # noqa: S608 - names from a fixed set
                     (*sets.values(), now_ms(), proposal_id),
                 )
-                if {"kind", "level"} & sets.keys():  # its runs move to its new cell with it
-                    self._conn.execute(
-                        f"UPDATE runs SET cell = ({_PROPOSAL_CELL}) WHERE proposal = ?",  # noqa: S608 - fixed clause
-                        (proposal_id,),
-                    )
                 self._conn.commit()
         return self.proposal(proposal_id)
 
@@ -1069,7 +1064,8 @@ class FolioStore:
         self, project: str, states: Collection[str], *, cells: Collection[str] = ()
     ) -> list[Run]:
         """Every run of ``project`` that ended in one of ``states``, however long ago; only
-        those of ``cells`` (:func:`scope`) when it names any. The one that ended last first.
+        those of ``cells`` (:attr:`Run.cell`) when it names any. The one that ended last
+        first, and of those that ended in the same millisecond the greater ``id`` first.
         Read by the index ``runs_cell``, so the cost is the runs counted, whatever else the
         project holds: a count a verdict rests on reads this, never a page of the newest."""
         where = f"project = ? AND state IN ({', '.join('?' for _ in states)})"
@@ -1079,7 +1075,7 @@ class FolioStore:
             args.extend(cells)
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT {_RUN_COLS} FROM runs WHERE {where} ORDER BY updated_ms DESC",  # noqa: S608 - fixed columns, bound values
+                f"SELECT {_RUN_COLS} FROM runs WHERE {where} ORDER BY updated_ms DESC, id DESC",  # noqa: S608 - fixed columns, bound values
                 args,
             ).fetchall()
         return [self._run(r) for r in rows]

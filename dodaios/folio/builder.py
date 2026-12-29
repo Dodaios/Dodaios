@@ -41,7 +41,7 @@ from loguru import logger
 from dodaios.self_build.code import builder as code_builder
 from dodaios.self_build.code import commands, gitcmd
 
-from . import checks, critic, established, lesson_worth
+from . import checks, critic, established
 from .context import BRANCH_PREFIX, META_HOLD_UNTIL, BuildError, Declined, Deps, Held
 from .github import CAN_PUSH, Pull
 from .store import Project, Proposal, Run, now_ms
@@ -343,11 +343,10 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
             return ""
     _note(deps, run, "stage", deps.say("journal.worktree", branch=branch))
     tests = list(getattr(brief, "test_commands", []) or [])
-    # The lessons of this kind of work first (``lesson_worth.py``); what they were is
-    # written down once the prompt was sent.
-    cell = lesson_worth.scope_of(proposal)
-    warnings = store.offer(project.key, goal_of(proposal), cell=cell)
-    found = store.offer(project.key, goal_of(proposal), cell=cell, kind=established.KIND)
+    # The lessons of the kind of work the run was started in first (``lesson_worth.py``);
+    # what they were is written down once the prompt was sent.
+    warnings = store.offer(project.key, goal_of(proposal), cell=run.cell)
+    found = store.offer(project.key, goal_of(proposal), cell=run.cell, kind=established.KIND)
     prompt = compose_prompt(
         proposal=proposal,
         project=project,

@@ -566,7 +566,7 @@ def test_a_lessons_counts_reach_past_the_newest_runs_and_proposals_the_page_read
     # Read through the newest pages, its runs with it are gone: too few runs to say.
     runs = store.runs(project="p", limit=record.RUNS_READ)
     cells = {
-        p.id: lesson_worth.scope_of(p)
+        p.id: store_mod.scope(p.source, p.kind, p.level)
         for p in store.proposals(project="p", limit=record.PROPOSALS_READ)
     }
     capped = [run for run in runs if cells.get(run.proposal) == ISSUE_FIX]
@@ -602,19 +602,81 @@ def test_the_settled_runs_of_a_cell_are_read_by_an_index(tmp_path: Path) -> None
     assert "runs_cell" in plan, plan
 
 
-def test_a_run_moves_with_its_proposal_to_another_cell(tmp_path: Path) -> None:
+def test_a_run_keeps_the_cell_it_was_started_in(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    proposal = _proposal(store)
-    run = _ended(store, proposal, clean=True, held=[])
+    proposal = _proposal(store)  # issue/fix/1
+    lesson = _lesson(store, "Parser rewrite: start from scratch", cell=SCOUT_FIX)
+    run = store.open_run(proposal, 2)
     # The counter-check of an idea can come back after its run started, with another level.
     store.update_proposal(proposal.id, level=2)
+    store.offered(run, [lesson.id])
+    store.save_run(run, state="failed")
+    store.add_lesson("p", "Parser: the tests of the tokenizer failed", run=run.id)
+
+    # The run, where the lesson was shown and the lesson it taught: all the cell it was
+    # started in, the one every lesson rule reads.
+    assert store.run(run.id).cell == ISSUE_FIX  # type: ignore[union-attr]
+    taught, shown = store.lesson_rows("p", limit=2)
+    assert shown.shown_in == (ISSUE_FIX,) and taught.cell == ISSUE_FIX
+    assert [r.id for r in store.settled_runs("p", ["failed"], cells=[ISSUE_FIX])] == [run.id]
+    (row,) = [r for r in lesson_worth.page(store, store.lessons("p")) if r["id"] == str(shown.id)]
+    assert row["worth"]["cells"] == [
+        {"cell": ISSUE_FIX, "with": {"clean": 0, "of": 1}, "without": {"clean": 0, "of": 0}}
+    ]
+    # A run the proposal starts now is of its new cell.
     moved = store.proposal(proposal.id)
     assert moved is not None
-    assert store.run(run.id).cell == lesson_worth.scope_of(moved) == "issue/fix/2"  # type: ignore[union-attr]
-    assert [r.id for r in store.settled_runs("p", ["merged"], cells=["issue/fix/2"])] == [run.id]
-    assert store.settled_runs("p", ["merged"], cells=[ISSUE_FIX]) == []
-    store.update_proposal(proposal.id, kind="feature")
-    assert store.run(run.id).cell == "issue/feature/2"  # type: ignore[union-attr]
+    assert store.run(store.open_run(moved, 2).id).cell == "issue/fix/2"  # type: ignore[union-attr]
+
+
+async def test_a_run_is_offered_the_lessons_of_the_cell_it_was_started_in(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key, lesson = await _one_run(world, tmp_path)  # a lesson of scout/feature/1
+    other = "Add a mul function: the calc tests of the next level were slow"
+    world.store.add_lesson(key, other, cell="scout/feature/2")
+    opened = world.store.open_run
+
+    def checked_late(proposal: Proposal, mode: int) -> Run:
+        run = opened(proposal, mode)
+        world.store.update_proposal(proposal.id, level=2)  # the counter-check came back late
+        return run
+
+    monkeypatch.setattr(world.store, "open_run", checked_late)
+    await world.folio.tick()
+    await world.finish_runs()
+
+    (run,) = world.store.runs()
+    assert run.cell == "scout/feature/1"
+    assert lesson.text in world.thread.sent[0]
+    assert other not in world.thread.sent[0], "the cell it was started in has one that matches"
+    shown = {row.text: row.shown_in for row in world.store.lesson_rows(key)}
+    assert shown[lesson.text] == ("scout/feature/1",) and shown[other] == ()
+
+
+@pytest.mark.parametrize("without", [MIN_RUNS, record.RUNS_READ + 1])
+def test_runs_that_end_in_the_same_millisecond_are_read_whole_in_one_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, without: int
+) -> None:
+    store = _store(tmp_path)
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    monkeypatch.setattr(store_mod, "now_ms", lambda: 1_000)  # every run ends in this one
+    for n in range(MIN_RUNS):
+        _shown(store, _proposal(store), clean=n < 1, held=[lesson.id])
+    later = _proposal(store)
+    for _ in range(without):
+        _shown(store, later, clean=True, held=[])
+
+    found = store.settled_runs("p", sorted(record.SETTLED), cells=[ISSUE_FIX])
+    assert len(found) == MIN_RUNS + without
+    # Ended in the same millisecond, the greater id first: the key SQL and Python share.
+    by_key = sorted(found, key=lambda run: (run.updated_ms, run.id), reverse=True)
+    assert [run.id for run in found] == [run.id for run in by_key]
+    counts = {"with": {"clean": 1, "of": MIN_RUNS}, "without": {"clean": without, "of": without}}
+    (row,) = lesson_worth.page(store, store.lessons("p"))
+    assert row["worth"]["verdict"] == "worse"
+    assert {side: row["worth"][side] for side in counts} == counts
+    assert _review(store) is True
 
 
 def _cell_runs(cell: str, with_clean: int, with_runs: int, clean: int, without: int) -> list[Run]:
