@@ -21,7 +21,9 @@ Before the mutants it proves two things about the harness itself:
 
 The real ``dodaios/folio/`` is never touched: a worker process puts an import
 finder in front of everything else that loads ``dodaios.folio`` from the copy,
-and refuses to run when the copy was not the code under test.
+and refuses to run when the copy was not the code under test. A worker also
+hides every installed distribution the static-gates job of CI does not install
+(:data:`GATE_STEP`), so a test that needs one fails here as it fails there.
 
 Usage::
 
@@ -80,6 +82,11 @@ JOBS = 2
 TIMEOUT_S = 900.0
 #: pytest's exit code for "tests ran and some failed": the only result that kills.
 KILLED = 1
+#: CI runs this gate in the static-gates job, which installs the project without its
+#: dependencies and only the light list of this step. A worker hides every other installed
+#: distribution, so a test that needs one fails here as it fails in CI.
+GATE_JOB = "gates"
+GATE_STEP = "Install the light gate dependencies from uv.lock"
 
 _SCENARIOS = "tests/unit/folio/test_folio_world_scenarios.py"
 _PROPERTIES = "tests/unit/folio/test_folio_world_properties.py"
@@ -634,6 +641,55 @@ MUTANTS: tuple[Mutant, ...] = (
         "only the version that was merged counts: a merged change that passed no check keeps none",
     ),
     Mutant(
+        "unwritten-proof-keeps-nothing",
+        "judge",
+        "review.py",
+        "        passed = None if proved is None else [str(command) for command in proved]\n",
+        "        passed = [] if proved is None else [str(command) for command in proved]\n",
+        (
+            f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
+            "_folio_did",
+        ),
+        "a run judged before Folio wrote down what passed keeps the checks it named first",
+    ),
+    Mutant(
+        "unwritten-proof-read-as-none",
+        "judge",
+        "review.py",
+        "        passed = None if proved is None else [str(command) for command in proved]\n",
+        "        passed = [str(command) for command in proved or []]\n",
+        (
+            f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
+            "_folio_did",
+        ),
+        "a run judged before Folio wrote down what passed keeps the checks it named first",
+    ),
+    Mutant(
+        "unwritten-folder-read-as-the-root",
+        "judge",
+        "review.py",
+        '        area = run.data.get("area")\n',
+        '        area = run.data.get("area", "")\n',
+        (
+            f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
+            "_folio_did",
+        ),
+        "a run judged before Folio wrote down its change's folder leaves the folder the check"
+        " was noted for",
+    ),
+    Mutant(
+        "candidate-noted-for-the-root",
+        "judge",
+        "checks.py",
+        "    trigger = area(changed)\n",
+        '    trigger = ""\n',
+        (
+            f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
+            "_folio_did",
+        ),
+        "a check the agent named is noted for the folder of the change it passed",
+    ),
+    Mutant(
         "root-merge-keeps-the-noted-folder",
         "judge",
         "review.py",
@@ -684,6 +740,20 @@ MUTANTS: tuple[Mutant, ...] = (
             f"{_PARTS}::test_the_area_of_a_change_is_the_deepest_folder_that_holds_all_its_files",
         ),
         "a folder whose name starts with a dot is a folder like any other",
+    ),
+    Mutant(
+        "area-is-a-string-prefix",
+        "judge",
+        "checks.py",
+        "os.path.commonpath(folders)",
+        '(os.path.commonprefix(folders) if "." not in folders else "")',
+        (
+            f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
+            "_that_holds_them",
+            f"{_PARTS}::test_the_area_of_a_change_is_the_deepest_folder_that_holds_all_its_files",
+        ),
+        "the folder a change lived in is the deepest folder that holds every changed file, not"
+        " the characters their paths start with",
     ),
     Mutant(
         "adopted-pull-request-keeps-what-it-named",
@@ -756,14 +826,96 @@ class _Proof:
             raise SystemExit(f"{PACKAGE} came from {loaded}, not from the copy {self.folder}")
 
 
+def _canonical(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def gate_distributions(root: Path = ROOT) -> set[str]:
+    """What the static-gates job installs (:data:`GATE_STEP`): the project, the step's
+    light list, and what those need by their installed metadata."""
+    import tomllib
+    from importlib import metadata
+
+    import yaml
+    from packaging.requirements import Requirement
+
+    workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    steps = [s for s in workflow["jobs"][GATE_JOB]["steps"] if s.get("name") == GATE_STEP]
+    if len(steps) != 1:
+        raise SystemExit(f"ci.yml: the job {GATE_JOB!r} has no step {GATE_STEP!r}; update it")
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    found = {_canonical(project["name"])}  # installed with --no-deps
+    todo = [_canonical(name) for name in str(steps[0]["with"]["with"]).split()]
+    while todo:
+        name = todo.pop()
+        if name in found:
+            continue
+        found.add(name)
+        try:
+            requires = metadata.requires(name) or []
+        except metadata.PackageNotFoundError:
+            continue  # not installed here: nothing can import it anyway
+        for line in requires:
+            needed = Requirement(line)
+            if needed.marker is None or needed.marker.evaluate({"extra": ""}):
+                todo.append(_canonical(needed.name))
+    return found
+
+
+def gate_job_lacks() -> tuple[frozenset[str], list[str]]:
+    """What the static-gates job does not install: the top-level modules of every other
+    installed distribution not loaded yet, and the pytest arguments that keep out their
+    plugins."""
+    from importlib import metadata
+
+    allowed = gate_distributions()
+    hidden = frozenset(
+        top
+        for top, dists in metadata.packages_distributions().items()
+        if top not in sys.stdlib_module_names
+        and top not in sys.modules
+        and not (ROOT / top).exists()
+        and not (ROOT / f"{top}.py").exists()
+        and not any(_canonical(dist) in allowed for dist in dists)
+    )
+    blocked = [
+        arg
+        for plugin in metadata.entry_points(group="pytest11")
+        if plugin.dist is not None and _canonical(plugin.dist.name) not in allowed
+        for arg in ("-p", f"no:{plugin.name}")
+    ]
+    return hidden, blocked
+
+
+def hide(names: frozenset[str]) -> None:
+    """Make the top-level modules ``names`` unfindable on ``sys.path``, as if they were not
+    installed: an import fails and ``importlib.util.find_spec`` finds nothing."""
+    find = importlib.machinery.PathFinder.find_spec
+
+    def find_spec(
+        cls: type,
+        fullname: str,
+        path: Sequence[str] | None = None,
+        target: ModuleType | None = None,
+    ) -> importlib.machinery.ModuleSpec | None:
+        if fullname.partition(".")[0] in names:
+            return None
+        return find(fullname, path, target)
+
+    importlib.machinery.PathFinder.find_spec = classmethod(find_spec)  # type: ignore[assignment]
+
+
 def _worker(folder: Path, pytest_args: list[str]) -> int:
-    """Run pytest with ``dodaios.folio`` loaded from ``folder``."""
+    """Run pytest with ``dodaios.folio`` loaded from ``folder``, and with only what the
+    static-gates job installs."""
     if PACKAGE in sys.modules:
         raise SystemExit(f"{PACKAGE} was imported before the redirect")
+    hidden, blocked = gate_job_lacks()
+    hide(hidden)
     sys.meta_path.insert(0, Redirect(PACKAGE, folder))
     import pytest
 
-    return int(pytest.main(pytest_args, plugins=[_Proof(folder)]))
+    return int(pytest.main([*blocked, *pytest_args], plugins=[_Proof(folder)]))
 
 
 def _fingerprint() -> int:
@@ -959,6 +1111,7 @@ def main(argv: list[str] | None = None) -> int:
     clean = run_tests(None, tests)
     if clean.code != 0:
         print(f"the harness is red without a mutant (exit {clean.code}):\n{clean.tail}")
+        print(f"(a test here can import only what CI's step {GATE_STEP!r} installs)")
         return 1
     print(
         f"baseline: {len(tests)} guarding tests pass on the unmutated copy ({clean.seconds:.0f} s)"

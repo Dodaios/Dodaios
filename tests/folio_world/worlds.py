@@ -254,9 +254,9 @@ def reworked_checks(seed: int) -> Plan:
     quarter of the changes that merge are refused twice first: the project's tests fail on
     the first version though the check the agent named for it passes, that check fails on
     the second, and the third names no check. Each version lies in its source's folder, its
-    kind's, a folder whose name starts with a dot, under its source's folder and a deeper
-    one (``deep``), or under its source's folder and ``tests/`` (``spread``: the project's
-    root). A fifth of the runs that fail are closed instead (``checks.py``)."""
+    kind's, a folder whose name starts with a dot, in two folders under its source's whose
+    names start alike (``deep``), or under its source's folder and ``tests/`` (``spread``:
+    the project's root). A fifth of the runs that fail are closed instead (``checks.py``)."""
     cells = (
         CellSpec("issue", "fix", 1, "learnable"),
         CellSpec("issue", "test", 1, "noise"),

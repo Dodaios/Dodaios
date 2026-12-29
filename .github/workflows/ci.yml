@@ -334,9 +334,12 @@ jobs:
         uses: ./.github/actions/install-locked
         with:
           tools-only: "true"
-          # pytest, pytest-asyncio, hypothesis, tomlkit and fastapi: the folio-mutants gate
-          # runs the Folio harness (tests/folio_world) against each planted mutant.
-          with: typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging jsonschema pytest pytest-asyncio hypothesis tomlkit fastapi
+          # pytest, pytest-asyncio, hypothesis, tomlkit, fastapi and aiosqlite: the folio-mutants
+          # gate runs the Folio harness (tests/folio_world) and Folio end to end
+          # (test_folio_runs.py: the supervisor reads the coding thread through
+          # dodaios.society, which imports aiosqlite) against each planted mutant. The gate
+          # hides everything else even where more is installed (GATE_STEP in its script).
+          with: typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging jsonschema pytest pytest-asyncio hypothesis tomlkit fastapi aiosqlite
       - name: Run every static gate
         env:
           PRIVACY_PRIVATE_EMAILS: ${{ vars.PRIVACY_PRIVATE_EMAILS }}

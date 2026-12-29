@@ -999,8 +999,9 @@ def files_of(
     each other. ``elsewhere`` (or the layout ``kind``): two files in the folder of its kind
     of work instead. The other layouts: ``spread``, its module in its source's folder and
     its test under ``tests/`` (the change lives at the project's root); ``deep``, a file in
-    its kind's folder and one in its source's ``shared/`` (the change lives in its
-    source's folder); ``dot``, both in a folder whose name starts with a dot."""
+    its kind's folder and one in the folder beside it whose name starts with the kind's
+    (``<kind>_helpers/``: the change lives in its source's folder, which a string prefix of
+    the two folders is not); ``dot``, both in a folder whose name starts with a dot."""
     module, helpers = f"module_{spec.level}.py", f"helpers_{spec.level}.py"
     if elsewhere or layout == "kind":
         folder = f"{spec.source}/{spec.kind}"
@@ -1008,7 +1009,10 @@ def files_of(
     if layout == "spread":
         return (f"{spec.source}/{spec.kind}_{spec.level}.py", f"tests/{test_file(spec, version)}")
     if layout == "deep":
-        return (f"{spec.source}/{spec.kind}/{module}", f"{spec.source}/shared/{helpers}")
+        return (
+            f"{spec.source}/{spec.kind}/{module}",
+            f"{spec.source}/{spec.kind}_helpers/{helpers}",
+        )
     if layout == "dot":
         return (f".{spec.source}/{spec.kind}_{spec.level}.py", f".{test_file(spec, version)}")
     if layout not in ("", "source"):

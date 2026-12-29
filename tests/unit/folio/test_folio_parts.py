@@ -194,20 +194,26 @@ def test_a_check_applies_to_its_area() -> None:
     [
         (["src/api/a.ts", "tests/api/test_a.ts"], ""),
         (["src/api/a.ts", "src/web/b.ts"], "src/"),
+        (["src/api/a.ts", "src/app/b.ts"], "src/"),
+        (["src/api/a.ts", "src/api_v2/b.ts"], "src/"),
         (["src/api/a.ts"], "src/api/"),
         (["a.py"], ""),
+        (["a.py", "src/b.py"], ""),
         ([], ""),
         ([".storybook/main.ts", ".storybook/preview.ts"], ".storybook/"),
         ([".github/x/a.yml", ".github/y/b.yml"], ".github/"),
         (["pkg./x.py"], "pkg./"),
         (["src\\api\\a.ts", "src\\api\\b.ts"], "src/api/"),
+        (["src\\api\\a.ts", "src/app/b.ts"], "src/"),
     ],
 )
 def test_the_area_of_a_change_is_the_deepest_folder_that_holds_all_its_files(
     changed: list[str], folder: str
 ) -> None:
-    """Two top-level folders: the root. A folder whose name starts or ends with a dot is a
-    folder like any other, and a check kept for it judges the changes in it."""
+    """Two top-level folders: the root. Two folders whose names start alike are still two
+    folders (``src/api/`` and ``src/app/`` lie in ``src/``, not in ``src/ap``). A folder
+    whose name starts or ends with a dot is a folder like any other, and a check kept for
+    it judges the changes in it."""
     assert checks.area(changed) == folder
     if folder:
         check = Check(id="1", project="k", command="pytest", trigger=folder)

@@ -99,3 +99,43 @@ def test_a_change_to_a_test_that_judges_a_mutant_runs_the_check() -> None:
     """Weakening a test a mutant is judged by must not slip past the gate."""
     judges = sorted({test.partition("::")[0] for mutant in check.MUTANTS for test in mutant.tests})
     assert check.watched(judges) == judges
+
+
+def test_the_gate_sees_what_the_static_gates_job_installs() -> None:
+    """CI runs the gate with the static-gates job's light list (``ci.yml``) and the project
+    without its dependencies; the end-to-end tests reach ``dodaios.society``, which imports
+    aiosqlite (#2413)."""
+    installed = check.gate_distributions()
+    project = check.PACKAGE.partition(".")[0]
+    assert {project, "pytest", "hypothesis", "fastapi", "aiosqlite"} <= installed
+    assert "send2trash" not in installed
+
+
+PROBE = """
+import importlib
+import importlib.util
+
+import pytest
+
+import dodaios.folio  # noqa: F401 - the worker runs only tests that load the copy
+
+
+def test_what_the_static_gates_job_installs_imports():
+    importlib.import_module("aiosqlite")
+
+
+def test_what_it_does_not_install_is_missing():
+    assert importlib.util.find_spec("send2trash") is None
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("send2trash")
+"""
+
+
+def test_a_test_the_gate_runs_cannot_import_what_ci_does_not_install(tmp_path: Path) -> None:
+    """A test a mutant names that needs a package the static-gates job does not install
+    fails in the gate here as it fails in CI, however much more is installed."""
+    pytest.importorskip("send2trash")
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(PROBE, encoding="utf-8")
+    outcome = check.run_tests(None, [str(probe)])
+    assert outcome.code == 0, outcome.tail

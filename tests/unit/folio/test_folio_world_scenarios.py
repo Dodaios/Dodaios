@@ -233,9 +233,10 @@ def test_only_the_version_of_a_change_that_was_merged_keeps_its_checks() -> None
 
 def test_a_change_in_several_folders_keeps_its_checks_for_the_folder_that_holds_them() -> None:
     """A merged change whose files lie in two top-level folders keeps its checks for the
-    project's root; one whose files lie in two folders under one, for that one; one in a
-    folder whose name starts with a dot, for that folder. Never for the folder of one of
-    its files, nor for the folder where the check was first noted."""
+    project's root; one whose files lie in two folders under one, for that one, though
+    their names start alike; one in a folder whose name starts with a dot, for that folder.
+    Never for the folder of one of its files, nor for the folder where the check was first
+    noted."""
     traces = _seeds("reworked_checks")
     for trace in traces:
         across = claims.kept_across(trace)

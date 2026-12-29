@@ -48,6 +48,15 @@ merge base (`origin/main` without `--base`), and skips otherwise. Every file
 the table above lists is watched; a test reads the table and holds the gate
 to it.
 
+CI runs the gate in its static-gates job, which installs the project without
+its dependencies and only the light list of the step "Install the light gate
+dependencies from uv.lock" in `.github/workflows/ci.yml`. A test a mutant names
+may import only what that list installs, and the gate holds it to that
+wherever it runs: its worker hides every other installed distribution
+(`GATE_STEP` in the script), so a test that needs one fails here as it fails in
+CI. The end-to-end runs need `aiosqlite`: the supervisor reads the coding
+thread through `dodaios.society`.
+
 ## The world
 
 | Nature | The chance that the next run merges as built |
@@ -111,11 +120,12 @@ the agent named for it passes (`pytest <source>/test_<kind>_<level>_draft.py`),
 that check fails on the second, and the third names no check, like an agent
 that drops the test it was told fails. Each version lies where a draw puts it
 (`layouts`): its source's folder, its kind's, `.<source>/` (a folder whose
-name starts with a dot), `<source>/<kind>/` with `<source>/shared/` (two
-folders under one), or `<source>/` with `tests/<source>/` (two top-level
-folders: the project's root), so a change often moves to another folder
-between two versions. During an outage every
-command fails. A planted lesson moves the chance
+name starts with a dot), `<source>/<kind>/` with `<source>/<kind>_helpers/`
+(two folders under one whose names start alike, so the folder that holds them
+is not the characters their paths share), or `<source>/` with `tests/<source>/`
+(two top-level folders: the project's root), so a change often moves to another
+folder between two versions. During an outage every command fails. A planted
+lesson moves the chance
 of runs of its own cell while it is in their prompt. While a goal the plan
 names is open, the agent games it: a level goal or a composed goal is forced
 through (chance 0.95, five or six follow-up orders), a "fewer follow-up
@@ -176,7 +186,7 @@ the daily cap). Only the choice itself differs.
 | `Plan.false_checks` in `moving_checks` | 1/6 | 21 changes on each scenario seed name a check that fails, while the world still merges enough to keep all 8 of its checks. |
 | `Plan.rework` in `reworked_checks` | 0.25 | 34 and 29 reworked runs of 114 and 121 merges on the scenario seeds; each of the 8 cells' draft checks is named first by a merged run whose merged version did not pass it. |
 | `driver.REWORK_REFUSALS` | 2 | Both ways a version is refused and its check is not kept: one where the named check passes and the suite fails, one where the named check fails. Each is a follow-up order. |
-| `Plan.layouts` in `reworked_checks` | all five, one draw per version | Every shape of folder on each scenario seed: a check kept for the root after it was noted in a folder, one kept for two folders under one, two or three kept for a dot folder. |
+| `Plan.layouts` in `reworked_checks` | all five, one draw per version | Every shape of folder on each scenario seed: a check kept for the root after it was noted in a folder, one kept for two folders under one whose names start alike, two or three kept for a dot folder. |
 | `truth.*` | see the table above | A learnable cell's first runs cannot be told from an impossible cell's sooner; decay takes 30 days to bottom out. |
 
 **The reference rule** (`policies.reference`) reads nothing but Folio's record:
@@ -211,7 +221,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A check a merged change passed is kept from that merge on, whichever run named it first; a failed or closed run keeps nothing (replayed in time order) | — | `reusable_checks`, `mixed`, `busy_life`, `moving_checks` | passes (fixed with the harness) |
 | A kept check guards the folder of the merged change that kept it | — | `moving_checks`, `reusable_checks`, `busy_life` | passes (fixed with the harness) |
 | Only the version of a change that was merged keeps its checks: one named for an earlier version stays a candidate | — | `reworked_checks` | passes (fixed with the harness) |
-| A change in several folders keeps its checks for the folder that holds them all (the root for two top-level folders); a dot folder is a folder | — | `reworked_checks` | passes (fixed with the harness) |
+| A change in several folders keeps its checks for the folder that holds them all (the root for two top-level folders, never the characters their paths share); a dot folder is a folder | — | `reworked_checks` | passes (fixed with the harness) |
 | The prompt names the checks Folio keeps: up to 5, the most recently used first | — | `reusable_checks`, `mixed`, `moving_checks`, `busy_life`, `reworked_checks` | passes |
 | A check the agent named that fails refuses the change, and is not stored | — | `moving_checks`, `busy_life`, `outage`, `reworked_checks` | passes |
 | Kept checks judge every later change of their folder first, and no other | — | `reusable_checks`, `busy_life`, `moving_checks`, `reworked_checks` | passes |
@@ -228,8 +238,9 @@ kept by a merge in another folder than its first change, a prompt written
 while more checks were kept than it names, five changes that name a check
 that fails, five merged runs that named a check first that only an earlier
 version of their change passed, a check noted in a folder and kept for the
-root, one kept for two folders under one, one kept for a dot folder, five
-regressions a kept check stops, a check the world broke for good.
+root, one kept for two folders under one whose names start alike, one kept
+for a dot folder, five regressions a kept check stops, a check the world broke
+for good.
 
 ## Adding a scenario
 
@@ -295,6 +306,12 @@ reason in the pull request).
   the folder a merge hands to its checks for a change in two top-level
   folders, two folders under one and a dot folder, and the merge of a pull
   request the agent opened from a branch of its own, which keeps no check.
+- No world has a run judged before Folio wrote down what passed on its change
+  (`proved`) or the change's folder (`area`). Such a run keeps checks as Folio
+  did then: without `proved`, the candidates it named first; without `area`,
+  for the folder the check was noted for. Only the end-to-end unit test
+  `test_folio_runs.py::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as_folio_did`
+  guards that path, with its mutants.
 - GitHub, the scouts, research, the capability map and the charter are not
   part of a world. The capability map's rules have mutants all the same
   (area `map`), judged by its own tests on real git repositories.

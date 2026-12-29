@@ -658,6 +658,44 @@ async def test_a_merged_change_keeps_its_check_for_the_folder_that_holds_all_its
     assert (kept.command, kept.state, kept.trigger) == (command, "active", folder)
 
 
+@pytest.mark.parametrize(
+    ("unwritten", "noted", "folder"),
+    [
+        pytest.param(("proved", "area"), None, "extra/", id="neither-what-passed-nor-its-folder"),
+        pytest.param(("area",), "docs/", "docs/", id="what-passed-but-not-its-folder"),
+    ],
+)
+async def test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as_folio_did(
+    world: World,
+    tmp_path: Path,
+    unwritten: tuple[str, ...],
+    noted: str | None,
+    folder: str,
+) -> None:
+    """A run judged before Folio wrote down what passed on its change (``proved``) keeps, at
+    its merge, the candidates it named first, for the folder they were noted for: which
+    version passed them cannot be told. One judged before Folio wrote down the change's
+    folder (``area``) keeps what passed, for the folder the check was noted for."""
+    key = await ready(world, tmp_path, mode=2)
+    command = "python -m pytest -q extra/test_extra.py"
+    if noted is not None:
+        world.store.note_check(key, command, trigger=noted, origin="an-earlier-run")
+    world.thread.script = [build_in({"extra/test_extra.py": EXTRA_OK}, command)]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.data["proved"] == [command] and run.data["area"] == "extra/"
+    for name in unwritten:
+        del run.data[name]
+    world.store.save_run(run)
+
+    world.host.set(1, state="MERGED", head_oid=run.data["head"])
+    await world.folio.tick()
+    assert [r.state for r in world.store.runs()] == ["merged"]
+    kept = world.store.checks(key)[0]
+    assert (kept.command, kept.state, kept.trigger) == (command, "active", folder)
+
+
 async def test_an_agent_opened_pull_request_is_adopted_and_held(
     world: World, tmp_path: Path
 ) -> None:
