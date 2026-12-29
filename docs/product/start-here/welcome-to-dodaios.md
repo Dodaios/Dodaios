@@ -8,7 +8,7 @@ order: 1
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [overview, getting-started, privacy, safety]
@@ -23,21 +23,17 @@ You choose the models, services, and device permissions it can use.
 Start with one working chat provider or local model. Add computer control,
 voice, connected services, agents, and recurring work as you need them.
 
-Several visible labels follow the assistant name you chose, including the
-Agents area and Voice hub. This guide uses the neutral words **assistant**,
-**Agents**, and **Voice** so it applies to every name.
-
 ## What You Can Do Now
 
 | Goal | What Dodaios provides |
 |---|---|
-| Talk or type | Saved chats, realtime voice conversations, and push-to-talk from the current conversation. |
+| Talk or type | One saved conversation with your assistant, by typing or in a realtime voice call. |
 | Dictate into another app | Local or hosted speech recognition, a personal dictionary, optional wording cleanup, and recent dictation history. |
-| Build useful knowledge | A Wiki of editable notes your assistant can search, maintain, and cite. |
+| Keep useful knowledge | A memory of short facts that your assistant looks up when they fit, and that you can read, correct, and forget. |
 | Use tools safely | App commands, plugins, MCP connections, command-line tools, and supported computer control, all subject to capability and safety checks. |
-| Delegate longer work | Assistant-named Agents run larger missions separately, show progress, and return reviewed results or files. |
+| Delegate longer work | Background agents run larger missions separately and return results or files to the conversation. |
 | Work with coding agents | Agentic IDE opens one or more live terminals in a chosen workspace and can focus assistant replies on that workspace. |
-| Plan and retrieve work | Tasks hold scheduled or persistent work; Outputs collects reports and other created files. |
+| Plan and retrieve work | Reminders and routines hold scheduled work; Nodes collects pages, documents, and other created files. |
 
 These surfaces are connected, but they are not one permission. Connecting a
 Brain does not connect a smart home. Granting microphone access does not grant
@@ -47,8 +43,8 @@ unless you choose it.
 ## Choose Local, Self-Hosted, or Cloud
 
 Dodaios does not make one provider load-bearing. You choose providers
-for different jobs such as Brain reasoning, speech input, speech output,
-Realtime voice, tool use, Agents, and knowledge processing.
+for different jobs such as chat answers, speech input, speech output,
+live calls, tool use, and agents.
 
 - **Local:** Ollama can run the Brain; Whisper or Nemotron can recognize
   dictated speech; Piper can read answers aloud. These options need no provider
@@ -62,7 +58,7 @@ Realtime voice, tool use, Agents, and knowledge processing.
 
 Read [Use Local AI Providers](local-ai-providers) before planning an offline
 setup. “Local” applies to the selected call, not automatically to tools,
-fallbacks, wording, or knowledge slots. If a local Brain fails, the app can use
+fallbacks, or wording. If a local Brain fails, the app can use
 another configured provider family; a hosted fallback may receive that
 request. Keep only the paths you trust ready for sensitive work.
 
@@ -83,11 +79,10 @@ it is not a claim that every enabled feature is offline.
   approving.
 - **Connections:** Plugins and MCP servers add access to other services. Their
   service-side permissions remain an outer boundary even after connection.
-- **Knowledge:** Wiki files remain editable. The vault reads only the
-  sources you add and approve, and switching Wiki modes does not delete either
-  store.
+- **Knowledge:** Every memory can be read, corrected, forgotten, or exported on
+  the **Memory** page.
 
-Much of the app's state—chats, Wiki data, task records, settings, and generated
+Much of the app's state—chats, memories, task records, settings, and generated
 files—lives on the app host. Content needed by a configured provider or
 connected service can leave that host. Local data ownership and local inference
 are related, but not identical.
@@ -130,12 +125,12 @@ about a particular GPU or operating system.
 
 1. [Install Dodaios](install-dodaios) for your platform and
    complete the in-app setup.
-2. Choose one Brain path in **API Keys**. Use a provider you already trust or
+2. Connect one provider under **Settings > API Keys**. Use a provider you already trust or
    start with a key-free local option.
 3. Follow [Start Your First Chat](start-your-first-chat) and confirm one visible
    reply before adding more capabilities.
-4. Use [Tour the Desktop App](desktop-app-tour) to find Voice, Wiki, Tasks,
-   Outputs, connections, and health indicators.
+4. Use [Tour the Desktop App](desktop-app-tour) to find Voice, Nodes, Memory,
+   connections, and health indicators.
 5. Add one feature at a time. Try [Dictation](dictation), [Use
    Home Assistant](connect-home-assistant), or
    [Agentic IDE](agentic-ide) only when it matches a real goal.
@@ -145,8 +140,8 @@ new provider, device, permission, or connection separately.
 
 ## How It Fits Together
 
-1. You start a request in Chats, by voice, from a task, or through an app
-   control.
+1. You start a request in the conversation, by voice, from a routine, or through
+   an app control.
 2. The app identifies the required capabilities and offers only providers and
    tools that are ready and relevant.
 3. A short request can return directly. Longer work can move to an Agent; a
@@ -154,7 +149,7 @@ new provider, device, permission, or connection separately.
    enabled.
 4. Safety rules inspect proposed actions before execution. Connected tools act
    only within their own permissions.
-5. Results return to Chats, the Agents view, task history, Wiki, or Outputs.
+5. Results return to the conversation, a routine's history, or Nodes.
    Failures name the missing provider, permission, device, or connection rather
    than claiming success.
 
@@ -162,10 +157,10 @@ new provider, device, permission, or connection separately.
 
 After setup:
 
-1. Open **Chats**.
+1. Select **Dodaios** at the top of the sidebar.
 2. Send `Reply with: setup check complete.`
 3. Confirm that the reply appears in the same conversation.
-4. Open **API Keys** and confirm that the active Brain has no red health dot.
+4. Open **Settings > API Keys** and confirm that your provider has no red dot.
 
 This verifies the basic chat path only. Test voice, local models, tools,
 connections, Agents, and the IDE separately before relying on them.
@@ -175,15 +170,15 @@ connections, Agents, and the IDE separately before relying on them.
 | What you see | What it usually means | What to do |
 |---|---|---|
 | **Starting** or **Voice starting** | The backend or voice path is warming | Use text when available and wait for **Ready** before speaking. |
-| **Offline** | The window lost its local backend connection | Wait briefly, then use the confirmed Restart action or reopen the app. |
-| Message sends but no answer arrives | No suitable Brain completed the request | Open **API Keys**, inspect the Brain health, and test or choose another ready provider. |
+| **Offline** | The window lost its local backend connection | Wait briefly, then quit and reopen the app. |
+| Message sends but no answer arrives | No suitable provider completed the request | Open **Settings > API Keys**, and test or choose another ready provider. |
 | A feature says setup is required | Its provider, connection, permission, model, or device is missing | Open the named area and complete only that requirement. |
 | The assistant asks for confirmation | The action reached an ask-level safety boundary | Check the target and effect; reject it if either is unexpected. |
-| A local choice still uses the network | Another provider slot, fallback, tool, or connected service is hosted | Review all active provider and connection choices for that exact feature. |
+| A local choice still uses the network | Another provider slot, fallback, tool, or connected service is hosted | Review all provider and connection choices for that exact feature. |
 | A desktop feature is unavailable on a server | The host has no usable display, audio device, or desktop session | Use the server-capable path or move that feature to a desktop device. |
 
-If a problem continues, open **Docs** and search for the feature name or the
-visible error.
+If a problem continues, press **Ctrl+Space** (**Option+Space** on a Mac), type
+`Docs`, and search there for the feature name or the visible error.
 
 ## Next Steps
 

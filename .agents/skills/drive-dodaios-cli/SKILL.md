@@ -3,7 +3,7 @@ name: drive-dodaios-cli
 description: >-
   Use when a terminal agent needs to control a running Dodaios instance: switch
   the brain provider, dispatch or inspect missions, read or write config, search
-  the wiki, manage skills, browse outputs. Trigger phrases: "control Dodaios",
+  the memory, manage skills, browse outputs. Trigger phrases: "control Dodaios",
   "drive Dodaios from the CLI", "switch Dodaios's brain provider", "dispatch a
   Dodaios mission".
 ---
@@ -31,5 +31,5 @@ description: >-
 dodaios brain switch openai
 dodaios --json config get brain.primary
 dodaios missions dispatch "summarize today's PRs" --yes
-dodaios --json wiki recall "insurance policy"
+dodaios --json api memory items --q "insurance policy"
 ```

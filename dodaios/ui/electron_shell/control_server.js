@@ -62,14 +62,14 @@ function sendJson(res, status, payload) {
 function createControlServer({ token, handlers }) {
   const server = http.createServer(async (req, res) => {
     const provided = req.headers["x-dodaios-shell-token"];
-    if (!constantTimeMatch(token, Array.isArray(provided) ? provided[0] : provided)) {
+    if (Array.isArray(provided) || !constantTimeMatch(token, provided)) {
       sendJson(res, 401, { ok: false, reason: "unauthorized" });
       return;
     }
     const url = new URL(req.url || "/", "http://127.0.0.1");
     const routeKey = `${req.method || "GET"} ${url.pathname}`;
-    const handler = handlers[routeKey];
-    if (!handler) {
+    const handler = Object.hasOwn(handlers, routeKey) ? handlers[routeKey] : null;
+    if (typeof handler !== "function") {
       sendJson(res, 404, { ok: false, reason: "not_found", route: routeKey });
       return;
     }

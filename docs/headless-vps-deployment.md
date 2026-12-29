@@ -215,8 +215,8 @@ than failing halfway through an action.
 
 **The desktop window, the Orb overlay and the tray — not started.** `dodaios
 serve` is the headless entry point and never tries to open a window. Running
-bare `dodaios` on a VPS is the mistake to avoid: it looks for a display, does not
-find one, and exits.
+bare `dodaios` on a VPS is the mistake to avoid: it wants the desktop window,
+which the base install does not have, says so and exits.
 
 **Sound effects and the startup chime — silent no-ops.** They have no output
 device and say nothing about them, which is correct here.
@@ -230,7 +230,7 @@ API and CLI — behaves exactly as it does on a desktop.
 
 ```bash
 # What this machine has, as JSON one object per line — parseable in a script.
-dodaios --json --check   # note: --check first, then --json
+dodaios --check --json
 
 # What is registered vs advertised. Exits non-zero on a hard failure,
 # which makes it usable as an install gate.
@@ -250,7 +250,7 @@ headless box is normal for the voice-related entries.
 | The page loads, the microphone button does nothing | Not a secure context — see step 4. Use the SSH tunnel. |
 | `Refusing to bind … without a control key` | You set a public `DODAIOS_BIND_HOST`. Generate a control key, or use the tunnel. |
 | Voice answers in the wrong language | The reply language is decided once per turn from your configured pin; set it in Settings rather than per provider. |
-| `dodaios` exits immediately | You ran bare `dodaios`, which wants a display. Use `dodaios serve`. |
+| `dodaios` exits immediately | You ran bare `dodaios`, which wants the desktop window. Use `dodaios serve`. |
 | The brain says no provider is configured | No key reached the process. A key in your shell is not a key in the systemd unit — put it in the unit file. |
 
 Logs: `journalctl -u dodaios -f`.

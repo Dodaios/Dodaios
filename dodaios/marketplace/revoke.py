@@ -1,7 +1,7 @@
 """Best-effort token revocation at the provider on disconnect.
 
 Removing a plugin used to delete only the LOCAL token: the authorization stayed
-alive in the user's account at the provider, showing "Personal Jarvis" as a
+alive in the user's account at the provider, showing "Dodaios" as a
 connected app forever. `revocation_url` has been in the catalog schema (and
 populated for Google, Slack and Asana) since the beginning without anything ever
 reading it.

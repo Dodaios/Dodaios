@@ -15,7 +15,7 @@ working on the app from inside the app.
 | Backend (Python) changes | Only after a restart — which you now do on the dev app | Restart from the tray / in-app Restart / the launcher as usual |
 | Data directory | `data/` | `data-dev/` (created on first start, seeded once with `setup_state.json`, `identity_card.json`, `core_memory.json` and a snapshot of `chats.db`) |
 | Ports | `[ui].admin_api_port` etc. as configured (47821 …) | every configured port **+100** (47921 …) |
-| Config, keys, agent accounts, skills | shared (`jarvis.toml`, keyring, `%LOCALAPPDATA%\Jarvis` / `~/.jarvis`) | shared — same providers, same logins, so "everything works" |
+| Config, keys, agent accounts, skills | shared (`jarvis.toml` or `dodaios.toml`, keyring, `%LOCALAPPDATA%\Dodaios` / `~/.dodaios-data`) | shared — same providers, same logins, so "everything works" |
 | Window title / taskbar / tray | Dodaios, logo icon | Dodaios **Dev**, logo with a yellow **DEV** tag, own taskbar group, own tray entry; the sidebar shows a small **DEV** badge |
 | Wake word, global hotkeys | as configured | **off** — the microphone and the key combos belong to the default app (the in-window mic button and chat still work) |
 | Chat channels (Telegram/Discord), autostart | as configured | **off** — a second poller on the same bot token would collide; the dev app never touches the login autostart entry |
