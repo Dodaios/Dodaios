@@ -47,15 +47,16 @@ this project. Files involved:
 | 0 — single source of truth | `dodaios/sessions/constants.py` | `HANGUP_REASONS` tuple + one symbolic constant per value |
 | 1 — producers | `dodaios/speech/pipeline.py`, `dodaios/sessions/init.py` | Imports symbols from layer 0; never writes raw strings |
 | 2 — persistence | `dodaios/sessions/schema.sql` | Doc-comment in the column declaration enumerates accepted values |
-| 3 — Pydantic | `dodaios/sessions/models.py` | `HangupReason = Literal[...]`, mirrored by a module-level runtime assertion against the tuple |
-| 4 — TypeScript | `dodaios/ui/web/frontend/src/components/sessions/types.ts` | Union type spelling each value |
-| 5 — UI label | `dodaios/ui/web/frontend/src/components/sessions/SessionList.tsx` | `hangupLabel(reason)` switch with one `case` per value |
+| 3 — Pydantic | `dodaios/sessions/models.py` | `KNOWN_HANGUP_REASONS` frozenset; `HangupReason` itself is a plain `str`, so an unknown value cannot fail validation |
+| 4 — TypeScript | `dodaios/ui/web/frontend/src/components/sessions/types.ts` | `KNOWN_HANGUP_REASONS` const tuple; `HangupReason` is `string` |
+| 5 — label | `dodaios/sessions/formatter.py` | `_pretty_hangup(reason)`, used by the session export |
 
 ## The defenses, in order of strength
 
 The five defenses below are arranged from cheapest-to-implement to
-most-thorough. We use *all* of them for `HangupReason`; future enums
-should adopt the same pattern.
+most-thorough. `HangupReason` uses all of them except D2, which it
+dropped after the third BUG-008 episode (see D2); `MessageRole` below
+still uses D2.
 
 ### D1. Symbolic constants at every call site
 
@@ -66,11 +67,11 @@ at startup, not into a row that detonates HTTP 500 weeks later.
 
 ### D2. Import-time runtime assertion
 
-`dodaios/sessions/models.py`:
+`dodaios/memory/constants.py`:
 
 ```python
-if set(get_args(HangupReason)) != set(HANGUP_REASONS):
-    raise RuntimeError("HangupReason Literal drifted from HANGUP_REASONS — ...")
+if typing.get_args(MessageRole) != ALLOWED_ROLES:
+    raise RuntimeError("MessageRole Literal drifted from ALLOWED_ROLES — ...")
 ```
 
 Pydantic cannot accept a tuple in `Literal[...]`, so the inline list
@@ -79,16 +80,21 @@ between the tuple and the Literal raises at import, which means
 pytest collection fails immediately. There is no quiet-period
 between the bad edit and the symptom.
 
+`HangupReason` had the same assertion until BUG-008 came back a third
+time (2026-05-10). It is a plain `str` since then, so a new value cannot
+turn the sessions list into an HTTP 500, and the parity test (D3) finds
+the drift instead.
+
 ### D3. Parity test
 
 `tests/unit/sessions/test_hangup_reason_parity.py` reads:
 
 - `HANGUP_REASONS` (Python)
-- `types.ts` union members (regex-extracted)
-- `SessionList.tsx` switch cases (regex-extracted)
+- `KNOWN_HANGUP_REASONS` in `models.py`
+- `KNOWN_HANGUP_REASONS` in `types.ts` (regex-extracted)
 - `schema.sql` column-comment members
 
-…and asserts all four equal the canonical tuple. Adding a new value
+…and asserts all of them equal the canonical tuple. Adding a new value
 without touching one of the layers fails this test on the next CI
 run.
 
@@ -117,10 +123,11 @@ Use this when adding a new enum-like value that crosses layers:
 - [ ] Add the constant to a `*/constants.py` module, with a
       docstring explaining when it is used.
 - [ ] Update the canonical tuple (e.g. `HANGUP_REASONS`).
-- [ ] Update the Pydantic `Literal` and confirm the import-time
-      assertion still passes (`python -c "import dodaios.sessions.models"`).
-- [ ] Update the TS union in the frontend `types.ts`.
-- [ ] Update the user-facing label switch in the relevant `.tsx`.
+- [ ] Update the Pydantic mirror: `KNOWN_HANGUP_REASONS`, or the
+      `Literal` where one is used (its import-time assertion must still pass).
+- [ ] Update the known-values tuple in the frontend `types.ts`.
+- [ ] Update the user-facing label (for `HangupReason`:
+      `_pretty_hangup` in `dodaios/sessions/formatter.py`).
 - [ ] Update the column doc-comment in the SQL schema.
 - [ ] Update the producer to import the new symbol — never spell
       the string directly.
@@ -224,13 +231,13 @@ an action no registered tool can execute"*. The fix in both cases is the same
 structural move: introduce a single source of truth that every layer reads from
 at the right moment.
 
-Concretely, the `search_web` prompt-claim drift (`manager.py:774` hardcodes
-`NUTZE: search_web` even when no web-search capability is registered) is the
-capability-coupling analogue of BUG-008: a vocabulary value used in one layer
-that does not exist in another. ADR-0017's `render_for_prompt()` solves it the
-same way D1–D3 solve BUG-008: replace the hardcoded string with a read from the
-canonical source.
+Concretely, the `search_web` prompt-claim drift (the system prompt once
+hardcoded `NUTZE: search_web` even when no web-search capability was
+registered) was the capability-coupling analogue of BUG-008: a vocabulary value
+used in one layer that does not exist in another. ADR-0017's
+`render_for_prompt()` solves it the same way D1–D3 solve BUG-008: replace the
+hardcoded string with a read from the canonical source.
 
 Regression test: `tests/integration/test_capability_coupling_e2e.py` —
-specifically `test_search_web_without_registration_is_unsupported` and
-`test_render_for_prompt_excludes_unregistered_capabilities`.
+specifically `test_search_web_unregistered_hits_unsupported` and
+`test_render_for_prompt_lists_all_capabilities`.

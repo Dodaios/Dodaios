@@ -164,8 +164,12 @@ async def handle(scope: dict, receive: Any, send: Any) -> bool:
         await _send_json(send, {"ok": True})
         return True
     if method == "POST" and sub == "/complete":
+        # Consume optional JSON payload (e.g. {"restart_required": false}) so
+        # payload shape matches onboarding_routes.py; the warming fastpath has
+        # no desktop restart handle, so restarting is always False here.
+        await _read_body(receive)
         st.mark_onboarding_complete(_path())
-        await _send_json(send, {"ok": True})
+        await _send_json(send, {"ok": True, "restarting": False})
         return True
     if method == "POST" and sub == "/tour-complete":
         st.mark_tour_complete(_path())

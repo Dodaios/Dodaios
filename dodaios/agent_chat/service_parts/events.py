@@ -323,6 +323,7 @@ class EventsMixin(_HostBase):
                             if (session.surface == "agent" or is_call_msg)
                             else ()
                         ),
+                        preview_images=session.surface == "agent",
                         prose_images=session.surface != "agent" and not is_call_msg,
                     )
                 except (OSError, ValueError):

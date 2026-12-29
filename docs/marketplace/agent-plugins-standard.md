@@ -8,7 +8,7 @@
 
 Dodaios adopts the vendor-neutral **Agent Plugins** standard as the
 packaging format for marketplace plugins (the connectors shown in the app's
-Plugins store: GitHub, Notion, Slack, Gmail, …).
+Plugins store: GitHub, Notion, Slack, Linear, …).
 
 ## Policy — binding for every new plugin
 
@@ -81,7 +81,8 @@ for a package laid out before the rename, from
   differ is refused, because the registry validates one key and a client may
   read the other.
 - **What is published.** A submission from the app carries the block under
-  both keys. The registry validator (`scripts/validate.py`) and every app
+  both keys. The registry validator (`scripts/validate.py` in
+  `Dodaios/marketplace`) and every app
   version released before the rename read only `io.github.personaljarvis`;
   the copy keeps new submissions valid for both. It is dropped once the
   registry accepts the new namespace
@@ -92,6 +93,15 @@ for a package laid out before the rename, from
   requires the earlier key. They move together with the registry.
 
 ## Migration audit — status as of 2026-08-08
+
+**What changed since.** Version 7.0.0 narrowed the built-in catalog to 17
+developer plugins. Asana, Google Drive, Gmail, Google Calendar, Todoist,
+ClickUp, Dropbox, Canva, Higgsfield, Airtable, Cal.com, Home Assistant and
+Shopify were retired (`_RETIRED_SEED_PLUGIN_IDS` in
+`dodaios/marketplace/catalog_data.py`), so their rows below need no migration.
+Packages under `dodaios/marketplace/plugins/` exist today for amd-gpu,
+atlassian, aws, azure, figma, github, gitlab and google-cloud. The table is the
+state of 2026-08-08.
 
 **Shopify (2026-09-21) is the first plugin packaged this way from day one.**
 All older catalog entries still live inline in `seed_catalog.json`; none

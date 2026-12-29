@@ -19,6 +19,7 @@ import { fetchAgentChatQueue, type AgentChatSession, type ApprovalDecision, type
 import { joinProviderOptions, planReturnMode, type ComposerDraft, type ProviderOption } from "@/store/agentChat";
 import { cn } from "@/lib/utils";
 import { effortLadder, snapEffort } from "@/lib/effortLadder";
+import type { FanOut } from "./AlsoModels";
 import { AccessPicker, AgentModelPicker, EffortPicker, modelsOf } from "./ThreadPickers";
 import { useRecalledMessages } from "./recalledMessages";
 import { MagicWordText } from "./MagicWordText";
@@ -52,6 +53,7 @@ import {
 } from "../sidePanel/browser/browserAnnotations";
 import { QuestionPanel, useOpenQuestion } from "./ThreadQuestionPanel";
 import { ThreadCloudShortcut } from "./ThreadHandoff";
+import { subscribeThreadDraft, threadDrafts as drafts } from "./threadDraftText";
 
 /**
  * Runners that take a message while their turn is open, at work or waiting
@@ -59,9 +61,6 @@ import { ThreadCloudShortcut } from "./ThreadHandoff";
  * runner, never a provider id: the Claude row is "claude-api" run by "claude-cli".
  */
 const STEERABLE_RUNNERS = new Set(["claude-cli", "glm-cli"]);
-
-/** Draft text per thread, so switching threads never loses a half-written message. */
-const drafts = new Map<string, string>();
 
 /** The other threads named in each draft (dragged in from the sidebar), by thread key. */
 const draftMentions = new Map<string, ThreadMention[]>();
@@ -343,7 +342,7 @@ export function ThreadComposer({
   tray,
   handover,
   subagentModel = "",
-  onScreen = true,
+  onScreen = true, fanOut,
 }: {
   /** Which thread the box is typing for — the session id, or `draft:<project>`. */
   threadKey: string;
@@ -361,6 +360,7 @@ export function ThreadComposer({
   subagentModel?: string;
   /** False while the IDE section is hidden: its keys belong to whatever is on screen. */
   onScreen?: boolean;
+  fanOut?: FanOut;
 }) {
   const chat = useThreadChat();
   const draft = chat((state) => state.draft);
@@ -429,7 +429,7 @@ export function ThreadComposer({
 
   // Keep explicit harness picks even while offline. Never replace a local model on reload.
   useEffect(() => {
-    if (activeSessionId || providers.length === 0) return;
+    if (chat.getState().activeSessionId || providers.length === 0) return; // The store: a side column opens its thread after this render.
     if (provider?.model_source_id === draft.provider) {
       const next = defaultHarness(providers, draft.provider);
       if (next?.connected) void chat.getState().setDraft({ provider: next.id, model: draft.model });
@@ -500,6 +500,7 @@ export function ThreadComposer({
     setPrMentionsState(draftPrMentions.get(threadKey) ?? []);
     setPaused(false);
     setProblem("");
+    return subscribeThreadDraft((key, text) => { if (key === threadKey) setValueState(text); });
   }, [threadKey]);
 
   // The server owns the pause: a reloaded page shows a queue Stop paused as paused.
@@ -742,7 +743,9 @@ export function ThreadComposer({
     const before = chat.getState();
     const message: SentMessage = { text: typedText, quotes: takenQuotes, browserAnnotations: takenAnnotations, fileComments: takenFileComments, debugContext: takenDebug, files: held, sentMs: Date.now(), sessionId: before.activeSessionId, afterSeq: before.timeline.lastSeq };
     keepSent(message);
+    const others = fanOut?.take();
     const sent = await dispatch(text, attachments, message);
+    if (others?.(sent, message.sessionId, text, attachments)) keepSent(null); // Escape cannot take it back from several agents.
     if (!sent) {
       // It never reached the agent: the words, quotes, annotations, and files come back, in
       // a new thread's draft and in an open thread alike.
@@ -955,6 +958,7 @@ export function ThreadComposer({
                   void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model });
                 }
               }} />
+            {fanOut?.add}
             <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated
               onPick={(effort) => void pick({ effort })} onPickSpeed={(speed) => void pick({ speed })} />
             <AccessPicker provider={provider} draft={draft} separated

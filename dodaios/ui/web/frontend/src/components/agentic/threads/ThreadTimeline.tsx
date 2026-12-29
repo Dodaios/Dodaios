@@ -1,4 +1,3 @@
-import { TurnActivities } from "@/components/agentchat/TurnActivities";
 import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
@@ -23,6 +22,7 @@ import { OutboundDraftCard } from "@/components/agentchat/actionCard/OutboundDra
 import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
 import { SentFiles } from "./ThreadSentFiles";
 import { userAttachments } from "@/components/agentchat/userAttachment";
+import { NetworkResumeLine } from "@/components/agentchat/NetworkResumeLine";
 import { ClearedLine, ContinuedLine, filterThreadTimelineItems, networkWorkLog, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { ImageActivityStrip, useImageActivity } from "@/components/agentchat/ImageActivityStrip";
@@ -39,7 +39,7 @@ import { PetMark } from "@/components/pets/PetMark";
 import { formatTokens, inputTokens, outputTokens } from "@/components/agentchat/toolView";
 import { answerText, buildThreadRows, foldFinished, isFailed, isSteerRow, joinStretches, thoughtGist, type Stretch, type StretchItem, type ThreadRow } from "./threadWork";
 import { flattenMarks } from "@/lib/plainMarks";
-import { CurrentSubagents, OpenSubagent, SubagentRun } from "./ThreadSubagents";
+import { CurrentSubagents, SubagentRun } from "./ThreadSubagents";
 import { listSubagents } from "./subagents";
 import { useSideFileStore } from "@/store/sideFile";
 import { prefetchBesideFile } from "@/components/agentic/sidePanel/file/sideFileWorkspace";
@@ -913,9 +913,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     () => work.filter((row) => row.kind !== "agent" && !isSteerRow(row) && !waiting.includes(row)),
     [work, waiting],
   );
-  const openAgent = useContext(OpenSubagent);
   const waitingOn = running ? turn.waitingOn ?? [] : [];
-  const { offline, extraRows } = networkWorkLog(turn.networkNotices, extras);
+  const { offline, extraRows } = networkWorkLog(running, turn.networkNotices, extras);
   // A turn that only compacted the conversation (`/compact`): its line is the whole turn.
   const onlyCompaction = turn.blocks.length > 0 && turn.blocks.every(isCompaction);
   const folded = !running && !onlyCompaction && (foldedWork.length > 0 || extraRows.length > 0);
@@ -998,6 +997,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
       {images.strip}
       {textRows.map(renderRow)}
       {draftCards}
+      {offline && <NetworkResumeLine item={offline} />}
       {!running && <>
         <ActionLinkCards turn={turn} />
         <TurnFailed turn={turn} sessionId={sessionId} newest={false} />
@@ -1042,9 +1042,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {draftCards}
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
     {images.strip}
-    <TurnActivities turn={turn} sessionId={sessionId} offline={offline} onOpenAgent={openAgent ?? undefined} />
     {running
-      ? offline ? null : waitingOn.length > 0
+      ? offline ? <NetworkResumeLine item={offline} /> : waitingOn.length > 0
         ? <BackgroundWait tasks={waitingOn} since={turn.startedMs} />
         : turn.blocks.length === 0 && (turn.setup?.length ?? 0) > 0
         ? <SetupLine steps={turn.setup!} since={turn.startedMs} />
@@ -1128,7 +1127,7 @@ const FailedQueuedBubble = memo(function FailedQueuedBubble({ item }: { item: No
 
 /** One item of the conversation, drawn by its kind. */
 const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisabled, revertDisabled, canForkWorktree, isEarlierTurn }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans" | "onFork" | "forkDisabled" | "revertDisabled" | "canForkWorktree" | "isEarlierTurn">) {
-  if (item.type === "user") return item.origin === "background" ? <ContinuedLine /> : <UserBubble item={item} />;
+  if (item.type === "user") return item.afterLimit ? <ContinuedLine /> : <UserBubble item={item} />;
   if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} revertDisabled={revertDisabled} canForkWorktree={canForkWorktree} isEarlierTurn={isEarlierTurn} />;
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
