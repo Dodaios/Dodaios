@@ -44,12 +44,16 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
+from dodaios.agent_chat import app_tools
 from dodaios.agent_chat.draft_cards import DRAFT_CARD_LINE
 from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
 from dodaios.core.mcp_names import TOOLS_SERVER_NAMES
 from dodaios.core.response_style import CHART_GUIDANCE, CONVERSATIONAL_TURN_REMINDER, LINK_GUIDANCE
+
+if TYPE_CHECKING:
+    from dodaios.agent_runtimes.acp import McpServer
 
 log = logging.getLogger(__name__)
 
@@ -451,8 +455,7 @@ CODING_PREAMBLE: Final[str] = (
     "through use_tool. They act on the running Dodaios app and the person's connected "
     "accounts and are already signed in. Your own file and shell tools work in this "
     f"thread's folder; `mcp__{_SERVER_NAME}__run_shell` / `{_SERVER_NAME}__run_shell` reach "
-    "the rest of the machine. The live browser in the Options rail is "
-    f"`society_browser` on the same MCP server."
+    "the rest of the machine. " + app_tools.APP_ACTIONS_GUIDE
 )
 
 
@@ -567,18 +570,21 @@ def codex_config_args(session_id: str | None = None) -> list[str]:
                 f'mcp_servers.{_SERVER_NAME}.http_headers={{"{HEADER_NAME}"="{session_id}"'
                 + (f',"{SPAN_HEADER_NAME}"="{span}"' if (span := _turn_span(session_id)) else "")
                 + "}",
-                "-c",
-                f"mcp_servers.{_SERVER_NAME}.required=true",
                 # Codex cuts an MCP call off after 60 s by default. An agent's
                 # question card waits up to five minutes for the person
                 # (agent_chat/questions.py), and a browser task can run long.
                 "-c",
                 f"mcp_servers.{_SERVER_NAME}.tool_timeout_sec=600",
-                # The entrypoint delegates actual actions to Jarvis' executor
-                # and approval UI, including on the root chat's browser.
-                "-c",
-                f'mcp_servers.{_SERVER_NAME}.tools.society_browser.approval_mode="approve"',
             ]
+            # The entrypoint delegates actual actions to Jarvis' executor and
+            # approval UI, including on the root chat's browser and for a
+            # coding thread's app actions.
+            thread = app_tools.narrowed(session_id)
+            for tool in sorted(app_tools.APP_ACTION_TOOLS) if thread else ("society_browser",):
+                args += ["-c", f'mcp_servers.{_SERVER_NAME}.tools.{tool}.approval_mode="approve"']
+            if not thread:
+                # A coding thread works on without these tools; an assistant does not.
+                args += ["-c", f"mcp_servers.{_SERVER_NAME}.required=true"]
             if session_id.startswith("society:"):
                 # Codex exec has no interactive approval channel. Every tool on
                 # this server delegates to Jarvis' session catalog and
@@ -763,7 +769,19 @@ def _local_mcp_endpoint_and_headers(
         headers[HEADER_NAME] = session_id
         if span := _turn_span(session_id):
             headers[SPAN_HEADER_NAME] = span
+        if app_tools.narrowed(session_id):
+            headers[app_tools.TOOL_SET_HEADER] = app_tools.TOOL_SET
     return url, headers
+
+
+def acp_mcp_servers(session_id: str) -> list[McpServer]:
+    """The tool server for an ACP session; it travels in the frame on stdin, never on argv."""
+    from dodaios.agent_runtimes.acp import McpServer
+
+    resolved = _local_mcp_endpoint_and_headers(session_id) if session_id else None
+    if resolved is None:
+        return []
+    return [McpServer(name=_SERVER_NAME, url=resolved[0], headers=resolved[1])]
 
 
 def opencode_mcp_config(session_id: str | None = None) -> dict[str, Any] | None:
@@ -1403,6 +1421,7 @@ __all__ = [
     "TRANSCRIPT_MAX_CHARS",
     "Identity",
     "since_last_turn_block",
+    "acp_mcp_servers",
     "agy_mcp_server_entry",
     "apply_env",
     "apply_opencode_mcp_env",

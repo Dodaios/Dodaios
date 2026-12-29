@@ -31,7 +31,9 @@ def _ts_type(schema: dict[str, Any], defs: dict[str, Any]) -> str:
     if "const" in schema:
         return json.dumps(schema["const"])
     if "enum" in schema:
-        return " | ".join(json.dumps(v) for v in schema["enum"])
+        # Sorted: ``typing`` caches ``Literal["a", "b"] | None`` by value, so the order is
+        # that of whichever module was imported first.
+        return " | ".join(sorted(json.dumps(v) for v in schema["enum"]))
     if "anyOf" in schema:
         parts = [_ts_type(sub, defs) for sub in schema["anyOf"]]
         deduped = list(dict.fromkeys(parts))
@@ -114,6 +116,7 @@ def collect_contract_models() -> list[tuple[str, type[BaseModel]]]:
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
     from dodaios.channels import ws_schema
+    from dodaios.ui.web import ui_command_routes
 
     return [
         ("WSEventEnvelopeContract", ws_schema.WSEventEnvelope),
@@ -121,6 +124,8 @@ def collect_contract_models() -> list[tuple[str, type[BaseModel]]]:
         ("WSAudioLevelContract", ws_schema.WSAudioLevel),
         ("WSMessageInContract", ws_schema.WSMessageIn),
         ("WSCommandContract", ws_schema.WSCommand),
+        ("UiOpenContract", ui_command_routes.UiOpenBody),
+        ("UiLayoutContract", ui_command_routes.UiLayoutBody),
     ]
 
 

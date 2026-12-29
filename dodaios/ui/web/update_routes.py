@@ -1414,7 +1414,7 @@ async def _apply_frozen(
 # --------------------------------------------------------------------------- #
 # Routes
 # --------------------------------------------------------------------------- #
-@router.get("/status")
+@router.get("/status", summary="Check for an app update")
 async def update_status(force: bool = False) -> dict[str, object]:
     """Report whether a newer published version is available.
 
@@ -1513,7 +1513,7 @@ async def update_progress() -> dict[str, object]:
     return _progress.snapshot()
 
 
-@router.post("/apply", openapi_extra={"x-jarvis-dangerous": True})
+@router.post("/apply", summary="Install the app update", openapi_extra={"x-jarvis-dangerous": True})
 async def update_apply(request: Request, force: bool = False) -> dict[str, object]:
     """Prepare the latest version and report progress while doing it.
 

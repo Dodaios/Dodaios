@@ -258,7 +258,7 @@ async def enable_mcp(name: str, request: Request) -> dict[str, Any]:
     return {"ok": True, "name": name, "enabled": True, "started": True}
 
 
-@router.post("/{name}/disable")
+@router.post("/{name}/disable", summary="Turn an MCP server off")
 async def disable_mcp(name: str, request: Request) -> dict[str, Any]:
     registry = _get_registry(request)
     if registry is None:
@@ -282,7 +282,7 @@ async def disable_mcp(name: str, request: Request) -> dict[str, Any]:
     return {"ok": True, "name": name, "enabled": False, "stopped": True}
 
 
-@router.post("/{name}/start")
+@router.post("/{name}/start", summary="Start an MCP server now")
 async def start_mcp(name: str, request: Request) -> dict[str, Any]:
     registry = _get_registry(request)
     if registry is None:
@@ -309,7 +309,7 @@ async def start_mcp(name: str, request: Request) -> dict[str, Any]:
     }
 
 
-@router.post("/{name}/stop")
+@router.post("/{name}/stop", summary="Stop a running MCP server until it is started again")
 async def stop_mcp(name: str, request: Request) -> dict[str, Any]:
     registry = _get_registry(request)
     if registry is None:

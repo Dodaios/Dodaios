@@ -19,7 +19,7 @@ the roster a client reads normally holds the assistant alone.
 
 | URL | What it offers | For whom |
 |---|---|---|
-| `/api/control/mcp` | Dodaios' **tools** — `open-app`, `google-calendar`, `memory-search` and other registered tools | a session Dodaios itself spawned, reaching back in |
+| `/api/control/mcp` | Dodaios' **tools** — `open-app`, `google-calendar`, `memory-search` and other registered tools; only `find-app-action` and `run-app-action` with the header `X-Jarvis-Tool-Set: app-actions` | a session Dodaios itself spawned, reaching back in |
 | `/api/control/mcp/agents` | the **ecosystem** — roster, board, rooms, assignments, approvals | any client holding the control key |
 
 Both are Streamable HTTP, both authenticate with the Control API's bearer key,

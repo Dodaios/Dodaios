@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness, speed_access
+from dodaios.agent_chat import app_tools, dodaios_harness, speed_access
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.approval_bridge import approval_ref
 from dodaios.agent_chat.effort import (
@@ -419,6 +419,7 @@ async def _run_cli_once(
             root, model_ladder = await prepare_turn_model(
                 runner, session, placement, handle, ollama
             )
+            planned_prompt = app_tools.with_guide(handle, planned_prompt, runner, resume)
             plan: CliPlan
             if planner is None:
                 from dodaios.agent_chat.runner_acp import plan_runtime_turn
@@ -496,6 +497,7 @@ async def _run_cli_once(
                     # A thread an agent opened takes work orders: the rules for them.
                     standing.tell_claude_code(plan.argv, handle)
                 await asyncio.to_thread(_carry_thread_conversation, runner, resume, plan.env)
+            app_tools.tell_child(plan.env, runner)
             apply_child_env_drops(session.session_id, plan.env)
             if root:
                 from dodaios.agent_chat.ollama_coding import bind_plan
@@ -1167,7 +1169,7 @@ async def _drive_cli(
             if bridge is not None and subtype == "can_use_tool":
                 # A Jarvis tool the CLI just asked about will hit the executor's
                 # own gate over MCP in a moment; the person has answered once.
-                bridge.note_cli_approval(chat_ref, tool_name)
+                bridge.note_cli_approval(chat_ref, tool_name, req.get("input"))
             if tool_name == "ExitPlanMode":
                 build = await _leave_plan_mode()
                 if build:
@@ -1399,7 +1401,7 @@ async def _drive_cli(
             if decision in {"allow", "allow_always"} and bridge is not None:
                 # A Jarvis tool the runtime just asked about reaches the
                 # executor's own gate over MCP next; the person answered once.
-                bridge.note_cli_approval(chat_ref, name)
+                bridge.note_cli_approval(chat_ref, name, args)
             return str(decision)
 
     from dodaios.agent_chat.runner_cli.turn import ReplayAcpIO, replay_hosted_object

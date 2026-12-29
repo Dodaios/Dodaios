@@ -8,12 +8,18 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 __all__ = [
+    "FIND_TOOL",
+    "RUN_TOOL",
     "ActionEntry",
     "build_catalog",
     "default_tier",
     "is_excluded",
     "live_catalog",
 ]
+
+#: The two tools that search this catalog and run one entry (``plugins/tool/app_action.py``).
+FIND_TOOL: Final[str] = "find-app-action"
+RUN_TOOL: Final[str] = "run-app-action"
 
 _METHODS: Final[tuple[str, ...]] = ("get", "post", "put", "patch", "delete")
 
@@ -25,7 +31,12 @@ _METHODS: Final[tuple[str, ...]] = ("get", "post", "put", "patch", "delete")
 #: mission's paid-use approval (dodaios/missions/capacity.py) — and the
 #: self-building loop's limits and its kill switch (docs/self-build.md, rule 3;
 #: undo and reads stay reachable) — and the person's locks on what the assistant learned
-#: (docs/self-improvement.md): only the person locks.
+#: (docs/self-improvement.md): only the person locks — and what stands for the
+#: person's click: sending a draft card, which goes out as approved by them, and the
+#: control-plane call, which runs the project scripts left out above under another path —
+#: and what only the person may say yes to: lifting their stop on everything, the terms,
+#: a policy that acts alone. Last, the chats and chat groups of features the app no longer
+#: shows: a search for the sidebar's chats found those and changed nothing anyone sees.
 _EXCLUDED: Final[re.Pattern[str]] = re.compile(
     r"(secret|api-?keys?|/keys?(/|$)|install-key|host-key|use-key|token|password|"
     r"credential|oauth|/auth(/|$)|login|signin|sign-in|signout|sign-out|"
@@ -41,8 +52,12 @@ _EXCLUDED: Final[re.Pattern[str]] = re.compile(
     r"^/api/settings/(?:browser-login|approval-modes|autostart|system-prompt|"
     r"agent-instructions|agent-briefs)(?:/|$)|"
     r"^/api/society/approval-mode$|^/api/soul/|"
-    r"^/api/agentic-ide/git/project-scripts/|"
+    r"^/api/agentic-ide/(?:git/project-scripts/|control-plane/call$)|"
+    r"^/api/agent-chat/sessions/[^/]+/drafts/|"
     r"^/api/agentic-ide/workspaces/[^/]+/outside-files(?:/|$)|"
+    r"^/api/trust/resume-everything$|^/api/onboarding/accept-terms$|"
+    r"^/api/agent-chat/lead/triggers/policies/[^/]+/promote$|"
+    r"^/api/society/chat-groups(?:/|$)|^/api/chat-library/projects/[^/]+/chats(?:/|$)|"
     r"^/api/browser-profile/)",
     re.IGNORECASE,
 )
@@ -52,9 +67,10 @@ _SCHEMA_KEYS: Final[tuple[str, ...]] = ("type", "enum", "items", "properties", "
 #: A field that carries a credential, wherever the URL does not say so: a
 #: webhook route returned its token and a computer route took a password, and
 #: both were offered to the model (AP-2). Matched on whole field names, so
-#: usage counters such as ``tokens_in`` or ``max_tokens`` stay reachable.
+#: usage counters such as ``tokens_in`` or ``max_tokens`` stay reachable. So does a
+#: ``has_credential``: it says whether one is stored, never which.
 _SECRET_FIELD: Final[re.Pattern[str]] = re.compile(
-    r"^(?:\w+_)?(?:secret|secrets|secret_keys|token|password|passphrase|private_key|"
+    r"^(?!has_)(?:\w+_)?(?:secret|secrets|secret_keys|token|password|passphrase|private_key|"
     r"api_key|client_secret|credential|credentials|pat|header_name)$",
     re.IGNORECASE,
 )
@@ -67,6 +83,12 @@ _PERMISSION_FIELD: Final[re.Pattern[str]] = re.compile(
     r"grants|ceiling|permission_ceiling|decision|app_mode|agent_mode|"
     r"confirm_reversibles|build_mode|custom_whitelist)$",
     re.IGNORECASE,
+)
+
+#: Text put into a chat arrives there as the person's own words, starts a turn and
+#: carries their authority, so writing or rewording such a message asks first.
+_SPEAKS_AS_PERSON: Final[re.Pattern[str]] = re.compile(
+    r"^/api/agent-chat/sessions/[^/]+/(?:messages|queue/[^/]+)$"
 )
 
 
@@ -177,6 +199,8 @@ def _dangerous(
     method: str, path: str, operation: dict[str, Any], components: dict[str, Any] | None = None
 ) -> bool:
     if operation.get("x-jarvis-dangerous"):
+        return True
+    if method != "GET" and _SPEAKS_AS_PERSON.match(path):
         return True
     if method in {"POST", "PUT", "PATCH"}:
         body, _ = _json_schemas(operation)

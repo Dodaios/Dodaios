@@ -108,10 +108,10 @@ def list_thread_groups(
 @router.post(
     "/thread-groups",
     status_code=201,
-    summary="Create a chat group in a project and put chats in it",
+    summary="Group chats: create a chat group with chats in it",
 )
 def create_thread_group(body: CreateThreadGroupBody, request: Request) -> dict[str, Any]:
-    """Bundle chats of one task under a name in the sidebar. No folder is created."""
+    """It bundles them under a name in the sidebar. No folder is created."""
     project_id = _project_for(request, body)
     try:
         group = _groups(request).create(

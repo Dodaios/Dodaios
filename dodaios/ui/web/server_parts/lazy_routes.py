@@ -324,6 +324,11 @@ _FIRST_PAINT_MODULES: tuple[tuple[str, str], ...] = (
 # prefixes listed strictly ahead of broader prefixes).
 _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
     _GroupSpec(
+        "ui-command",
+        ("/api/ui/open", "/api/ui/layout"),
+        (("dodaios.ui.web.ui_command_routes", "router"),),
+    ),
+    _GroupSpec(
         "frontier", ("/api/frontier",), (("dodaios.ui.web.frontier_routes", "router"),), priority=1
     ),
     _GroupSpec(

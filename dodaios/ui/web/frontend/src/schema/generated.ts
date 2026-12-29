@@ -23,13 +23,37 @@ export interface WSAudioLevelContract {
 
 export interface WSMessageInContract {
   type?: "message";
-  kind?: "text" | "voice" | "system" | "action";
+  kind?: "action" | "system" | "text" | "voice";
   content: string;
   metadata?: Record<string, unknown> | null;
 }
 
 export interface WSCommandContract {
   type?: "command";
-  action: "ping" | "test_event" | "terminal.spawn" | "terminal.input" | "terminal.resize" | "terminal.close" | "stt_dictate" | "dictation_delivery" | "mission.inject";
+  action: "dictation_delivery" | "mission.inject" | "ping" | "stt_dictate" | "terminal.close" | "terminal.input" | "terminal.resize" | "terminal.spawn" | "test_event";
   payload?: Record<string, unknown>;
+}
+
+export interface UiOpenContract {
+  page?: "agent-instructions" | "agentic-ide" | "agentic-ide-classic" | "agents" | "apikeys" | "appshots" | "board" | "chat-workspace" | "chats" | "cli-test-hub" | "clis" | "code-review" | "computers" | "costs" | "designs" | "dictation" | "dictionary" | "docs" | "factory" | "feedback" | "folio" | "languages" | "learning-book" | "marketplace" | "mcps" | "memory" | "notifications" | "phone" | "plugins" | "profile" | "self-build" | "self-improvement" | "sessions" | "settings" | "shortcuts" | "skills" | "socials" | "taskbar" | "telephony" | "telephony-setup" | "trust" | "visualization" | "voice-api-keys" | "voice-language" | "voice-shortcuts" | null;
+  chat?: string | null;
+  workspace?: string | null;
+  settings?: "app" | "audio-devices" | "languages" | "voice" | "volume" | "wake-word" | null;
+  file?: string | null;
+  new_chat_in?: string | null;
+  beside?: boolean;
+}
+
+export interface UiLayoutContract {
+  sidebar?: "hidden" | "shown" | null;
+  fold?: Array<string> | null;
+  unfold?: Array<string> | null;
+  side_panel?: "agents" | "browser" | "changes" | "chat" | "closed" | "debug" | "files" | "git" | "pull-request" | "resources" | "search" | "skills" | "subscriptions" | null;
+  side_panel_size?: "full" | "normal" | null;
+  ide_view?: "chat" | "grid" | null;
+  terminal_drawer?: "hidden" | "shown" | null;
+  thread_overview?: "hidden" | "shown" | null;
+  assistant_panel?: "hidden" | "shown" | null;
+  pages?: "columns-2" | "columns-3" | "grid-4" | "main-stack" | "rows-2" | "single" | "stack-main" | null;
+  zoom_percent?: number | null;
 }

@@ -303,6 +303,7 @@ def _join_group(svc: Any, group_id: str, session: Any) -> None:
     },
 )
 def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
+    """Start a new chat or a new coding thread."""
     svc = _r._service(request)
     if body.account_id:
         from dodaios import agent_accounts

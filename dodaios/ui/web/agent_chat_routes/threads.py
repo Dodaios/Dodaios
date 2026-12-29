@@ -670,7 +670,10 @@ def _check_session_edit(svc: Any, session_id: str, existing: Any) -> None:
         raise HTTPException(status_code=409, detail="Agent chat is working")
 
 
-@router.patch("/sessions/{session_id}")
+@router.patch(
+    "/sessions/{session_id}",
+    summary="Switch a chat's model, reasoning effort, speed, folder or access mode",
+)
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
 ) -> dict[str, Any]:
@@ -799,7 +802,7 @@ async def patch_session(
     return d
 
 
-@router.delete("/sessions/{session_id}")
+@router.delete("/sessions/{session_id}", summary="Delete a chat for good")
 async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
     svc = await _r._async_service(request)
     if svc.store.handoffs.get(session_id):
@@ -848,7 +851,7 @@ def _message_dispatch_kwargs(body: MessageBody) -> dict[str, Any]:
     return kwargs
 
 
-@router.post("/sessions/{session_id}/messages", status_code=202)
+@router.post("/sessions/{session_id}/messages", summary="Send a message to a chat", status_code=202)
 async def post_message(session_id: str, body: MessageBody, request: Request) -> dict[str, Any]:
     from dodaios.tasks.calendar import calendar_zone
     from dodaios.tasks.context import client_timezone

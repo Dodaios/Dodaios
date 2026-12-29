@@ -82,7 +82,7 @@ def mark_thread(session_id: str, body: ThreadMarksBody, request: Request) -> dic
     return _marks(request).read()
 
 
-@router.put("/thread-order", summary="Put a project's chats in an order by hand")
+@router.put("/thread-order", summary="Reorder a project's chats by hand")
 def order_threads(body: ThreadOrderBody, request: Request) -> dict[str, Any]:
     """The sidebar keeps it until a chat gets a new message, which moves that chat up."""
     _marks(request).set_order(body.project_id, body.session_ids)

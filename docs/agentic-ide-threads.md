@@ -653,6 +653,41 @@ the plan only: the CLI's own suggestion to switch the session to another
 mode is not kept. No card switches a session to "Bypass permissions"; only
 the pill does.
 
+### Changing the app from a thread
+
+Asked in a thread, a coding agent changes the app itself: it pins, renames or
+archives a chat, groups chats in the sidebar, changes the theme or a setting.
+It searches the app's actions (`find-app-action`) and runs one
+(`run-app-action`). Every call runs through the app's own gate, so the
+person's choice per action, the risk tier and the audit log apply, and an
+action that asks first shows its card in this thread. `this_chat` stands for
+the id of the chat the call comes from.
+
+The route differs per runner where the CLI leaves no choice
+(`ROUTES` in `dodaios/agent_chat/app_tools.py`; a test fails when a runner has
+none):
+
+| Runner | Route |
+|---|---|
+| `claude-cli`, `glm-cli`, `codex-cli` | The app's tool server, in the turn's own MCP config. |
+| `opencode-cli`, `kimi-cli` | The same, through an environment variable or a private file removed after the turn. Only the two tools are offered: the whole set would cost about 22,000 tokens on every turn. |
+| `agy-cli`, `devin-cli` | The same, handed over when the ACP session opens, if the agent takes HTTP tool servers. |
+| `grok-cli`, `cursor-cli`, `dsh-cli`, `custom-cli` | `dodaios actions find` and `dodaios actions run` in the agent's own shell, when the `dodaios` command is on the PATH. Nothing is written into the project folder. |
+| API and local models | The runner's own tool loop. |
+
+`runner_cli.turn.app_actions_bound` names the thread to the tools and arms its
+approval card in one step, and does so again when the app picks a running turn
+up after a restart. The thread's access mode decides who is asked: Plan refuses
+every app action, the top mode asks nothing except what always asks
+([risky-actions.md](risky-actions.md)), every other mode shows a card for an
+`ask` action. This holds for all of the app's tools a thread can reach, not only
+for these two.
+
+Left out: a thread on another computer and one in a vendor's cloud, which
+cannot reach this app's tool server and are not told about the tools. Terminal
+panes, society agents, mission workers, Hermes and OpenClaw do not have them on
+purpose (ADR-0011).
+
 ### Reviewing a plan
 
 **Open plan** on a plan card opens the plan in a large window

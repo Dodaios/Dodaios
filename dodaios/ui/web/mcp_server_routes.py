@@ -148,6 +148,11 @@ def session_ref(scope: dict[str, Any]) -> str | None:
     return None
 
 
+#: A coding thread's CLI that is offered the two app-action tools only
+#: (``agent_chat.app_tools.TOOL_SET_HEADER``). Any other value changes nothing.
+_TOOL_SET = (b"x-jarvis-tool-set", b"app-actions")
+
+
 _SPAN_HEADER = b"x-jarvis-span"
 
 
@@ -378,15 +383,19 @@ def build_mcp_asgi_app() -> Any:
         # the context, and the tool server reads it when it builds the
         # executor's approval surface (dodaios_tools_server.approval_snapshot).
         from dodaios.core.chat_turn import mcp_span_ref
-        from dodaios.mcp.dodaios_tools_server import CHAT_SESSION_REF
+        from dodaios.mcp.dodaios_tools_server import APP_ACTIONS_ONLY, CHAT_SESSION_REF
 
         chat_session = session_ref(scope)
         await _ensure_hosted_turn_reattached(scope, chat_session)
         token = CHAT_SESSION_REF.set(chat_session)
         span_token = mcp_span_ref.set(span_ref(scope))
+        only_token = APP_ACTIONS_ONLY.set(
+            any((name, value) == _TOOL_SET for name, value in scope.get("headers") or ())
+        )
         try:
             await manager.handle_request(scope, receive, send)
         finally:
+            APP_ACTIONS_ONLY.reset(only_token)
             mcp_span_ref.reset(span_token)
             CHAT_SESSION_REF.reset(token)
 

@@ -7,6 +7,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from dodaios.agent_chat import service as _s
+from dodaios.agent_chat.approval_bridge import action_title, approval_key
 from dodaios.agent_chat.plan_review import PlanReview
 
 if TYPE_CHECKING:
@@ -38,13 +39,14 @@ class ApprovalsMixin(_HostBase):
             # (approval_defer.py): their click, given earlier, answers it.
             return "allow"
         limited = before_execute(name, args).needs_person
+        key = approval_key(name, args)
         if not limited:
             # The same tool call asked again after a restart answers on the card
             # the person already sees (_hold_unanswered_approvals).
             if self._narrow_allows(session_id, name, args):
                 # The person's own narrow rule from an earlier card covers this call.
                 return "allow"
-            if name in self._tool_always.get(session_id, ()):
+            if key in self._tool_always.get(session_id, ()):
                 return "allow"
             if self._standing_rule_allows(session_id, name, args):
                 return "allow"
@@ -186,14 +188,14 @@ class ApprovalsMixin(_HostBase):
                 # A society chat whose tool no agent rule governs (a runtime's
                 # own Edit or Bash) stops asking for that one tool, never for
                 # the whole chat.
-                self._always_allowed.setdefault(session_id, set()).add(name)
+                self._always_allowed.setdefault(session_id, set()).add(key)
             elif session is not None and _s.session_runner(session) not in (
                 "claude-cli",
                 "glm-cli",
             ):
                 # "Always allow" stops asking for this tool, as in a terminal;
                 # the thread's access mode stays what the person picked.
-                self._tool_always.setdefault(session_id, set()).add(name)
+                self._tool_always.setdefault(session_id, set()).add(key)
             # Claude Code: the runner hands the CLI the rule it offered
             # (:meth:`cli_session_rules`); nothing else changes.
         return decision
@@ -395,6 +397,9 @@ class ApprovalsMixin(_HostBase):
 
                 agent_rule = card_rule(name, args or {})
             rule = rule_offer(surface, name, args or {}, agent_rule)
+            if title := action_title(name, args or {}):
+                # "Always allow" on an app action covers that action, on every surface.
+                rule = {**rule, "chat": "tool", "app": title}
             cwd = str(session.cwd or "") if session is not None else ""
             return describe_call(name, args, summary, cwd=cwd, rule=rule)
         except Exception:  # noqa: BLE001 — the card still asks with its name and summary
@@ -442,9 +447,10 @@ class ApprovalsMixin(_HostBase):
         elif (
             scope == "chat" and kind == "always_allow" and session.surface in ("society", "jarvis")
         ):
-            bare = _bare(name)
+            bare = _bare(approval_key(name, args))
             self._always_allowed.setdefault(session.session_id, set()).add(bare)
-            rule = {"kind": kind, "pattern": bare, "app": app_label(bare), "verb": ""}
+            app = action_title(name, args) or app_label(bare)
+            rule = {"kind": kind, "pattern": bare, "app": app, "verb": ""}
         if rule is None:
             return None
         if scope == "chat" and kind == "always_allow":
@@ -510,10 +516,11 @@ class ApprovalsMixin(_HostBase):
                     label=str(rule.get("target") or target),
                     app=str(rule.get("app") or ""),
                 )
+            bare = _bare(approval_key(name, args))
             return trust_rules().add(
-                tool=_bare(name),
+                tool=bare,
                 kind="tool",
-                label=str(rule.get("app") or _bare(name)),
+                label=str(rule.get("app") or bare),
                 app=str(rule.get("app") or ""),
             )
         except Exception:  # noqa: BLE001 — the chat still remembers for this run
@@ -529,7 +536,8 @@ class ApprovalsMixin(_HostBase):
         session = self.store.get_session(session_id)
         cwd = str(session.cwd or "") if session is not None else ""
         try:
-            return trust_rules().allows(name, args or {}, cwd=cwd) is not None
+            key = approval_key(name, args)
+            return trust_rules().allows(key, args or {}, cwd=cwd) is not None
         except Exception:  # noqa: BLE001 — no match: the card asks as usual
             _s.log.warning("agent chat: standing rule check failed for %s", name, exc_info=True)
             return False
