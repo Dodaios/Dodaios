@@ -835,12 +835,12 @@ describe("a run in review", () => {
     setUiLanguage("de");
     await loadLocaleChunk("folio");
     try {
-      expect(translate("folio.source.bet")).toBe("aus einer Wette, die du entschieden hast");
+      expect(translate("folio.source.bet")).toBe("aus einer Wette, die du entschieden hast"); // i18n-allow: the German catalog under test
       renderView();
       await screen.findByTestId("folio-project");
       fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
       const run = within(openRow("review:r-units")).getByTestId("folio-run-review");
-      expect(within(run).getByTestId("folio-never-merged").textContent).toBe("Ein Prototyp wird nie gemergt.");
+      expect(within(run).getByTestId("folio-never-merged").textContent).toBe("Ein Prototyp wird nie gemergt."); // i18n-allow: the German catalog under test
       expect(run.textContent).not.toContain("bet_prototype_never_merges");
     } finally {
       setUiLanguage("en");

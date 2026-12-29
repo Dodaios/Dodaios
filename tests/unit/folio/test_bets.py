@@ -8,6 +8,8 @@ nothing reaches the network.
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import json
 import sqlite3
 from pathlib import Path
@@ -584,22 +586,15 @@ def test_a_discovery_round_counts_against_the_bets_share(store: FolioStore) -> N
     assert shown["total"] == 10 and not shown["too_few"]
 
 
-def test_the_discovery_round_asks_the_bets_share_once_it_exists() -> None:
+def test_no_discovery_round_is_due_on_a_bets_share_of_zero(store: FolioStore) -> None:
     """The discovery round of #2358 (``opportunities.py``) is not on this branch. Whichever of
-    the two lands second wires it to ``may_discover`` and ``note_discovery``: from the moment
-    the round is here, this fails until it asks the bets share and counts itself."""
-    folio = Path(bets.__file__).parent
-    if not (folio / "opportunities.py").exists():
+    the two lands second wires the round's gate to ``bets.may_discover``: from the moment the
+    round is here, this fails until a bets share of zero holds it back."""
+    if importlib.util.find_spec("dodaios.folio.opportunities") is None:
         return
-    callers = {
-        call: [
-            path.name
-            for path in folio.glob("*.py")
-            if path.name != "bets.py" and f"{call}(" in path.read_text(encoding="utf-8")
-        ]
-        for call in ("may_discover", "note_discovery")
-    }
-    assert all(callers.values()), f"a discovery round runs without the bets share: {callers}"
+    opportunities = importlib.import_module("dodaios.folio.opportunities")
+    bets.set_shares(store, PROJECT, {"upkeep": 90, "improvement": 10, "bets": 0})
+    assert not opportunities.due(store, PROJECT, bets.now_ms())
 
 
 def test_a_tie_between_shares_goes_to_upkeep_then_improvement(store: FolioStore) -> None:

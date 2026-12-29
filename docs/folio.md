@@ -842,7 +842,8 @@ nothing.
   holds a discovery round to the bets share: `bets.draft`, `bets.may_discover`
   and `bets.note_discovery` exist for the discovery round (#2358), which does
   not call them yet. Until it does, a bets share of 0 stops no round; once its
-  module is in, `test_bets.py` fails until the round asks them.
+  module is in, `test_bets.py` fails until a bets share of 0 holds its round
+  back.
 
 - Work across several repositories in one run (level 4 work is proposed, and
   always waits for the person).
