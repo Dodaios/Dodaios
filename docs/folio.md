@@ -616,17 +616,23 @@ research uses (`investigate.answer`): a subscription or a local model, never a
 per-token key. It reads four kinds of file from git at one fixed revision,
 never from the checkout: the README at the root, the docs index
 (`docs/README.md` or `docs/index.md`), the newest 12 decision records (a
-folder `adr`, `adrs` or `decisions`), and the agent instruction files the
-brief knows. Only regular tracked files are read, by their blob. The files are
-data in the call and cannot change its rules.
+folder `adr`, `adrs` or `decisions`, at most three folders deep), and the
+agent instruction files the brief knows; of two READMEs or docs indexes the
+Markdown one. Only regular tracked text files (Markdown, reStructuredText or
+plain text) are read, by their blob: no symlink. A branch without a commit
+gets no draft, and neither does a project Folio holds as not a repository or
+as having no commit, until it reads the library again. The files are data in
+the call and cannot change its rules.
 
 **The evidence rule** is the learning notebook's: every drafted line names a
 file and quotes a passage of 12 characters or more, and Python looks that
 passage up in the part of that file the model was shown (whitespace and letter
-case aside). A line whose passage is not there is dropped (`grounded`). The
-page says how many lines were kept, as "x of n", and which kinds of file were
-not found. A project with none of the four gets a draft without lines that
-says so, and no model is asked.
+case aside). A line whose passage is not there is dropped (`grounded`). A
+draft keeps at most 6 lines a list and each sentence once; of a model that
+writes more, Python looks at the first 12 entries a list. The page says how
+many of the sentences it looked at were kept, as "x of n", and which kinds of
+file were not found. A project with none of the four gets a draft without
+lines that says so, and no model is asked.
 
 **In force.** Nothing is in force until the person confirms it at the app's
 window. `charter.in_force(path, project)` is the one reading the rest of Folio
@@ -639,14 +645,24 @@ without a charter.
 their own; their lines need no quote. Each change leaves a version that waits
 for their confirmation, also on a confirmed charter, which stays in force
 until then. A later draft keeps the person's lines, does not bring back a
-drafted line they removed, and leaves out a drafted line that rests on the
-passage of a line they reworded. An edit and a confirmation carry the stamp of
-what the person read; a charter that moved since is not touched. Every line
+drafted line they removed (in its own list, whatever passage the model quotes
+for it), and leaves out a drafted line that says what a line they kept says or
+rests on the passage of a line they reworded. Only drafted lines the person
+removed are remembered; a line of their own they removed may be drafted later.
+An edit and a confirmation carry the stamp of what the person read; a charter
+that moved since is not touched. Every version gets a stamp of its own, later
+than the one before, also when the clock repeats a millisecond or steps back,
+so a page that still shows an earlier version cannot confirm or change a later
+one. Every line
 carries the time it got its present words (`at_ms`: when the draft was made,
 for a drafted line; when the edit was made, for a line the person wrote or
-reworded in it), and the page says when what waits was made (`changed_ms`)
-and when the charter was confirmed (`confirmed_ms`). These times are read from
-the clock. The page sends every line with each change, so an edit gives its
+reworded in it), and the page says when what waits was made (`changed_ms`,
+0 when nothing waits), when the charter was confirmed (`confirmed_ms`) and
+when the files were last read (`drafted_ms`). Right after a draft, what waits
+was made when the files were read, so the page says "drafted" and not
+"changed"; the person's edits, a confirmation and a discard leave `drafted_ms`
+as it is, like what that reading kept and did not find. These times are read
+from the clock. The page sends every line with each change, so an edit gives its
 time only to the lines the person wrote or reworded in it: every line it gets
 back word for word, the person's own included, keeps its time. A later draft
 or an amendment gives its own time only to the lines it adds: a line it keeps,
@@ -657,7 +673,9 @@ was read from changed, Folio may draft an amendment, at most once in 7 days
 per project: a confirmed line stays word for word while its passage is still
 in its file, a line whose passage is gone is proposed for removal, and lines
 on new passages are proposed as additions. The amendment waits for the person
-and can be discarded; the same files are not read a second time.
+and can be discarded; the same files are not read a second time. Reading
+the files again on a confirmed charter whose files ask no change leaves it as
+it is: nothing waits.
 
 **When Folio drafts by itself.** Once per project, in the slot of a research
 pass, after its step. After that a new draft is the person's to ask for on the
@@ -683,7 +701,10 @@ with its time. A click opens the line over the list with the passage and the
 file it rests on, and the person's reword and remove. A refusal is said beside
 the control that caused it: one on a line in that line's detail and no other.
 Where an action started is kept with its error (`useFolioActions`), so it
-stays there when the person leaves the charter and opens it again.
+stays there when the person leaves the charter and opens it again, until the
+next action starts. One change runs at a time: while one is under way, and
+until the page has read the charter again, every control that sends one
+waits, so the next change carries the stamp of what the person now reads.
 
 Limits fixed in code (`charter.py`): 6 drafted lines per list, 12 lines per
 list in all, 240 characters per line, 12,000 characters read per file (3,000

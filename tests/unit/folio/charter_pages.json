@@ -1,0 +1,494 @@
+[
+ {
+  "step": "drafted",
+  "at_ms": 1800000000000,
+  "page": {
+   "project": "harbor-notes",
+   "state": "draft",
+   "in_force": false,
+   "stamp": 1800000000000,
+   "revision": "1111111111111111111111111111111111111111",
+   "confirmed_ms": 0,
+   "drafted_ms": 1800000000000,
+   "changed_ms": 1800000000000,
+   "sections": {
+    "audience": [
+     {
+      "id": "line1",
+      "text": "Field engineers who work offline.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "field engineers who work without a network",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ],
+    "jobs": [],
+    "principles": [],
+    "limits": [
+     {
+      "id": "line2",
+      "text": "No change may need a server of our own.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "It runs without servers of our own.",
+      "at_ms": 1800000000000,
+      "change": ""
+     },
+     {
+      "id": "line3",
+      "text": "Every feature works on three operating systems.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "It works on Windows, macOS and Linux.",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ],
+    "not": [
+     {
+      "id": "line4",
+      "text": "Not a spreadsheet.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "Proj is not a spreadsheet.",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ]
+   },
+   "removed": {
+    "audience": [],
+    "jobs": [],
+    "principles": [],
+    "limits": [],
+    "not": []
+   },
+   "missing": [
+    "docs_index",
+    "decisions"
+   ],
+   "drafted": 4,
+   "kept": 4
+  }
+ },
+ {
+  "step": "edited",
+  "at_ms": 1800000060000,
+  "page": {
+   "project": "harbor-notes",
+   "state": "draft",
+   "in_force": false,
+   "stamp": 1800000060000,
+   "revision": "1111111111111111111111111111111111111111",
+   "confirmed_ms": 0,
+   "drafted_ms": 1800000000000,
+   "changed_ms": 1800000060000,
+   "sections": {
+    "audience": [
+     {
+      "id": "line1",
+      "text": "Field engineers who work offline.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "field engineers who work without a network",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ],
+    "jobs": [],
+    "principles": [],
+    "limits": [
+     {
+      "id": "line2",
+      "text": "No change may need a server of our own.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "It runs without servers of our own.",
+      "at_ms": 1800000000000,
+      "change": ""
+     },
+     {
+      "id": "line3",
+      "text": "Every feature works on three operating systems.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "It works on Windows, macOS and Linux.",
+      "at_ms": 1800000000000,
+      "change": ""
+     },
+     {
+      "id": "line5",
+      "text": "No telemetry.",
+      "by": "person",
+      "file": "",
+      "quote": "",
+      "at_ms": 1800000060000,
+      "change": ""
+     }
+    ],
+    "not": [
+     {
+      "id": "line4",
+      "text": "Not a spreadsheet.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "Proj is not a spreadsheet.",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ]
+   },
+   "removed": {
+    "audience": [],
+    "jobs": [],
+    "principles": [],
+    "limits": [],
+    "not": []
+   },
+   "missing": [
+    "docs_index",
+    "decisions"
+   ],
+   "drafted": 4,
+   "kept": 4
+  }
+ },
+ {
+  "step": "confirmed",
+  "at_ms": 1800000120000,
+  "page": {
+   "project": "harbor-notes",
+   "state": "confirmed",
+   "in_force": true,
+   "stamp": 1800000120000,
+   "revision": "1111111111111111111111111111111111111111",
+   "confirmed_ms": 1800000120000,
+   "drafted_ms": 1800000000000,
+   "changed_ms": 0,
+   "sections": {
+    "audience": [
+     {
+      "id": "line1",
+      "text": "Field engineers who work offline.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "field engineers who work without a network",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ],
+    "jobs": [],
+    "principles": [],
+    "limits": [
+     {
+      "id": "line2",
+      "text": "No change may need a server of our own.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "It runs without servers of our own.",
+      "at_ms": 1800000000000,
+      "change": ""
+     },
+     {
+      "id": "line3",
+      "text": "Every feature works on three operating systems.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "It works on Windows, macOS and Linux.",
+      "at_ms": 1800000000000,
+      "change": ""
+     },
+     {
+      "id": "line5",
+      "text": "No telemetry.",
+      "by": "person",
+      "file": "",
+      "quote": "",
+      "at_ms": 1800000060000,
+      "change": ""
+     }
+    ],
+    "not": [
+     {
+      "id": "line4",
+      "text": "Not a spreadsheet.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "Proj is not a spreadsheet.",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ]
+   },
+   "removed": {
+    "audience": [],
+    "jobs": [],
+    "principles": [],
+    "limits": [],
+    "not": []
+   },
+   "missing": [
+    "docs_index",
+    "decisions"
+   ],
+   "drafted": 4,
+   "kept": 4
+  }
+ },
+ {
+  "step": "amended",
+  "at_ms": 1800000180000,
+  "page": {
+   "project": "harbor-notes",
+   "state": "amendment",
+   "in_force": true,
+   "stamp": 1800000180000,
+   "revision": "2222222222222222222222222222222222222222",
+   "confirmed_ms": 1800000120000,
+   "drafted_ms": 1800000000000,
+   "changed_ms": 1800000180000,
+   "sections": {
+    "audience": [
+     {
+      "id": "line1",
+      "text": "Field engineers who work offline.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "field engineers who work without a network",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ],
+    "jobs": [],
+    "principles": [],
+    "limits": [
+     {
+      "id": "line2",
+      "text": "No change may need a server of our own.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "It runs without servers of our own.",
+      "at_ms": 1800000000000,
+      "change": ""
+     },
+     {
+      "id": "line3",
+      "text": "Every feature works on three operating systems.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "It works on Windows, macOS and Linux.",
+      "at_ms": 1800000000000,
+      "change": ""
+     },
+     {
+      "id": "line5",
+      "text": "No telemetry.",
+      "by": "person",
+      "file": "",
+      "quote": "",
+      "at_ms": 1800000060000,
+      "change": ""
+     },
+     {
+      "id": "line6",
+      "text": "No ads.",
+      "by": "person",
+      "file": "",
+      "quote": "",
+      "at_ms": 1800000180000,
+      "change": "new"
+     }
+    ],
+    "not": [
+     {
+      "id": "line4",
+      "text": "Not a spreadsheet.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "Proj is not a spreadsheet.",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ]
+   },
+   "removed": {
+    "audience": [],
+    "jobs": [],
+    "principles": [],
+    "limits": [],
+    "not": []
+   },
+   "missing": [
+    "docs_index",
+    "decisions"
+   ],
+   "drafted": 4,
+   "kept": 4
+  }
+ },
+ {
+  "step": "discarded",
+  "at_ms": 1800000240000,
+  "page": {
+   "project": "harbor-notes",
+   "state": "confirmed",
+   "in_force": true,
+   "stamp": 1800000120000,
+   "revision": "1111111111111111111111111111111111111111",
+   "confirmed_ms": 1800000120000,
+   "drafted_ms": 1800000000000,
+   "changed_ms": 0,
+   "sections": {
+    "audience": [
+     {
+      "id": "line1",
+      "text": "Field engineers who work offline.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "field engineers who work without a network",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ],
+    "jobs": [],
+    "principles": [],
+    "limits": [
+     {
+      "id": "line2",
+      "text": "No change may need a server of our own.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "It runs without servers of our own.",
+      "at_ms": 1800000000000,
+      "change": ""
+     },
+     {
+      "id": "line3",
+      "text": "Every feature works on three operating systems.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "It works on Windows, macOS and Linux.",
+      "at_ms": 1800000000000,
+      "change": ""
+     },
+     {
+      "id": "line5",
+      "text": "No telemetry.",
+      "by": "person",
+      "file": "",
+      "quote": "",
+      "at_ms": 1800000060000,
+      "change": ""
+     }
+    ],
+    "not": [
+     {
+      "id": "line4",
+      "text": "Not a spreadsheet.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "Proj is not a spreadsheet.",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ]
+   },
+   "removed": {
+    "audience": [],
+    "jobs": [],
+    "principles": [],
+    "limits": [],
+    "not": []
+   },
+   "missing": [
+    "docs_index",
+    "decisions"
+   ],
+   "drafted": 4,
+   "kept": 4
+  }
+ },
+ {
+  "step": "redrafted",
+  "at_ms": 1800000300000,
+  "page": {
+   "project": "harbor-notes",
+   "state": "amendment",
+   "in_force": true,
+   "stamp": 1800000300000,
+   "revision": "3333333333333333333333333333333333333333",
+   "confirmed_ms": 1800000120000,
+   "drafted_ms": 1800000300000,
+   "changed_ms": 1800000300000,
+   "sections": {
+    "audience": [
+     {
+      "id": "line1",
+      "text": "Field engineers who work offline.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "field engineers who work without a network",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ],
+    "jobs": [],
+    "principles": [],
+    "limits": [
+     {
+      "id": "line2",
+      "text": "No change may need a server of our own.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "It runs without servers of our own.",
+      "at_ms": 1800000000000,
+      "change": ""
+     },
+     {
+      "id": "line5",
+      "text": "No telemetry.",
+      "by": "person",
+      "file": "",
+      "quote": "",
+      "at_ms": 1800000060000,
+      "change": ""
+     }
+    ],
+    "not": [
+     {
+      "id": "line4",
+      "text": "Not a spreadsheet.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "Proj is not a spreadsheet.",
+      "at_ms": 1800000000000,
+      "change": ""
+     }
+    ]
+   },
+   "removed": {
+    "audience": [],
+    "jobs": [],
+    "principles": [],
+    "limits": [
+     {
+      "id": "line3",
+      "text": "Every feature works on three operating systems.",
+      "by": "folio",
+      "file": "README.md",
+      "quote": "It works on Windows, macOS and Linux.",
+      "at_ms": 1800000000000
+     }
+    ],
+    "not": []
+   },
+   "missing": [
+    "docs_index",
+    "decisions"
+   ],
+   "drafted": 4,
+   "kept": 3
+  }
+ }
+]

@@ -111,7 +111,7 @@ export function CharterLink({ project, open, onOpen }: { project: FolioProject; 
     >
       <ScrollText aria-hidden="true" />
       <span>{t("folio.charter.open")}</span>
-      {waits && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-warning" />}
+      {waits && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-warning" data-testid="folio-charter-waits" />}
       {says && <span className="sr-only">{says}</span>}
     </button>
   );
@@ -758,6 +758,7 @@ function LineBody({
             <Button
               type="button"
               variant="ghost"
+              data-testid="folio-charter-cancel"
               onClick={() => {
                 setWords(line.text);
                 setEditing(false);
