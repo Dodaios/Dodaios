@@ -51,8 +51,10 @@ class VendorListing:
 
     async def conversation(self, cwd: Path, resume: str | None) -> str | None:
         """The id the turn continues: ``resume``, or a conversation opened for it."""
+        if not self._wanted or self._runner not in _OPENED:
+            return resume
         store = getattr(self._handle.control_service, "store", None)
-        if not self._wanted or self._runner not in _OPENED or store is None:
+        if store is None:
             return resume
         session = self._handle.session
         stored = await asyncio.to_thread(store.get_session, session.session_id)
