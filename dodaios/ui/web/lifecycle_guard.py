@@ -8,6 +8,16 @@ from fastapi import HTTPException, Request
 
 LifecycleAction = Literal["restart", "quit"]
 
+#: Route metadata: an agent's call is refused below anyway, so it is not offered as an
+#: app action (a yes on its card would end in a 403), and a search says who can do it.
+RESTART_IS_THE_PERSONS = {
+    "x-jarvis-exclude": True,
+    "x-jarvis-instead": (
+        "Nothing: only the person can restart the app, with a click in its window or on "
+        "its tray icon. Tell them so."
+    ),
+}
+
 
 def require_interactive_desktop_action(
     request: Request,
@@ -44,4 +54,4 @@ def require_interactive_desktop_action(
         )
 
 
-__all__ = ["require_interactive_desktop_action"]
+__all__ = ["RESTART_IS_THE_PERSONS", "require_interactive_desktop_action"]

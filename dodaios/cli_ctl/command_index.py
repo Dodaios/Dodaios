@@ -100,6 +100,8 @@ COMMAND_INDEX: dict[str, tuple[str, ...]] = {
     "docs": ("list", "tree", 'search "<query>"', "show <path>"),
     "costs": ("summary", "entries", "rates"),
     "system": ("restart", "audio-devices", "status"),
+    # For a terminal agent; the assistant has the same two as tools of its own.
+    "actions": ("find (you: the find-app-action tool)", "run"),
     "auth": ("login", "status", "logout"),
     "clis": (
         "list",

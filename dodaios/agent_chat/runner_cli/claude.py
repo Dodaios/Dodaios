@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import app_tools, dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.permissions import (
     ladder_key,
@@ -807,7 +807,11 @@ def _plan_claude_code(
         argv += ["--thinking-display", "summarized"]
     # Mount the assistant's identity file only with its tools. When the server
     # is still starting, the conversation can travel separately over stdin.
-    mcp_config = dodaios_harness.mcp_config_json(identity.session_id if identity else None)
+    # A thread on another computer cannot reach the server, so it is not told about it.
+    unreachable = identity is None and _REMOTE_PLANNING.get()
+    mcp_config = (
+        None if unreachable else dodaios_harness.mcp_config_json(app_tools.session_for(identity))
+    )
     if mcp_config:
         argv += ["--mcp-config", _json_flag_value(prefix, mcp_config)]
         if identity is not None:

@@ -65,7 +65,7 @@ async def get_overview(request: Request) -> dict[str, Any]:
     return await asyncio.to_thread(overview.build, service.night, chat_db=service.chat_db)
 
 
-@router.post("/pause")
+@router.post("/pause", summary="Pause or resume self-improvement")
 async def pause(body: PauseBody, request: Request) -> dict[str, Any]:
     service = _service(request)
     await asyncio.to_thread(service.night.pause, body.paused)

@@ -111,6 +111,20 @@ quiet heading, with no lines between them. Top to bottom:
   row menu. A folder ordered by hand shows no day lines, and "Sort project by
   recent activity" in the row menu returns it to newest first. A shut
   project with a working thread shows a spinner. The folder's menu also starts a terminal workspace in it.
+- **Chat groups:** inside a project, chats of one task can stand under a name
+  of their own. A group is not a folder: it creates nothing on disk and changes
+  nothing about where its chats run. Groups stand above the chats in none.
+  Their heading folds them, shows how many chats they hold and, folded, what
+  the most pressing one needs. A group starts from the project's menu ("New
+  chat group") or from a chat's ("Add to group…", which finds a group by typing
+  or creates one). Chats are dragged onto a heading or between a group's rows,
+  and out again beside a chat in no group. The heading's menu starts a new chat
+  in the group, renames, moves and dissolves it; dissolving keeps the chats.
+  "Icon and color…" there offers forty icons and takes any emoji. A new group
+  starts with the stacked layers in a colour its project does not use yet. Dragging a heading, or Alt with an arrow key on it, moves the group.
+  A pinned or archived chat keeps its group and returns to it. A fork, a
+  handover into a new chat and the same first message for one more model join
+  the group of their source.
 - **Terminals:** the terminal grid's workspaces, under the projects that have
   one, folded until opened (the heading then says how many are open). Its `⋯`
   opens the options of the workspace on screen.
@@ -118,8 +132,15 @@ quiet heading, with no lines between them. Top to bottom:
 There is no "Recent" group: one was tried for half a day (2026-12-01) and
 listed every thread a second time.
 
-Pins, the archive and a folder's manual order are kept in this browser
-profile (`localStorage`), like the flags.
+Groups, pins, the archive, flags and a folder's manual order are stored with
+the chats (`dodaios/agent_chat/thread_groups.py`, `thread_marks.py`), so every
+window and every agent sees the same ones. `GET /api/agent-chat/thread-groups`
+and `GET /api/agent-chat/thread-marks` list them; a change is announced to open
+windows under the topics `thread_groups` and `thread_marks`. The window keeps a
+copy of the marks in `localStorage` to draw the list before the backend
+answered, and hands over once what it kept there before they moved. Which
+folders and groups are folded, what is unread and the flags' names stay in the
+browser profile. A group decides which project its chats are listed in.
 
 A thread is named by the title its
 CLI gave the conversation (Claude Code's session title, Codex's thread name —
@@ -632,6 +653,41 @@ the button's words are what runs. "Always allow" on the plan card approves
 the plan only: the CLI's own suggestion to switch the session to another
 mode is not kept. No card switches a session to "Bypass permissions"; only
 the pill does.
+
+### Changing the app from a thread
+
+Asked in a thread, a coding agent changes the app itself: it pins, renames or
+archives a chat, groups chats in the sidebar, changes the theme or a setting.
+It searches the app's actions (`find-app-action`) and runs one
+(`run-app-action`). Every call runs through the app's own gate, so the
+person's choice per action, the risk tier and the audit log apply, and an
+action that asks first shows its card in this thread. `this_chat` stands for
+the id of the chat the call comes from.
+
+The route differs per runner where the CLI leaves no choice
+(`ROUTES` in `dodaios/agent_chat/app_tools.py`; a test fails when a runner has
+none):
+
+| Runner | Route |
+|---|---|
+| `claude-cli`, `glm-cli`, `codex-cli` | The app's tool server, in the turn's own MCP config. |
+| `opencode-cli`, `kimi-cli` | The same, through an environment variable or a private file removed after the turn. Only the two tools are offered: the whole set would cost about 22,000 tokens on every turn. |
+| `agy-cli`, `devin-cli` | The same, handed over when the ACP session opens, if the agent takes HTTP tool servers. |
+| `grok-cli`, `cursor-cli`, `dsh-cli`, `custom-cli` | `dodaios actions find` and `dodaios actions run` in the agent's own shell, when the `dodaios` command is on the PATH. Nothing is written into the project folder. |
+| API and local models | The runner's own tool loop. |
+
+`runner_cli.turn.app_actions_bound` names the thread to the tools and arms its
+approval card in one step, and does so again when the app picks a running turn
+up after a restart. The thread's access mode decides who is asked: Plan refuses
+every app action, the top mode asks nothing except what always asks
+([risky-actions.md](risky-actions.md)), every other mode shows a card for an
+`ask` action. This holds for all of the app's tools a thread can reach, not only
+for these two.
+
+Left out: a thread on another computer and one in a vendor's cloud, which
+cannot reach this app's tool server and are not told about the tools. Terminal
+panes, society agents, mission workers, Hermes and OpenClaw do not have them on
+purpose (ADR-0011).
 
 ### Reviewing a plan
 

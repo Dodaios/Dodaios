@@ -20,7 +20,9 @@ stance        folder Write/Edit   RunCommand    Jarvis ask-tier
 ============  ==================  ============  ==================
 
 A tool the person once answered with "always allow" is approved without a
-card for the rest of the session, in every stance below ``bypass``. The
+card for the rest of the session, in every stance below ``bypass``. The tool
+that runs any app action is remembered per action (:func:`approval_key`): one
+"always allow" for pinning a chat never covers deleting one. The
 blacklist is never reached from here: ``RiskTierEvaluator.evaluate`` raises
 for a blacklisted call before the executor ever asks anyone, in every stance
 — "bypass" bypasses the ASKING, not the blocking.
@@ -47,6 +49,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 from uuid import UUID
 
+from dodaios.app_actions.catalog import RUN_TOOL
 from dodaios.core.events import ActionApprovalRequired, ActionApproved, ActionDenied, ActionProposed
 from dodaios.safety import approval_amendments
 from dodaios.trust.hooks import before_execute
@@ -69,6 +72,13 @@ AskFn = Callable[[str, str, dict[str, Any], str], Awaitable[str]]
 
 def approval_ref(session_id: str) -> str:
     return f"{REF_PREFIX}{session_id}"
+
+
+def approval_key(tool_name: str, args: dict[str, Any] | None) -> str:
+    """What an approval of this call is remembered under: the tool, or one app action."""
+    if _bare(tool_name) != RUN_TOOL:
+        return tool_name
+    return f"{RUN_TOOL}:{str((args or {}).get('action_id') or '').strip()}"
 
 
 @dataclass(slots=True)
@@ -133,11 +143,13 @@ class ChatApprovalBridge:
     def is_armed(self, ref: str) -> bool:
         return ref in self._grants
 
-    def note_cli_approval(self, ref: str, tool_name: str) -> None:
-        """A vendor CLI's own prompt for ``tool_name`` was answered "allow"."""
+    def note_cli_approval(
+        self, ref: str, tool_name: str, args: dict[str, Any] | None = None
+    ) -> None:
+        """A vendor CLI's own prompt for this call was answered "allow"."""
         grant = self._grants.get(ref)
         if grant is not None:
-            grant.pre_approved.add(_bare(tool_name))
+            grant.pre_approved.add(_bare(approval_key(tool_name, args)))
 
     # ------------------------------------------------------------ events
 
@@ -233,9 +245,8 @@ class ChatApprovalBridge:
         # "always" answers them.
         if before_execute(tool_name, args or {}).needs_person:
             return None
-        if name in grant.always_allowed:
-            return "user"
-        if name in grant.pre_approved:
+        key = _bare(approval_key(tool_name, args))
+        if key in grant.always_allowed or key in grant.pre_approved:
             return "user"
         if grant.stance == "accept-edits" and name in grant.edit_tools:
             return "chat-accept-edits"
@@ -243,7 +254,7 @@ class ChatApprovalBridge:
 
     async def _ask_and_answer(self, grant: ChatGrant, event: ActionApprovalRequired) -> None:
         args = self._args.pop(event.trace_id, None) or {}
-        summary = _summary(args, event.args_preview)
+        summary = action_title(event.tool_name, args) or _summary(args, event.args_preview)
         call_id = ""
         try:
             call_id = grant.call_id_for(event.tool_name) or ""
@@ -270,7 +281,7 @@ class ChatApprovalBridge:
                 and not _requires_fixed_human(event.tool_name, args)
                 and self._chat_keeps(grant, event.tool_name)
             ):
-                grant.always_allowed.add(_bare(event.tool_name))
+                grant.always_allowed.add(_bare(approval_key(event.tool_name, args)))
             await self._bus.publish(
                 ActionApproved(
                     trace_id=event.trace_id, tool_name=event.tool_name, approved_by="user"
@@ -359,6 +370,16 @@ def _bare(tool_name: str) -> str:
     return name
 
 
+def action_title(tool_name: str, args: dict[str, Any]) -> str:
+    """What an app action does, for its card, whose arguments only name an id."""
+    if _bare(tool_name) != RUN_TOOL:
+        return ""
+    from dodaios.app_actions.catalog import live_catalog
+
+    entry = live_catalog().get(str(args.get("action_id") or ""))
+    return entry.title if entry is not None else ""
+
+
 def _summary(args: dict[str, Any], preview: str) -> str:
     for key in ("command", "file_path", "pattern", "path", "query", "title", "to"):
         value = args.get(key)
@@ -373,5 +394,7 @@ __all__ = [
     "AskFn",
     "ChatApprovalBridge",
     "ChatGrant",
+    "action_title",
+    "approval_key",
     "approval_ref",
 ]
