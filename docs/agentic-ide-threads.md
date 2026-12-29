@@ -5,11 +5,12 @@ Coding work shows in the main area in one of two layouts:
 - **Threads** — one conversation with a coding agent at a time.
 - **Terminal grid** — workspaces of terminal panes, each running a coding CLI.
 
-There is no switch between them, and none between the assistant and the
-coding agents. The app has one sidebar, the same on every page, and what is
+The top bar switches between them (**Chat** and **Grid**, `layout/TopBar.tsx`).
+There is no switch between the assistant and the coding agents. The app has one
+sidebar, the same on every page, and what is
 clicked in it decides what the main area shows: the assistant's row opens its
-conversation, a thread row opens that thread, a workspace row in the
-**Terminals** group opens the grid. Nothing stops when the main area changes:
+conversation, a thread row opens that thread, and a workspace row, listed while the
+grid is on screen, opens its panes. Nothing stops when the main area changes:
 the grid stays mounted behind the thread view, both stay mounted behind the
 assistant's conversation, so terminals, running turns and a call go on and
 come back exactly as they were. What was typed and not sent is kept per
@@ -125,9 +126,8 @@ quiet heading, with no lines between them. Top to bottom:
   A pinned or archived chat keeps its group and returns to it. A fork, a
   handover into a new chat and the same first message for one more model join
   the group of their source.
-- **Terminals:** the terminal grid's workspaces, under the projects that have
-  one, folded until opened (the heading then says how many are open). Its `⋯`
-  opens the options of the workspace on screen.
+- **Workspaces:** while the grid is on screen, the list shows its workspaces under
+  their projects instead of the threads (`IdeProjectTree.tsx`).
 
 There is no "Recent" group: one was tried for half a day (2026-12-01) and
 listed every thread a second time.

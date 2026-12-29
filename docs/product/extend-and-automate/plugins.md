@@ -105,7 +105,7 @@ account you allowed during setup.
 
 ## Connect a Plugin
 
-1. Open **Plugins** from the icon rail or from **Settings**, then search for the
+1. Open **Plugins** from the sidebar or from **Settings**, then search for the
    service by name or open a category. Select a plugin to see its access,
    tools, and, under **Technical details**, its sign-in method.
 2. Select **Connect**. Dodaios opens the matching connection flow.
@@ -147,9 +147,9 @@ access, prefer that narrower option unless your task needs writes.
 
 ### Reconnect or change settings
 
-Use **Reconnect** when a plugin says **Reconnect needed** or **Error**. A notice
-under **Needs you** on the icon rail points to it as well. Dodaios runs the same connection method
-again. Refreshable browser connections are renewed in the background when the
+Use **Reconnect** when a plugin says **Reconnect needed** or **Error**. An
+amber dot on your name in the sidebar points to it as well. Dodaios runs the same
+connection method again. Refreshable browser connections are renewed in the background when the
 service allows it; a revoked grant still requires you to reconnect.
 
 There is no separate **Configure** action. Reconnect the plugin to replace its

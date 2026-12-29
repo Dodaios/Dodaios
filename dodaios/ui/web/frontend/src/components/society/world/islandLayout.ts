@@ -6,8 +6,7 @@
  * Nothing in this file touches three.js or React; `islandLayout.test.ts` pins
  * the geometry the way `deckRoom.test.ts` pins the mission deck.
  *
- * Layout decisions (maintainer, 2026-09-01/02 — recorded in
- * docs/agent-society/world-art-direction.md):
+ * Layout decisions (maintainer, 2026-09-01/02):
  *
  *  - The island is a 16 × 16 grid of "fields". One field is what the viewer
  *    sees at the closest zoom without scrolling. Fields are the navigation
@@ -266,7 +265,7 @@ export interface IslandContent {
 
 /**
  * Places that are World Kit buildings — the halls on the town's blocks and the
- * foundry on the summit (world-masterplan-v2.md §5).
+ * foundry on the summit.
  *
  * The first five are the original four capability halls plus the foundry. The
  * six after them are the town halls added for the work that used to have no

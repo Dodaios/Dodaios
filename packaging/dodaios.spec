@@ -193,13 +193,12 @@ for pattern in ("*/LICENSE", "*/NOTICE*", "*/ThirdPartyNotices.txt"):
         if entry.is_file():
             datas.append((str(entry), str(entry.relative_to(PROJECT_ROOT).parent)))
 
-# Include build-time desktop assets such as icons and chimes when present.
-assets_dir = PROJECT_ROOT / "assets"
-if assets_dir.exists():
-    for entry in assets_dir.rglob("*"):
+# The icon fallback ``dodaios.desktop_shell.icon_utils`` looks up beside the package.
+# The rest of the folder is README media and art sources the app never reads.
+if ICON_DIR.exists():
+    for entry in ICON_DIR.rglob("*"):
         if entry.is_file():
-            rel = entry.relative_to(assets_dir).parent
-            datas.append((str(entry), str(Path("assets") / rel)))
+            datas.append((str(entry), str(entry.relative_to(PROJECT_ROOT).parent)))
 
 # Package assets are runtime dependencies, not downloadable models. This
 # explicitly includes the bundled CPU ONNX VAD model, Dodaios wake weights, licenses,
@@ -236,12 +235,6 @@ for entry in _package_root.rglob("*"):
         continue
     rel = entry.relative_to(PROJECT_ROOT).parent
     datas.append((str(entry), str(rel)))
-
-# The Conductor jobs engine reads its SQL schema and seed jobs beside its own
-# modules; analysis finds the modules, not these files.
-for entry in (PROJECT_ROOT / "conductor").rglob("*"):
-    if entry.is_file() and entry.suffix.lower() in {".sql", ".yaml"}:
-        datas.append((str(entry), str(entry.relative_to(PROJECT_ROOT).parent)))
 
 # Configuration profiles live beside the checkout root, and dodaios.core.config
 # resolves them relative to it.
@@ -283,13 +276,6 @@ for _dist in ("sherpa-onnx", "sherpa-onnx-core"):
         datas += copy_metadata(_dist)
     except Exception as exc:
         print(f"[dodaios.spec] no package metadata for {_dist}: {exc}")
-
-# Legacy optional data packages are collected only when installed.
-for pkg in ("chromadb", "sentence_transformers"):
-    try:
-        datas += collect_data_files(pkg)
-    except Exception:
-        pass
 
 
 # --- Hidden imports ---------------------------------------------------------
