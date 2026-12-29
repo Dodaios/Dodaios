@@ -360,6 +360,24 @@ unverified. macOS audio loopback is unavailable and is visibly disabled, while
 silent recording keeps working. No fallback ever opens a microphone. Headless
 installs need no audio backend and keep their existing capture-unavailable state.
 
+## AppShot recording microphone (2026-12-29, T2)
+
+Recordings contain the person's microphone on all three systems, on by default
+and switched under **Settings > Screen recording**. The recording process reuses
+`dodaios.audio.capture.MicrophoneCapture` (PortAudio, a base dependency), so the
+device choice, host-API fallbacks, stall recovery, the CoreAudio close order and
+the macOS revoke check are the ones voice already uses. macOS asks for the
+microphone on the first recording that uses it; Windows and Linux never ask. No
+microphone, a refusal or an unplugged device leaves the video intact and is
+shown in the recording bar and the panel. A headset connected after the recorder
+was prepared is found, because each recording reads the device list again.
+
+Verified on Linux (X11, PulseAudio) with the real recorder: speech from a
+virtual microphone is audible in the MP4, alone and mixed with system audio;
+switched off, the file has no audio track; a microphone that stops delivering
+mid-recording leaves silence and the full video. Windows and macOS share this
+code and are covered by platform fakes; a live recording there is unverified.
+
 ## AppShot recording startup latency (2026-10-03, T2)
 
 The primary desktop instance prepares one idle recording worker after shortcut

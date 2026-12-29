@@ -50,15 +50,16 @@ def test_config_api_and_worker_share_defaults_and_validation(tmp_path):
     path = tmp_path / "jarvis.toml"
     path.write_text("[appshot]\nsound = true\n", encoding="utf-8")
     changed = dict(recording_fps=120, recording_resolution="native", recording_bitrate_mbps=48,
-                   recording_system_audio=True)
+                   recording_system_audio=True, recording_microphone=False)
     set_appshot_settings(changed, path=path)
     stored = tomllib.loads(path.read_text(encoding="utf-8"))["appshot"]
     assert stored == {"sound": True, **changed}
     assert RecordingOptions.from_config(AppshotConfig(**stored)).fps == 120
     # Every locale exposes the same real preference labels.
     root = Path(__file__).resolve().parents[3] / "dodaios/ui/web/frontend/src/i18n/locales"
-    keys = ["recording_resolution", "recording_fps", "recording_bitrate", "recording_system_audio"]
-    for locale in ("en", "de", "es"):
+    keys = ["recording_resolution", "recording_fps", "recording_bitrate", "recording_system_audio",
+            "recording_microphone"]
+    for locale in ("en", "de", "es", "pt", "zh"):
         labels = json.loads((root / f"{locale}.json").read_text(encoding="utf-8"))["appshots"]
         assert all(labels[key] for key in keys)
 

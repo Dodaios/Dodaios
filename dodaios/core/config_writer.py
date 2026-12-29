@@ -1064,7 +1064,7 @@ APPSHOT_SETTING_KEYS: frozenset[str] = frozenset(
     {"keep_newest",
      "hotkey", "region_hotkey", "region_keep_area", "recording_hotkey", "target", "sound",
      "effect", "card_seconds", "library", "copy_to_clipboard", "recording_resolution",
-     "recording_fps", "recording_bitrate_mbps", "recording_system_audio"}
+     "recording_fps", "recording_bitrate_mbps", "recording_system_audio", "recording_microphone"}
 )
 
 
