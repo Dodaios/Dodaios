@@ -160,7 +160,7 @@ async def test_a_repeat_copy_costs_the_same_however_many_copies_came_before(
     assert counts[-1] == counts[0], f"local git processes per copy grew: {counts}"
     assert runs == [2] * len(runs), "one question to the server, then the setup"
     assert sent[-1].endswith(".bundle"), "after the first copy only what is new travels"
-    kinds = [argv[1] for argv in started]
+    kinds = [kind for argv in started for kind in ("cat-file", "rev-parse") if kind in argv]
     assert kinds.count("cat-file") == 1, kinds
     assert kinds.count("rev-parse") <= 3, kinds
 

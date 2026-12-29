@@ -42,6 +42,7 @@ from typing import Any
 
 from dodaios.core.bus import EventBus
 from dodaios.core.events import (
+    PHONE_SESSION_PREFIX,
     ActionExecuted,
     AudioOutFirst,
     BrainTurnCompleted,
@@ -64,9 +65,11 @@ from dodaios.core.events import (
     VoiceTurnCompleted,
     VoiceTurnStarted,
     WakeWordDetected,
+    is_phone_session,
 )
 
 from .constants import (
+    HANGUP_ERROR,
     SPOKEN_KIND_COMPLETION,
     SPOKEN_KIND_REPLY,
     SPOKEN_KIND_SUBAGENT,
@@ -283,6 +286,9 @@ class SessionRecorder:
         # attach it to this just-ended session. Cleared when a new session
         # starts, so a late readback can never glue onto the wrong session.
         self._afterglow: tuple[str, str | None] | None = None
+        # Phone calls run beside the desk's call, each with a recorder of its
+        # own: (trace of the call's events, recorder) by session id.
+        self._phone_calls: dict[str, tuple[Any, SessionRecorder]] = {}
 
     def attach(self, bus: EventBus) -> None:
         """Wildcard-subscribe to the bus."""
@@ -303,7 +309,8 @@ class SessionRecorder:
         # and other high-rate events. Do not put no-op work ahead of captions.
         # Polished transcripts update the turn without their own raw row.
         if (type(event).__name__ not in _RAW_EVENT_KINDS
-                and not isinstance(event, TranscriptPolished)):
+                and not isinstance(event, TranscriptPolished)
+                and not (self._phone_calls and _phone_line_closed(event))):
             return
         # Fast-path skip when idle: avoid acquiring the lock and hopping onto
         # the worker thread pool for every non-voice bus event (TerminalOutput,
@@ -311,6 +318,7 @@ class SessionRecorder:
         # so an in-flight VoiceSessionStarted on the worker thread cannot race.
         if (
             self._state is None
+            and not self._phone_calls
             and not self._dispatch_lock.locked()
             and not isinstance(event, (VoiceSessionStarted, VoiceSessionEnded))
             and not (isinstance(event, SpeechSpoken) and self._afterglow is not None)
@@ -333,7 +341,37 @@ class SessionRecorder:
 
     def _dispatch_serialized(self, event: Event) -> None:
         with self._dispatch_thread_lock:
-            self._dispatch(event)
+            self._route(event)
+
+    def _route(self, event: Event) -> None:
+        """Hand an event to the recorder of the call it belongs to."""
+        closed = _phone_line_closed(event)
+        if closed:
+            # Its session ended first, unless its voice engine hangs: that one
+            # never says so, and what follows must not land in the dead call.
+            _trace_id, left = self._phone_calls.pop(closed, (None, None))
+            if left is not None:
+                left._force_finalize_session(reason=HANGUP_ERROR)
+            return
+        session_id = getattr(event, "session_id", "")
+        if isinstance(event, VoiceSessionStarted) and is_phone_session(session_id):
+            self._phone_calls[session_id] = (event.trace_id, SessionRecorder(self._store))
+        if is_phone_session(session_id) and session_id not in self._phone_calls:
+            return  # a call whose start was never seen; it must not end the desk's
+        self._recorder_for(event)._dispatch(event)
+        if isinstance(event, VoiceSessionEnded):
+            self._phone_calls.pop(session_id, None)
+
+    def _recorder_for(self, event: Event) -> SessionRecorder:
+        """The recorder of the call an event belongs to."""
+        session_id = getattr(event, "session_id", "")
+        for call_id, (trace_id, recorder) in self._phone_calls.items():
+            if session_id == call_id or (not session_id and event.trace_id == trace_id):
+                return recorder
+        if self._state is None and self._phone_calls and not session_id:
+            # Nobody talks at the desk: an event without a call id is the phone's.
+            return next(reversed(self._phone_calls.values()))[1]
+        return self
 
     def _dispatch(self, event: Event) -> None:
         kind = type(event).__name__
@@ -501,7 +539,7 @@ class SessionRecorder:
         # A fresh session supersedes the previous one as the attach target for
         # any late completion readback.
         self._afterglow = None
-        if self._continue_archived(event.session_id):
+        if not is_phone_session(event.session_id) and self._continue_archived(event.session_id):
             return
         self._store.upsert_session(
             session_id=event.session_id,
@@ -1206,6 +1244,13 @@ def _normalize_intent_level_to_tier(intent_level: str) -> str:
     if intent_level in _VALID_TIERS:
         return intent_level
     return "router"
+
+
+def _phone_line_closed(event: Event) -> str:
+    """The voice session of the phone call whose line this event closed, else ``""``."""
+    if type(event).__name__ != "TelephonyCallEnded":
+        return ""
+    return f"{PHONE_SESSION_PREFIX}{getattr(event, 'call_sid', '')}"
 
 
 def _caption_text(captions: dict[str, tuple[int, int, str, str]], role: str) -> str:

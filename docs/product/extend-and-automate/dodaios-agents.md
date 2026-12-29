@@ -125,14 +125,15 @@ stay with that supervisor. They are not copied into the worker prompt.
 Every connected action still passes the normal safety policy. Safe actions can
 run, monitored actions are recorded, and blocked actions remain blocked. An
 action that needs your decision pauses for one exact answer and expires if it
-is not answered. Agents cannot start another agent, run a skill recursively,
+is not answered; in Bypass, the mode background work starts in, nothing pauses.
+Agents cannot start another agent, run a skill recursively,
 read credentials, or change protected configuration through the worker grant.
 
 > [!note] The app has no screen for approving a paused mission call. Use
 > `dodaios missions tool-approvals <mission-id>` as described in
-> [Safety and Approvals](safety-and-approvals), or avoid unattended missions
-> that depend on such an action. Ask for a read-only or local draft, then
-> perform the external action yourself.
+> [Safety and Approvals](safety-and-approvals), or, outside Bypass, avoid
+> unattended missions that depend on such an action. Ask for a read-only or local
+> draft, then perform the external action yourself.
 
 ## How It Fits Together
 

@@ -17,11 +17,12 @@
  *   frame is given, so the figure can take its content's height. Markup
  *   written before the nonce existed cannot carry it, and the policy stands
  *   in front of all of it, so nothing the author wrote runs: no script tag,
- *   no handler attribute, no `javascript:` address.
+ *   no handler attribute, no `javascript:` address. A refresh and a `<link>`
+ *   need no script, so they are taken out (`lib/stillPage.ts`).
  * - The visual's scripts run only after an explicit "Run scripts" click.
- *   CSP cannot stop a script from navigating its own frame
- *   (`location.href = "https://..."`), so a running snippet CAN reach a web
- *   address; that is why running is the reader's choice, never the default
+ *   The app's own policy keeps the frame from going to a web address, but no
+ *   policy stops a script from looking up a host name or opening a WebRTC
+ *   connection; that is why running is the reader's choice, never the default
  *   (issue #346).
  * - The parent trusts a size message only from that frame's own window, with
  *   that frame's token, and only up to a ceiling.
@@ -31,8 +32,10 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Check, Code2, Copy, Eye, Globe, Loader2, Maximize2, Play, RefreshCw, ShieldAlert, ShieldCheck, ShieldX, X } from "lucide-react";
 
 import { robustCopy } from "@/lib/clipboard";
+import { withoutWaysOut } from "@/lib/stillPage";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
+import { FRAMED_LINK_MESSAGE, useFramedPageLinks } from "@/hooks/useFramedPageLinks";
 import { useThemeValue, type Theme } from "@/hooks/useTheme";
 import { useIdeBrowserLinkStore } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
@@ -186,7 +189,19 @@ function reporterScript(token: string): string {
     `function r(){try{parent.postMessage({type:"${INLINE_HTML_SIZE_MESSAGE}",token:"${safe}",` +
     'height:h()},"*")}catch(e){}}' +
     "try{new ResizeObserver(r).observe(document.documentElement)}catch(e){}" +
-    'addEventListener("DOMContentLoaded",r);addEventListener("load",r);r()})();'
+    'addEventListener("DOMContentLoaded",r);addEventListener("load",r);r();' +
+    // The frame goes to no other address and opens no window, so there a link does
+    // nothing itself: the app opens a web link the reader clicks. PAGE_LINKS_SCRIPT
+    // (dodaios/ui/web/artifact_view.py) finds and holds the link the same way, and it too
+    // keeps the browser from opening a tab of its own for a click with Ctrl or Shift.
+    'addEventListener("click",function(e){var b=document.baseURI,u,t,no,w=e.ctrlKey||e.metaKey||e.shiftKey,' +
+    'a=e.composedPath().find(function(n){return n.matches&&n.matches("a,area")});' +
+    'try{u=a&&new URL(a.getAttribute("href")||a.getAttributeNS("http://www.w3.org/1999/xlink","href")||"",b)}catch(x){}' +
+    'if(!u||u.protocol==="javascript:"||u.host===new URL(b).host)return;' +
+    "if(w){e.preventDefault();e.preventDefault=function(){no=1}}" +
+    't=a.getAttribute("target");a.setAttribute("target","_blank");setTimeout(function(){' +
+    't===null?a.removeAttribute("target"):a.setAttribute("target",t);' +
+    `if(/^https?:$/.test(u.protocol)&&!(w?no:e.defaultPrevented))parent.postMessage({type:"${FRAMED_LINK_MESSAGE}",href:u.href},"*")})},true)})();`
   );
 }
 
@@ -214,6 +229,11 @@ export interface VisualDocumentOptions {
  * for the tests.
  */
 export function visualDocument(code: string, options: VisualDocumentOptions): string {
+  const doc = composeDocument(code, options);
+  return options.scripts ? doc : withoutWaysOut(doc);
+}
+
+function composeDocument(code: string, options: VisualDocumentOptions): string {
   const { language = "html", theme, token, nonce, scripts = false } = options;
   const themed = options.themed ?? isThemeAware(code);
   const look: Theme = themed ? theme : "light";
@@ -273,6 +293,7 @@ export function InlineHtmlFrame({
   const token = useId().replace(/[^\w:-]/g, "");
   const [nonce] = useState(makeNonce);
   const ref = useRef<HTMLIFrameElement>(null);
+  useFramedPageLinks(ref);
   const [height, setHeight] = useState(START_FRAME_PX);
   const onSurface = themed ?? isThemeAware(html);
 

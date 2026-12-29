@@ -20,6 +20,8 @@ MAX_PAYLOAD_BYTES = 32_768
 MAX_PENDING = 100
 MAX_PER_MINUTE = 60
 HISTORY_LIMIT = 4096
+#: How many triggers may chain before the next one is refused.
+MAX_LINEAGE = 16
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS task_hook_state (
@@ -132,7 +134,7 @@ class HookInbox:
         self, task_id: str, delivery_id: str, payload: dict[str, Any], trigger: HookOptions,
         lineage: tuple[str, ...] = ()
     ) -> str:
-        if "task:" + task_id in lineage or len(lineage) >= 16:
+        if "task:" + task_id in lineage or len(lineage) >= MAX_LINEAGE:
             return "cycle"
         encoded = encode_payload(payload)
         async with self._lock:
@@ -145,7 +147,12 @@ class HookInbox:
             task = await self._one("SELECT state,spec_json FROM tasks WHERE id=?", (task_id,))
             if task is None or task[0] not in ("scheduled", "running"):
                 return "inactive"
-            if json.loads(task[1])["trigger"] != trigger.model_dump(mode="json"):
+            stored = json.loads(task[1])["trigger"]
+            # Read the way ``trigger`` was: a stored field the schema drops is no change.
+            if (
+                stored["type"] != trigger.model_dump(include={"type"})["type"]
+                or type(trigger).model_validate(stored) != trigger
+            ):
                 return "changed"
             if not matches(payload, trigger.conditions):
                 return "filtered"

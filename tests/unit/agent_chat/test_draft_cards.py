@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ import pytest
 
 from dodaios.agent_chat.approval_bridge import ChatApprovalBridge, ChatGrant, approval_ref
 from dodaios.agent_chat.draft_cards import (
+    BYPASS_RULE,
     DRAFT_CARD_LINE,
     DRAFT_FENCE,
     DRAFT_PROTOCOL,
@@ -32,6 +34,7 @@ from dodaios.core.config import SafetyConfig
 from dodaios.core.protocols import ExecutionContext, ToolResult
 from dodaios.plugins.tool.gmail_rest import GmailRestTool
 from dodaios.safety.approval import ApprovalWorkflow
+from dodaios.safety.bypass import asks_first
 from dodaios.safety.risk_tier import RiskTierEvaluator
 from dodaios.safety.tool_executor import ToolExecutor
 from dodaios.trust.recipients import known_recipients
@@ -68,10 +71,29 @@ def test_draft_protocol_is_single_line_and_windows_argv_safe() -> None:
     assert '"' not in DRAFT_PROTOCOL and "%" not in DRAFT_PROTOCOL
     assert f"`{DRAFT_FENCE}`" in DRAFT_PROTOCOL
     argv = ["claude", "--append-system-prompt", "BASE"]
-    tell_claude_code(argv)
+    thread = SimpleNamespace(permission_mode="default", permission_picked="")
+    tell_claude_code(argv, thread)
     assert argv[2] == f"BASE {DRAFT_PROTOCOL}"
-    tell_claude_code(argv)
+    tell_claude_code(argv, thread)
     assert argv[2].count(DRAFT_PROTOCOL) == 1
+
+
+@pytest.mark.parametrize("mode", ["default", "auto", "plan", "bypassPermissions"])
+@pytest.mark.parametrize("base", [[], ["--append-system-prompt", "BASE"]])
+def test_a_claude_code_thread_in_bypass_is_told_to_send_at_once(mode: str, base: list) -> None:
+    """The draft rule alone would make it stop at a card although nothing asks there."""
+    assert not set(BYPASS_RULE) & set('\n"%')  # argv-safe, like the draft rule
+    thread = SimpleNamespace(
+        permission_mode=mode, permission_picked="", permission_ladder="claude-cli"
+    )
+    argv = ["claude", *base]
+    tell_claude_code(argv, thread)
+    assert (BYPASS_RULE in argv[-1]) is (mode == "bypassPermissions")
+    if mode == "bypassPermissions":  # work that asks is not told so, whatever the thread's mode
+        argv = ["claude"]
+        with asks_first():
+            tell_claude_code(argv, thread)
+        assert argv[-1] == DRAFT_PROTOCOL
 
 
 def test_parse_draft_block_handles_all_communication_kinds() -> None:

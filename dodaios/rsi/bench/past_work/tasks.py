@@ -169,9 +169,12 @@ def pieces(session: PastSession) -> tuple[list[Piece], Counter[LeftOut]]:
 
 
 def _has_secret(piece: Piece) -> bool:
+    """Stricter than a memory: a link with ``?token=`` in it is sent to a model again here."""
+    from dodaios.core.redact import secret_kinds
     from dodaios.memory.learning.guard import contains_secret
 
-    return contains_secret("\n".join((piece.request, *piece.told_later)))
+    said = "\n".join((piece.request, *piece.told_later))
+    return contains_secret(said) or bool(secret_kinds(said))
 
 
 def _tasks(piece: Piece, change: MergedChange, *, composed: bool) -> list[Task]:

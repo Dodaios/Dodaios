@@ -70,6 +70,9 @@ def command(target: str) -> list[str]:
         "numpy",
         "--exclude-module",
         "matplotlib",
+        # peer_owner.py is the app's own file; what it imports from there the station never calls.
+        "--exclude-module",
+        "dodaios",
         "--hidden-import",
         "PIL.PngImagePlugin",
         "--hidden-import",

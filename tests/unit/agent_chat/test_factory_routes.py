@@ -23,7 +23,11 @@ from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.ui.web import agent_chat_routes
 from dodaios.ui.web.agent_chat_routes import factory, router
-from dodaios.ui.web.artifact_view import ARTIFACT_PAGE_CSP, VIEW_HEADER_CSP
+from dodaios.ui.web.artifact_view import (
+    ARTIFACT_PAGE_CSP,
+    PAGE_LINKS_SCRIPT,
+    VIEW_HEADER_CSP,
+)
 from tests.fakes.factory_orders import (
     OrderLog,
     artifact_run,
@@ -482,7 +486,7 @@ def test_a_page_is_served_in_the_apps_locked_page_policy(
     page = next(a for a in app.order(made["sid"])["artifacts"] if a["kind"] == "page")
     response = app.client.get(page["url"])
     assert response.status_code == 200
-    assert response.text == "<h1>Sales</h1><script>draw()</script>"
+    assert response.text == "<h1>Sales</h1><script>draw()</script>" + PAGE_LINKS_SCRIPT
     assert response.headers["content-type"].startswith("text/html")
     assert response.headers["content-security-policy"] == ARTIFACT_PAGE_CSP
     assert "sandbox allow-scripts" in response.headers["content-security-policy"]

@@ -3,6 +3,7 @@
 import logging
 import sqlite3
 import time
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -24,6 +25,8 @@ class LiveTranscript:
         self._final_user_segments: set[str] = set()
         self._order_counter = 0
         self._segment_order: dict[str, int] = {}
+        #: Called whenever the model's own words arrive.
+        self.on_assistant: Callable[[], None] | None = None
 
     def finish(self, role: str) -> None:
         self._finished.add(role)
@@ -115,6 +118,8 @@ class LiveTranscript:
         snapshot: bool = False,
         attachments: tuple[dict, ...] = (),
     ) -> VoiceTranscriptUpdated:
+        if role == "assistant" and self.on_assistant is not None:
+            self.on_assistant()
         old, late = self._resolve_target(role, start_ms)
         new = self._opens_new_segment(
             role=role,

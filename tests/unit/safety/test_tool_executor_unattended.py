@@ -457,3 +457,31 @@ async def test_explicit_interactive_declaration_keeps_the_wait() -> None:
     assert approval.waits == [0.05]
     assert tool.calls == 0
     assert (result.error or "").startswith(APPROVAL_TIMEOUT_PREFIX)
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("manage-mcp-server", {"action": "enable", "name": "srv"}),
+        ("manage-mcp-server", {}),
+        ("marketplace-install", {"item_id": "x"}),
+        ("dispatch_to_admin", {"op": {"type": "install_winget"}}),
+    ],
+)
+async def test_a_task_grant_never_answers_for_a_person(name: str, args: dict[str, Any]) -> None:
+    """These need a person every time; a grant given once in advance is not one."""
+    from dodaios.tasks.approval_bridge import TaskAutoApprover
+
+    bus, trace = EventBus(), uuid4()
+    asking = RiskTierEvaluator(SafetyConfig(approval_mode="ask"))
+    executor = ToolExecutor(bus, asking, ApprovalWorkflow(bus))
+    TaskAutoApprover(bus).arm(trace, [name, "gmail"], approved_by="scheduled-task:1")
+    snapshot = {"approval_surface": UNATTENDED}
+    tool = _AskTool()
+    tool.name = name
+    await executor.execute(tool, args, config_snapshot=snapshot, trace_id=trace)
+    assert tool.calls == 0
+    # The same grant still covers an ordinary ask-tier tool.
+    ordinary = _AskTool()
+    await executor.execute(ordinary, {}, config_snapshot=snapshot, trace_id=trace)
+    assert ordinary.calls == 1

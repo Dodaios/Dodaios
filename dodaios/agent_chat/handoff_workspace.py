@@ -13,6 +13,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dodaios.core.git_safe import (
+    NO_HOOKS,
+    all_but_args,
+    passive_git,
+    unchecked_edits,
+    unchecked_files,
+)
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.redact import redact_secrets
 
@@ -44,13 +51,24 @@ class Refused(ValueError):
 
 
 def git(root: Path, *args: str, isolated: bool = False, diff: bool = False) -> bytes:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env["GIT_OPTIONAL_LOCKS"] = "0"
-    env["GIT_NO_LAZY_FETCH"] = "1"
+    """``isolated`` is for the temporary repositories made here, anything else a passive read."""
     if isolated:
-        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(
+            GIT_OPTIONAL_LOCKS="0",
+            GIT_NO_LAZY_FETCH="1",
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+        )
+        off = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + NO_HOOKS]
+        argv = ["git", *off, *args]
+    else:
+        try:
+            argv, env = passive_git(root, args)
+        except subprocess.SubprocessError as exc:
+            raise Refused("repository") from exc
     proc = subprocess.run(
-        ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, *args],
+        argv,
         cwd=root,
         env=env,
         timeout=40,
@@ -74,7 +92,7 @@ def sensitive(value: str) -> bool:
 
 
 def safe_name(name: str) -> bool:
-    from dodaios.agentic_ide.remote import is_secret_name
+    from dodaios.agentic_ide.secret_paths import LOCAL_SECRET_PATTERNS, is_secret_name
 
     parts = name.lower().split("/")
     return (
@@ -119,7 +137,7 @@ def safe_name(name: str) -> bool:
             for p in parts
         )
         and not re.search(r"[\x00-\x1f\\:]", name)
-        and not is_secret_name(name)
+        and not is_secret_name(name, LOCAL_SECRET_PATTERNS)  # one hit refuses the hand-off
         and not sensitive(name)
     )
 
@@ -327,11 +345,21 @@ def _check_changed(root: Path, names: list[str], new: list[str]) -> None:
         raise Refused("unsafe", sorted(set(unsafe)))
 
 
+#: What a patch must not carry: bytes nobody read, a submodule, a link's target. A mode that
+#: stays the same is in the ``index`` line: on Windows a file in place of a link has its mode.
+_UNREADABLE_PATCH = re.compile(
+    r"(?m)^(Binary files |Submodule |(.*mode|index [0-9a-f.]+) (120000|160000))"
+)
+
 _DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--no-renames", "--no-color")
 
 
-def _patch(root: Path, head: str, names: list[str], new: list[str]) -> str:
-    body = git(root, "diff", *_DIFF_FLAGS, "--full-index", "--binary", head, "--")
+def _patch(root: Path, head: str, names: list[str], new: list[str], hidden: set[str]) -> str:
+    try:
+        shown = all_but_args(hidden)
+    except subprocess.SubprocessError as exc:
+        raise Refused("size", sorted(hidden)) from exc
+    body = git(root, "diff", *_DIFF_FLAGS, "--full-index", "--binary", head, *shown)
     for name in new:
         if (root / name).stat().st_size > MAX_PATCH:
             raise Refused("size", [name])
@@ -343,24 +371,31 @@ def _patch(root: Path, head: str, names: list[str], new: list[str]) -> str:
         patch = body.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise Refused("unsafe", sorted(names + new)) from exc
-    if sensitive(patch) or re.search(
-        r"(?m)^(Binary files |Submodule |.*mode (120000|160000))", patch
-    ):
+    if sensitive(patch) or _UNREADABLE_PATCH.search(patch):
         raise Refused("unsafe", sorted(names + new))
     return patch
 
 
-def _cloud_delta(root: Path, head: str, new_files: bool) -> Workspace:
+def _cloud_delta(
+    root: Path, head: str, new_files: bool, hidden: set[str], edits: set[str]
+) -> Workspace:
     repo, branch, base = _published(root, head)
     names = _names(git(root, "diff", *_DIFF_FLAGS, "--name-only", "-z", base, "--"))
     untracked = _names(git(root, "ls-files", "-oz", "--exclude-standard"))
     new = untracked if new_files else []
+    # Behind a filter only the repository defines: what is on disk is not what Git stores.
+    left_out = hidden.intersection(names + new)
+    names, new = ([n for n in listed if n not in hidden] for listed in (names, new))
     _check_changed(root, names, new)
     for name in names + new:
         if (root / name).exists() and _readable(root, name) is None:
             raise Refused("unsafe", [name])
-    patch = _patch(root, base, names, new)
-    work = Workspace(head, {}, [] if new_files else untracked, repo, branch, patch, base)
+    patch = _patch(root, base, names, new, left_out)
+    # Nobody wrote these since they were staged or committed, but the base lacks that too.
+    stored = _names(git(root, "diff", *_DIFF_FLAGS, "--cached", "--name-only", "-z", base, "--"))
+    edits = edits.union(stored)
+    omitted = sorted((left_out & edits).union([] if new_files else untracked))
+    work = Workspace(head, {}, omitted, repo, branch, patch, base)
     with tempfile.TemporaryDirectory() as folder:
         dest = Path(folder) / "check"
         git(
@@ -410,6 +445,8 @@ def _readable(root: Path, name: str) -> bytes | None:
 
 
 def _snapshot(root: Path, head: str, new_files: bool) -> Workspace:
+    from dodaios.agentic_ide.secret_paths import is_secret_name
+
     listed = "-coz" if new_files else "-cz"
     paths = _names(git(root, "ls-files", listed, "--exclude-standard"))
     if len(paths) > 25000:
@@ -421,17 +458,19 @@ def _snapshot(root: Path, head: str, new_files: bool) -> Workspace:
     result = Workspace(
         head, {}, omitted, branch=git(root, "branch", "--show-current").decode().strip()
     )
-    executable = {
-        row.split("\t", 1)[1]
-        for row in _names(git(root, "ls-files", "-sz"))
-        if row.startswith("100755 ")
-    }
+    mode = {row.split("\t", 1)[1]: row[:6] for row in _names(git(root, "ls-files", "-sz"))}
+    # Without ``core.symlinks``, so on Windows, a link is a file that holds its target.
+    links = {name for name, kind in mode.items() if kind == "120000"}
+    if links:  # but for those a real file has replaced
+        retyped = git(root, "diff", *_DIFF_FLAGS, "--name-only", "-z", "--diff-filter=T")
+        links.difference_update(_names(retyped))
     size = 0
     for name in paths:
         path = root / name
         if not path.exists() and not path.is_symlink():
             continue  # Tracked deletion, intentionally absent in the snapshot.
-        data = _readable(root, name)
+        # The longer list of names costs nothing here: such a file stays out and is named.
+        data = None if name in links or is_secret_name(name) else _readable(root, name)
         if data is None:
             result.omitted.append(name)
             continue
@@ -440,11 +479,23 @@ def _snapshot(root: Path, head: str, new_files: bool) -> Workspace:
             raise Refused("size", _largest_folders(likely))
         result.files[name] = (
             data,
-            name in executable if os.name == "nt" else bool(path.stat().st_mode & 0o111),
+            mode.get(name) == "100755" if os.name == "nt" else bool(path.stat().st_mode & 0o111),
         )
     if not result.files:
         raise Refused("unsafe", sorted(result.omitted))
     return result
+
+
+def _change_list(status: bytes, unchanged: set[str]) -> str:
+    """The rows of ``status -z``, one a line, without the files that are not edited."""
+    text = ""
+    rows = iter(_names(status))
+    for row in rows:
+        if "R" in row[:2] or "C" in row[:2]:
+            row = f"{row[:3]}{next(rows)} -> {row[3:]}"
+        if not (row.startswith(" M ") and row[3:] in unchanged):
+            text += f"{row}\n"
+    return text
 
 
 def collect(folder: str, *, delta: bool, new_files: bool = True) -> Workspace:
@@ -460,20 +511,34 @@ def collect(folder: str, *, delta: bool, new_files: bool = True) -> Workspace:
         name.startswith(("S ", "s ")) for name in _names(git(root, "ls-files", "-v", "-z"))
     ):
         raise Refused("repository")
-    before = git(root, "status", "--porcelain=v1", "--untracked-files=all")
+    before = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
     index = git(root, "ls-files", "-sz")
-    result = _cloud_delta(root, head, new_files) if delta else _snapshot(root, head, new_files)
-    result.changes = before.decode()
+    hidden = unchecked_files(root)
+    edits = set(unchecked_edits(root, hidden))
+    result = (
+        _cloud_delta(root, head, new_files, hidden, edits)
+        if delta
+        else _snapshot(root, head, new_files)
+    )
+    # A delta leaves these files here; a snapshot has their edits.
+    left = hidden if delta else hidden - edits
+    result.changes = _change_list(before, left)
     # The checkpoint has the final bytes. Preserve staged versions that a later
     # unstaged edit would otherwise overwrite, as a separately reviewed patch.
     staged = set(_names(git(root, "diff", *_DIFF_FLAGS, "--cached", "--name-only", "-z")))
     working = set(_names(git(root, "diff", *_DIFF_FLAGS, "--name-only", "-z")))
-    overlap = sorted(staged & working)
+    overlap = sorted(staged & working - left)
     if overlap:
         _check_changed(root, overlap, [])
         for name in overlap:
             data = git(root, "show", ":" + name)
-            if sensitive(data.decode(errors="replace").replace("\x00", "")):
+            # The patch holds both versions, a binary one in a form no pattern
+            # reads: what the snapshot leaves out must not travel in here.
+            if (
+                name in result.omitted
+                or sensitive(data.decode(errors="replace").replace("\x00", ""))
+                or ((root / name).exists() and _readable(root, name) is None)
+            ):
                 raise Refused("unsafe", [name])
         raw = git(
             root, "--literal-pathspecs", "diff", *_DIFF_FLAGS, "-R", "--binary", "--", *overlap
@@ -481,12 +546,12 @@ def collect(folder: str, *, delta: bool, new_files: bool = True) -> Workspace:
         if len(raw) > MAX_PATCH:
             raise Refused("size", overlap)
         result.staged = raw.decode()
-        if sensitive(result.staged):
+        if sensitive(result.staged) or _UNREADABLE_PATCH.search(result.staged):
             raise Refused("unsafe", overlap)
     if index != git(root, "ls-files", "-sz"):
         raise Refused("changed")
     if git(root, "rev-parse", "HEAD").decode().strip() != head or before != git(
-        root, "status", "--porcelain=v1", "--untracked-files=all"
+        root, "status", "--porcelain=v1", "-z", "--untracked-files=all"
     ):
         raise Refused("changed")
     return result

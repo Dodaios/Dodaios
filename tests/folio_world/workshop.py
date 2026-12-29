@@ -78,6 +78,7 @@ class Workshop:
         #: Per project folder: check commands whose test file is gone; they fail on any change.
         self.rotten: dict[str, set[str]] = {}
         self._commits = 0
+        self._heads: dict[str, str] = {}
 
     def install(self) -> None:
         """Answer the places where Folio's run would reach git or start a process."""
@@ -108,7 +109,9 @@ class Workshop:
         self.trees[path] = None
         return {"worktree": path, "base_sha": self._sha(), "base": base_branch}
 
-    def collect(self, worktree: str, branch: str, base_sha: str, message: str) -> list[str]:
+    def collect(
+        self, worktree: str, branch: str, base_sha: str, message: str, *, pushed: str = ""
+    ) -> list[str]:
         """``code_builder.collect``: the files the agent changed (committed by Folio)."""
         change = self._change(worktree)
         return list(change.files)
@@ -124,13 +127,14 @@ class Workshop:
         if worktree not in self.trees:
             raise self._seal.breach(f"a worktree that was never made was removed: {worktree}")
         del self.trees[worktree]
+        self._heads.pop(worktree, None)
         return True
 
     def head(self, args: list[str], cwd: str) -> str:
         """``gitcmd.out`` for ``builder``: only the commit a worktree is at is ever asked."""
         if list(args) != ["rev-parse", "HEAD"] or cwd not in self.trees:
             raise self._seal.breach(f"git {' '.join(args)} in {cwd}")
-        return self._sha()
+        return self._heads.setdefault(cwd, self._sha())
 
     def _sha(self) -> str:
         self._commits += 1

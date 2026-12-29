@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -248,3 +249,69 @@ def test_logout_removes_creds_without_calling_agy_logout(tmp_path, monkeypatch):
     ok, err = svc.logout_blocking()
     assert ok and err is None
     assert not (gem / "oauth_creds.json").is_file()  # creds actually removed
+
+
+def test_logout_leaves_no_copy_in_the_apps_own_homes(tmp_path, monkeypatch):
+    from dodaios.google_cli import isolated_home, usage
+
+    home = _seed_agy_home(tmp_path)
+    monkeypatch.setenv("GEMINI_HOME", str(home))
+    monkeypatch.setattr(isolated_home, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(usage, "_usage_home_root", lambda: str(tmp_path / "agy-usage-home"))
+    for root in (isolated_home.iso_home_root(), usage._usage_home_root()):
+        isolated_home.ensure_isolated_home(real_dir=str(home), dest_root=root)
+    assert len(list(tmp_path.rglob("antigravity-oauth-token"))) == 3
+    assert GoogleCliAuthService().logout_blocking() == (True, None)
+    assert list(tmp_path.rglob("antigravity-oauth-token")) == []
+
+
+def test_a_locked_copy_does_not_keep_the_rest_of_the_login(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from dodaios.google_cli import isolated_home, usage
+
+    home = _seed_agy_home(tmp_path)
+    monkeypatch.setenv("GEMINI_HOME", str(home))
+    monkeypatch.setattr(isolated_home, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(usage, "_usage_home_root", lambda: str(tmp_path / "agy-usage-home"))
+    for root in (isolated_home.iso_home_root(), usage._usage_home_root()):
+        isolated_home.ensure_isolated_home(real_dir=str(home), dest_root=root)
+    keyring: list[str] = []
+    monkeypatch.setattr(auth_mod, "_delete_agy_keyring_login", lambda: keyring.append("gone"))
+    real = Path.unlink
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.is_relative_to(isolated_home.iso_home_root()):
+            raise PermissionError(13, "in use", str(self))
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    ok, error = GoogleCliAuthService().logout_blocking()
+    assert ok is False and "in use" in error
+    left = [p for p in tmp_path.rglob("antigravity-oauth-token")]
+    assert [p.is_relative_to(isolated_home.iso_home_root()) for p in left] == [True]
+    assert keyring == ["gone"]
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_a_preview_slot_leaves_the_persons_os_login_alone(monkeypatch, tmp_path, platform):
+    monkeypatch.undo()  # the real keyring functions, over a store that must not be touched
+    calls: list[str] = []
+
+    def touch(what):
+        return lambda *_a: calls.append(what) or 1
+
+    monkeypatch.setenv("JARVIS_PREVIEW_SLOT", "2")
+    monkeypatch.setenv("GEMINI_HOME", str(tmp_path))
+    monkeypatch.setattr(auth_mod, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(
+        auth_mod,
+        "_advapi32",
+        lambda: SimpleNamespace(
+            CredReadW=touch("read"), CredDeleteW=touch("delete"), CredFree=touch("free")
+        ),
+    )
+    monkeypatch.setattr(auth_mod, "_mac_keychain", lambda action: calls.append(action) or 0)
+    assert auth_mod.agy_login_present(tmp_path) is False
+    GoogleCliAuthService().logout_blocking()
+    assert calls == []

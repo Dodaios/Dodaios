@@ -102,7 +102,8 @@ Upload a folder or archive** or **Add > Import from a link**.
 Import rules:
 
 - A folder import is treated like a manual install: a valid file with no
-  declared state arrives as **Validated** (on); a declared state is kept.
+  declared state arrives as **Validated** (on); a declared state is kept. A folder
+  your assistant imports arrives as a **Draft**.
 - Instructions containing code with disallowed calls arrive as **Draft**, with
   the findings reported. Review before promotion, as with an AI-written draft.
 - A name that collides with an installed or built-in skill is refused.

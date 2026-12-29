@@ -156,6 +156,20 @@ async def test_nothing_is_scheduled_until_the_zone_is_known(
     assert counts["created"] == 0 and not tasks.rows
 
 
+async def test_a_skill_switched_off_stops_without_a_known_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.tasks import context
+
+    tasks = _TaskStore()
+    await cron_routines.sync_skill_routines(_runtime(tasks), [_skill()])
+    assert tasks.rows
+    monkeypatch.setattr(context, "_reported_ui_timezone", None)
+    other = _skill(name="Another one")
+    counts = await cron_routines.sync_skill_routines(_runtime(tasks), [other])
+    assert (counts["removed"], counts["created"]) == (1, 0)
+
+
 # -- what the routine path guarantees ----------------------------------------
 
 

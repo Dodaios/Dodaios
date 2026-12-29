@@ -136,12 +136,15 @@ def test_structured_turns_shed_startup_weight_the_cli_supports() -> None:
 
 def test_an_older_cli_never_sees_a_flag_it_would_die_on() -> None:
     """An unknown option makes the CLI exit with a usage error instead of an
-    answer — a speed-up that bricks the writer on an older install (§3)."""
+    answer — a speed-up that bricks the writer on an older install (§3).
+    ``--strict-mcp-config`` is no speed-up: without it the turn could act
+    through the person's own MCP servers, so it is always sent."""
     brain = ClaudeCliBrain(structured_prompts=True)
     for flags in (frozenset(), None):
         argv, _prompt = brain.build_invocation(_req(), cli_flags=flags)
-        for flag in _FAST_FLAGS:
+        for flag in _FAST_FLAGS - {"--strict-mcp-config"}:
             assert flag not in argv
+        assert "--strict-mcp-config" in argv
 
 
 def test_the_callers_reasoning_effort_is_forwarded() -> None:
@@ -179,11 +182,11 @@ def test_none_maps_to_the_lowest_cli_effort() -> None:
 
 def test_conversational_turns_keep_their_shape() -> None:
     """The lean set belongs to structured briefs; the voice path deliberately
-    keeps its read-only lookups and is not this change's to alter."""
+    keeps its read-only lookups, but not the person's MCP servers."""
     brain = ClaudeCliBrain(structured_prompts=False)
     argv, _prompt = brain.build_invocation(_req(), cli_flags=_FAST_FLAGS)
     assert "--tools" not in argv
-    assert "--strict-mcp-config" not in argv
+    assert "--strict-mcp-config" in argv
 
 
 def test_the_flag_probe_reads_the_clis_own_help(
@@ -305,11 +308,12 @@ class _FakeProc:
 
 @pytest.mark.asyncio
 async def test_complete_raises_on_nonzero_returncode_even_with_stdout(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Regression guard for #6.5: CLI auth/quota/billing errors printed to
     stdout with non-zero exit must raise (triggering fallback), never return
-    as an assistant reply."""
+    as an assistant reply. The log says that it failed, not the CLI's text:
+    that can quote the conversation."""
     from dodaios.plugins.brain import claude_cli
 
     monkeypatch.setattr(claude_cli, "_resolve_claude_binary", lambda: "claude")
@@ -324,6 +328,8 @@ async def test_complete_raises_on_nonzero_returncode_even_with_stdout(
     with pytest.raises(RuntimeError, match="exit status 1.*Credit balance is too low"):
         async for _delta in brain.complete(_req()):
             pass
+    assert "exited with status 1" in caplog.text
+    assert "Credit balance" not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -335,12 +341,46 @@ async def test_complete_yields_answer_on_zero_returncode(
     monkeypatch.setattr(claude_cli, "_resolve_claude_binary", lambda: "claude")
     monkeypatch.setattr(claude_cli, "_supported_flags", frozenset())
 
-    async def _fake_exec(*_args: object, **_kwargs: object) -> _FakeProc:
+    env: dict[str, str] = {}
+
+    async def _fake_exec(*_args: object, **kwargs: dict[str, str]) -> _FakeProc:
+        env.update(kwargs["env"])
         return _FakeProc(stdout=b"All set.", stderr=b"", returncode=0)
 
     monkeypatch.setattr(claude_cli.asyncio, "create_subprocess_exec", _fake_exec)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up-key")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "made-up-token")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
 
     brain = ClaudeCliBrain()
     deltas = [d async for d in brain.complete(_req())]
+    # A key in the app's environment would win over the plan login.
+    assert "PATH" in env and not {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} & env.keys()
+    # Behind a company gateway its token is the login.
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://gateway.example")
+    kept = claude_cli._plan_env()
+    assert kept.items() >= {("ANTHROPIC_AUTH_TOKEN", "made-up-token")}
+    assert "ANTHROPIC_API_KEY" not in kept
     assert [d.content for d in deltas if d.content] == ["All set."]
     assert any(d.finish_reason == "stop" for d in deltas)
+
+
+async def test_the_plans_cli_gets_no_key_that_bills_per_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.plugins.brain import claude_cli
+
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+        monkeypatch.setenv(name, "CANARY")
+    monkeypatch.setattr(claude_cli, "_resolve_claude_binary", lambda: "claude")
+    monkeypatch.setattr(claude_cli, "_supported_flags", frozenset())
+    seen: dict[str, str] = {}
+
+    async def _fake_exec(*_args: object, env: dict[str, str], **_kwargs: object) -> _FakeProc:
+        seen.update(env)
+        return _FakeProc(stdout=b"All set.", stderr=b"", returncode=0)
+
+    monkeypatch.setattr(claude_cli.asyncio, "create_subprocess_exec", _fake_exec)
+    async for _delta in ClaudeCliBrain().complete(_req()):
+        pass
+    assert seen["PATH"] and "CANARY" not in seen.values()

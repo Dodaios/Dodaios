@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import math
+import re
 import sys
 from collections import deque
 from typing import Any
@@ -284,8 +285,9 @@ async def import_agent_browser_logins(
 ) -> dict[str, Any]:
     """Copy one browser profile's website logins into this agent's browser.
 
-    Returns counts and per-site totals only; cookie values never leave the
-    local worker pipe.
+    Only the person starts it, at the app's window (``route_classes.AT_THE_WINDOW``).
+    Returns counts and per-site totals only; cookie values never leave the local
+    worker pipe.
     """
     from dodaios.society.browser.live import BrowserProfileBusy
     from dodaios.society.browser.login_import import LoginImportError
@@ -303,7 +305,9 @@ async def import_agent_browser_logins(
     except BrowserProfileBusy as exc:
         raise HTTPException(409, str(exc)) from None
     except ValueError as exc:
-        raise HTTPException(422, str(exc)[:300]) from None
+        # Not its text: a damaged cookie file is quoted in it.
+        log.warning("Login import failed for %s: %s", agent_id, type(exc).__name__)
+        raise HTTPException(422, "The browser's login file could not be read.") from None
     except (RuntimeError, TimeoutError) as exc:
         log.warning("Login import failed for %s: %s", agent_id, type(exc).__name__)
         raise HTTPException(
@@ -411,6 +415,11 @@ async def _serve_live_browser(websocket: WebSocket, agent_id: str | None) -> Non
     await _stream_browser(websocket, rt.browser.live, agent)
 
 
+_DEBUG_ADDRESS = re.compile(
+    r"(?:(?:https?|wss?)://)?(?:127\.0\.0\.1|localhost|\[::1\]):\d+\S*", re.I
+)
+
+
 async def _stream_browser(websocket: WebSocket, live: Any, agent: Any) -> None:
     await websocket.accept()
     owner = uuid4().hex
@@ -502,7 +511,8 @@ async def _stream_browser(websocket: WebSocket, live: Any, agent: Any) -> None:
             if session is None:
                 payload = {
                     "kind": "error",
-                    "error": str(exc)[:300]
+                    # Where a debugging port listens stays on the server.
+                    "error": _DEBUG_ADDRESS.sub("the browser", str(exc))[:300]
                     if isinstance(exc, (RuntimeError, ValueError))
                     else "Browser startup failed. Retry or repair the installation.",
                 }

@@ -12,7 +12,9 @@ surface, so the CLI adds defense in depth on the client side:
   is set.
 * **dangerous** (every ``DELETE`` plus an explicit path denylist — restart,
   place an outbound call, dispatch a mission, …): always require an explicit ``--yes``; an
-  interactive ``[y/N]`` prompt alone does not authorize them.
+  interactive ``[y/N]`` prompt alone does not authorize them. A curated command
+  may state ``dangerous=False`` for one reversible request of its own (clearing
+  a local model's option profile is a ``DELETE``).
 
 ``--dry-run`` short-circuits any command: it prints the exact request that would
 be sent (method, path, body, whether auth is attached) and sends nothing. This is
@@ -23,7 +25,9 @@ Three signals mark a request destructive, strictest wins: every ``DELETE``
 server-declared ``x-jarvis-dangerous`` OpenAPI flag that the dynamic layer
 reads per operation and passes in as ``dangerous=True`` (authoritative for
 new routes; enforced repo-wide by ``scripts/ci/check_danger_metadata.py``).
-A flag can only ADD strictness — nothing downgrades the denylist.
+The server's flag can only ADD strictness. Nothing clears ``/secret``,
+``/config/set`` and ``/kill`` (``route_safety.NON_DOWNGRADABLE_MARKERS``), in
+whatever spelling the path has.
 """
 from __future__ import annotations
 
@@ -68,6 +72,17 @@ def require_yes_for_local_action(description: str, *, assume_yes: bool) -> None:
     raise typer.Exit(code=1)
 
 
+def _masked(value: object) -> object:
+    """``value`` with every credential field hidden: a preview is read, logged and pasted."""
+    from dodaios.app_actions.catalog import is_secret_field
+
+    if isinstance(value, dict):
+        return {k: "***" if v and is_secret_field(str(k)) else _masked(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_masked(item) for item in value]
+    return value
+
+
 def _print_preview(
     method: str, path: str, body: object, auth_attached: bool, *, as_json: bool
 ) -> None:
@@ -76,7 +91,7 @@ def _print_preview(
         "method": method,
         "path": path,
         "auth": "bearer" if auth_attached else None,
-        "body": body,
+        "body": _masked(body),
     }
     render.emit(preview, as_json=as_json)
 

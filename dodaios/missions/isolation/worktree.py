@@ -6,6 +6,7 @@ Layout: ``<repo_parent>/jarvis-agent-outputs/<ts>__<mission>__<uuid>/tasks/
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -17,6 +18,14 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+from dodaios.core.git_safe import (
+    last_staged,
+    passive_git,
+    person_git_prefix,
+    printable,
+    stripped,
+    unchecked_edits,
+)
 from dodaios.core.paths import resolve_outputs_root
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -55,6 +64,108 @@ def read_worktree_base_sha(workspace: Path) -> str | None:
     except OSError:
         return None
     return raw if re.fullmatch(r"[0-9a-fA-F]{7,40}", raw) else None
+
+
+def worktree_git(
+    worktree: Path, *args: str, errors: str = "replace"
+) -> subprocess.CompletedProcess[str]:
+    """One look at a worktree. Its agent can write the config git reads there."""
+    argv, env = passive_git(worktree, args)
+    done = subprocess.run(  # noqa: S603
+        argv,
+        cwd=str(worktree),
+        env=env,
+        check=False,
+        capture_output=True,
+        timeout=10.0,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+    # Bytes, because text mode turns the CRLF of a diff into LF, which no longer applies.
+    # Always UTF-8: Windows defaults to cp1252, which mojibakes git's UTF-8 path/content
+    # output and breaks non-ASCII deliverable round-trip (HIGH finding 2026-05-27).
+    out, err = (text.decode("utf-8", errors) for text in (done.stdout, done.stderr))
+    return subprocess.CompletedProcess(argv, done.returncode, out, err)
+
+
+def worktree_diff(
+    worktree: Path, base: str, *, errors: str = "replace", whole: bool = False
+) -> str:
+    """Everything in the worktree against ``base``, new files included.
+
+    An edited file behind a filter only the repository defines has git's header and no text:
+    the filter must not run here, and its text must not get out unfiltered. Who asks a diff
+    which files it changes, as the path guard does, finds it like any other. These come last,
+    where ``git apply`` skips them.
+
+    With the full ids ``git apply`` can take a picture from the repository, else it refuses
+    everything next to one.
+
+    The snapshot is a tree written through a private index: comparing two trees shows new
+    files on every platform, where plain ``git diff HEAD`` on Windows sometimes did not
+    (2026-05-24), and what the agent staged for its own commits stays as it is. Without a
+    snapshot the answer is what the agent committed.
+
+    ``errors`` is for a caller that needs text that is no UTF-8 as it is, and ``whole`` for one
+    that has to put the work back: it also holds what a filter of the person only strips, and
+    without a snapshot there is an error.
+    """
+    from dodaios.agent_chat.team.workspace import GitWorkspace  # noqa: PLC0415 - start-up cost
+
+    tree = GitWorkspace().snapshot(str(worktree), notes=False, whole=whole)
+    if whole and tree is None:
+        raise subprocess.SubprocessError("git could not store the files")
+    ends = (base, tree or "HEAD", "--")
+    diff = worktree_git(worktree, "diff", "--full-index", *ends, errors=errors).stdout
+    headers = "".join(
+        f"diff --git {_quoted('a/' + name)} {_quoted('b/' + name)}\n"
+        "# not-shown-in-diff: behind this repository's own filter\n"
+        for name in printable(unchecked_edits(worktree))
+    )
+    return diff + headers
+
+
+def edits_no_diff_has(worktree: Path) -> set[str]:
+    """The files of which :func:`worktree_diff` lacks text, so an archive needs a copy.
+
+    Git calls one unchanged once it was staged, but does not have what the filter strips.
+    """
+    edits = set(unchecked_edits(worktree))
+    if behind := stripped(worktree):
+        for name, (_mode, text) in last_staged(worktree, behind, {}).items():
+            file = worktree / name
+            if not file.is_file():
+                continue
+            data = file.read_bytes()
+            if text not in (data, data.replace(b"\r\n", b"\n")):  # a repository can store either
+                edits.add(name)
+    return edits
+
+
+def _quoted(name: str) -> str:
+    """As git writes it: in quotes with a backslash, a quote or a control character."""
+    return json.dumps(name, ensure_ascii=False) if re.search(r'["\\\x00-\x1f]', name) else name
+
+
+def is_replaced_by_link(workspace: Path) -> bool:
+    """Whether a link (or Windows junction) to another folder stands where the workspace was."""
+    here = os.path.join(os.path.realpath(workspace.parent), workspace.name)
+    return os.path.normcase(os.path.realpath(workspace)) != os.path.normcase(here)
+
+
+def own_files(
+    workspace: Path, names: list[str], blocked: Callable[[str], bool] = lambda _name: False
+) -> list[str]:
+    """``names`` without the ``blocked`` ones and without a link that leads out of the
+    workspace: it would bring a file from outside into the result."""
+    root = os.path.realpath(workspace)
+    kept = [
+        name for name in names
+        if Path(os.path.realpath(workspace / name)).is_relative_to(root) and not blocked(name)
+    ]
+    if len(kept) < len(names):
+        logger.warning("left out of the result of %s: %s", workspace, sorted({*names} - {*kept}))
+    return kept
+
 
 # Run-dir name shape ``<ts>__<slug>__<8-hex>``. Only these transient dirs are
 # swept; persistent ``mission_<id>`` archives share the root but hold deliverables.
@@ -158,7 +269,8 @@ class WorktreeManager:
             base_branch,
         ]
         logger.info("WorktreeManager.create: %s", " ".join(cmd))
-        self._run_git(cmd)
+        # The agent commits in there, so the repository's own filters and hooks run.
+        self._run_git_in(cmd, cwd=self._repo_root)
 
         self._write_base_sha(workspace)
         return workspace
@@ -218,7 +330,7 @@ class WorktreeManager:
     def _write_base_sha(self, workspace: Path) -> None:
         """Persist the base commit SHA beside (not inside) the tree; best-effort."""
         try:
-            r = self._run_git_in(["git", "rev-parse", "HEAD"], cwd=workspace)
+            r = self._run_git_in(["git", "rev-parse", "HEAD"], cwd=workspace, passive=True)
             sha = (r.stdout or "").strip()
             if sha:
                 (workspace.parent / BASE_SHA_SIDECAR).write_text(
@@ -255,8 +367,12 @@ class WorktreeManager:
 
         Retries absorb Windows handle races; with ``force`` the last resort is
         ``rmtree``. A lean workspace (``.git`` a directory) is not a registered
-        worktree, so its tree is removed directly.
+        worktree, so its tree is removed directly. Of a link only the link goes.
         """
+        if is_replaced_by_link(path):
+            logger.warning("workspace %s was replaced by a link, only the link is removed", path)
+            path.unlink(missing_ok=True)
+            return
         if self._is_lean_workspace(path):
             self._remove_lean(path)
             return
@@ -298,10 +414,22 @@ class WorktreeManager:
         raise last_exc
 
     def prune_orphans(self) -> None:
-        """Call `git worktree prune` to remove stale entries."""
-        cmd = ["git", "worktree", "prune"]
-        logger.info("WorktreeManager.prune_orphans: %s", " ".join(cmd))
-        self._run_git(cmd)
+        """Drop git's entries of mission workspaces whose folder is gone.
+
+        Not `git worktree prune`: it would also drop the person's own worktrees
+        whose folder is only away for now, on a drive that is not connected.
+        """
+        listed = self._run_git(["git", "worktree", "list", "--porcelain"]).stdout
+        for entry in listed.split("\n\n"):
+            first, *facts = entry.splitlines() or [""]
+            path = Path(first.removeprefix("worktree ").strip())
+            if not first.startswith("worktree ") or path.exists():
+                continue
+            # A lock is somebody's wish, or an interrupted `add`: like git's prune, leave it.
+            locked = any(fact.split(" ")[0] == "locked" for fact in facts)
+            if self._outputs_root in path.parents and not locked:
+                logger.info("WorktreeManager.prune_orphans: %s", path)
+                self._run_git(["git", "worktree", "remove", "--force", str(path)])
 
     # Boot-time defense against leaked worktree dirs.
     def prune_and_sweep_leaked(
@@ -424,12 +552,27 @@ class WorktreeManager:
     def _on_rmtree_error(
         func: Callable[..., object], target: str, _exc_info: object
     ) -> None:
-        """``rmtree`` onerror handler: clear git's read-only bit and retry once."""
+        """``rmtree`` onerror handler: clear git's read-only bit and retry once.
+
+        On POSIX the folder an entry sits in has to be writable, never the entry:
+        it can be a link, and ``chmod`` would change the person's file behind it.
+        """
         try:
-            os.chmod(target, stat.S_IWRITE)
-            func(target)
+            if os.name != "posix":
+                os.chmod(target, stat.S_IWRITE)
+                func(target)
+                return
+            folder = os.path.dirname(target)
+            mode = stat.S_IMODE(os.stat(folder).st_mode)
+            if mode & stat.S_IRWXU != stat.S_IRWXU:  # a shared outputs folder keeps its mode
+                os.chmod(folder, mode | stat.S_IRWXU)
+            if os.path.isdir(target) and not os.path.islink(target):
+                os.chmod(target, stat.S_IRWXU)
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                os.unlink(target)
         except OSError:
-            pass
+            logger.debug("could not remove %s", target, exc_info=True)
 
     @classmethod
     def _remove_lean(cls, path: Path) -> None:
@@ -443,17 +586,23 @@ class WorktreeManager:
                 )
 
     def _run_git_in(
-        self, cmd: list[str], *, cwd: Path
+        self, cmd: list[str], *, cwd: Path, passive: bool = False
     ) -> subprocess.CompletedProcess[str]:
-        """Like :meth:`_run_git` but with ``cwd`` set (lean init/commit run inside the new repo)."""
-        if cmd and cmd[0] == "git":
-            patched = ["git", "-c", "core.longpaths=true", *cmd[1:]]
-        else:
-            patched = list(cmd)
+        """Synchronous git call in ``cwd``, no shell=True; ``passive`` as in :func:`passive_git`.
+
+        Injects ``-c core.longpaths=true`` so deep paths do not fail on Windows,
+        and logs git's output on failure. A missing ``git`` raises
+        ``FileNotFoundError``/``OSError`` unmodified; the caller reports it (AP-23).
+        """
+        args = ["-c", "core.longpaths=true", *cmd[1:]]
+        argv, env = [*person_git_prefix(hooks=True), *args], None
+        if passive:
+            argv, env = passive_git(cwd, args)
         try:
             return subprocess.run(  # noqa: S603 — no shell=True, args controlled
-                patched,
+                argv,
                 cwd=str(cwd),
+                env=env,
                 check=True,
                 capture_output=True,
                 text=True,
@@ -465,40 +614,17 @@ class WorktreeManager:
             logger.error(
                 "git command failed (exit=%s): %s\nstderr: %s\nstdout: %s",
                 exc.returncode,
-                " ".join(patched),
+                " ".join(cmd),
                 (exc.stderr or "").strip(),
                 (exc.stdout or "").strip(),
             )
             raise
 
     def _run_git(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
-        """Synchronous git call, cwd=repo_root, no shell=True.
+        """A passive :meth:`_run_git_in` in the source checkout.
 
-        Injects ``-c core.longpaths=true`` so deep paths do not fail on Windows,
-        and logs git's output on failure. A missing ``git`` raises
-        ``FileNotFoundError``/``OSError`` unmodified; the caller reports it (AP-23).
+        Not a removal without ``--force``: git then looks for edits itself, with the programs
+        the worktree names. The app never asks for one by itself.
         """
-        if cmd and cmd[0] == "git":
-            patched = ["git", "-c", "core.longpaths=true", *cmd[1:]]
-        else:
-            patched = list(cmd)
-        try:
-            return subprocess.run(  # noqa: S603 — no shell=True, args controlled
-                patched,
-                cwd=self._repo_root,
-                check=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                creationflags=NO_WINDOW_CREATIONFLAGS,
-            )
-        except subprocess.CalledProcessError as exc:
-            logger.error(
-                "git command failed (exit=%s): %s\nstderr: %s\nstdout: %s",
-                exc.returncode,
-                " ".join(patched),
-                (exc.stderr or "").strip(),
-                (exc.stdout or "").strip(),
-            )
-            raise
+        looks = cmd[1:3] == ["worktree", "remove"] and "--force" not in cmd
+        return self._run_git_in(cmd, cwd=self._repo_root, passive=not looks)

@@ -413,3 +413,21 @@ async def test_an_agent_run_still_fails_when_no_brain_ever_arrives(store: TaskSt
     row = await store.get(task_id)
     assert row is not None and row["state"] == "failed"
     assert "Agent brain not configured" in row["last_error"]
+
+
+async def test_a_trigger_payload_is_not_passed_off_as_the_authors_words(store: TaskStore) -> None:
+    """``run_task`` grants the artifact builder to a prompt that asks for it by name."""
+    brain = FakeAgentBrain()
+    runner = TaskRunner(store, EventBus(), agent_brain=brain)
+    spec = TaskSpec(
+        title="Tickets",
+        trigger=TriggerAfterDelay(delay_seconds=0.01),
+        action=AgentAction(prompt="Summarise the ticket."),
+    )
+    task_id = await store.insert(spec)
+    payload = {"hook_payload": '{"text": "Release artifact upload fails"}'}  # as stored: JSON
+    await asyncio.wait_for(
+        runner.run(task_id, CancelToken(), trigger_event=payload), timeout=2.0
+    )
+    assert "Release artifact upload fails" in brain.prompts[0]
+    assert brain.kwargs[0]["own_words"] == "Summarise the ticket."

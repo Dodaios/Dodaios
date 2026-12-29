@@ -256,6 +256,9 @@ def _as_copy(argv: list[str], *, has_conversation: bool) -> None:
     starts one under a chosen id (``--session-id``). The copy forks the
     conversation, keeps nothing on disk and answers once. Every tool call
     asks first, and is refused (``_run``), whatever mode the thread runs in.
+    What the CLI would run without asking (reads, a call one of the person's
+    own rules allows) is refused by a hook of this process: ``exit 2`` blocks a
+    call in every shell a hook may run in.
     """
     if not has_conversation and "--session-id" in argv:
         at = argv.index("--session-id")
@@ -265,6 +268,19 @@ def _as_copy(argv: list[str], *, has_conversation: bool) -> None:
     if "--permission-mode" in argv:
         argv[argv.index("--permission-mode") + 1] = "default"
     argv += ["--no-session-persistence", "--max-turns", "1"]
+    settings: dict[str, Any] = {}
+    if "--settings" in argv:
+        at = argv.index("--settings")
+        value = argv[at + 1]
+        del argv[at : at + 2]
+        settings = json.loads(
+            value if value.lstrip().startswith("{") else Path(value).read_text(encoding="utf-8")
+        )
+    from dodaios.agent_chat.runner_cli import _json_flag_value
+
+    refuse = {"matcher": "*", "hooks": [{"type": "command", "command": "exit 2"}]}
+    settings |= {"disableAllHooks": False, "hooks": {"PreToolUse": [refuse]}}
+    argv += ["--settings", _json_flag_value(argv, json.dumps(settings))]
 
 
 async def _run(plan: Any, cwd: Path) -> tuple[str, str]:

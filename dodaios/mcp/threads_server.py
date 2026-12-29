@@ -5,8 +5,9 @@ One tool (``dodaios.society.thread_spawn``) on a surface of its own,
 mail, calendar and machine; most coding CLIs get none of that in a thread, and
 opening an agent must not be the reason to hand it to them.
 
-The calling thread is the one named in the request's session header, which the
-harness writes into the CLI's configuration (``dodaios_harness.use_coding_thread``).
+The calling thread is the one whose name the app signed, while its turn runs
+(``mcp_server_routes._open_agents``). Whoever ordered that turn, and
+whether it asks, counts for what it opens as well (``safety.bypass``).
 """
 
 from __future__ import annotations
@@ -44,14 +45,17 @@ def build_server() -> Any:
     @server.call_tool()
     async def _call_tool(name: str, arguments: dict[str, Any] | None) -> Any:
         from dodaios.mcp.agents.context import chat_service
-        from dodaios.mcp.dodaios_tools_server import CHAT_SESSION_REF
+        from dodaios.mcp.dodaios_tools_server import THREAD_REF
+        from dodaios.safety.bypass import asks_first
 
+        thread, asks = THREAD_REF.get()
         try:
             if name != thread_spawn.TOOL_NAME:
                 raise ValueError(f"Unknown tool: {name}")
-            receipt = await thread_spawn.open_threads(
-                chat_service(), CHAT_SESSION_REF.get() or "", (arguments or {}).get("agents")
-            )
+            with asks_first(asks, by_mode=asks == "mode", chat=thread):
+                receipt = await thread_spawn.open_threads(
+                    chat_service(), thread, (arguments or {}).get("agents")
+                )
             text, failed = json.dumps(receipt, ensure_ascii=False), False
         except ValueError as exc:  # the agent reads the reason and corrects its call
             text, failed = str(exc), True

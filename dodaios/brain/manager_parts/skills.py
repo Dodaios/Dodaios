@@ -47,6 +47,7 @@ class _SkillsMixin(_HostBase):
             return
         skill_name, content, source = pending
         try:
+            from dodaios.skills.guards import lifecycle_veto
             from dodaios.skills.skill_context import try_get_skill_context
 
             ctx = try_get_skill_context()
@@ -58,6 +59,9 @@ class _SkillsMixin(_HostBase):
             return
         if self._skill_is_blocked(skill):
             log.info("noted skill %r is block-tier — ignored", skill_name)
+            return
+        if lifecycle_veto(skill):
+            log.info("noted skill %r is switched off or a draft — ignored", skill_name)
             return
         self._skill_turn_match = skill
         self._skill_turn_content = content
@@ -280,20 +284,15 @@ class _SkillsMixin(_HostBase):
             # announced a playlist with function_calls=0. A named service
             # still wins; veto only if the winner is still disconnected.
             skill = self._prefer_music_service(skill, user_text, ctx.registry)
-            if self._paired_plugin_disconnected(skill):
-                # Two connectors can serve one domain (Spotify and YouTube
-                # Music both answer "spiel Musik"). A paired skill whose plugin
-                # holds no usable credential must not capture the turn: it
-                # would steer the model at a tool that can only answer "not
-                # connected" while the connected sibling sits in the surface.
+            if veto := self._out_of_service(skill):
                 log.info(
-                    "skill %s matched but its plugin is not connected — turn "
+                    "skill %s matched but is out of service (%s) — turn "
                     "not captured, routing stays with the live tool surface",
                     getattr(skill, "name", "?"),
+                    veto,
                 )
                 self._record_skill_decision(
-                    user_text, decision, lang=lang,
-                    vetoed_by=guards.VETO_PLUGIN_NOT_CONNECTED, skill=skill,
+                    user_text, decision, lang=lang, vetoed_by=veto, skill=skill
                 )
                 return None
 
@@ -506,6 +505,22 @@ class _SkillsMixin(_HostBase):
             return fm.risk_policy.default_tier == "block"
         except Exception:  # noqa: BLE001
             return False
+
+    def _out_of_service(self, skill: Any) -> str | None:
+        """The veto on a matched skill that cannot run now, or ``None``."""
+        from dodaios.skills import guards
+
+        # The index behind the match can be older than the person's switch.
+        if veto := guards.lifecycle_veto(skill):
+            return veto
+        # Two connectors can serve one domain (Spotify and YouTube Music both
+        # answer "spiel Musik"). A paired skill whose plugin holds no usable
+        # credential must not capture the turn: it would steer the model at a
+        # tool that can only answer "not connected" while the connected sibling
+        # sits in the surface.
+        if self._paired_plugin_disconnected(skill):
+            return guards.VETO_PLUGIN_NOT_CONNECTED
+        return None
 
     def _prefer_music_service(self, skill: Any, user_text: str, registry: Any) -> Any:
         """Swap a matched MUSIC skill for its sibling when the resolver says the
@@ -909,7 +924,7 @@ class _SkillsMixin(_HostBase):
         fm = getattr(skill, "frontmatter", None)
         if fm is None or getattr(fm, "execution", "inline") != "mission":
             return None
-        tool = self._tools.get("spawn_worker")
+        tool = self._tools.get("spawn_worker") if self._shortcut_allowed("spawn_worker") else None
         if tool is None or self._tool_executor is None:
             log.warning(
                 "mission skill %s matched but spawn_worker unavailable — "

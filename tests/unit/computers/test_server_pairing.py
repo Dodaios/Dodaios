@@ -253,6 +253,12 @@ def test_rejects_unsafe_server_origins(value):
         pairing.normalize_server(value)
 
 
+def test_a_name_with_other_letters_stays_its_own_domain():
+    """The code goes where a browser would go: "fass.de" belongs to somebody else."""
+    assert pairing.normalize_server("https://fa\u00df.de") == "https://xn--fa-hia.de"
+    assert pairing.normalize_server("B\u00fccher.example:8443") == "https://xn--bcher-kva.example:8443"
+
+
 def test_openapi_pairs_request_and_response_models():
     app = FastAPI()
     app.include_router(server_pairing_routes.router)

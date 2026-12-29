@@ -75,6 +75,10 @@ class BackgroundProviders:
         return provider in self.allowed
 
 
+#: Stands for whatever an unreadable marker file held.
+_UNREADABLE = "?"
+
+
 def _marker_path() -> Path:
     from dodaios.core.paths import user_data_dir
 
@@ -86,11 +90,16 @@ def _read_markers() -> dict[str, float]:
         raw = json.loads(_marker_path().read_text(encoding="utf-8"))
     except FileNotFoundError:  # no marker file yet: nothing has been recorded
         return {}
-    except (OSError, ValueError):
-        log.warning("background policy: unreadable subscription marker, starting empty")
-        return {}
+    except (OSError, ValueError):  # said and handled below, like any other wrong content
+        raw = None
     if not isinstance(raw, dict):
-        return {}
+        # A subscription was once recorded here. Counting it from the damage on
+        # keeps the API key unbilled, and it lapses like any other marker.
+        log.warning("background policy: unreadable subscription marker, still counted")
+        try:
+            return {_UNREADABLE: _marker_path().stat().st_mtime}
+        except OSError:  # not even its age can be read: it counts from now
+            return {_UNREADABLE: time.time()}
     return {
         str(name): float(ts)
         for name, ts in raw.items()
@@ -182,7 +191,10 @@ def forget(provider: str | None = None) -> None:
             markers: dict[str, float] = {}
         else:
             _probe_cache.pop(provider, None)
-            markers = {name: ts for name, ts in _read_markers().items() if name != provider}
+            markers = {
+                name: ts for name, ts in _read_markers().items()
+                if name not in (provider, _UNREADABLE)
+            }
         _write_markers(markers)
 
 

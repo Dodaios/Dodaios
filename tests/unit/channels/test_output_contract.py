@@ -114,7 +114,7 @@ async def _owner_turn(monkeypatch, answer: str, allowed: set[str], on_card=None)
         phone_allows=lambda kind: kind in allowed,
     )
     bridge.start()
-    meta = {"telegram_chat_id": 12345, "friend_id": None}
+    meta = {"telegram_chat_id": 12345, "telegram_owner": True, "friend_id": None}
     await channel.queue.put(
         ChannelMessage(session_id=uuid4(), kind="text", content="plan the trip", metadata=meta)
     )

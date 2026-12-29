@@ -16,8 +16,8 @@ import sys
 import pytest
 from fastapi.testclient import TestClient
 
-from dodaios.core import control_key
-from dodaios.ui.web import peer_owner, surface_security
+from dodaios.core import control_key, peer_owner
+from dodaios.ui.web import surface_security
 from dodaios.ui.web.missions_auth import register_token, reset_tokens
 from dodaios.ui.web.surface_security import COOKIE_NAME, SurfaceSecurity
 

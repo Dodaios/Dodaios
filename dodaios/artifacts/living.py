@@ -97,6 +97,8 @@ class LivingPage:
     note: str = ""
     """A short line from the last refresh (why nothing could be read, …)."""
     language: str = "en"
+    track_origin: tuple[str, ...] = ()
+    """Who wrote ``track``, as the tags its routine has (``autonomous_routines.origin_tags``)."""
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -335,6 +337,7 @@ def _from_state(data: dict[str, Any]) -> LivingPage:
         refreshing=bool(data.get("refreshing")),
         note=str(data.get("note") or ""),
         language=str(data.get("language") or "en"),
+        track_origin=tuple(str(tag) for tag in data.get("track_origin") or ()),
     )
 
 
@@ -391,6 +394,7 @@ class LivingPageStore:
         every_minutes: Any = DEFAULT_EVERY_MINUTES,
         language: str = "en",
         note: str = "",
+        track_origin: tuple[str, ...] = (),
         now: float | None = None,
     ) -> LivingPage:
         from dodaios.missions.standalone_run import write_marker
@@ -421,6 +425,7 @@ class LivingPageStore:
             every_minutes=clamp_every(every_minutes),
             note=_clean(note, MAX_NOTE_CHARS),
             language=_clean(language, 8) or "en",
+            track_origin=track_origin,
         )
         run_dir = self.root / slug
         write_marker(run_dir, kind=MARKER_KIND, title=clean_title)

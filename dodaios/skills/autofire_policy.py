@@ -25,8 +25,8 @@ merely declared:
 * ``tool_backed``  — will reach for an integration. Survivable, but only while
   the model can still refuse, so the stand-downs stay disarmed for it.
 * ``dispatching``  — starts a process or is explicitly blocked. Never captures
-  automatically; the model must ask for it via ``run-skill``, or the user must
-  name it.
+  by paraphrase; the model must ask for it via ``run-skill``, or the user must
+  name it or say the trigger phrase its author wrote.
 
 Pure and dependency-free (stdlib only, duck-typed skills), so the brain, the
 REST layer and the offline eval all reach the same verdict.

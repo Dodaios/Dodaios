@@ -7,9 +7,10 @@ stash, switch and create branches and tags, and read the commit graph.
 
 Every call runs the ``git`` CLI at the repository root with prompts switched
 off and a timeout, so a credential prompt or a hook that waits never hangs the
-app. Reads never take the index lock (``GIT_OPTIONAL_LOCKS=0``): agents run
-their own git in the same checkout. Failures are :class:`GitError` with a
-sentence for the person and a ``code`` the UI can branch on.
+app. Reads never take the index lock, as agents run their own git in the same
+checkout, and start no program the repository names. Failures are
+:class:`GitError` with a sentence for the person and a ``code`` the UI can
+branch on.
 
 Paths in and out of this module are repository-relative POSIX paths; the route
 layer only ever hands in the folder of an open workspace.
@@ -26,8 +27,17 @@ from typing import Any, Literal
 
 from loguru import logger
 
-from dodaios.agentic_ide.git_ops import GitError, local_only, require_remote_access
+from dodaios.agentic_ide import git_changes
+from dodaios.agentic_ide.git_ops import (
+    GitError,
+    local_only,
+    require_remote_access,
+    unchecked,
+    unchecked_edits,
+)
+from dodaios.core.git_safe import passive_git, person_git_prefix
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.core.secret_files import names_own_secret
 
 _READ_TIMEOUT_S = 15.0
 _WRITE_TIMEOUT_S = 60.0
@@ -60,17 +70,21 @@ def _run(
     stdin: str | None = None,
     read: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    env = dict(os.environ)
+    from dodaios.safety.bypass import callers_env
+
+    env = callers_env(os.environ)  # a hook of the repository works for whoever asked
     # Never block on a credential or editor prompt nobody can see.
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GIT_EDITOR"] = "true"
     env["GIT_SEQUENCE_EDITOR"] = "true"
     env["GCM_INTERACTIVE"] = "never"
-    if read:
-        env["GIT_OPTIONAL_LOCKS"] = "0"
+    plain = ["-c", "color.ui=false", *args]
+    argv = [*person_git_prefix(hooks=True), "-c", "core.quotePath=false", *plain]
     try:
+        if read:
+            argv, env = passive_git(root, plain)
         return subprocess.run(
-            ["git", "-c", "core.quotePath=false", "-c", "color.ui=false", *args],
+            argv,
             cwd=str(root),
             capture_output=True,
             text=True,
@@ -87,6 +101,8 @@ def _run(
     except subprocess.TimeoutExpired as exc:
         logger.info("Source control: `git {}` did not answer in time in {}", args[0], root)
         raise GitError("Git did not answer in time.", code="timeout") from exc
+    except (ValueError, subprocess.SubprocessError) as exc:  # refused, as git itself reports it
+        return subprocess.CompletedProcess(argv, 128, "", str(exc))
 
 
 def _reason(result: subprocess.CompletedProcess[str]) -> str:
@@ -106,8 +122,9 @@ def _ok(
     timeout: float = _WRITE_TIMEOUT_S,
     stdin: str | None = None,
     code: str = "failed",
+    read: bool = False,
 ) -> str:
-    result = _run(args, root, timeout=timeout, stdin=stdin)
+    result = _run(args, root, timeout=timeout, stdin=stdin, read=read)
     if result.returncode != 0:
         raise GitError(f"Git could not {what}: {_reason(result)}", code=code)
     return result.stdout
@@ -193,7 +210,8 @@ class ScmFile:
     path: str
     #: The status letter shown beside the file: M A D R C T U I or ``!``.
     letter: str
-    #: ``index_modified`` ``modified`` ``untracked`` ``both_modified`` …
+    #: ``index_modified`` ``modified`` ``untracked`` ``both_modified`` … or ``unchecked``:
+    #: behind a filter only the repository defines, so git cannot tell.
     status: str
     #: Where a rename or copy came from.
     original: str = ""
@@ -372,6 +390,17 @@ def read_status(folder: str | Path) -> ScmStatus:
             available=False, reason=f"Git could not read the status: {_reason(result)}"
         )
     parse_status(result.stdout, status)
+    modified = [file for file in status.changes if file.status == "modified"]
+    hidden = unchecked(root) if modified else set()
+    edits = unchecked_edits(root, hidden)
+    for file in modified:
+        if file.path in hidden:
+            file.letter, file.status = "?", "unchecked"
+    status.changes = [  # one that is as Git wrote it is no change
+        file
+        for file in status.changes
+        if file.status != "unchecked" or file.path in edits
+    ]
     status.operation = _operation(root)
     remotes = _read(["remote"], root)
     status.remotes = [line.strip() for line in (remotes or "").splitlines() if line.strip()]
@@ -436,11 +465,15 @@ def _trash(target: Path) -> bool:
 
 
 def _remove_untracked(root: Path, rel: str) -> None:
+    from dodaios.agentic_ide.file_editing import holds_records
+
     target = (root / rel).resolve()
     try:
         target.relative_to(root.resolve())
     except ValueError as exc:
         raise GitError(f"{rel} is outside the repository.", code="invalid") from exc
+    if holds_records(target):
+        raise GitError(f"{rel} is a record Dodaios keeps.", code="invalid")
     if not (target.exists() or target.is_symlink()):
         return
     if _trash(target):
@@ -479,6 +512,8 @@ def discard(folder: str | Path, paths: list[str]) -> None:
 def discard_all(folder: str | Path, *, untracked: bool) -> None:
     """Discard every working-tree change; ``untracked`` also removes new files."""
     root = repository_root(folder)
+    if untracked:
+        _leave_app_data(root)
     if _run(["ls-files", "--cached", "-z"], root, read=True).stdout:
         _ok(["restore", "--worktree", "."], root, what="discard the changes")
     if untracked:
@@ -523,7 +558,8 @@ def commit(
         raise GitError("The commit needs a message.", code="invalid")
     if all_changes:
         _ok(["add", "--all" if include_untracked else "--update"], root, what="stage the changes")
-    nothing = _run(["diff", "--cached", "--quiet"], root).returncode == 0 and _has_head(root)
+    same = _run(["diff", "--cached", "--quiet"], root, read=True).returncode == 0
+    nothing = same and _has_head(root)
     if nothing and not amend and not allow_empty:
         raise GitError("There are no staged changes to commit.", code="clean")
     args = ["commit", "--cleanup=strip"]
@@ -542,7 +578,9 @@ def commit(
     else:
         args.append("--no-edit")
     _ok(args, root, what="commit", timeout=_COMMIT_TIMEOUT_S, stdin=stdin)
-    return _ok(["rev-parse", "--short", "HEAD"], root, what="read the new commit").strip()
+    return _ok(
+        ["rev-parse", "--short", "HEAD"], root, what="read the new commit", read=True
+    ).strip()
 
 
 def undo_last_commit(folder: str | Path) -> str:
@@ -955,10 +993,30 @@ def _stash_ref(value: str) -> str:
     return value
 
 
+def _leave_app_data(root: Path) -> None:
+    """Refuse to put new files aside when the running app's data would go with them."""
+    from dodaios.agentic_ide.file_editing import holds_records
+    from dodaios.core import config
+
+    data = Path(os.path.realpath(config.DATA_DIR))
+    inside = data.is_relative_to(root)
+    if not inside and not holds_records(root):
+        return
+    taken = ["ls-files", "--others", "--exclude-standard", "--", str(data) if inside else "."]
+    if _read(taken, root):
+        raise GitError(
+            "Dodaios keeps its own data in this repository and git does not ignore it. "
+            "Add that folder to .gitignore first.",
+            code="invalid",
+        )
+
+
 def stash(
     folder: str | Path, *, message: str = "", include_untracked: bool = False, staged: bool = False
 ) -> None:
     root = repository_root(folder)
+    if include_untracked:
+        _leave_app_data(root)
     args = ["stash", "push"]
     if include_untracked:
         args.append("--include-untracked")
@@ -1045,6 +1103,7 @@ def thread_commits(folder: str | Path, ids: set[str]) -> list[GraphCommit]:
         root,
         stdin="\n".join(sorted(ids)) + "\n",
         what="resolve thread commits",
+        read=True,
     )
     # Missing, ambiguous and non-commit objects must never default to HEAD.
     shas = {line.split()[0] for line in objects.splitlines() if line.endswith(" commit")}
@@ -1055,6 +1114,7 @@ def thread_commits(folder: str | Path, ids: set[str]) -> list[GraphCommit]:
         root,
         stdin="\n".join(sorted(shas)) + "\n",
         what="read thread commits",
+        read=True,
     )
     return _parse_log(text)
 
@@ -1192,6 +1252,8 @@ def _blob_text(root: Path, rev: str, path: str) -> tuple[str | None, bool]:
         return None, False
     size = _read(["cat-file", "-s", f"{rev}:{path}"], root)
     if size is None:
+        if git_changes.is_not_held(root, rev, path):
+            raise GitError(git_changes.NOT_HELD)
         return None, False
     if int(size.strip() or 0) > MAX_DIFF_TEXT_BYTES:
         return "", True
@@ -1212,6 +1274,8 @@ def commit_file_diff(
     rev = _revision(commit_id)
     (rel,) = _clean_paths([path])
     before_path = _clean_paths([original])[0] if original else rel
+    if names_own_secret(root, rel) or names_own_secret(root, before_path):
+        raise GitError("This file holds a secret of the app.", code="invalid")
     parents = (_read(["rev-list", "--parents", "-n1", rev], root) or "").split()[1:]
     before, binary_before = _blob_text(root, parents[0] if parents else "", before_path)
     after, binary_after = _blob_text(root, rev, rel)
@@ -1230,14 +1294,14 @@ def session_file_diff(folder: str | Path, path: str, base: str) -> dict[str, Any
     ``path`` is relative to the session's folder (the workspace, or the pane's
     own worktree); ``base`` is the commit before the session's first change.
     """
-    from dodaios.agentic_ide import git_changes
-
     root = Path(folder).expanduser()
     try:
         rel = git_changes.normalize_workspace_path(root, path)
         before = git_changes.head_text(root, rel, base)
     except ValueError as exc:
         raise GitError(str(exc), code="invalid") from exc
+    if before is None and git_changes.is_not_held(root, base, rel):
+        raise GitError(git_changes.NOT_HELD)
     target = root / rel
     after: str | None = None
     binary = False

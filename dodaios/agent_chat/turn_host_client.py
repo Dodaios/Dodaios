@@ -30,9 +30,11 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
+
+from dodaios.core.calling_program import remember, tell_too, told_by
 
 from .turn_host import BUILD, FROZEN_FLAG, MAX_FRAME_BYTES, PROTOCOL_VERSION, TOKEN_ENV
 
@@ -390,6 +392,12 @@ class TurnHostClient:
                 url = ""
         self._send({"op": "set_mcp_upstream", "url": url, "ready": bool(ready)})
 
+    def tell(self, pid: int, told: Mapping[str, str]) -> None:
+        """Hand on what the app told a program of an agent (``calling_program.tell_too``).
+        Programs start on any thread."""
+        with contextlib.suppress(RuntimeError):  # the loop has ended, and this line with it
+            self._loop.call_soon_threadsafe(self._send, {"op": "told", "pid": pid, "told": told})
+
     async def spawn(
         self,
         argv: list[str],
@@ -418,11 +426,12 @@ class TurnHostClient:
                     "stdin": stdin,
                     "keep_stdin": keep_stdin,
                     "close_stdin_on": close_stdin_on,
-                    "meta": meta,
+                    "meta": {**meta, **told_by(env)},
                 }
             )
             if not reply.get("ok"):
                 raise RuntimeError(str(reply.get("error") or "The turn host refused the spawn."))
+            remember(int(reply.get("pid") or 0), env)
             cli = HostedCli(
                 self,
                 str(reply["id"]),
@@ -840,6 +849,9 @@ def _client_from(
     reader: asyncio.StreamReader, writer: asyncio.StreamWriter, reply: dict[str, Any]
 ) -> TurnHostClient:
     turns = [t for t in reply.get("turns") or () if isinstance(t, dict)]
+    for turn in turns:  # started by the app before this one
+        if turn.get("alive"):
+            remember(int(turn.get("pid") or 0), turn.get("meta"))
     client = TurnHostClient(
         reader,
         writer,
@@ -848,6 +860,7 @@ def _client_from(
         str(reply.get("build") or ""),
         int(reply.get("mcp_proxy_port") or 0),
     )
+    tell_too(client)
     log.info("turn host attached (pid %s) — %d turn(s) held", client.host_pid, len(turns))
     return client
 

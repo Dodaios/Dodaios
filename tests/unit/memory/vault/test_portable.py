@@ -612,3 +612,39 @@ def test_a_bundle_that_is_not_as_its_manifest_has_it_is_refused_and_changes_noth
             import_bundle(target, damaged)
 
         assert _state(target) == before and target.search("Alex")
+
+
+def test_an_import_does_not_bring_back_a_forgotten_sentence_with_another_id(tmp_path):
+    sentence = "My ex partner is called Robin Example."
+    with (
+        MemoryVault(tmp_path / "laptop.db") as laptop,
+        MemoryVault(tmp_path / "desktop.db") as desktop,
+    ):
+        mine = laptop.remember(sentence, "relationship").memory
+        desktop.remember(sentence, "profile")
+        laptop.forget(mine.id)
+        assert import_bundle(laptop, export_zip_bytes(desktop)).skipped == 1
+        assert laptop.list() == []
+
+
+def test_an_old_backup_does_not_bring_back_a_sentence_that_was_forgotten_twice(tmp_path):
+    sentence = "My ex partner is called Robin Example."
+    with MemoryVault(tmp_path / "own.db") as own:
+        first = own.remember(sentence, "relationship").memory
+        backup = export_zip_bytes(own)
+        own.forget(first.id)
+        own.forget(own.remember(sentence, "relationship").memory.id)
+        import_bundle(own, backup)
+        assert own.list() == []
+
+
+def test_a_bundle_keeps_what_its_vault_had_saved_again(tmp_path):
+    """An older vault can hold a sentence next to the tombstone of its other kind."""
+    sentence = "The user likes tea."
+    with MemoryVault(tmp_path / "old.db") as old, MemoryVault(tmp_path / "new.db") as new:
+        old.forget(old.remember(sentence, "profile").memory.id)
+        row = old.tombstones()[0]
+        old.remember(sentence, "preference")
+        old.apply_tombstone(row["id"], row["content_hash"], row["forgotten_at"], row["reason"])
+        import_bundle(new, export_zip_bytes(old))
+        assert [m.text for m in new.list()] == [sentence]

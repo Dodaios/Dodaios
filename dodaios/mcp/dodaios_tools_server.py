@@ -32,11 +32,16 @@ import asyncio
 import hashlib
 import json
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Final
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from dodaios.app_actions.catalog import FIND_TOOL, RUN_TOOL
+from dodaios.core.protocols import current_chat_turn
+from dodaios.safety.bypass import asks_first
+from dodaios.safety.reversibility import AUTONOMY_ORIGIN_KEY, unattended_origin
 from dodaios.trust.expectations import inject_expect
 
 log = logging.getLogger(__name__)
@@ -55,46 +60,90 @@ CHAT_ORIGIN: Final[str] = "agent-chat"
 #: the request runs exactly as before.
 CHAT_SESSION_REF: ContextVar[str | None] = ContextVar("dodaios.mcp.chat_session_ref", default=None)
 
-#: Whether this request asked for the two app-action tools only (a coding thread's
-#: header, ``agent_chat.app_tools``). It can only take tools off the list.
+#: Whether this request gets the two app-action tools only: a coding thread's CLI asked for
+#: no more (``agent_chat.app_tools``), or holds a key that opens no more.
 APP_ACTIONS_ONLY: ContextVar[bool] = ContextVar("dodaios.mcp.app_actions_only", default=False)
 
 #: How long the chat's card may stay open for a gate reached over MCP.
 CHAT_APPROVAL_TIMEOUT_S: Final[float] = 600.0
 
 
+#: Set for a request of a coding thread in the app that no team agent opened. It names
+#: itself in a header of its own (``dodaios_harness.THREAD_HEADER_NAME``).
+PERSONS_THREAD: ContextVar[bool] = ContextVar("dodaios.mcp.persons_thread", default=False)
+
+#: Set for a request of a coding thread that a team agent opened: it gets no tool that agents
+#: never hold (``society.capabilities.NEVER_GRANTED``).
+AGENTS_THREAD: ContextVar[bool] = ContextVar("dodaios.mcp.agents_thread", default=False)
+
+#: The coding thread of the app that makes this request while its turn runs, and how it asks
+#: (``safety.bypass.asks_kind``): its own mode and its own card answer for its calls, not the
+#: app's default.
+THREAD_REF: ContextVar[tuple[str, str]] = ContextVar("dodaios.mcp.thread_ref", default=("", ""))
+
+
 def approval_snapshot() -> dict[str, Any]:
     """The executor's ``config_snapshot`` for the current request's session."""
     session_id = CHAT_SESSION_REF.get()
     if not session_id:
-        return {}
+        thread, _ = THREAD_REF.get()
+        return {
+            "approval_surface": "interactive",
+            "approval_ref": f"agent-chat:{thread}",
+            "approval_timeout_s": CHAT_APPROVAL_TIMEOUT_S,
+        } if thread else {}
     from dodaios.core.task_agent import scope_for
 
     if scope_for(session_id) is not None:
-        return {"approval_surface": "unattended", "approval_ref": f"agent-chat:{session_id}"}
+        # A scheduled task has no mode of its own, on this seat as on any other.
+        return {
+            "approval_surface": "unattended",
+            "approval_ref": f"agent-chat:{session_id}",
+            "app_default": True,
+        }
     return {
         "approval_surface": "interactive",
         "approval_ref": f"agent-chat:{session_id}",
         "approval_timeout_s": CHAT_APPROVAL_TIMEOUT_S,
         "tool_origin": CHAT_ORIGIN,
+        **_routine_run(session_id),
     }
+
+
+def _routine_run(session_id: str) -> dict[str, str]:
+    """What a call from a routine's own run chat declares: it runs without the owner.
+
+    A turn that is running says so itself (``restore_turn``). This covers the call whose
+    turn is not registered, after an app restart for one: the chat's id still names the run.
+    """
+    from dodaios.society.routine_runner import run_refs
+
+    turn = current_chat_turn.get()
+    refs = run_refs(session_id)
+    if not refs or unattended_origin(None) or (turn is not None and turn.direct_user):
+        return {}
+    return {AUTONOMY_ORIGIN_KEY: "routine", **refs}
 
 
 def _call_snapshot(task_scope: Any) -> dict[str, Any]:
     """The snapshot of one call, with what its chat turn was last told.
 
-    A granted task already has one trace for all its calls, so one scope.
+    A granted task already has one trace for all its calls, so one scope; its
+    prompt is stored text, not the person asking for something now.
     """
     from dodaios.agent_chat.tool_context import creation_order
 
-    return approval_snapshot() | (creation_order() if task_scope is None else {})
+    return approval_snapshot() | (creation_order() if task_scope is None else {"unattended": True})
 
 
 #: Tools never offered to a chat session, by name. A spawn vehicle would let the
 #: session start a background worker that starts another one — the recursion the
 #: router tiers exist to prevent (AP-5/AP-14). A coding thread or a society seat
-#: IS the heavy worker here; it has no reason to hire one. The one exception is
-#: the lead's own chat (``_withheld_for``): the lead delegates, on every seat.
+#: IS the heavy worker here; it has no reason to hire one. New coding terminals
+#: and an order to a team agent (which goes out in the lead's name) are the same
+#: vehicle under another name. There are two exceptions (``_withheld_for``): the lead's
+#: own chat delegates, on every seat, and a coding thread of the person hands a task to
+#: a team agent, which works within its own limits, or opens coding terminals.
 _WITHHELD: Final[frozenset[str]] = frozenset(
     {
         "spawn-worker",
@@ -109,7 +158,26 @@ _WITHHELD: Final[frozenset[str]] = frozenset(
         "dispatch_with_review",
         "dispatch-to-admin",
         "dispatch_to_admin",
+        "delegate-to-agent",
+        "delegate_to_agent",
+        "agentic-ide-fanout",
+        "agentic-ide-spawn-terminals",
     }
+)
+
+_HAND_OVER: Final[frozenset[str]] = frozenset(
+    {
+        "delegate-to-agent",
+        "delegate_to_agent",
+        "agentic-ide-fanout",
+        "agentic-ide-spawn-terminals",
+    }
+)
+
+#: The app's settings are the lead's alone (ADR-0011). A society seat's catalog is
+#: filtered by its own rules already (``dodaios.society.capabilities``).
+_LEADS_SETTINGS: Final[frozenset[str]] = frozenset(
+    {"list_mutable_settings", "get_config_value", "set_config_value"}
 )
 
 #: Tools a Claude Code seat keeps in its prompt instead of behind its tool search.
@@ -146,17 +214,26 @@ def _withheld_for(session_id: str | None) -> frozenset[str]:
 
     The lead is the person's one assistant and delegates work through the
     Dodaios tools on every seat; the recursion guard is for workers and society
-    seats, which stay on the full list.
+    seats, which stay on the full list. A client that names no chat may be an agent
+    that left the name out, so it gets nothing that only the lead has. A coding thread of
+    the person is a worker too, but keeps the memory, the app's CLI, the order to a
+    team agent and the coding terminals.
     """
+    if not session_id and PERSONS_THREAD.get():
+        return (_WITHHELD - _HAND_OVER) | _LEADS_SETTINGS
     if not session_id:
-        return _WITHHELD
+        from dodaios.society.capabilities import LEAD_ONLY, NEVER_GRANTED
+
+        never = NEVER_GRANTED if AGENTS_THREAD.get() else frozenset()
+        memory = {"remember", "memory-forget", "update_profile", "recall"}
+        return _WITHHELD | LEAD_ONLY | memory | never
     is_lead = getattr(_gateway(), "is_lead_session", None)
     try:
         lead = bool(is_lead(session_id)) if callable(is_lead) else False
     except Exception:  # noqa: BLE001 - an unknown session is not the lead
         lead = False
     if not lead:
-        return _WITHHELD
+        return _WITHHELD if session_id.startswith("society:") else _WITHHELD | _LEADS_SETTINGS
     from dodaios.brain.lead_manifest import LEAD_SPAWN_TOOLS
 
     return _WITHHELD - LEAD_SPAWN_TOOLS
@@ -184,7 +261,12 @@ async def _session_wire_catalog() -> dict[str, Any]:
 
     session_id = CHAT_SESSION_REF.get()
     scoped = getattr(_gateway(), "session_catalog", None)
-    entries = list(await scoped(session_id)) if session_id and callable(scoped) else offered_tools()
+    withheld = _withheld_for(session_id)
+    entries = (
+        list(await scoped(session_id))
+        if session_id and callable(scoped)
+        else offered_tools(withheld)
+    )
     task_scope = scope_for(session_id)
     if session_id and session_id.startswith("task-") and task_scope is None:
         return {}
@@ -192,7 +274,7 @@ async def _session_wire_catalog() -> dict[str, Any]:
         entries = [entry for entry in entries if entry.name in task_scope.names]
     if APP_ACTIONS_ONLY.get():
         entries = [entry for entry in entries if entry.name in (FIND_TOOL, RUN_TOOL)]
-    return _wire_catalog(entries, _withheld_for(session_id))
+    return _wire_catalog(entries, withheld)
 
 
 def _app_action_reads(entry: Any, args: dict[str, Any] | None) -> bool:
@@ -310,7 +392,7 @@ def _gateway() -> Any | None:
     return runtime_refs.get_supervisor_tool_gateway()
 
 
-def offered_tools() -> list[Any]:
+def offered_tools(withheld: frozenset[str] = _WITHHELD) -> list[Any]:
     """The catalog entries a chat session may call, gateway order preserved."""
     gateway = _gateway()
     if gateway is None:
@@ -323,7 +405,7 @@ def offered_tools() -> list[Any]:
     return [
         entry
         for entry in catalog
-        if _wire_name(str(entry.name)) is not None and str(entry.name) not in _WITHHELD
+        if _wire_name(str(entry.name)) is not None and str(entry.name) not in withheld
     ]
 
 
@@ -397,33 +479,51 @@ def _image_contents(result: Any) -> list[tuple[str, str]]:
     return [cap_image_b64(mime, data, _MCP_IMAGE_MAX_BYTES) for mime, data in raw_images]
 
 
-async def call_in_process(
-    session_id: str, name: str, arguments: dict[str, Any]
-) -> tuple[str, bool]:
-    """One tool call of a chat whose loop runs in this process: ``(output, is_error)``.
+def _named() -> str:
+    """The chat or the running coding thread this request comes from, ``""`` for neither."""
+    return CHAT_SESSION_REF.get() or THREAD_REF.get()[0]
+
+
+def _call_origin() -> str:
+    """A client that names no chat is nobody the owner is talking to."""
+    return CHAT_ORIGIN if _named() else "mcp-client"
+
+
+@contextmanager
+def in_thread(thread: str) -> Iterator[None]:
+    """What a coding thread of the person's calls whose loop runs in this process
+    (``agent_chat.runner_api``). How it asks says the turn that is running there."""
+    ref_token, own_token = THREAD_REF.set((thread, "")), PERSONS_THREAD.set(True)
+    try:
+        yield
+    finally:
+        PERSONS_THREAD.reset(own_token)
+        THREAD_REF.reset(ref_token)
+
+
+async def call_in_process(thread: str, name: str, arguments: dict[str, Any]) -> tuple[str, bool]:
+    """One tool call of such a thread: ``(output, is_error)``.
 
     The API runner's way to the same gateway, approval card and audit a CLI
-    reaches over HTTP. The caller has the chat turn in its context already.
+    reaches over HTTP.
     """
-    from dodaios.core.protocols import SupervisorToolRequest, current_chat_turn
+    from dodaios.agent_chat.tool_context import restore_turn
+    from dodaios.core.protocols import SupervisorToolRequest
 
     gateway = _gateway()
     if gateway is None:
         return "Dodaios is still starting up.", True
-    token = CHAT_SESSION_REF.set(session_id)
-    try:
+    with in_thread(thread), restore_turn(thread):
         if name not in await _session_wire_catalog():
             return "Tool is no longer available in this chat.", True
         turn = current_chat_turn.get()
         request = SupervisorToolRequest(
             trace_id=uuid4(),
-            origin=CHAT_ORIGIN,
+            origin=_call_origin(),
             user_utterance=turn.user_text if turn else "",
             config_snapshot=_call_snapshot(None),
         )
         result = await gateway.execute(name, dict(arguments), request)
-    finally:
-        CHAT_SESSION_REF.reset(token)
     return _render(result), not getattr(result, "success", False)
 
 
@@ -478,7 +578,11 @@ def build_server() -> Any:
             if entry is None:
                 return failed("Tool is no longer available in this chat.")
             name = str(entry.name)
-            with restore_turn(CHAT_SESSION_REF.get()):
+            thread, asks = THREAD_REF.get()
+            with (
+                restore_turn(_named()),
+                asks_first(asks, by_mode=asks == "mode", chat=thread),
+            ):
                 turn = current_chat_turn.get()
                 if required_turn_id.get() is not None and turn is None:
                     return types.CallToolResult(
@@ -504,7 +608,7 @@ def build_server() -> Any:
                         trace_id = uuid5(NAMESPACE_URL, f"jarvis:{turn.session_id}:{turn.turn_id}")
                 request = SupervisorToolRequest(
                     trace_id=trace_id,
-                    origin=CHAT_ORIGIN,
+                    origin=_call_origin(),
                     user_utterance=turn.user_text if turn else "",
                     config_snapshot=_call_snapshot(task_scope),
                 )
@@ -553,13 +657,17 @@ def build_server() -> Any:
 
 
 __all__ = [
+    "AGENTS_THREAD",
     "APP_ACTIONS_ONLY",
     "CHAT_APPROVAL_TIMEOUT_S",
     "CHAT_ORIGIN",
     "CHAT_SESSION_REF",
+    "PERSONS_THREAD",
+    "THREAD_REF",
     "approval_snapshot",
     "build_server",
     "call_in_process",
+    "in_thread",
     "mcp_max_output_chars",
     "offered_tools",
     "tool_rows",

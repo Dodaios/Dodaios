@@ -5,7 +5,8 @@ it first: every tracked change and every untracked file that is not ignored is
 written into one snapshot commit, kept under a ref of its own, and only then is
 the checkout removed. The branch and its commits stay where they are.
 Restoring recreates the checkout at its old path and puts the saved files back
-as uncommitted changes.
+as uncommitted changes. An old path outside every connected folder is not used:
+the checkout then comes back in the repository's ``.worktrees`` folder.
 
 Ignored files (build output, virtual environments, ``.env``) are not part of a
 snapshot; they are not part of the repository either.
@@ -27,6 +28,7 @@ from loguru import logger
 
 from . import git_ops
 from .git_ops import GitError, Prepared
+from .thread_folders import allowed_thread_folder
 
 #: Snapshots live outside ``refs/heads`` so they never show up as branches.
 ARCHIVE_REF_PREFIX = "refs/dodaios/archived-worktrees/"
@@ -295,11 +297,29 @@ def _find_archived(entries: list[ArchivedWorktree], name: str) -> ArchivedWorktr
     return matches[0]
 
 
+def _restore_target(main_root: Path, entry: ArchivedWorktree) -> Path:
+    """Where the checkout comes back: its old path, or a folder of the repository's own.
+
+    The path is read from a ref, which anything that can write to the repository can
+    make. So it counts only in ``.worktrees`` or below a folder the person has connected.
+    """
+    own = main_root / git_ops.WORKTREE_DIR
+    old, fallback = Path(entry.path), own / _slug(Path(entry.path).name or entry.name)
+    if old.is_absolute() and not {"..", ".git"}.intersection(old.parts):
+        real = old.resolve()
+        inside = real.is_relative_to(main_root.resolve() / git_ops.WORKTREE_DIR)
+        if inside or allowed_thread_folder(real.parent) is not None:
+            return old
+    if not fallback.resolve().is_relative_to(main_root.resolve()):
+        raise GitError(f"{own} leads out of the repository.", code="invalid")
+    return fallback
+
+
 def restore(folder: str | Path, name: str) -> Prepared:
-    """Recreate an archived worktree at its old path with its saved files."""
+    """Recreate an archived worktree with its saved files, at its old path where it may."""
     main_root, info = _main_root(folder)
     entry = _find_archived(archived(main_root), name)
-    target = Path(entry.path)
+    target = _restore_target(main_root, entry)
     if target.exists():
         raise GitError(
             f"The folder {target} exists again; move it away before restoring.", code="exists"

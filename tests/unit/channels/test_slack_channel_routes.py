@@ -193,3 +193,35 @@ def test_pair_again_and_disconnect(env: dict[str, Any]) -> None:
     assert env["secrets"] == {} and env["config"].enabled is False
     assert state["keys_saved"] is False
     assert env["applied"] == ["slack", "slack"]
+
+
+def test_the_owner_of_the_sign_in_replaces_who_paired_before(env: dict[str, Any]) -> None:
+    env["user_grant"] = SimpleNamespace(access=FAKE_USER_TOKEN, needs_reauth=False, extra={})
+    env["config"] = env["config"].model_copy(
+        update={"team_id": "T0STANDIN1", "allowed_user_ids": ["U0OTHER001"]}
+    )
+    with _client() as client:
+        client.post(
+            "/api/channels/slack/connect",
+            json={"bot_token": FAKE_BOT_TOKEN, "app_token": FAKE_APP_TOKEN},
+        )
+    assert env["config"].allowed_user_ids == ["U0OWNER001"]
+
+
+def test_a_failed_owner_write_puts_no_new_bot_on_an_open_channel(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The channel was on and unclaimed; the disk is full when the owner is written."""
+    env["user_grant"] = SimpleNamespace(access=FAKE_USER_TOKEN, needs_reauth=False, extra={})
+    env["config"] = env["config"].model_copy(update={"enabled": True})
+
+    def full_disk(**_fields: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(writer, "set_slack_channel", full_disk)
+    with _client() as client, pytest.raises(OSError, match="No space"):
+        client.post(
+            "/api/channels/slack/connect",
+            json={"bot_token": FAKE_BOT_TOKEN, "app_token": FAKE_APP_TOKEN},
+        )
+    assert env["secrets"] == {}

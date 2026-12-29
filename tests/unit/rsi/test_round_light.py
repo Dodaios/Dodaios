@@ -103,6 +103,20 @@ def test_the_folder_tools_answer_at_the_commit_as_on_a_checkout_of_it(
         assert _lines(found[0]) == _lines(want[0])
 
 
+def test_a_partial_clone_without_the_files_does_not_hold_the_commit(
+    repo: tuple[Path, str], tmp_path: Path
+) -> None:
+    """Its files would read as empty: a replay must not fetch them, nor measure without them."""
+    folder, commit = repo
+    (folder / "README.md").write_text("newer\n", encoding="utf-8")
+    _git(folder, "commit", "-qam", "two")
+    _git(folder, "config", "uploadpack.allowFilter", "true")
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", "--filter=blob:none", folder.as_uri(), str(clone))
+    assert CommitFiles(clone, _git(folder, "rev-parse", "HEAD")).exists()
+    assert not CommitFiles(clone, commit).exists()
+
+
 def test_a_look_outside_the_repository_or_by_a_writing_tool_is_not_answered(
     repo: tuple[Path, str], tmp_path: Path
 ) -> None:

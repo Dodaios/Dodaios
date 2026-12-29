@@ -420,6 +420,13 @@ export class PhoneApp {
   private async unpair(): Promise<void> {
     if (!window.confirm(t("unpair_confirm"))) return;
     try {
+      // Here too: a computer that cannot be reached keeps sending to a live subscription.
+      const pushes = await this.options.registration?.pushManager?.getSubscription();
+      await pushes?.unsubscribe();
+    } catch {
+      /* no push support here: nothing was subscribed */
+    }
+    try {
       await this.options.api.unpair();
     } catch {
       /* the token is forgotten locally either way */

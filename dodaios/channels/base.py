@@ -17,10 +17,13 @@ from dodaios.core.protocols import ChannelAdapter
 __all__ = [
     "FIRST_CONTACT_CLOCK_SKEW_S",
     "FIRST_CONTACT_PAIRING_WINDOW_S",
+    "ONE_OWNER",
     "ChannelAdapter",
     "ChannelMedia",
     "ChannelMessage",
     "ChannelSession",
+    "message_time",
+    "pairing_seconds_left",
     "sent_in_pairing_window",
 ]
 
@@ -38,6 +41,25 @@ FIRST_CONTACT_PAIRING_WINDOW_S = 600.0
 #: computer do not share a clock.
 FIRST_CONTACT_CLOCK_SKEW_S = 120.0
 
+#: Logged when a channel starts that allows several users (``allowed_user_ids``).
+ONE_OWNER = (
+    "%s allows more than one user. Only the first one in the list is the owner; "
+    "the others get a conversation of their own."
+)
+
+
+def pairing_seconds_left(closes_at: float, opened_at: float) -> float:
+    """Seconds until the pairing window closes; negative once it has.
+
+    ``closes_at`` is monotonic, ``opened_at`` wall-clock time. Both clocks count:
+    the monotonic one stands still while a Linux or macOS computer sleeps, the
+    wall clock can be set back.
+    """
+    return min(
+        closes_at - time.monotonic(),
+        opened_at + FIRST_CONTACT_PAIRING_WINDOW_S - time.time(),
+    )
+
 
 def sent_in_pairing_window(opened_at: float, sent_at: float | None) -> bool:
     """Whether a first-contact message was sent after the pairing window opened.
@@ -50,6 +72,21 @@ def sent_in_pairing_window(opened_at: float, sent_at: float | None) -> bool:
     counts.
     """
     return sent_at is not None and sent_at >= opened_at - FIRST_CONTACT_CLOCK_SKEW_S
+
+
+def message_time(stamp: Any) -> float | None:
+    """A chat library's send time (a number or a ``datetime``) in epoch seconds, or ``None``."""
+    if isinstance(stamp, bool):
+        return None
+    if isinstance(stamp, (int, float)):
+        return float(stamp)
+    to_epoch = getattr(stamp, "timestamp", None)
+    if not callable(to_epoch):
+        return None
+    try:
+        return float(to_epoch())
+    except (OverflowError, OSError, ValueError):  # a date no clock can hold is no date
+        return None
 
 
 def _now_ns() -> int:

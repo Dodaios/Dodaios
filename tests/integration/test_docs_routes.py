@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -225,10 +226,32 @@ def test_get_asset_returns_file(client: TestClient) -> None:
     assert resp.content == b"PNG-FAKE-CONTENT"
 
 
-def test_get_asset_path_traversal_blocked(client: TestClient) -> None:
-    resp = client.get("/api/docs/asset/router-discipline/..%2F..%2Fetc%2Fpasswd")
-    # Either 400 (traversal) or 404 — as long as it's not 200
-    assert resp.status_code in (400, 404)
+def test_get_asset_path_traversal_blocked(client: TestClient, doc_root: Path) -> None:
+    (doc_root / "outside.txt").write_text("outside", encoding="utf-8")
+    resp = client.get("/api/docs/asset/router-discipline/..%2Foutside.txt")
+    assert resp.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "name", ["//files.example/share/x.png", "%5C%5Cfiles.example%5Cshare%5Cx.png", "c:/x.png"]
+)
+def test_get_asset_refuses_a_rooted_name_before_looking_it_up(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    looked_up: list[str] = []
+
+    def noted(real):  # noqa: ANN001, ANN202
+        def look(path, *args, **kwargs):  # noqa: ANN001, ANN202
+            looked_up.append(str(path))
+            return real(path, *args, **kwargs)
+
+        return look
+
+    for call in ("stat", "lstat"):
+        monkeypatch.setattr(os, call, noted(getattr(os, call)))
+    resp = client.get(f"/api/docs/asset/router-discipline/{name}")
+    assert resp.status_code == 400
+    assert not [path for path in looked_up if "x.png" in path or "files.example" in path]
 
 
 def test_get_asset_cannot_run_script_in_the_app_origin(client: TestClient) -> None:

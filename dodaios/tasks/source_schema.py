@@ -80,6 +80,11 @@ class SourceSettings(BaseModel):
                     "Source endpoints must not contain query credentials or parameters"
                 )
             _ = parsed.port  # Validate the numeric port.
+        elif self.endpoint:
+            # A kind that connects nowhere keeps no address: a model that fills the field
+            # anyway could store a credential in it. Dropped, not refused, so a routine
+            # saved with one stays readable.
+            object.__setattr__(self, "endpoint", "")
         if self.kind in {"kafka", "rabbitmq", "mqtt", "redis"} and not self.topic.strip():
             raise ValueError("A topic, queue or stream name is required")
         if self.kind == "file" and not self.path.strip():

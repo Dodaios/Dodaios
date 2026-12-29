@@ -21,7 +21,7 @@ import { resolveAgentChatDraft, type DraftAction, type DraftResolveResponse } fr
 import type { AgentChatEvent } from "@/lib/agentChatApi";
 import { useAgentChat } from "../AgentChatStoreContext";
 import type { ApprovalState, DraftState, ToolBlock } from "../reduce";
-import type { ApprovalCardInfo, ApprovalEdits, ApprovalPreview, OutboundCheck, PreviewClass, PreviewField } from "./approvalInfo";
+import { receiverText, type ApprovalCardInfo, type ApprovalEdits, type ApprovalPreview, type OutboundCheck, type PreviewClass, type PreviewField } from "./approvalInfo";
 import type { ApprovalDecide } from "./ApprovalActionCard";
 import { ApprovalPreviewView, EditedSummary } from "./ApprovalPreviewView";
 import { DraftCopyActions } from "./DraftCopyActions";
@@ -161,10 +161,10 @@ function fieldByKey(preview: ApprovalPreview, key: string): PreviewField | undef
   return preview.fields.find((f) => f.key === key);
 }
 
-function initialValuesOf(preview: ApprovalPreview): Record<string, string> {
+function initialValuesOf(preview: ApprovalPreview, t: T): Record<string, string> {
   const out: Record<string, string> = {};
   for (const field of preview.fields) {
-    out[field.key] = field.value || field.items.map((i) => i.text).join(", ");
+    out[field.key] = field.value || field.items.map((i) => receiverText(i.text, t)).join(", ");
   }
   if (preview.cls === "mail") {
     if (!("to" in out)) out.to = "";
@@ -260,10 +260,10 @@ function primaryActionLabel(cls: PreviewClass, t: T): string {
   }
 }
 
-function newItemsInValue(field: PreviewField | undefined, currentValue: string): string[] {
+function newItemsInValue(field: PreviewField | undefined, currentValue: string, t: T): string[] {
   if (!field || !field.items.length) return [];
   const lower = currentValue.toLowerCase();
-  return field.items.filter((i) => i.new && lower.includes(i.text.toLowerCase())).map((i) => i.text);
+  return field.items.filter((i) => i.new).map((i) => receiverText(i.text, t)).filter((name) => lower.includes(name.toLowerCase()));
 }
 
 function OpenDraftCard({
@@ -278,7 +278,7 @@ function OpenDraftCard({
   const t = useT();
   const { preview } = data;
   const draft = preview.draft;
-  const initial = useMemo(() => initialValuesOf(preview), [preview]);
+  const initial = useMemo(() => initialValuesOf(preview, t), [preview, t]);
   const [values, setValues] = useState<Record<string, string>>(initial);
   const [showBcc, setShowBcc] = useState(() => Boolean(initial.bcc));
   const [quoteOpen, setQuoteOpen] = useState(false);
@@ -352,6 +352,8 @@ function OpenDraftCard({
 
   const disabled = Boolean(onSubmit) && (!canAct || pending !== null);
   const senders = onSubmit ? draft?.senders ?? [] : [];
+  // What lies deeper in the call than an edit reaches is shown as it is.
+  const locked = (key: string) => disabled || (Boolean(onSubmit) && fieldByKey(preview, key)?.editable === false);
   const hasFrom = Boolean(fieldByKey(preview, "from") || senders.length > 0);
   const toField = fieldByKey(preview, "to") ?? fieldByKey(preview, "attendees");
   const ccField = fieldByKey(preview, "cc");
@@ -369,8 +371,8 @@ function OpenDraftCard({
   const maxChars = draft?.maxChars;
   const overLimit = typeof maxChars === "number" && bodyText.length > maxChars;
 
-  const newTo = newItemsInValue(toField, values[toField?.key ?? "to"] ?? "");
-  const newCc = newItemsInValue(ccField, values.cc ?? "");
+  const newTo = newItemsInValue(toField, values[toField?.key ?? "to"] ?? "", t);
+  const newCc = newItemsInValue(ccField, values.cc ?? "", t);
   const hasNewBadge = newTo.length > 0 || newCc.length > 0;
   const visibleChecks = (data.checks ?? []).filter(
     (c) => !(c.code === "unknown_recipient" && hasNewBadge),
@@ -401,7 +403,7 @@ function OpenDraftCard({
           aria-label={t(`action_card.preview.field.${headingKey}`)}
           placeholder={t(`draft_card.placeholder.${headingKey}`)}
           value={values[headingKey] ?? ""}
-          disabled={disabled}
+          disabled={locked(headingKey)}
           onChange={(e) => setField(headingKey, e.target.value)}
           data-testid={`draft-field-${headingKey}`}
         />
@@ -466,7 +468,7 @@ function OpenDraftCard({
                 className="draft-card-inline-input"
                 placeholder={preview.cls === "mail" ? "name@example.com" : t("draft_card.placeholder.recipient")}
                 value={values[toField.key] ?? ""}
-                disabled={disabled}
+                disabled={locked(toField.key)}
                 onChange={(e) => setField(toField.key, e.target.value)}
                 data-testid={`draft-field-${toField.key}`}
               />
@@ -625,7 +627,7 @@ function OpenDraftCard({
             placeholder={t("draft_card.placeholder.body")}
             rows={Math.min(16, Math.max(5, bodyText.split("\n").length + 1))}
             value={bodyText}
-            disabled={disabled}
+            disabled={locked(bodyKey)}
             onChange={(e) => setField(bodyKey, e.target.value)}
             onKeyDown={onSubmit ? onBodyKeyDown : undefined}
             data-testid={`draft-field-${bodyKey}`}

@@ -88,7 +88,9 @@ def mandate_problem(
     Only the recorded mandate and the owner's CURRENT settings count: nothing the
     event says can widen it.
     """
-    if str(mandate.get("source") or event.source) != event.source:
+    if mandate.get("origin") not in ("trigger", "lead") or not mandate.get("source"):
+        return "mandate_unreadable"
+    if mandate["source"] != event.source:
         return "source_changed"
     scope = str(mandate.get("scope") or "")
     if scope and event.scope.strip().lower() != scope.strip().lower():
@@ -196,6 +198,16 @@ class SubscriptionStore:
                 (MAX_DELIVERIES,),
             )
             self._conn.commit()
+
+    def delivered_to(self, event_id: str) -> list[str]:
+        """Every job that was handed the event, the newest first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT job_id FROM thread_deliveries WHERE event_id = ? "
+                "ORDER BY delivered_ms DESC",
+                (event_id,),
+            ).fetchall()
+        return [row[0] for row in rows]
 
     def delivery(self, event_id: str, job_id: str = "") -> tuple[str, TriggerEvent] | None:
         """``(job_id, event)`` of a delivered event; the newest owner when no job is named."""

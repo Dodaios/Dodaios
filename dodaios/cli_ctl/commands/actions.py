@@ -2,10 +2,11 @@
 
 The same two tools a coding agent gets over MCP (``find-app-action``,
 ``run-app-action``), for one whose CLI reads no tool server: the call goes to the app's
-tool server, so the person's choice per action, the risk tier and the log apply, which
-``dodaios api`` does not ask. In a coding thread the app names the chat in the
-environment, and an action that asks first waits for that chat's approval card. Outside
-a chat nobody could answer a card, so ``run`` needs ``--yes`` there.
+tool server, so the person's choice per action, the action's class and the log apply, which
+``dodaios api`` does not ask. In a coding thread the app hands over a key of the turn in the
+environment, and an action that asks first waits for that thread's approval card. Outside
+a thread nobody could answer a card, so ``run`` needs ``--yes`` there. Any other program of the
+assistant or another agent gets no answer: it has these tools itself, or not on purpose.
 """
 
 from __future__ import annotations
@@ -19,14 +20,13 @@ from urllib.parse import urlsplit
 import typer
 
 from dodaios.cli_ctl import options, render, safety
-from dodaios.cli_ctl.client import ApiError
+from dodaios.cli_ctl.client import TOOL_SERVER, ApiError
 
 app = typer.Typer(
     no_args_is_help=True,
     help="App actions: find one by keywords and run it (asks first where the app does).",
 )
 
-_PATH = "/api/control/mcp/"
 #: Longer than the ten minutes an approval card stays open.
 _TIMEOUT_S = 660.0
 
@@ -66,24 +66,24 @@ def run(
 def _call(
     tool: str, arguments: dict[str, Any], *, assume_yes: bool, dry_run: bool = False
 ) -> None:
-    from dodaios.agent_chat.app_tools import CHAT_SESSION_ENV, TOOLS_URL_ENV
-    from dodaios.agent_chat.dodaios_harness import HEADER_NAME
+    from dodaios.agent_chat.app_tools import TOOLS_URL_ENV, TURN_KEY_ENV
     from dodaios.cli_ctl.__main__ import as_json, make_client
 
-    chat = os.environ.get(CHAT_SESSION_ENV, "").strip()
-    server = urlsplit(os.environ.get(TOOLS_URL_ENV, ""))
+    turn_key = os.environ.get(TURN_KEY_ENV, "").strip() or None
+    server = urlsplit(os.environ.get(TOOLS_URL_ENV, "") if turn_key else "")
+    url = f"{server.scheme}://{server.netloc}" if server.netloc else None
     body = {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
         "params": {"name": tool, "arguments": arguments},
     }
-    with make_client(url=f"{server.scheme}://{server.netloc}" if server.netloc else None) as client:
+    with make_client(url=url, key=turn_key) as client:
         if not safety.gate_request(
             "POST",
-            _PATH,
+            TOOL_SERVER,
             body=body,
-            assume_yes=assume_yes or bool(chat),
+            assume_yes=assume_yes or bool(turn_key),
             dry_run=dry_run,
             dangerous=True,
             auth_attached=client.has_auth,
@@ -91,10 +91,10 @@ def _call(
         ):
             return
         headers = {"Accept": "application/json, text/event-stream"}
-        if chat:
-            headers[HEADER_NAME] = chat
         try:
-            reply = client.request("POST", _PATH, json=body, headers=headers, timeout_s=_TIMEOUT_S)
+            reply = client.request(
+                "POST", TOOL_SERVER, json=body, headers=headers, timeout_s=_TIMEOUT_S
+            )
         except ApiError as exc:
             from dodaios.cli_ctl import doctor
 

@@ -21,7 +21,8 @@ from dodaios.core.bus import EventBus
 from dodaios.core.config import SafetyConfig
 from dodaios.core.protocols import ExecutionContext, ToolResult
 from dodaios.safety.approval import ApprovalWorkflow
-from dodaios.safety.reversibility import autonomy_origin
+from dodaios.safety.bypass import asks_first
+from dodaios.safety.reversibility import OWNER_MANDATE, autonomy_origin
 from dodaios.safety.risk_tier import RiskTierEvaluator
 from dodaios.safety.tool_executor import APPROVAL_DENIED_PREFIX, ToolExecutor
 from dodaios.standing_tasks import service
@@ -79,12 +80,15 @@ def _arm(chat: AgentChatService, bridge: ChatApprovalBridge, stance: str) -> Non
     )
 
 
-async def _call(chat: AgentChatService, executor: ToolExecutor, tool: _Tool, args: dict) -> Any:
+async def _call(
+    chat: AgentChatService, executor: ToolExecutor, tool: _Tool, args: dict, mandate: str = ""
+) -> Any:
     """One tool call of the run, with the runner refusing open cards beside it."""
     snapshot = {
         "approval_surface": "interactive", "approval_ref": REF, "approval_timeout_s": 5.0,
     }
-    with autonomy_origin("routine", task_id="task-1", agent_id="jarvis"):
+    refs = {"task_id": "task-1", "agent_id": "jarvis", OWNER_MANDATE: mandate}
+    with autonomy_origin("routine", **refs):
         job = asyncio.create_task(executor.execute(tool, args, config_snapshot=snapshot))
     refused = 0
     while not job.done():
@@ -132,18 +136,29 @@ async def test_in_an_ask_run_looking_and_reversible_preparing_need_no_card(
     assert result.success and tool.calls == 1 and refused == 0
 
 
-async def test_a_bypass_run_is_held_by_no_card_which_is_why_only_act_may_get_one(
-    run_chat,
+@pytest.mark.parametrize(
+    ("stance", "asking"), [("bypass", False), ("ask", False), ("bypass", True)]
+)
+async def test_a_run_in_bypass_asks_nothing_and_one_that_asks_is_refused(
+    run_chat, stance: str, asking: bool
 ) -> None:
-    """What an ordinary lead routine gets: the chat's bypass answers the gate,
-    reversibility included. An ``act`` task's limits are therefore the model's
-    to keep; ``watch`` and ``prepare`` never run in this mode."""
+    """An ``act`` run and an ordinary routine alike, deleting for good included. In Ask, and
+    in work of a chat that asks (``asking``), only what can be taken back runs, or what the
+    owner told an ``act`` task to do itself (``OWNER_MANDATE``)."""
     chat, executor, bridge = run_chat
-    _arm(chat, bridge, "bypass")
-    for name, args, tier in (
-        ("gmail", {"action": "trash_message"}, "monitor"),
-        ("slack", {"action": "post_message"}, "monitor"),
+    _arm(chat, bridge, stance)
+    bypass = stance == "bypass" and not asking
+    for mandate, name, args, runs in (
+        ("standing", "slack", {"action": "post_message"}, True),
+        ("standing", "gmail", {"action": "delete_message"}, bypass),
+        ("", "gmail", {"action": "trash_message"}, bypass),
+        ("", "slack", {"action": "post_message"}, bypass),
+        ("", "gmail", {"action": "delete_message"}, bypass),
+        ("", "gmail", {"action": "modify_message"}, True),
     ):
-        tool = _Tool(name, tier)
-        result, refused = await asyncio.wait_for(_call(chat, executor, tool, args), timeout=3.0)
-        assert result.success and tool.calls == 1 and refused == 0
+        tool = _Tool(name, "monitor")
+        with asks_first(asking):
+            result, refused = await asyncio.wait_for(
+                _call(chat, executor, tool, args, mandate=mandate), timeout=3.0
+            )
+        assert (result.success, tool.calls, refused) == ((True, 1, 0) if runs else (False, 0, 1))

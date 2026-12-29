@@ -10,6 +10,7 @@ from dodaios.agent_chat import runner_cli, thread_sessions
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.ui.web import agent_chat_routes
 
 UUID = "11111111-2222-3333-4444-555555555555"
@@ -317,6 +318,35 @@ def _git_ok(repo, *args):
     return res.stdout.strip()
 
 
+@pytest.mark.parametrize(("asked_by", "ran"), [({}, True), ({ASSISTANT_CALL_HEADER: "1"}, False)])
+def test_only_the_person_starts_the_repositorys_setup_in_a_new_worktree(
+    client, approved_chat_folder, asked_by, ran
+):
+    from pathlib import Path
+
+    http, svc = client
+    repo = approved_chat_folder
+    _git_ok(repo, "init")
+    _git_ok(repo, "config", "user.name", "Test")
+    _git_ok(repo, "config", "user.email", "test@example.com")
+    _git_ok(repo, "commit", "--allow-empty", "-m", "initial")
+    (repo / "dodaios.json").write_text('{"setup": ["echo x> setup-ran"]}', encoding="utf-8")
+    src = svc.store.create_session(
+        provider="claude-api", model="m", effort="", cwd=str(repo), title="Launch", surface="agent"
+    )
+    handed = {"provider": "claude-api", "mode": "new_thread"}
+    for call, body in (("fork", {}), ("handover", handed)):
+        made = http.post(
+            f"/api/agent-chat/sessions/{src.session_id}/{call}",
+            json={"worktree": True, "name": f"by-{call}", **body},
+            headers=asked_by,
+        )
+        assert made.status_code in (200, 201), made.text
+        cwd = made.json().get("cwd") or made.json()["session"]["cwd"]
+        assert Path(cwd).name == f"by-{call}"
+        assert (Path(cwd) / "setup-ran").exists() is ran, call
+
+
 def test_fork_earlier_turn_into_worktree_restores_checkpoint_without_touching_source(
     client, approved_chat_folder
 ):
@@ -348,6 +378,10 @@ def test_fork_earlier_turn_into_worktree_restores_checkpoint_without_touching_so
     # End of turn 1: modified tracked file + untracked note.
     (repo / "app.txt").write_text("v2-from-t1\n", encoding="utf-8")
     (repo / "t1_note.txt").write_text("note-from-t1\n", encoding="utf-8")
+    # ... and one behind a content filter that only this repository defines.
+    _git_ok(repo, "config", "filter.own.clean", "tr a-z A-Z")
+    (repo / ".git" / "info" / "attributes").write_text("*.key filter=own\n", encoding="utf-8")
+    (repo / "t1.key").write_text("from-t1\n", encoding="utf-8")
     assert capture_turn_checkpoint(repo, src.session_id, "t1") is not None
 
     # Turn 2 advances HEAD, removes t1_note.txt, and adds t2_extra.txt.
@@ -379,6 +413,7 @@ def test_fork_earlier_turn_into_worktree_restores_checkpoint_without_touching_so
     body = res.json()
     assert body["checkpoint_restored"] is True
     assert body["worktree_branch"] == "fork-from-t1"
+    assert body["not_restored"] == ["t1.key"]
 
     wt = Path(body["cwd"])
     assert wt.is_dir() and wt != repo

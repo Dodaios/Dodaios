@@ -1245,9 +1245,14 @@ class DictationSessionMixin(_HostBase):
             and outcome_name in ("chat", "inserted", "paste_sent")
             and bool(getattr(cfg, "history_enabled", True))
         )
-        record = self._record_dictation(
-            outcome_name=outcome_name, audio=None if background else audio, **fields
-        )
+
+        async def store() -> None:
+            await self._record_dictation(
+                outcome_name=outcome_name, audio=None if background else audio, **fields
+            )
+            await self._prune_dictation_audio()
+
+        record = store()
         if background:
             from dodaios.dictation.recognition_io import observe_abandoned
 
@@ -1382,25 +1387,31 @@ class DictationSessionMixin(_HostBase):
         ):
             return
         try:
-            from dodaios.dictation.audio import prune_audio, save_dictation_audio
+            from dodaios.dictation.audio import delete_dictation_audio, save_dictation_audio
 
             path = await run_delivery_io(
                 save_dictation_audio, entry.id, audio, directory=history.audio_dir
             )
-            if path is not None:
-                await run_delivery_io(
-                    history.update, entry.id, audio_path=str(path)
-                )
-            # Retention runs after the write, off the delivery path: the
-            # transcript is already in front of the user by now.
-            await run_delivery_io(
-                prune_audio,
-                max_files=int(getattr(cfg, "audio_max_files", 20)),
-                retention_days=int(getattr(cfg, "audio_retention_days", 7)),
-                directory=history.audio_dir,
-            )
+            if path is not None and await run_delivery_io(
+                history.update, entry.id, audio_path=str(path)
+            ) is None:
+                # Its row is gone (Delete all meanwhile): nothing names the file.
+                await run_delivery_io(delete_dictation_audio, path)
         except Exception:  # noqa: BLE001 — a lost recovery option, not a lost dictation
             _pl.log.debug("dictation audio sidecar failed", exc_info=True)
+
+    async def _prune_dictation_audio(self) -> None:
+        """Hold the audio limits after every dictation, also one that keeps nothing.
+
+        Off the delivery path: the transcript is already in front of the user.
+        """
+        from dodaios.dictation.history import prune_kept_recordings
+        from dodaios.dictation.recognition_io import run_delivery_io
+
+        try:
+            await run_delivery_io(prune_kept_recordings, getattr(self, "_dictation_cfg", None))
+        except Exception:  # noqa: BLE001 — tried again after the next dictation
+            _pl.log.warning("kept dictation audio could not be aged out", exc_info=True)
 
     def _insert_dictation(self, text: str):
         """Blocking insertion, run off the event loop. Never raises.

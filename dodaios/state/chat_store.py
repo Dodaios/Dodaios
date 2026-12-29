@@ -149,6 +149,8 @@ class ChatStore:
         self._db_path = str(db_path)
         self._conn: sqlite3.Connection | None = None
         self._lock = threading.Lock()
+        #: Threads deleted in this run, whose answer may still be on its way.
+        self._deleted: set[str] = set()
 
     # ------- Lifecycle ------------------------------------------------
     def open(self) -> None:
@@ -341,7 +343,10 @@ class ChatStore:
         UI sugar, never history: a trace that fails to serialise is dropped
         with a log line, the message itself always lands.
         """
-        await self.ensure_thread(thread_id)
+        late = role != "user" and thread_id in self._deleted
+        if not late:
+            self._deleted.discard(thread_id)
+            await self.ensure_thread(thread_id)
         msg = ChatMessage(
             message_id=str(uuid.uuid4()),
             thread_id=thread_id,
@@ -350,6 +355,8 @@ class ChatStore:
             timestamp_ns=time_ns(),
             trace=trace if trace and trace.get("events") else None,
         )
+        if late:  # the answer to a question whose chat is gone: nothing of it is kept
+            return msg
         trace_json = _dump_trace(trace)
         conn = self._ensure_conn()
         with self._lock:
@@ -388,6 +395,7 @@ class ChatStore:
     async def delete_thread(self, thread_id: str) -> bool:
         """Delete a thread and (via ON DELETE CASCADE) its messages."""
         conn = self._ensure_conn()
+        self._deleted.add(thread_id)
         with self._lock:
             cur = conn.execute(
                 "DELETE FROM chat_threads WHERE thread_id = ?", (thread_id,)
