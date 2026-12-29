@@ -40,9 +40,10 @@ python scripts/ci/run_gates.py --only folio-mutants              # as CI runs it
 The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/folio_world/`, the harness tests, the capability map's tests, the
-opportunity round's tests, `tests/unit/folio/test_folio_learning.py` (it
-judges the mutants of what the page carries) or the check itself changed since
-the merge base (`origin/main` without `--base`), and skips otherwise.
+opportunity round's tests, research's tests (`test_research.py` judges the
+seat rule the round shares with research), `tests/unit/folio/test_folio_learning.py`
+(it judges the mutants of what the page carries) or the check itself changed
+since the merge base (`origin/main` without `--base`), and skips otherwise.
 
 ## The world
 
@@ -228,10 +229,12 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
   `test_reachable.py`, on real git repositories; for the opportunity round,
-  area `opportunities`: `test_opportunities.py`, also for the seat rule of
-  `capacity.py` it shares with research). The check runs them, with
-  `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
-  pytest's "tests failed" counts as killed. A mutant that survives, or breaks
+  area `opportunities`: `test_opportunities.py`, and `test_research.py` for
+  the seat rule of `capacity.py` it shares with research). These judge tests
+  need only what the CI gates job installs (no database driver, no task
+  store), so the gate judges a mutant the same way there as locally. The check
+  runs them, with `-x`, against a copy of `dodaios/folio/` with the mutant
+  planted; only pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.
 
 Run it alone with `--always --only <name>`. A mutant that survives is a

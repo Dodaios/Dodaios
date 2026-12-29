@@ -8,11 +8,15 @@ and nothing reaches the network.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
+import sqlite3
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable
+from datetime import UTC
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -20,14 +24,14 @@ from typing import Any
 import pytest
 
 from dodaios.core.trigger_context import CapacityDeferred
-from dodaios.folio import charter, sources
+from dodaios.folio import capabilities, charter, sources
 from dodaios.folio import investigate as inv
 from dodaios.folio import opportunities as opp
 from dodaios.folio.capabilities import CapabilityMap
 from dodaios.folio.capacity import ForegroundActive
 from dodaios.folio.reachable import Tree
-from dodaios.folio.store import Investigation, Project, new_id
-from dodaios.self_build import brain
+from dodaios.folio.store import Investigation, Project, Proposal, new_id
+from dodaios.self_build import brain, signals
 from dodaios.self_build import loop as self_build_loop
 from dodaios.self_build.miner import Miner, Observation
 from dodaios.self_build.signals import SignalStore
@@ -348,9 +352,15 @@ def test_a_verdict_left_out_or_unclear_never_passes_and_a_true_anywhere_wins() -
             {"candidate": 8, "limits": [{"limit": 3, "crosses": True}, {"limit": 0}]},
             {"candidate": 99, "limits": both_false},
             "not a verdict",
+            # A limit named with no plain boolean: no crosses at all, null, 0 or "".
+            {"candidate": 9, "limits": [{"limit": 1}, {"limit": 2, "crosses": 0}]},
+            {
+                "candidate": 10,
+                "limits": [{"limit": 1, "crosses": None}, {"limit": 2, "crosses": ""}],
+            },
         ]
     }
-    verdicts = opp.crossed(answer, 8, LIMITS)
+    verdicts = opp.crossed(answer, 10, LIMITS)
     assert verdicts[1] == opp.Judged() and verdicts[1].clear
     assert verdicts[2] == opp.Judged((), (2,)) and not verdicts[2].clear
     assert verdicts[3] == opp.Judged((), (1,))
@@ -359,7 +369,9 @@ def test_a_verdict_left_out_or_unclear_never_passes_and_a_true_anywhere_wins() -
     assert verdicts[6] == opp.Judged((), (1,))
     # No verdict at all: unanswered, never named as crossed.
     assert verdicts[7] == verdicts[8] == opp.Judged((), (1, 2))
-    assert set(verdicts) == set(range(1, 9))
+    # Only an explicit false passes a limit.
+    assert verdicts[9] == verdicts[10] == opp.Judged((), (1, 2))
+    assert set(verdicts) == set(range(1, 11))
     # A charter without limits refuses nothing.
     assert opp.crossed({}, 1, []) == {1: opp.Judged()} and opp.crossed({}, 1, [])[1].clear
 
@@ -371,6 +383,111 @@ def test_a_second_judgement_answers_what_the_first_left_open() -> None:
     assert first.then(opp.Judged(((2, "No."),), ())) == opp.Judged(((2, "No."),), ())
     # What the first plainly cleared stays cleared when the second says nothing of it.
     assert opp.Judged((), (2,)).then(opp.Judged((), (1, 2))) == opp.Judged((), (2,))
+
+
+async def test_a_reshaping_the_judgement_leaves_unanswered_is_refused(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    relay, local = "sync boards through a hosted relay", "sync boards over the office network"
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {
+        "candidates": [cand("transfer", "transfer", relay, field="aviation")]
+    }
+
+    def check(kind: str, data: dict[str, Any]) -> dict[str, Any]:
+        answer = crossing(data, {relay: 1})
+        for verdict, c in zip(answer["verdicts"], data["candidates"], strict=True):
+            if c["job"] == local:  # limit 2 is never answered for the reshaping
+                verdict["limits"] = [{"limit": 1, "crosses": False}]
+        return answer
+
+    model.check = check
+    model.reshape = lambda kind, data: {
+        "candidates": [{"candidate": 1, "job": local, "text": "On site."}]
+    }
+    assert await run(world, project, threads)
+    # The reshaping was asked about once more, and is refused: not plainly cleared.
+    assert model.kinds() == ["propose", "check", "reshape", "check", "check"]
+    again = rows(world, project)[local]
+    assert again.state == "refused"
+    assert again.reason == {"code": "unjudged", "unanswered": [LIMITS[1]], "final": True}
+    assert opp.chosen(world.store, project.key) == []
+
+
+async def test_what_a_readable_judgement_said_stands_when_the_second_cannot_be_read(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    clear, left = "plan cards like a flight roster", "hand a board over at shift change"
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {
+        "candidates": [
+            cand("transfer", "transfer", clear, field="aviation"),
+            cand("transfer", "serve", left, field="nursing"),
+        ]
+    }
+    asked: list[list[str]] = []
+
+    def check(kind: str, data: dict[str, Any]) -> dict[str, Any]:
+        asked.append([c["job"] for c in data["candidates"]])
+        answer = passes_all(data)
+        answer["verdicts"] = [
+            v
+            for v, c in zip(answer["verdicts"], data["candidates"], strict=True)
+            if c["job"] != left
+        ]
+        return answer
+
+    model.check = check
+    judge = brain._override
+    assert judge is not None
+
+    async def ask(system: str, prompt: str, max_tokens: int) -> str:
+        if system.startswith(opp.CHECK) and asked:  # the second asking: prose
+            asked.append([c["job"] for c in json.loads(prompt)["candidates"]])
+            return "I could not decide about this one."
+        return await judge(system, prompt, max_tokens)
+
+    monkeypatch.setattr(brain, "_override", ask)
+    assert await run(world, project, threads)
+    assert asked == [[clear, left], [left]]
+    # The first answer was read: its verdict stands, and the round is a round.
+    found = rows(world, project)
+    assert found[clear].state == "chosen"
+    assert found[left].reason == {"code": "unjudged", "unanswered": LIMITS, "final": True}
+    assert opp.last_round(world.store, project.key)["calls"] == 3
+    assert opp.deferred(world.store, project.key) == {}
+
+
+async def test_a_reshaping_that_cannot_be_read_is_not_a_round(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    clock = {"now": 10**13}
+    monkeypatch.setattr(opp, "now_ms", lambda: clock["now"])
+    relay = "sync boards through a hosted relay"
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {
+        "candidates": [cand("transfer", "transfer", relay, field="aviation")]
+    }
+    model.check = lambda kind, data: crossing(data, {relay: 1})
+    judge = brain._override
+    assert judge is not None
+
+    async def ask(system: str, prompt: str, max_tokens: int) -> str:
+        if system.startswith(opp.RESHAPE):  # cut off at its budget
+            model.calls.append(("reshape", json.loads(prompt)))
+            return '{"candidates": [{"candidate": 1, "job": "sync boards over the off'
+        return await judge(system, prompt, max_tokens)
+
+    monkeypatch.setattr(brain, "_override", ask)
+    assert await run(world, project, threads)  # a model was asked: research's slot is taken
+    assert model.kinds() == ["propose", "check", "reshape"]
+    # Not a round whose refusal is final: nothing stored, and it runs again in an hour.
+    assert opp.candidates(world.store, project.key) == []
+    assert opp.last_round(world.store, project.key) == {}
+    assert opp.deferred(world.store, project.key) == {"at_ms": 10**13 + 3_600_000, "times": 1}
 
 
 async def test_a_charter_without_limits_needs_no_judgement(
@@ -482,26 +599,105 @@ async def test_the_judgement_is_asked_in_calls_sized_so_no_answer_is_cut_off(
             )
         ]
     }
-    model.chars_per_token = 3  # every answer is cut off at its budget
+    # Every verdict gives a reason as long as Python keeps, and every answer is cut off
+    # at its budget, at 3 characters a token.
+    model.check = lambda kind, data: reasoned(passes_all(data))
+    model.chars_per_token = 3
     assert await run(world, project, ["the weekly chore by hand"])
     checks = [data for kind, data in model.calls if kind == "check"]
     # 24 candidates against 6 limits: 144 verdicts, 48 to a call.
-    per_call = opp.CHECK_PAIRS // len(six)
-    assert [len(data["candidates"]) for data in checks] == [per_call] * 3
+    assert [len(data["candidates"]) for data in checks] == [8, 8, 8]
     assert all([li["text"] for li in data["limits"]] == six for data in checks)
-    budget = opp.CHECK_BASE_TOKENS + opp.CHECK_TOKENS_PER_PAIR * opp.CHECK_PAIRS
-    assert [tokens for kind, tokens in model.budgets if kind == "check"] == [budget] * 3
-    assert model.budgets[0] == ("propose", opp.PROPOSE_MAX_TOKENS)
+    # 600 tokens for the frame and 140 for each of the 48 pairs.
+    assert [tokens for kind, tokens in model.budgets if kind == "check"] == [7_320] * 3
     # Every answer fit: no candidate is refused for a verdict its answer lost.
     summary = opp.last_round(world.store, project.key)
     assert (summary["written"], summary["refused"], summary["calls"]) == (24, 0, 4)
+
+
+def reasoned(answer: dict[str, Any]) -> dict[str, Any]:
+    """``answer`` with a reason on every verdict, as long as Python keeps one (240)."""
+    for verdict in answer["verdicts"]:
+        for row in verdict["limits"]:
+            row["why"] = ("Because the change would rely on it. " * 10)[:240]
+    return answer
+
+
+async def test_every_answer_has_room_for_the_longest_entries_python_reads(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    threads = [f"chore number {n} by hand" for n in range(1, 9)]
+    project, refs, _search, _ = await ready(world, tmp_path, threads=threads)
+    pair = [refs[job] for job, _area in MAP[:2]]
+    cited = {
+        "need": [f"thread:{n}" for n in range(1, 9)],
+        "adjacent": [*pair, *(f"thread:{n}" for n in range(1, 7))],
+        "outside": ["source:1", *(f"thread:{n}" for n in range(1, 8))],
+        "transfer": [f"thread:{n}" for n in range(1, 9)],
+    }
+
+    def long(text: str, size: int) -> str:
+        """``text`` filled up to exactly ``size`` characters."""
+        filled = (text + " and more of the same words" * 20)[:size]
+        return filled[:-1] + "s" if filled.endswith(" ") else filled
+
+    model = Model(monkeypatch)
+    # 24 candidates at the longest Python keeps: a job of 160 characters, a text of
+    # 320, a field of 80 and 8 refs; every one crosses limit 1.
+    model.propose = lambda kind, data: {
+        "candidates": [
+            {
+                "source": source,
+                "move": "automate",
+                "job": long(f"automate {source} chore {n}", 160),
+                "text": long(f"It does {source} chore {n}.", 320),
+                "refs": cited[source],
+                "field": long(f"farming {n}", 80),
+            }
+            for source in opp.SOURCES
+            for n in range(1, 7)
+        ]
+    }
+
+    def check(kind: str, data: dict[str, Any]) -> dict[str, Any]:
+        if len(model.kinds()) == 2:  # the first judgement: every one crosses limit 1
+            return reasoned(crossing(data, {c["job"]: 1 for c in data["candidates"]}))
+        return reasoned(passes_all(data))
+
+    model.check = check
+    model.reshape = lambda kind, data: {
+        "candidates": [
+            {
+                "candidate": c["candidate"],
+                "job": long(f"reshaped {c['candidate']} kept local", 160),
+                "text": long(f"Kept on the machine {c['candidate']}.", 320),
+            }
+            for c in data["candidates"]
+        ]
+    }
+    model.chars_per_token = 3  # every answer is cut off at its budget
+    assert await run(world, project, threads)
+    # The proposal: 600 tokens for the frame and 340 for each of 24 candidates; the
+    # judgement: 140 for each of 48 pairs; the reshaping: 200 for each of 24.
+    assert model.budgets == [
+        ("propose", 8_760),
+        ("check", 7_320),
+        ("reshape", 5_400),
+        ("check", 7_320),
+    ]
+    summary = opp.last_round(world.store, project.key)
+    # Nothing was lost to a cut-off answer: every candidate read, judged and reshaped.
+    assert (summary["written"], summary["unreadable"], summary["reshaped"]) == (24, 0, 24)
+    found = opp.candidates(world.store, project.key)
+    assert all(len(row.job) == 160 and len(row.text) == 320 for row in found)
+    assert not [row for row in found if row.reason.get("code") == "unjudged"]
 
 
 async def test_a_round_keeps_six_candidates_a_source_and_24_in_all(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project, refs, _search, threads = await ready(world, tmp_path)
-    founded = {
+    founded: dict[str, dict[str, Any]] = {
         "need": {"refs": ["thread:1"]},
         "adjacent": {"refs": [refs[job] for job, _area in MAP[:2]]},
         "outside": {"refs": ["source:1"]},
@@ -619,6 +815,114 @@ def test_closest_measures_by_the_words_that_name_a_job() -> None:
     assert near[0] == "a" and 1 - near[2] < opp.MIN_DISTANCE
 
 
+async def test_a_duplicate_is_nearer_than_0_4_and_a_new_job_is_not(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, refs, _search, threads = await ready(world, tmp_path)
+    model = Model(monkeypatch)
+    jobs = [
+        "export a board as a PDF file",  # the documented example: 0.3 from the map's export
+        "export a PDF file",  # just inside 0.4
+        "schedule a reminder for a whole board",  # just outside
+        "share a board with a link",  # the documented example: 0.513 from sharing
+    ]
+    model.propose = lambda kind, data: {
+        "candidates": [
+            cand("transfer", move, job, field="print")
+            for move, job in zip(["combine", "serve", "remove", "automate"], jobs, strict=True)
+        ]
+    }
+    assert await run(world, project, threads)
+    found = rows(world, project)
+    assert [(found[job].state, found[job].distance) for job in jobs] == [
+        ("duplicate", 0.3),
+        ("duplicate", 0.394),
+        ("chosen", 0.474),
+        ("chosen", 0.513),
+    ]
+    assert f"map:{found[jobs[0]].reason['id']}" == refs["export a board to a file"]
+    assert f"map:{found[jobs[1]].reason['id']}" == refs["export a board to a file"]
+
+
+def stale_entries(world: World, project: Project, jobs: list[tuple[str, str]]) -> list[str]:
+    """Map entries the project had and lost (their file is gone); their refs."""
+    folder = Path(project.folder)
+    cmap = CapabilityMap(world.store)
+    names = [f"OLD{n}.md" for n in range(len(jobs))]
+    for name in names:
+        (folder / name).write_text("# Old\n\nAn old way.\n", encoding="utf-8")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-m", "Old ways")
+    tree = Tree(project.folder, git(folder, "rev-parse", "HEAD"))
+    refs = [
+        f"map:{cmap.add(project.key, job, area, [name], tree).id}"
+        for (job, area), name in zip(jobs, names, strict=True)
+    ]
+    git(folder, "rm", "-q", *names)
+    git(folder, "commit", "-m", "Drop the old ways")
+    assert cmap.recheck(project.key, Tree(project.folder, git(folder, "rev-parse", "HEAD"))) == len(
+        jobs
+    )
+    return refs
+
+
+async def test_the_nearest_current_capability_counts_however_many_lost_ones_are_nearer(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, refs, _search, threads = await ready(world, tmp_path)
+    job = "export a board to a pdf file"
+    # Six capabilities the project lost, each nearer to the job than the current one.
+    lost = stale_entries(world, project, [(job, "export")] * 6)
+    cmap = CapabilityMap(world.store)
+    assert [near.entry.state for near in cmap.nearest(project.key, job, limit=6)] == ["stale"] * 6
+    share = refs["share a board with someone"]
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {
+        "candidates": [
+            cand("transfer", "transfer", job, field="publishing"),
+            # Adjacent cites two current entries; a lost one is no capability.
+            cand("adjacent", "combine", "share a reminder of a lost export", refs=[share, lost[0]]),
+        ]
+    }
+    assert await run(world, project, threads)
+    found = rows(world, project)
+    restated = found[job]
+    assert (restated.state, restated.reason["of"]) == ("duplicate", "capability")
+    assert f"map:{restated.reason['id']}" == refs["export a board to a file"]
+    assert restated.distance < 0.4
+    assert found["share a reminder of a lost export"].reason == {"code": "adjacent_no_pair"}
+    # What the round is shown of the map is the current entries only.
+    assert {row["ref"] for row in model.data("propose")["capabilities"]} == set(refs.values())
+
+
+async def test_novelty_is_measured_against_every_earlier_candidate(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+
+    def earlier(job: str, n: int, at: int) -> opp.Candidate:
+        return opp.Candidate(
+            id=f"e{n}", project=project.key, round=f"r{at}", n=n, source="transfer",
+            move="transfer", job=job, text="t", state="passed", created_ms=at,
+        )  # fmt: skip
+
+    oldest = earlier("weigh the cards of a board like a harvest", 1, 1)
+    newer = [earlier(f"an idea of a later week, number {n}", n, 2) for n in range(2, 1_202)]
+    opp._save(world.store, [oldest, *newer], {"id": "r2", "project": project.key, "at_ms": 2})
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {
+        "candidates": [
+            cand("transfer", "transfer", "weigh a board's cards like a harvest", field="x")
+        ]
+    }
+    assert await run(world, project, threads)
+    newest = opp.last_round(world.store, project.key)
+    (row,) = opp.candidates(world.store, project.key, round_id=newest["id"])
+    # The oldest of 1,201 earlier candidates, never shown to the round, is the one it restates.
+    assert oldest.job not in model.data("propose")["earlier"]
+    assert (row.state, row.reason["of"], row.reason["id"]) == ("duplicate", "candidate", "e1")
+
+
 async def test_a_round_is_shown_the_jobs_of_the_40_newest_earlier_candidates(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -638,6 +942,56 @@ async def test_a_round_is_shown_the_jobs_of_the_40_newest_earlier_candidates(
     shown = model.data("propose")["earlier"]
     assert len(shown) == opp.EARLIER_SHOWN == 40
     assert shown == [row.job for row in newer] and oldest.job not in shown
+
+
+async def test_what_a_round_is_shown_and_keeps_is_cut_at_the_documented_limits(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    threads = [f"chore number {n} by hand" for n in range(1, 26)]
+    project, _refs, _search, _ = await ready(world, tmp_path, threads=threads)
+    world.host.issues = tuple(make_issue(n, title=f"Issue {n}", author="me") for n in range(1, 26))
+    world.folio._research.opportunities.noticed = lambda: [
+        {"ref": f"noticed:{n}", "text": f"request {n}"} for n in range(1, 26)
+    ]
+    # 62 current capabilities: the round is shown 60 of them, by area, and measures
+    # novelty against all of them.
+    weighed = "weigh the cards of a board like a harvest"
+    more = [(f"keep a board tidy in way {n}", f"zz{n:02d}") for n in range(58)] + [(weighed, "zzz")]
+    unshown = build_map(world, project, more)[weighed]
+
+    async def long_reading(subject: str) -> list[dict[str, Any]]:
+        return [{"url": "https://arxiv.org/pdf/2601.00003", "title": "Long", "text": "w " * 1_500}]
+
+    world.folio._research.read = long_reading
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {
+        "candidates": [
+            cand("transfer", "transfer", "weigh a board's cards like a harvest", field="farming"),
+            {
+                "source": "transfer",
+                "move": "serve",
+                "job": "plan " + "cards " * 40,
+                "text": "It plans. " * 50,
+                "field": "aviation " * 20,
+            },
+        ]
+    }
+    assert await run(world, project, threads)
+    shown = model.data("propose")
+    assert [item["ref"] for item in shown["need"]] == [
+        *(f"thread:{n}" for n in range(1, 21)),
+        *(f"noticed:{n}" for n in range(1, 21)),
+        *(f"issue:{n}" for n in range(1, 21)),
+    ]
+    assert len(shown["capabilities"]) == 60 and unshown not in {
+        c["ref"] for c in shown["capabilities"]
+    }
+    assert [len(row["text"]) for row in shown["readings"]] == [2_000]
+    found = rows(world, project)
+    restated = found["weigh a board's cards like a harvest"]
+    assert (restated.state, f"map:{restated.reason['id']}") == ("duplicate", unshown)
+    (cut,) = [row for job, row in found.items() if job.startswith("plan cards")]
+    assert (len(cut.job), len(cut.text), len(cut.detail["field"])) == (160, 320, 80)
 
 
 # ------------------------------------------------------------------ evidence
@@ -706,8 +1060,87 @@ async def test_need_evidence_from_anything_but_the_persons_own_actions_is_refuse
     ]
 
 
+async def test_every_ref_a_need_cites_is_checked_and_eight_are_kept(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    threads = [f"copy card {n} by hand" for n in range(1, 11)]
+    project, _refs, _search, _ = await ready(world, tmp_path, threads=threads)
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {
+        "candidates": [
+            cand(
+                "need",
+                "automate",
+                "copy cards by itself",
+                refs=[f"thread:{n}" for n in range(1, 11)],
+            ),
+            # Eight of the person's own, then a public reading.
+            cand(
+                "need",
+                "automate",
+                "plan the week from a reading",
+                refs=[*(f"thread:{n}" for n in range(1, 9)), "source:1"],
+            ),
+        ]
+    }
+    assert await run(world, project, threads)
+    found = rows(world, project)
+    kept = found["copy cards by itself"]
+    assert kept.state == "chosen"
+    assert [item["ref"] for item in kept.evidence] == [f"thread:{n}" for n in range(1, 9)]
+    refused = found["plan the week from a reading"]
+    assert refused.reason == {"code": "need_not_person", "refs": ["source:1"]}
+
+
+async def test_a_need_that_cannot_be_read_leaves_the_others_and_no_login_is_nobody(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    world.host.issues = (make_issue(5, title="Copy cards by hand", author=""),)
+
+    down = {"github": True}
+    snapshot = world.host.snapshot
+
+    def unreadable() -> list[dict[str, str]]:
+        raise sqlite3.OperationalError("database is locked")
+
+    def offline(repo: str) -> Any:
+        if down["github"]:
+            raise ConnectionError("GitHub is not answering")
+        return snapshot(repo)
+
+    world.folio._research.opportunities.noticed = unreadable
+    monkeypatch.setattr(world.host, "snapshot", offline)
+    model = Model(monkeypatch)
+    assert await run(world, project, threads)
+    # The counted requests and GitHub could not be read: the person's threads still are.
+    assert model.data("propose")["need"] == [{"ref": "thread:1", "text": threads[0]}]
+    # A week later GitHub answers, but names nobody: an issue without an author is
+    # nobody's, not the person's.
+    down["github"] = False
+    world.folio._research.opportunities.noticed = list
+    monkeypatch.setattr(opp, "now_ms", lambda: 10**15)
+    monkeypatch.setattr(world.host, "login", lambda: "")
+    assert await run(world, project, threads)
+    assert [item["ref"] for item in model.data("propose", 1)["need"]] == ["thread:1"]
+    # With the person's login, their issue is a need again.
+    monkeypatch.setattr(opp, "now_ms", lambda: 2 * 10**15)
+    monkeypatch.setattr(world.host, "login", lambda: "Me")
+    world.host.issues = (make_issue(5, title="Copy cards by hand", author="me"),)
+    assert await run(world, project, threads)
+    assert [item["ref"] for item in model.data("propose", 2)["need"]] == ["thread:1", "issue:5"]
+
+
+@pytest.fixture
+def utc_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The person's wall clock is UTC, for the self-build store's turns. Pinned here, not
+    through the zone the UI reports, so these tests need nothing the gates job lacks
+    (``dodaios.tasks`` loads the task store and its database driver)."""
+    monkeypatch.setattr(signals, "person_zone", lambda: UTC)
+
+
 def test_the_requests_the_self_build_loop_counted_more_than_once_are_needs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, utc_clock: None
 ) -> None:
     day = 86_400_000
     monkeypatch.setattr(self_build_loop, "_current", None)
@@ -736,6 +1169,26 @@ def test_the_requests_the_self_build_loop_counted_more_than_once_are_needs(
     assert found[0]["ref"].startswith("noticed:")
 
 
+def test_at_most_20_counted_requests_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, utc_clock: None
+) -> None:
+    now = int(time.time() * 1000)
+    store = SignalStore(tmp_path / "signals.db")
+    for n in range(1, 26):
+        cluster = store.new_cluster(f"request-{n}", [f"word{n}"], now - n)
+        for _ in range(2):
+            store.add_turn(
+                ts_ms=now - n, channel="chat", conversation="c", text=f"request number {n}",
+                stems=[f"word{n}"], cluster=cluster.id,
+            )  # fmt: skip
+    monkeypatch.setattr(self_build_loop, "_current", SimpleNamespace(store=store))
+    try:
+        found = opp.self_build_noticed()
+    finally:
+        store.close()
+    assert len(found) == 20 and len({item["ref"] for item in found}) == 20
+
+
 async def test_each_source_and_the_move_invert_keep_their_evidence_rule(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -757,6 +1210,13 @@ async def test_each_source_and_the_move_invert_keep_their_evidence_rule(
                 refs=[share, share],
             ),
             cand("adjacent", "combine", "plan boards from calendars", refs=[share, "map:nothere"]),
+            # Two current entries and one that is not on the map: the evidence is the two.
+            cand(
+                "adjacent",
+                "serve",
+                "remind the team before a shared board is due",
+                refs=[share, "map:nothere", remind],
+            ),
             cand("outside", "transfer", "photograph a paper board into cards", refs=["source:1"]),
             cand("outside", "serve", "boards for schools", refs=["source:2"]),  # unread
             cand("transfer", "transfer", "rotate who leads a board", field="watchkeeping"),
@@ -771,6 +1231,9 @@ async def test_each_source_and_the_move_invert_keep_their_evidence_rule(
             cand("transfer", "invert", "work online first", field="banking", inverts=3),
             cand("transfer", "invert", "boards that need no click", field="kiosks"),
             cand("transfer", "invert", "plan boards from the last rule", field="law", inverts=0),
+            # Every source's invert names a principle, not only a transfer's.
+            cand("need", "invert", "move cards against no rule at all", refs=["thread:1"]),
+            cand("outside", "invert", "invert a rule nobody wrote", refs=["source:1"], inverts=9),
             {"source": "rumour", "move": "combine", "job": "x", "text": "y"},
             {"source": "need", "move": "dance", "job": "x", "text": "y"},
             {"source": "need", "move": "automate", "job": "", "text": "y"},
@@ -797,7 +1260,20 @@ async def test_each_source_and_the_move_invert_keep_their_evidence_rule(
     assert states["boards that need no click"] == ("refused", "invert_no_principle")
     # Principles are numbered from 1: there is no principle 0 (nor the last, from the end).
     assert states["plan boards from the last rule"] == ("refused", "invert_no_principle")
-    assert len(found) == 11  # what could not be read is counted, not stored
+    assert states["move cards against no rule at all"] == ("refused", "invert_no_principle")
+    assert states["invert a rule nobody wrote"] == ("refused", "invert_no_principle")
+    both = found["remind the team before a shared board is due"]
+    assert both.state in ("passed", "chosen")
+    assert both.evidence == [
+        {"ref": share, "text": "share a board with someone"},
+        {"ref": remind, "text": "schedule a reminder for a card"},
+    ]
+    # The round is shown the principles by the numbers an invert names.
+    assert model.data("propose")["charter"]["principles"] == [
+        {"n": 1, "text": PRINCIPLES[0]},
+        {"n": 2, "text": PRINCIPLES[1]},
+    ]
+    assert len(found) == 14  # what could not be read is counted, not stored
     assert opp.last_round(world.store, project.key)["unreadable"] == 4
 
 
@@ -805,18 +1281,24 @@ async def test_inverting_a_principle_that_is_also_a_limit_is_refused(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project, _work = await looked_after(world, tmp_path)
-    confirm_charter(world, project.key, principles=[LIMITS[0]], limits=LIMITS)
+    # The second is the same limit in other letter case and spacing.
+    shouted = LIMITS[1].upper().replace(" ", "  ")
+    confirm_charter(world, project.key, principles=[LIMITS[0], shouted], limits=LIMITS)
     build_map(world, project)
     world.folio._research.read = Search()
     model = Model(monkeypatch)
     model.propose = lambda kind, data: {
         "candidates": [
-            cand("transfer", "invert", "run boards on our own server", field="saas", inverts=1)
+            cand("transfer", "invert", "run boards on our own server", field="saas", inverts=1),
+            cand("transfer", "invert", "send boards to a partner", field="mail", inverts=2),
         ]
     }
     assert await run(world, project, ["x"])
-    (row,) = rows(world, project).values()
+    found = rows(world, project)
+    row = found["run boards on our own server"]
     assert row.state == "refused" and row.reason == {"code": "invert_limit", "limit": LIMITS[0]}
+    other = found["send boards to a partner"]
+    assert other.state == "refused" and other.reason["code"] == "invert_limit"
     assert model.kinds() == ["propose"]
 
 
@@ -854,6 +1336,15 @@ def test_spread_comes_first_and_no_two_top_candidates_share_a_source_and_move() 
     equals = [candidate("need", "automate", 0.5, 1), candidate("need", "automate", 0.9, 2)]
     assert [c.n for c in opp.spread(equals)] == [2, 1]
     assert [c.n for c in opp.spread([*equals, candidate("need", "automate", 0.5, 3)])] == [2, 1, 3]
+    # A pair not seen yet comes before one seen already, though its source and its move
+    # were each seen and the other is more distant.
+    pairs = [
+        candidate("need", "automate", 0.9, 1),
+        candidate("adjacent", "combine", 0.9, 2),
+        candidate("need", "automate", 0.99, 3),
+        candidate("need", "combine", 0.5, 4),
+    ]
+    assert [c.n for c in opp.spread(pairs)] == [3, 2, 4, 1]
 
 
 async def test_at_most_three_go_on_and_the_bets_read_them_best_first(
@@ -994,36 +1485,37 @@ async def test_a_seat_that_stops_answering_half_way_stores_nothing_and_the_round
     assert opp.candidates(world.store, project.key) == []
     assert opp.last_round(world.store, project.key) == {}
     start = clock["now"]
-    assert opp.deferred(world.store, project.key) == {"at_ms": start + opp.RETRY_MS, "times": 1}
-    assert opp.page(world.store, project.key)["next_ms"] == start + opp.RETRY_MS
+    hour, day = 3_600_000, 86_400_000
+    assert opp.deferred(world.store, project.key) == {"at_ms": start + hour, "times": 1}
+    assert opp.page(world.store, project.key)["next_ms"] == start + hour
     # The passes before then are not the round's: the large call is not repeated.
-    clock["now"] = start + opp.RETRY_MS - 1
+    clock["now"] = start + hour - 1
     assert not opp.due(world.store, project.key, clock["now"])
     assert not await run(world, project, threads)
     assert model.kinds() == ["propose", "check"]
     # Again, twice in a row: the wait doubles, and never grows beyond a day.
-    clock["now"] = start + opp.RETRY_MS
+    clock["now"] = start + hour
     with pytest.raises(CapacityDeferred):
         await run(world, project, threads)
-    assert opp.deferred(world.store, project.key) == {
-        "at_ms": clock["now"] + 2 * opp.RETRY_MS,
-        "times": 2,
-    }
+    assert opp.deferred(world.store, project.key) == {"at_ms": clock["now"] + 2 * hour, "times": 2}
+    waits = []
     for _ in range(6):
         clock["now"] = opp.deferred(world.store, project.key)["at_ms"]
         with pytest.raises(CapacityDeferred):
             await run(world, project, threads)
+        waits.append(opp.deferred(world.store, project.key)["at_ms"] - clock["now"])
+    assert waits == [4 * hour, 8 * hour, 16 * hour, day, day, day]
     waited = opp.deferred(world.store, project.key)
-    assert (waited["at_ms"] - clock["now"], waited["times"]) == (opp.RETRY_MAX_MS, 8)
+    assert (waited["at_ms"] - clock["now"], waited["times"]) == (day, 8)
     # A round that finishes ends the wait.
     model.check = lambda kind, data: passes_all(data)
     clock["now"] = waited["at_ms"]
     assert await run(world, project, threads)
     assert opp.deferred(world.store, project.key) == {}
     assert opp.last_round(world.store, project.key)["written"] == 1
-    assert opp.page(world.store, project.key)["next_ms"] == clock["now"] + opp.ROUND_EVERY_MS
+    assert opp.page(world.store, project.key)["next_ms"] == clock["now"] + 7 * day
     # The next round that cannot finish waits an hour again, not a day.
-    clock["now"] += opp.ROUND_EVERY_MS
+    clock["now"] += 7 * day
     model.check = gone
     with pytest.raises(CapacityDeferred):
         await run(world, project, threads)
@@ -1199,6 +1691,150 @@ async def test_a_judgement_that_cannot_be_read_is_not_a_round_and_its_ideas_come
     assert opp.deferred(world.store, project.key) == {}
 
 
+async def test_a_proposal_none_of_whose_entries_can_be_read_is_not_a_round(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    monkeypatch.setattr(opp, "now_ms", lambda: 10**13)
+    model = Model(monkeypatch)
+    # Every entry names a move there is not: as unreadable as prose.
+    model.propose = lambda kind, data: {
+        "candidates": [
+            {"source": source, "move": "automation", "job": f"{source} job", "text": "It does."}
+            for source in opp.SOURCES
+        ]
+    }
+    assert await run(world, project, threads)
+    assert model.kinds() == ["propose"]
+    assert opp.last_round(world.store, project.key) == {}
+    assert opp.candidates(world.store, project.key) == []
+    assert opp.deferred(world.store, project.key) == {"at_ms": 10**13 + 3_600_000, "times": 1}
+
+
+async def test_a_round_that_fails_while_it_is_written_leaves_nothing(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    conn, lock = world.store.database()
+    with lock:  # the disk fills up as the round's summary is written, after its rows
+        conn.execute(
+            "CREATE TRIGGER full BEFORE INSERT ON meta WHEN NEW.key LIKE 'opportunities.round.%'"
+            " BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"
+        )
+        conn.commit()
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {
+        "candidates": [cand("transfer", "transfer", "plan cards like a flight roster", field="x")]
+    }
+    with pytest.raises(sqlite3.DatabaseError):
+        await run(world, project, threads)
+    # The loop's next write (research backs off) commits whatever was left open.
+    world.store.set_meta(f"research.failures.{project.key}", "1")
+    with lock:
+        conn.execute("DROP TRIGGER full")
+        conn.commit()
+    on_disk = sqlite3.connect(str(world.store.path))
+    try:
+        (count,) = on_disk.execute("SELECT COUNT(*) FROM opportunities").fetchone()
+    finally:
+        on_disk.close()
+    assert count == 0
+    assert opp.last_round(world.store, project.key) == {}
+    assert opp._earlier(world.store, project.key) == []
+
+
+class OnTheLoop:
+    """``folio.db``'s connection, noting every statement run on the event loop's thread."""
+
+    def __init__(self, conn: sqlite3.Connection, seen: list[str]) -> None:
+        self._conn, self._seen = conn, seen
+
+    def _note(self, what: str) -> None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return  # a worker thread: off the loop
+        self._seen.append(f"{what} ({threading.current_thread().name})")
+
+    def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+        self._note(sql[:60])
+        return self._conn.execute(sql, *args)
+
+    def executemany(self, sql: str, *args: Any) -> sqlite3.Cursor:
+        self._note(sql[:60])
+        return self._conn.executemany(sql, *args)
+
+    def executescript(self, sql: str) -> sqlite3.Cursor:
+        self._note(sql[:60])
+        return self._conn.executescript(sql)
+
+    def commit(self) -> None:
+        self._note("commit")
+        self._conn.commit()
+
+    def __enter__(self) -> sqlite3.Connection:
+        return self._conn.__enter__()
+
+    def __exit__(self, *exc: Any) -> Any:
+        return self._conn.__exit__(*exc)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+
+async def test_a_round_reads_writes_and_measures_off_the_event_loop(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, refs, _search, threads = await ready(world, tmp_path)
+    seen: list[str] = []
+    monkeypatch.setattr(world.store, "_conn", OnTheLoop(world.store._conn, seen))
+    words = capabilities._words
+
+    def counted(text: str) -> frozenset[str]:
+        try:
+            asyncio.get_running_loop()
+            seen.append(f"words of {text!r}")
+        except RuntimeError:
+            pass  # a worker thread: off the loop
+        return words(text)
+
+    monkeypatch.setattr(capabilities, "_words", counted)
+    model = Model(monkeypatch)
+    relay = "sync boards through a hosted relay"
+    model.propose = lambda kind, data: {
+        "candidates": [
+            cand("transfer", "transfer", relay, field="aviation"),
+            cand("transfer", "serve", "export boards to a file", field="print"),
+            cand("need", "automate", "move finished cards to the archive", refs=["thread:1"]),
+        ]
+    }
+    model.check = lambda kind, data: crossing(data, {relay: 1})
+    model.reshape = lambda kind, data: {
+        "candidates": [{"candidate": 1, "job": "sync boards between laptops", "text": "Direct."}]
+    }
+    assert await run(world, project, threads)
+    # The database and the word measure were only ever used from worker threads.
+    assert seen == []
+    summary = opp.last_round(world.store, project.key)
+    assert (summary["written"], summary["duplicate"], summary["reshaped"]) == (3, 1, 1)
+
+
+def test_the_numbers_are_the_ones_docs_folio_md_states() -> None:
+    day = 86_400_000
+    assert (opp.PER_SOURCE, opp.ROUND_CANDIDATES, opp.PASS_ON) == (6, 24, 3)
+    assert (opp.MAX_TEXT_CHARS, opp.MAX_JOB_CHARS, opp.MAX_FIELD_CHARS, opp.MAX_REFS) == (
+        320, 160, 80, 8,
+    )  # fmt: skip
+    assert opp.MIN_DISTANCE == 0.4
+    assert (opp.ROUND_EVERY_MS, opp.RETRY_MS, opp.RETRY_MAX_MS) == (7 * day, 3_600_000, day)
+    assert (opp.NEED_ITEMS, opp.NOTICED_TIMES) == (20, 2)
+    assert (opp.MAP_SHOWN, opp.EARLIER_SHOWN, opp.READING_CHARS) == (60, 40, 2_000)
+    assert (opp.PAGE_ROWS, opp.WHY_CHARS, opp.CHECK_PAIRS) == (60, 240, 48)
+    assert (opp.ANSWER_BASE_TOKENS, opp.PROPOSE_TOKENS_PER_CANDIDATE) == (600, 340)
+    assert (opp.CHECK_TOKENS_PER_PAIR, opp.RESHAPE_TOKENS_PER_CANDIDATE) == (140, 200)
+    assert opp.PROPOSE_MAX_TOKENS == 8_760
+
+
 async def test_a_round_runs_once_a_week_never_with_a_full_queue_nor_an_unfinished_map(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1223,13 +1859,13 @@ async def test_a_round_runs_once_a_week_never_with_a_full_queue_nor_an_unfinishe
     first = opp.last_round(world.store, project.key)
     assert first["written"] == 0
     assert not await run(world, project, threads)  # within the week
-    later = first["at_ms"] + opp.ROUND_EVERY_MS
+    later = first["at_ms"] + 7 * 86_400_000
     monkeypatch.setattr(opp, "now_ms", lambda: later - 1)
     assert not await run(world, project, threads)
     monkeypatch.setattr(opp, "now_ms", lambda: later)
     assert await run(world, project, threads)
     assert model.kinds() == ["propose", "propose"]
-    assert opp.page(world.store, project.key)["next_ms"] == later + opp.ROUND_EVERY_MS
+    assert opp.page(world.store, project.key)["next_ms"] == later + 7 * 86_400_000
 
 
 async def test_no_private_name_path_or_thread_text_leaves_the_machine_in_a_public_search(
@@ -1266,10 +1902,14 @@ async def test_no_private_name_path_or_thread_text_leaves_the_machine_in_a_publi
     assert opp._subject(world.store, key) in sources.SUBJECTS
     world.store.start_investigation(
         Investigation(
-            new_id(), key, "How do teams plan?", "", "closed", {"subject": "accessibility"}
+            new_id(), key, "How do teams test?", "", "closed", {"subject": "software testing"}
         )
     )
-    assert opp._subject(world.store, key) == "accessibility"
+    assert sources.SUBJECTS.index("software testing") > 0  # not the one chosen anyway
+    assert opp._subject(world.store, key) == "software testing"
+    # Only this project's research counts: the first project reads on down the list.
+    assert search.asked == list(sources.SUBJECTS[:3])
+    assert opp._subject(world.store, project.key) == sources.SUBJECTS[3]
 
 
 # ------------------------------------------------------------------ in research and on the page
@@ -1282,24 +1922,74 @@ async def test_the_round_is_researchs_second_kind_of_investigation_and_the_page_
     model = Model(monkeypatch)
     model.propose = lambda kind, data: {
         "candidates": [
-            cand("transfer", "transfer", "hand a board over at shift change", field="nursing"),
             cand("transfer", "transfer", "export boards to a file", field="print"),
+            cand("transfer", "transfer", "hand a board over at shift change", field="nursing"),
+            cand("transfer", "serve", "plan cards like a flight roster", field="aviation"),
         ]
     }
     engine = world.folio._research
-
-    async def no_team() -> list[str]:
-        return []
-
     await engine.step(project, threads, room=8, team=no_team)
     assert model.kinds() == ["propose", "check"]
     # The next pass, with the round done for the week, is an ordinary discovery.
     await engine.step(project, threads, room=8, team=no_team)
     assert model.kinds()[2:] == ["other"]
     assert model.calls[2][1]["system"] == inv.QUESTION[:80]
+    # A project that is switched off is not on the page.
+    other = sandbox(tmp_path / "other", name="other")
+    off = world.add(other, threads=1)
+    await world.folio.sync()
+    world.store.set_project(off, choice="off")
     overview = await world.folio.overview()
-    (shown,) = [p for p in overview["opportunities"] if p["project"] == project.key]
-    assert shown["round"]["written"] == 2
-    assert (shown["round"]["chosen"], shown["round"]["duplicate"]) == (1, 1)
-    assert [row["state"] for row in shown["candidates"]] == ["chosen", "duplicate"]
-    assert shown["candidates"][0]["title"] == "hand a board over at shift change"
+    assert [p["project"] for p in overview["opportunities"]] == [project.key]
+    (shown,) = overview["opportunities"]
+    assert shown["round"]["written"] == 3
+    assert (shown["round"]["chosen"], shown["round"]["duplicate"]) == (2, 1)
+    # The chosen first, best first; then the rest in the order written.
+    assert [row["state"] for row in shown["candidates"]] == ["chosen", "chosen", "duplicate"]
+    assert [row["rank"] for row in shown["candidates"]] == [1, 2, 0]
+    assert shown["candidates"][2]["title"] == "export boards to a file"
+    first = shown["round"]["id"]
+    # A week later the page carries the newest round only.
+    monkeypatch.setattr(opp, "now_ms", lambda: 10**15)
+    model.propose = lambda kind, data: {
+        "candidates": [cand("need", "remove", "stop copying the weekly report", refs=["thread:1"])]
+    }
+    assert await run(world, project, threads)
+    page = opp.page(world.store, project.key)
+    assert page["round"]["id"] != first
+    assert [row["title"] for row in page["candidates"]] == ["stop copying the weekly report"]
+
+
+async def no_team() -> list[str]:
+    return []
+
+
+async def test_the_round_waits_while_research_has_a_step_or_an_idea_to_take(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    model = Model(monkeypatch)
+    engine = world.folio._research
+    # An idea that still waits is adopted into research first: that is the pass.
+    world.store.add_proposal(
+        Proposal(
+            id=new_id(),
+            project=project.key,
+            source="model",
+            kind="feature",
+            title="Print a board",
+            prompt="Print a board on paper.",
+            dedupe="idea:print",
+        )
+    )
+    await engine.step(project, threads, room=8, team=no_team)
+    assert model.calls == []
+    (adopted,) = world.store.investigations(project.key, active=True)
+    # An investigation with a step to take takes it.
+    await engine.step(project, threads, room=8, team=no_team)
+    assert "propose" not in model.kinds() and model.kinds()
+    assert opp.last_round(world.store, project.key) == {}
+    # Once research has nothing else to take, the round takes the pass.
+    world.store.advance_investigation(adopted, "closed")
+    await engine.step(project, threads, room=8, team=no_team)
+    assert model.kinds()[-1] == "propose"

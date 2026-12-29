@@ -222,6 +222,12 @@ async def test_a_free_seat_that_gives_nothing_fails_even_while_another_is_the_pe
     taken.add("second")
     with pytest.raises(capacity.ForegroundActive):
         await capacity.complete(None, "s", "p", occupied_seats=lambda: occupied, max_tokens=50)
+    # The only seat was free, and the person takes it half way: only they stopped it.
+    seats.remove(seats[0])
+    occupied.clear()
+    with pytest.raises(capacity.ForegroundActive):
+        await capacity.complete(None, "s", "p", occupied_seats=lambda: occupied, max_tokens=50)
+    assert occupied == {"second"}
 
 
 def test_workflow_scenario_measures_actions_on_both_revisions(tmp_path: Path) -> None:

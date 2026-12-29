@@ -26,13 +26,14 @@ A round asks for many cheap candidates in one call, then filters them in Python:
    crossed; one the answer left unjudged is asked about once more, and refused
    as unjudged if it still is, never as crossing a limit nobody named. An
    answer with no plain verdict in it at all (:func:`plain`) could not be read:
-   asked again, it ends the round unfinished if it still cannot be. One
-   reshaping call asks for the same job without crossing that limit, and the
-   reshaped candidates are judged again; a second refusal is final.
-3. **Novelty.** The distance to the nearest current capability
-   (:func:`dodaios.folio.capabilities.nearest`) and to the nearest earlier
-   candidate (:func:`closest`), one no judgement left unjudged; below
-   :data:`MIN_DISTANCE` it is a duplicate.
+   its candidates are asked about once more, and a candidate no answer could
+   be read for ends the round unfinished. One reshaping call asks for the same
+   job without crossing that limit, and the reshaped candidates are judged
+   again; a second refusal is final.
+3. **Novelty.** The distance to the nearest current capability of the map and
+   to the nearest earlier candidate, any but one no judgement could judge, by
+   the map's own word measure (:class:`JobIndex`); below :data:`MIN_DISTANCE`
+   it is a duplicate.
 
 What passes is ranked by spread first (:func:`spread`): no two of the top
 candidates share a source and a move. At most :data:`PASS_ON` of them are
@@ -40,11 +41,13 @@ candidates share a source and a move. At most :data:`PASS_ON` of them are
 
 A round runs only for a project whose charter is in force, whose capability map
 is complete, with room in its build queue and a free model seat, and at most once
-in :data:`ROUND_EVERY_MS`. A round that could not finish (no seat answered, or the
-proposal or the judgement could not be read) stores nothing and waits
-:data:`RETRY_MS`, doubling, before it runs again (:func:`defer`). Every call goes
-the way research asks (:func:`dodaios.folio.investigate.answer`): a subscription
-or a local model, never a per-token key, yielding to the person's own sessions.
+in :data:`ROUND_EVERY_MS`. A round that could not finish (no seat answered, or an
+answer could not be read) stores nothing and waits :data:`RETRY_MS`, doubling,
+before it runs again (:func:`defer`). Every call goes the way research asks
+(:func:`dodaios.folio.investigate.answer`): a subscription or a local model, never
+a per-token key, yielding to the person's own sessions, with a budget sized to the
+longest answer Python reads from it. What reads the database or scores words runs
+off the event loop.
 
 The table ``opportunities`` lives in ``folio.db`` and belongs to this module (the
 store lends its connection, as for the capability map). Nothing here is a
@@ -58,7 +61,7 @@ import asyncio
 import json
 import math
 from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -91,7 +94,7 @@ MAX_TEXT_CHARS: Final[int] = 320
 MAX_JOB_CHARS: Final[int] = 160
 #: The other field a transfer names.
 MAX_FIELD_CHARS: Final[int] = 80
-#: Refs one candidate may cite.
+#: Refs a candidate's evidence keeps. Every ref it cites is checked all the same.
 MAX_REFS: Final[int] = 8
 #: Below this distance (1 minus the weighted share of words held in common) a
 #: candidate restates a capability or an earlier candidate. 0.4 lets "export a
@@ -107,30 +110,37 @@ ROUND_EVERY_MS: Final[int] = 7 * 86_400_000
 NEED_ITEMS: Final[int] = 20
 #: Capabilities the round is shown (the current ones, by area).
 MAP_SHOWN: Final[int] = 60
-#: Earlier candidates' jobs the round is shown, so it does not repeat them.
+#: Earlier candidates' jobs the round is shown, so it does not repeat them. Novelty
+#: is measured against every earlier candidate all the same.
 EARLIER_SHOWN: Final[int] = 40
-#: Earlier candidates a new one is compared with (the newest).
-EARLIER_COMPARED: Final[int] = 1_000
 #: Characters of one public reading the round is shown.
 READING_CHARS: Final[int] = 2_000
-#: Room for 24 candidates of two sentences each.
-PROPOSE_MAX_TOKENS: Final[int] = 5_000
+#: Characters of a judgement's reason that are kept.
+WHY_CHARS: Final[int] = 240
 #: Rows of the newest round ``GET /api/folio`` carries per project.
 PAGE_ROWS: Final[int] = 60
 #: A request counted at least this often by the self-build loop is a need.
 NOTICED_TIMES: Final[int] = 2
-#: Candidate-limit pairs one judgement call is asked about. Each verdict is about
-#: 60 tokens of indented JSON with its reason, so 48 of them fit the call's budget
-#: with room to spare; a round with more is judged in several calls.
+#: Candidate-limit pairs one judgement call is asked about; a round with more is
+#: judged in several calls.
 CHECK_PAIRS: Final[int] = 48
-#: The budget of a judgement call: this much for the answer's frame, and
-#: :data:`CHECK_TOKENS_PER_PAIR` for every pair it is asked about.
-CHECK_BASE_TOKENS: Final[int] = 600
-#: A verdict with a one-sentence reason, indented, at about 3 characters a token.
-CHECK_TOKENS_PER_PAIR: Final[int] = 60
-#: A round that could not finish (no seat answered, or the proposal or the
-#: judgement could not be read) is tried again after an hour, so the large proposal
-#: call is not repeated every research pass and discovery takes the passes in between.
+#: Every call's budget: this much for the answer's frame, and room for each entry it
+#: asks for at the longest Python reads, as indented JSON at about 3 characters a
+#: token, so no answer in the asked form is cut off (a cut-off answer cannot be read).
+ANSWER_BASE_TOKENS: Final[int] = 600
+#: A candidate: a job of 160 characters, a text of 320, a field of 80 and 8 refs.
+PROPOSE_TOKENS_PER_CANDIDATE: Final[int] = 340
+#: The proposal's budget: 24 such candidates.
+PROPOSE_MAX_TOKENS: Final[int] = (
+    ANSWER_BASE_TOKENS + PROPOSE_TOKENS_PER_CANDIDATE * ROUND_CANDIDATES
+)
+#: A verdict on one candidate-limit pair, with a reason of :data:`WHY_CHARS`.
+CHECK_TOKENS_PER_PAIR: Final[int] = 140
+#: A reshaped candidate: a job of 160 characters and a text of 320.
+RESHAPE_TOKENS_PER_CANDIDATE: Final[int] = 200
+#: A round that could not finish (no seat answered, or an answer could not be read)
+#: is tried again after an hour, so the large proposal call is not repeated every
+#: research pass and discovery takes the passes in between.
 RETRY_MS: Final[int] = 3_600_000
 #: The wait doubles with every such round in a row, up to a day: a seat that never
 #: finishes the round costs one attempt a day.
@@ -286,27 +296,41 @@ def candidates(
     *,
     states: Sequence[str] = STATES,
     round_id: str = "",
-    limit: int = EARLIER_COMPARED,
+    limit: int | None = None,
 ) -> list[Candidate]:
-    """A project's stored candidates, the newest round first and in its order."""
+    """A project's stored candidates, the newest round first and in its order; at most
+    ``limit`` (``None``: all)."""
     _ensure(store)
     conn, lock = store.database()
     marks = ", ".join("?" for _ in states)
     where = "project = ? AND state IN (" + marks + ")" + (" AND round = ?" if round_id else "")
-    args: list[Any] = [project, *states, *([round_id] if round_id else []), int(limit)]
+    args: list[Any] = [project, *states, *([round_id] if round_id else [])]
     with lock:
         rows = conn.execute(
             f"SELECT {_COLS} FROM opportunities WHERE {where}"  # noqa: S608 - fixed columns, bound values
             " ORDER BY created_ms DESC, n LIMIT ?",
-            args,
+            [*args, -1 if limit is None else int(limit)],
         ).fetchall()
     return [_row(row) for row in rows]
 
 
-def _earlier(store: FolioStore, project: str) -> list[Candidate]:
-    """The earlier candidates a round is shown and measures novelty against: all but
-    those no judgement could judge (``unjudged``), which may come again."""
-    return [row for row in candidates(store, project) if row.reason.get("code") != "unjudged"]
+def _earlier(store: FolioStore, project: str) -> list[tuple[str, str]]:
+    """``(id, job)`` of every earlier candidate of ``project``, the newest first: what a
+    round is shown and measures novelty against. All but those no judgement could
+    judge (``unjudged``), which may come again. Only what that needs is read."""
+    _ensure(store)
+    conn, lock = store.database()
+    with lock:
+        rows = conn.execute(
+            "SELECT id, job, state, reason FROM opportunities WHERE project = ?"
+            " ORDER BY created_ms DESC, n",
+            (project,),
+        ).fetchall()
+    return [
+        (str(key), str(job))
+        for key, job, state, reason in rows
+        if state != "refused" or _loads(reason, {}).get("code") != "unjudged"
+    ]
 
 
 def chosen(store: FolioStore, project: str) -> list[dict[str, Any]]:
@@ -320,11 +344,13 @@ def chosen(store: FolioStore, project: str) -> list[dict[str, Any]]:
 
 
 def _save(store: FolioStore, rows: Sequence[Candidate], summary: dict[str, Any]) -> None:
-    """Write a whole round at once, with its summary: a round that stopped half way
-    leaves nothing."""
+    """Write a whole round at once, with its summary, the subject it read and the end
+    of any wait (:func:`defer`), in one transaction: a round that stopped half way,
+    even while it was being written, leaves nothing. Blocking."""
     _ensure(store)
     conn, lock = store.database()
-    with lock:
+    project = str(summary["project"])
+    with lock, conn:
         conn.executemany(
             f"INSERT OR REPLACE INTO opportunities ({_COLS})"  # noqa: S608 - fixed columns
             " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -350,14 +376,20 @@ def _save(store: FolioStore, rows: Sequence[Candidate], summary: dict[str, Any])
                 for row in rows
             ],
         )
-        conn.execute(
+        upsert = (
             "INSERT INTO meta (key, value) VALUES (?, ?)"
-            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (_META_ROUND + summary["project"], json.dumps(summary)),
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value"
         )
+        conn.execute(upsert, (_META_ROUND + project, json.dumps(summary)))
+        subject = str(summary.get("subject") or "")
+        if subject:
+            found = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (_META_SUBJECTS + project,)
+            ).fetchone()
+            read = [s for s in _loads(found[0] if found else "", []) if isinstance(s, str)]
+            conn.execute(upsert, (_META_SUBJECTS + project, json.dumps([*read, subject][-60:])))
         # A round that finished ends the wait of the ones that could not.
-        conn.execute("DELETE FROM meta WHERE key = ?", (_META_RETRY + summary["project"],))
-        conn.commit()
+        conn.execute("DELETE FROM meta WHERE key = ?", (_META_RETRY + project,))
 
 
 def last_round(store: FolioStore, project: str) -> dict[str, Any]:
@@ -451,13 +483,14 @@ def parse(
                 move=move,
                 job=job,
                 text=text,
+                # Every ref it cites: the evidence rule checks them all.
                 refs=list(
                     dict.fromkeys(
                         ref.strip()
                         for ref in (refs if isinstance(refs, list) else [])
                         if isinstance(ref, str) and ref.strip()
                     )
-                )[:MAX_REFS],
+                ),
                 detail=detail,
                 created_ms=stamp,
             )
@@ -475,7 +508,8 @@ def founded(
     limits: Sequence[str],
 ) -> dict[str, Any] | None:
     """Why ``candidate`` breaks the evidence rule of its source or move, ``None`` when
-    it keeps it. Fills its evidence from the refs that hold.
+    it keeps it. Every ref it cites is checked; its evidence is filled from the refs
+    that hold, at most :data:`MAX_REFS`.
 
     * ``need`` cites only the person's own actions: refs of ``need`` and nothing else;
     * ``adjacent`` cites two different capabilities of the map;
@@ -486,7 +520,7 @@ def founded(
     known = {**need, **capability, **readings}
     candidate.evidence = [
         {"ref": ref, "text": known[ref]} for ref in candidate.refs if ref in known
-    ]
+    ][:MAX_REFS]
     reason = _source_unfounded(candidate, need=need, capability=capability, readings=readings)
     if reason is not None:
         return reason
@@ -513,7 +547,7 @@ def _source_unfounded(
     if candidate.source == "need":
         foreign = [ref for ref in candidate.refs if ref not in need]
         if not candidate.refs or foreign:
-            return {"code": "need_not_person", "refs": foreign}
+            return {"code": "need_not_person", "refs": foreign[:MAX_REFS]}
     elif candidate.source == "adjacent":
         if len({ref for ref in candidate.refs if ref in capability}) < 2:
             return {"code": "adjacent_no_pair"}
@@ -585,7 +619,7 @@ def crossed(answer: Mapping[str, Any], count: int, limits: Sequence[str]) -> dic
             level = _TRUE if value is True else _FALSE if value is False else _UNCLEAR
             before = said.get((number, limit))
             if before is None or level > before[0]:
-                said[(number, limit)] = (level, inv.text_field(row, "why", 240))
+                said[(number, limit)] = (level, inv.text_field(row, "why", WHY_CHARS))
     out: dict[int, Judged] = {}
     for number in range(1, count + 1):
         levels = [
@@ -610,58 +644,74 @@ class Unreadable(ValueError):
     """An answer the round cannot read: the round could not finish (:func:`defer`)."""
 
 
+class JobIndex:
+    """Jobs to measure a new one against, by the capability map's measure
+    (:meth:`capabilities.CapabilityMap.nearest`): a weighted Dice coefficient over the
+    words that can name a job, a word weighing ``log(1 + (N - n + 0.5) / (n + 0.5))``
+    when ``n`` of the ``N`` jobs held hold it.
+
+    Each job is split into words once, and a measure scores only the jobs that share
+    a word with it, so a round measures all its candidates against the whole map and
+    every earlier candidate without reading or splitting them again."""
+
+    def __init__(self, jobs: Iterable[tuple[str, str, str]] = ()) -> None:
+        #: ``(key, job, words)`` in the order added.
+        self._jobs: list[tuple[str, str, frozenset[str]]] = []
+        self._held: Counter[str] = Counter()
+        self._holding: dict[str, list[int]] = {}
+        for key, job, words in jobs:
+            self.add(key, job, words)
+
+    def add(self, key: str, job: str, words: str = "") -> None:
+        """Hold ``job``, measured by the words of ``words`` (of ``job`` when empty)."""
+        bag = capabilities._words(words or job)
+        place = len(self._jobs)
+        self._jobs.append((key, job, bag))
+        self._held.update(bag)
+        for word in bag:
+            self._holding.setdefault(word, []).append(place)
+
+    def nearest(self, job: str) -> tuple[str, str, float]:
+        """The job held nearest to ``job``, as ``(key, job, score)``, the first held of
+        equals; ``("", "", 0.0)`` when none shares a word with it."""
+        query = capabilities._words(job)
+        if not query or not self._jobs:
+            return "", "", 0.0
+        held, total = self._held, len(self._jobs)
+
+        def weight(word: str) -> float:
+            n = held[word]
+            return math.log(1 + (total - n + 0.5) / (n + 0.5))
+
+        asked = sum(weight(word) for word in query)
+        best: tuple[str, str, float] = ("", "", 0.0)
+        for place in sorted({p for word in query for p in self._holding.get(word, ())}):
+            key, text, bag = self._jobs[place]
+            score = 2 * sum(weight(w) for w in query & bag) / (asked + sum(weight(w) for w in bag))
+            if score > best[2]:
+                best = (key, text, score)
+        return best
+
+
 def closest(job: str, others: Sequence[tuple[str, str]]) -> tuple[str, str, float]:
-    """The one of ``others`` (``(id, job)``) whose job is nearest to ``job`` by words,
-    as ``(id, job, score)``; ``("", "", 0.0)`` when none shares a word.
-
-    The capability map's measure (:meth:`capabilities.CapabilityMap.nearest`): a
-    weighted Dice coefficient over the words that can name a job, a word weighing
-    ``log(1 + (N - n + 0.5) / (n + 0.5))`` when ``n`` of the ``N`` others hold it."""
-    query = capabilities._words(job)
-    bags = [(key, text, capabilities._words(text)) for key, text in others]
-    if not query or not bags:
-        return "", "", 0.0
-    held: Counter[str] = Counter(word for _key, _text, bag in bags for word in bag)
-    total = len(bags)
-
-    def weight(word: str) -> float:
-        n = held.get(word, 0)
-        return math.log(1 + (total - n + 0.5) / (n + 0.5))
-
-    asked = sum(weight(word) for word in query)
-    best: tuple[str, str, float] = ("", "", 0.0)
-    for key, text, bag in bags:
-        shared = query & bag
-        if not shared:
-            continue
-        score = 2 * sum(weight(w) for w in shared) / (asked + sum(weight(w) for w in bag))
-        if score > best[2]:
-            best = (key, text, score)
-    return best
+    """The one of ``others`` (``(id, job)``) whose job is nearest to ``job`` by words
+    (:class:`JobIndex`), as ``(id, job, score)``; ``("", "", 0.0)`` when none shares a
+    word."""
+    return JobIndex((key, text, text) for key, text in others).nearest(job)
 
 
-def novelty(
-    cmap: capabilities.CapabilityMap, project: str, job: str, earlier: Sequence[tuple[str, str]]
-) -> tuple[float, dict[str, Any]]:
-    """The distance of ``job`` to the nearest current capability of the map
-    (:meth:`capabilities.CapabilityMap.nearest`) and to the nearest earlier candidate
-    (:func:`closest`), whichever is nearer, and what it is nearest to. A stale entry
-    is a capability the project lost, so only current ones count."""
-    near = next(
-        (
-            found
-            for found in cmap.nearest(project, job, limit=capabilities.NEAREST)
-            if found.entry.state == "current"
-        ),
-        None,
-    )
-    to_map = 1.0 - near.score if near is not None else 1.0
-    key, text, score = closest(job, earlier)
-    to_earlier = 1.0 - score
-    if near is not None and to_map <= to_earlier:
-        return to_map, {"of": "capability", "id": near.entry.id, "job": near.entry.job}
-    if key:
-        return to_earlier, {"of": "candidate", "id": key, "job": text}
+def novelty(capability: JobIndex, earlier: JobIndex, job: str) -> tuple[float, dict[str, Any]]:
+    """The distance of ``job`` to the nearest current capability of the map (held with
+    the words of its job and area, as the map measures) and to the nearest earlier
+    candidate, whichever is nearer, and what it is nearest to."""
+    key, text, score = capability.nearest(job)
+    to_map = 1.0 - score
+    before, said, near = earlier.nearest(job)
+    to_earlier = 1.0 - near
+    if key and to_map <= to_earlier:
+        return to_map, {"of": "capability", "id": key, "job": text}
+    if before:
+        return to_earlier, {"of": "candidate", "id": before, "job": said}
     return 1.0, {}
 
 
@@ -702,6 +752,34 @@ def pick(ranked: Sequence[Candidate]) -> list[Candidate]:
         pairs.add((candidate.source, candidate.move))
         out.append(candidate)
     return out
+
+
+def _measure(
+    rows: Sequence[Candidate],
+    current: Sequence[capabilities.Entry],
+    earlier: Sequence[tuple[str, str]],
+) -> None:
+    """Mark duplicates of the map's ``current`` entries, of the ``earlier`` candidates
+    and of a candidate of the round that passed before; rank what passes by spread;
+    choose the top. Blocking: it scores words."""
+    capability = JobIndex((entry.id, entry.job, f"{entry.job} {entry.area}") for entry in current)
+    before = JobIndex((key, job, job) for key, job in earlier)
+    passed: list[Candidate] = []
+    for row in sorted(rows, key=lambda r: r.n):
+        distance, near = novelty(capability, before, row.job)
+        row.distance = round(distance, 3)
+        if distance < MIN_DISTANCE:
+            row.state = "duplicate"
+            row.reason = {"code": "duplicate", **near, "distance": row.distance}
+            continue
+        row.state = "passed"
+        passed.append(row)
+        before.add(row.id, row.job)
+    ranked = spread(passed)
+    for place, row in enumerate(ranked, 1):
+        row.rank = place
+    for row in pick(ranked):
+        row.state = "chosen"
 
 
 # ------------------------------------------------------------------ the inputs
@@ -746,6 +824,16 @@ def _subject(store: FolioStore, project: str) -> str:
         return max((i for i, s in enumerate(read) if s == subject), default=-1)
 
     return min(pool, key=lambda subject: (last_read(subject), pool.index(subject)))
+
+
+def _inputs(
+    store: FolioStore, project: str
+) -> tuple[list[capabilities.Entry], str, list[tuple[str, str]]]:
+    """What a round reads of ``folio.db`` before it asks: the map's current entries (a
+    stale one is a capability the project lost), the public subject it reads and every
+    earlier candidate (:func:`_earlier`). Blocking."""
+    current = capabilities.CapabilityMap(store).entries(project, states=("current",))
+    return current, _subject(store, project), _earlier(store, project)
 
 
 # ------------------------------------------------------------------ a round
@@ -804,7 +892,7 @@ class Opportunities:
     def store(self) -> FolioStore:
         return self.deps.store
 
-    async def ask(self, instruction: str, data: Any, max_tokens: int = 2_600) -> dict[str, Any]:
+    async def ask(self, instruction: str, data: Any, *, max_tokens: int) -> dict[str, Any]:
         config = self.deps.config()
         return await inv.answer(
             config,
@@ -926,18 +1014,17 @@ class Opportunities:
         self, project: Project, threads: Sequence[str], lines: Mapping[str, list[str]]
     ) -> Round:
         """One round: write, found, judge against the charter (and reshape once), measure
-        novelty, rank, and store it all at once. Raises :class:`Unreadable` when the
-        proposal or the judgement could not be read: then nothing is stored."""
+        novelty, rank, and store it all at once. Raises :class:`Unreadable` when an
+        answer could not be read (see :meth:`_judge` for the judgement's): then nothing
+        is stored."""
         store = self.store
         stamp = now_ms()
         work = Round(new_id(), project.key, stamp)
-        cmap = capabilities.CapabilityMap(store)
-        entries = cmap.entries(project.key, states=("current",))[:MAP_SHOWN]
+        current, work.subject, earlier = await asyncio.to_thread(_inputs, store, project.key)
+        entries = current[:MAP_SHOWN]
         capability = {f"map:{entry.id}": entry.job for entry in entries}
         need = await self._need(project, threads)
-        work.subject = _subject(store, project.key)
         readings = await self._readings(work.subject)
-        earlier = _earlier(store, project.key)
         principles = list(lines.get("principles") or [])
         limits = list(lines.get("limits") or [])
         raw = await self.ask(
@@ -959,7 +1046,7 @@ class Opportunities:
                     {"ref": ref, "title": row["title"], "text": row["text"]}
                     for ref, row in readings.items()
                 ],
-                "earlier": [row.job for row in earlier[:EARLIER_SHOWN]],
+                "earlier": [job for _key, job in earlier[:EARLIER_SHOWN]],
             },
             max_tokens=PROPOSE_MAX_TOKENS,
         )
@@ -969,6 +1056,9 @@ class Opportunities:
             # read (not JSON, or cut off).
             raise Unreadable("the proposal could not be read")
         written, work.unreadable = parse(raw, project=project.key, round_id=work.id, stamp=stamp)
+        if work.unreadable and not written:
+            # It proposed, but not one entry could be read: no more a round than prose.
+            raise Unreadable("no candidate of the proposal could be read")
         texts = {ref: row["url"] or row["title"] for ref, row in readings.items()}
         open_: list[Candidate] = []
         for candidate in written:
@@ -988,13 +1078,9 @@ class Opportunities:
                 open_.append(candidate)
         work.rows.extend(written)
         open_ = await self._charter(work, open_, limits)
-        self._novelty(work, open_, earlier)
-        await asyncio.to_thread(_save, store, work.rows, work.summary())
-        read = [
-            s for s in _loads(store.meta(_META_SUBJECTS + project.key), []) if isinstance(s, str)
-        ]
-        store.set_meta(_META_SUBJECTS + project.key, json.dumps([*read, work.subject][-60:]))
+        await asyncio.to_thread(_measure, open_, current, earlier)
         summary = work.summary()
+        await asyncio.to_thread(_save, store, work.rows, summary)
         logger.info(
             "folio: opportunities of {}: {} chosen, {} passed, {} duplicate, {} refused of {}",
             project.name,
@@ -1007,14 +1093,14 @@ class Opportunities:
         return work
 
     async def _check(
-        self, work: Round, rows: Sequence[Candidate], limits: Sequence[str], *, last: bool
-    ) -> list[Judged]:
+        self, work: Round, rows: Sequence[Candidate], limits: Sequence[str]
+    ) -> list[Judged | None]:
         """One judgement call per :data:`CHECK_PAIRS` candidate-limit pairs, each with a
         budget sized to what it is asked, so no answer is cut off; ``rows`` in order.
-        An answer that says nothing plain (:func:`plain`) leaves its candidates
-        unanswered; on the ``last`` asking it raises :class:`Unreadable`."""
+        ``None`` for each candidate of an answer that says nothing plain
+        (:func:`plain`): that answer could not be read."""
         per_call = max(1, CHECK_PAIRS // len(limits))
-        out: list[Judged] = []
+        out: list[Judged | None] = []
         for start in range(0, len(rows), per_call):
             batch = rows[start : start + per_call]
             answer = await self.ask(
@@ -1026,30 +1112,41 @@ class Opportunities:
                         for i, row in enumerate(batch, 1)
                     ],
                 },
-                max_tokens=CHECK_BASE_TOKENS + CHECK_TOKENS_PER_PAIR * len(batch) * len(limits),
+                max_tokens=ANSWER_BASE_TOKENS + CHECK_TOKENS_PER_PAIR * len(batch) * len(limits),
             )
             work.calls += 1
             verdicts = crossed(answer, len(batch), limits)
-            if last and not plain(verdicts, len(limits)):
-                raise Unreadable("the judgement could not be read")
-            out.extend(verdicts[i] for i in range(1, len(batch) + 1))
+            readable = plain(verdicts, len(limits))
+            out.extend(verdicts[i] if readable else None for i in range(1, len(batch) + 1))
         return out
 
     async def _judge(
         self, work: Round, rows: Sequence[Candidate], limits: Sequence[str]
     ) -> list[Judged]:
         """What the judgement says of each of ``rows``. A candidate whose answer left a
-        limit unanswered, and named none it crosses, is asked about once more; an
-        answer that could not be read at all leaves all of its candidates so."""
-        judged = await self._check(work, rows, limits, last=False)
+        limit unanswered, and named none it crosses, is asked about once more, and so is
+        one whose answer could not be read. What a readable answer said stands when the
+        second cannot be read: a limit still unanswered is unanswered. A candidate
+        that no answer could be read for, twice, was never judged at all: the round
+        could not finish (:class:`Unreadable`)."""
+        judged = await self._check(work, rows, limits)
         again = [
-            i for i, verdict in enumerate(judged) if verdict.unanswered and not verdict.crosses
+            i
+            for i, verdict in enumerate(judged)
+            if verdict is None or (verdict.unanswered and not verdict.crosses)
         ]
-        if again:
-            later = await self._check(work, [rows[i] for i in again], limits, last=True)
-            for i, verdict in zip(again, later, strict=True):
-                judged[i] = judged[i].then(verdict)
-        return judged
+        later = await self._check(work, [rows[i] for i in again], limits) if again else []
+        second = dict(zip(again, later, strict=True))
+        out: list[Judged] = []
+        for i, first in enumerate(judged):
+            then = second.get(i)
+            if first is None:
+                if then is None:
+                    raise Unreadable("the judgement could not be read")
+                out.append(then)
+            else:
+                out.append(first if then is None else first.then(then))
+        return out
 
     async def _charter(
         self, work: Round, rows: list[Candidate], limits: Sequence[str]
@@ -1083,8 +1180,12 @@ class Opportunities:
                     for i, row in enumerate(refused, 1)
                 ]
             },
+            max_tokens=ANSWER_BASE_TOKENS + RESHAPE_TOKENS_PER_CANDIDATE * len(refused),
         )
         work.calls += 1
+        if not isinstance(answer.get("candidates"), list):
+            # Not an answer that left every candidate out: it could not be read.
+            raise Unreadable("the reshaping could not be read")
         reshaped = _reshapings(work, refused, answer)
         work.rows.extend(reshaped)
         if not reshaped:
@@ -1096,29 +1197,6 @@ class Opportunities:
             else:
                 _refuse(row, verdict, limits, final=True)
         return kept
-
-    def _novelty(
-        self, work: Round, rows: Sequence[Candidate], earlier: Sequence[Candidate]
-    ) -> None:
-        """Mark duplicates; rank what passes by spread; choose the top."""
-        cmap = capabilities.CapabilityMap(self.store)
-        compared = [(row.id, row.job) for row in earlier]
-        passed: list[Candidate] = []
-        for row in sorted(rows, key=lambda r: r.n):
-            distance, near = novelty(cmap, work.project, row.job, compared)
-            row.distance = round(distance, 3)
-            if distance < MIN_DISTANCE:
-                row.state = "duplicate"
-                row.reason = {"code": "duplicate", **near, "distance": row.distance}
-                continue
-            row.state = "passed"
-            passed.append(row)
-            compared.append((row.id, row.job))
-        ranked = spread(passed)
-        for place, row in enumerate(ranked, 1):
-            row.rank = place
-        for row in pick(ranked):
-            row.state = "chosen"
 
 
 def _refuse(row: Candidate, verdict: Judged, limits: Sequence[str], *, final: bool) -> None:

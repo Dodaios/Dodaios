@@ -713,8 +713,11 @@ class CapabilityMap:
 
         Every other pass is left to research, so a map that is still being built
         never keeps a project's investigations waiting. A step that fails for any
-        reason but the person's need of the seat is logged, and the map of the
-        project rests for :data:`FAILED_WAIT_MS`: it never takes research's pass."""
+        reason but the seat is logged, and the map of the project rests for
+        :data:`FAILED_WAIT_MS`: it never takes research's pass. When no seat answers
+        (:class:`CapacityDeferred`), the whole pass waits, as for research: for the
+        person when only their own sessions kept every seat from answering, else the
+        loop backs off."""
         turn = f"capabilities.turn.{project.key}"
         if self.store.meta(turn) == "1":
             self.store.set_meta(turn, "")
@@ -724,7 +727,7 @@ class CapabilityMap:
             return False
         try:
             made = await self._step(project, ask)
-        except CapacityDeferred:  # the seat is the person's: the loop waits, as for research
+        except CapacityDeferred:  # no seat answered: the loop waits or backs off, as for research
             raise
         except Exception as exc:  # noqa: BLE001  # broad-except: one map must never hold up research
             self.store.set_meta(resting, str(now_ms() + FAILED_WAIT_MS))
