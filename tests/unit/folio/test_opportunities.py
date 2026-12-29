@@ -995,7 +995,7 @@ async def test_a_candidate_that_restates_a_capability_is_dropped_as_a_duplicate(
     assert restated.reason["code"] == "duplicate" and restated.reason["of"] == "capability"
     assert f"map:{restated.reason['id']}" == refs["export a board to a file"]
     assert restated.reason["job"] == "export a board to a file"
-    assert restated.distance < opp.MIN_DISTANCE
+    assert restated.distance is not None and restated.distance < opp.MIN_DISTANCE
     photo = [row for row in found if row.job == "turn a photo of a paper board into cards"]
     assert sorted(row.state for row in photo) == ["chosen", "duplicate"]
     twice = next(row for row in photo if row.state == "duplicate")
@@ -1048,7 +1048,7 @@ async def test_a_capability_the_project_lost_is_not_a_duplicate(
     }
     assert await run(world, project, threads)
     (row,) = rows(world, project).values()
-    assert row.state == "chosen" and row.distance >= opp.MIN_DISTANCE
+    assert row.state == "chosen" and (row.distance or 0.0) >= opp.MIN_DISTANCE
 
 
 def held(*jobs: str) -> opp.JobIndex:
@@ -1236,7 +1236,7 @@ async def test_the_nearest_current_capability_counts_however_many_lost_ones_are_
     restated = found[job]
     assert (restated.state, restated.reason["of"]) == ("duplicate", "capability")
     assert f"map:{restated.reason['id']}" == refs["export a board to a file"]
-    assert restated.distance < 0.4
+    assert restated.distance is not None and restated.distance < 0.4
     assert found["share a reminder of a lost export"].reason == {"code": "adjacent_no_pair"}
     # What the round is shown of the map is the current entries only.
     assert {row["ref"] for row in model.data("propose")["capabilities"]} == set(refs.values())
@@ -2738,13 +2738,11 @@ async def test_a_round_finishes_on_a_slow_local_model_and_waits_when_it_stops(
     from dodaios.folio import capacity
 
     project, refs, _search, threads = await ready(world, tmp_path)
-    # Time runs ten thousand times faster: two minutes are 12 ms.
-    monkeypatch.setattr(brain, "TIMEOUT_S", brain.TIMEOUT_S / 10_000)
+    # Time runs a thousand times faster: two minutes are 120 ms.
+    monkeypatch.setattr(brain, "TIMEOUT_S", brain.TIMEOUT_S / 1_000)
+    monkeypatch.setattr(capacity, "SLOW_READ_TOKENS_PER_S", capacity.SLOW_READ_TOKENS_PER_S * 1_000)
     monkeypatch.setattr(
-        capacity, "SLOW_READ_TOKENS_PER_S", capacity.SLOW_READ_TOKENS_PER_S * 10_000
-    )
-    monkeypatch.setattr(
-        capacity, "SLOW_WRITE_TOKENS_PER_S", capacity.SLOW_WRITE_TOKENS_PER_S * 10_000
+        capacity, "SLOW_WRITE_TOKENS_PER_S", capacity.SLOW_WRITE_TOKENS_PER_S * 1_000
     )
     model = Model(monkeypatch)
     model.propose = lambda kind, data: {
@@ -2756,7 +2754,7 @@ async def test_a_round_finishes_on_a_slow_local_model_and_waits_when_it_stops(
     monkeypatch.setattr(brain, "_instantiate", lambda chosen: seat)
     world.folio._research.opportunities.occupied_seats = lambda: set()
     assert capacity.seconds_for("s", "p" * 3_000, 8_760) == pytest.approx(
-        (120 + 3_001 / 3 / 20 + 8_760 / 5) / 10_000
+        (120 + 3_001 / 3 / 20 + 8_760 / 5) / 1_000
     )
     assert await run(world, project, threads)
     assert model.kinds() == ["propose", "check"]
