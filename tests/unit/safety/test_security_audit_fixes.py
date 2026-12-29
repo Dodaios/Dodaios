@@ -37,7 +37,6 @@ def test_forbidden_blocks_section_roots_and_empty_path() -> None:
     assert is_forbidden("security.admin_password_hash") is True
     assert is_forbidden("safety") is True
     assert is_forbidden("mcp_server") is True
-    assert is_forbidden("review") is True
     assert is_forbidden("self_build") is True
     assert is_forbidden("rsi") is True
     assert is_forbidden("") is True

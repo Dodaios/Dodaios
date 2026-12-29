@@ -37,12 +37,9 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from dodaios.ui.web.antigravity_voice import antigravity_voice_call
-
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
-router.add_api_websocket_route("/antigravity/call", antigravity_voice_call)
 
 
 class BrowserStartupFailure(BaseModel):

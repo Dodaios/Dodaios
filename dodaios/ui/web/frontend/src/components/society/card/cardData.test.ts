@@ -1,10 +1,7 @@
 import { describe, expect, test } from "vitest";
 
-import {
-  describeTrigger,
-  displayRoutineTitle,
-  routineScheduleLine,
-} from "@/components/society/cardData";
+import { displayRoutineTitle } from "@/components/society/cardData";
+import { describeTrigger } from "@/lib/triggerDescription";
 
 const phrases: Record<string, string> = {
   "society.card.sched_every_day": "Every day",
@@ -50,19 +47,6 @@ describe("describeTrigger", () => {
     expect(describeTrigger({ kind: "on_event", event_name: "pr.merged" }, t)).toBe("On pr.merged");
   });
 });
-
-describe("routineScheduleLine", () => {
-  test("prefers the live trigger over a leftover sample phrase", () => {
-    expect(
-      routineScheduleLine({ trigger: { kind: "every", interval_seconds: 3_600 }, schedule: "daily 07:00" }, t),
-    ).toBe("Every hour");
-  });
-
-  test("falls back to the sample phrase when there is no trigger", () => {
-    expect(routineScheduleLine({ trigger: null, schedule: "daily 07:00" }, t)).toBe("daily 07:00");
-  });
-});
-
 
 test("calendar display preserves the saved zone instead of converting to the viewer zone", () => {
   expect(describeTrigger({ type: "calendar", local_time: "08:00", timezone: "America/Los_Angeles" }, t))

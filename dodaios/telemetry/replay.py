@@ -40,9 +40,6 @@ _FEATURED_FIELDS: dict[str, tuple[str, ...]] = {
     "KillAcknowledged": ("holder", "took_ms"),
     "BudgetWarning": ("scope", "spent_eur", "limit_eur"),
     "BudgetExceeded": ("scope", "spent_eur", "limit_eur"),
-    "AdminOperationRequested": ("op_type", "destructive"),
-    "AdminOperationCompleted": ("op_type", "success", "duration_ms"),
-    "AdminOperationRejected": ("op_type", "reason"),
 }
 
 

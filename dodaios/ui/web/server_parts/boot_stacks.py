@@ -262,19 +262,6 @@ class BootStacksMixin(_HostBase):
                     inner_exc,
                 )
 
-        # WS bridge: the Phase-4 ConnectionManager is subscribed to the bus.
-        ws_mgr = getattr(self.app.state, "missions_ws_manager", None)
-        if ws_mgr is not None:
-            result["manager"].bus.subscribe_all(ws_mgr.fanout)
-
-        # Welle-4 follow-up: bridge MissionBus -> SubAgentRegistry so the
-        # Sub-Agents board lights up. The legacy publishers for
-        # JarvisAgentTaskStarted/Completed were removed in the migration; without
-        # this hook the dashboard stays empty even while missions are flowing.
-        registry = getattr(self.app.state, "sub_agent_registry", None)
-        if registry is not None:
-            registry.attach_mission_bus(result["manager"].bus)
-
         recovered = result["recovered_mission_ids"]
         sweep = result["sweep_stats"]
         logger.info(

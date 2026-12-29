@@ -179,14 +179,14 @@ it("detects non-subscription built-in CLIs (Cursor, OpenCode, Kimi, GLM, DeepSee
   const onFinished = vi.fn();
   render(<SetupTour onb={fakeOnb()} preview={false} onFinished={onFinished} />);
 
-  const banner = await screen.findByTestId("setup-detected-banner");
-  expect(banner.textContent).toContain("Cursor CLI");
-  expect(banner.textContent).toContain("OpenCode");
-  expect(banner.textContent).toContain("My Custom CLI");
-  expect(banner.textContent).not.toContain("Plain Terminal");
-  expect(screen.getByTestId("setup-cli-cursor").dataset.state).toBe("ready");
-  expect(screen.getByTestId("setup-cli-opencode").dataset.state).toBe("ready");
-  expect(screen.getByTestId("setup-cli-my-local-cli").dataset.state).toBe("ready");
+  // Installed, but nobody can tell whether they are signed in: offered, never "Ready".
+  await screen.findByTestId("setup-installed-signin");
+  for (const agent of ["cursor", "opencode", "my-local-cli"]) {
+    const row = screen.getByTestId(`setup-cli-${agent}`);
+    expect(row.dataset.state).toBe("unverified");
+    expect(row.textContent).not.toContain("Ready");
+  }
+  expect(screen.queryByTestId("setup-detected-banner")).toBeNull();
   expect(screen.queryByTestId("setup-cli-shell")).toBeNull();
 
   // Collapsible "More providers & local model (Ollama)" exposes install_command upfront without a failed click.
@@ -195,9 +195,49 @@ it("detects non-subscription built-in CLIs (Cursor, OpenCode, Kimi, GLM, DeepSee
   fireEvent.click(kimiToggle);
   expect(screen.getByTestId("setup-cli-kimi-install").textContent).toContain("npm i -g @moonshot-ai/kimi-code");
 
-  // 1-click completion directly into workspace with 0 restarts.
+  // Choosing one lets the person start on it, and the window still promises nothing.
+  expect(screen.getByTestId("onboarding-primary").textContent).toContain("Skip for now");
+  fireEvent.click(screen.getByTestId("setup-cli-opencode-use"));
+  expect(screen.getByTestId("onboarding-primary").textContent).toContain("Start coding");
+  expect(screen.getByTestId("setup-step-title").textContent).toBe("Connect an AI to get started");
   fireEvent.click(screen.getByTestId("onboarding-primary"));
+  await waitFor(() => expect(seatCalls()).toEqual([{ provider: "opencode" }]));
   await waitFor(() => expect(onFinished).toHaveBeenCalledWith({ restartRequired: false }));
+});
+
+it("never calls an installed but signed-out CLI ready, and says how to sign in", async () => {
+  detectedAgents = [
+    { name: "opencode", display_name: "OpenCode", installed: true, kind: "cli", login: "unverified", login_command: "opencode auth login" },
+    { name: "glm", display_name: "GLM Coding Plan", installed: true, kind: "cli", login: "needs_login", key_slot: "zai_api_key" },
+  ];
+  render(<SetupTour onb={fakeOnb()} preview={false} onFinished={vi.fn()} />);
+
+  await screen.findByTestId("setup-connect-nothing");
+  expect(screen.getByTestId("setup-step-title").textContent).toBe("Connect an AI to get started");
+  expect(screen.getByTestId("setup-card").textContent).not.toMatch(/Ready|1-click/);
+  expect(screen.getByTestId("setup-sub-claude").dataset.state).toBe("needs_login");
+  expect(screen.getByTestId("setup-sub-claude").textContent).toContain("sign-in opens in a terminal window");
+  expect(screen.getByTestId("setup-sub-openai").textContent).toContain("sign-in opens in your browser");
+
+  fireEvent.click(screen.getByTestId("setup-cli-opencode-login-toggle"));
+  expect(screen.getByTestId("setup-cli-opencode-login").textContent).toContain("opencode auth login");
+
+  // This plan runs on another CLI's binary: only its own key makes it ready.
+  expect(screen.getByTestId("setup-cli-glm").dataset.state).toBe("needs_login");
+  expect(screen.queryByTestId("setup-cli-glm-use")).toBeNull();
+  fireEvent.click(screen.getByTestId("setup-cli-glm-key"));
+  expect(screen.getByTestId("setup-cli-glm-key-panel")).toBeTruthy();
+});
+
+it("shows a plan with its own key as ready once that key is saved", async () => {
+  defaultCliStatus = { installed: false, connected: false, mode: "missing" };
+  detectedAgents = [
+    { name: "glm", display_name: "GLM Coding Plan", installed: true, kind: "cli", login: "ready", key_slot: "zai_api_key" },
+  ];
+  render(<SetupTour onb={fakeOnb()} preview={false} onFinished={vi.fn()} />);
+  expect((await screen.findByTestId("setup-detected-banner")).textContent).toContain("GLM Coding Plan");
+  expect(screen.getByTestId("setup-cli-glm").dataset.state).toBe("ready");
+  expect(screen.getByTestId("setup-step-title").textContent).toBe("Ready to code with Dodaios");
 });
 
 it("recognizes already-running local Ollama models as ready on open", async () => {
@@ -377,7 +417,7 @@ it("falls back cleanly to connect for legacy persisted step ids and never writes
   expect(onb.saveStep).not.toHaveBeenCalled();
 });
 
-const seatCalls = () => calls.filter((c) => c.url === "/api/agent-chat/lead/first-seat").map((c) => JSON.parse(c.body!));
+const seatCalls = () => calls.filter((c) => c.url === "/api/agent-chat/lead/first-seat" && c.method === "POST").map((c) => JSON.parse(c.body!));
 
 it("moves the first chat to a provider that works here before the window closes", async () => {
   cliStatus["/api/codex/status"] = { installed: true, connected: true, mode: "chatgpt" };
