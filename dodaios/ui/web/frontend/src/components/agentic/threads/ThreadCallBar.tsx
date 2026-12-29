@@ -184,8 +184,8 @@ export function ThreadCallBar({ call, agent, pane, threadId, title = "", draftKe
             : <div className="flex items-end gap-1.5 p-2">{terminal}<div className="min-w-0 flex-1">{field}</div>{controls}</div>}
         </div>
       </div>
+      {strip}
     </div>
-    {strip}
   </div>;
 }
 
