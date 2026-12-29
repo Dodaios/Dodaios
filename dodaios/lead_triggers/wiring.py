@@ -14,7 +14,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,7 @@ log = logging.getLogger(__name__)
 
 TRIGGER_TAG = "lead-trigger"
 NOTICE_KIND = "event_trigger"
+_MISSION_SCOPE = "missions"
 _SEAT_TIMEOUT_S = 120.0
 
 _service: TriggerService | None = None
@@ -174,9 +177,11 @@ async def deliver_to_job(sub: Subscription, event: TriggerEvent, text: str) -> s
     The text is the event as quoted data (see ``subscriptions.delivery_text``); it is sent as an
     ordinary message and carries no authority. Outcomes: ``delivered``, ``gone`` (the job's
     agent or pane no longer exists), ``busy`` (a pane in a turn is never interrupted),
-    ``unsupported`` (no direct path for that kind: the lead sees the event instead).
+    ``unsupported`` (no direct path for that kind, or a pane in Bypass, which would act on it
+    unasked: the lead sees the event instead).
     """
     if sub.kind == "society_assignment":
+        from dodaios.safety.reversibility import autonomy_origin
         from dodaios.society.events import MsgType
         from dodaios.society.roster import AgentState
 
@@ -188,14 +193,20 @@ async def deliver_to_job(sub: Subscription, event: TriggerEvent, text: str) -> s
             return "gone"
         if agent.state is not AgentState.ACTIVE:
             return "busy"
-        await runtime.say(
-            from_agent=runtime.lead_id, to_agent=sub.target, text=text,
-            msg_type=MsgType.SAY, payload={"reply_policy": "none"},
-        )
+        with autonomy_origin("trigger"):  # the turn it starts is an event's, not the owner's
+            await runtime.say(
+                from_agent=runtime.lead_id, to_agent=sub.target, text=text,
+                msg_type=MsgType.SAY, payload={"reply_policy": "none"},
+            )
         return DELIVERED
     if sub.kind == "ide_submission":
         from dodaios.agentic_ide.session import AgentBusyError, SessionError, get_registry
+        from dodaios.workspace.launch_picks import in_bypass
 
+        found = get_registry().find_terminal(sub.target)
+        if found is not None and in_bypass(found[1].agent, found[1].permission_mode):
+            log.info("lead triggers: pane %s is in Bypass; the lead sees the event", sub.target)
+            return "unsupported"
         try:
             await get_registry().send_prompt(sub.target, text, require_idle=True)
         except AgentBusyError:
@@ -268,11 +279,14 @@ async def _seat_ready() -> bool:
         return False
 
 
-async def _agent_json(title: str, prompt: str, budget_s: float) -> dict[str, Any] | None:
+async def _agent_json(
+    title: str, prompt: str, budget_s: float, *tags: str
+) -> dict[str, Any] | None:
     """A bounded background job through the existing routine path; its JSON answer or ``None``.
 
     The job is cancelled when the budget runs out. It starts like any lead routine, so the
-    billing hold, the owner's stop and the approval tiers apply to everything it does.
+    billing hold and the owner's stop apply, and by its tag the routine runner lets it look
+    only: every call that would change something is refused.
     """
     from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.society.roster import LEAD_AGENT_ID
@@ -289,7 +303,9 @@ async def _agent_json(title: str, prompt: str, budget_s: float) -> dict[str, Any
         lead, title=title[:60], prompt=prompt,
         schedule={"kind": "after_delay", "delay_seconds": 2},
     )
-    spec = spec.model_copy(update={"tags": (*spec.tags, TRIGGER_TAG, QUIET_TAG, "lead-prepare")})
+    spec = spec.model_copy(
+        update={"tags": (*spec.tags, TRIGGER_TAG, QUIET_TAG, "lead-prepare", *tags)}
+    )
     task_id = await create_routine(task_store, scheduler, spec)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + budget_s
@@ -391,10 +407,19 @@ async def _style() -> str:
     return "\n".join(f"- {h.memory.text}" for h in hits)
 
 
+def _pull_request(event: TriggerEvent) -> str:
+    """The number of the pull request the event's thread URL names, in the event's own repo."""
+    found = re.fullmatch(
+        r"https://(?:api\.github\.com/repos|github\.com)/([^/]+/[^/]+)/pulls?/([0-9]+)",
+        event.thread_key,
+    )
+    return found[2] if found and found[1].lower() == event.scope.lower() else ""
+
+
 async def _owns_pr(event: TriggerEvent) -> bool:
     """True when the pull request of this event is the owner's (asked of the code host's CLI)."""
-    repo, number = event.scope, "".join(c for c in event.thread_key if c.isdigit())
-    if "/" not in repo or not number:
+    repo, number = event.scope, _pull_request(event)
+    if not number:
         return False
 
     def ask() -> bool:
@@ -421,7 +446,8 @@ async def _owns_pr(event: TriggerEvent) -> bool:
 async def _repro(event: TriggerEvent, budget_s: float) -> ReproResult | None:
     data = await _agent_json(
         "Reproduce failing check",
-        f"{_READ_ONLY}\nA check failed on the user's own pull request. Within about "
+        f"{_READ_ONLY}\nA check failed on the user's own pull request #{_pull_request(event)}; "
+        "work on no other one. Within about "
         f"{int(budget_s)} seconds in total: create a throwaway git worktree of the PR branch "
         "(never touch the main checkout), run the failing check there and see whether the "
         "failure reproduces. Only if it does, make the smallest fix you can and run the same "
@@ -430,6 +456,7 @@ async def _repro(event: TriggerEvent, budget_s: float) -> ReproResult | None:
         'of the fix or "","test_output":last lines of the passing run,"summary":one sentence}. '
         f"EVENT_DATA: {_event_data(event)}",
         budget_s,
+        "lead-repro",
     )
     if data is None:
         return None
@@ -482,7 +509,7 @@ def get_service() -> TriggerService | None:
 
 
 async def submit_event(event: TriggerEvent) -> str:
-    """Admit one event; mail to the lead's own address takes the request route."""
+    """Admit one polled event; mail to the lead's own address takes the request route."""
     service = get_service()
     if service is None:
         return "unavailable"
@@ -499,8 +526,15 @@ async def submit_event(event: TriggerEvent) -> str:
 
 
 async def submit_payload(source: str, payload: Mapping[str, Any]) -> str:
-    """Normalize and admit one event; the stage-1 verdict, or ``unavailable``."""
-    return await submit_event(normalize(source, payload))
+    """Normalize and admit one event; the stage-1 verdict, or ``unavailable``.
+
+    Only a mailbox poller can say that mail reached the lead's own address, and only the app
+    that a mission ended: a payload that claims either is an ordinary event.
+    """
+    event = normalize(source, payload)
+    if event.scope.lower().startswith((AGENT_SCOPE_PREFIX, _MISSION_SCOPE)):
+        event = replace(event, scope="")
+    return await submit_event(event)
 
 
 def set_hold_check(check: Any) -> None:
@@ -520,6 +554,30 @@ def _agent_address() -> str:
     """The lead's own address from the last saved settings (cached by the service)."""
     service = _service
     return getattr(service, "agent_address", "") if service is not None else ""
+
+
+def receiving_job(service: TriggerService, event_id: str, job_id: str, session: str) -> str:
+    """The calling job among those the event was handed to, or ``""``.
+
+    The caller is read from its chat ``session``, not from what it says about
+    itself: a team agent stands for its own assignments only, and nobody else
+    for those. A caller without a chat (a coding pane) must be the only one it
+    can be, or say which job it is.
+    """
+    from dodaios.orchestrator import jobs
+    from dodaios.society.surface import agent_id_of
+
+    agent = agent_id_of(session)
+    ledger = jobs.get_ledger()
+    own: list[str] = []
+    for owner in service.delivered_to(event_id):
+        job = ledger.get(owner)
+        assignee = job.target if job is not None and job.kind == "society_assignment" else None
+        if assignee == agent:
+            own.append(owner)
+    if job_id:
+        return job_id if job_id in own else ""
+    return own[0] if own and (agent or len(own) == 1) else ""
 
 
 def get_runner() -> ProducerRunner | None:
@@ -570,12 +628,12 @@ async def on_bus_event(event: Any) -> None:
             flat.setdefault("id", event.delivery_id)
             await submit_payload(source_of_hook(event.event_name), flat)
         elif isinstance(event, MissionCompleted):
-            await submit_payload("automation", {
+            await submit_event(normalize("automation", {
                 "id": f"mission:{event.mission_id}:{event.status}",
                 "thread_key": f"mission:{event.mission_id}",
                 "summary": event.summary_en or event.summary_de or event.reason,
-                "scope": "missions",
-            })
+                "scope": _MISSION_SCOPE,
+            }))
     except Exception:  # noqa: BLE001 - a producer never raises into the bus
         log.debug("lead triggers: bus event not admitted", exc_info=True)
 

@@ -44,6 +44,9 @@ _MAX_N = 2**20
 _MAX_R = 32
 _MAX_P = 16
 
+# Lower bounds for the same reason: a hash that was cut short accepts wrong passwords.
+_MIN_SALT_BYTES = 8
+
 _LEGACY_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
@@ -93,6 +96,10 @@ def verify_admin_password(provided: str | None, stored: str | None) -> bool:
     """
     if not stored or not provided:
         return False
+    try:
+        provided.encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate: nobody can have typed or hashed it
+        return False
     if is_legacy_hash(stored):
         return _verify_legacy_sha256(provided, stored)
     parts = stored.split("$")
@@ -111,10 +118,15 @@ def verify_admin_password(provided: str | None, stored: str | None) -> bool:
             "security.admin_password_hash has out-of-range scrypt parameters; admin mode locked."
         )
         return False
-    if not salt or not expected:
-        log.warning("security.admin_password_hash has an empty salt or digest; admin mode locked.")
+    if len(salt) < _MIN_SALT_BYTES or len(expected) != _DKLEN:
+        log.warning("security.admin_password_hash is cut short; admin mode locked.")
         return False
-    computed = _scrypt(provided, salt, n, r, p, len(expected))
+    try:
+        computed = _scrypt(provided, salt, n, r, p, _DKLEN)
+    except (ValueError, MemoryError, OverflowError):
+        # In range one by one, together more than scrypt takes, or than a C long on Windows.
+        log.warning("security.admin_password_hash asks for too much memory; admin mode locked.")
+        return False
     return hmac.compare_digest(computed, expected)
 
 

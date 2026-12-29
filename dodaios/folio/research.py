@@ -8,8 +8,10 @@ slot of a discovery when one is due.
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Final
 
 from loguru import logger
 
@@ -17,10 +19,28 @@ from . import explore, sources
 from . import investigate as inv
 from . import opportunities as opp
 from .context import Deps
-from .store import Investigation, Project, new_id, now_ms
+from .store import Investigation, Project, Proposal, new_id, now_ms
 from .words import lang_of
 
 ReadSources = Callable[[str], Awaitable[list[dict[str, Any]]]]
+#: This many words in a row are a quote of a team message, not a mention of its subject.
+_QUOTE_WORDS: Final[int] = 6
+
+
+def _own(proposal: Proposal) -> bool:
+    """Not drawn from team talk, or approved by the person since."""
+    return proposal.source != "signal" or proposal.sealed
+
+
+def repeats(draft: Any, team: list[str]) -> bool:
+    """Does the model's answer quote a team message? Those are never stored."""
+
+    def runs(text: str) -> set[tuple[str, ...]]:
+        words = re.findall(r"\w+", text.casefold())
+        return {tuple(words[i : i + _QUOTE_WORDS]) for i in range(len(words) - _QUOTE_WORDS + 1)}
+
+    said = runs(json.dumps(draft, ensure_ascii=False))
+    return any(said & runs(line) for line in team)
 
 
 class Research:
@@ -50,8 +70,8 @@ class Research:
         self, project: Project, rev: str, threads: list[str], team: list[str]
     ) -> None:
         earlier = self.store.investigations(project.key)
-        known = [p.title for p in self.store.proposals(project=project.key, limit=60)]
-        signature = inv.fingerprint(rev, threads, known)
+        proposals = self.store.proposals(project=project.key, limit=60)
+        signature = inv.fingerprint(rev, threads, [p.title for p in proposals])
         # A newly read team signal warrants another look at this project.
         key = f"research.empty.{project.key}"
         if (
@@ -60,6 +80,10 @@ class Research:
             and now_ms() - project.explored_ms < 6 * 3_600_000
         ):
             return
+        # What came from team talk waits for the person in every mode. A round without team
+        # talk is not shown it, or a follow-up question would start without them.
+        known = [p.title for p in proposals if team or _own(p)]
+        told = [x for x in earlier if team or not x.data.get("from_team")]
         brief = await asyncio.to_thread(self.deps.brief, project.folder, project.repo)
         context = explore.explore_prompt(
             brief=brief.render(),
@@ -96,7 +120,7 @@ class Research:
                         "finding": x.data.get("finding"),
                         "outcome": x.data.get("result"),
                     }
-                    for x in earlier
+                    for x in told
                 ],
                 "outside_in": outside_in,
                 "public_readings": readings,
@@ -119,6 +143,9 @@ class Research:
         readings: list[dict[str, Any]],
         outside_in: bool,
     ) -> bool:
+        if repeats(draft, team):
+            logger.info("folio: a question that quotes the team's messages was dropped")
+            return False
         question = inv.text_field(draft, "question", 240)
         keywords = inv.terms(draft.get("terms"))
         if question and keywords and inv.text_field(draft, "reason"):
@@ -189,7 +216,11 @@ class Research:
                 "open": data.get("next", ""),
                 "history": data.get("history", []),
                 "open_work": data.get("work", []),
-                "work": [p.title for p in self.store.proposals(project=item.project, limit=40)],
+                "work": [
+                    p.title
+                    for p in self.store.proposals(project=item.project, limit=40)
+                    if data.get("from_team") or _own(p)
+                ],
                 "evidence": records,
             },
         )

@@ -23,12 +23,16 @@ import logging
 import ntpath
 import os
 import shutil
+import tempfile
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Literal
 
+from dodaios.core.path_safety import is_link
 from dodaios.missions.workers.process_utils import resolve_node_executable
+from dodaios.safety.bypass import app_program_env
 
 logger = logging.getLogger(__name__)
 
@@ -288,7 +292,8 @@ def build_worker_env(
     if openrouter_api_key:
         env["OPENROUTER_API_KEY"] = openrouter_api_key
 
-    return env
+    # The app's own command line knows that a worker calls, not the person.
+    return app_program_env(env)
 
 
 # Settings written into every worker's isolated CLAUDE_CONFIG_DIR. The point is
@@ -370,28 +375,30 @@ def _seed_worker_claude_config(run_dir: Path) -> Path:
     user's global ~/.claude plugin hooks (the superpowers SessionStart hook in
     particular intermittently hangs the headless spawn — see build_worker_env).
 
-    Best-effort: any I/O failure is logged and swallowed; a worker that can't
-    write its isolated config still falls back to the user config dir (the
-    pre-fix behaviour) rather than failing outright.
+    The file is replaced every call, so a stale, edited, read-only or linked one
+    can't reattach plugins or hooks. A dir where that fails (a worker can write to
+    it) is given up for a fresh one, never handed out as it is.
     """
+
+    def seed(config_dir: Path) -> Path:
+        draft = config_dir / f"settings.{uuid.uuid4().hex}.tmp"
+        draft.write_text(json.dumps(_WORKER_CLAUDE_SETTINGS, ensure_ascii=False), encoding="utf-8")
+        os.replace(draft, config_dir / "settings.json")
+        return config_dir
+
     config_dir = run_dir / "claude_config"
     try:
+        if is_link(config_dir):
+            config_dir.unlink()
         config_dir.mkdir(parents=True, exist_ok=True)
-        settings_path = config_dir / "settings.json"
-        # Re-write every call (idempotent) so a stale/edited file can't reattach
-        # plugins or hooks to a worker.
-        settings_path.write_text(
-            json.dumps(_WORKER_CLAUDE_SETTINGS, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        return seed(config_dir)
     except OSError:
         logger.warning(
-            "env: could not seed isolated claude config at %s — worker will "
-            "fall back to the user config dir (plugin hooks may load)",
+            "env: could not seed isolated claude config at %s, using a fresh one",
             config_dir,
             exc_info=True,
         )
-    return config_dir
+        return seed(Path(tempfile.mkdtemp(prefix="claude_config-")))
 
 
 # Probable install locations of the npm-bundled `openclaw` browser-automation

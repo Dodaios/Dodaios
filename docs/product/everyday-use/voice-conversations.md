@@ -69,9 +69,12 @@ contain several turns.
    goes through the regular planning and Tool Model path. The live voice model
    hands an action request to that path instead of pretending it has every
    tool.
-5. **Safety rules check an action.** Low-risk work may continue immediately.
-   An ask-level action pauses for a clear yes or no, and a blocked action does
-   not run. Review the exact target and effect before saying yes.
+5. **Safety rules check an action.** Low-risk work may continue immediately,
+   and a blocked action does not run. For the rest, the mode of **App actions**
+   counts: in **Bypass**, the default, nothing asks, not even a payment or a
+   final delete. In **Ask**, an ask-level action pauses for a clear yes or no.
+   Review the exact target and effect before saying yes. To change the mode, see
+   [Safety and Approvals](safety-and-approvals).
 6. **Hear the result.** The reply comes back as speech through the open live
    connection. The visible flow
    is usually **Listening → Thinking → Speaking → Listening**.
@@ -148,7 +151,8 @@ the new language.
   trigger a false interruption. A whisper may not interrupt reliably; use
   the shortcut for **End the call** when you need an immediate stop.
 - **Reject an approval:** answer with a clear no. Changing the subject is not
-  a reliable denial; say no or end the call.
+  a reliable denial; say no or end the call. If you say anything else first, a
+  yes counts only after the assistant has asked again.
 - **End the session:** say a clear end-call command, press the shortcut for **End
   the call**, or use the active voice control. Hanging up stops listening
   and playback and cancels the active assistant or Computer Use turn.

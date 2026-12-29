@@ -323,7 +323,7 @@ function RemoteReviewDetail({ run, title, actions, locale }: { run: FolioRun; ti
 
       {local ? (
         <Block title={t("folio.diff.title")}>
-          <DiffInlay run={run.id} />
+          <DiffInlay run={run.id} head={run.head} />
         </Block>
       ) : (
         run.changed.length > 0 && (

@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Box, FileCode2, Image as ImageIcon, Play, X } from "lucide-react";
 
 import type { DiffLine } from "@/components/agentchat/toolDiff";
 import { AgentMark } from "@/components/agentic/AgentMark";
+import { useFramedPageLinks } from "@/hooks/useFramedPageLinks";
 import { cn } from "@/lib/utils";
 
 import { clock, fetchOrderFile, revisionDiff, verdictOf, type FactoryOrder, type OrderArtifact, type OrderFile, type OrderRevision } from "../data/orders";
@@ -74,6 +75,8 @@ function FileNow({ sessionId, revision, say }: { sessionId: string; revision: Or
 
 function ArtifactStage({ artifact, say }: { artifact: OrderArtifact; say: Say }) {
   const [running, setRunning] = useState(false);
+  const page = useRef<HTMLIFrameElement>(null);
+  useFramedPageLinks(page);
   useEffect(() => { setRunning(false); }, [artifact.id]);
   if (artifact.kind === "image") {
     return <img src={artifact.url} alt={artifact.name} data-testid="factory-bench-image" className="mx-auto max-h-full max-w-full object-contain" />;
@@ -96,7 +99,7 @@ function ArtifactStage({ artifact, say }: { artifact: OrderArtifact; say: Say })
     );
   }
   // The same seal the app's own artifact pages use: scripts may run, nothing may leave the frame.
-  return <iframe title={artifact.name} src={artifact.url} sandbox="allow-scripts" data-testid="factory-bench-page" className="h-full w-full rounded border-0 bg-white" />;
+  return <iframe ref={page} title={artifact.name} src={artifact.url} sandbox="allow-scripts" data-testid="factory-bench-page" className="h-full w-full rounded border-0 bg-white" />;
 }
 
 export interface BenchViewerProps {

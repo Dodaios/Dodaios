@@ -175,7 +175,7 @@ def image_paths(
         inside = drops.within_workspace(str(Path(cwd) / relative), cwd)
         if inside is None:
             continue
-        path = Path(cwd) / inside
+        path = Path(cwd).resolve() / inside
         if path.suffix.lower() not in INLINE_TYPES or not path.is_file() or path in out:
             continue
         out.append(path)
@@ -185,7 +185,11 @@ def image_paths(
 
 
 def encoded(path: str | Path) -> tuple[str, str] | None:
-    """``(mime, base64)`` of one picture, scaled under the budget; None if unreadable."""
+    """``(mime, base64)`` of one picture, scaled under the budget; None if unreadable.
+
+    ``path`` comes from :func:`image_paths`: a link put in its place since is not followed.
+    """
+    from dodaios.agentic_ide import drops
     from dodaios.vision.image_budget import cap_image_b64
 
     source = Path(path)
@@ -193,7 +197,8 @@ def encoded(path: str | Path) -> tuple[str, str] | None:
     if mime is None:
         return None
     try:
-        data = source.read_bytes()
+        with drops._open_resolved(source) as handle:
+            data = handle.read()
     except OSError as exc:
         # The picture still goes as its description; only the inline copy is skipped.
         log.info("plain chat: %s not attached inline (%s)", source.name, exc)

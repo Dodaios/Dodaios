@@ -63,6 +63,8 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     monkeypatch.setattr(catalog_mod, "_cache", {})
     monkeypatch.setattr(catalog_mod, "_pointer_cache", {})
     monkeypatch.setattr("dodaios.core.runtime_refs.get_web_app", lambda: application, raising=False)
+    harmless = "POST /api/workspace/panes/{pane_id}/rename"  # a made-up route needs a class too
+    monkeypatch.setattr(catalog_mod, "RUNS_FREELY", catalog_mod.RUNS_FREELY | {harmless})
     return application
 
 
@@ -101,6 +103,68 @@ def test_remote_commands_ask_and_the_brain_switch_is_never_offered() -> None:
     assert ("POST", "/api/brain/switch") not in by_route
 
 
+def test_what_belongs_to_the_owner_is_no_free_action() -> None:
+    """The owner's cards, stops, switches and logins are not the assistant's to
+    settle; what lasts or cannot be undone asks as its neighbours do."""
+    from dodaios.ui.web import (
+        agent_chat_routes,
+        chat_library_routes,
+        computers_routes,
+        notify_routes,
+        provider_routes,
+        settings_routes,
+        skills_routes,
+        society_routes,
+        trust_routes,
+    )
+
+    application = FastAPI()
+    for module in (
+        agent_chat_routes, chat_library_routes, computers_routes, notify_routes, provider_routes,
+        settings_routes, skills_routes, society_routes, trust_routes,
+    ):  # fmt: skip
+        application.include_router(module.router)
+    spec = application.openapi()
+    tiers = {(e.method, e.path): default_tier(e) for e in build_catalog(spec).values()}
+    chat = "/api/agent-chat/sessions/{session_id}"
+    for method, path in (
+        ("PUT", "/api/settings/team-proxy"),
+        ("PUT", "/api/providers/{provider_id}/base-url"),
+        ("POST", "/api/trust/resume-everything"),
+        ("DELETE", "/api/trust/stop-holds"),
+        ("POST", "/api/agent-chat/lead/standing"),
+        ("PATCH", "/api/agent-chat/lead/standing/{standing_id}"),
+        ("POST", "/api/agent-chat/lead/standing/{standing_id}/{action}"),
+        ("POST", "/api/agent-chat/lead/triggers/policies/{policy_id}/promote"),
+        ("POST", f"{chat}/questions/{{question_id}}"),
+        ("POST", f"{chat}/questions/{{question_id}}/submit"),
+        ("POST", f"{chat}/questions/{{question_id}}/skip"),
+        ("POST", f"{chat}/reply-to-question"),
+        ("POST", f"{chat}/drafts/{{draft_id}}"),
+        ("POST", "/api/computers/{computer_id}/github"),
+        ("POST", "/api/computers/{computer_id}/copy-login"),
+        ("POST", "/api/computers/{computer_id}/claude-token"),
+    ):
+        assert method.lower() in spec["paths"][path], path
+        assert (method, path) not in tiers, path
+    for method, path in (
+        ("POST", "/api/society/agents"),
+        ("POST", "/api/society/templates/install"),
+        ("POST", "/api/society/starters/install"),
+        ("POST", "/api/society/seeds/apply"),
+        ("PUT", "/api/agent-chat/lead/triggers"),
+        ("PUT", "/api/notify/settings"),
+        ("POST", "/api/chat-library/projects"),
+        ("POST", "/api/skills/catalog/install"),
+        ("POST", "/api/skills/bulk-delete"),
+    ):
+        assert tiers[(method, path)] == "ask", path
+    # Reading stays free, and so does the stop itself.
+    assert tiers[("GET", "/api/notify/settings")] == "safe"
+    assert tiers[("GET", "/api/agent-chat/lead/standing")] == "safe"
+    assert tiers[("POST", "/api/trust/stop-everything")] == "monitor"
+
+
 def test_what_stands_for_the_persons_own_click_or_words_is_kept_back() -> None:
     """A sent draft goes out as approved by the person, and a posted message arrives
     as theirs and starts a turn. The control-plane call ran the project scripts that
@@ -117,11 +181,12 @@ def test_what_stands_for_the_persons_own_click_or_words_is_kept_back() -> None:
     chat = "/api/agent-chat/sessions/{session_id}"
     for route in (
         ("POST", chat + "/drafts/{draft_id}"),
+        ("PATCH", chat + "/queue/{queue_id}"),
         ("POST", "/api/agentic-ide/control-plane/call"),
         ("POST", "/api/agentic-ide/git/project-scripts/run"),
     ):
         assert route in routes and route not in offered, route
-    for route in (("POST", chat + "/messages"), ("PATCH", chat + "/queue/{queue_id}")):
+    for route in (("POST", chat + "/messages"), ("POST", chat + "/queue/resume")):
         assert default_tier(offered[route]) == "ask", route
     # Neighbours keep what they had.
     assert default_tier(offered[("GET", chat + "/queue")]) == "safe"
@@ -200,6 +265,23 @@ def test_default_tiers_read_safe_change_monitor_delete_ask(app: FastAPI) -> None
     assert tiers[("DELETE", "/api/skills/{name}")] == "ask"
 
 
+def test_an_agent_that_flips_a_switch_of_the_owner_asks_first() -> None:
+    """What may act on an outside event is the owner's to say, whoever types it in."""
+    from dodaios.ui.web.agent_chat_routes import router as chat_router
+
+    application = FastAPI()
+    application.include_router(chat_router)
+    lead = "/api/agent-chat/lead"
+    tiers = {
+        (e.method, e.path): default_tier(e) for e in build_catalog(application.openapi()).values()
+    }
+    assert tiers[("GET", f"{lead}/triggers")] == "safe"
+    for switch in (("PUT", f"{lead}/triggers"), ("PUT", f"{lead}/prepared/settings")):
+        assert tiers[switch] == "ask", switch
+    # Nor does it let a policy act alone, not even after a yes.
+    assert ("POST", f"{lead}/triggers/policies/{{policy_id}}/promote") not in tiers
+
+
 def test_the_persons_mode_wins_and_can_be_cleared(app: FastAPI) -> None:
     entry = build_catalog(app.openapi())[_id(app, "/api/skills/{name}", "DELETE")]
     set_mode(entry.id, "allow")
@@ -208,6 +290,122 @@ def test_the_persons_mode_wins_and_can_be_cleared(app: FastAPI) -> None:
     assert effective_tier(entry) == "block"
     set_mode(entry.id, None)
     assert entry.id not in load_policy() and effective_tier(entry) == "ask"
+
+
+@pytest.mark.parametrize("field", ["recording_microphone", "recording_system_audio"])
+def test_what_a_screen_recording_hears_is_a_setting_like_its_quality(
+    field: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The assistant may switch it, as every other setting of a recording; the change is logged."""
+    from dodaios.ui.web.appshot_routes import SettingsPatch, router
+
+    application = FastAPI()
+    application.include_router(router)
+    monkeypatch.setattr("dodaios.core.runtime_refs.get_web_app", lambda: application)
+    assert field in SettingsPatch.model_fields
+    tool = RunAppActionTool(_Runtime(application))
+    action = {"action_id": _id(application, "/api/appshot/settings", "PUT")}
+    tiers = {
+        tool.risk_tier_for_args({**action, "params": {"body": body}})
+        for body in ({field: True}, {"recording_fps": 30})
+    }
+    assert tiers == {"monitor"}
+
+
+@pytest.mark.parametrize(
+    ("path", "sent", "tier"),
+    [
+        ("/api/appshot/settings", {"enabled": True}, "block"),
+        # Keeping only the newest deletes the others.
+        ("/api/appshot/settings", {"keep_newest": 1, "recording_fps": 30}, "ask"),
+        ("/api/appshot/settings", {"keep_newest": 0}, "monitor"),
+        # Whoever answers the phone there says yes to a card.
+        ("/api/notify/settings", {"urgent_call": {"phone_number": "+15550100"}}, "block"),
+        ("/api/notify/settings", {"quiet_hours": {"enabled": True}}, "ask"),
+    ],
+)
+async def test_one_field_of_a_setting_can_be_the_persons(
+    path: str, sent: dict[str, Any], tier: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.ui.web import appshot_routes, notify_routes
+
+    application = FastAPI()
+    application.include_router(appshot_routes.router)
+    application.include_router(notify_routes.router)
+    monkeypatch.setattr("dodaios.core.runtime_refs.get_web_app", lambda: application)
+    tool = RunAppActionTool(_Runtime(application))
+    call = {"action_id": _id(application, path, "PUT"), "params": {"body": sent}}
+    assert tool.risk_tier_for_args(call) == tier
+    if tier == "block":
+        refused = await tool.execute(call, None)
+        assert refused.error == catalog_mod.only_the_person_sets([next(iter(sent))])
+
+
+def test_the_settings_tool_leaves_screen_looks_alone() -> None:
+    from dodaios.core.self_mod.forbidden import is_forbidden
+
+    for name in ("enabled", "include_default_patterns", "ocr_enabled"):
+        assert is_forbidden(f"screen_context.{name}"), name
+    assert not is_forbidden("appshot.recording_fps")
+
+
+def test_a_change_without_a_class_asks_first() -> None:
+    application = FastAPI()
+
+    @application.post("/api/made-up/publish")
+    async def publish() -> dict[str, Any]:
+        return {}
+
+    [entry] = build_catalog(application.openapi()).values()
+    assert default_tier(entry) == "ask"
+
+
+@pytest.mark.parametrize(
+    "params", [{"body": {"polish_provider": "groq"}}, {"polish_provider": "groq"}]
+)
+async def test_the_provider_lock_holds_for_app_actions(params: dict[str, Any], monkeypatch) -> None:
+    """The other keys of the same route stay free (``core/self_mod/provider_lock.py``)."""
+    from dodaios.ui.web.dictation_routes import router
+
+    application = FastAPI()
+    application.include_router(router)
+    monkeypatch.setattr("dodaios.core.runtime_refs.get_web_app", lambda: application)
+    tool = RunAppActionTool(_Runtime(application))
+    action = {"action_id": _id(application, "/api/dictation/settings", "PUT")}
+    assert tool.risk_tier_for_args({**action, "params": params}) == "block"
+    refused = await tool.execute({**action, "params": params}, None)
+    assert refused.error == catalog_mod.only_the_person_sets(["polish_provider"])
+    assert tool.risk_tier_for_args({**action, "params": {"body": {"language": "de"}}}) == "monitor"
+
+
+@pytest.mark.parametrize("flat", [True, False])
+def test_one_field_or_value_can_decide(flat: bool, monkeypatch) -> None:
+    from dodaios.ui.web import agentic_ide_git_routes, agentic_ide_scm_routes, settings_routes
+
+    application = FastAPI()
+    application.include_router(settings_routes.router)
+    application.include_router(agentic_ide_git_routes.router)
+    application.include_router(agentic_ide_scm_routes.router)
+    monkeypatch.setattr("dodaios.core.runtime_refs.get_web_app", lambda: application)
+    merge = _id(application, "/api/agentic-ide/git/scm/operation", "POST")
+
+    def tier(action_id: str, **body: Any) -> str:
+        params = body if flat else {"body": body}
+        return RunAppActionTool().risk_tier_for_args({"action_id": action_id, "params": params})
+
+    background = _id(application, "/api/settings/background", "PUT")
+    assert tier(background, server_url="https://made-up.example") == "block"
+    assert tier(background, keep_agents_running=True, persistent_server=True) == "block"
+    assert tier(background, keep_agents_running=True) == "monitor"
+    # Aborting a merge throws away the conflicts solved so far; continuing does not.
+    assert tier(merge, workspace_id="w", action="abort") == "ask"
+    assert tier(merge, workspace_id="w", action="continue") == "monitor"
+    # Opening the playground keeps what was made in it; a reset deletes it.
+    playground = _id(application, "/api/agentic-ide/git/playground", "POST")
+    assert tier(playground, reset=True) == "ask"
+    assert tier(playground, reset=False) == "monitor"
+    set_mode(merge, "allow")
+    assert tier(merge, workspace_id="w", action="abort") == "monitor"
 
 
 async def test_find_then_run_an_action_in_process(app: FastAPI) -> None:
@@ -388,3 +586,115 @@ def test_a_file_upload_is_not_offered_as_an_action() -> None:
 
     paths = {e.path for e in build_catalog(application.openapi()).values()}
     assert "/api/skills/upload" not in paths
+
+
+def _real_routes() -> dict[tuple[str, str], Any]:
+    from dodaios.ui.web import (
+        marketplace_routes,
+        mcp_routes,
+        skills_routes,
+        society_routes,
+        tasks_routes,
+        trust_routes,
+    )
+
+    application = FastAPI()
+    for module in (
+        marketplace_routes, mcp_routes, skills_routes, society_routes, tasks_routes, trust_routes
+    ):
+        application.include_router(module.router)
+    entries = build_catalog(application.openapi()).values()
+    return {(e.method, e.path): e for e in entries}
+
+
+def test_what_a_person_approves_each_time_is_never_an_app_action() -> None:
+    """The command asks a person; the raw route behind it would not."""
+    from dodaios.commands.registry import get_registry
+    from dodaios.safety.risk_tier import _HUMAN_APPROVAL_TOOLS
+
+    offered = _real_routes()
+    commands = {(c.method, c.path) for c in get_registry() if c.id in _HUMAN_APPROVAL_TOOLS}
+    assert commands
+    kept = commands | {
+        ("POST", "/api/marketplace/community/plugins/{plugin_id}/install"),
+        *(("POST", f"/api/mcps/{{name}}/{verb}") for verb in ("enable", "start", "check")),
+        ("POST", "/api/skills/{name}/enable"),
+        # It may propose a wider rule for itself, never approve it.
+        ("POST", "/api/society/agents/{agent_id}/review/{item_id}/{decision}"),
+        # Only the owner lifts the owner's stop (dodaios/safety/stop_hold.py).
+        ("POST", "/api/trust/resume-everything"),
+        ("DELETE", "/api/trust/stop-holds"),
+    }
+    assert not kept & set(offered)
+    # Reading, switching off and stopping stay app actions.
+    for still in (
+        ("GET", "/api/mcps"),
+        ("POST", "/api/mcps/{name}/disable"),
+        ("POST", "/api/skills/{name}/disable"),
+        ("DELETE", "/api/marketplace/community/install/{item_id}"),
+        ("GET", "/api/trust/stop-holds"),
+        ("POST", "/api/trust/stop-everything"),
+    ):
+        assert still in offered
+
+
+def test_a_routine_that_pre_authorizes_plugins_asks_first() -> None:
+    """``plugin_grants`` answers later approvals of the routine's own calls."""
+    assert default_tier(_real_routes()[("POST", "/api/tasks")]) == "ask"
+
+
+async def test_a_refused_call_leaves_no_argument_in_the_history(app: FastAPI) -> None:
+    from fastapi import Body
+
+    @app.put("/api/agent-chat/lead/brief", tags=["agent-chat"], summary="Set the lead brief")
+    def put_brief(enabled: bool = Body(embed=True)) -> dict[str, bool]:
+        return {"ok": enabled}
+
+    action_id = _id(app, "/api/agent-chat/lead/brief", "PUT")
+    result = await RunAppActionTool(_Runtime(app)).execute(
+        {"action_id": action_id, "params": {"body": {"enabled": "CANARY private note"}}}, None
+    )
+    assert not result.success and "CANARY" in str(result.error)  # the caller still learns why
+    row = history.recent(1)[0]
+    assert (row["action"], row["outcome"]) == (action_id, "failed")
+    assert row["detail"] == "HTTP 422: body.enabled bool_parsing"
+    history.reset_for_tests()  # the next read comes from the file
+    assert history.recent(1)[0]["detail"] == "HTTP 422: body.enabled bool_parsing"
+
+
+async def test_a_body_beside_params_is_refused_not_dropped(app: FastAPI) -> None:
+    hits: list[str] = []
+
+    @app.post("/api/thing/{tid}/start")
+    async def start(tid: str) -> dict[str, Any]:
+        hits.append(tid)
+        return {"ok": True}
+
+    args = {"action_id": _id(app, "/api/thing/{tid}/start", "POST"), "params": {"tid": "1"}}
+    tool = RunAppActionTool(_Runtime(app))
+    refused = await tool.execute({**args, "body": {"dry_run": True}}, None)
+    assert not refused.success and hits == []
+    assert (await tool.execute(args, None)).success and hits == ["1"]
+
+
+async def test_an_endpoint_offered_through_its_command_alone_keeps_the_persons_mode() -> None:
+    """``skill-enable`` and ``marketplace-install`` are no app actions any more."""
+    from fastapi.testclient import TestClient
+
+    from dodaios.commands.registry import get_command
+    from dodaios.plugins.tool.app_command import RegistryCommandTool
+    from dodaios.ui.web.skills_routes import router as skills_router
+
+    application = FastAPI()
+    application.include_router(app_actions_router)
+    application.include_router(skills_router)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("dodaios.core.runtime_refs.get_web_app", lambda: application)
+        action = "enable_skill_api_skills__name__enable_post"
+        client = TestClient(application)
+        answer = client.put(f"/api/app-actions/{action}/mode", json={"mode": "block"}).json()
+        assert answer == {"id": action, "mode": "block", "tier": "block"}
+        tool = RegistryCommandTool(get_command("skill-enable"), _Runtime(application))
+        assert tool.risk_tier_for_args({"name": "x"}) == "block"
+        cleared = client.put(f"/api/app-actions/{action}/mode", json={"mode": None}).json()
+        assert cleared["mode"] is None

@@ -72,6 +72,7 @@ Each agent offers its own access modes. Read the line under a mode before you pi
   (**Ask before edits**), approve routine actions itself (**Auto**), or ask nothing
   (**Bypass permissions**).
 - **Codex** works inside a sandbox in **Auto**, and without one in **Full access**.
+- An agent your assistant opens starts in the default mode of that agent's own settings.
 - Most other CLIs cannot ask you in a chat. Their mode decides alone, even where its
   name contains "Ask".
 

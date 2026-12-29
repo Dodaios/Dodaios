@@ -52,6 +52,7 @@ def _describe(memory: Any) -> dict[str, Any]:
 class MemorySearchTool:
     name: str = "memory-search"
     risk_tier: str = "safe"
+    read_only: bool = True
     description: str = (
         "Search the user's long-term memory (facts, preferences, people, projects, "
         "past events) and what was said earlier in your conversation with the user, "

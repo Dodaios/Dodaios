@@ -24,8 +24,10 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import tomlkit
 from tomlkit import TOMLDocument
@@ -1858,92 +1860,15 @@ def set_telegram_enabled(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> 
         _atomic_write(path, out)
 
 
-def add_telegram_allowed_user_id(user_id: int, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist a Telegram user id under ``[integrations.telegram]``.
-
-    Used by first-private-message pairing. The token remains a secret; the
-    numeric Telegram user id is not secret and belongs in the operational config
-    so the channel keeps working after restart. Idempotent and comment-preserving
-    like :func:`set_telegram_enabled`.
-    """
-    path = _ensure_writable_config_path(path)
-
-    uid = int(user_id)
-    with _WRITE_LOCK:
-        raw = path.read_text(encoding="utf-8")
-        had_bom = raw.startswith(_BOM)
-        if had_bom:
-            raw = raw[len(_BOM) :]
-        doc: TOMLDocument = tomlkit.parse(raw)
-        integrations = doc.get("integrations")
-        if integrations is None:
-            integrations = tomlkit.table()
-            doc["integrations"] = integrations
-        telegram = integrations.get("telegram")
-        if telegram is None:
-            telegram = tomlkit.table()
-            integrations["telegram"] = telegram
-
-        current = telegram.get("allowed_user_ids")
-        values = [int(v) for v in current] if current is not None else []
-        if uid not in values:
-            values.append(uid)
-            telegram["allowed_user_ids"] = values
-
-        out = tomlkit.dumps(doc)
-        if had_bom:
-            out = _BOM + out
-        _atomic_write(path, out)
-
-
-def add_discord_allowed_user_id(user_id: int, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist a Discord user id under ``[integrations.discord]``.
-
-    Used by first-direct-message pairing. The token remains a secret; the
-    numeric Discord user id is not secret and belongs in the operational config
-    so the channel keeps working after restart. Idempotent and comment-preserving
-    like :func:`add_telegram_allowed_user_id`.
-    """
-    path = _ensure_writable_config_path(path)
-
-    uid = int(user_id)
-    with _WRITE_LOCK:
-        raw = path.read_text(encoding="utf-8")
-        had_bom = raw.startswith(_BOM)
-        if had_bom:
-            raw = raw[len(_BOM) :]
-        doc: TOMLDocument = tomlkit.parse(raw)
-        integrations = doc.get("integrations")
-        if integrations is None:
-            integrations = tomlkit.table()
-            doc["integrations"] = integrations
-        discord = integrations.get("discord")
-        if discord is None:
-            discord = tomlkit.table()
-            integrations["discord"] = discord
-
-        current = discord.get("allowed_user_ids")
-        values = [int(v) for v in current] if current is not None else []
-        if uid not in values:
-            values.append(uid)
-            discord["allowed_user_ids"] = values
-
-        out = tomlkit.dumps(doc)
-        if had_bom:
-            out = _BOM + out
-        _atomic_write(path, out)
-
-
-def _set_integration_value(
-    platform: str, key: str, value: object, *, path: Path = DEFAULT_CONFIG_FILE
-) -> None:
-    """Set ``[integrations.<platform>] <key> = value`` in jarvis.toml.
+def _edit_integration(
+    platform: str, edit: Callable[[Any], bool], *, path: Path = DEFAULT_CONFIG_FILE
+) -> bool:
+    """Run ``edit`` on ``[integrations.<platform>]`` and save when it answers ``True``.
 
     Walks/creates the two-level nested table (``_patch_table`` only handles a
-    single level). Comment- and BOM-preserving, lock-guarded, atomic — same
-    contract as :func:`set_telegram_enabled`. Toml-only by design: these
-    operational integration flags are not tracked in ``config-soll.json``, so  # i18n-allow
-    the drift-guard never reverts them.
+    single level). Comment- and BOM-preserving, lock-guarded, one atomic write.
+    Toml-only by design: these operational integration flags are not tracked in
+    ``config-soll.json``, so the drift-guard never reverts them.  # i18n-allow
     """
     path = _ensure_writable_config_path(path)
 
@@ -1961,11 +1886,83 @@ def _set_integration_value(
         if table is None:
             table = tomlkit.table()
             integrations[platform] = table
-        table[key] = value
+        if not edit(table):
+            return False
         out = tomlkit.dumps(doc)
         if had_bom:
             out = _BOM + out
         _atomic_write(path, out)
+        return True
+
+
+#: The switch that lets the first private message claim a channel's empty allowlist.
+_PAIRING_KEY = {
+    "telegram": "pair_on_first_private_message",
+    "discord": "pair_on_first_dm",
+    "slack": "pair_on_first_dm",
+}
+
+
+def _claim_channel(platform: str, user_id: int | str, *, path: Path) -> bool:
+    """Save ``user_id`` as the first allowed user, unless the saved list is taken or closed.
+
+    A running channel pairs from the config it started with. The owner lock may
+    be on disk already, and then a first message must not get past it.
+    """
+
+    def claim(table: Any) -> bool:
+        current = list(table.get("allowed_user_ids") or [])
+        if str(user_id) in [str(v) for v in current]:
+            return True
+        if current or table.get(_PAIRING_KEY[platform]) is False:
+            return False
+        table["allowed_user_ids"] = [user_id]
+        return True
+
+    return _edit_integration(platform, claim, path=path)
+
+
+def add_telegram_allowed_user_id(user_id: int, *, path: Path = DEFAULT_CONFIG_FILE) -> bool:
+    """Claim ``[integrations.telegram] allowed_user_ids`` for the first private sender.
+
+    The token remains a secret; the numeric user id is not secret and belongs in
+    the operational config so the channel keeps working after restart. ``False``
+    when the bot has an owner already or pairing was switched off.
+    """
+    return _claim_channel("telegram", int(user_id), path=path)
+
+
+def add_discord_allowed_user_id(user_id: int, *, path: Path = DEFAULT_CONFIG_FILE) -> bool:
+    """Like :func:`add_telegram_allowed_user_id`, for the first Discord direct message."""
+    return _claim_channel("discord", int(user_id), path=path)
+
+
+def lock_channel_to_owner(
+    platform: str, user_id: int, *, path: Path = DEFAULT_CONFIG_FILE
+) -> None:
+    """Make ``user_id`` the only allowed user and switch pairing off, in one write."""
+    _set_integration_values(
+        platform, {"allowed_user_ids": [int(user_id)], _PAIRING_KEY[platform]: False}, path=path
+    )
+
+
+def _set_integration_values(
+    platform: str, values: dict[str, Any], *, path: Path = DEFAULT_CONFIG_FILE
+) -> None:
+    """Set several keys of ``[integrations.<platform>]`` in one write."""
+
+    def put(table: Any) -> bool:
+        table.update(values)
+        return True
+
+    _edit_integration(platform, put, path=path)
+
+
+def _set_integration_value(
+    platform: str, key: str, value: object, *, path: Path = DEFAULT_CONFIG_FILE
+) -> None:
+    """Set ``[integrations.<platform>] <key> = value`` in jarvis.toml."""
+    _set_integration_values(platform, {key: value}, path=path)
 
 
 def set_discord_enabled(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
@@ -1979,57 +1976,12 @@ def set_discord_enabled(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> N
     _set_integration_value("discord", "enabled", bool(enabled), path=path)
 
 
-def set_telegram_pairing(on: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Toggle ``[integrations.telegram] pair_on_first_private_message``.
-
-    Turned off when the owner connects with an explicit user id, so the bot
-    never claims the allowlist for whoever messages first (owner-lock contract).
-    """
-    _set_integration_value("telegram", "pair_on_first_private_message", bool(on), path=path)
-
-
-def set_discord_pairing(on: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Toggle ``[integrations.discord] pair_on_first_dm``.
-
-    Turned off when the owner connects with an explicit user id, so the bot
-    never claims the allowlist for whoever DMs first (owner-lock contract).
-    """
-    _set_integration_value("discord", "pair_on_first_dm", bool(on), path=path)
-
-
-def add_slack_allowed_user_id(user_id: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist a Slack member id under ``[integrations.slack] allowed_user_ids``.
-
-    Written by first-DM pairing and by a connect that knew the owner. A member
-    id is not a secret; the keys stay in the Credential Manager. Idempotent.
-    """
+def add_slack_allowed_user_id(user_id: str, *, path: Path = DEFAULT_CONFIG_FILE) -> bool:
+    """Like :func:`add_telegram_allowed_user_id`, for the first direct message to the Slack app."""
     uid = str(user_id).strip()
     if not uid:
         raise ValueError("empty Slack user id")
-    path = _ensure_writable_config_path(path)
-    with _WRITE_LOCK:
-        raw = path.read_text(encoding="utf-8")
-        had_bom = raw.startswith(_BOM)
-        if had_bom:
-            raw = raw[len(_BOM) :]
-        doc: TOMLDocument = tomlkit.parse(raw)
-        integrations = doc.get("integrations")
-        if integrations is None:
-            integrations = tomlkit.table()
-            doc["integrations"] = integrations
-        slack = integrations.get("slack")
-        if slack is None:
-            slack = tomlkit.table()
-            integrations["slack"] = slack
-        current = slack.get("allowed_user_ids")
-        values = [str(v) for v in current] if current is not None else []
-        if uid not in values:
-            values.append(uid)
-            slack["allowed_user_ids"] = values
-        out = tomlkit.dumps(doc)
-        if had_bom:
-            out = _BOM + out
-        _atomic_write(path, out)
+    return _claim_channel("slack", uid, path=path)
 
 
 def set_slack_channel(
@@ -2040,22 +1992,17 @@ def set_slack_channel(
     team_id: str | None = None,
     path: Path = DEFAULT_CONFIG_FILE,
 ) -> None:
-    """Set fields of ``[integrations.slack]``; ``None`` leaves a field alone.
-
-    The connect writes the owner and the workspace before it enables the
-    channel, so a crash between the writes never leaves an enabled channel
-    with an open allowlist.
-    """
+    """Set fields of ``[integrations.slack]`` in one write; ``None`` leaves a field alone."""
+    values: dict[str, Any] = {}
     if allowed_user_ids is not None:
-        _set_integration_value(
-            "slack", "allowed_user_ids", [str(v) for v in allowed_user_ids], path=path
-        )
+        values["allowed_user_ids"] = [str(v) for v in allowed_user_ids]
     if pair_on_first_dm is not None:
-        _set_integration_value("slack", "pair_on_first_dm", bool(pair_on_first_dm), path=path)
+        values["pair_on_first_dm"] = bool(pair_on_first_dm)
     if team_id is not None:
-        _set_integration_value("slack", "team_id", str(team_id), path=path)
+        values["team_id"] = str(team_id)
     if enabled is not None:
-        _set_integration_value("slack", "enabled", bool(enabled), path=path)
+        values["enabled"] = bool(enabled)
+    _set_integration_values("slack", values, path=path)
 
 
 def set_brain_provider_defaults(
@@ -3747,7 +3694,8 @@ def _set_user_env_var(name: str, value: str) -> None:
     # Always update the live process (and inherited children).
     os.environ[name] = value
 
-    if sys.platform != "win32":
+    # The registry belongs to the person's own app, which a preview must not change.
+    if sys.platform != "win32" or os.environ.get("JARVIS_PREVIEW_SLOT"):
         return
 
     _set_user_env_var_winreg(name, value)

@@ -48,6 +48,8 @@ class MissionDispatched(_PayloadBase):
     parent_mission_id: str | None = None
     priority: int = 0
     language: MissionLanguage = "de"
+    #: The mark of the work that ordered it (``safety.bypass.handed_on``), ``""`` for none.
+    asks_first: str = ""
 
 
 class MissionPlanReady(_PayloadBase):

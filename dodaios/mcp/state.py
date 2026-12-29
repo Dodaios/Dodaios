@@ -33,11 +33,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from threading import RLock
 from typing import Any
 
 from dodaios.core.config import DATA_DIR, PROJECT_ROOT
+from dodaios.core.redact import public_slot
 
 log = logging.getLogger(__name__)
 
@@ -86,16 +88,24 @@ def _active_mcp_json_path() -> Path:
     return MCP_JSON_PATH
 
 
-def _read_mcp_json() -> dict[str, Any]:
+class McpConfigUnreadable(ValueError):
+    """The person's own mcp.json cannot be read, so nothing may be written over it."""
+
+
+def _read_mcp_json(*, for_change: bool = False) -> dict[str, Any]:
     path = _active_mcp_json_path()
     if not path.exists():
         return _empty_config()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))  # an editor may write a BOM
+        if not isinstance(data, dict) or not isinstance(data.get("mcpServers", {}), dict):
+            raise ValueError("it holds no mcpServers object")
+    except (ValueError, OSError) as exc:
+        if for_change:
+            raise McpConfigUnreadable(
+                f"{path} cannot be read ({exc}). Repair that file first; nothing was changed."
+            ) from exc
         log.warning("mcp.json not readable (%s) — using default", exc)
-        return _empty_config()
-    if not isinstance(data, dict):
         return _empty_config()
     data.setdefault("mcpServers", {})
     return data
@@ -177,10 +187,15 @@ def _migrate_legacy_if_needed() -> None:
 # Public API
 # ----------------------------------------------------------------------
 
-def load_config() -> dict[str, Any]:
-    """Read mcp.json (with migration). Returns the root dict."""
+def load_config(*, for_change: bool = False) -> dict[str, Any]:
+    """Read mcp.json (with migration). Returns the root dict.
+
+    With ``for_change`` a file that does not parse raises
+    :class:`McpConfigUnreadable` instead of reading as empty: what is written
+    back would otherwise replace every server in it.
+    """
     _migrate_legacy_if_needed()
-    return _read_mcp_json()
+    return _read_mcp_json(for_change=for_change)
 
 
 def save_config(cfg: dict[str, Any]) -> None:
@@ -206,10 +221,37 @@ def get_server_entry(name: str) -> dict[str, Any] | None:
     return dict(entry) if isinstance(entry, dict) else None
 
 
+#: What is in the name of a variable or header that holds a credential, or in front of one.
+_CREDENTIAL_NAME = re.compile(
+    r"(?i)key|token|secret|pass|pwd|auth(?!or(?!iz))|cred|jwt|cookie|session|bearer"
+    r"|basic|access[_-]?code|(?<![a-z])(?:pat|pin|otp)(?![a-z])"
+)
+#: A variable of the environment: only a name in capitals is one.
+_VARIABLE = re.compile(r"\$([A-Z_][A-Z0-9_]*)\b")
+
+
+def declare_settings(entry: dict[str, Any]) -> None:
+    """Tell the credential mask which ``$NAME`` in ``env`` or ``headers`` is a plain setting.
+
+    A folder, a region or an account comes from the environment the same way a key does.
+    Apart from ``required_auth`` the file does not say which is which, so the variable's
+    name decides together with the field it fills and what stands in front of it.
+    """
+    secret = dict.fromkeys(entry.get("required_auth") or (), True)
+    for block in (entry.get("env"), entry.get("headers")):
+        for field, value in block.items() if isinstance(block, dict) else ():
+            named = _CREDENTIAL_NAME.search(f"{field} {value}") is not None
+            for name in _VARIABLE.findall(str(value)):
+                secret[name] = secret.get(name, False) or named
+    for name in secret:
+        if not secret[name]:
+            public_slot(name)
+
+
 def set_enabled(name: str, enabled: bool) -> None:
     """Set ``enabled`` for a server. Creates the entry if it does not exist."""
     with _lock:
-        cfg = load_config()
+        cfg = load_config(for_change=True)
         servers = cfg.setdefault("mcpServers", {})
         entry = servers.get(name)
         if not isinstance(entry, dict):
@@ -226,7 +268,7 @@ def upsert_server(name: str, spec: dict[str, Any]) -> None:
     ``enabled`` and ``description``.
     """
     with _lock:
-        cfg = load_config()
+        cfg = load_config(for_change=True)
         servers = cfg.setdefault("mcpServers", {})
         existing = servers.get(name) if isinstance(servers.get(name), dict) else {}
         merged = {**existing, **spec}
@@ -237,7 +279,7 @@ def upsert_server(name: str, spec: dict[str, Any]) -> None:
 def remove_server(name: str) -> bool:
     """Remove a server from mcp.json. Returns True if it was removed."""
     with _lock:
-        cfg = load_config()
+        cfg = load_config(for_change=True)
         servers = cfg.setdefault("mcpServers", {})
         if name not in servers:
             return False
@@ -319,7 +361,7 @@ def import_claude_desktop_coded() -> tuple[int, list[str], str, str, dict[str, s
     added: list[str] = []
     skipped: list[str] = []
     with _lock:
-        cfg = load_config()
+        cfg = load_config(for_change=True)
         servers = cfg.setdefault("mcpServers", {})
         for name, entry in claude_servers.items():
             if not isinstance(entry, dict):

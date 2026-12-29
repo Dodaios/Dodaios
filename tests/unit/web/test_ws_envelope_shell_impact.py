@@ -37,6 +37,14 @@ def test_read_command_classifies_as_read() -> None:
     assert "ls" in envelope["payload"]["impact"]["commands"]
 
 
+def test_a_plain_git_reading_is_rated_as_the_tool_rates_it() -> None:
+    levels = [
+        event_to_ws_envelope(_proposed("run_shell", {"command": command}))["payload"]["impact"]
+        for command in ("git status", "git status | head")
+    ]
+    assert [impact["level"] for impact in levels] == ["read", "modify"]
+
+
 def test_other_tools_are_not_enriched() -> None:
     envelope = event_to_ws_envelope(
         _proposed("open_app", {"app": "notepad"})

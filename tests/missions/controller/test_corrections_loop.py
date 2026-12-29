@@ -9,6 +9,7 @@ import pytest
 from dodaios.missions.controller import orchestrator
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
+from dodaios.safety.bypass import ASKS_FIRST_KEY, ORDER, OUTSIDE, asks_first, handed_on
 from tests.missions.controller.test_loop import (
     FakeCriticRunner,
     FakeWorker,
@@ -120,6 +121,40 @@ async def test_no_extra_attempt_is_started_without_time_to_finish_it(
     k, mid, end = await _run(manager, tmp_path, critic, worker)
     assert end == MissionState.APPROVED and len(worker.spawn_calls) == 1
     assert len(k.mission_corrections(mid)["unapplied_corrections"]) == 1
+
+
+@pytest.mark.parametrize("mark", ["", ORDER, OUTSIDE])
+@pytest.mark.asyncio
+async def test_the_attempts_that_get_a_correction_ask_as_whoever_gave_it(
+    manager: MissionManager, tmp_path: Path, mark: str  # noqa: F811
+) -> None:
+    """What ends the mission asks as well: a routine behind it reads its words."""
+    seen: list[dict] = []
+
+    class _Worker(FakeWorker):
+        async def spawn(self, prompt, **kwargs):
+            seen.append(handed_on())
+            async for event in super().spawn(prompt, **kwargs):
+                yield event
+            if len(seen) == 1:
+                with asks_first(mark):
+                    k.amend_mission(mid, _CORRECTION)
+
+    async def _ended(envelope) -> None:
+        if envelope.payload.event_type == "MissionApproved":
+            seen.append(handed_on())
+
+    manager.bus.subscribe_all(_ended)
+    worker = _Worker()
+    k = _make_controller(
+        manager=manager, tmp_path=tmp_path, worker_factory_fn=lambda step: worker,
+        critic=FakeCriticRunner(_make_approve_verdict(), _make_approve_verdict()),
+    )
+    mid = await manager.dispatch(prompt="build the settings page")
+    assert await k.run_mission(mid) == MissionState.APPROVED
+    order = {ASKS_FIRST_KEY: mark} if mark else {}
+    assert seen == [{}, order, order] and handed_on() == {}
+    assert set(k.mission_corrections(mid)["corrections"][0]) == {"number", "text", "ts_ms"}
 
 
 def test_an_empty_or_oversized_correction_is_refused(tmp_path: Path) -> None:

@@ -19,6 +19,8 @@ from dodaios.voice.echo_confirmation import (
     classify_response,
     format_confirmation,
     format_outcome,
+    is_bare_no,
+    is_plain_yes,
     is_sensitive_path,
 )
 
@@ -406,3 +408,25 @@ class TestOutcomeTemplates:
         sentence = format_outcome("timeout", pending, language="de")
         assert "1.0" in sentence  # Setting bleibt {old}
         assert "brech ich ab" in sentence
+
+
+@pytest.mark.parametrize(("said", "yes", "no"), [
+    ("Yes, go ahead", True, False),
+    ("Ja, send ihn", True, False),  # i18n-allow: spoken German
+    ("Yes, change the target", False, False),
+    ("No.", False, True),
+    ("Nee", False, True),  # i18n-allow: spoken German
+    ("na\u0303o", False, True),  # decomposed, as some recognizers write it
+    ("No, thank you", False, True),
+    # A sentence that merely holds a no or a stop may be about anything.
+    ("No, send it like that.", False, False),
+    ("No worries, send it", False, False),
+    ("No?", False, False),
+    ("Stop the music", False, False),
+    ("Don\u2019t forget Anna", False, False),
+    ("Warum nicht?", False, False),  # i18n-allow: spoken German
+    ("Nicht schlecht", False, False),  # i18n-allow: spoken German
+    ("Schau mal nach dem Wetter", False, False),  # i18n-allow: "mal" is no Spanish veto here
+])
+def test_a_plain_yes_and_a_bare_no(said, yes, no):
+    assert (is_plain_yes(said), is_bare_no(said)) == (yes, no)

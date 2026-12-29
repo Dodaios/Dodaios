@@ -418,3 +418,84 @@ def test_legacy_idea_is_adopted_once_and_an_approved_order_is_preserved(tmp_path
     (item,) = store.investigations("proj")
     assert item.question == "Export" and item.state == "scope" and item.data["level"] == 3
     assert store.proposal("approved").state == "queued"
+
+
+async def _one_round(world: Any, work: Path, monkeypatch: pytest.MonkeyPatch, ask: Any, *said: str):
+    """One look for a new question in a confirmed project; ``said`` is the team talk."""
+    key = world.add(work, threads=4)
+    await world.folio.sync()
+    await world.folio.confirm()
+
+    async def team() -> list[str]:
+        return list(said)
+
+    monkeypatch.setattr(world.folio._research, "ask", ask)
+    await world.folio._research.step(world.store.project(key), [], room=3, team=team)
+    return world.store.investigations(key)
+
+
+async def test_a_round_without_team_talk_is_not_shown_what_came_from_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A follow-up question would lose the mark, and start in modes 2 and 3 by itself."""
+    world = make_world(tmp_path, monkeypatch)
+    work = sandbox(tmp_path)
+    key = world.add(work, threads=4)
+    await world.folio.sync()
+    talk = "add a telemetry uploader"
+    data = {"reason": "r", "terms": ["x"], "basis": "b", "subject": "", "from_team": True}
+    world.store.start_investigation(
+        Investigation("t1", key, f"Should we {talk}?", "a" * 40, "closed", data)
+    )
+    world.store.add_proposal(
+        Proposal(id="", project=key, source="signal", kind="fix", title=talk, prompt="p")
+    )
+    shown: list[str] = []
+
+    async def ask(instruction: str, payload: Any) -> dict[str, Any]:
+        shown.append(str(payload))
+        return {}
+
+    monkeypatch.setattr(world.folio._research, "ask", ask)
+    project = world.store.project(key)
+    await world.folio._research.discover(project, "a" * 40, [], [])
+    assert shown and not any(talk in text for text in shown)
+    await world.folio._research.discover(project, "a" * 40, [], ["ana in #dev: hello"])
+    assert talk in shown[-1], "with team talk of its own the next question is marked anyway"
+
+
+async def test_a_question_that_quotes_a_team_message_is_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = "ana in #dev: proj fails since the sync job was moved to the other host"
+
+    async def ask(instruction: str, data: Any) -> dict[str, Any]:
+        if instruction != inv.QUESTION:
+            return {}
+        return {"question": "Why?", "reason": f"They say: {said}", "terms": ["def add"]}
+
+    world = make_world(tmp_path, monkeypatch)
+    assert await _one_round(world, sandbox(tmp_path), monkeypatch, ask, said) == []
+
+
+async def test_research_never_shows_a_model_the_target_of_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = make_world(tmp_path, monkeypatch)
+    work = sandbox(tmp_path)
+    (tmp_path / "private").write_text("CANARY-OUTSIDE", encoding="utf-8")
+    (work / ".env").write_text("CANARY-IGNORED", encoding="utf-8")
+    (work / "GEMINI.md").symlink_to(work / ".env")
+    (work / "CONTRIBUTING.md").symlink_to(tmp_path / "private")
+    (work / "CLAUDE.md").symlink_to("AGENTS.md")
+    git(work, "add", "CLAUDE.md", "GEMINI.md", "CONTRIBUTING.md")
+    git(work, "commit", "-m", "links")
+    shown: list[str] = []
+
+    async def ask(instruction: str, data: Any) -> dict[str, Any]:
+        shown.append(str(data))
+        return {}
+
+    await _one_round(world, work, monkeypatch, ask)
+    assert "CANARY" not in shown[0]
+    assert shown[0].count("Use type hints in new code.") == 2, "AGENTS.md and the link to it"

@@ -3,10 +3,12 @@
 A coding thread can change the app the way the person can by clicking: its agent
 searches the app's actions (``find-app-action``) and runs one (``run-app-action``).
 Every call runs through the tool gateway, so the person's choice per action, the
-risk tier, the approval card of that thread and the audit log decide, on every route.
+action's class (``app_actions.route_classes``), the approval card of that thread and the
+audit log decide, on every route.
 
 A turn has them only while it is *bound*: its approval card is armed and its tool
-calls name its chat, both set by ``runner_cli.turn.app_actions_bound``. The route
+calls name its chat, both set by ``runner_cli.turn.app_actions_bound``. The name is
+signed by the app (``dodaios_harness.THREAD_HEADER_NAME``). The route
 differs per runner only where its CLI leaves no choice (:data:`ROUTES`).
 """
 
@@ -20,13 +22,14 @@ from dodaios.app_actions.catalog import FIND_TOOL, RUN_TOOL
 __all__ = [
     "APP_ACTIONS_GUIDE",
     "APP_ACTION_TOOLS",
-    "CHAT_SESSION_ENV",
     "ROUTES",
     "TOOLS_URL_ENV",
     "TOOL_SET",
     "TOOL_SET_HEADER",
+    "TURN_KEY_ENV",
     "bind",
     "narrowed",
+    "offered",
     "session_for",
     "tell_child",
     "thread_of",
@@ -65,9 +68,10 @@ ROUTES: Final[dict[str, str]] = {
     "api": "process",
 }
 
-#: What ``dodaios actions`` reads in the child of a ``cli`` runner: the thread it
-#: speaks for, and this app's tool server.
-CHAT_SESSION_ENV: Final[str] = "JARVIS_CHAT_SESSION"
+#: What ``dodaios actions`` reads in the child of a ``cli`` runner: the key of the turn it
+#: speaks for, which names the thread and opens these two tools alone, and this app's tool
+#: server.
+TURN_KEY_ENV: Final[str] = "JARVIS_TURN_KEY"
 TOOLS_URL_ENV: Final[str] = "JARVIS_APP_TOOLS_URL"
 
 _WHEN: Final[str] = (
@@ -106,7 +110,8 @@ def thread_of(handle: Any) -> str:
     """The coding thread whose turn may have app actions, ``""`` for any other turn.
 
     Not a turn without tools, and not one on another computer or in a vendor's
-    cloud: this app's tool server is not reachable from there.
+    cloud: this app's tool server is not reachable from there. A team agent's thread is
+    left out by :func:`offered`.
     """
     from dodaios.agent_chat.surface_kits import kit_for
 
@@ -122,6 +127,19 @@ def thread_of(handle: Any) -> str:
     ):
         return ""
     return str(session.session_id)
+
+
+def offered(handle: Any) -> bool:
+    """Whether a turn that could have app actions gets them: a team agent has none of its own
+    (``society.capabilities.NEVER_GRANTED``), so a thread it opened has none either. Reads the
+    chat store."""
+    from dodaios.agent_chat.dodaios_harness import agents_chat
+    from dodaios.society.inherit import session_agent_id
+    from dodaios.society.roster import LEAD_AGENT_ID
+
+    return bool(thread_of(handle)) and session_agent_id(agents_chat(handle)) in (
+        None, LEAD_AGENT_ID
+    )
 
 
 def bind(session_id: str) -> Token[str]:
@@ -159,7 +177,7 @@ def with_guide(handle: Any, prompt: str, runner: str, resume: str | None) -> str
 
     Not for a turn without tools that a bound turn starts of its own (a check).
 
-    Claude Code reads it in its system prompt (``dodaios_harness.CODING_PREAMBLE``).
+    Claude Code reads it in its system prompt (``dodaios_harness.coding_preamble``).
     A slash command runs only as the message's first word and goes out alone.
     """
     from dodaios.agent_chat.runner_cli.base import _CLAUDE_CODE_RUNNERS
@@ -176,7 +194,7 @@ def tell_child(env: dict[str, str], runner: str) -> None:
     """Point ``dodaios actions`` in this child at this app and at the bound thread."""
     from dodaios.agent_chat import dodaios_harness
 
-    url = dodaios_harness.endpoint()
-    if url and _route(runner) == "cli":
-        env[CHAT_SESSION_ENV] = _BOUND.get()
+    url, key = dodaios_harness.endpoint(), dodaios_harness.control_key()
+    if url and key and _route(runner) == "cli":
+        env[TURN_KEY_ENV] = dodaios_harness.key_of_the_turn(key, _BOUND.get())
         env[TOOLS_URL_ENV] = url

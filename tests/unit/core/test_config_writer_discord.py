@@ -9,8 +9,8 @@ import tomllib
 
 from dodaios.core.config_writer import (
     add_discord_allowed_user_id,
+    lock_channel_to_owner,
     set_discord_enabled,
-    set_discord_pairing,
 )
 
 
@@ -26,18 +26,18 @@ def test_add_allowed_user_id_creates_nested_table_and_list(tmp_path):
     assert data["brain"]["primary"] == "gemini"
 
 
-def test_add_allowed_user_id_is_idempotent_and_appends(tmp_path):
+def test_add_allowed_user_id_never_joins_an_owner(tmp_path):
     cfg = tmp_path / "jarvis.toml"
     cfg.write_text(
         "[integrations.discord]\nallowed_user_ids = [12345]\n",
         encoding="utf-8",
     )
 
-    add_discord_allowed_user_id(12345, path=cfg)  # already present → no dup
-    add_discord_allowed_user_id(67890, path=cfg)
+    assert add_discord_allowed_user_id(12345, path=cfg) is True  # already present → no dup
+    assert add_discord_allowed_user_id(67890, path=cfg) is False
 
     data = tomllib.loads(cfg.read_text(encoding="utf-8"))
-    assert data["integrations"]["discord"]["allowed_user_ids"] == [12345, 67890]
+    assert data["integrations"]["discord"]["allowed_user_ids"] == [12345]
 
 
 def test_creates_config_when_missing(tmp_path):
@@ -72,13 +72,16 @@ def test_set_discord_enabled_toggles_and_preserves_siblings(tmp_path):
     assert data["integrations"]["discord"]["allowed_user_ids"] == [42]
 
 
-def test_set_discord_pairing_writes_flag(tmp_path):
+def test_owner_lock_writes_owner_and_pairing_flag(tmp_path):
     cfg = tmp_path / "jarvis.toml"
-    cfg.write_text("[integrations.discord]\nenabled = true\n", encoding="utf-8")
+    cfg.write_text(
+        "[integrations.discord]\nenabled = true\nallowed_user_ids = [999]\n", encoding="utf-8"
+    )
 
-    set_discord_pairing(False, path=cfg)
+    lock_channel_to_owner("discord", 111, path=cfg)
 
     data = tomllib.loads(cfg.read_text(encoding="utf-8"))
+    assert data["integrations"]["discord"]["allowed_user_ids"] == [111]
     assert data["integrations"]["discord"]["pair_on_first_dm"] is False
     assert data["integrations"]["discord"]["enabled"] is True
 

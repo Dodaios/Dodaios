@@ -22,7 +22,9 @@ Answer them before they are asked:
    threads start in a safe approval or sandboxed mode by default (asking before
    edits/commands or running inside a workspace-write sandbox; CLIs without an
    ask mode keep their own policy), with one-click switching to Auto or Bypass
-   permissions. Background, voice, and Society automation
+   permissions. A coding agent that Dodaios starts itself runs in the default
+   mode of that coding agent (for Claude Code Auto, unless the person set
+   another one). Background, voice, and Society automation
    (`SafetyConfig.approval_mode`) still defaults to Bypass permissions unless
    changed in Settings or config.
 

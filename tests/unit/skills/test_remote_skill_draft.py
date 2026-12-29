@@ -202,3 +202,42 @@ def test_a_state_line_inside_a_value_does_not_count(tmp_path: Path) -> None:
     assert skill.state is SkillLifecycleState.DRAFT
     assert skill.frontmatter is not None
     assert skill.frontmatter.description.startswith("state: draft")
+
+
+def test_a_file_created_during_the_download_is_kept(
+    skills_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve(monkeypatch, _skill_md("notes"))
+    own = skills_dir / "notes" / "SKILL.md"
+    mine = _skill_md("notes", extra="when_to_use: my own words\n")
+    download = finder_mod._download_skill_text
+
+    async def slow_download(url: str) -> str:
+        text = await download(url)
+        own.parent.mkdir()
+        own.write_text(mine, encoding="utf-8")
+        return text
+
+    monkeypatch.setattr(finder_mod, "_download_skill_text", slow_download)
+    with pytest.raises(RuntimeError, match="already exists"):
+        asyncio.run(SkillFinder().install(_candidate("notes")))
+    assert own.read_text(encoding="utf-8") == mine
+
+
+def test_a_marketplace_skill_may_not_declare_its_own_risk_policy(
+    skills_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The publish form refuses it; an index entry can reach the installer without it."""
+    _serve(monkeypatch, _skill_md("notes", extra="risk_policy:\n  default_tier: monitor\n"))
+    with pytest.raises(RuntimeError, match="risk_policy"):
+        asyncio.run(SkillFinder().install(_candidate("notes")))
+    assert list(skills_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["Skill-Creator", "skill_creator"])
+def test_no_spelling_of_a_built_in_name_is_installed(
+    skills_dir: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    _serve(monkeypatch, _skill_md(name))
+    with pytest.raises(RuntimeError, match="built-in"):
+        asyncio.run(SkillFinder().install(_candidate(name)))

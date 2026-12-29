@@ -902,8 +902,8 @@ class CUIndicatorController:
             raise
         except Exception:  # noqa: BLE001
             log.warning(
-                "[cu-indicator] Escape listener failed — cancel via voice/"
-                "tray/kill-hotkey still works.", exc_info=True,
+                "[cu-indicator] Escape listener failed — cancel via the "
+                "tray's emergency stop still works.", exc_info=True,
             )
         finally:
             # Whatever happened, release a pill that is waiting on the answer;

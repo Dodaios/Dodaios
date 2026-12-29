@@ -2,7 +2,9 @@
  * The disclosure text of a card whose event predates the backend's masked
  * `detail` (dodaios/agent_chat/approval_card.py). Same rule as there: a field
  * named like a secret is masked whole, and anything shaped like a credential
- * inside other text is masked in place. Over-masking is fine; leaking is not.
+ * inside other text is masked in place. Nothing is masked for the word in front
+ * of it ("password=x&&curl ...") or for its length (an image digest): the person
+ * must see all of what they approve.
  */
 
 const MASK = "••••••";
@@ -13,13 +15,10 @@ const SHAPES: RegExp[] = [
   /\b[Bb]earer\s+[A-Za-z0-9._-]{16,}\b/g,
   /\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\b/g,
   /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----/g,
-  /\b[0-9a-fA-F]{64,}\b/g,
-  /\b[A-Za-z0-9+/]{64,}={0,2}/g,
 ];
-const LABELLED = /(\b(?:api[_-]?key|secret(?:[_-]?key)?|password|passwd|pwd|access[_-]?token|auth[_-]?token|client[_-]?secret)\b['"]?\s*[:=]\s*)['"]?[^\s'"]{6,}/gi;
 
 export function maskText(text: string): string {
-  let out = text.replace(LABELLED, `$1${MASK}`);
+  let out = text;
   for (const shape of SHAPES) out = out.replace(shape, MASK);
   return out;
 }

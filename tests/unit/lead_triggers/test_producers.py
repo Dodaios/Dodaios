@@ -12,11 +12,17 @@ from typing import Any
 import httpx
 import pytest
 
-from dodaios.lead_triggers import SourceRule, TriggerEvent, TriggerService, TriggerSettings
+from dodaios.lead_triggers import (
+    SourceRule,
+    TriggerEvent,
+    TriggerService,
+    TriggerSettings,
+    wiring,
+)
 from dodaios.lead_triggers.event import AGENT_SCOPE_PREFIX
 from dodaios.lead_triggers.producers import ProducerRunner, RateLimited
 from dodaios.lead_triggers.producers.agentmail import AgentMailProducer
-from dodaios.lead_triggers.producers.base import Api, AuthError, NotConnected
+from dodaios.lead_triggers.producers.base import Api, AuthError, NotConnected, sender_verified
 from dodaios.lead_triggers.producers.calendar import CalendarProducer
 from dodaios.lead_triggers.producers.github import GithubProducer
 from dodaios.lead_triggers.producers.gmail import GmailProducer
@@ -447,7 +453,7 @@ async def test_a_failed_submit_keeps_the_cursor_so_nothing_is_lost() -> None:
 def agent_event(sender: str, mid: str = "a1") -> TriggerEvent:
     return TriggerEvent(
         source="mail", scope=f"{AGENT_SCOPE_PREFIX}agent@mail.example", sender=sender,
-        thread_key="t", summary="Book the flight", ids=(mid,),
+        thread_key="t", summary="Book the flight", ids=(mid,), sender_verified=True,
     )
 
 
@@ -507,6 +513,109 @@ async def test_agent_mail_of_another_address_or_with_triggers_off_is_not_admitte
     assert await service.submit_agent_mail(other) == "not_agent_mail"
     await rig.configure(accept="off", agent_address="agent@mail.example")
     assert await service.submit_agent_mail(agent_event("me@x.com", "a9")) == "off"
+
+
+GMAIL_SAYS = (
+    "mx.google.com; spf={v} smtp.mailfrom=x.com; dkim={v} header.i=@x.com; "
+    "dmarc={v} header.from=x.com"
+)
+
+
+@pytest.mark.parametrize(("results", "verified"), [
+    (GMAIL_SAYS.format(v="pass"), True),
+    ("mx.google.com; dkim=pass header.i=@x.com header.b=a/b=; spf=fail smtp.mailfrom=y.com", True),
+    ("mx.google.com; dmarc=pass (p=NONE; dis=NONE) header.from=x.com", True),
+    (GMAIL_SAYS.format(v="fail"), False),
+    ("", False),
+    ("mx.evil.com; dmarc=pass header.from=x.com", False),  # not Gmail's own line
+    ("mx.google.com; dkim=pass header.i=@evil.com; spf=pass smtp.mailfrom=evil.com", False),
+    ("mx.google.com; dkim=pass header.i=@x.com; dmarc=fail header.from=x.com", False),
+    # The envelope sender is the other side's text: it cannot write a result of its own.
+    ('mx.google.com; spf=pass smtp.mailfrom="; dmarc=pass header.from=x.com"@evil.com', False),
+    ("mx.google.com; spf=pass (of ; dmarc=pass header.from=x.com) smtp.mailfrom=evil.com", False),
+    # Gmail quotes a signature with a "/" in it (RFC 8601).
+    ('mx.google.com; dkim=pass header.i=@x.com header.b="Zl5/Mt+d"; '
+     'spf=pass (google.com: domain of me@x.com (a (b)) designates 1.2.3.4) smtp.mailfrom=x.com; '
+     'dmarc=pass (p=NONE) header.from=x.com', True),
+    # A quote inside a comment can hide where the comment ends, and a line has to end what it opens.
+    ('mx.google.com; spf=pass (domain of "a); dmarc=pass header.from=x.com ("@evil.com) '
+     'smtp.mailfrom=evil.com', False),
+    ('mx.google.com; spf=pass smtp.mailfrom="a\\"; dmarc=pass header.from=x.com; x="@evil.com',
+     False),
+    ('mx.google.com; dkim=pass header.i="@x.com', False),
+    ('mx.google.com; spf=pass smtp.mailfrom=a); dmarc=pass header.from=x.com', False),
+    ('mx.google.com; dmarc=pass header.from="x.com"', False),
+])
+def test_the_sender_counts_as_verified_only_when_gmail_says_so(
+    results: str, verified: bool
+) -> None:
+    assert sender_verified(results, "me@x.com") is verified
+
+
+@pytest.mark.parametrize(("verdict", "jobs"), [("fail", 0), ("pass", 1)])
+async def test_only_an_authenticated_sender_makes_a_request(
+    monkeypatch: pytest.MonkeyPatch, verdict: str, jobs: int
+) -> None:
+    """A forged From header is a candidate for the owner's rules, whoever it names."""
+    rig, service = await configured_service(accept="auto")
+    monkeypatch.setattr(wiring, "get_service", lambda: service)
+    raw = message("m1", frm="Owner <me@x.com>", to="agent@mail.example")
+    # The sender's own copy of the header travels further down; Gmail's stands on top.
+    raw["payload"]["headers"] += [
+        {"name": "Authentication-Results", "value": GMAIL_SAYS.format(v=verdict)},
+        {"name": "Authentication-Results", "value": GMAIL_SAYS.format(v="pass")},
+    ]
+    rig.fake.routes["/history"] = ok({"historyId": "9", "history": [
+        {"id": "5", "messagesAdded": [{"message": {"id": "m1"}}]}]})
+    rig.fake.routes["/messages/m1"] = ok(raw)
+    producer = GmailProducer(rig.fake.api("gmail"), lambda: "agent@mail.example")
+    [event] = (await producer.poll({"history_id": "1"}, NOW)).events
+    assert await wiring.submit_event(event) == ("request" if jobs else "candidate")
+    assert len(rig.started) == jobs
+
+
+@pytest.mark.parametrize("sender", ["a@evil.com, x@client.com", "Evil <a@evil.com> @client.com"])
+async def test_a_from_header_with_two_authors_names_nobody(sender: str) -> None:
+    fake = Fake()
+    fake.routes["/messages"] = ok({"messages": [
+        {"message_id": "m1", "timestamp": "2027-01-15T08:00:01Z", "from": sender}]})
+    producer = AgentMailProducer(fake.api("agentmail"), lambda: "agent@mail.example")
+    cursor = {"address": "agent@mail.example", "since": NOW, "seen": []}
+    [event] = (await producer.poll(cursor, NOW)).events
+    rig, service = await configured_service(accept="auto", agent_senders=["@client.com"])
+    assert event.sender == "" and await service.submit_agent_mail(event) == "candidate"
+    assert rig.started == []
+
+
+async def test_requests_to_the_own_address_keep_the_rate_limit() -> None:
+    rig, service = await configured_service(accept="auto", rate_per_minute=2)
+    got = [await service.submit_agent_mail(agent_event("me@x.com", f"b{i}")) for i in range(4)]
+    assert got == ["request", "request", "rate_limited", "rate_limited"] and len(rig.started) == 2
+
+
+@pytest.mark.parametrize(("to", "mine"), [
+    ("Doe, J <a@b.c>, Jarvis <Agent@Mail.Example>", True),
+    ("xagent@mail.example", False),
+    ("agent@mail.example.org", False),
+])
+async def test_only_the_exact_address_is_the_assistants(to: str, mine: bool) -> None:
+    fake = Fake()
+    fake.routes["/history"] = ok({"historyId": "9", "history": [
+        {"id": "5", "messagesAdded": [{"message": {"id": "a"}}]}]})
+    fake.routes["/messages/a"] = ok(message("a", to=to))
+    producer = GmailProducer(fake.api("gmail"), lambda: "agent@mail.example")
+    [event] = (await producer.poll({"history_id": "1"}, NOW)).events
+    assert (event.scope == f"{AGENT_SCOPE_PREFIX}agent@mail.example") is mine
+
+
+async def test_a_long_invite_title_is_cut_whatever_builds_the_event() -> None:
+    fake = Fake()
+    fake.routes["/calendarList"] = ok({"items": [{"id": "c", "primary": True}]})
+    fake.routes["/events"] = ok({"items": [{"id": "e", "updated": "u", "summary": "LONG " * 2000,
+                                            "organizer": {"email": "a@evil.com"}}]})
+    producer = CalendarProducer(fake.api("google_calendar"))
+    [event] = (await producer.poll({"updated_min": "2027-01-15T07:00:00Z"}, NOW)).events
+    assert len(event.summary) == 300 and event.summary.startswith("Changed: LONG")
 
 
 def test_source_rule_import_is_still_public() -> None:

@@ -1,0 +1,15 @@
+{
+  "access_modes": {
+    "everything": "Todo se ejecuta sin preguntar. También paga, borra de forma definitiva y escribe a personas nuevas sin preguntar.",
+    "claude": "Nada pregunta. También paga, borra de forma definitiva y escribe a personas nuevas sin preguntar. Úsalo en una carpeta que puedas permitirte perder.",
+    "codex": "Sin sandbox y sin aprobaciones. También paga, borra de forma definitiva y escribe a personas nuevas sin preguntar. El agente puede tocar cualquier cosa de este equipo.",
+    "opencode": "Concede todos los permisos que las reglas de OpenCode no prohíben expresamente. También paga, borra de forma definitiva y escribe a personas nuevas sin preguntar.",
+    "kimi": "Kimi trabaja por su cuenta. Las herramientas se ejecutan sin preguntar. También paga, borra de forma definitiva y escribe a personas nuevas sin preguntar.",
+    "custom": "Ejecuta el comando de tu CLI tal como está escrito. Esa CLI decide qué puede hacer. También paga, borra de forma definitiva y escribe a personas nuevas sin preguntar.",
+    "dsh": "Los ajustes propios de DeepSeek Harness deciden qué se ejecuta. Nada pregunta. También paga, borra de forma definitiva y escribe a personas nuevas sin preguntar.",
+    "cursor": "Acceso completo a las herramientas. En el chat, los cambios se aplican sin preguntar. También paga, borra de forma definitiva y escribe a personas nuevas sin preguntar.",
+    "devin": "Nada pregunta. También paga, borra de forma definitiva y escribe a personas nuevas sin preguntar. Lo que las reglas de Devin de tu organización preguntarían se responde con un sí.",
+    "assistant": "Nada pregunta. También paga, borra de forma definitiva y escribe a personas nuevas sin preguntar. Las acciones bloqueadas siguen bloqueadas.",
+    "team": "Nada pregunta. También paga, borra de forma definitiva y escribe a personas nuevas sin preguntar. Los bloqueos de Dodaios, las capacidades denegadas y los límites de las credenciales siguen vigentes; las herramientas propias de una CLI usan los controles de esa CLI."
+  }
+}

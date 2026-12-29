@@ -23,6 +23,9 @@ Endpoints:
     PUT    /api/soul/initiative                   → how much initiative it takes
     DELETE /api/soul/entries/{target}/{entry_id}  → forget one learned note
 
+What it remembers is the person's own (``society_caller.PERSONS_OWN``): a client with the
+control key gets neither the MEMORY.md and USER.md pages nor the changes.
+
 Reads never create a file: a fresh install shows the files as missing
 rather than seeding them from a GET.
 """
@@ -37,6 +40,8 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+
+from .society_caller import key_from_outside
 
 log = logging.getLogger(__name__)
 
@@ -498,6 +503,7 @@ def _payload(request: Request) -> dict[str, Any]:
         name = DEFAULT_ASSISTANT_NAME
     folder = _notebook_folder(config)
     records = _ledger_lines(folder)
+    own = not key_from_outside(request.scope)
     return {
         "name": name,
         "named": name != DEFAULT_ASSISTANT_NAME,
@@ -507,20 +513,20 @@ def _payload(request: Request) -> dict[str, Any]:
         "files": [
             _soul_file(soul_path()),
             _instructions_file(config),
-            *_books(folder),
+            *(_books(folder) if own else ()),
         ],
-        "activity": _with_vault_activity(_activity(records)),
+        "activity": _with_vault_activity(_activity(records)) if own else [],
         "last_review": _last_review(records),
-        "initiative": _initiative(config),
+        "initiative": _initiative(config, dated=own),
     }
 
 
-def _initiative(config: Any) -> dict[str, Any]:
+def _initiative(config: Any, *, dated: bool) -> dict[str, Any]:
     """The initiative level and the dated plans the assistant may bring up."""
     from dodaios.brain import proactivity
 
     level = proactivity.current_level(config)
-    upcoming = [] if level == "off" else proactivity.upcoming_notes()
+    upcoming = proactivity.upcoming_notes() if dated and level != "off" else []
     return {
         "level": level,
         "levels": list(proactivity.LEVELS),

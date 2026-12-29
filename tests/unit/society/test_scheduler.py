@@ -289,3 +289,34 @@ async def test_no_spawn_tool_in_never_granted_is_a_dispatch_path(world):
     from dodaios.society.capabilities import NEVER_GRANTED
 
     assert {"spawn-worker", "spawn-subagents", "multi-spawn"} <= NEVER_GRANTED
+
+
+async def test_depth_is_counted_across_traces(world):
+    """A team assignment runs on a trace of its own and names what opened its goal."""
+    store, roster, _, dispatcher, _ = world
+    await roster.create(name="Deputy", tier=Tier.ORCHESTRATOR)
+    first = await store.append_and_publish(_assign("jarvis", "planner", "a"))
+    second = await store.append_and_publish(_assign("planner", "deputy", "b", first.event_id))
+    await store.append_and_publish(_assign("deputy", "scout", "c", second.event_id))
+    await store.append_and_publish(_assign("jarvis", "scout", "d", "not-on-the-board"))
+    assert [target for target, _ in dispatcher.calls] == ["planner", "deputy"]
+    for trace in ("c", "d"):
+        assert await _vetoes(store, trace) == [str(FailureReason.DEPTH_EXCEEDED)]
+
+
+async def test_a_paused_sender_hands_out_no_work(world):
+    store, roster, _, dispatcher, _ = world
+    await roster.update("planner", {"state": "paused"})
+    await store.append_and_publish(_assign("planner", "scout"))
+    assert dispatcher.calls == []
+    assert await _vetoes(store, "t1") == [str(FailureReason.BLOCKED_BY_POLICY)]
+
+
+async def test_an_agent_with_the_persons_id_does_not_block_the_person(world):
+    store, _, _, dispatcher, _ = world
+    # Made before the id was reserved.
+    rename = "UPDATE society_agents SET agent_id = 'user' WHERE agent_id = 'archivist'"
+    await store.conn.execute(rename)
+    await store.conn.commit()
+    await store.append_and_publish(_assign("user", "scout"))
+    assert dispatcher.calls == [("scout", "t1")]

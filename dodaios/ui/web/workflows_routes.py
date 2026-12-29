@@ -28,6 +28,7 @@ from typing import Any
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from dodaios.core.protocols import started_by_user
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.workflows.schema import WorkflowDef
 
 router = APIRouter(prefix="/api/workflows", tags=["workflows"])
@@ -184,7 +185,16 @@ async def create_workflow(
     request: Request,
 ) -> dict[str, Any]:
     """Creates a new workflow (or overwrites by ID)."""
+    from dodaios.society.autonomous_routines import origin_of_request
+    from dodaios.society.runtime import current_runtime
+
     store = _require_store(request)
+    # One an agent saves does no more unasked than the chat it was asked for in, and its shell
+    # steps run as the agent's.
+    origin = origin_of_request(current_runtime(), request)
+    wf = wf.model_copy(update={"tags": tuple(dict.fromkeys((*wf.tags, *origin)))})
+    if ASSISTANT_CALL_HEADER in request.headers:
+        wf = wf.model_copy(update={"created_by": "brain"})
     previous = await store.get_workflow(str(wf.id))
     wid = await store.upsert_workflow(wf)
     notify = getattr(

@@ -40,6 +40,7 @@ from uuid import uuid4
 from dodaios.agent_chat.questions import DELEGATOR
 from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.protocols import ToolResult
+from dodaios.safety.bypass import ASKS_FIRST_KEY, as_ordered, bypass_counts, handed_on, joined
 
 from .delivery import FOLLOW_UP_RULE, IncomingMessage, incoming_context
 from .display_name import display_name
@@ -160,14 +161,41 @@ async def _launch_selection(
 
 
 def access_mode(runner: str, access: str) -> str:
-    """The runner's own permission mode for ``plan`` / ``build`` / ``full``."""
-    from dodaios.agent_chat.permissions import default_permission, normalize_permission
+    """The runner's own permission mode for ``plan`` / ``build`` / ``full``, for a thread the app
+    opens by itself (Folio, self-building). One an agent opens has the coding agent's own
+    default mode (``dodaios.agent_own_mode``).
+
+    Never more than the run that opens the thread has: one that asks opens a thread that asks,
+    or none (``permissions.asking_mode``).
+    """
+    from dodaios.agent_chat.permissions import (
+        asking_mode,
+        default_permission,
+        normalize_permission,
+    )
 
     if access == "plan":
         return normalize_permission(runner, "plan")
-    if access == "full":
-        return normalize_permission(runner, "bypass")
-    return default_permission(runner)
+    full = access == "full"
+    mode = normalize_permission(runner, "bypass") if full else default_permission(runner)
+    return mode if bypass_counts() else asking_mode(runner, mode)
+
+
+def access_label(session: Any) -> str:
+    """The name of the thread's access mode, as its permission pill shows it."""
+    from dodaios.agent_chat.permissions import mode_label
+    from dodaios.agent_chat.service import mode_ladder
+
+    return mode_label(mode_ladder(session), str(session.permission_mode))
+
+
+def access_note(session: Any) -> str:
+    """What the thread's access mode means, for the agent that opened it: a name alone can
+    promise a question that this CLI never asks in a thread, or work it does not do."""
+    from dodaios.agent_chat.permissions import mode_description
+    from dodaios.agent_chat.service import mode_ladder
+
+    return mode_description(mode_ladder(session), str(session.permission_mode))
 
 
 def _title_of(session: Any) -> str:
@@ -378,7 +406,8 @@ class CodingThreadTool:
         "agents (the coding agents on this computer, their models), projects (known project "
         "folders), open (start a thread: agent, folder = absolute project path or project "
         "name, prompt = a complete, self-contained brief you write, optional model, effort, "
-        "title; the thread runs with full access), send (a follow-up into your thread), "
+        "title; the thread runs in the default access mode of that coding agent, as the person's "
+        "own settings for it say, never in one you choose), send (a follow-up into your thread), "
         "read (the "
         "thread's transcript; pass after=<cursor> for news only), answer (the thread's open "
         "question card: answers = one string per question, an option label or your own "
@@ -448,6 +477,8 @@ class CodingThreadTool:
             agent = str(args.get("agent") or "")
             folder = str(args.get("folder") or "")
             return {"summary": f"open a {agent} thread in {folder}".strip()}
+        if action == "answer" and args.get("decision") == "build":
+            return {"summary": f"approve the plan of thread {args.get('thread_id', '')}"}
         if action in ("send", "answer", "stop", "read"):
             return {"summary": f"{action} thread {args.get('thread_id', '')}".strip()}
         return {"summary": action}
@@ -496,6 +527,12 @@ class CodingThreadTool:
             raise ValueError("This is not one of your coding threads.")
         return session, owner
 
+    def _took_turn(self, thread_id: str, *goes_on_with: dict[str, Any]) -> None:
+        """This chat gave the thread an order: the report goes on with the work that did, and
+        with the one an answer continues (the owner ``state``)."""
+        order = joined(handed_on(in_chat=self._owner_session), *goes_on_with)
+        self.runtime.coding_threads.agent_took_turn(thread_id, order)
+
     async def _do_agents(self, service: Any, agent: Any, args: dict[str, Any]) -> dict[str, Any]:
         from dodaios.agent_chat.launch_models import catalog_models, live_catalog
         from dodaios.agentic_ide.default_selection import rank_coding_agents
@@ -532,7 +569,9 @@ class CodingThreadTool:
             rows.append(entry)
         return {
             "coding_agents": rows,
-            "access": "Threads you open run with full access: no approval prompts.",
+            "access": "A thread you open runs in the default access mode of that coding agent, as "
+            "the person's own settings for it say, whatever your chat is set to. You cannot "
+            "choose it. The answer to open names it.",
         }
 
     async def _do_projects(self, service: Any, agent: Any, args: dict[str, Any]) -> dict[str, Any]:
@@ -572,7 +611,7 @@ class CodingThreadTool:
                 if session is not None and (not model or session.model == model):
                     card = await asyncio.to_thread(_thread_card, service, session)
                     return {**card, "note": "Already open."}
-        runner = coding_runner(row)
+        coding_runner(row)
         await asyncio.to_thread(check_launch_login, row)
         await asyncio.to_thread(_ensure_project, folder)
         # The same check every brief for a coding agent passes; a brief with a
@@ -582,15 +621,14 @@ class CodingThreadTool:
             cli=str(row.agent or ""), model=model or str(getattr(row, "default_model", "") or ""),
             effort=str(args.get("effort") or ""), folder=folder, provider=str(row.id),
         )
-        session = service.create_session(
+        session = await asyncio.to_thread(
+            service.create_session,
             provider=row.id,
             model=model,
             effort=(made.effort if made is not None else str(args.get("effort") or "")).strip()
             or None,
             cwd=folder,
-            # The maintainer's choice: an agent's coding threads never stop for
-            # approvals, so they always run in the runner's bypass mode.
-            permission_mode=access_mode(runner, "full"),
+            by_agent=True,
             title=_clip(str(args.get("title") or ""), 80),
             surface=THREAD_SURFACE,
         )
@@ -599,7 +637,11 @@ class CodingThreadTool:
             owner_session=self._owner_session,
             owner_agent=self.agent_id,
             owner_name=display_name(agent),
-            state={"origin": "agent", "wakes": 0, "fingerprint": fingerprint},
+            state={
+                "origin": "agent", "wakes": 0, "fingerprint": fingerprint,
+                # Kept for the thread's reports: they go on with the work it was opened for.
+                **handed_on(in_chat=self._owner_session),
+            },
         )
         coordinator = self.runtime.coding_threads
         coordinator.track(session.session_id, self._owner_session)
@@ -611,8 +653,9 @@ class CodingThreadTool:
         return {
             **card,
             "note": (
-                "The thread reports back to this chat when the turn ends, asks a question "
-                "or waits for an approval."
+                f"It runs in {card['access_name']}, the default access mode of that coding agent. "
+                f"{access_note(session)} The thread reports back to this chat when the turn ends, "
+                "asks a question or waits for an approval."
             ),
         }
 
@@ -645,7 +688,7 @@ class CodingThreadTool:
             raise ValueError(
                 "The thread is still working. Wait for its report, or stop it first."
             ) from exc
-        self.runtime.coding_threads.agent_took_turn(session.session_id)
+        self._took_turn(session.session_id)
         return await asyncio.to_thread(_thread_card, service, session, submitted=turn_id)
 
     async def _do_answer(self, service: Any, agent: Any, args: dict[str, Any]) -> dict[str, Any]:
@@ -663,7 +706,7 @@ class CodingThreadTool:
             if not ok:
                 raise ValueError("The plan card is already closed.")
             if decision == "build":
-                self.runtime.coding_threads.agent_took_turn(sid)
+                self._took_turn(sid, owner["state"])
             return {"answered": "plan", "decision": decision}
         card = open_question(events)
         if card is None:
@@ -699,7 +742,7 @@ class CodingThreadTool:
                 )
             if not ok:
                 raise ValueError("That question is already answered or closed.")
-        self.runtime.coding_threads.agent_took_turn(sid)
+        self._took_turn(sid, owner["state"])
         return {"answered": len(answers), "thread_id": sid}
 
     async def _do_stop(self, service: Any, agent: Any, args: dict[str, Any]) -> dict[str, Any]:
@@ -1014,6 +1057,7 @@ def _thread_card(
         "model": session.model or "(default)",
         "folder": session.cwd,
         "access": session.permission_mode,
+        "access_name": access_label(session),
         "running": activity == "busy",
         "status": {"busy": "working", "needs_attention": "failed"}.get(activity, activity),
         **({"error": _clip(error or text or "The turn failed.", _ENTRY_LIMIT)}
@@ -1175,9 +1219,11 @@ class CodingThreads:
         self._owner_of[thread_id] = owner_session
         self._owners.add(owner_session)
 
-    def agent_took_turn(self, thread_id: str) -> None:
-        """The owner wrote into the thread: its next turn reports back again."""
-        self._set_state(thread_id, origin="agent")
+    def agent_took_turn(self, thread_id: str, order: dict[str, Any]) -> None:
+        """The owner wrote into the thread: its next turn reports back again, for the work that
+        ``order`` is the mark of."""
+        mark = {ASKS_FIRST_KEY: order.get(ASKS_FIRST_KEY, "")}
+        self._set_state(thread_id, origin="agent", **mark)
 
     async def announce(self, owner_session: str, card: dict[str, Any]) -> None:
         """Record the new thread in the owner's chat: a stored notice the chat does not draw."""
@@ -1428,6 +1474,8 @@ class CodingThreads:
             **update,
             "outbox": incoming.model_dump(),
             "outbox_at": time.time(),
+            # Kept with the report: while it waits, the thread may get an order of other work.
+            "outbox_order": joined(state, service.turn_order(thread_id, finished_turn)),
             "wakes": int(state.get("wakes") or 0) + 1,
         }
 
@@ -1451,7 +1499,10 @@ class CodingThreads:
         incoming = IncomingMessage(**raw)
         token = incoming_context.set(incoming)
         try:
-            await service.send(owner_session, incoming.prompt, incoming=incoming, direct_user=False)
+            with as_ordered(state.get("outbox_order", state)):
+                await service.send(
+                    owner_session, incoming.prompt, incoming=incoming, direct_user=False
+                )
         except SessionBusy:  # the owner is mid-turn: the report waits for the retry
             return True
         except NoSuchSession:

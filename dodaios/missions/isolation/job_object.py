@@ -28,6 +28,8 @@ from ctypes import wintypes
 from types import TracebackType
 from typing import Any
 
+from dodaios.core.process_tree import session_groups
+
 logger = logging.getLogger(__name__)
 
 # SIGTERM exists on every platform; SIGKILL is POSIX-only, so fall back to its
@@ -330,12 +332,13 @@ class _PosixProcessGroupJobObject:
     The Windows Job Object reaps a worker's whole descendant tree atomically when
     its handle closes (``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE``). POSIX has no direct
     userspace equivalent, but a worker spawned with ``start_new_session=True`` is
-    its own process-group leader (``pgid == pid``), so signalling that group reaps
-    the worker AND every grandchild it spawned (MCP servers, shell commands codex
-    runs). ``assign()`` records each worker's group; ``close()`` sends ``SIGTERM``,
-    waits a short grace, then ``SIGKILL`` to every recorded group — mirroring the
-    Job Object for graceful shutdown, mission cancel/cleanup, worker timeout, and
-    any handled orchestrator exception, all of which used to leak the tree.
+    its own session and process-group leader (``pgid == pid``), so signalling the
+    groups of that session reaps the worker AND every grandchild it spawned (MCP
+    servers, shell commands codex runs). ``assign()`` records each worker's group;
+    ``close()`` sends ``SIGTERM``, waits a short grace, then ``SIGKILL`` to every
+    recorded group — mirroring the Job Object for graceful shutdown, mission
+    cancel/cleanup, worker timeout, and any handled orchestrator exception, all of
+    which used to leak the tree.
 
     Honest limitation: a *hard* ``SIGKILL`` of the orchestrator process itself
     bypasses ``close()``, so it cannot reap there — the groups would be reparented
@@ -422,7 +425,7 @@ class _PosixProcessGroupJobObject:
 
     def _signal_all(self, sig: int) -> None:
         killpg = self._killpg or os.killpg
-        for pgid in self._pgids:
+        for pgid in sorted(set().union(*map(session_groups, self._pgids))):
             try:
                 killpg(pgid, sig)
             except (ProcessLookupError, PermissionError, OSError):

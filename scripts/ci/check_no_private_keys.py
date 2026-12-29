@@ -51,13 +51,12 @@ from pathlib import Path
 # Optional allowlist: repo-relative glob patterns, one per line, "#"=comment.
 ALLOWLIST_FILE = Path("scripts/ci/privacy_gate/references/private-key-allowlist.txt")
 
-# A FULL PEM private-key block: header, >=80 chars of base64 body, footer.
-# The [A-Za-z0-9+/=\r\n] body class is what distinguishes a real key from a
-# mere textual mention of the header line.
+# A FULL PEM private-key block: header, body, footer. The body of >=40 base64
+# characters (_is_key_body) is what distinguishes a real key from a mere textual
+# mention of the header line.
 PEM_PRIVATE_RE = re.compile(
-    r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"
-    r"[\r\n]+[A-Za-z0-9+/=\r\n]{40,}?"
-    r"-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"
+    r"-----BEGIN ((?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?)-----(.{40,20000}?)-----END \1-----",
+    re.DOTALL,
 )
 
 # Retired passphrase scheme: an assignment with an actual secret-shaped value
@@ -72,30 +71,41 @@ KEY_FILE_RE = re.compile(r"\.key(\.enc)?$", re.IGNORECASE)
 SELF = "scripts/ci/check_no_private_keys.py"
 
 
+def _is_key_body(body: str) -> bool:
+    """Base64 once line breaks, also written as ``\\n``, indents, quotes and headers are gone."""
+    lines = re.split(r"[\r\n]+|\\[rn]", body)
+    kept = "".join(ln for ln in lines if not re.match(r"\s*[\w-]+: ", ln))
+    return re.fullmatch(r"[A-Za-z0-9+/=]{40,}", re.sub(r"[\s\"',\\]", "", kept)) is not None
+
+
 def _git(args: list[str]) -> str:
-    return subprocess.run(
-        ["git", *args], capture_output=True, text=True, check=True
-    ).stdout
+    out = subprocess.run(["git", *args], capture_output=True, check=True).stdout
+    return out.decode("utf-8", "surrogateescape")
 
 
 def _tracked_files(staged: bool) -> list[str]:
+    # -z: without it git quotes and escapes a name such as "clé.txt", which then
+    # names no file.
     if staged:
-        out = _git(["diff", "--cached", "--name-only", "--diff-filter=ACM"])
+        out = _git(
+            ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT", "-z"]
+        )
     else:
-        out = _git(["ls-files"])
-    return [ln for ln in out.splitlines() if ln.strip()]
+        out = _git(["ls-files", "-z"])
+    return [name for name in out.split("\0") if name]
 
 
 def _read(path: str, staged: bool) -> str | None:
+    if not staged:
+        try:
+            return Path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError:  # deleted here, or a link to a folder: the index still has it
+            pass
     try:
-        if staged:
-            return subprocess.run(
-                ["git", "show", f":{path}"],
-                capture_output=True, check=True,
-            ).stdout.decode("utf-8", "replace")
-        return Path(path).read_text(encoding="utf-8", errors="replace")
+        blob = subprocess.run(["git", "show", f":{path}"], capture_output=True, check=True)
     except (subprocess.CalledProcessError, OSError):
         return None
+    return blob.stdout.decode("utf-8", "replace")
 
 
 def _load_allowlist() -> list[str]:
@@ -138,11 +148,14 @@ def main() -> int:
 
         # Only scan plausibly-textual files; skip large/binary blobs cheaply.
         text = _read(path, staged)
-        if text is None or "\x00" in text[:4096]:
+        if text is None:
+            findings.append(f"{path!r}: could not be read, so nothing vouches for it")
+            continue
+        if "\x00" in text[:4096]:
             continue
 
-        if PEM_PRIVATE_RE.search(text):
-            m = PEM_PRIVATE_RE.search(text)
+        m = next((m for m in PEM_PRIVATE_RE.finditer(text) if _is_key_body(m[2])), None)
+        if m:
             line = text[: m.start()].count("\n") + 1
             findings.append(
                 f"{path}:{line}: full PEM PRIVATE KEY block - never commit a "

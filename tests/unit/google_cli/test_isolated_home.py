@@ -10,6 +10,10 @@ from __future__ import annotations
 
 import json
 import os
+import stat
+import sys
+
+import pytest
 
 from dodaios.google_cli.isolated_home import ensure_isolated_home
 
@@ -100,3 +104,21 @@ def test_resync_on_token_refresh(tmp_path):
     os.utime(creds, (new_mtime, new_mtime))
     _iso(real, dest)
     assert json.loads(mirrored.read_text())["access_token"] == "v2"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_an_older_wide_copy_is_narrowed_on_the_next_build(tmp_path):
+    real = tmp_path / "real" / ".gemini"
+    (real / "antigravity-cli").mkdir(parents=True)
+    (real / "oauth_creds.json").write_text("CANARY")
+    (real / "antigravity-cli" / "antigravity-oauth-token").write_text("CANARY")
+    dest = tmp_path / "iso"
+    _iso(real, dest)
+    copy = dest / ".gemini" / "oauth_creds.json"
+    folder = dest / ".gemini" / "antigravity-cli"
+    os.chmod(copy, 0o644)
+    for wide in (folder, dest):
+        os.chmod(wide, 0o755)  # noqa: S103 -- what an earlier version left behind
+    _iso(real, dest)
+    assert stat.S_IMODE(copy.stat().st_mode) == 0o600
+    assert {stat.S_IMODE(p.stat().st_mode) for p in (folder, dest)} == {0o700}

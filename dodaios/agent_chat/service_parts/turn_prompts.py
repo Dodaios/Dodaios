@@ -14,6 +14,7 @@ from dodaios.agent_chat.plan_review import PlanReview
 from dodaios.agent_chat.questions import (
     QuestionAnswer,
 )
+from dodaios.safety.bypass import asks_first
 
 if TYPE_CHECKING:
     from dodaios.agent_chat.service_parts._host_state import AgentChatHostState as _HostBase
@@ -283,12 +284,15 @@ class TurnPromptsMixin(_HostBase):
         *,
         author: dict[str, str] | None = None,
     ) -> None:
-        await self.send(
-            session_id,
-            _s.turn_prompts.answers_prompt(card.specs, answers),
-            display_text=_s.turn_prompts.answers_display(card.specs, answers),
-            author=author,
-        )
+        # An answer goes on with the request of the turn that asked, in its limits.
+        order = await asyncio.to_thread(self.turn_order, session_id, card.turn_id)
+        with asks_first(order):
+            await self.send(
+                session_id,
+                _s.turn_prompts.answers_prompt(card.specs, answers),
+                display_text=_s.turn_prompts.answers_display(card.specs, answers),
+                author=author,
+            )
 
     async def resolve_turn_plan(
         self,
@@ -348,35 +352,42 @@ class TurnPromptsMixin(_HostBase):
             if session is not None and session.permission_mode in _s.PLAN_MODES:
                 ladder = _s.ladder_key(session.surface, _s.session_runner(session))
                 shown = build_mode.strip()
+                picked_on = _s.mode_ladder(session)
                 if shown and shown in _s.permission_ids(ladder) and shown not in _s.PLAN_MODES:
-                    build = shown
+                    build, picked_on = shown, ladder
                 else:
                     # The card's mode came from ``mode_after_plan`` when the
                     # plan was finished: never the ladder's top rung by default.
                     build = session.build_mode or card.build_mode
             if session is not None and build and build not in _s.PLAN_MODES:
-                self.store.update_session(session_id, permission_mode=build)
+                self.store.update_session(
+                    session_id, permission_mode=build, permission_ladder=picked_on
+                )
                 await self._emit(
                     session_id,
                     _s.make_event("session_updated", {"permission_mode": build}),
                 )
+        # The next turn goes on with the request of the one that planned, in its limits.
+        order = await asyncio.to_thread(self.turn_order, session_id, turn_id)
         if wanted:
             # Still planning: the session keeps its mode and the agent revises.
             shown_text = _s.plan_review.shown(original, review, _s.turn_prompts.PLAN_KEEP_SHOWN)
-            await self.send(session_id, wanted, display_text=shown_text, author=author)
+            with asks_first(order):
+                await self.send(session_id, wanted, display_text=shown_text, author=author)
             return True
         go_ahead = _s.plan_review.go_ahead(original, review, _s.turn_prompts.PLAN_GO_AHEAD)
-        await self.send(
-            session_id,
-            go_ahead,
-            approved_plan=author is None,
-            display_text=(
-                None
-                if go_ahead == _s.turn_prompts.PLAN_GO_AHEAD
-                else _s.plan_review.shown(original, review, _s.turn_prompts.PLAN_GO_AHEAD)
-            ),
-            author=author,
-        )
+        with asks_first(order):
+            await self.send(
+                session_id,
+                go_ahead,
+                approved_plan=author is None,
+                display_text=(
+                    None
+                    if go_ahead == _s.turn_prompts.PLAN_GO_AHEAD
+                    else _s.plan_review.shown(original, review, _s.turn_prompts.PLAN_GO_AHEAD)
+                ),
+                author=author,
+            )
         return True
 
     # ------------------------------------------------------------ standalone draft cards
@@ -523,10 +534,13 @@ class TurnPromptsMixin(_HostBase):
             run_args["action"] = "create_draft"
         self.deferred_approvals.grant_once(session_id, target_tool, run_args)
         prompt = _s.draft_cards.dispatch_prompt(card, run_args, action)
-        await self.send(
-            session_id,
-            prompt,
-            display_text=card.summary or card.kind,
-            background_result=True,
-            author=author,
-        )
+        # The yes is to this draft; whatever else the turn does asks as the one that wrote it.
+        order = await asyncio.to_thread(self.turn_order, session_id, card.turn_id)
+        with asks_first(order):
+            await self.send(
+                session_id,
+                prompt,
+                display_text=card.summary or card.kind,
+                background_result=True,
+                author=author,
+            )

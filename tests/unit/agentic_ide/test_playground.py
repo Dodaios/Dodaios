@@ -146,6 +146,24 @@ def test_ensure_playground_is_idempotent_and_reset_restores_initial_commit(
     assert _git(repo, "status", "--porcelain") == ""
 
 
+def test_open_and_reset_start_no_program_the_folder_names(isolated_playground: Path) -> None:
+    """A coding agent works in the folder and can write its hooks and its config."""
+    repo = playground.ensure_playground()
+    canary = isolated_playground / "canary"
+    program = isolated_playground / "program.sh"
+    program.write_text(f'#!/bin/sh\necho ran > "{canary.as_posix()}"\n', encoding="utf-8")
+    program.chmod(0o755)
+    shutil.copy(program, repo / ".git" / "hooks" / "post-checkout")
+    _git(repo, "config", "core.fsmonitor", program.as_posix())
+    (repo / "pricing.py").write_text("# edited\n", encoding="utf-8")
+
+    playground.ensure_playground()
+    playground.ensure_playground(reset=True)
+
+    assert not canary.exists()
+    assert "def apply_discount" in (repo / "pricing.py").read_text(encoding="utf-8")
+
+
 def _rmtree_writable(path: Path) -> None:
     def _on_error(func: object, target: str, _exc: object) -> None:
         os.chmod(target, stat.S_IWRITE)
@@ -200,6 +218,7 @@ def test_playground_route_registers_project_pretrusts_and_supports_reset(
 
     # Mutate file, then call with reset=True via HTTP route.
     (expected_folder / "pricing.py").write_text("# corrupted\n", encoding="utf-8")
+    assert client.post("/api/agentic-ide/git/playground", json={"reset": "yes"}).status_code == 422
     reset_res = client.post("/api/agentic-ide/git/playground", json={"reset": True})
     assert reset_res.status_code == 200
     assert "def apply_discount" in (expected_folder / "pricing.py").read_text(encoding="utf-8")

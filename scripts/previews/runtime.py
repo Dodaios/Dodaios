@@ -61,6 +61,8 @@ def environment(profile: Path, slot: int) -> dict[str, str]:
         JARVIS_CONFIG=str(profile / "preview.toml"),
         JARVIS_BIND_HOST=HOST,
         PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
+        # The GitHub CLI finds the person's keyring without HOME; a token variable wins.
+        GH_TOKEN="preview",  # noqa: S106 - a stand-in, so `gh` never opens the keyring
         DODAIOS_PREVIEW_SLOT=str(slot),
         PYTHONUTF8="1",
     )

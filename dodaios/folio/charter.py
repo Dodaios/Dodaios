@@ -151,6 +151,11 @@ class Charter:
     tried_ms: int = 0
 
     @property
+    def next_stamp(self) -> int:
+        """A stamp no version had before, also after a discard and when the clock went back."""
+        return max(now_ms(), 1 + max(self.confirmed_ms, self.draft_ms, self.tried_ms))
+
+    @property
     def stamp(self) -> int:
         """What the person read: sent back with an edit or a confirmation."""
         return self.draft_ms if self.draft is not None else self.confirmed_ms
@@ -494,7 +499,7 @@ async def draft(
     def store() -> Charter:
         with _db(path) as conn:
             charter = _read(conn, project.key)
-            stamp = max(now_ms(), charter.stamp + 1)
+            stamp = charter.next_stamp
             for rows in fresh.values():
                 for row in rows:
                     row["at_ms"] = stamp
@@ -577,7 +582,7 @@ def edit(path: Path, project: str, lines: dict[str, list[dict[str, Any]]], seen:
         base = charter.working
         out = empty()
         # When this version was made: the time of every line the person wrote or reworded in it.
-        when = max(now_ms(), charter.stamp + 1)
+        when = charter.next_stamp
         for section in SECTIONS:
             before = {row["id"]: row for row in base[section]}
             kept: set[str] = set()
@@ -631,7 +636,7 @@ def confirm(path: Path, project: str, seen: int) -> Charter:
         if not any(charter.draft[section] for section in SECTIONS):
             raise Refused("charter_empty")
         charter.confirmed = charter.draft
-        charter.confirmed_ms = max(now_ms(), charter.stamp + 1)
+        charter.confirmed_ms = charter.next_stamp
         charter.confirmed_rev = charter.draft_rev or charter.confirmed_rev
         charter.draft, charter.draft_ms, charter.draft_rev = None, 0, ""
         _write(conn, charter)
@@ -642,6 +647,7 @@ def discard(path: Path, project: str, seen: int) -> Charter:
     """Drop what waits. A confirmed charter stays in force as it was."""
     with _db(path) as conn:
         charter = _current(conn, project, seen)
+        charter.tried_ms = max(charter.tried_ms, charter.draft_ms)
         charter.draft, charter.draft_ms, charter.draft_rev = None, 0, ""
         _write(conn, charter)
         return charter

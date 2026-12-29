@@ -208,14 +208,23 @@ def family(seat: Seat) -> str:
 
 
 def provider_for_runs(config: Any) -> str:
-    """The provider a self-built routine or agent runs on: the first seat. Blocking.
+    """The provider a self-built routine or agent runs on: the first seat that can ask. Blocking.
 
-    ``""`` when there is none; the builder then does not build.
+    Both may only look or have to ask (docs/self-build.md, rule 7), so a CLI that cannot ask in
+    a background chat never gets one. ``""`` when there is none; the builder then waits.
     """
     if _override is not None:
         return _override_provider
-    found = seats(config)
-    return found[0].provider if found else ""
+    from dodaios.agent_chat.permissions import society_mode_supported
+    from dodaios.agent_chat.service import resolve_runner
+    from dodaios.brain.task_seats import subscription_seats
+
+    for seat in seats(config):
+        # The chat's own row for a subscription card ("codex" chats as "openai-codex").
+        provider = subscription_seats().get(seat.provider, (seat.provider, ""))[0]
+        if society_mode_supported(resolve_runner(provider, surface="society"), "ask"):
+            return provider
+    return ""
 
 
 def set_override(fn: Ask | None, *, provider: str = "") -> None:

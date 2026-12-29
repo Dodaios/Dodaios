@@ -95,6 +95,12 @@ _APPROVAL_PHRASES: Final[tuple[str, ...]] = (
     "frage vorher",
     "vorher fragen",
     "nur mit erlaubnis",
+    "con aprobación", "con mi aprobación", "tras aprobación", "pregunta antes",  # i18n-allow
+    "pregúntame antes", "pide permiso",  # i18n-allow
+    "com aprovação", "com a minha aprovação", "após aprovação", "pergunta antes",  # i18n-allow
+    "pergunta-me antes", "pede autorização",  # i18n-allow
+    "批准后", "批准後", "经我同意", "經我同意", "先问我", "先問我",  # i18n-allow
+    "先征得同意", "先徵得同意",  # i18n-allow
 )
 
 #: Sending verbs per capability kind that an approval boundary should gate.

@@ -95,7 +95,8 @@ while preserving identifiable archived files.
 
 **Continue** and **Restart** create a linked mission from the stored request;
 they do not resume or alter the old run. A destructive request requires
-**Confirm re-run**. Request revisions to successful work in [Chats](chats).
+**Confirm re-run**, unless **App actions** is on **Bypass**, the default (see
+[Safety and Approvals](safety-and-approvals)). Request revisions to successful work in [Chats](chats).
 
 ## Retention, Deletion, and Privacy
 
@@ -108,7 +109,7 @@ they do not resume or alter the old run. A destructive request requires
   system's file manager.
 
 The files of a run exclude worker settings, logs, review notes, credential state,
-and scratch data. The preview is not an antivirus, secret, or correctness check.
+and scratch data, and normally key files such as `.env`. The preview is not an antivirus, secret, or correctness check.
 Never put passwords, API keys, tokens, or private keys in a deliverable.
 
 Delivered files, manual copies, chat uploads, transfers, and provider data have

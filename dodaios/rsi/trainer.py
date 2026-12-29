@@ -535,10 +535,15 @@ class Trainer:
 
 
 def _lock_blocked(change: Any) -> bool:
-    """True when the registry refused a proposal because the person locked the cell."""
-    from dodaios.self_change.registry import LOCKED_REASON, UNREADABLE_REASON
+    """True when the registry refused a proposal because the person locked the cell or
+    stopped the learning."""
+    from dodaios.self_change.registry import LOCKED_REASON, STOPPED_REASON, UNREADABLE_REASON
 
-    return change.state.value == "blocked" and change.note in (LOCKED_REASON, UNREADABLE_REASON)
+    return change.state.value == "blocked" and change.note in (
+        LOCKED_REASON,
+        STOPPED_REASON,
+        UNREADABLE_REASON,
+    )
 
 
 def _replayed(outcome: Any) -> dict[str, Any]:

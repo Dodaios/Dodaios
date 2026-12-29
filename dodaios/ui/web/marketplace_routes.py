@@ -44,8 +44,10 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from dodaios.core.branding import HTTP_USER_AGENT
+from dodaios.core.credential_file import why_not_saved
 from dodaios.core.events import MarketplaceItemInstalled
 from dodaios.core.http_guard import https_only_async, public_only_async
+from dodaios.core.plugin_token_store import delete_tokens, roll_back_rejected_grant
 from dodaios.core.process_utils import resolve_executable
 from dodaios.core.swr_cache import SwrCache
 from dodaios.core.uploads import UploadRejected, stage_upload
@@ -102,8 +104,14 @@ from dodaios.marketplace.telegram_connect import (
 from dodaios.marketplace.token_store import Tokens, TokenStore
 from dodaios.ui.web.marketplace_read_only import read_only_fields
 from dodaios.ui.web.marketplace_read_only import router as _read_only_router
-from dodaios.ui.web.marketplace_upload_manifests import locate_plugin_manifests, read_manifest
+from dodaios.ui.web.marketplace_upload_manifests import (
+    LOCAL_PLUGIN_SOURCE,
+    describe_staged_plugin,
+    locate_plugin_manifests,
+    read_manifest,
+)
 from dodaios.ui.web.upload_intake import (
+    UploadRoute,
     read_upload_entries,
     upload_http_error,
     upload_limits,
@@ -116,7 +124,7 @@ _CHANNEL_PLUGIN_IDS = ("telegram", "discord")
 
 log = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/marketplace", tags=["marketplace"])
+router = APIRouter(prefix="/api/marketplace", tags=["marketplace"], route_class=UploadRoute)
 
 
 def _refresh_plugin_in_live_registry(plugin_id: str) -> None:
@@ -510,6 +518,13 @@ class PatConnectBody(BaseModel):
     allowed_user_id: int | None = Field(default=None, ge=0)
 
 
+def _save_tokens(store: TokenStore, plugin_id: str, tokens: Tokens) -> None:
+    try:
+        store.save(plugin_id, tokens)
+    except RuntimeError as exc:
+        raise HTTPException(500, why_not_saved("The token could not be saved.")) from exc
+
+
 @router.post("/plugins/{plugin_id}/connect/pat")
 async def connect_pat(plugin_id: str, body: PatConnectBody, request: Request) -> dict[str, Any]:
     catalog = load_catalog()
@@ -585,7 +600,7 @@ async def connect_pat(plugin_id: str, body: PatConnectBody, request: Request) ->
     # it must survive a restart exactly like the credential, and a tool that has
     # the token but not the address can do nothing with it.
     extra = {"instance_url": instance_url} if instance_url else {}
-    store.save(plugin_id, Tokens(access=token, extra=extra))
+    _save_tokens(store, plugin_id, Tokens(access=token, extra=extra))
     if plugin_id in _CHANNEL_PLUGIN_IDS:
         # A channel "connect" enables the in-repo bidirectional channel. Do not
         # report a successful Marketplace connect if the canonical channel
@@ -722,23 +737,6 @@ CAPABILITY_VERIFIED = "verified"
 CAPABILITY_DEGRADED = "degraded"
 
 
-def _roll_back_rejected_grant(
-    store: TokenStore, plugin_id: str, granted: Tokens, previous: Tokens | None
-) -> None:
-    """Undo the save of a grant the provider refused, leaving the prior state.
-
-    Only when the store still holds exactly that grant: a reconnect or
-    disconnect that ran meanwhile wins and is never overwritten.
-    """
-    try:
-        if previous is not None:
-            store.compare_and_save(plugin_id, granted, previous)
-        elif store.load(plugin_id) == granted:
-            store.delete(plugin_id)
-    except Exception as exc:  # noqa: BLE001 - the error is reported either way
-        log.warning("plugin %s rejected-grant rollback failed (%s)", plugin_id, type(exc).__name__)
-
-
 async def _persist_grant_then_check(plugin_id: str, spec: Any, granted: Tokens) -> FlowResult:
     """Store a completed OAuth grant FIRST, then check what it can reach.
 
@@ -779,7 +777,7 @@ async def _persist_grant_then_check(plugin_id: str, spec: Any, granted: Tokens) 
 
     if failure is not None and failure.rejected:
         log.info("plugin %s authorization rejected at verification", plugin_id)
-        _roll_back_rejected_grant(store, plugin_id, granted, previous)
+        roll_back_rejected_grant(store, plugin_id, granted, previous)
         return FlowResult(tokens=None, error=str(failure), error_code="provider_unreachable")
 
     if failure is None:
@@ -1136,21 +1134,27 @@ async def disconnect(plugin_id: str, request: Request) -> dict[str, Any]:
         revocation = "failed"
 
     await invalidate_prepared_flow(plugin_id)
-    store.delete(plugin_id)
+    copy, refused = delete_tokens(store, plugin_id)
     _refresh_plugin_in_live_registry(plugin_id)
-    if plugin_id == "telegram":
-        try:
-            on_telegram_disconnected()
-        except Exception as exc:  # noqa: BLE001
-            log.warning("telegram channel disable failed: %s", exc)
-    elif plugin_id == "discord":
-        try:
-            on_discord_disconnected()
-        except Exception as exc:  # noqa: BLE001
-            log.warning("discord channel disable failed: %s", exc)
+    channel_error = ""
     live_applied = False
     if plugin_id in _CHANNEL_PLUGIN_IDS:
+        try:
+            if plugin_id == "telegram":
+                on_telegram_disconnected()
+            else:
+                on_discord_disconnected()
+        except Exception as exc:  # noqa: BLE001 - answered below, once the live channel is off
+            log.warning("%s channel disable failed: %s", plugin_id, exc)
+            channel_error = type(exc).__name__
         live_applied = await apply_channel_live(request.app.state, plugin_id)
+    # Said last: a channel is switched off all the same.
+    if refused:
+        raise HTTPException(status_code=500, detail=refused)
+    if channel_error:  # a bot token or a switch may still be stored
+        raise HTTPException(
+            status_code=500, detail=f"{plugin_id}-disconnect-incomplete: {channel_error}"
+        )
     return {
         "ok": True,
         "plugin_id": plugin_id,
@@ -1161,6 +1165,7 @@ async def disconnect(plugin_id: str, request: Request) -> dict[str, Any]:
         # provider. "shared": other connected plugins still use the same
         # project-wide grant (Google), so it stays until the last one goes.
         "revocation": revocation,
+        "unreadable_copy": copy,
     }
 
 
@@ -1708,6 +1713,19 @@ async def community_contents(item_id: str, response: Response) -> dict[str, Any]
     return out
 
 
+async def _confirmed_index() -> Any:
+    """The index an install may act on: one the registry itself confirmed just now."""
+    from dodaios.marketplace import community_source
+
+    index, status = await community_source.get_index()
+    if status == "stale":
+        raise HTTPException(
+            status_code=503,
+            detail="The marketplace cannot be reached, so nothing was installed. Try again later.",
+        )
+    return index
+
+
 async def _install_community_plugin(plugin_id: str) -> dict[str, Any]:
     """Install one community plugin; return its catalog item.
 
@@ -1715,7 +1733,6 @@ async def _install_community_plugin(plugin_id: str) -> dict[str, Any]:
     enforce the SAME preconditions (index membership, seed-id collision,
     manifest validity) instead of drifting into two install semantics.
     """
-    from dodaios.marketplace import community_source
     from dodaios.marketplace.agent_plugins_loader import (
         AgentPluginError,
         convert_manifest,
@@ -1726,7 +1743,7 @@ async def _install_community_plugin(plugin_id: str) -> dict[str, Any]:
     )
     from dodaios.marketplace.usage_cards.loader import save_usage_card
 
-    index, _ = await community_source.get_index()
+    index = await _confirmed_index()
     entry = None
     if index is not None:
         entry = next((e for e in index.plugins if e.name == plugin_id), None)
@@ -1763,7 +1780,7 @@ async def _install_community_plugin(plugin_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        install_plugin_spec(spec)
+        await asyncio.to_thread(install_plugin_spec, spec, TokenStore())
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     if entry.usage_card:
@@ -1779,7 +1796,15 @@ async def _install_community_plugin(plugin_id: str) -> dict[str, Any]:
     return item
 
 
-@router.post("/community/plugins/{plugin_id}/install")
+# Installing brings outside content onto the machine, which a person approves each
+# time: not an app action (``app_actions.catalog``), a search names the tool that asks.
+_NOT_AN_APP_ACTION = {
+    "x-jarvis-exclude": True,
+    "x-jarvis-instead": "marketplace-install: it asks the person where your chat asks.",
+}
+
+
+@router.post("/community/plugins/{plugin_id}/install", openapi_extra=_NOT_AN_APP_ACTION)
 async def community_install(plugin_id: str, request: Request) -> dict[str, Any]:
     """One-click install: convert the manifest, persist the catalog entry and
     usage card, refresh the live registry. The plugin then behaves exactly
@@ -1983,7 +2008,7 @@ def _install_by_name_404(item_id: str, index: Any) -> HTTPException:
     )
 
 
-@router.post("/community/install/{item_id}")
+@router.post("/community/install/{item_id}", openapi_extra=_NOT_AN_APP_ACTION)
 async def community_install_by_name(item_id: str, request: Request) -> dict[str, Any]:
     """Install a marketplace entry by name — skill, plugin or agent, one call.
 
@@ -1994,9 +2019,7 @@ async def community_install_by_name(item_id: str, request: Request) -> dict[str,
     still missing. Every surface (CLI, desktop, an agent driving the API) can
     therefore report an honest status instead of a bare 200.
     """
-    from dodaios.marketplace import community_source
-
-    index, _ = await community_source.get_index()
+    index = await _confirmed_index()
     plugin_entry = skill_entry = agent_entry = look_entry = None
     if index is not None:
         plugin_entry = next((e for e in index.plugins if e.name == item_id), None)
@@ -2150,9 +2173,9 @@ async def community_uninstall(plugin_id: str) -> dict[str, Any]:
         tokens = store.load(plugin_id)
     except Exception as exc:  # noqa: BLE001 - never block the uninstall
         log.info("plugin %s token load for revocation skipped: %s", plugin_id, exc)
-    store.delete(plugin_id)
+    copy, refused = delete_tokens(store, plugin_id)
     try:
-        removed = remove_community_plugin(plugin_id)
+        removed = remove_community_plugin(plugin_id, sign_in_kept=refused is not None)
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     delete_usage_card(plugin_id)
@@ -2166,73 +2189,15 @@ async def community_uninstall(plugin_id: str) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001 - never block the uninstall
             log.info("plugin %s revocation skipped: %s", plugin_id, exc)
             revocation = "failed"
-    return {"ok": True, "removed": removed, "revocation": revocation}
+    return {
+        "ok": True, "removed": removed, "revocation": revocation, "unreadable_copy": copy,
+        "token_kept": refused,
+    }
 
 
 # ----------------------------------------------------------------------
 # Upload — a plugin manifest dropped onto the UI
 # ----------------------------------------------------------------------
-
-#: What ``source`` a self-uploaded plugin carries. Deliberately not
-#: "community": it never passed through the registry, so claiming that origin
-#: would put a badge on the card naming a review nobody did.
-LOCAL_PLUGIN_SOURCE = "local"
-
-def _describe_staged_plugin(staged_root: Path) -> dict[str, Any]:
-    """What this upload would install — validated, but nothing written.
-
-    Returns collision problems instead of raising, so the dialog can show
-    every blocker at once. A manifest that does not convert at all is a
-    different matter: there is nothing left to describe, so it comes back as
-    the single problem it is.
-    """
-    from dodaios.marketplace.agent_plugins_loader import AgentPluginError, convert_manifest
-    from dodaios.marketplace.community_install import seed_plugin_ids
-
-    manifests = locate_plugin_manifests(staged_root)
-    plugin_json = read_manifest(manifests["plugin"])
-    mcp_json = read_manifest(manifests["mcp"]) if "mcp" in manifests else None
-
-    try:
-        # publisher/version/source_url stay unset on purpose. On the community
-        # path they come from the registry index so a manifest cannot claim
-        # someone else's identity; a local upload has no such witness, and
-        # letting the file name its own publisher would invent exactly the
-        # authority that check exists to deny.
-        spec = convert_manifest(plugin_json, mcp_json)
-    except AgentPluginError as exc:
-        # The dialog shows this as the single blocking problem — see docstring.
-        return {
-            "plugin": None,
-            "problems": [str(exc)],
-            "has_mcp": mcp_json is not None,
-            "ready": False,
-        }
-
-    problems: list[str] = []
-    if spec.id in seed_plugin_ids():
-        problems.append(f"'{spec.id}' is a built-in plugin id and cannot be uploaded.")
-    else:
-        existing = load_catalog().by_id(spec.id)
-        if existing is not None and existing.source not in (
-            "community",
-            LOCAL_PLUGIN_SOURCE,
-        ):
-            problems.append(f"'{spec.id}' already exists in the local catalog.")
-
-    return {
-        "plugin": {
-            "id": spec.id,
-            "display_name": spec.display_name,
-            "description": spec.description,
-            "category": spec.category,
-            "auth_mode": spec.auth.mode,
-            "longevity": spec.longevity,
-        },
-        "problems": problems,
-        "has_mcp": mcp_json is not None,
-        "ready": not problems,
-    }
 
 
 @router.post("/plugins/upload/inspect", openapi_extra={"x-jarvis-readonly": True})
@@ -2251,7 +2216,7 @@ async def inspect_plugin_upload(
                 staged = stage_upload(entries, Path(tmp) / "plugin")
             except UploadRejected as exc:
                 raise upload_http_error(exc) from exc
-            described = _describe_staged_plugin(staged.root)
+            described = describe_staged_plugin(staged.root)
             described["files"] = list(staged.files)
             described["ignored"] = list(staged.ignored)
             described["stripped_root"] = staged.stripped_root
@@ -2288,7 +2253,7 @@ async def upload_plugin(
             except UploadRejected as exc:
                 raise upload_http_error(exc) from exc
 
-            described = _describe_staged_plugin(staged.root)
+            described = describe_staged_plugin(staged.root)
             if not described["ready"]:
                 # A collision is a 409; a manifest that never converted is a
                 # 400 — the client can tell "yours is fine but taken" from
@@ -2308,7 +2273,7 @@ async def upload_plugin(
 
             spec = spec.model_copy(update={"source": LOCAL_PLUGIN_SOURCE})
             try:
-                install_plugin_spec(spec)
+                install_plugin_spec(spec, TokenStore())
             except RuntimeError as exc:
                 raise HTTPException(status_code=500, detail=str(exc)) from exc
             return {"spec": spec, "upload": staged.to_json()}
@@ -2389,7 +2354,7 @@ async def add_custom_connector(body: CustomConnectorBody) -> dict[str, Any]:
         header_name=header_name,
     )
     try:
-        await asyncio.to_thread(install_plugin_spec, spec)
+        await asyncio.to_thread(install_plugin_spec, spec, TokenStore())
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     _refresh_plugin_in_live_registry(spec.id)

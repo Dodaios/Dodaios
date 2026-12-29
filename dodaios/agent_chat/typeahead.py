@@ -758,13 +758,32 @@ def _schedule_def_refresh(cache_key: str, builder: Callable[[], list[Suggestion]
     threading.Thread(target=_run, name="typeahead-def-refresh", daemon=True).start()
 
 
+def _folder_commands(folder: Path) -> list[dict[str, str]]:
+    """The skills and commands Claude Code finds from ``folder`` up to its repository."""
+    places = [folder]
+    if repository := next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None):
+        places += [p for p in folder.parents if p.is_relative_to(repository)]
+    files: list[tuple[str, Path]] = []
+    for place in places:
+        files += _skill_dirs(place / ".claude" / "skills", depth=1)
+        base = place / ".claude" / "commands"
+        # ``commands/git/sync.md`` is ``/git:sync``.
+        files += [
+            (":".join(path.relative_to(base).with_suffix("").parts), path)
+            for _name, path in _command_files(base)
+        ]
+    rows = _definition_rows(files, kind="command", group=GROUP_PROJECT, seen=set())
+    return [{"name": row.value, "description": row.hint} for row in rows]
+
+
 def _ask_cli(runner: str, folder: Path | None) -> None:
     """Ask the CLI for its command list in ``folder`` and keep the answer."""
     from dodaios.agent_chat.runner_cli import read_claude_commands
 
     reported = read_claude_commands(runner, folder)
     if reported:
-        remember_cli_commands(runner, folder, reported, from_probe=True)
+        own = _folder_commands(folder) if folder is not None else []
+        remember_cli_commands(runner, folder, [*own, *reported], from_probe=True)
 
 
 def _reported_commands(
@@ -1627,23 +1646,18 @@ def _git_entries(folder: Path) -> tuple[list[_FileEntry], bool] | None:
             return None
     except OSError:  # an unreadable folder is no checkout; the walk decides
         return None
-    git = shutil.which("git")
-    if not git:
+    if not shutil.which("git"):
         return None
+    from dodaios.core.git_safe import passive_git
     from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
     try:
+        argv, env = passive_git(
+            folder, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        )
         proc = subprocess.run(
-            [
-                git,
-                "-C",
-                str(folder),
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-            ],  # noqa: E501
+            argv,
+            env=env,
             capture_output=True,
             timeout=_GIT_TIMEOUT_S,
             creationflags=NO_WINDOW_CREATIONFLAGS,

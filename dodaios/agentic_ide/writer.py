@@ -130,13 +130,13 @@ def _load_config() -> Any:
 
 
 def _subscription(config: Any, cli_timeout_s: float | None) -> Any:
-    from dodaios.brain.resolver import resolve_subscription_brain
+    from dodaios.brain.resolver import resolve_subscription_brain, signed_in
 
     selected = _configured_choice(config)
     if selected in {"auto", "subscription", "api", "tool_model"}:
-        return resolve_subscription_brain(config, cli_timeout_s=cli_timeout_s)
+        return resolve_subscription_brain(config, cli_timeout_s=cli_timeout_s, usable=signed_in)
     return resolve_subscription_brain(
-        config, cli_timeout_s=cli_timeout_s, only_provider=selected
+        config, cli_timeout_s=cli_timeout_s, only_provider=selected, usable=signed_in
     )
 
 

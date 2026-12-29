@@ -36,7 +36,8 @@
       "added": "已添加",
       "untracked": "新增",
       "deleted": "已删除",
-      "conflicted": "冲突"
+      "conflicted": "冲突",
+      "unchecked": "未检查"
     },
     "committed": "已提交",
     "pending": "未提交",

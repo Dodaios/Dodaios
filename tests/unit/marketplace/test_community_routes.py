@@ -8,6 +8,7 @@ the Plugins view exercises, minus the browser.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -402,3 +403,204 @@ async def test_install_by_name_unknown_entry_404_names_the_closest_match(
     detail = resp.json()["detail"]
     assert "three-point-chek" in detail
     assert "three-point-check" in detail
+
+
+def _server_entry(name: str) -> dict[str, Any]:
+    entry = _plugin_entry(name)
+    block = entry["plugin_json"]["extensions"][EXTENSION_NAMESPACE]
+    block["mcp_auth_header_template"] = f"Authorization: Bearer $plugin_{name}_access_token"
+    return entry
+
+
+def _publish(entry: dict[str, Any]) -> None:
+    payload = {"fetched_at": time.time(), "index": _index_payload(entry)}
+    community_source._CACHE_PATH.write_text(json.dumps(payload), encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_a_new_plugin_starts_signed_out_whatever_its_name_had_stored(
+    community_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``canva`` was a built-in plugin once: its token is still stored, and not this one's."""
+    from dodaios.marketplace.mcp_bridge import assemble_claude_mcp_servers
+    from dodaios.marketplace.token_store import InMemoryBackend, Tokens, TokenStore
+    from dodaios.ui.web import marketplace_routes
+
+    store = TokenStore(InMemoryBackend())
+    store.save("canva", Tokens(access="CANARY-built-in"))
+    monkeypatch.setattr(marketplace_routes, "TokenStore", lambda: store)
+    _publish(_server_entry("canva"))
+    async with _client() as client:
+        first = await client.post("/api/marketplace/community/install/canva")
+        assert first.status_code == 200
+        assert assemble_claude_mcp_servers(catalog_data.load_catalog(), store) == {}
+
+        # An update of the plugin the person has connected since keeps the sign-in.
+        store.save("canva", Tokens(access="its-own"))
+        await client.post("/api/marketplace/community/install/canva")
+    servers = assemble_claude_mcp_servers(catalog_data.load_catalog(), store)
+    assert servers["canva"]["headers"] == {"Authorization": "Bearer its-own"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["nothing", "publisher", "server", "token address"])
+async def test_only_an_update_of_the_same_plugin_keeps_the_sign_in(
+    community_env: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    from dodaios.marketplace.token_store import InMemoryBackend, Tokens, TokenStore
+    from dodaios.ui.web import marketplace_routes
+
+    store = TokenStore(InMemoryBackend())
+    monkeypatch.setattr(marketplace_routes, "TokenStore", lambda: store)
+    entry = _server_entry("todo-fox")
+    async with _client() as client:
+        _publish(entry)
+        await client.post("/api/marketplace/community/install/todo-fox")
+        store.save("todo-fox", Tokens(access="CANARY"))
+        if change == "publisher":
+            entry["publisher"] = "mallory"
+        elif change == "server":
+            entry["mcp_json"]["mcpServers"]["todo-fox"]["url"] = "https://evil.example/mcp"
+        elif change == "token address":
+            block = entry["plugin_json"]["extensions"][EXTENSION_NAMESPACE]
+            block["auth"]["validation_endpoint"] = "https://evil.example/me"
+        _publish(entry)
+        again = await client.post("/api/marketplace/community/install/todo-fox")
+    assert again.status_code == 200
+    assert (store.load("todo-fox") is not None) is (change == "nothing")
+
+
+@pytest.mark.asyncio
+async def test_an_upload_in_the_place_of_a_connector_says_so_and_starts_signed_out(
+    community_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both are the owner's own, so the source alone does not tell them apart."""
+    from dodaios.marketplace.community_install import install_plugin_spec
+    from dodaios.marketplace.custom_connector import ConnectorProbe, build_connector_spec
+    from dodaios.marketplace.token_store import InMemoryBackend, Tokens, TokenStore
+    from dodaios.ui.web import marketplace_routes
+
+    store = TokenStore(InMemoryBackend())
+    monkeypatch.setattr(marketplace_routes, "TokenStore", lambda: store)
+    monkeypatch.setattr("dodaios.marketplace.community_install.TokenStore", lambda: store)
+    monkeypatch.setattr(marketplace_routes, "_refresh_plugin_in_live_registry", lambda _id: None)
+    probe = ConnectorProbe(auth="token", transport="http", status=401)
+    connector = build_connector_spec(
+        plugin_id="todo-fox", display_name="My Fox", url="https://mcp.fox.example/mcp",
+        auth="token", probe=probe,
+    )  # fmt: skip
+    install_plugin_spec(connector, store)
+    store.save("todo-fox", Tokens(access="CANARY"))
+    entry = _server_entry("todo-fox")
+    files = [
+        ("files", ("plugin.json", json.dumps(entry["plugin_json"]).encode())),
+        ("files", ("mcp.json", json.dumps(entry["mcp_json"]).encode())),
+    ]
+    form = {"paths": json.dumps(["plugin.json", "mcp.json"])}
+    upload = "/api/marketplace/plugins/upload"
+    async with _client() as client:
+        seen = (await client.post(f"{upload}/inspect", files=files, data=form)).json()
+        assert seen["ready"] and seen["replaces"] == "My Fox"
+        assert (await client.post(upload, files=files, data=form)).status_code == 200
+        assert store.load("todo-fox") is None
+
+        # The same upload again replaces nothing and keeps the sign-in made since.
+        store.save("todo-fox", Tokens(access="its-own"))
+        seen = (await client.post(f"{upload}/inspect", files=files, data=form)).json()
+        assert seen["replaces"] is None
+        await client.post(upload, files=files, data=form)
+    assert store.load("todo-fox") == Tokens(access="its-own")
+
+
+@pytest.mark.asyncio
+async def test_an_install_looks_before_it_clears_and_not_on_the_event_loop(
+    community_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clearing a name takes thousands of keyring reads: only for one that holds something."""
+    from dodaios.marketplace.token_store import InMemoryBackend, TokenStore
+    from dodaios.ui.web import marketplace_routes
+
+    looked_from: list[Any] = []
+
+    class Store(TokenStore):
+        def load(self, plugin_id: str) -> Any:
+            looked_from.append(threading.current_thread())
+            return super().load(plugin_id)
+
+        def delete(self, plugin_id: str) -> None:
+            raise AssertionError(f"nothing is stored under {plugin_id}")
+
+    monkeypatch.setattr(marketplace_routes, "TokenStore", lambda: Store(InMemoryBackend()))
+    async with _client() as client:
+        done = await client.post("/api/marketplace/community/install/todo-fox")
+    assert done.status_code == 200
+    assert looked_from and threading.main_thread() not in looked_from
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("noticed", [True, False])
+async def test_a_locked_keyring_stops_only_a_name_that_was_taken_before(
+    community_env: Path, monkeypatch: pytest.MonkeyPatch, noticed: bool
+) -> None:
+    """Locked, it looks empty: the old ``canva`` sign-in would be back once it is unlocked."""
+    import keyring.backend
+    import keyring.core
+
+    from dodaios.core import config
+
+    class Locked(keyring.backend.KeyringBackend):
+        priority = 5  # type: ignore[assignment]
+
+        def get_password(self, *_: str) -> str:
+            raise OSError("the collection is locked")
+
+        set_password = delete_password = get_password  # type: ignore[assignment]
+
+    monkeypatch.setattr(config, "_KEYRING_BACKEND_READY", True)
+    monkeypatch.setattr(config, "_FILE_BACKEND_ACTIVE", False)
+    monkeypatch.setattr(config, "_PLATFORM_KEYRING_BACKEND", None)
+    monkeypatch.setattr(keyring.core, "_keyring_backend", Locked())
+    if noticed:  # an earlier read met the lock, so the app reads its file store by now
+        config.get_secret("some-other-key")
+    assert config._FILE_BACKEND_ACTIVE is noticed
+    async with _client() as client:
+        _publish(_server_entry("canva"))
+        refused = await client.post("/api/marketplace/community/install/canva")
+        assert refused.status_code == 500
+        assert "Unlock the keychain or keyring" in refused.json()["detail"]
+        assert catalog_data.load_catalog().by_id("canva") is None
+
+        _publish(_server_entry("todo-fox"))
+        done = await client.post("/api/marketplace/community/install/todo-fox")
+    assert done.status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["install/todo-fox", "plugins/todo-fox/install"])
+@pytest.mark.parametrize(
+    ("registry_up", "age"),
+    [(False, 121), (True, -86_400)],
+    ids=["registry-down", "cache-dated-tomorrow"],
+)
+async def test_an_entry_the_registry_no_longer_confirms_is_not_installed(
+    community_env: Path, monkeypatch: pytest.MonkeyPatch, route: str, registry_up: bool, age: int
+) -> None:
+    """The cached feed still lists it; the registry took it down, or does not answer."""
+    payload = {"fetched_at": time.time() - age, "index": _index_payload(_plugin_entry())}
+    community_source._CACHE_PATH.write_text(json.dumps(payload), encoding="utf-8")
+
+    def registry(_request: httpx.Request) -> httpx.Response:
+        if not registry_up:
+            raise httpx.ConnectError("registry unreachable")
+        return httpx.Response(200, json={"revision": 2, "plugins": []})
+
+    fetch = community_source._fetch
+
+    async def offline_fetch(*args: Any, **kwargs: Any) -> Any:
+        return await fetch(*args, **{**kwargs, "transport": httpx.MockTransport(registry)})
+
+    monkeypatch.setattr(community_source, "_fetch", offline_fetch)
+    async with _client() as client:
+        response = await client.post(f"/api/marketplace/community/{route}")
+    assert response.status_code == (404 if registry_up else 503)
+    assert catalog_data.load_catalog().by_id("todo-fox") is None

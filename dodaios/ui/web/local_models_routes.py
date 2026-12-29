@@ -770,7 +770,7 @@ class HfPullBody(BaseModel):
 
 _HF_OFF = (
     "Hugging Face browsing is switched off. Turn it on under Local models → "
-    "Hugging Face; until then Dodaios makes no request to huggingface.co."
+    "Hugging Face; until then Dodaios does not search huggingface.co for models."
 )
 
 

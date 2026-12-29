@@ -1,5 +1,5 @@
 /** One first message for several models (`dodaios/ui/web/agent_chat_routes/siblings.py`). */
-import { invalidateAgentChatSessions, type AgentChatSession, type ChatAttachment } from "@/lib/agentChatApi";
+import { invalidateAgentChatSessions, type AgentChatSession, type ChatAttachment, type PermissionModeOption } from "@/lib/agentChatApi";
 
 export interface SiblingInput {
   provider: string;
@@ -17,6 +17,8 @@ export interface SiblingAccess {
   label: string;
   /** What the mode does, in the words of the access menu. */
   description: string;
+  /** The same as the menu's rows, for `useModeText`: the mode, and the one its plan goes on in. */
+  modes?: PermissionModeOption[];
   more: boolean;
 }
 

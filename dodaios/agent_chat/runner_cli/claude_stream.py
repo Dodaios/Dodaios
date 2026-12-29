@@ -1234,12 +1234,12 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
                 st.text_acc[mid] = st.text_acc.get(mid, "") + joined
             if st.text_acc[mid].strip():
                 st.emitted_text = True
-                out.append(
-                    make_event(
-                        "assistant_text",
-                        {"turn_id": st.turn_id, "message_id": mid, "text": st.text_acc[mid]},
-                    )
-                )
+                said: dict[str, Any] = {
+                    "turn_id": st.turn_id, "message_id": mid, "text": st.text_acc[mid]
+                }
+                if named == "<synthetic>" and obj.get("error"):
+                    said["from_error"] = True  # the CLI wrote it, not the model
+                out.append(make_event("assistant_text", said))
         return out
 
     if kind == "user":

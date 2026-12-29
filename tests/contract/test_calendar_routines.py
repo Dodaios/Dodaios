@@ -277,7 +277,8 @@ async def test_http_timezone_propagates_to_spawned_turn_without_leaking():
             return "turn"
 
     service = Service()
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent_chat=service)))
+    app = SimpleNamespace(state=SimpleNamespace(agent_chat=service))
+    request = SimpleNamespace(app=app, headers={})
     await post_message(
         "society:qa", MessageBody(text="Schedule", timezone="America/Los_Angeles"), request
     )

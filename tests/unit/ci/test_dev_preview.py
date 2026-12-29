@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -407,3 +408,112 @@ def test_ensure_electron_runtime_skips_when_pywebview_or_old_branch(
     monkeypatch.delenv("DODAIOS_DESKTOP_SHELL", raising=False)
     assert "skipped" in dp.ensure_electron_runtime(tmp_path, tmp_path / "data", "python")
 
+
+@needs_git
+def test_a_load_running_at_the_same_time_cannot_swap_the_commit(
+    remote: dict, monkeypatch  # noqa: F811
+) -> None:
+    """A second run fetches a fork's head right after this run fetched its branch."""
+    clone, git = remote["clone"], dp._git
+
+    def with_a_second_run(*args: str, cwd: Path) -> str:
+        out = git(*args, cwd=cwd)
+        if args[0] == "fetch":
+            git("fetch", "--quiet", "origin", "+refs/pull/7/head:refs/dev-preview/head", cwd=clone)
+        return out
+
+    monkeypatch.setattr(dp, "_git", with_a_second_run)
+    try:
+        _wt, sha, _trusted = dp.prepare_worktree(clone, "feat/x")
+    except SystemExit:
+        return  # Refusing the load is as good as loading the right commit.
+    assert sha == remote["own"]
+
+
+QUEUE = "gh-readonly-queue/main/pr-7-abc"
+
+
+@needs_git
+@pytest.mark.parametrize("target", [QUEUE, f"#{QUEUE}", f" ##{QUEUE} ", f"refs/heads/{QUEUE}"])
+def test_a_merge_queue_branch_is_refused_in_every_spelling(
+    remote: dict, target: str  # noqa: F811
+) -> None:
+    clone = remote["clone"]
+    _git(clone, "push", "-q", "origin", f"{remote['fork']}:refs/heads/{QUEUE}")
+    with pytest.raises(SystemExit, match="merge-queue"):
+        dp.prepare_worktree(clone, target)
+    assert not (clone / dp.PREVIEW_DIR).exists()
+
+
+@pytest.fixture
+def loads(remote: dict, monkeypatch):  # noqa: F811
+    """`main` of the script with a stand-in npm that writes who built what."""
+    clone = remote["clone"]
+    fe = clone / dp.FRONTEND
+    fe.mkdir(parents=True)
+    (fe / "package-lock.json").write_text("{}", encoding="utf-8")
+    (fe / "src.txt").write_text("main", encoding="utf-8")
+    (clone / ".gitignore").write_text("dist/\nnode_modules/\n.claude/\n", encoding="utf-8")
+    _git(clone, "add", "-A")
+    _git(clone, "commit", "-q", "--no-verify", "-m", "frontend")
+    _git(clone, "push", "-q", "origin", "main")
+
+    def npm(*args: str, cwd: Path) -> None:
+        source = (cwd / "src.txt").read_text(encoding="utf-8")
+        out = cwd / "node_modules" if args[0] == "ci" else cwd.parent / "dist"
+        out.mkdir(exist_ok=True)
+        (out / "index.html").write_text(source, encoding="utf-8")
+
+    monkeypatch.setattr(dp, "_npm", npm)
+    monkeypatch.setattr(dp, "stop_dev_app", lambda: 0)
+    monkeypatch.setattr(dp, "main_checkout", lambda _start: clone)
+    monkeypatch.setattr(dp, "app_interpreter", lambda _repo: "python")
+    monkeypatch.setattr(dp, "launch", lambda *_args: 1)
+
+    def fork(change) -> None:
+        _git(clone, "switch", "-q", "--detach", "main")
+        change(clone)
+        _git(clone, "add", "-Af")
+        _git(clone, "commit", "-q", "--no-verify", "-m", "fork")
+        _git(clone, "push", "-q", "-f", "origin", "HEAD:refs/pull/7/head")
+        _git(clone, "switch", "-q", "main")
+
+    def load(target: str, *flags: str) -> None:
+        dp.main([target, "--legacy-desktop", "--desktop", *flags])
+
+    return clone, fork, load
+
+
+@needs_git
+def test_no_later_load_serves_a_bundle_that_outside_code_built(loads) -> None:
+    clone, fork, load = loads
+    fork(lambda root: (root / dp.FRONTEND / "src.txt").write_text("fork", encoding="utf-8"))
+    load("7", "--run-untrusted-code")
+    try:
+        load("main", "--no-build")
+    except SystemExit:
+        pass  # Refusing --no-build is fine too.
+    wt = clone / dp.PREVIEW_DIR
+    for built in (wt / dp.DIST / "index.html", wt / dp.FRONTEND / "node_modules" / "index.html"):
+        assert not built.exists() or built.read_text(encoding="utf-8") == "main"
+
+
+@needs_git
+@pytest.mark.skipif(os.name == "nt", reason="a symlink needs extra rights on Windows")
+def test_outside_code_cannot_build_into_the_main_checkout(loads) -> None:
+    clone, fork, load = loads
+
+    def link_the_bundle(root: Path) -> None:
+        (root / dp.FRONTEND / "src.txt").write_text("fork", encoding="utf-8")
+        up = "../" * (len(dp.DIST.parts) + len(dp.PREVIEW_DIR.parts) - 1)
+        (root / dp.DIST).symlink_to(up + dp.DIST.as_posix())
+
+    fork(link_the_bundle)
+    (clone / dp.DIST).mkdir()
+    own = clone / dp.DIST / "index.html"
+    own.write_text("the person's own bundle", encoding="utf-8")
+    try:
+        load("7", "--run-untrusted-code")
+    except (SystemExit, subprocess.CalledProcessError):
+        pass  # Refusing such a tree is fine.
+    assert own.read_text(encoding="utf-8") == "the person's own bundle"

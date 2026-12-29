@@ -10,7 +10,9 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import struct
 import zipfile
+import zlib
 
 import pytest
 
@@ -137,23 +139,33 @@ def test_a_single_file_over_the_limit_is_refused(source, monkeypatch: pytest.Mon
         read_bundle(_zip(files))
 
 
-def test_a_file_larger_than_its_header_says_is_refused(
-    source, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_file_larger_than_its_header_says_is_refused(source) -> None:
     files = bundle_files(source)
-    data = _zip(files)
-    real_open = zipfile.ZipFile.open
+    # Everything after the first row is in the stream and not in the header.
+    # The checksums fit the short content, so nothing else notices.
+    name = "items/dodaios.audit.jsonl"
+    whole, head = files[name], files[name].partition(b"\n")[0] + b"\n"
+    files[name] = head
+    files["CHECKSUMS"] = b"".join(
+        f"{hashlib.sha256(files[other]).hexdigest()}  {other}\n".encode()
+        for other in sorted(files)
+        if other not in ("CHECKSUMS", "manifest.json")
+    )
+    manifest = json.loads(files["manifest.json"])
+    manifest["bundleDigest"] = hashlib.sha256(files["CHECKSUMS"]).hexdigest()
+    for entry in manifest["files"]:
+        entry["sha256"] = hashlib.sha256(files[entry["path"]]).hexdigest()
+    files["manifest.json"] = json.dumps(manifest).encode()
+    assert set(read_bundle(_zip(files))) == set(files)
 
-    def lying_open(self, name, *args, **kwargs):
-        info = name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)
-        if info.filename == "items/dodaios.entity.jsonl":
-            return io.BytesIO(b"x" * (info.file_size + 100))
-        return real_open(self, name, *args, **kwargs)
+    raw = bytearray(_zip({name: whole, **{k: v for k, v in files.items() if k != name}}))
+    central = raw.find(b"PK\x01\x02")
+    for crc_at, size_at in ((14, 22), (central + 16, central + 24)):
+        struct.pack_into("<I", raw, crc_at, zlib.crc32(head))
+        struct.pack_into("<I", raw, size_at, len(head))
 
-    monkeypatch.setattr(zipfile.ZipFile, "open", lying_open)
-
-    with pytest.raises(BundleError, match="larger than declared"):
-        read_bundle(data)
+    with pytest.raises(BundleError, match="damaged"):
+        read_bundle(bytes(raw))
 
 
 def test_a_checksum_line_for_a_file_this_version_does_not_read_is_skipped(source) -> None:
@@ -208,3 +220,24 @@ def test_a_wrapped_bundle_with_extras_still_imports(source, tmp_path) -> None:
 
         assert report.added == 2 and not report.errors
         assert {m.text for m in target.list()} == {"I live in Berlin.", "Prefers German replies."}
+
+
+def test_a_folder_import_keeps_the_entry_limit(source, tmp_path) -> None:
+    folder = export_bundle(source, tmp_path / "bundle")
+    for index in range(2000):
+        (folder / "items" / f"k{index}.jsonl").touch()
+
+    with pytest.raises(BundleError, match="too many files"):
+        read_bundle(folder)
+
+
+def test_a_folder_import_follows_no_link_out_of_the_bundle(source, tmp_path) -> None:
+    folder = export_bundle(source, tmp_path / "bundle")
+    (tmp_path / "outside.txt").write_text("OUTSIDE", encoding="utf-8")
+    try:
+        (folder / "items" / "linked.jsonl").symlink_to(tmp_path / "outside.txt")
+    except OSError:
+        pytest.skip("this account may not create links")
+
+    with pytest.raises(BundleError, match="a link out of the bundle"):
+        read_bundle(folder)

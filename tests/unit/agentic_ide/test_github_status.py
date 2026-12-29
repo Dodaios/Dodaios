@@ -796,6 +796,12 @@ def checkout_with_threads(tmp_path, monkeypatch):
     return repo, asked
 
 
+def test_a_push_remote_that_reads_like_an_option_is_no_remote(checkout_with_threads):
+    repo, _asked = checkout_with_threads
+    _real_git(repo, "config", "branch.claude/one.pushRemote", "--all")
+    assert status.checkout(repo, "claude/one") is None
+
+
 def test_every_thread_of_a_checkout_is_answered_from_one_read(checkout_with_threads):
     repo, asked = checkout_with_threads
     head = _real_git(repo, "rev-parse", "main")
