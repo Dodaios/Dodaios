@@ -1373,7 +1373,9 @@
     "realtime_transport_socket_unreachable": "No se pudo acceder al canal del transporte de suscripción. Reinicia la aplicación e inténtalo de nuevo.",
     "resize_hint": "Arrastra para cambiar el tamaño de la barra lateral; doble clic para restablecerlo",
     "workspace_options": "Opciones del espacio de trabajo",
-    "open_conversation_failed": "No se pudo abrir la conversación"
+    "open_conversation_failed": "No se pudo abrir la conversación",
+    "status_no_ai": "Ninguna IA conectada",
+    "status_unverified": "Sesión sin comprobar"
   },
   "provider_billing": {
     "api": "API, facturación por uso",
@@ -1456,7 +1458,12 @@
     "prompt_mode_failed": "No se pudo cambiar el modo Prompt.",
     "theme_to_light": "Cambiar al modo claro",
     "theme_to_dark": "Cambiar al modo oscuro",
-    "back_to_assistant": "Volver a {name}"
+    "back_to_assistant": "Volver a {name}",
+    "connect_title": "Conecta una IA para empezar a chatear",
+    "connect_body": "En este equipo aún no hay ninguna suscripción, clave de API ni modelo local listo.",
+    "connect_action": "Conectar una IA",
+    "unverified_title": "Dodaios no puede comprobar si {provider} tiene la sesión iniciada",
+    "unverified_body": "Envía un mensaje para probarlo o conecta otra IA."
   },
   "assistant_chat": {
     "voice_enter": "Modo voz",

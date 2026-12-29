@@ -1373,7 +1373,9 @@
     "realtime_transport_socket_unreachable": "The subscription transport channel could not be reached. Restart the app, then try again.",
     "resize_hint": "Drag to resize the sidebar — double-click to reset",
     "workspace_options": "Workspace options",
-    "open_conversation_failed": "Could not open conversation"
+    "open_conversation_failed": "Could not open conversation",
+    "status_no_ai": "No AI connected",
+    "status_unverified": "Sign-in not checked"
   },
   "provider_billing": {
     "api": "API, usage-based billing",
@@ -1456,7 +1458,12 @@
     "prompt_mode_failed": "Prompt Mode could not be switched.",
     "theme_to_light": "Switch to light mode",
     "theme_to_dark": "Switch to dark mode",
-    "back_to_assistant": "Back to {name}"
+    "back_to_assistant": "Back to {name}",
+    "connect_title": "Connect an AI to start chatting",
+    "connect_body": "No subscription, API key or local model is ready on this computer yet.",
+    "connect_action": "Connect an AI",
+    "unverified_title": "Dodaios can't check whether {provider} is signed in",
+    "unverified_body": "Send a message to try it, or connect another AI."
   },
   "assistant_chat": {
     "voice_enter": "Voice mode",
