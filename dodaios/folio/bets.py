@@ -81,6 +81,7 @@ from loguru import logger
 
 from dodaios.self_build.code import gitcmd
 
+from . import charter
 from . import investigate as inv
 from .context import BuildError, Deps
 from .record import PROPOSALS_READ
@@ -356,47 +357,8 @@ def check_case(title: Any, raw: Mapping[str, Any]) -> tuple[str, dict[str, Any],
     return name, case, check_measure(raw.get("measure"))
 
 
-#: A letter or digit of a Latin-script word: a service is named as a word of its own,
-#: never inside another ("Redistribution" names no Redis). Chinese, written without
-#: spaces, may stand right beside it.
-_WORDISH: Final[str] = r"0-9a-z_\u00c0-\u024f"
-
-
-def _mentions(line: str, name: str) -> bool:
-    folded = re.escape(name.casefold())
-    return bool(re.search(rf"(?<![{_WORDISH}]){folded}(?![{_WORDISH}])", line.casefold()))
-
-
 #: The lists of a charter that bar what they name; the other lists can allow it.
 _BARRING: Final[tuple[str, ...]] = ("limits", "not")
-#: Words that rule something out, in the interface's languages (English, German, Spanish,
-#: Portuguese; Chinese below): a line that names a service beside one of them bars it, in
-#: whichever list it stands. Input vocabulary read in the person's charter, never output.
-_RULES_OUT_WORDS: Final[frozenset[str]] = frozenset(
-    (
-        "no not never none nor neither without nothing nobody nowhere cannot avoid "
-        "avoids forbid forbids forbidden prohibit prohibits prohibited ban bans banned "
-        "exclude excludes excluded instead "
-        "nicht nie niemals kein keine keinen keinem keiner keines ohne "  # i18n-allow: input vocab
-        "statt anstatt weder verboten verbietet vermeiden nirgends "  # i18n-allow: input vocab
-        "nunca jamás sin ningún ninguna ninguno ni nada evitar evita "  # i18n-allow: input vocab
-        "prohibido prohibida prohíbe "  # i18n-allow: input vocab
-        "não nao jamais sem nenhum nenhuma nem evite "  # i18n-allow: input vocab
-        "proibido proibida proíbe"  # i18n-allow: input vocab
-    ).split()
-)
-#: Chinese writes no spaces between words: these rule out wherever they stand in a line.
-_RULES_OUT_MARKS: Final[tuple[str, ...]] = ("不", "没", "无", "無", "非", "别", "勿", "禁", "避免")
-#: "don't", "can't", "mustn't": an English negation inside a word.
-_NOT_SUFFIX: Final[re.Pattern[str]] = re.compile(r"\wn['’]t\b")
-
-
-def _rules_out(line: str) -> bool:
-    """Does this line of the charter rule something out (a "never", a "no", a "without")?"""
-    folded = line.casefold()
-    if any(word in _RULES_OUT_WORDS for word in re.findall(r"\w+", folded)):
-        return True
-    return bool(_NOT_SUFFIX.search(folded)) or any(mark in folded for mark in _RULES_OUT_MARKS)
 
 
 def charter_refusal(case: Mapping[str, Any], in_force: Mapping[str, list[str]] | None) -> str:
@@ -419,10 +381,10 @@ def charter_refusal(case: Mapping[str, Any], in_force: Mapping[str, list[str]] |
     lines = [(name, line) for name, held in in_force.items() for line in held]
     for service in services:
         for name, line in lines:
-            if _mentions(line, service) and (name in _BARRING or _rules_out(line)):
+            if charter.names(line, service) and (name in _BARRING or charter.rules_out(line)):
                 return "bet_crosses_limit"
     allowing = [line for name, line in lines if name not in _BARRING]
-    if not all(any(_mentions(line, service) for line in allowing) for service in services):
+    if not all(any(charter.names(line, service) for line in allowing) for service in services):
         return "bet_service_not_allowed"
     return ""
 
@@ -1906,8 +1868,6 @@ def _project(folio: Folio, key: str) -> Project:
 
 
 def _in_force(folio: Folio, project: str) -> dict[str, list[str]] | None:
-    from . import charter
-
     return charter.in_force(folio.store.path, project)
 
 

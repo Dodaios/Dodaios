@@ -121,6 +121,12 @@ desktop app. To turn the work down, close the pull request on GitHub.
 - **Request changes** sends your words to the coding agent.
 - **Reject** deletes the branch after one confirmation.
 
+The prototype of a feature bet is there to be looked at and is never merged: its
+review says "A prototype is never merged." instead of offering an approval, and on
+GitHub its pull request shows **Never merged**. Your next decision about the bet,
+its trial or its end, takes it on. A prototype merged on GitHub anyway ends its
+bet; take the change back in the repository.
+
 **History** keeps finished and abandoned work. **Learned** shows what your
 assistant counted about its own work: which kinds go well, which sources of ideas
 it is resting, and the lessons it gives the next coding agent.

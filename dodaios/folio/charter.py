@@ -13,7 +13,9 @@ Folio drafts them; the person confirms them (docs/folio.md, "The charter").
   are data and cannot change the rules of the call.
 * **In force.** Nothing is in force until the person confirms it at the app's
   window. :func:`in_force` is the one reading the rest of Folio may use, and it
-  answers ``None`` for everything short of a confirmation.
+  answers ``None`` for everything short of a confirmation. :func:`names` and
+  :func:`rules_out` say what one of its lines names and whether it rules
+  something out (a feature bet asks them of the services its case needs).
 * **The person's lines.** They can edit every line, remove one and add their
   own; their lines need no quote. A later draft keeps what they wrote and does
   not bring back what they removed. Every line carries the time it got its
@@ -35,6 +37,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import re
 import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -295,6 +298,51 @@ def in_force(path: Path, project: str) -> dict[str, list[str]] | None:
     if confirmed is None:
         return None
     return {section: [row["text"] for row in confirmed[section]] for section in SECTIONS}
+
+
+# ------------------------------------------------------------------ reading a line
+
+#: A letter or digit of a Latin-script word: a line names something as a word of its
+#: own, never inside another ("Redistribution" names no Redis). Chinese, written without
+#: spaces, may stand right beside it.
+_WORDISH: Final[str] = r"0-9a-z_\u00c0-\u024f"
+
+
+def names(line: str, name: str) -> bool:
+    """Does ``line`` name ``name`` as a word of its own, in any case?"""
+    folded = re.escape(name.casefold())
+    return bool(re.search(rf"(?<![{_WORDISH}]){folded}(?![{_WORDISH}])", line.casefold()))
+
+
+#: Words that rule something out, in the interface's languages (English, German, Spanish,
+#: Portuguese; Chinese below): a feature bet reads a line that names a service beside one
+#: of them as barring it, in whichever list it stands (``bets.charter_refusal``). Input
+#: vocabulary read in the person's charter, never output.
+_RULES_OUT_WORDS: Final[frozenset[str]] = frozenset(
+    (
+        "no not never none nor neither without nothing nobody nowhere cannot avoid "
+        "avoids forbid forbids forbidden prohibit prohibits prohibited ban bans banned "
+        "exclude excludes excluded instead "
+        "nicht nie niemals kein keine keinen keinem keiner keines ohne "  # i18n-allow: input vocab
+        "statt anstatt weder verboten verbietet vermeiden nirgends "  # i18n-allow: input vocab
+        "nunca jamás sin ningún ninguna ninguno ni nada evitar evita "  # i18n-allow: input vocab
+        "prohibido prohibida prohíbe "  # i18n-allow: input vocab
+        "não nao jamais sem nenhum nenhuma nem evite "  # i18n-allow: input vocab
+        "proibido proibida proíbe"  # i18n-allow: input vocab
+    ).split()
+)
+#: Chinese writes no spaces between words: these rule out wherever they stand in a line.
+_RULES_OUT_MARKS: Final[tuple[str, ...]] = ("不", "没", "无", "無", "非", "别", "勿", "禁", "避免")
+#: "don't", "can't", "mustn't": an English negation inside a word.
+_NOT_SUFFIX: Final[re.Pattern[str]] = re.compile(r"\wn['’]t\b")
+
+
+def rules_out(line: str) -> bool:
+    """Does this line of the charter rule something out (a "never", a "no", a "without")?"""
+    folded = line.casefold()
+    if any(word in _RULES_OUT_WORDS for word in re.findall(r"\w+", folded)):
+        return True
+    return bool(_NOT_SUFFIX.search(folded)) or any(mark in folded for mark in _RULES_OUT_MARKS)
 
 
 # ------------------------------------------------------------------ the files

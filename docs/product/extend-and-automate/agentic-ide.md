@@ -137,6 +137,10 @@ summary and files that you review first.
 > [!warning] **Merge now** and **Enable auto-merge** change the repository on GitHub.
 > The repository's own rules for reviews and checks still apply.
 
+The prototype of a feature bet from **Ideas & Implementation** is there to be looked
+at, never merged: its pull request shows **Never merged** instead of the merge button,
+and a merge of it is refused.
+
 ## Keep Many Chats in Order
 
 - **Pin** a chat to keep it above the projects, or set a flag on it.

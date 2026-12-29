@@ -1647,7 +1647,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-charter-reads-no-prohibition",
         "bets",
         "bets.py",
-        "(name in _BARRING or _rules_out(line))",
+        "(name in _BARRING or charter.rules_out(line))",
         "(name in _BARRING)",
         (f"{_BETS}::test_a_line_that_rules_a_service_out_is_no_yes",),
         "a line that names a service and rules something out bars it",
@@ -1655,7 +1655,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-charter-reads-no-contraction",
         "bets",
-        "bets.py",
+        "charter.py",
         "    return bool(_NOT_SUFFIX.search(folded)) or any(mark in folded for mark in "
         "_RULES_OUT_MARKS)\n",
         "    return any(mark in folded for mark in _RULES_OUT_MARKS)\n",
@@ -1665,7 +1665,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-charter-reads-no-chinese",
         "bets",
-        "bets.py",
+        "charter.py",
         "    return bool(_NOT_SUFFIX.search(folded)) or any(mark in folded for mark in "
         "_RULES_OUT_MARKS)\n",
         "    return bool(_NOT_SUFFIX.search(folded))\n",
@@ -1675,7 +1675,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-charter-names-inside-a-word",
         "bets",
-        "bets.py",
+        "charter.py",
         '    return bool(re.search(rf"(?<![{_WORDISH}]){folded}(?![{_WORDISH}])", '
         "line.casefold()))\n",
         "    return name.casefold() in line.casefold()\n",
@@ -1685,7 +1685,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-charter-chinese-neighbour",
         "bets",
-        "bets.py",
+        "charter.py",
         '_WORDISH: Final[str] = r"0-9a-z_\\u00c0-\\u024f"\n',
         '_WORDISH: Final[str] = r"\\w"\n',
         (
@@ -1698,9 +1698,9 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-one-service-allows-all",
         "bets",
         "bets.py",
-        "    if not all(any(_mentions(line, service) for line in allowing) for service "
+        "    if not all(any(charter.names(line, service) for line in allowing) for service "
         "in services):\n",
-        "    if not any(any(_mentions(line, service) for line in allowing) for service "
+        "    if not any(any(charter.names(line, service) for line in allowing) for service "
         "in services):\n",
         (f"{_BETS}::test_every_service_needs_its_yes_and_any_bar_refuses",),
         "every service needs its yes",
