@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from dodaios.agent_chat import app_tools
 from dodaios.agent_chat import service as _s
 from dodaios.agent_chat.runner_api import TurnHandle
 from dodaios.agent_chat.runner_cli.turn import app_actions_bound
@@ -81,6 +82,10 @@ class _SendState:
     approved_plan: bool = False
     # The seat the subscription probe picked; written once, by the seat phase.
     selected_runner: str | None = None
+    # The mark of whoever ordered this turn and asks first, so it gets less than its chat has
+    # (``_send_narrow``). The ``turn_started`` event keeps it: whatever goes on with the turn
+    # later reads it back (``turn_order``).
+    order: dict[str, Any] = field(default_factory=dict)
     # The reservation: written once, by the reservation phase, never rebound afterwards.
     turn_id: str = field(init=False)
     cancel: asyncio.Event = field(init=False)
@@ -483,6 +488,7 @@ class SendMixin(_HostBase):
         """
         session_id = st.session_id
         try:
+            await self._send_keep_stance(st)
             self._send_apply_read_only(st)
             if st.incoming is not None:
                 delivered = await self._send_receive_incoming(st, st.incoming)
@@ -524,10 +530,87 @@ class SendMixin(_HostBase):
             raise
         return None
 
-    def _send_apply_read_only(self, st: _SendState) -> None:
-        """Apply the caller's read-only choice; refuse a runner that cannot enforce it."""
+    async def _send_keep_stance(self, st: _SendState) -> None:
+        """Read the thread's access mode in the words of the ladder it was picked on.
+
+        A thread's runner can change by itself: with ``claude`` gone from PATH an
+        Anthropic key answers it over the API, where Claude Code's "auto" (risky
+        actions ask) is the word for full access.
+        """
+        from dodaios.agent_chat.permissions import modes_not_in_the_menu
+
+        runner = _s.session_runner(st.session)
+        if st.session.surface != "agent" or runner == "unknown":
+            return  # the other surfaces have one ladder, whoever answers
+        ladder = _s.ladder_key("agent", runner)
+        if st.session.permission_ladder == ladder:
+            return
+        picked_on = _s.mode_ladder(st.session)
+        fields = {"permission_ladder": ladder}
+        mode = st.session.permission_mode
+        if picked_on != ladder:
+            fields = _s.folded_access(st.session, ladder)
+        elif not st.session.own_mode and mode in {m.id for m in modes_not_in_the_menu(ladder)}:
+            # A thread from before this mode left the menu.
+            fields["permission_mode"] = _s.normalize_permission(ladder, mode)
+        changed = {
+            key: fields[key]
+            for key in ("permission_mode", "build_mode")
+            if key in fields and fields[key] != getattr(st.session, key)
+        }
+        before = st.session
+        st.session = self.store.update_session(st.session_id, **fields) or st.session
+        if changed:
+            await self._emit(st.session_id, _s.make_event("session_updated", changed))
+        if raised := _s.access_raised(before, st.session):
+            await self._emit(st.session_id, raised)
+
+    @staticmethod
+    def _send_narrow(st: _SendState) -> None:
+        """Give this one turn less than its chat has: Plan when the caller says so, and ``ask``
+        when an event from outside or a chat that asks started the work (``safety.bypass``). A
+        thread an agent opened runs as it stands, except for work from outside.
+        A coding CLI's own shell and file tools never meet Dodaios' gate, so there only the
+        mode holds them; the brain's calls all do."""
+        from dodaios.agent_chat.permissions import asking_mode, society_mode_supported
+        from dodaios.safety.bypass import asks_kind, handed_on, started_outside
+
         if st.read_only:
             st.session = _s.replace(st.session, permission_mode="plan")
+            return
+        runner = st.selected_runner or _s.session_runner(st.session)
+        # What the person types may pass through something an earlier run started: that run's
+        # origin is not theirs, and only a mark on the message itself counts.
+        typed = st.direct_user and st.incoming is None and not (st.author or st.background_result)
+        if _s.runs_as_it_stands(st.session) or (typed and not asks_kind()):
+            return
+        st.order = handed_on(in_chat=st.session_id)
+        if runner == "brain":
+            return
+        if st.session.surface == "agent":
+            mode = asking_mode(_s.mode_ladder(st.session), st.session.permission_mode)
+            st.session = _s.replace(st.session, permission_mode=mode)
+            return
+        if st.session.surface not in (
+            "jarvis", "society"
+        ) or st.session.permission_mode in ("plan", "read-only", "ask", "always_ask"):
+            return
+        if not society_mode_supported(runner, "ask"):
+            why = (
+                "An event from outside started this work"
+                if started_outside()
+                else "The chat this work comes from asks before it acts"
+            )
+            raise ValueError(
+                f"{why}, and this agent's model cannot ask for "
+                "an approval in a background turn, so the turn did not start. Pick a model that "
+                "can ask (Dodaios' own, Claude Code or Codex)."
+            )
+        st.session = _s.replace(st.session, permission_mode="ask")
+
+    def _send_apply_read_only(self, st: _SendState) -> None:
+        """Apply the caller's read-only choice; refuse a runner that cannot enforce it."""
+        self._send_narrow(st)
         if st.session.permission_mode in ("plan", "read-only") and st.session.surface in (
             "jarvis",
             "society",
@@ -632,7 +715,7 @@ class SendMixin(_HostBase):
             # provider cloud, or Codex on a connected computer, cannot take
             # this computer's picture: it keeps the description instead.
             runner = st.selected_runner or _s.session_runner(st.session)
-            computer_id = str(getattr(st.session, "computer_id", "") or "")
+            computer_id = await self._turn_computer(st.session)
             if plain_chat.native_images_reach(runner, computer_id):
                 found = await asyncio.to_thread(
                     plain_chat.image_paths, st.session.cwd, st.attached, limit=None
@@ -677,6 +760,16 @@ class SendMixin(_HostBase):
                 )
                 if image_context:
                     st.prompt += "\n\n" + image_context
+
+    @staticmethod
+    async def _turn_computer(session: Any) -> str:
+        """The computer or cloud the turn runs on; an agent's stands in the roster."""
+        if session.surface == "society":
+            from dodaios.society.remote import placement_for_session
+
+            placed = await placement_for_session(session)
+            return placed[0] if placed else ""
+        return str(getattr(session, "computer_id", "") or "")
 
     async def _send_screen_reference(self, st: _SendState) -> None:
         """With Screen Context on, "this" in a typed lead message is what is on screen."""
@@ -762,8 +855,7 @@ class SendMixin(_HostBase):
         """Bind a Society chat to the live roster again before its seat is taken."""
         if st.session.surface == "society":
             st.session = await self.bind_society_session(st.session_id, routine_run=st.routine_run)
-            if st.read_only:
-                st.session = _s.replace(st.session, permission_mode="plan")
+            self._send_narrow(st)
             if st.session.permission_mode in ("plan", "read-only"):
                 from dodaios.agent_chat.control import supports_restricted_turn
 
@@ -996,6 +1088,7 @@ class SendMixin(_HostBase):
                     "permission_mode": st.session.permission_mode,
                     "cwd": st.session.cwd,
                     "surface": st.session.surface,
+                    **st.order,
                 },
             ),
         )
@@ -1094,17 +1187,21 @@ class SendMixin(_HostBase):
             assistant_name=self._assistant_name(),
             bus=st.bus,
             surface=st.session.surface,
-            stance=st.session.permission_mode if st.kit.uses_stance else "",
+            # A read-only message names its stance on every surface: a restart
+            # reads it back from here, the thread's own mode does not say it.
+            stance=st.session.permission_mode if st.kit.uses_stance or st.read_only else "",
             output_language=st.output_language,
             channel_style=st.channel_style,
             goal_turn=st.native_goal,
             opened_by=_s._opened_by(st.session, st.author, st.history),
+            started_by=_s._started_by(st.session, st.author, st.history),
+            by_agent=bool(st.author) or not st.direct_user,
             control_service=self,
             on_activity_stop=st.run.bind_activity_stop,
             on_steer=lambda writer: self._set_steerer(session_id, turn_id, writer),
             on_conversation=lambda vendor: self._keep_conversation(session, vendor),
             on_remote_turn=lambda kind, state: self._note_remote_turn(
-                session_id, turn_id, kind, state
+                session_id, turn_id, kind, {**state, "stance": "plan"} if st.read_only else state
             ),
             history_start=st.history_start,
         )
@@ -1145,13 +1242,14 @@ class SendMixin(_HostBase):
             run_handle = _s.replace(run_handle, emit=_emit_with_fast_ack)
 
         async def run_attempt(active_handle: TurnHandle, run_prompt: str) -> None:
-            bridge = self._bridge_for(st.bus) if st.kit.app_actions else None
+            bridge = self._bridge_for(st.bus) if app_tools.offered(active_handle) else None
             always = self.always_allowed(session_id)
             with app_actions_bound(active_handle, st.runner, bridge, always):
                 await self._send_attempt(st, active_handle, run_prompt)
 
         try:
-            await self._send_turn_loop(st, origin, completion, run_handle, run_attempt)
+            with _s.turn_asks(st.session, st.order):
+                await self._send_turn_loop(st, origin, completion, run_handle, run_attempt)
         except asyncio.CancelledError:
             if st.run.detached:
                 # The CLI keeps working in the turn host; the next app
@@ -1293,6 +1391,7 @@ class SendMixin(_HostBase):
             span_id=st.turn_id,
             parent_span_id=cause.message_id if cause is not None else "",
             origin=turn_origin,
+            typed=not (st.background_result or st.approved_plan or st.author),
         )
 
     def _send_turn_completion(self, st: _SendState, origin: _s.ChatTurn) -> TurnCompletion | None:
@@ -1483,7 +1582,7 @@ class SendMixin(_HostBase):
             + (f"\n\n{background}" if background else ""),
             st.runner,
             identity=as_jarvis,
-            bridge=self._bridge_for(st.bus) if as_jarvis or st.kit.app_actions else None,
+            bridge=self._bridge_for(st.bus),
             always_allowed=self.always_allowed(st.session_id),
             recall_text=st.text,
         )

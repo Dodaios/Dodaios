@@ -13,10 +13,12 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-__all__ = ["RepoRef", "describe", "normalize_remote", "repo_id"]
+__all__ = ["RepoRef", "describe", "host_and_path", "normalize_remote", "repo_id"]
 
 _SCP_LIKE = re.compile(r"^(?:[\w.\-]+@)?([\w.\-]+):(?!//)(.+)$")
-_URL = re.compile(r"^[a-z][a-z0-9+.\-]*://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.+)$", re.IGNORECASE)
+_URL = re.compile(r"^[a-z][a-z0-9+.\-]*://(?:[^/]*@)?([^/:@]+)(?::\d+)?/(.+)$", re.IGNORECASE)
+#: ``<helper>::<address>``, the form git hands to a remote helper (``gcrypt::https://...``).
+_HELPER = re.compile(r"^(?:[a-z][a-z0-9+.\-]*::)+", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,26 +31,34 @@ class RepoRef:
     isolated: bool
 
 
+def host_and_path(url: str) -> tuple[str, str]:
+    """``(host, owner/name)`` of a remote address, ``("", "")`` when unreadable.
+
+    What could still hold a login (an ``@`` or a second address in the path) is
+    unreadable.
+    """
+    text = re.split(r"[?#]", _HELPER.sub("", (url or "").strip()), maxsplit=1)[0]
+    match = _URL.match(text) or _SCP_LIKE.match(text)
+    if match is None:
+        return "", ""
+    host, path = match.group(1), match.group(2)
+    path = path.strip("/")
+    if path.lower().endswith(".git"):
+        path = path[:-4]
+    # A one-letter "host" is a Windows drive (``C:/repos/x``), a local path, not a remote.
+    if len(host) < 2 or not path or "@" in path or "://" in path:
+        return "", ""
+    return host, path
+
+
 def normalize_remote(url: str) -> str:
     """``host/owner/name`` of a remote address, lower case; ``""`` when unreadable.
 
     ``git@github.com:Owner/Repo.git``, ``https://token@github.com/Owner/Repo`` and
     ``ssh://git@github.com:22/Owner/Repo.git`` all give ``github.com/owner/repo``.
     """
-    text = (url or "").strip()
-    if not text:
-        return ""
-    match = _URL.match(text) or _SCP_LIKE.match(text)
-    if match is None:
-        return ""
-    host, path = match.group(1), match.group(2)
-    path = path.strip("/")
-    if path.lower().endswith(".git"):
-        path = path[:-4]
-    # A one-letter "host" is a Windows drive (``C:/repos/x``), a local path, not a remote.
-    if len(host) < 2 or not path:
-        return ""
-    return f"{host}/{path}".lower()
+    host, path = host_and_path(url)
+    return f"{host}/{path}".lower() if host else ""
 
 
 def _git(args: list[str], folder: Path) -> str:

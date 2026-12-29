@@ -145,3 +145,20 @@ async def test_in_memory_default_still_works() -> None:
     s = ChatStore(bus=EventBus())
     await s.add_message(thread_id="t", role="user", text="ephemeral")
     assert s.get_thread("t")["messages"][0]["text"] == "ephemeral"
+
+
+async def test_a_late_answer_does_not_bring_a_deleted_chat_back(tmp_path) -> None:
+    store = ChatStore(bus=EventBus(), db_path=tmp_path / "chats.db")
+    await store.add_message(thread_id="T", role="user", text="my question")
+    assert await store.delete_thread("T")
+    # The chat bridge saves the reply when it is ready, whatever happened meanwhile.
+    await store.add_message(thread_id="T", role="assistant", text="the late answer")
+    assert store.get_thread("T") is None
+    rows = store._ensure_conn().execute("SELECT COUNT(*) FROM chat_messages").fetchone()
+    assert rows[0] == 0
+
+    await store.add_message(thread_id="T", role="user", text="written again")
+    await store.add_message(thread_id="T", role="assistant", text="answered again")
+    assert [m["text"] for m in store.get_thread("T")["messages"]] == [
+        "written again", "answered again",
+    ]  # fmt: skip

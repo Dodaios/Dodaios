@@ -609,7 +609,7 @@ def test_keyring_backend_calls_the_config_helpers_with_the_same_arguments(
     backend.delete("k3")
     backend.delete_best_effort("k4")
     assert calls == [
-        ("get", ("k1",), {"env_fallback": None}),
+        ("get", ("k1",), {"env_fallback": ""}),
         ("set", ("k2", "fake-value"), {}),
         ("delete", ("k3",), {}),
         ("delete", ("k4",), {}),

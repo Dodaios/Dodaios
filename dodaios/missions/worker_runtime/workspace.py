@@ -5,6 +5,7 @@ import logging
 import subprocess
 from pathlib import Path
 
+from dodaios.core.git_safe import passive_git
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 logger = logging.getLogger(__name__)
@@ -80,18 +81,21 @@ def materialize_worker_contract(worktree: Path, mission_id: str) -> Path:
     # within the worktree returns the absolute path to the per-worktree
     # gitdir (e.g. ``<main>/.git/worktrees/<name>/``).
     try:
+        argv, env = passive_git(worktree, ["rev-parse", "--git-dir"])
         proc = subprocess.run(  # noqa: S603 - no shell, args controlled
-            ["git", "rev-parse", "--git-dir"],
+            argv,
             cwd=str(worktree),
+            env=env,
             check=True,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             creationflags=NO_WINDOW_CREATIONFLAGS,
         )
         gitdir = Path(proc.stdout.strip())
         if not gitdir.is_absolute():
             gitdir = (worktree / gitdir).resolve()
-    except (subprocess.CalledProcessError, OSError) as exc:
+    except (subprocess.SubprocessError, OSError) as exc:
         logger.warning(
             "materialize_worker_contract: git rev-parse failed in %s: %s",
             worktree, exc,

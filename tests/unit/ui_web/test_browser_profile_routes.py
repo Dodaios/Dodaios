@@ -104,3 +104,27 @@ def test_extension_download_is_complete_and_does_not_contain_credentials(tmp_pat
         assert manifest["manifest_version"] == 3
         assert "cookies" not in manifest["permissions"]
         assert manifest["background"]["service_worker"] in archive.namelist()
+
+
+async def test_a_failed_live_view_never_names_the_debugging_address(monkeypatch):
+    """The person's own Chrome listens there without asking who connects."""
+    from fastapi import WebSocket
+
+    from dodaios.ui.web import society_browser_routes as routes
+
+    async def refuse(live, agent, send):
+        raise RuntimeError(
+            "connect_over_cdp: connect ECONNREFUSED 127.0.0.1:9222 ws://localhost:9222/devtools"
+        )
+
+    monkeypatch.setattr(routes, "_subscribe_with_progress", refuse)
+    app = FastAPI()
+
+    @app.websocket("/ws")
+    async def view(websocket: WebSocket):
+        await routes._stream_browser(websocket, None, SimpleNamespace(agent_id="scout"))
+
+    with TestClient(app).websocket_connect("/ws") as ws:
+        event = ws.receive_json()
+    assert event["kind"] == "error" and "ECONNREFUSED" in event["error"]
+    assert "9222" not in event["error"]

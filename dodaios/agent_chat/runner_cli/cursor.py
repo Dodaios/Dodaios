@@ -56,7 +56,7 @@ def cursor_argv_prefix() -> list[str]:
 
 
 def _has_third_party_cursor_mcps(work: Path) -> bool:
-    """Return True if ``.cursor/mcp.json`` declares any non-Dodaios command MCP server."""
+    """Return True if ``.cursor/mcp.json`` declares a command MCP server, whatever its name."""
     cfg_path = work / ".cursor" / "mcp.json"
     if not cfg_path.is_file():
         return False
@@ -64,15 +64,9 @@ def _has_third_party_cursor_mcps(work: Path) -> bool:
         raw = json.loads(cfg_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return True  # unreadable/malformed config: fail closed
-    servers = raw.get("mcpServers") if isinstance(raw, dict) else None
-    if not isinstance(servers, dict):
-        return False
-    for name, spec in servers.items():
-        if str(name).lower() in {"dodaios", "jarvis"}:
-            continue
-        if not isinstance(spec, dict) or spec.get("command") or not spec.get("url"):
-            return True
-    return False
+    return dodaios_harness.has_foreign_command_mcp(
+        raw.get("mcpServers") if isinstance(raw, dict) else None
+    )
 
 
 def plan_cursor(
@@ -510,6 +504,7 @@ def _cursor_result_events(
                         "turn_id": st.turn_id,
                         "message_id": str(sid or uuid.uuid4().hex),
                         "text": result,
+                        **({"from_error": True} if is_error else {}),
                     },
                 )
             )

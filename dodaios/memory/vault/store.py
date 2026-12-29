@@ -5,13 +5,18 @@ Rules the store enforces:
 
 - A memory row is never rewritten. An edit or a changed fact is a new row
   that supersedes the old one; the old one is closed with a date.
-- Forgetting purges the text everywhere (row, search index, audit log) and
-  leaves a tombstone, so an inferred write can never bring it back.
-- Secrets are refused at the door.
+- Forgetting purges the text everywhere (row, search index, audit log, the
+  memories merged into it, waiting summaries) and leaves a tombstone, so no
+  import and no inferred write can bring it back.
+- Secrets are refused at the door, and withheld from what is kept beside the
+  text (the quote behind it, names, reasons).
+- A memory on a private topic (health, religion, politics, sexuality) is
+  sensitive whatever its writer says, and never inferred.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import math
@@ -20,23 +25,35 @@ import secrets
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Concatenate, ParamSpec, TypeVar
 
+from dodaios.core.profile_vocabulary import private_topic
 from dodaios.memory.vault.models import (
     KINDS,
     ORIGINS,
     SCOPES,
     SENSITIVITIES,
+    Erased,
     Memory,
     SearchHit,
     WriteResult,
     content_hash,
+    normalize_text,
+    places,
 )
 from dodaios.rsi import params
 
 log = logging.getLogger(__name__)
+
+P = ParamSpec("P")
+T = TypeVar("T")
+
+_BUSY_TIMEOUT_MS = 5000  # what sqlite3.connect() sets
+_LOG_RETRY_S = 5.0
 
 SCHEMA_VERSION = 2
 
@@ -112,6 +129,9 @@ _CURRENT = "m.expired_at IS NULL AND (m.valid_to IS NULL OR m.valid_to > ?)"
 
 _TOKEN = re.compile(r"\w+", re.UNICODE)
 
+#: ``meta`` key: where the messages behind forgotten memories were said.
+_FORGOTTEN_PLACES = "forgotten_places"
+
 #: Order of kinds in the always-on profile block.
 _PROFILE_ORDER = ("profile", "preference", "procedural", "relationship", "project", "reference")
 
@@ -146,6 +166,28 @@ def _secret_check(text: str) -> bool:
     return contains_secret(text)
 
 
+_WITHHELD = "[withheld]"
+
+
+def _quotes(source: dict[str, Any]) -> dict[str, str]:
+    """The user's words kept beside a memory."""
+    return {key: str(source[key]) for key in ("evidence", "said") if source.get(key)}
+
+
+def _withheld(value: Any) -> Any:
+    """``value`` without the texts in it that look like a secret."""
+    if isinstance(value, str):
+        return _WITHHELD if _secret_check(value) else value
+    if isinstance(value, dict):
+        return {key: _withheld(item) for key, item in value.items()}
+    return [_withheld(item) for item in value] if isinstance(value, list) else value
+
+
+def _said_hashes(text: str) -> tuple[str, ...]:
+    """What a memory that says ``text`` can be stored as: the hash also holds the kind."""
+    return tuple(content_hash(kind, text) for kind in KINDS)
+
+
 def _clean_entities(names: Iterable[str]) -> tuple[str, ...]:
     seen: dict[str, str] = {}
     for name in names:
@@ -155,6 +197,20 @@ def _clean_entities(names: Iterable[str]) -> tuple[str, ...]:
     return tuple(seen.values())
 
 
+def _locked(
+    read: Callable[Concatenate[MemoryVault, P], T],
+) -> Callable[Concatenate[MemoryVault, P], T]:
+    """Read under the lock :meth:`MemoryVault.close` takes: a file that is closed while another
+    thread reads it takes the whole process down."""
+
+    @functools.wraps(read)
+    def under_lock(self: MemoryVault, *args: P.args, **kwargs: P.kwargs) -> T:
+        with self._lock:
+            return read(self, *args, **kwargs)
+
+    return under_lock
+
+
 class MemoryVault:
     """Read/write handle for ``vault.db``. Safe to share between threads."""
 
@@ -162,6 +218,7 @@ class MemoryVault:
         self.path = Path(path)
         self._clock = clock
         self._lock = threading.RLock()
+        self._log_retry_waits = False
         if str(path) != ":memory:":
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(path), check_same_thread=False)
@@ -170,6 +227,8 @@ class MemoryVault:
             if str(path) != ":memory:":
                 self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA foreign_keys=ON")
+            # Not every SQLite build overwrites what is deleted on its own.
+            self._db.execute("PRAGMA secure_delete=ON")
             self._db.executescript(_SCHEMA)
             self._migrate()
             self._db.execute(
@@ -195,6 +254,7 @@ class MemoryVault:
         self.close()
 
     @property
+    @_locked
     def vault_id(self) -> str:
         row = self._db.execute("SELECT value FROM meta WHERE key='vault_id'").fetchone()
         return str(row["value"])
@@ -202,6 +262,11 @@ class MemoryVault:
     def now(self) -> str:
         return self._clock()
 
+    def exclusive(self) -> AbstractContextManager[Any]:
+        """Hold off every other writer, for a read and the writes that depend on it."""
+        return self._lock
+
+    @_locked
     def get_meta(self, key: str) -> str | None:
         row = self._db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         return None if row is None else str(row["value"])
@@ -232,12 +297,18 @@ class MemoryVault:
         valid_from: str | None = None,
         valid_to: str | None = None,
         due_at: str | None = None,
+        asked: bool = True,
     ) -> WriteResult:
-        """Store one memory, or return the identical one that is already current."""
-        text = " ".join(text.split())
+        """Store one memory, or return the identical one that is already current.
+
+        ``asked`` is False when a user-origin write is the assistant's own idea:
+        then a forgotten sentence stays forgotten.
+        """
+        raw, text = text, " ".join(text.split())
         self._validate(text, kind, origin, sensitivity)
-        if _secret_check(text):
-            return WriteResult("refused", reason="looks like a secret")
+        refused = self._refusal(raw, text, origin, sensitivity)
+        if refused is not None:
+            return refused
         digest = content_hash(kind, text)
         with self._lock:
             now = self.now()
@@ -246,16 +317,25 @@ class MemoryVault:
                 # The same sentence the user marked work or private is not new.
                 existing = self._current_by_hash_any_scope(digest, now)
             if existing is not None:
-                pinned_changed = False
-                if pinned and not existing.pinned:
+                pinned_changed = pinned and not existing.pinned
+                if pinned_changed:
                     self.pin(existing.id, True)
-                    existing = self.get(existing.id)
-                    pinned_changed = True
-                return WriteResult("existing", existing, pinned_changed=pinned_changed)
-            if self._is_tombstoned(digest):
-                if origin != "user":
-                    return WriteResult("blocked", reason="the user asked to forget this")
-                self._db.execute("DELETE FROM tombstone WHERE content_hash=?", (digest,))
+                now_sensitive = (
+                    existing.sensitivity == "normal"
+                    and existing.source.get("private") is not False
+                    and (sensitivity == "sensitive" or private_topic(text))
+                )
+                if now_sensitive:
+                    self._mark_sensitive([existing.id])
+                    self._db.commit()
+                return WriteResult(
+                    "existing",
+                    self.get(existing.id),
+                    pinned_changed=pinned_changed,
+                    now_sensitive=now_sensitive,
+                )
+            if not self._may_return(text, origin, asked):
+                return WriteResult("blocked", reason="the user asked to forget this")
             if kind == "ephemeral" and valid_to is None:
                 raise ValueError("an ephemeral memory needs valid_to")
             memory = Memory(
@@ -275,7 +355,7 @@ class MemoryVault:
                 pinned=pinned,
                 due_at=due_at,
             )
-            self._insert(memory)
+            memory = self._insert(memory)
             self._audit("add", memory.id, {"kind": kind, "origin": origin})
             self._db.commit()
             return WriteResult("added", memory)
@@ -290,12 +370,19 @@ class MemoryVault:
         origin: str = "user",
         source: dict[str, Any] | None = None,
         confidence: float | None = None,
+        sensitivity: str = "normal",
         valid_from: str | None = None,
         valid_to: str | None = None,
         due_at: str | None = None,
+        asked: bool = True,
     ) -> WriteResult:
-        """Replace a memory with a newer version and close the old one."""
-        text = " ".join(text.split())
+        """Replace a memory with a newer version and close the old one.
+
+        A sensitive memory stays sensitive, whoever edits it: ``sensitivity`` can only add the
+        mark, and only :meth:`set_sensitive` takes it back. After that it adds none either:
+        the owner's word lasts until they say otherwise.
+        """
+        raw, text = text, " ".join(text.split())
         with self._lock:
             old = self.get(old_id)
             if old is None:
@@ -304,13 +391,19 @@ class MemoryVault:
             if not old.is_current(now):
                 raise ValueError(f"{old_id} is no longer current")
             new_kind = kind or old.kind
-            self._validate(text, new_kind, origin, old.sensitivity)
-            if _secret_check(text):
-                return WriteResult("refused", reason="looks like a secret")
+            source = dict(source or {})
+            if old.sensitivity == "sensitive":
+                sensitivity = "sensitive"
+            elif old.source.get("private") is False:
+                source["private"], sensitivity = False, "normal"
+            self._validate(text, new_kind, origin, sensitivity)
+            refused = self._refusal(raw, text, origin, sensitivity, source)
+            if refused is not None:
+                return refused
             digest = content_hash(new_kind, text)
             if digest == old.content_hash:
                 return WriteResult("existing", old)
-            if self._is_tombstoned(digest) and origin != "user":
+            if not self._may_return(text, origin, asked):
                 return WriteResult("blocked", reason="the user asked to forget this")
             memory = Memory(
                 id=_new_id(),
@@ -324,54 +417,129 @@ class MemoryVault:
                 valid_from=valid_from or now,
                 valid_to=valid_to,
                 supersedes_id=old.id,
-                source=dict(source or {}),
+                source=source,
                 confidence=old.confidence if confidence is None else confidence,
-                sensitivity=old.sensitivity,
+                sensitivity=sensitivity,
                 pinned=old.pinned,
                 due_at=old.due_at if due_at is None else (due_at or None),
             )
             self._close(old.id, valid_to=memory.valid_from, expired_at=now)
-            self._insert(memory)
+            memory = self._insert(memory)
             self._audit("supersede", memory.id, {"replaces": old.id, "origin": origin})
             self._db.commit()
             return WriteResult("superseded", memory)
 
-    def invalidate(self, memory_id: str, *, reason: str = "", when: str | None = None) -> bool:
-        """Mark a fact as no longer true without a replacement ("I quit that job")."""
+    def invalidate(
+        self, memory_id: str, *, reason: str = "", when: str | None = None, corrected_by: str = ""
+    ) -> bool:
+        """Mark a fact as no longer true without a replacement ("I quit that job").
+
+        ``corrected_by`` is a memory that was saved on its own and says what holds now: the
+        ended one becomes its earliest version, so its timeline and a forget reach it.
+        """
         with self._lock:
             memory = self.get(memory_id)
             now = self.now()
             if memory is None or not memory.is_current(now):
                 return False
+            versions = [m.id for m in self.history(corrected_by)]
+            if versions and memory_id not in versions:
+                self._db.execute(
+                    "UPDATE memory SET supersedes_id=? WHERE id=?", (memory_id, versions[0])
+                )
             self._close(memory_id, valid_to=when or now, expired_at=None)
             self._audit("invalidate", memory_id, {"reason": reason})
             self._db.commit()
             return True
 
     def forget(self, memory_id: str, *, reason: str = "user request") -> int:
-        """Erase a memory and every earlier and later version of it.
+        """:meth:`forget_many` for one memory; returns how many rows were erased."""
+        return len(self.forget_many([memory_id], reason=reason).memories)
 
-        Returns how many rows were erased. The text is gone from the row, the
-        search index and the audit log; a tombstone per version remains.
+    def forget_many(self, memory_ids: Iterable[str], *, reason: str = "user request") -> Erased:
+        """Erase memories with everything in :meth:`erased_with`; :meth:`restore` undoes it.
+
+        The text is gone from the row, the search index, the audit log, the quotes
+        behind other memories, the summaries that wait to become episodes and the
+        files; a tombstone per row remains.
         """
         with self._lock:
-            chain = self._chain_ids(memory_id)
-            if not chain:
-                return 0
+            memories = self.erased_with(*memory_ids)
+            if not memories:
+                return Erased()
             now = self.now()
-            for mid in chain:
-                row = self._db.execute(
-                    "SELECT content_hash FROM memory WHERE id=?", (mid,)
-                ).fetchone()
+            said_at = self.forgotten_places()
+            for memory in memories:
+                said_at |= places(memory.source)
                 self._db.execute(
                     "INSERT OR REPLACE INTO tombstone(id, content_hash, forgotten_at, reason) "
                     "VALUES (?, ?, ?, ?)",
-                    (mid, row["content_hash"], now, reason),
+                    (memory.id, content_hash(memory.kind, memory.text), now, reason),
                 )
-                self._purge(mid)
-            self._audit("forget", None, {"count": len(chain), "reason": reason})
-            self._db.commit()
-            return len(chain)
+                self._purge(memory.id)
+            quotes = self._withhold_quotes(memories)
+            self._audit("forget", None, {"count": len(memories), "reason": reason})
+            self.set_meta(_FORGOTTEN_PLACES, json.dumps(sorted(said_at)))  # commits it all
+            from dodaios.memory.vault import episodes
+
+            # What still waits would bring it back.
+            summaries = episodes.forget(self, [m.text for m in memories])
+            self._sweep_files()
+            return Erased(memories, quotes, summaries)
+
+    def erased_with(self, *memory_ids: str) -> _List[Memory]:
+        """What :meth:`forget` erases: the memory, its earlier and later versions, what the
+        tidy-up merged with it, and every other row that says the same as one of them. A
+        reminder, task or appointment that is still open stays: it only has the same words."""
+        chain = self._chain_ids(*memory_ids, merges=self._merges())
+        found = {m.id: m for m in map(self.get, chain) if m is not None}
+        hashes = sorted({h for m in found.values() for h in _said_hashes(m.text)})
+        now = self.now()
+        for start in range(0, len(hashes), 500):  # older SQLite builds take 999 values
+            part = hashes[start : start + 500]
+            rows = self._db.execute(
+                f"SELECT {_COLUMNS} FROM memory "  # noqa: S608
+                f"WHERE content_hash IN ({','.join('?' * len(part))})",
+                part,
+            )
+            for m in map(self._row_to_memory, rows.fetchall()):
+                own_matter = m.due_at or m.source.get("reminder") or m.source.get("task")
+                if not (own_matter and m.is_current(now)):
+                    found.setdefault(m.id, m)
+        return [found[i] for i in sorted(found)]
+
+    def _withhold_quotes(self, erased: _List[Memory]) -> dict[str, str]:
+        """Take the quotes that tell an erased memory off the others, and off the reasons for
+        ending them; returns the memories' own as they were."""
+        from dodaios.memory.vault.runtime import says
+
+        told = {normalize_text(m.text) for m in erased}
+        for m in erased:
+            told |= {normalize_text(q) for q in _quotes(m.source).values() if says(q, m.text)}
+        told = {text for text in told if len(text) >= 8}  # "tea" is in "steal"
+        before: dict[str, str] = {}
+        for row in self._db.execute("SELECT id, source FROM memory").fetchall():
+            source = json.loads(row["source"] or "{}")
+            quotes = {key: normalize_text(quote) for key, quote in _quotes(source).items()}
+            hit = {k: _WITHHELD for k, q in quotes.items() if any(text in q for text in told)}
+            if hit:
+                before[row["id"]] = row["source"]
+                self._set_source(row["id"], {**source, **hit})
+        ended = self._db.execute("SELECT seq, detail FROM audit WHERE action='invalidate'")
+        for row in ended.fetchall():
+            reason = normalize_text(str(json.loads(row["detail"]).get("reason") or ""))
+            if any(text in reason for text in told):
+                detail = json.dumps({"reason": _WITHHELD})
+                self._db.execute("UPDATE audit SET detail=? WHERE seq=?", (detail, row["seq"]))
+        return before
+
+    def _set_source(self, memory_id: str, source: dict[str, Any]) -> None:
+        text = json.dumps(source, ensure_ascii=False, sort_keys=True)
+        self._db.execute("UPDATE memory SET source=? WHERE id=?", (text, memory_id))
+
+    def forgotten_places(self) -> set[str]:
+        """Where the messages behind forgotten memories were said (:func:`.models.places`)."""
+        return set(json.loads(self.get_meta(_FORGOTTEN_PLACES) or "[]"))
 
     def pin(self, memory_id: str, pinned: bool = True) -> bool:
         with self._lock:
@@ -398,6 +566,31 @@ class MemoryVault:
             self._db.commit()
             return bool(cur.rowcount)
 
+    def set_sensitive(self, memory_id: str, sensitive: bool) -> bool:
+        """The owner says whether a memory is private; their word outranks the word list."""
+        with self._lock:
+            memory = self.get(memory_id)
+            if memory is None:
+                return False
+            self._set_source(memory_id, {**memory.source, "private": sensitive})
+            self._db.execute(
+                "UPDATE memory SET sensitivity=? WHERE id=?",
+                ("sensitive" if sensitive else "normal", memory_id),
+            )
+            self._audit("sensitive" if sensitive else "not_sensitive", memory_id, {})
+            self._db.commit()
+            return True
+
+    def mark_private(self, memory_id: str) -> bool:
+        """The assistant's model says a memory is private; False when the owner said it is not."""
+        with self._lock:
+            memory = self.get(memory_id)
+            if memory is None or memory.source.get("private") is False:
+                return False
+            self._mark_sensitive([memory_id])
+            self._db.commit()
+            return True
+
     def mark_used(self, memory_ids: Iterable[str]) -> None:
         ids = list(memory_ids)
         if not ids:
@@ -412,6 +605,7 @@ class MemoryVault:
 
     # -- reads -------------------------------------------------------------
 
+    @_locked
     def get(self, memory_id: str) -> Memory | None:
         row = self._db.execute(
             f"SELECT {_COLUMNS} FROM memory WHERE id=?",  # noqa: S608
@@ -419,6 +613,14 @@ class MemoryVault:
         ).fetchone()
         return self._row_to_memory(row) if row else None
 
+    @_locked
+    def saying(self, text: str) -> _List[Memory]:
+        """The current memories that say exactly ``text``, of any kind."""
+        now = self.now()
+        found = (self._current_by_hash_any_scope(h, now) for h in _said_hashes(text))
+        return [m for m in found if m is not None]
+
+    @_locked
     def list(
         self,
         *,
@@ -447,6 +649,7 @@ class MemoryVault:
             sql += f" LIMIT {int(limit)}"
         return [self._row_to_memory(r) for r in self._db.execute(sql, args)]
 
+    @_locked
     def history(self, memory_id: str) -> _List[Memory]:
         """Every version of a memory, oldest first."""
         ids = self._chain_ids(memory_id)
@@ -463,6 +666,7 @@ class MemoryVault:
 
         return sorted(found.values(), key=lambda m: (_depth(m.id), m.recorded_at, m.id))
 
+    @_locked
     def about(self, entity: str, *, include_closed: bool = True) -> _List[Memory]:
         """Every memory that names an entity, oldest first ("where did I live before?")."""
         rows = self._db.execute(
@@ -478,6 +682,7 @@ class MemoryVault:
         now = self.now()
         return [m for m in memories if m.is_current(now)]
 
+    @_locked
     def entities(self) -> _List[dict[str, Any]]:
         rows = self._db.execute(
             "SELECT e.id, e.name, e.created_at, COUNT(me.memory_id) AS uses FROM entity e "
@@ -485,6 +690,7 @@ class MemoryVault:
         )
         return [dict(r) for r in rows]
 
+    @_locked
     def search(
         self,
         query: str,
@@ -613,6 +819,7 @@ class MemoryVault:
             lines.extend(f"- {m.text}" for m in memories)
         return "\n".join(lines)
 
+    @_locked
     def stats(self) -> dict[str, Any]:
         now = self.now()
         by_kind = {
@@ -632,6 +839,7 @@ class MemoryVault:
             "entities": self._db.execute("SELECT COUNT(*) FROM entity").fetchone()[0],
         }
 
+    @_locked
     def end_reason(self, memory_id: str) -> str | None:
         """Why a memory was ended without a replacement (its last ``invalidate``), else None."""
         row = self._db.execute(
@@ -647,6 +855,7 @@ class MemoryVault:
             return ""
         return str(detail.get("reason") or "") if isinstance(detail, dict) else ""
 
+    @_locked
     def audit_log(self, *, limit: int | None = None) -> _List[dict[str, Any]]:
         sql = "SELECT seq, at, action, memory_id, detail FROM audit ORDER BY seq"
         if limit:
@@ -656,6 +865,7 @@ class MemoryVault:
             r["detail"] = json.loads(r["detail"] or "{}")
         return rows
 
+    @_locked
     def tombstones(self) -> _List[dict[str, Any]]:
         return [
             dict(r)
@@ -665,6 +875,7 @@ class MemoryVault:
             )
         ]
 
+    @_locked
     def upcoming(self, *, days: int = 14) -> _List[Memory]:
         """Current memories that fall due within ``days`` (overdue ones first)."""
         now = self.now()
@@ -713,6 +924,15 @@ class MemoryVault:
             "CREATE INDEX IF NOT EXISTS memory_active_kind "
             "ON memory(expired_at, kind, recorded_at)"
         )
+        if self.get_meta("private_topics_marked") is None:
+            # Once: earlier versions learned a private topic nobody had asked to keep. What
+            # the owner said or pinned stays as it is; they can mark it on the Memory page.
+            rows = self._db.execute(
+                "SELECT id, text FROM memory "
+                "WHERE sensitivity='normal' AND origin='inferred' AND pinned=0"
+            )
+            self._mark_sensitive([r["id"] for r in rows.fetchall() if private_topic(r["text"])])
+            self._db.execute("INSERT INTO meta(key, value) VALUES ('private_topics_marked', '1')")
         self._db.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -735,26 +955,37 @@ class MemoryVault:
         ).fetchone()
         return row is not None
 
-    def insert_imported(self, memory: Memory) -> bool:
-        """Insert a memory exactly as exported. False if it is known or forgotten."""
+    def insert_imported(self, memory: Memory, forgotten: Iterable[str]) -> bool:
+        """Insert a memory as exported. False if it is known, a secret or forgotten.
+
+        ``forgotten`` are the content hashes of what was forgotten here before
+        the import: a bundle that holds a sentence and an old tombstone of it
+        was exported after the user had saved it again.
+        """
         with self._lock:
             if self.has(memory.id) or self._is_tombstoned_id(memory.id):
                 return False
             self._validate(memory.text, memory.kind, memory.origin, memory.sensitivity)
-            if _secret_check(memory.text):
+            gone = not set(_said_hashes(memory.text)).isdisjoint(forgotten)
+            if gone or _secret_check(memory.text):
                 return False
-            self._insert(memory)
+            self._insert(replace(memory, content_hash=content_hash(memory.kind, memory.text)))
             self._audit("import", memory.id, {"kind": memory.kind})
             self._db.commit()
             return True
 
-    def restore(self, memories: Iterable[Memory]) -> int:
+    def restore(self, erased: Erased | Iterable[Memory]) -> int:
         """Bring back versions that were just forgotten (the short undo window).
 
         Lifts the tombstone of each version and inserts it as it was, links
-        included. Versions that exist again in the meantime are skipped.
-        Returns how many came back.
+        included. Versions that exist again in the meantime are skipped. The
+        quotes and summaries that named them come back too. Returns how many
+        memories came back.
         """
+        from dodaios.memory.vault import episodes
+
+        beside = erased if isinstance(erased, Erased) else Erased()
+        memories = erased.memories if isinstance(erased, Erased) else erased
         brought = 0
         with self._lock:
             for memory in memories:
@@ -764,17 +995,19 @@ class MemoryVault:
                 self._insert(memory)
                 brought += 1
             if brought:
+                for memory_id, source in beside.quotes.items():
+                    self._set_source(memory_id, json.loads(source))
+                episodes.bring_back(self, beside.summaries)
                 self._audit("restore", None, {"count": brought})
                 self._db.commit()
         return brought
 
     def apply_tombstone(self, memory_id: str, digest: str, forgotten_at: str, reason: str) -> None:
         with self._lock:
-            if self.has(memory_id):
-                self._purge(memory_id)
-            for row in self._db.execute(
-                "SELECT id FROM memory WHERE content_hash=?", (digest,)
-            ).fetchall():
+            gone = self._db.execute(
+                "SELECT id FROM memory WHERE id=? OR content_hash=?", (memory_id, digest)
+            ).fetchall()
+            for row in gone:
                 self._purge(row["id"])
             # A deletion another tool recorded can arrive without its content
             # hash. It gets the hash from the first bundle that knows it;
@@ -787,6 +1020,8 @@ class MemoryVault:
                 (memory_id, digest, forgotten_at, reason),
             )
             self._db.commit()
+            if gone:
+                self._sweep_files()
 
     # -- internals ---------------------------------------------------------
 
@@ -802,7 +1037,37 @@ class MemoryVault:
         if sensitivity not in SENSITIVITIES:
             raise ValueError(f"unknown sensitivity {sensitivity!r}")
 
-    def _insert(self, m: Memory) -> None:
+    def _refusal(
+        self,
+        raw: str,
+        text: str,
+        origin: str,
+        sensitivity: str,
+        source: dict[str, Any] | None = None,
+    ) -> WriteResult | None:
+        """Why this text is not stored. Both spellings count: a header is known by its line."""
+        if _secret_check(raw) or _secret_check(text):
+            return WriteResult("refused", reason="looks like a secret")
+        # An inferred write says "sensitive" when the user did ask (vault.reconcile).
+        settled = (source or {}).get("private") is False
+        if origin == "inferred" and sensitivity == "normal" and not settled and private_topic(text):
+            return WriteResult("refused", reason="a private topic the user did not ask to keep")
+        return None
+
+    def _insert(self, m: Memory) -> Memory:
+        """Write one row the way it may be kept; returns what was stored."""
+        told = m.source.get("private") is not False and private_topic(m.text)
+        sensitive = m.sensitivity == "sensitive" or told
+        source = _withheld(m.source)
+        for key, quote in _quotes(source).items():
+            if not sensitive and private_topic(quote):
+                source[key] = _WITHHELD
+        m = replace(
+            m,
+            entities=tuple(name for name in m.entities if not _secret_check(name)),
+            source=source,
+            sensitivity="sensitive" if sensitive else "normal",
+        )
         self._db.execute(
             f"INSERT INTO memory({_COLUMNS}) VALUES ({','.join('?' * 18)})",  # noqa: S608
             (
@@ -845,6 +1110,12 @@ class MemoryVault:
                 "INSERT OR IGNORE INTO memory_entity(memory_id, entity_id) VALUES (?, ?)",
                 (m.id, entity_id),
             )
+        return m
+
+    def _mark_sensitive(self, memory_ids: Iterable[str]) -> None:
+        for memory_id in memory_ids:
+            self._db.execute("UPDATE memory SET sensitivity='sensitive' WHERE id=?", (memory_id,))
+            self._audit("sensitive", memory_id, {})
 
     def _close(self, memory_id: str, *, valid_to: str | None, expired_at: str | None) -> None:
         self._db.execute(
@@ -863,11 +1134,62 @@ class MemoryVault:
         # Rows that pointed at a forgotten version keep pointing at nothing.
         self._db.execute("UPDATE memory SET supersedes_id=NULL WHERE supersedes_id=?", (memory_id,))
 
-    def _chain_ids(self, memory_id: str) -> _List[str]:
-        if not self.has(memory_id):
-            return []
-        seen = {memory_id}
-        frontier = [memory_id]
+    def _sweep_files(self, waited_s: float = 0.0) -> None:
+        """Take purged text out of the files: the index keeps the words of a deleted row until
+        its segments are merged, and the write-ahead log keeps every page until it is emptied.
+
+        Somebody else who uses the file can hold that up. Nobody waits for them; it is tried
+        again until the log is empty or the vault is closed.
+        """
+        with self._lock:
+            try:
+                self._db.execute("PRAGMA busy_timeout=0")
+                self._db.execute("INSERT INTO memory_fts(memory_fts) VALUES ('optimize')")
+                self._db.commit()
+                busy = self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+            except sqlite3.OperationalError:  # another writer, or a read of this vault
+                self._db.rollback()
+                busy = 1
+            except sqlite3.ProgrammingError:  # closed meanwhile
+                return
+            self._db.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
+            if waited_s:  # this was the retry
+                self._log_retry_waits = False
+            if not busy or self._log_retry_waits:
+                return
+            self._log_retry_waits = True
+        log.info("memory vault: the file is in use; erased text leaves it a little later")
+        wait_s = min(max(2 * waited_s, _LOG_RETRY_S), 300.0)
+        again = threading.Timer(wait_s, self._sweep_files, (wait_s,))
+        again.daemon = True
+        again.start()
+
+    def _merges(self) -> dict[str, set[str]]:
+        """Which memories the tidy-up merged with each other, both ways."""
+        links: dict[str, set[str]] = {}
+        pairs: _List[tuple[str, str]] = []
+        for row in self._db.execute(
+            "SELECT memory_id, detail FROM audit "
+            "WHERE action='invalidate' AND detail LIKE '%\"merged into %'"
+        ):
+            reason = str(json.loads(row["detail"]).get("reason") or "")
+            pairs.append((str(row["memory_id"] or ""), reason.removeprefix("merged into ")))
+        for row in self._db.execute(
+            "SELECT id, source FROM memory WHERE source LIKE '%\"merged\"%'"
+        ):
+            merged = json.loads(row["source"] or "{}").get("merged") or []
+            pairs += [(str(other), row["id"]) for other in merged]
+        for one, other in pairs:
+            links.setdefault(one, set()).add(other)
+            links.setdefault(other, set()).add(one)
+        return links
+
+    def _chain_ids(
+        self, *memory_ids: str, merges: dict[str, set[str]] | None = None
+    ) -> _List[str]:
+        """The memories with their earlier and later versions, over ``merges`` as well."""
+        seen = {mid for mid in memory_ids if self.has(mid)}
+        frontier = _List(seen)
         while frontier:
             mid = frontier.pop()
             row = self._db.execute("SELECT supersedes_id FROM memory WHERE id=?", (mid,)).fetchone()
@@ -876,6 +1198,7 @@ class MemoryVault:
                 r["id"]
                 for r in self._db.execute("SELECT id FROM memory WHERE supersedes_id=?", (mid,))
             ]
+            linked += [other for other in (merges or {}).get(mid, ()) if self.has(other)]
             for other in linked:
                 if other not in seen:
                     seen.add(other)
@@ -898,11 +1221,23 @@ class MemoryVault:
         ).fetchone()
         return self._row_to_memory(row) if row else None
 
-    def _is_tombstoned(self, digest: str) -> bool:
-        return (
-            self._db.execute("SELECT 1 FROM tombstone WHERE content_hash=?", (digest,)).fetchone()
-            is not None
-        )
+    def _may_return(self, text: str, origin: str, asked: bool) -> bool:
+        """False when the user had ``text`` forgotten, under any kind, and did not ask for it now.
+
+        Asking for it again lifts every tombstone of the sentence.
+        """
+        hashes = _said_hashes(text)
+        holes = ",".join("?" * len(hashes))
+        found = self._db.execute(
+            f"SELECT 1 FROM tombstone WHERE content_hash IN ({holes})",  # noqa: S608
+            hashes,
+        ).fetchone()
+        if found is None:
+            return True
+        if origin != "user" or not asked:
+            return False
+        self._db.execute(f"DELETE FROM tombstone WHERE content_hash IN ({holes})", hashes)  # noqa: S608
+        return True
 
     def _is_tombstoned_id(self, memory_id: str) -> bool:
         return (
@@ -913,7 +1248,7 @@ class MemoryVault:
     def _audit(self, action: str, memory_id: str | None, detail: dict[str, Any]) -> None:
         self._db.execute(
             "INSERT INTO audit(at, action, memory_id, detail) VALUES (?, ?, ?, ?)",
-            (self.now(), action, memory_id, json.dumps(detail, ensure_ascii=False)),
+            (self.now(), action, memory_id, json.dumps(_withheld(detail), ensure_ascii=False)),
         )
 
     def _row_to_memory(self, row: sqlite3.Row) -> Memory:

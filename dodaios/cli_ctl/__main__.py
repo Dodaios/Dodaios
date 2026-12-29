@@ -8,6 +8,7 @@ import sys
 from typing import Any
 
 import click
+import httpx
 import typer
 from typer.core import TyperGroup
 
@@ -118,12 +119,18 @@ def as_json() -> bool:
 
 def make_client(url: str | None = None, key: str | None = None) -> JarvisClient:
     """Build a client from explicit overrides, the ``--url`` / ``--key`` global
-    options, or the resolved profile (env / config / live session / local key)."""
+    options, or the resolved profile (env / config / live session / local key).
+    Without ``--key`` another ``--url`` gets only the key that belongs to it."""
     prof = _config.resolve_profile()
-    return JarvisClient(
-        base_url=url or STATE.get("url") or prof.base_url,  # type: ignore[arg-type]
-        control_key=key or STATE.get("key") or prof.control_key,  # type: ignore[arg-type]
-    )
+    target = str(url or STATE.get("url") or "")
+    known = _config.key_for(target) if target else prof.control_key
+    try:
+        return JarvisClient(
+            base_url=target or prof.base_url,
+            control_key=key or STATE.get("key") or known,  # type: ignore[arg-type]
+        )
+    except httpx.InvalidURL as exc:
+        raise typer.BadParameter(str(exc)) from None
 
 
 @app.command()
@@ -241,15 +248,17 @@ def build_root_command(argv: list[str] | None = None) -> click.Group:
         # Construction must not read STATE: it may still describe a previous
         # invocation in an embedded CLI or CliRunner process. The real root
         # callback will set STATE later for actual command execution.
-        profile = _config.resolve_profile()
         url_option, key_option = options.get("url"), options.get("key")
         selected_url = (
-            url_option if isinstance(url_option, str) and url_option else profile.base_url
-        )
-        selected_key = (
-            key_option if isinstance(key_option, str) and key_option else profile.control_key
+            url_option if isinstance(url_option, str) and url_option
+            else _config.default_base_url()
         )
         if wants_api:
+            # Only here: reading the credential store takes longer than most commands.
+            selected_key = (
+                key_option if isinstance(key_option, str) and key_option
+                else _config.key_for(selected_url)
+            )
             with JarvisClient(base_url=selected_url, control_key=selected_key) as client:
                 spec = openapi_cache.load_spec(client)
         else:

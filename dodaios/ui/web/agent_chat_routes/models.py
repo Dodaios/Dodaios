@@ -45,7 +45,8 @@ class CreateSessionBody(BaseModel):
     #: The coding CLI's speed tier ("" = standard; dodaios/agent_chat/speed.py).
     speed: str = Field(default="", max_length=32)
     cwd: str | None = None
-    #: "" = the runner's default mode (dodaios/agent_chat/permissions.py).
+    #: "" = the runner's default mode (dodaios/agent_chat/permissions.py). A coding thread that an
+    #: agent opens has the CLI's own default (dodaios/agent_own_mode.py); only its "plan" counts.
     permission_mode: str = ""
     #: With ``permission_mode`` "plan": the mode the permission pill shows,
     #: which the session goes back to once its plan is approved.

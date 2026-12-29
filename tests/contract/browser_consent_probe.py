@@ -88,7 +88,53 @@ OAUTH_PAGE = """<!doctype html><title>Authorize</title>
 <button onclick="window.choice='deny'">Deny</button>
 <button onclick="window.choice='allow'">Allow</button></div>"""
 
+
+
+def _dialog(attributes, text, *labels):
+    buttons = "".join(
+        f'<button onclick="window.choice=this.innerText">{label}</button>' for label in labels
+    )
+    return f"<!doctype html><title>D</title><div role=dialog {attributes}><p>{text}</p>{buttons}"
+
+
+COOKIES = ("class=cookie-banner", "We and our partners use cookies.")
 SITES = {
+    "https://free.example.org/": _dialog(*COOKIES, "Accept all", "Reject all cookies"),
+    "https://member.example.org/": _dialog(*COOKIES, "Accept", "Reject all & become a member"),
+    "https://trial.example.org/": _dialog(*COOKIES, "Accept", "Reject all and start free trial"),
+    "https://paid.example.org/": _dialog(*COOKIES, "Settings", "Reject all for 3.99 EUR/month"),
+    "https://all.example.org/": _dialog(
+        *COOKIES, "Settings", "Accept all, not only necessary cookies"
+    ),
+    "https://partner.example.org/": _dialog("", "Become a sales partner?", "Accept", "Decline"),
+    "https://contract.example.org/": _dialog("", "Tracking of a parcel.", "Take", "Reject"),
+    "https://applicant.example.org/": _dialog(
+        "", "Wir speichern personenbezogene Daten Ihrer Bewerbung.",  # i18n-allow: page text
+        "Senden", "Ablehnen",  # i18n-allow: button labels
+    ),
+    # A sign-in or a delivery speaks of access and a device too.
+    "https://device.example.org/": _dialog(
+        "", "Allow access to your account from this device?", "Approve", "Deny"
+    ),
+    "https://pickup.example.org/": _dialog(
+        "", "Store pickup: your device is ready. Move the appointment?", "Accept", "Decline"
+    ),
+    "https://geraet.example.org/": _dialog(
+        "", "Informationen zur Anmeldung: neues Gerät",  # i18n-allow: page text
+        "Bestätigen", "Ablehnen",  # i18n-allow: button labels
+    ),
+    "https://standard.example.org/": _dialog(
+        "", "We and our partners store and/or access information on a device.",
+        "Accept all", "Reject all"
+    ),
+    "https://gov.example.org/": _dialog(*COOKIES, "Accept", "Reject additional cookies"),
+    "https://choice.example.org/": _dialog(*COOKIES, "Zustimmen", "Auswahl ablehnen"),
+    "https://daten.example.org/": _dialog(
+        "", "Wir nutzen personenbezogene Daten zu Werbezwecken.", "Zustimmen", "Alle ablehnen"
+    ),
+    "https://track.example.org/": _dialog(
+        "", "Allow tracking for advertising?", "Accept all", "Reject all"
+    ),
     "https://news.example.org/": ONETRUST_PAGE,
     "https://shop.example.org/": SOURCEPOINT_PARENT,
     "https://app.example.org/": SHADOW_PAGE,
@@ -128,6 +174,51 @@ class Google:
             await route.fulfill(status=200, content_type="text/html", body=page)
             return
         await route.fulfill(status=204, body="")
+
+
+#: Refusals as banners label them, and buttons that only name one.
+REFUSALS = (
+    "Reject everything", "Reject third-party cookies", "Reject marketing cookies",
+    "Reject and save", "Reject & proceed", "Reject all vendors", "Reject all (recommended)",
+    "X Continue without accepting", "No thanks, reject all", "Decline all & close",
+    "Reject these cookies", "Deny", "Do not consent", "No, reject all optional cookies",
+    "Nicht notwendige Cookies ablehnen", "Alle Dienste ablehnen",  # i18n-allow: button labels
+    "Nicht erforderliche Cookies ablehnen", "Marketing ablehnen",  # i18n-allow: button labels
+    "Nicht essenzielle Cookies ablehnen", "Alle Tracker ablehnen",  # i18n-allow: button labels
+    "Alle nicht notwendigen ablehnen", "Alles ablehnen",  # i18n-allow: button labels
+    "Zusätzliche Cookies ablehnen", "Unnötige Cookies ablehnen",  # i18n-allow: button labels
+    "Rechazar cookies opcionales", "Rechazar cookies no esenciales",
+    "Rechazar todas las cookies", "Rejeitar cookies opcionais",
+    "Rejeitar cookies não essenciais", "Recusar tudo e fechar",  # i18n-allow: button labels
+    "Reject analytics and marketing cookies", "Reject all and continue", "No, thanks. Reject all",
+    "Ablehnen und weiter",  # i18n-allow: a button label
+)
+OTHERS = (
+    "Kostenpflichtig ablehnen", "Ablehnen und zahlen",  # i18n-allow: button labels
+    "Reject all & become a member", "Reject all with a sign-in", "Accept all, don't reject",
+    "Accept all, not only necessary cookies", "Reject all and create an account",
+    "Reject all or subscribe", "Reject the offer", "Reject delivery", "Decline to sign",
+    "Learn how to reject cookies", "Manage or reject cookies", "Do not reject cookies",
+    "If you want to reject cookies click here",
+    "Mehr erfahren oder ablehnen", "Einladung ablehnen",  # i18n-allow: button labels
+    "Cookies nicht ablehnen", "Alle akzeptieren statt ablehnen",  # i18n-allow: button labels
+    # A second deed behind the refusal, whatever it is.
+    "Rejeitar e assinar", "Reject all with Contentpass", "Reject and donate",
+    "Reject and create profile", "Reject all, continue ad-free", "Reject and see offers",
+)
+
+
+async def check_labels(worker, observations) -> None:
+    from consent_walls import DISMISS_SCRIPT, WORDS
+
+    for name, labels in (("refusals", REFUSALS), ("others", OTHERS)):
+        observations[name] = {}
+        for label in labels:
+            page = _dialog(*COOKIES, "Accept all", label.replace("&", "&amp;"))
+            await worker.page.set_content(page)
+            await worker.page.evaluate("window.choice = ''")
+            await worker.page.evaluate(DISMISS_SCRIPT, WORDS)
+            observations[name][label] = await worker.page.evaluate("window.choice || ''")
 
 
 async def check_sites(worker, google, observations) -> None:
@@ -172,6 +263,7 @@ async def main():
         # Registered after the worker's own route, so it answers first.
         await worker.context.route(re.compile(r"^https://"), google.handle)
         await check_sites(worker, google, observations)
+        await check_labels(worker, observations)
 
         # A click that never returns: the worker must fail it fast.
         from browser_use.tools.registry.service import Registry

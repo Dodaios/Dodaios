@@ -292,10 +292,14 @@ export function useDictation() {
   }, []);
 
   const clearHistory = useCallback(async () => {
-    await unwrap(await fetch("/api/dictation/history", { method: "DELETE" }));
-    setEntries([]);
-    await refetchStats();
-  }, [refetchStats]);
+    try {
+      await unwrap(await fetch("/api/dictation/history", { method: "DELETE" }));
+      setEntries([]);
+    } finally {
+      // Also after a failure: show what is really left.
+      await Promise.all([refetchHistory(), refetchStats()]);
+    }
+  }, [refetchHistory, refetchStats]);
 
   /**
    * Copies one entry's delivered text (falling back to the raw transcript).

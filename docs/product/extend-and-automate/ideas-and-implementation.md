@@ -192,7 +192,7 @@ Select **Build it** if you want to see a whole run, or **Discard** to end the te
 | **Nothing can run here.** | The folder is not a Git repository, or it has no commit yet | Set up Git in the folder and make a first commit |
 | An approved proposal does not start | Another build is running, everything is paused, or no coding agent is free on its plan | Wait for the build, select **Resume**, or check the sign-in under **Settings > API Keys > Agents** |
 | **Research is waiting for free capacity.** | You or a build are using the same subscription | Nothing to do; it continues by itself |
-| A merge is refused | Your repository asks for a review or a passing check, or your folder has open changes | Read the reason in the journal and settle that first |
+| A merge is refused | Your repository asks for a review or a passing check, your folder has open changes, nothing has tested the change, or the local branch has commits that the page did not show | Read the reason in the journal and settle that first; look at an untested change and merge it yourself |
 
 ## Next Steps
 

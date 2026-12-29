@@ -39,10 +39,23 @@ from dodaios.core.events import (
     WorkflowCompleted,
 )
 from dodaios.core.misfire import is_missed, late_by_s
-from dodaios.core.protocols import RoutineDeferred, current_trigger_path
+from dodaios.core.protocols import (
+    RoutineDeferred,
+    current_started_by_user,
+    current_trigger_path,
+)
+from dodaios.core.trigger_context import (
+    AFTER_ASKING,
+    BY_HAND,
+    FROM_OUTSIDE,
+    current_from_outside,
+    current_run_asks,
+)
+from dodaios.safety.bypass import as_ordered, asks_first, asks_kind, started_outside
 from dodaios.safety.stop_hold import StopHold, stop_holds
 from dodaios.tasks.event_catalog import EXCLUDED_EVENT_NAMES
 from dodaios.tasks.hook_events import RoutineEventReceived
+from dodaios.tasks.hook_inbox import MAX_LINEAGE
 from dodaios.tasks.schema import PAUSABLE_TRIGGER_TYPES, TERMINAL_STATES, TaskSpec
 
 if TYPE_CHECKING:
@@ -276,7 +289,12 @@ class TaskScheduler:
             raise ValueError("This routine does not accept that invocation mode")
         if mode == "form":
             validate_form(spec.trigger.source, payload)
-        return await self.receive_hook(task_id, payload, delivery_id, source="source")
+        # Handed in by the person, in the app or in a chat: the lineage says so. A program that
+        # calls over MCP hands it in as an event from outside does.
+        lineage = FROM_OUTSIDE if mode == "mcp" else _asks_on() or BY_HAND
+        return await self.receive_hook(
+            task_id, payload, delivery_id, source="source", lineage=(lineage,)
+        )
 
     async def _chain_event(self, event: Event) -> None:
         if isinstance(event, (TaskCompleted, TaskFailed, TaskScheduled)):
@@ -331,7 +349,8 @@ class TaskScheduler:
         for task_id in targets:
             try:
                 status = await self.receive_hook(
-                    task_id, payload, str(event.trace_id), source="source", lineage=path
+                    task_id, payload, str(event.trace_id), source="source",
+                    lineage=_marked(path, event),
                 )
             except ValueError:  # The source is marked blocked with payload_invalid below.
                 status = "payload_invalid"
@@ -347,7 +366,12 @@ class TaskScheduler:
         source: str = "webhook",
         lineage: tuple[str, ...] = (),
     ) -> str:
-        """Persist an authenticated delivery; the scheduler owns its execution."""
+        """Persist an authenticated delivery; the scheduler owns its execution.
+
+        ``lineage``: what led here inside the app. A delivery without one, or whose lineage
+        begins with :data:`FROM_OUTSIDE`, was started from outside; one that begins with
+        :data:`AFTER_ASKING` by work that asks.
+        """
         if self._runner is None:
             return "unavailable"
         spec = await self._store.get_spec(task_id)
@@ -420,7 +444,7 @@ class TaskScheduler:
                 {
                     "hook_payload": row["payload_json"],
                     "hook_delivery_id": delivery,
-                    "__trigger_path": json.loads(row.get("lineage_json") or "[]"),
+                    **_led_here(row),
                 },
             )
             current = await self._store.get(tid)
@@ -516,7 +540,8 @@ class TaskScheduler:
         restore_state: str | None,
         *, allow_paused: bool = False,
     ) -> None:
-        await self._safe_run(task_id, None, allow_paused=allow_paused)
+        # Not the webhook or event the task waits for: whoever asked for it starts this run.
+        await self._safe_run(task_id, {FROM_OUTSIDE: _from_outside()}, allow_paused=allow_paused)
         if restore_state is None:
             return
         # The runner leaves a recurring task as `scheduled` (or `failed`);
@@ -776,11 +801,20 @@ class TaskScheduler:
             return
         # Snapshot the event's flat fields once — handed to the runner as the
         # ``trigger_event`` template context ({result_uri}, {status}, ...).
-        event_ctx = _event_to_dict(event)
+        mark = _asks_on(event)
+        event_ctx = {**_event_to_dict(event), FROM_OUTSIDE: mark == FROM_OUTSIDE}
+        event_ctx[AFTER_ASKING] = mark == AFTER_ASKING
         # Copy, so the runner loop is allowed to modify the set.
         for tid in list(task_ids):
             if getattr(event, "task_id", None) == tid:
                 continue  # A routine must not recursively trigger on its own lifecycle.
+            lineage = current_trigger_path.get()
+            if "task:" + tid in lineage or len(lineage) >= MAX_LINEAGE:
+                # Nor through another one: the rule the hook inbox applies to a delivery.
+                await self._store.append_step(
+                    tid, "log", {"event": "event_skipped", "reason": "cycle"}
+                )
+                continue
             # Filter-match here first — this avoids a runner launch for
             # events that obviously don't match.
             spec = await self._store.get_spec(tid)
@@ -1097,9 +1131,15 @@ class TaskScheduler:
         if self._runner is None:
             log.warning("TaskScheduler.run: no runner attached, task %s falls through", task_id)
             return
-        task = asyncio.create_task(
-            self._safe_run(task_id, trigger_event), name=f"task-runner-{task_id}"
-        )
+
+        async def unattended() -> None:
+            # The event may come from a run the person started; this one they did not. Nor
+            # does it ask because that run does: its own tags say so (``TaskRunner``).
+            current_started_by_user.set(False)
+            with as_ordered():
+                await self._safe_run(task_id, trigger_event)
+
+        task = asyncio.create_task(unattended(), name=f"task-runner-{task_id}")
         self._runner_tasks.add(task)
         task.add_done_callback(self._runner_tasks.discard)
 
@@ -1126,6 +1166,8 @@ class TaskScheduler:
         self._running_tokens[task_id] = token
         path = tuple((trigger_event or {}).get("__trigger_path") or current_trigger_path.get())
         context_token = current_trigger_path.set(path + ("task:" + task_id,))
+        outside_token = current_from_outside.set(False)  # each run says itself (``TaskRunner``)
+        asks_token = current_run_asks.set(False)
         try:
             if task_id in self._autonomous_ids:
                 row = await self._store.get(task_id)
@@ -1134,17 +1176,20 @@ class TaskScheduler:
                     return
             if await self._owner_retired(task_id):
                 return
-            await self._runner.run(  # type: ignore[union-attr]
-                task_id,
-                token,
-                trigger_event=trigger_event,
-            )
+            with asks_first((trigger_event or {}).get(AFTER_ASKING)):
+                await self._runner.run(  # type: ignore[union-attr]
+                    task_id,
+                    token,
+                    trigger_event=trigger_event,
+                )
         except RoutineDeferred:
             raise
         except Exception as exc:  # noqa: BLE001
             log.exception("TaskRunner crashed task=%s: %s", task_id, exc)
         finally:
             self._running_tokens.pop(task_id, None)
+            current_run_asks.reset(asks_token)
+            current_from_outside.reset(outside_token)
             current_trigger_path.reset(context_token)
             if task_id in self._park_after_run:
                 await self._settle_parked(task_id)
@@ -1206,6 +1251,38 @@ def next_every_due_ns(spec: TaskSpec, now_ns: int) -> int:
 
 # Upper bound on the fire-once dedup map; oldest half is dropped on overflow.
 _DEDUP_CAP = 4096
+
+
+def _from_outside(event: Event | None = None) -> bool:
+    """Whether what happens here was started from outside: by a message somebody else wrote in
+    a channel, or by work an event from outside started. An event of the app itself (a mission
+    is done, a routine ran) belongs to whoever started that work."""
+    return started_outside() or str(getattr(event, "source_layer", "")).startswith("channel.")
+
+
+def _asks_on(event: Event | None = None) -> str:
+    """Why what ``event`` starts next asks: :data:`FROM_OUTSIDE`, :data:`AFTER_ASKING` behind
+    work that asks (``safety.bypass``), whose words the next routine would else act on unasked,
+    or ``""``."""
+    if _from_outside(event):
+        return FROM_OUTSIDE
+    return AFTER_ASKING if asks_kind() or current_run_asks.get() else ""
+
+
+def _marked(path: tuple[str, ...], event: Event) -> tuple[str, ...]:
+    """The lineage of what ``event`` starts, for a delivery that is stored first."""
+    return (mark, *path) if (mark := _asks_on(event)) else path
+
+
+def _led_here(row: dict[str, Any]) -> dict[str, Any]:
+    """What a stored delivery's lineage says to its run (:meth:`TaskScheduler.receive_hook`)."""
+    lineage = json.loads(row.get("lineage_json") or "[]")
+    marks = (BY_HAND, FROM_OUTSIDE, AFTER_ASKING)
+    return {
+        "__trigger_path": [step for step in lineage if step not in marks],
+        FROM_OUTSIDE: not lineage or FROM_OUTSIDE in lineage,
+        AFTER_ASKING: AFTER_ASKING in lineage,
+    }
 
 
 def _event_to_dict(event: Event) -> dict[str, Any]:

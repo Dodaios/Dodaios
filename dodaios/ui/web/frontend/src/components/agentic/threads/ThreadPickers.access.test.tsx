@@ -5,7 +5,10 @@ import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 
 import { AccessPicker } from "./ThreadPickers";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+vi.mock("@/i18n", () => ({
+  useT: () => (key: string) => (key === "access_modes.claude" ? "Nothing asks, in the reader's language." : key),
+  useLocaleChunk: () => true,
+}));
 
 afterEach(cleanup);
 
@@ -52,6 +55,22 @@ describe("AccessPicker", () => {
     expect(rows[1].querySelectorAll("svg")).toHaveLength(0);
     fireEvent.click(rows[1]);
     expect(onPick).toHaveBeenCalledWith("bypassPermissions");
+  });
+
+  it("names the mode an agent opened the thread in without offering it", () => {
+    const other = { ...provider, other_modes: [{ id: "dontAsk", label: "Don't ask", description: "" }] } as ProviderOption;
+    render(<AccessPicker provider={other} draft={draft("dontAsk")} onPick={() => undefined} />);
+    const trigger = screen.getByTestId("thread-access-picker");
+    expect(trigger.textContent).toContain("Don't ask");
+    fireEvent.click(trigger);
+    expect(screen.getAllByRole("option").map((row) => row.getAttribute("data-value"))).toEqual(["default", "bypassPermissions"]);
+  });
+
+  it("words a mode in which nothing asks in the interface's language", () => {
+    const modes = [{ id: "bypassPermissions", label: "Bypass permissions", description: "Nothing asks.", text_key: "claude" }];
+    render(<AccessPicker provider={{ permission_modes: modes } as unknown as ProviderOption} draft={draft("bypassPermissions")} onPick={() => undefined} />);
+    fireEvent.click(screen.getByTestId("thread-access-picker"));
+    expect(screen.getByRole("option").textContent).toContain("Nothing asks, in the reader's language.");
   });
 
   it("is absent for an agent that offers no modes", () => {

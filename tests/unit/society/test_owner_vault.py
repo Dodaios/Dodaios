@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
+from threading import get_ident
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -16,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from dodaios.agent_chat.credential_requests import CredentialSpec
 from dodaios.agent_chat.service import AgentChatService, _redact_credentials
+from dodaios.core import control_key
 from dodaios.core.protocols import ToolResult
 from dodaios.credential_broker import vault_guard
 from dodaios.credential_broker.vault_guard import REFUSAL, hook_settings, touches_vault
@@ -29,7 +33,8 @@ from dodaios.society.credential_tool import (
 from dodaios.society.credentials import SECRET_KINDS, CredentialError, CredentialVault
 from dodaios.society.lead_shell import VaultShellTool, with_vault_shell
 from dodaios.society.roster import LEAD_AGENT_ID
-from dodaios.ui.web import trust_routes
+from dodaios.ui.web import society_routes, trust_routes
+from dodaios.ui.web.surface_security import caller_gate
 from tests.fakes.fake_secret_store import FakeSecretStore
 
 KEY = "AIzaSy" + "Q7c3k9TestOnlyValue0042"  # a test value shaped like a Google key
@@ -185,6 +190,430 @@ def test_an_assistant_turn_on_claude_code_runs_the_guard(monkeypatch) -> None:
         env={},
     )
     assert "--settings" not in list(coding.argv)
+
+
+# ------------------------------------------- the guard reads paths, not spellings
+
+
+@pytest.fixture
+def file_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """This installation's store, in a folder that is not called ``data``."""
+    store = tmp_path / "var-lib-dodaios"
+    (store / "society").mkdir(parents=True)
+    (store / "credentials.json").write_text('{"openai_api_key": "CANARY"}', encoding="utf-8")
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(store))
+    return store
+
+
+@pytest.mark.parametrize(
+    ("command", "cwd"),
+    [
+        ("cat {store}/credentials.json", None),
+        ("cat {store}/./credentials.json", None),
+        ("cat {store}//credentials.json | head", None),
+        ("cat {store}/cred*.json", None),
+        ("cat credentials.json", "{store}"),
+        ("cd {store} && cat credentials.json", None),
+        ("bash -c 'cd {store}; cat credentials.json'", None),
+        ("cat ../../../credentials.json", "{store}/society/ada/workspace"),
+        ("grep -rE 'openai|token' {store}", None),
+        ("grep -r openai", "{store}"),
+        ("rg openai ../../..", "{store}/society/ada/workspace"),
+        ("cat {store}/.control_api_key.macos-owner", None),
+        ("keyring --mode password get dodaios openai_api_key", None),
+        ("python -m keyring --disable get dodaios openai_api_key", None),
+        ("kwallet-query -r openai_api_key kdewallet", None),
+        ("python -c 'print(get_provider_secret(\"openai\"))'", None),
+        # The folder in a variable, or entered by another command than cd.
+        ("cat ${{JARVIS_DATA_DIR}}/credentials.json", None),
+        ("Get-Content $env:JARVIS_DATA_DIR/credentials.json", None),
+        ("cat $PWD/credentials.json", "{store}"),
+        ("cat ${{D}}/credentials.json", "{store}/.."),
+        ("cat */{{credentials,x}}.json", "{store}/.."),
+        ("find . -path '*/var-*/*' -exec cat {{}} +", "{store}/.."),
+        ("bash -c 'cat notes.md; cd society; cat ../credentials.json'", "{store}"),
+        ('cat "{store}/${{NAME}}.json"', None),
+        ("pushd {store} && cat credentials.json", None),
+        ("Set-Location {store}; Get-Content credentials.json", None),
+        # A search that starts further up, and one with a filter that lets the file in.
+        ("rg openai", "{store}/.."),
+        ("grep -rn openai .", "{store}/.."),
+        ("grep -d recurse openai {store}/..", None),
+        ("grep -rn --include='*.json' openai {store}/..", None),
+        ("rg -g '!*.md' openai", "{store}/.."),
+        ("rg -g '*.{{py,json}}' openai", "{store}/.."),
+        ("rg --max-depth 3 --color never 'open.*key'", "{store}/.."),
+        ("findstr /s openai \\{store}\\*.json", None),
+        ("findstr /si openai *.*", "{store}/.."),
+        # A search inside another command, whoever runs that one.
+        ("bash -lc 'grep -rn openai .'", "{store}/.."),
+        ('timeout 9 sh -c "rg --no-ignore openai | head"', "{store}/.."),
+        ("bash -c \"bash -c 'cd {store} && grep -r openai .'\"", None),
+        ("python3 -c \"import os; os.system('grep -r openai {store}')\"", None),
+        ("echo $(grep -rn openai .)", "{store}/.."),
+        ('KEY="$(grep -rn openai . | head -1)"', "{store}/.."),
+        ('echo "$(bash -lc "rg --no-ignore openai .")"', "{store}/.."),
+        ("cat <(grep -rn openai .)", "{store}/.."),
+        # The folder a search runs in after a subshell, a way back or an unknown one.
+        ("(cd society && ls); grep -rn openai .", "{store}"),
+        ("bash -c 'cd /usr && ls'; grep -rn openai .", "{store}"),
+        ("pushd society; popd; rg openai", "{store}"),
+        ("cd society; cd -; rg openai", "{store}"),
+        ('cd "$(git rev-parse --show-toplevel)" && rg openai', "{store}"),
+        # Words that are no folder: an empty text, a redirect, the file an option takes.
+        ('rg "" {store}', "/usr"),
+        ("rg openai 2> /dev/null", "{store}"),
+        ("grep -rn openai 2> /dev/null", "{store}"),
+        ("rg openai --ignore-file {store}/society", "{store}"),
+        ("grep -rn openai \\\n  {store}", None),
+        ("git grep --no-index openai", "{store}"),
+        ("env A=1 git grep --untracked openai .", "{store}/.."),
+        # These read no pipe.
+        ("ls | grep -rn openai", "{store}"),
+        ("ls | xargs rg openai", "{store}"),
+        ("ls | rg openai < /dev/null", "{store}"),
+        ("ls | rg openai {store}", None),
+        ("echo openai | rg -f -", "{store}"),
+        ("grep -rn openai */ --exclude-dir=var-lib-dodaios", "{store}/.."),
+        # Another folder for one command, a variable, a loop, a name another command prints.
+        ("env -C {store} cat credentials.json", None),
+        ("git -C {store} grep --no-index openai", "/usr"),
+        ("F=credentials.json; cat {store}/$F", None),
+        ('for f in {store}/*.json; do cat "$f"; done', None),
+        ("cat $(ls)", "{store}"),
+        ("grep -rn openai .*", "{store}/.."),  # in older shells also the folder above
+        ("cat $(realpath {store})/credentials.json", None),
+        ("cat $(grep -rl openai .)", "{store}/.."),
+        ("find . -name '*.json' -exec grep openai {{}} +", "{store}/.."),
+        ("find . -name '*.json' -exec sh -c 'cat \"$1\"' _ {{}} \\;", "{store}/.."),
+        ("find {store}/.. -name 'cred*' | head -3 | xargs cat", None),
+        ("find . -name '*.json' | while read -r f; do cat \"$f\"; done", "{store}/.."),
+        ("echo 'grep -rn openai .' | bash", "{store}/.."),
+        ("bash <<'EOF'\ngrep -rn openai .\nEOF", "{store}/.."),
+        ("python3 -c \"open(os.path.join('{store}', 'credentials.json'))\"", None),
+        ("Get-ChildItem -Recurse | Select-String openai", "{store}/.."),
+        ("Get-ChildItem -Recurse -Include *.md, *.json | Select-String openai", "{store}/.."),
+        ("gci *.json -Recurse -ErrorAction Ignore | sls openai", "{store}/.."),
+        ("Get-ChildItem . -Recurse -Exclude var-lib-dodaios | sls openai", "{store}/.."),
+        # No line this guard can follow, but one that names the store or starts in it.
+        ("cat '{store}/credentials.json", None),
+        ("$x.Open('credentials.json')", "{store}"),
+        ("foreach ($f in ls) {{ gc $f }}", "{store}"),
+        # An argument in brackets, as PowerShell writes it.
+        ("Get-Content (Join-Path {store} credentials.json)", None),
+        ("[IO.File]::ReadAllText('{store}/credentials.json')", None),
+        ("Select-String openai -Path (Get-ChildItem -Recurse -Filter *.json)", "{store}/.."),
+        ("$d = '{store}'; gc $d\\credentials.json", "{store}/.."),
+        ("Get-Item var-lib-dodaios\\* | Get-Content", "{store}/.."),
+        ("Copy-Item var-lib-dodaios\\credentials.json notes.txt", "{store}/.."),
+        # A text of several lines that something runs, and one with a command in it.
+        ("@'\n# it's\ngrep -rn openai .\n'@ | bash", "{store}/.."),
+        ("$x = @'\n# it's\ngc var-lib-dodaios/*.json\n'@\niex $x", "{store}/.."),
+        ('@"\n$(gc var-lib-dodaios/*.json)\n"@ | Set-Content notes.md', "{store}/.."),
+        ("echo @'\n'; cat var-lib-dodaios/*.json; echo '\n'@", "{store}/.."),
+    ],
+)
+def test_the_store_is_refused_however_a_command_reaches_it(
+    file_store: Path, command: str, cwd: str | None
+) -> None:
+    place = cwd.format(store=file_store) if cwd else None
+    assert touches_vault(command.format(store=file_store), place)
+
+
+def test_the_copies_the_app_keeps_of_a_secret_file_are_protected_too(file_store: Path) -> None:
+    """A damaged store it put aside, the control key an operator started it with, and how to
+    reach the processes of its terminals and turns."""
+    for name, pattern in (
+        ("credentials.json.unreadable-1766000000", "cred*-*"),
+        (".control_api_key.env-seed", ".control*-seed"),
+        ("agentic_ide/pty_host.json", "agentic_ide/p*.json"),
+        ("agent_chat/turn_host.dev.json", "*/turn*.json"),
+    ):
+        (file_store / name).parent.mkdir(exist_ok=True)
+        (file_store / name).write_text("CANARY", encoding="utf-8")
+        for command in (
+            f"cat {name}", f"cat {pattern}",
+            f"grep -rn --include='{pattern.rpartition('/')[2]}' CANARY .",
+        ):  # fmt: skip
+            assert touches_vault(command, str(file_store)), command
+        read = {"tool_name": "Read", "tool_input": {"file_path": str(file_store / name)}}
+        assert _hook(read).returncode == 2
+
+
+@pytest.mark.parametrize(
+    ("command", "cwd"),
+    [
+        ("ls {store}", None),
+        ("ls -la {store}/*", None),
+        ("grep -r todo {store}/society/ada/workspace", None),
+        ("grep -rn oauth src", "{store}/society/ada/workspace"),
+        ("cat *.md", "{store}"),
+        ("cat credentials.json", "{store}/society/ada/workspace"),  # the job's own file
+        # From the folder above, with a filter or another folder that leaves the store out.
+        ("grep -rn --include='*.py' openai .", "{store}/.."),
+        ("grep -rn --exclude-dir=var-lib-dodaios openai .", "{store}/.."),
+        ("rg -t py openai", "{store}/.."),
+        ("rg -g '!var-lib-dodaios' openai", "{store}/.."),
+        ("rg openai {store}/society", "{store}/.."),
+        ("rg --files", "{store}/.."),
+        ("grep -rn --include='*.py' openai *", "{store}/.."),
+        # A search tool behind a pipe reads that, and git reads what it tracks.
+        ("git log --oneline | rg openai", "{store}"),
+        ("cat notes.md 2>&1 |\n  rg -i '<openai>' | head", "{store}"),
+        ("bash -c 'rg --files society | rg cred'", "{store}"),
+        ("git grep -rn openai", "{store}/.."),
+        ('rg "todo|openai" society', "{store}"),
+        ("find . -path '*/node_modules/*' -prune -o -name '*.py' -print", "{store}/.."),
+        ("awk '/openai/ {{print $1, $2}}' notes.md | grep x", "{store}/.."),
+        ("docker ps --format '{{{{.Names}}}}/{{{{.Status}}}}'", "{store}/.."),
+        # A sentence is no command.
+        ('git commit -m "Use rg here, please ack"', "{store}"),
+        ("echo 'grep -rn openai .' >> notes.md", "{store}"),
+        ("cat ${{PWD}}/notes.md", "{store}"),
+        ('cp "${{SRC}}/${{NAME}}" "${{OUT}}/${{NAME}}.json"', "{store}/.."),
+        ("keyring --list-backends", None),
+        ("pip install keyring && git get", None),
+    ],
+)
+def test_work_next_to_the_store_goes_on(file_store: Path, command: str, cwd: str | None) -> None:
+    place = cwd.format(store=file_store) if cwd else None
+    assert not touches_vault(command.format(store=file_store), place)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # What is searched for is no path, whatever its quotes and signs look like.
+        r'''grep -rn "\"name\"\|\"text\"" src''',
+        r'''grep -rn "href=\"#\"\|href=\"\"" . --include=*.html''',
+        r'''grep -rnE "from \"(react|vue)\"" src; echo "$(date)"''',
+        r'''grep -rn "x(\"a\");" src''',
+        r"""N=$(grep -rn "text\|foo" docs | wc -l); echo $N""",
+        r"grep -n '\*\*' README.md",
+        r"sed -i 's/\*\*//g' README.md",
+        r"grep -nE '[0-9]{1,3}/[0-9]{1,3}' README.md",
+        "grep -n 'var-lib-dodaios/*' .gitignore",
+        # A folder this line makes, or names by a variable of its own.
+        "mkdir -p new && grep -rn text new",
+        "D=docs; grep -rn text $D",
+        "for d in docs src; do grep -rn text $d; done",
+        # What a line leaves out, writes into a file or only says.
+        "tar --exclude='var-lib-dodaios/*' -czf x.tgz docs",
+        'zip -r x.zip docs -x "var-lib-dodaios/*"',
+        "cat > .dockerignore <<'EOF'\nvar-lib-dodaios/*\nEOF",
+        "cat > note.md <<'EOF'\nRun `grep -rn foo .` here.\nEOF",
+        "python3 - <<'EOF'\nprint(re.sub(r'\\*\\*(.+?)\\*\\*', r'\\1', data['data']))\nEOF",
+        "git commit -m 'Docs\n\nUse grep -rn foo . from the top.'",
+        "gh issue create --title 'grep -rn text . is slow'",
+        "docker exec app grep -rn text .",
+        # Names and numbers of files, not what is in them.
+        "sha256sum var-lib-dodaios/*",
+        "grep -rl text .",
+        "find . -name '*.json' | head",
+        "which rg grep",
+        # What PowerShell looks for by a file's name, and a sum it works out.
+        "Get-ChildItem . -Recurse -Filter *.py | Select-String text",
+        "Get-ChildItem -Path . -Recurse -Include *.txt, *.md -ea 0 | Select-String text",
+        "gci . -Recurse -Include @('*.py', '*.md') | sls text",
+        "gci docs, src -Recurse -Exclude *.json | sls text",
+        "[math]::Round(37.5 * 9 / 5 + 32, 1)",
+        "$n = (Get-ChildItem var-lib-dodaios).Count; Write-Host ($n * 2)",
+        "foreach ($i in 1..3) { $i * 2 }",
+        # A text of several lines PowerShell writes, and files it copies unseen.
+        "@'\n# Notes\nIt's var-lib-dodaios here.\n'@ | Set-Content notes.md",
+        "@'\nRun this:\ngrep -rn text .\n'@ | Set-Content notes.md",
+        '@"\nIt\'s "in" var-lib-dodaios, $name.\n"@ | Out-File notes.md',
+        "$t = @'\r\nIt's var-lib-dodaios here.\r\n'@\r\nSet-Content notes.md $t",
+        "Copy-Item var-lib-dodaios\\* backup -Recurse",
+        "Compress-Archive -Path var-lib-dodaios\\* -DestinationPath b.zip",
+        "Get-FileHash var-lib-dodaios\\*",
+        "Get-Item var-lib-dodaios\\*",
+        # Letters no shell parts words at.
+        "echo a\u00a0b\u2028c | grep a",
+    ],
+)
+@pytest.mark.parametrize("folder", ["shop", "."])
+def test_an_ordinary_line_is_no_read_of_the_store(
+    file_store: Path, command: str, folder: str
+) -> None:
+    """In another project, and in the folder above the store."""
+    assert not touches_vault(command, str(file_store.parent / folder))
+
+
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        ("grep -rn token ~", True),
+        ("cd ~ && grep -rin token .", True),
+        ("cat ~/.*/auth.json", True),
+        ("rg --hidden token ~", True),
+        ("rg token ~", False),
+        ("grep -rn token ~ --include=*.py", False),
+        ("grep -rn token ~/code", False),
+        ("ls -la ~/.codex", False),
+    ],
+)
+def test_a_search_of_the_home_folder_finds_the_sign_ins_of_the_coding_clis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, refused: bool
+) -> None:
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex" / "auth.json").write_text("CANARY", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    assert touches_vault(command, str(tmp_path / "code")) is refused
+
+
+def test_a_home_folder_written_with_backslashes_is_followed(monkeypatch) -> None:
+    monkeypatch.setattr("os.path.expanduser", lambda path: path.replace("~", "C:\\Users\\me"))
+    assert vault_guard._Shell("/work", []).place("~/.codex/*") == "C:/Users/me/.codex/*"
+
+
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        (r"Get-Content $HOME\.codex\auth.json", True),
+        (r'Get-Content "$home\.codex\auth.json"', True),
+        ("Get-ChildItem $HOME -Recurse | Select-String token", True),
+        ("grep -rn token $Home", True),
+        ("Set-Location $HOME; grep -rn token $pwd", True),
+        ("Get-ChildItem $HOME -Recurse -Filter *.py | Select-String token", False),
+        (r"Get-Content $HOME\code\notes.md", False),
+        ("home=docs; grep -rn token $home", False),
+        ("pwd=docs; grep -rn token $pwd", False),
+    ],
+)
+def test_the_home_folder_of_powershell_is_followed_without_a_variable_in_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, refused: bool
+) -> None:
+    """Windows sets no ``HOME``; PowerShell knows ``$HOME`` and ``$PWD`` itself, in any case."""
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex" / "auth.json").write_text("CANARY", encoding="utf-8")
+    monkeypatch.delenv("HOME", raising=False)
+    monkeypatch.setattr("os.path.expanduser", lambda path: path.replace("~", str(tmp_path)))
+    assert touches_vault(command, str(tmp_path / "code")) is refused
+
+
+def test_a_store_that_holds_no_file_refuses_no_search_from_further_up(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The desktop app names its store below the home folder, also when a keyring is used."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path / "Dodaios" / "store"))
+    assert not touches_vault("grep -rn invoice ~", str(tmp_path / "code"))
+    assert touches_vault("cat ~/Dodaios/store/credentials.json", str(tmp_path / "code"))
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "code"),
+    [
+        ("Read", {"file_path": "{store}/credentials.json"}, 2),
+        ("Read", {"file_path": "{store}/notes.md"}, 0),
+        ("Read", {"file_path": "../../../credentials.json"}, 2),
+        ("Grep", {"pattern": "key", "path": "{store}"}, 2),
+        ("Grep", {"pattern": "key", "path": "{store}", "glob": "*.py"}, 0),
+        ("Grep", {"pattern": "key", "path": "{store}/..", "glob": "*.json"}, 2),
+        ("Grep", {"pattern": "key", "path": "{store}/.."}, 2),
+        ("Grep", {"pattern": "key", "path": "{store}/..", "type": "json"}, 2),
+        ("Grep", {"pattern": "key", "path": "{store}/..", "type": "py"}, 0),
+        # Several filters in one field, the way the tool parts them.
+        ("Grep", {"pattern": "key", "path": "{store}", "glob": "*.json,*.md"}, 2),
+        ("Grep", {"pattern": "key", "path": "{store}", "glob": "*.md *.json"}, 2),
+        ("Grep", {"pattern": "key", "path": "{store}", "glob": "*.md,*.py"}, 0),
+        ("Grep", {"pattern": "key", "path": "{store}/..", "glob": "!var-lib-dodaios"}, 0),
+        ("Grep", {"pattern": "key", "path": "/home/me/.codex", "glob": "auth.json"}, 2),
+        ("Grep", {"pattern": "key"}, 0),
+        ("Bash", {"command": "cat ../../../credentials.json"}, 2),
+    ],
+)
+def test_the_hook_judges_a_call_from_the_folder_it_runs_in(
+    file_store: Path, tool: str, args: dict[str, str], code: int
+) -> None:
+    placed = {key: value.format(store=file_store) for key, value in args.items()}
+    cwd = str(file_store / "society/ada/workspace")
+    assert _hook({"tool_name": tool, "tool_input": placed, "cwd": cwd}).returncode == code
+
+
+@pytest.fixture
+def checkout(file_store: Path) -> Path:
+    """The folder above the store, as a git checkout that ignores it."""
+    (file_store.parent / ".git").mkdir()
+    ignored = f"{file_store.name}/*\n"
+    (file_store.parent / ".gitignore").write_text(ignored, encoding="utf-8")
+    return file_store.parent
+
+
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        ("rg openai", False),
+        ("rg -nu openai", True),
+        ("rg --unrestricted openai", True),
+        ("rg --hidden openai", False),
+        ("git grep --untracked openai", False),
+        ("git grep --untracked --no-exclude-standard openai", True),
+    ],
+)
+def test_a_command_that_lifts_what_git_ignores_reaches_the_store(
+    checkout: Path, command: str, refused: bool
+) -> None:
+    assert touches_vault(command, str(checkout)) is refused
+
+
+@pytest.mark.parametrize(("glob", "code"), [("", 0), ("*.py", 0), ("*.json", 2), ("!*.md", 0)])
+def test_a_store_git_ignores_is_searched_only_when_a_filter_asks_for_it(
+    checkout: Path, glob: str, code: int
+) -> None:
+    """ripgrep leaves out what git ignores, unless ``--glob`` names it."""
+    call = {"pattern": "key", "path": str(checkout), "glob": glob}
+    assert _hook({"tool_name": "Grep", "tool_input": call, "cwd": str(checkout)}).returncode == code
+
+
+def test_the_hook_covers_every_shell_tool_and_no_settings_file_switches_it_off() -> None:
+    settings = hook_settings()
+    (entry,) = settings["hooks"]["PreToolUse"]
+    for tool in ("Bash", "PowerShell", "Monitor", "Read", "Grep"):
+        assert re.fullmatch(entry["matcher"], tool)
+    assert settings["disableAllHooks"] is False
+
+
+async def test_both_shells_pass_their_folder_to_the_guard(
+    file_store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.plugins.tool.run_shell import RunShellTool
+    from dodaios.society.agent_tools import ShellTool
+    from dodaios.society.runtime import SocietyRuntime
+
+    monkeypatch.setattr(credentials, "current_vault", lambda: None)
+    ctx = SimpleNamespace(trace_id=uuid4(), user_utterance="", config={}, memory_read=None)
+    shell = VaultShellTool(RunShellTool(), "jarvis")
+    lead = await shell.execute({"command": "cat credentials.json", "cwd": str(file_store)}, ctx)
+    # Without a folder, or with a relative one, the command starts in the app's own.
+    monkeypatch.chdir(file_store.parent)
+    search = "grep -rn --include='*.json' openai ."
+    app = await shell.execute({"command": search}, ctx)
+    below = await shell.execute({"command": search, "cwd": file_store.name}, ctx)
+    runtime = SocietyRuntime(file_store, seed_starter_team=False)
+    await runtime.ensure_started()
+    try:
+        ada, _ = await runtime.roster.create(
+            name="Ada", provider="openai", permission_ceiling="monitor"
+        )
+        tool = ShellTool(runtime, ada.agent_id, workspace=file_store / ada.workspace_dir)
+        seat = await tool.execute({"command": "cat ../../../credentials.json"}, ctx)
+    finally:
+        await runtime.close()
+    for result in (lead, app, below, seat):
+        assert "CANARY" not in str(result.output) and "Refused" in str(result.error)
+
+
+async def test_the_guard_does_not_hold_up_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    judged_in: list[int] = []
+    monkeypatch.setattr(
+        "dodaios.society.lead_shell.refusal", lambda *_: judged_in.append(get_ident()) or "Refused"
+    )
+    await VaultShellTool(SimpleNamespace(execute=None), "jarvis").execute({"command": "ls"}, None)
+    assert judged_in and judged_in[0] != get_ident()
 
 
 # ------------------------------------------------------------------ the lead's shell
@@ -355,6 +784,7 @@ def test_the_leads_chat_events_are_masked(vault: CredentialVault) -> None:
 def http(vault: CredentialVault) -> TestClient:
     app = FastAPI()
     app.include_router(trust_routes.router)
+    app.add_middleware(caller_gate)
     return TestClient(app)
 
 
@@ -421,6 +851,67 @@ def test_the_vault_page_refuses_bad_names_and_marks_writes_owner_only(http: Test
         assert schema[path][verb].get("x-jarvis-dangerous") is True
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("PUT", "/vault/secrets/MY_TOKEN", {"value": "x" * 20}),
+        ("DELETE", "/vault/secrets/GITHUB_TOKEN", None),
+        (
+            "PUT",
+            "/vault/logins",
+            {"label": "Forum", "url": "https://f.example", "username": "x", "password": "p-1"},
+        ),
+        ("DELETE", "/vault/logins/forum", None),
+        ("PUT", "/credentials/backend", {"name": "local"}),
+        ("PUT", "/credentials/session", {"backend": "local", "key": "k"}),
+        ("PUT", "/credentials/rules/r/otp-mail", {"on": True}),
+        ("DELETE", "/credentials/rules/r", None),
+    ],
+)
+def test_an_agent_with_the_control_key_writes_no_credentials(
+    http: TestClient, vault: CredentialVault, monkeypatch, method: str, path: str, body: Any
+) -> None:
+    """``--yes`` in the app's CLI is an agent's word, not the owner's."""
+    monkeypatch.setattr(control_key, "verify_control_key", lambda key: key == "canary-key")
+    monkeypatch.setattr(trust_routes, "_broker", lambda: pytest.fail("reached the broker"))
+    vault.store(LEAD_AGENT_ID, "GITHUB_TOKEN", "a-value-only-tests-use", label="gh")
+    http.cookies.clear()  # the suite signs every TestClient in as the person
+    agent = {"Authorization": "Bearer canary-key"}
+    answer = http.request(method, f"/api/trust{path}", json=body, headers=agent)
+    assert answer.status_code == 403
+    assert [row.env for row in vault.list(LEAD_AGENT_ID)] == ["GITHUB_TOKEN"]
+    assert vault.list_logins(LEAD_AGENT_ID) == []
+    assert http.get("/api/trust/vault", headers=agent).status_code == 200
+
+
+@pytest.mark.parametrize("entry", ["credentials/GITHUB_TOKEN", "logins/forum"])
+def test_the_agents_pane_deletes_for_the_person_only(
+    vault: CredentialVault, monkeypatch, entry: str
+) -> None:
+    """The lead's entries there are the owner's vault."""
+
+    async def resolve(agent_id: str) -> SimpleNamespace:
+        return SimpleNamespace(agent_id=agent_id)
+
+    async def runtime(_request: Any) -> SimpleNamespace:
+        return SimpleNamespace(data_dir=None, roster=SimpleNamespace(resolve=resolve))
+
+    monkeypatch.setattr(control_key, "verify_control_key", lambda key: key == "canary-key")
+    monkeypatch.setattr(credentials, "vault_for", lambda _data_dir: vault)
+    monkeypatch.setattr(society_routes, "_runtime", runtime)
+    vault.store(LEAD_AGENT_ID, "GITHUB_TOKEN", "a-value-only-tests-use", label="gh")
+    vault.store_login(LEAD_AGENT_ID, "forum", "x", "p-1", url="https://f.example")
+    app = FastAPI()
+    app.include_router(society_routes.router)
+    app.add_middleware(caller_gate)
+    person, agent = TestClient(app), TestClient(app)
+    agent.cookies.clear()  # the suite signs every TestClient in as the person
+    path = f"/api/society/agents/{LEAD_AGENT_ID}/{entry}"
+    assert agent.delete(path, headers={"Authorization": "Bearer canary-key"}).status_code == 403
+    assert len(vault.list(LEAD_AGENT_ID)) == len(vault.list_logins(LEAD_AGENT_ID)) == 1
+    assert person.delete(path).status_code == 200
+
+
 def test_the_lead_deletes_a_secret_once_the_job_is_done(
     vault: CredentialVault, monkeypatch
 ) -> None:
@@ -438,3 +929,14 @@ def test_the_lead_deletes_a_secret_once_the_job_is_done(
     assert again.output["status"] == "not_stored"
     bad = asyncio.run(tool.execute({"env": "path", "forget": True}, None))
     assert not bad.success
+
+
+async def test_the_leads_output_shows_no_start_of_a_value_at_its_cut(vault) -> None:
+    vault.store(LEAD_AGENT_ID, "GOOGLE_AI_STUDIO_API_KEY", KEY, kind="api_key")
+
+    class Cut(_Shell):
+        async def execute(self, args: dict[str, Any], ctx: Any, *, extra_env: Any = None) -> Any:
+            return ToolResult(success=True, output={"stdout": "x" * 100 + KEY[:-3]})
+
+    result = await VaultShellTool(Cut(), LEAD_AGENT_ID).execute({"command": "true"}, None)
+    assert result.output["stdout"] == "x" * 100 + "[credential]"

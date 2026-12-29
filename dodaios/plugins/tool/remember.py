@@ -18,9 +18,13 @@ import logging
 from typing import Any
 
 from dodaios.core.config import DATA_DIR
+from dodaios.core.profile_vocabulary import PRIVATE, private_mark, private_topic
 from dodaios.core.protocols import ExecutionContext, ToolResult
 
 log = logging.getLogger(__name__)
+
+#: What the model can tell the user when nothing was saved.
+_HINT = '; it is saved when the user says "remember that ..." or adds it on the Memory page'
 
 
 class RememberTool:
@@ -32,7 +36,9 @@ class RememberTool:
         "revoked. Pass one self-contained sentence in the user's language (resolve "
         "'this' or 'that'). When the user updates an existing preference, pass its "
         "id in replaces_id (from memory-search) so the old version is superseded "
-        "cleanly instead of keeping conflicting preferences."
+        "cleanly instead of keeping conflicting preferences. Something private "
+        "(see 'private') is saved only when the user asked you to remember it or "
+        "corrects a stored memory (replaces_id)."
     )
     schema: dict[str, Any] = {
         "type": "object",
@@ -56,21 +62,47 @@ class RememberTool:
                     "this new preference or fact replaces."
                 ),
             },
+            "private": {"type": "boolean", "description": PRIVATE},
         },
         "required": ["fact"],
     }
 
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         from dodaios.memory.learning.notebook import remember_explicitly
+        from dodaios.memory.secret_guard import contains_secret
+        from dodaios.memory.vault.runtime import corrects, request_behind, words_behind
 
-        fact = " ".join(str(args.get("fact") or "").split())
+        raw = str(args.get("fact") or "")
+        fact = " ".join(raw.split())
         if not fact:
             return ToolResult(success=False, output=None, error="fact is missing")
-        said = str(getattr(ctx, "user_utterance", "") or "")
+        if contains_secret(raw):  # a header line is known by its line
+            return ToolResult(success=False, output=None, error="not saved: looks like a secret")
+        said = words_behind(ctx)
         category = str(args.get("category") or "general").strip().lower()
         replaces_id = str(args.get("replaces_id") or "").strip() or None
-        vaulted = await self._into_vault(fact, said, category=category, replaces_id=replaces_id)
+        asked, origin = request_behind(said, getattr(ctx, "config", None))
+        # What a routine says corrects nothing of the user's.
+        from_user = said if origin == "user" else ""
+        # The model knows more wordings and languages than the list behind private_topic.
+        mark = private_mark(args.get("private"))
+        private = mark or private_topic(fact)
+        # A correction needs no request: refused, the outdated sentence would stay in mind.
+        known = origin == "user" and await asyncio.to_thread(corrects, replaces_id)
+        if private and not asked and not known:
+            return await self._not_asked(fact, from_user)
+        vaulted = await self._into_vault(
+            fact,
+            said,
+            category=category,
+            replaces_id=replaces_id,
+            asked=asked,
+            origin=origin,
+            private=private,
+        )
         if vaulted is not None:
+            if vaulted.success and (private or mark is None):
+                self._settle(from_user, fact)
             return vaulted
         try:
             change = await asyncio.to_thread(remember_explicitly, fact, evidence=said)
@@ -83,12 +115,37 @@ class RememberTool:
         return ToolResult(success=True, output=f"Saved to MEMORY.md: {fact}")
 
     @staticmethod
+    async def _not_asked(fact: str, said: str) -> ToolResult:
+        """Refuse a private ``fact``, and name what it may correct: that needs no request."""
+        from dodaios.memory.vault.runtime import in_mind_about
+
+        error = f"not saved: a private topic the user did not ask to keep{_HINT}"
+        older = await asyncio.to_thread(in_mind_about, fact, said)
+        if older:
+            stored = "; ".join(f"{m.id}: {m.text}" for m in older)
+            error += f". If it corrects one of these, pass its id as replaces_id: {stored}"
+        return ToolResult(success=False, output=None, error=error)
+
+    @staticmethod
+    def _settle(said: str, fact: str) -> None:
+        """As for a request in the typed chat: the learning loop asks whether it is private when
+        the model did not say, and ends what a private one corrects."""
+        from dodaios.memory.learning.loop import current_loop
+
+        loop = current_loop()
+        if loop is not None:
+            loop.settle(said, fact)
+
+    @staticmethod
     async def _into_vault(
         fact: str,
         said: str,
         *,
         category: str = "general",
         replaces_id: str | None = None,
+        asked: bool = True,
+        origin: str = "user",
+        private: bool = False,
     ) -> ToolResult | None:
         """Save into the memory vault (ADR-0044); ``None`` while it is not running."""
         from dodaios.memory.vault import runtime as vault_runtime
@@ -105,13 +162,17 @@ class RememberTool:
                 evidence=said,
                 kind=explicit_kind,
                 replaces_id=replaces_id,
+                asked=asked,
+                origin=origin,
+                private=private,
             )
         except LookupError:  # no vault running: the caller falls back to the notebook
             return None
         except ValueError as exc:  # reported to the model as a failed save
             return ToolResult(success=False, output=None, error=f"not saved: {exc}")
-        if result.action == "refused":
-            return ToolResult(success=False, output=None, error="not saved: looks like a secret")
+        if result.action in ("refused", "blocked"):
+            hint = _HINT if result.action == "blocked" or not asked else ""
+            return ToolResult(success=False, output=None, error=f"not saved: {result.reason}{hint}")
         if result.action == "superseded":
             return ToolResult(success=True, output=f"Updated memory: {fact}")
         if result.action == "existing":

@@ -40,6 +40,10 @@ _TEST_DATA_DIR = Path(tempfile.mkdtemp(prefix="dodaios-test-data-"))
 os.environ["JARVIS_DATA_DIR"] = str(_TEST_DATA_DIR)
 atexit.register(shutil.rmtree, _TEST_DATA_DIR, ignore_errors=True)
 
+# An agent's shell tells every program below it who calls (``cli_ctl.client``). The tests
+# start as the person's.
+os.environ.pop("JARVIS_CLI_CALLER", None)
+
 # Hermetic credential store. The ``keyring`` library otherwise hands every
 # test the OS store of whoever runs the suite (macOS Keychain, Windows
 # Credential Manager): a read returned the developer's real API keys, a save
@@ -311,6 +315,18 @@ def _not_the_main_instance(monkeypatch):  # noqa: ANN001
 
 
 @pytest.fixture(autouse=True)
+def _no_held_secrets():
+    """A key one test saved or read is not masked in the output of the next."""
+    from dodaios.core import redact
+
+    yield
+    if redact._HELD or redact._RETIRED:
+        redact._HELD.clear()
+        redact._RETIRED.clear()
+        redact._collect_needles()
+
+
+@pytest.fixture(autouse=True)
 def _no_saved_cli_model_lists():
     """A test's fake CLI answer is not the next test's saved model list.
 
@@ -556,6 +572,46 @@ def _agent_trust_configs_in_tmp(tmp_path_factory, monkeypatch):  # noqa: ANN001
     monkeypatch.setattr(trust, "_config_path", _config_path)
     monkeypatch.setattr(trust, "_extra_configs", _extra_configs)
     yield fake_home
+
+
+@pytest.fixture(autouse=True)
+def _no_own_mode_of_a_coding_agent(request, monkeypatch):  # noqa: ANN001
+    """A coding agent an agent opens takes the mode of the developer's own settings files.
+
+    Tests see none, so it starts as that CLI does with nothing set. A test about the setting
+    asks for ``own_settings``, which keeps the files of all CLIs in a folder of the test.
+    """
+    if "own_settings" not in request.fixturenames:
+        monkeypatch.setattr("dodaios.agent_own_mode._here", lambda _spec, _account_id: ([], []))
+
+
+@pytest.fixture
+def own_settings(tmp_path, monkeypatch):  # noqa: ANN001, ANN201
+    """``write(name_below_home, text)`` for the settings a person keeps for their coding agents."""
+    home = tmp_path / "persons-home"
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
+    for name in (
+        "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "KIMI_CODE_HOME", "KIMI_SHARE_DIR",
+        "CURSOR_CONFIG_DIR",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    # What an organisation set for the developer's machine, and a container that runs as root.
+    monkeypatch.setattr(
+        "dodaios.agent_chat.runner_cli.own_modes._claude_policy_folder", lambda: home / "policy"
+    )
+    monkeypatch.setattr(
+        "dodaios.agent_chat.runner_cli._claude_refuses_bypass_here", lambda: False
+    )
+
+    def write(name: str, text: str) -> Path:
+        path = home / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    return write
 
 
 @pytest.fixture(autouse=True)

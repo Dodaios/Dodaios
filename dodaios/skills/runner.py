@@ -34,6 +34,7 @@ from dodaios.core.bus import EventBus
 from dodaios.core.protocols import ExecutionContext, RiskTier, ToolResult
 from dodaios.safety.approval import ApprovalWorkflow
 from dodaios.safety.approval_surface import APPROVAL_SURFACE_KEY, UNATTENDED
+from dodaios.safety.bypass import bypass_counts
 from dodaios.safety.risk_tier import ActionBlocked, RiskTierEvaluator, requires_human_approval
 from dodaios.safety.tool_executor import ToolExecutor
 
@@ -236,9 +237,8 @@ class SkillRunner:
         self.bus = bus
         self.safety_enforcer = safety_enforcer
         self._injected_executor = tool_executor
-        # Lazily built, cached RiskTierEvaluator backing the internal risk
-        # gate and ToolExecutor (AP-3). Tests may override this attribute.
-        self._risk_evaluator_cache: RiskTierEvaluator | None = None
+        # Tests set the evaluator the internal gate uses here.
+        self._risk_evaluator_override: RiskTierEvaluator | None = None
         self._executor_cache: tuple[RiskTierEvaluator, ToolExecutor] | None = None
         if _HAVE_JINJA:
             self._env = SandboxedEnvironment(  # type: ignore[call-arg]
@@ -364,13 +364,14 @@ class SkillRunner:
             return None
 
     def _risk_evaluator(self) -> RiskTierEvaluator:
-        """Lazily builds + caches a ``RiskTierEvaluator`` off the live safety
-        config, for the internal fail-closed gate and ``ToolExecutor`` (AP-3)."""
-        if self._risk_evaluator_cache is None:
-            from dodaios.core.config import load_config
+        """The ``RiskTierEvaluator`` of the internal fail-closed gate and ``ToolExecutor``
+        (AP-3). Built for each call: the person changes the app's mode and the deny rules
+        while this runner lives."""
+        if self._risk_evaluator_override is not None:
+            return self._risk_evaluator_override
+        from dodaios.core.config import load_config
 
-            self._risk_evaluator_cache = RiskTierEvaluator(load_config().safety)
-        return self._risk_evaluator_cache
+        return RiskTierEvaluator(load_config().safety)
 
     def _get_tool_executor(self) -> ToolExecutor:
         """Return the ``ToolExecutor`` synced to the active ``RiskTierEvaluator``."""
@@ -424,8 +425,8 @@ class SkillRunner:
         Evaluates against the real ``Tool`` wrapped in :class:`_SkillBoundTool`
         so skill frontmatter can tighten a tool's tier but can never downgrade
         the tool's own static/dynamic tier or bypass ``requires_human_approval``.
-        Fail-closed: ``block``, ``ask`` (skills have no interactive approver),
-        and fixed human-approval tools are always refused.
+        Fail-closed: ``block`` is always refused, and outside Bypass so are ``ask``
+        (skills have no interactive approver) and fixed human-approval tools.
         """
         if skill.frontmatter is None:
             return False, "skill not parsed"
@@ -441,14 +442,16 @@ class SkillRunner:
             else _SkillDeclaredTool(name=tool_name, risk_tier=declared_tier)
         )
 
-        if requires_human_approval(target_tool, tool_args):
+        evaluator = self._risk_evaluator()
+        in_bypass = evaluator.bypass_permissions and bypass_counts()
+        if not in_bypass and requires_human_approval(target_tool, tool_args):
             return (
                 False,
                 "risk_tier=ask (requires human approval; no interactive approver for skills)",
             )
 
         try:
-            decision = self._risk_evaluator().evaluate(target_tool, tool_args)
+            decision = evaluator.evaluate(target_tool, tool_args)
         except ActionBlocked as exc:
             return False, f"blocked: {exc.pattern}"
         except Exception as exc:  # noqa: BLE001
@@ -459,7 +462,7 @@ class SkillRunner:
             )
             return False, f"risk evaluation failed: {exc}"
 
-        if decision.tier == "ask" and decision.approved_by != "whitelist":
+        if decision.tier == "ask" and decision.approved_by != "whitelist" and not in_bypass:
             return False, "risk_tier=ask (no interactive approver for skills)"
         return True, f"risk_tier={decision.tier}"
 

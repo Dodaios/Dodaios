@@ -264,14 +264,16 @@ explicit safety tier:
 | Tier | Policy | Examples |
 |---|---|---|
 | **Tier 0** | Read-only background observation and silent preparation | Snapshot polling, change-epoch hashing, silent digest notes |
-| **Tier 1** | Safe read-only user-initiated follow-up (`send_prompt`, `open_section`, `open_url`) | Build meeting prep brief, summarize unread thread questions, diagnose failing CI |
-| **Tier 2** | Draft-first / composer prefill (`prefill`); user reviews and explicitly sends | Draft calendar event, prefill reply draft, draft reschedule note, reserve focus slot |
+| **Tier 1** | Safe read-only user-initiated follow-up (`send_prompt`, `open_section`, `open_url`). Its prompt is a fixed sentence that names an item by id, never by a title somebody else wrote | Build meeting prep brief, summarize unread thread questions, diagnose failing CI |
+| **Tier 2** | Draft-first / composer prefill (`prefill`); user reviews and explicitly sends. Every option whose words a model wrote | Draft calendar event, prefill reply draft, draft reschedule note, reserve focus slot, resolve a calendar clash |
 | **Tier 3** | Destructive or irreversible external mutation | Never offered directly on a proactive card; routed through standard interactive approval cards when the user asks in chat |
 
 ### Prompt-Injection Fencing and Output Validation
 
 In Stage 4 (`dodaios/proactive/framer.py`), connector text is treated as
-untrusted data:
+untrusted data. The synthesis and draft prompts (`dodaios/proactive/synthesizer.py`)
+fence it the same way, and a prepared reply takes its recipient, channel and thread
+from the source message, never from the model.
 
 1. **Deterministic baseline first:** `deterministic_frame` renders localized
    title, body, and option labels via `dodaios.i18n.catalog` in the language
@@ -283,8 +285,8 @@ untrusted data:
 3. **Strict JSON validation (`validate_framed_output`):** Optional subscription
    seat output must parse as strict JSON (`{"message": ..., "option_labels": ...}`),
    stay within `MAX_MESSAGE_CHARS = 450` and `MAX_OPTION_LABEL_CHARS = 60`,
-   contain zero prompt-injection or fence markers, invent zero URLs outside the
-   candidate's evidence set, and reference only existing option IDs.
+   contain zero prompt-injection or fence markers, no link syntax and no address
+   outside the candidate's evidence set, and reference only existing option IDs.
 4. **Immutable action contracts:** Model output can polish `message` and
    existing option `label` text only; it can never add options, alter `action`
    or `prompt`, or downgrade a risk `tier`. Any validation failure, timeout

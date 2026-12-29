@@ -18,8 +18,11 @@ import logging
 import os
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+
+from dodaios.safety.bypass import handed_on, joined
 
 log = logging.getLogger(__name__)
 # Steps of one mission run side by side and may note late corrections at once.
@@ -43,9 +46,12 @@ class Correction:
     number: int
     text: str
     ts_ms: int
+    #: The mark of the work that gave it (``safety.bypass.handed_on``): the attempts it reaches
+    #: ask as that work does.
+    order: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        return {"number": self.number, "text": self.text, "ts_ms": self.ts_ms}
 
 
 class CorrectionInbox:
@@ -71,7 +77,8 @@ class CorrectionInbox:
             except (ValueError, KeyError, TypeError):  # a line torn by a crash: no correction
                 continue
             if text:
-                found.append(Correction(len(found) + 1, text, int(row.get("ts_ms") or 0)))
+                ts_ms = int(row.get("ts_ms") or 0)
+                found.append(Correction(len(found) + 1, text, ts_ms, joined(row)))
         return found
 
     def add(self, text: str) -> Correction:
@@ -81,7 +88,7 @@ class CorrectionInbox:
         if len(cleaned) > MAX_CORRECTION_CHARS:
             raise ValueError(f"A correction is at most {MAX_CORRECTION_CHARS} characters.")
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        entry = {"text": cleaned, "ts_ms": int(time.time() * 1000)}
+        entry = {"text": cleaned, "ts_ms": int(time.time() * 1000), **handed_on()}
         # A crash can leave a last line without its line end; start a new line
         # then, or this correction would be glued onto the torn one and lost.
         torn = False

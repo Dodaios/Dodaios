@@ -177,7 +177,7 @@ class RoutineInvokeTool:
         row = await store.get(task_id)
         if (
             not turn
-            or not turn.direct_user
+            or not turn.persons_message
             or agent_id_of(turn.session_id) != self._agent_id
             or not row
             or not is_agent_routine(row, self._agent_id)

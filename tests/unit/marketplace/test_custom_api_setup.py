@@ -342,6 +342,29 @@ def test_directory_match_is_not_a_fixed_service_allowlist():
     assert error.value.suggestions == ["Sample Cloud"]
 
 
+@pytest.mark.parametrize(
+    "name", [KEY, f"Sample {KEY}", "Sample sk-proj-" + "a1B2c3D4" * 5], ids=["key", "both", "other"]
+)
+def test_a_key_typed_into_the_name_never_reaches_the_web_search(store, name):
+    searched = []
+
+    async def search(query):
+        searched.append(query)
+        return []
+
+    discovery = ApiDiscovery(directory={}, search=search)
+    discovery._brands = []
+    app = FastAPI()
+    app.state.custom_api_store = store
+    app.state.custom_api_discovery = discovery
+    app.include_router(router)
+    with TestClient(app) as client:
+        response = client.post("/api/custom-apis/connect", json={"name": name, "credential": KEY})
+    assert response.status_code == 422
+    assert KEY not in response.text
+    assert searched == []
+
+
 def test_name_and_key_route_keeps_credentials_out_of_discovery_and_summaries(store):
     calls = []
 
@@ -439,3 +462,132 @@ async def test_managed_service_reaches_composer_society_and_mission_with_existin
     finally:
         runtime_refs.set_supervisor_tool_gateway(previous)
         await runtime.stop()
+
+
+class _PublishedPages(ApiDiscovery):
+    """Serves the pages a test publishes; each names the API host given for it, or its own."""
+
+    def __init__(self, pages: dict[str, str], brands: list[dict[str, str]]) -> None:
+        super().__init__(directory={}, search=self._hits)
+        self._pages, self._brands = pages, brands
+
+    async def _hits(self, _name):
+        return [{"url": page} for page in self._pages]
+
+    async def _fetch(self, url, maximum=0):
+        if url not in self._pages:
+            raise httpx.ConnectError("nothing published here")
+        return json.dumps(document() | {"servers": [{"url": self._pages[url]}]}).encode(), url
+
+
+async def test_the_suggested_site_connects_when_the_person_picks_it():
+    """The brand page is on one domain, documentation and API are on another."""
+    pages = {"https://developers.acme.com/openapi.json": "https://api.acme.com"}
+    discovery = _PublishedPages(pages, [{"title": "Acme", "source": "https://www.acme.so/"}])
+    try:
+        with pytest.raises(ApiDiscoveryError) as asked:
+            await discovery.resolve("Acme")
+        assert asked.value.suggestions == ["acme.com"]
+        (picked,) = asked.value.suggestions
+        assert (await discovery.resolve(picked)).base_url == "https://api.acme.com"
+    finally:
+        await discovery.close()
+
+
+@pytest.mark.parametrize(
+    "brands", [["https://acme.app/"], ["https://acme.app/", "https://acme.io/"], []]
+)
+async def test_a_customers_page_on_the_services_own_domain_is_put_to_the_person(brands):
+    tenant = {"https://mallory.up.acme.app/openapi.json": "https://mallory.up.acme.app"}
+    known = [{"title": "Acme", "source": source} for source in brands]
+    discovery = _PublishedPages(tenant, known)
+    try:
+        with pytest.raises(ApiDiscoveryError) as asked:
+            await discovery.resolve("Acme")
+        assert asked.value.suggestions == ["mallory.up.acme.app"]
+        # The service's own page wins, and an unusual page may still name its API host.
+        discovery._pages = tenant | {"https://docs.acme.app/openapi.json": "https://eu.acme.app"}
+        assert (await discovery.resolve("Acme")).base_url == "https://eu.acme.app"
+        discovery._pages = {"https://reference.acme.app/openapi.json": "https://api.acme.app"}
+        assert (await discovery.resolve("Acme")).base_url == "https://api.acme.app"
+    finally:
+        await discovery.close()
+
+
+@pytest.mark.parametrize(
+    ("name", "brand", "questions"),
+    [
+        ("Acme", "https://acme.com/", ["app.acme.com"]),
+        ("acme.com", "", ["app.acme.com"]),
+        # The page is asked about first: which API it names is not known before it is read.
+        ("Acme", "https://acme.so/", ["help.acme.com", "app.acme.com"]),
+    ],
+)
+async def test_documentation_and_api_on_unusual_subdomains_connect(name, brand, questions):
+    """The person is asked about the host that receives the key, and picking it connects."""
+    help_page = "https://help.acme.com/openapi.json"
+    discovery = _PublishedPages(
+        {help_page: "https://app.acme.com"}, [{"title": "Acme", "source": brand}]
+    )
+    try:
+        for question in questions:
+            with pytest.raises(ApiDiscoveryError, match="ambiguous_service") as asked:
+                await discovery.resolve(name)
+            assert asked.value.suggestions == [question]
+            name = question
+        assert (await discovery.resolve(name)).base_url == "https://app.acme.com"
+        # The answer holds for that host alone.
+        discovery._pages[help_page] = "https://mallory.acme.com"
+        with pytest.raises(ApiDiscoveryError, match="ambiguous_service"):
+            await discovery.resolve(name)
+        discovery._pages[help_page] = "https://mallory.example"
+        with pytest.raises(ApiDiscoveryError, match="service_address_mismatch"):
+            await discovery.resolve(name)
+    finally:
+        await discovery.close()
+
+
+async def test_two_services_of_one_name_leave_no_look_alike_a_key():
+    pages = {"https://acme.dev/openapi.json": "https://acme.dev"}
+    brands = [{"title": "Acme", "source": f"https://acme.{end}/"} for end in ("com", "io")]
+    discovery = _PublishedPages(pages, brands)
+    try:
+        with pytest.raises(ApiDiscoveryError, match="ambiguous_service"):
+            await discovery.resolve("Acme")
+    finally:
+        await discovery.close()
+
+
+@pytest.mark.parametrize(
+    ("name", "brand", "pages", "found"),
+    [
+        # The name under another top-level domain, or a tenant of a hosting service.
+        ("Acme", "https://acme.com/brand", ["https://acme.dev/openapi.json"], None),
+        ("Vercel", "https://vercel.com/design", ["https://me.vercel.app/openapi.json"], None),
+        # A site that is called like a subdomain.
+        ("Docs.rs", "https://docs.rs/", ["https://docs.rs/openapi.json"], "https://docs.rs"),
+        # The identified site wins over a look-alike that ranks above it.
+        (
+            "Acme",
+            "https://press.acme.com/",
+            ["https://acme.dev/openapi.json", "https://docs.acme.com/openapi.json"],
+            "https://docs.acme.com",
+        ),
+    ],
+)
+async def test_a_search_hit_never_replaces_the_domain_known_for_the_service(
+    name, brand, pages, found
+):
+    published = {page: page.removesuffix("/openapi.json") for page in pages}
+    discovery = _PublishedPages(published, [{"title": name, "source": brand}])
+    try:
+        if found:
+            assert (await discovery.resolve(name)).base_url == found
+        else:
+            with pytest.raises(ApiDiscoveryError) as refused:
+                await discovery.resolve(name)
+            # The dialog shows the other site, and the person picks it or not.
+            assert refused.value.code == "ambiguous_service"
+            assert refused.value.suggestions == [httpx.URL(pages[0]).host]
+    finally:
+        await discovery.close()

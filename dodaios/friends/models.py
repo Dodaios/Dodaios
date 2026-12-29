@@ -8,9 +8,9 @@ Three related models:
   or Jarvis public key). A friend can have multiple channels.
 - :class:`FriendStatusPermission` — per-friend profile for live status sharing.
 
-``StatusProfile`` is a Literal — the concrete whitelists per profile live
-as code in :mod:`dodaios.friends.status_filter` (Phase F4), not in the DB.
-Rationale: constraint-self-bypass protection (Phase-7 plan AP-1/AP-11).
+``StatusProfile`` is a Literal. Nothing sends a status to a friend yet; what a
+profile lets through belongs into code, not into the DB, when something does
+(constraint-self-bypass protection, Phase-7 plan AP-1/AP-11).
 """
 from __future__ import annotations
 

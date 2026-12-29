@@ -7,7 +7,7 @@ longer reachable in the app. The sandbox code and its routes are still there.
 
 Choose **Code sandbox** when creating a Dodaios agent, or change its execution
 environment in the agent card while it is idle. Use an API or local model.
-Native coding CLIs and external agent runtimes are refused in this mode.
+Native coding CLIs are refused in this mode.
 
 Docker must be running with Linux containers. The agent card checks readiness;
 the explicit **Download runtime** action downloads the Python runtime image.
@@ -25,8 +25,9 @@ no host mounts, no credentials and no Docker socket. Limits are one CPU,
 and at most 15 minutes per command. Persistent volume storage has no aggregate
 quota; this is container isolation, not a separate kernel per agent.
 
-The chat Stop button cancels the command and removes its container. An internal
-deadline also limits work if the Dodaios host crashes. Files persist separately
+The chat Stop button cancels the command and removes its container; a removal the
+engine refuses is tried again and logged. An internal deadline, which the agent's
+code cannot stop, also limits work if the Dodaios host crashes. Files persist separately
 from the host workspace. Refresh files in the agent card and click a result to
 download it (up to 1 MB). Changing back to local execution retains the sandbox
 files; it does not copy them onto the host.

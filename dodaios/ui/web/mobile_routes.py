@@ -24,6 +24,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import re
 import socket
 from pathlib import Path
 from typing import Any, Literal
@@ -32,6 +33,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
+from dodaios.core.http_guard import names_public_host
 from dodaios.mobile.devices import PairedDevice, PairingError, PushSubscription, get_devices
 
 log = logging.getLogger(__name__)
@@ -57,21 +59,58 @@ def _failure(exc: PairingError) -> HTTPException:
 # --------------------------------------------------------------- transport
 
 
-def _client_is_private(request: Request) -> bool:
-    client = request.client
-    host = str(client[0]) if client else ""
+#: An IPv4 or IPv6 address inside a header value, without its port or brackets.
+_ADDRESS_RE = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]*:[0-9a-fA-F:.]+")
+
+
+def _is_public(host: str) -> bool | None:
+    """Whether ``host`` is an address on the internet; ``None`` when it is no address."""
     try:
         address = ipaddress.ip_address(host)
-    except ValueError:  # a hostname, not an address: only "localhost" is local
-        return host == "localhost"
-    return address.is_private or address.is_loopback or address.is_link_local
+    except ValueError:  # a name, or a word of a header that only looks like one
+        return None
+    if isinstance(address, ipaddress.IPv6Address) and (address.sixtofour or address.teredo):
+        return True  # an IPv4 client of the internet, tunnelled
+    return not (address.is_private or address.is_loopback or address.is_link_local)
+
+
+#: Private VPNs, but providers' networks too: no stranger when a proxy in front names it
+#: as its client, maybe one when it calls directly.
+_VPN_NET = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _names_a_public_client(request: Request) -> bool:
+    """Whether a proxy in front says that its own client is on the internet."""
+    return any(
+        _is_public(found) and ipaddress.ip_address(found) not in _VPN_NET
+        for name, value in request.headers.items()
+        if name == "forwarded" or name.endswith(("-for", "-ip", "clientip"))
+        for found in _ADDRESS_RE.findall(value)
+    )
+
+
+def _names_https(request: Request) -> bool:
+    """Whether a proxy in front says that its client came over HTTPS."""
+    proto = request.headers.get("x-forwarded-proto")
+    if proto is None:
+        first = request.headers.get("forwarded", "").partition(",")[0]
+        found = re.search(r'(?:^|;)\s*proto="?(\w+)', first, re.IGNORECASE)
+        proto = found[1] if found else ""
+    return proto.partition(",")[0].strip().lower() == "https"
 
 
 def transport_allowed(request: Request) -> bool:
-    """HTTPS anywhere; plain HTTP only from a private (LAN) or loopback peer."""
+    """HTTPS anywhere; plain HTTP only from a private (LAN) or loopback client.
+
+    A proxy on this computer or in this network has a private address itself, so
+    what it says about its client counts: HTTPS, or an address on the internet.
+    """
     if request.url.scheme in {"https", "wss"}:
         return True
-    return _client_is_private(request)
+    peer = str(request.client[0]) if request.client else ""
+    if peer != "localhost" and _is_public(peer) is not False:
+        return False
+    return _names_https(request) or not _names_a_public_client(request)
 
 
 def _require_transport(request: Request) -> None:
@@ -243,12 +282,16 @@ def whatsapp_state(request: Request) -> JSONResponse:
 def whatsapp_toggle(request: Request, body: WhatsAppBody) -> JSONResponse:
     """Turn the owner-only WhatsApp channel on or off (applies on the next start)."""
     from dodaios.channels.whatsapp import (
-        load_whatsapp_config,
+        read_whatsapp_config,
         save_whatsapp_config,
         whatsapp_status,
     )
 
-    config = load_whatsapp_config()
+    try:
+        config = read_whatsapp_config()
+    except (ValueError, OSError):  # saving would erase the owner the file may name
+        detail = "mobile/whatsapp.json cannot be read, so nothing was changed. Repair or delete it."
+        return _json({"detail": detail}, 409)
     config.enabled = body.enabled
     save_whatsapp_config(config)
     return _json(whatsapp_status(config, request.app.state))
@@ -282,7 +325,10 @@ def redeem_pairing_code(request: Request, body: RedeemBody) -> JSONResponse:
     _require_transport(request)
     try:
         device, token = get_devices().redeem(
-            body.code, body.name, user_agent=request.headers.get("user-agent", "")
+            body.code,
+            body.name,
+            user_agent=request.headers.get("user-agent", ""),
+            old_token=_bearer(request),
         )
     except PairingError as exc:
         raise _failure(exc) from exc
@@ -568,18 +614,9 @@ def phone_push_subscribe(
         or not host
         or parsed.username is not None
         or parsed.password is not None
-        or host == "localhost"
+        or not names_public_host(host)
     ):
         raise HTTPException(422, "A push endpoint must be a public HTTPS address.")
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:  # hostname rather than IP literal
-        ip = None
-    if ip is not None:
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        if not ip.is_global or ip.is_multicast:
-            raise HTTPException(422, "A push endpoint must be a public HTTPS address.")
     try:
         subscription = PushSubscription(
             endpoint=body.endpoint,

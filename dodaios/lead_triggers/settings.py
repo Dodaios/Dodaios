@@ -17,6 +17,10 @@ MAX_POLICY_CHARS: Final[int] = 600
 MAX_LIST: Final[int] = 200
 DEFAULT_RATE_PER_MINUTE: Final[int] = 30
 DEFAULT_DEDUPE_WINDOW_S: Final[int] = 600
+#: A rule that names a poller or its product means that poller's source.
+_SOURCE_ALIASES: Final[dict[str, str]] = {
+    "gmail": "mail", "email": "mail", "agentmail": "mail", "google_calendar": "calendar",
+}
 #: The pollers that feed the intake, by the plugin whose connection they read with.
 PRODUCERS: Final[tuple[str, ...]] = ("gmail", "google_calendar", "github", "agentmail")
 DEFAULT_POLL_INTERVAL_S: Final[int] = 180
@@ -71,7 +75,8 @@ class Policy:
 
     id: str
     text: str
-    #: Sources it applies to; empty means every source.
+    #: Sources it applies to; empty means every source. A name no source has is kept
+    #: and covers nothing.
     sources: tuple[str, ...] = ()
     #: Promoted by the owner: acts even while the install is still observing.
     auto: bool = False
@@ -87,7 +92,11 @@ class Policy:
         if not text:
             return None
         pid = re.sub(r"[^a-z0-9_-]", "", str(data.get("id") or "").lower())[:32]
-        sources = tuple(s for s in _strings(data.get("sources")) if s in SOURCES)
+        raw = data.get("sources")
+        names = _strings([raw] if isinstance(raw, str) else raw)
+        sources = tuple(dict.fromkeys(_SOURCE_ALIASES.get(s, s) for s in names))
+        if raw and not sources:
+            sources = ("unknown",)
         return cls(
             id=pid or f"p{uuid.uuid4().hex[:6]}",
             text=text,

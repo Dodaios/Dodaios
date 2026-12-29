@@ -937,6 +937,18 @@ if ! curl -fsSL --retry 3 --retry-delay 2 -o "$MLDSA_SIG" "$REL_BASE/install.sh$
     PQ_SIG_AVAILABLE=0
 fi
 
+# The files authenticated below keep the same rule: leaving the signature out of a
+# release must not be a way around axis D.
+require_pq_signature() {
+    err "  $1.mldsa.sig not present in release $TAG."
+    if [ "${JARVIS_INSTALL_ALLOW_NO_PQ:-0}" != "1" ]; then
+        err "  refusing — axis D requires <artifact>.mldsa.sig per release."
+        err "  if this is a legacy (pre-Wave-5.1) tag, set JARVIS_INSTALL_ALLOW_NO_PQ=1 to bypass."
+        exit 1
+    fi
+    err "  proceeding under JARVIS_INSTALL_ALLOW_NO_PQ=1 (override acknowledged)."
+}
+
 # Fetch released pubkey and assert fingerprint equality vs inlined.
 PQ_PUBKEY_RELEASED_AVAILABLE=1
 if ! curl -fsSL --retry 3 --retry-delay 2 -o "$PQ_RELEASED_PUBKEY" "$REL_BASE/${PQ_MLDSA65_PUBKEY_ASSET_NAME}"; then
@@ -947,6 +959,15 @@ if ! curl -fsSL --retry 3 --retry-delay 2 -o "$PQ_RELEASED_PUBKEY" "$REL_BASE/${
     fi
     err "  proceeding under JARVIS_INSTALL_ALLOW_NO_PQ=1 (override acknowledged)."
     PQ_PUBKEY_RELEASED_AVAILABLE=0
+fi
+
+# One key has one base64 body, so a swapped release asset shows without any openssl
+# that knows the algorithm.
+pem_body() { grep -v '^-----' "$1" | tr -d '[:space:]'; }
+if [ "$PQ_PUBKEY_RELEASED_AVAILABLE" -eq 1 ] \
+    && [ "$(pem_body "$PQ_RELEASED_PUBKEY")" != "$(pem_body "$PQ_INLINED_PUBKEY")" ]; then
+    err "  the published ${PQ_MLDSA65_PUBKEY_ASSET_NAME} does NOT match the verifier's pinned key — refusing."
+    exit 1
 fi
 
 # Inlined-pubkey fingerprint cross-check (defense vs in-script tamper).
@@ -1123,17 +1144,18 @@ if [ "$PAYLOAD_COMMIT_AVAILABLE" -eq 1 ]; then
         fi
     done
 
-    # AXIS-A on payload-commit.txt
+    # AXIS-A on payload-commit.txt. The identity is install.sh's own, which stage
+    # [7/13] bound to the requested tag: a file of another release is refused.
     if ! "$COSIGN_BIN" verify-blob \
             --certificate                  "$PAYLOAD_COMMIT_PEM" \
             --signature                    "$PAYLOAD_COMMIT_SIG" \
             --bundle                       "$PAYLOAD_COMMIT_BUNDLE" \
-            --certificate-identity-regexp  "$IDENTITY_REGEX" \
+            --certificate-identity         "$CERT_SAN" \
             --certificate-oidc-issuer      "$EXPECTED_OIDC_ISSUER" \
             --insecure-ignore-tlog=false \
             "$PAYLOAD_COMMIT_FILE"; then
         err "  axis E (payload-commit): axis A (cosign keyless) verification FAILED."
-        err "  payload-commit.txt is NOT signed by the same workflow that signed install.sh."
+        err "  payload-commit.txt is NOT signed by the same workflow for release $TAG."
         err "  refusing — possible attacker-substituted commit pin."
         exit 1
     fi
@@ -1168,7 +1190,7 @@ if [ "$PAYLOAD_COMMIT_AVAILABLE" -eq 1 ]; then
             err "  classical axes A+B on payload-commit.txt validated; proceeding in TRANSITION MODE."
         fi
     else
-        err "  WARNING: payload-commit.txt.mldsa.sig not present (likely a pre-Wave-5.1 release)."
+        require_pq_signature payload-commit.txt
     fi
 
     # Validate the SHA format: lowercase hex, 40 chars (git SHA-1) or 64 chars (SHA-256).
@@ -1254,17 +1276,17 @@ if [ "$REQ_AVAILABLE" -eq 1 ]; then
         fi
     done
 
-    # AXIS A on requirements.txt (Fulcio keyless + Rekor bundle)
+    # AXIS A on requirements.txt (Fulcio keyless + Rekor bundle), same tag as install.sh
     if ! "$COSIGN_BIN" verify-blob \
             --certificate                  "$REQ_PEM" \
             --signature                    "$REQ_SIG" \
             --bundle                       "$REQ_BUNDLE" \
-            --certificate-identity-regexp  "$IDENTITY_REGEX" \
+            --certificate-identity         "$CERT_SAN" \
             --certificate-oidc-issuer      "$EXPECTED_OIDC_ISSUER" \
             --insecure-ignore-tlog=false \
             "$REQ_FILE"; then
         err "  Wave 6: axis A (cosign keyless) verification on requirements.txt FAILED."
-        err "  requirements.txt is NOT signed by the same workflow that signed install.sh."
+        err "  requirements.txt is NOT signed by the same workflow for release $TAG."
         err "  refusing — possible attacker-substituted dependency lockfile."
         exit 1
     fi
@@ -1300,7 +1322,7 @@ if [ "$REQ_AVAILABLE" -eq 1 ]; then
             err "  classical axes A+B on requirements.txt validated; proceeding in TRANSITION MODE."
         fi
     else
-        err "  WARNING: requirements.txt.mldsa.sig not present (likely a pre-Wave-6.1 release)."
+        require_pq_signature requirements.txt
     fi
 
     # Sanity: re-assert the lockfile actually contains hash pins. An attacker
@@ -1315,13 +1337,9 @@ if [ "$REQ_AVAILABLE" -eq 1 ]; then
     fi
     ok "      Wave 6 hash-pin floor OK (${HASH_LINE_COUNT} '--hash=sha256:' lines)"
 
-    # Hand the authenticated lockfile path to install.sh + installer.py so the
-    # second stage uses THIS authenticated copy rather than the as-cloned
-    # version. install.sh checks JARVIS_AUTHENTICATED_REQUIREMENTS and copies
-    # over the in-tree file if set; installer.py then runs `pip install
-    # --require-hashes -r requirements.txt`. If install.sh doesn't propagate
-    # the env var, the in-tree copy is still authenticated by axis E
-    # (payload-commit pin) so the integrity chain holds.
+    # Hand the authenticated lockfile to installer.py, which refuses to go on
+    # when the requirements.txt of the checkout differs from it. The payload
+    # commit (axis E) binds that file as well; this holds without it too.
     export JARVIS_AUTHENTICATED_REQUIREMENTS="$REQ_FILE"
     ok "      Wave 6 lockfile authenticated and exported as JARVIS_AUTHENTICATED_REQUIREMENTS"
 else

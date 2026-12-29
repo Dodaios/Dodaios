@@ -180,7 +180,7 @@ def family_of_tool(tool_name: str, *, cli_seat: bool = False) -> str:
         return str(CapabilityKind.CORE)
     if cli_seat:
         return str(CapabilityKind.CLI)
-    cap = capability_id_for_tool(tool_name)
+    cap = capability_id_for_tool(tool_name, lead=True)  # it only names the family
     if cap is None:
         return str(CapabilityKind.CORE)
     return cap.partition(":")[0]

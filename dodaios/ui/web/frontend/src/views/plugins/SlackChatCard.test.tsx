@@ -107,6 +107,22 @@ describe("SlackChatCard", () => {
     expect(connect.disabled).toBe(true);
   });
 
+  it("says when a key could not be deleted, and lets the person disconnect again", async () => {
+    backend(CONNECTED);
+    mount();
+    const button = await screen.findByRole("button", { name: "Disconnect" });
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(url);
+      return new Response(JSON.stringify({ detail: { code: "delete_failed", message: "x" } }), { status: 500 });
+    });
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toContain("press Disconnect again");
+    // A file nobody can read may be why, and is named then.
+    expect(asked).toContain("/api/settings/unreadable-credentials");
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+  });
+
   it("says who it answers once connected, and offers the direct message", async () => {
     backend({ ...CONNECTED, owner_paired: true });
     mount();

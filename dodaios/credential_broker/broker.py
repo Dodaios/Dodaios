@@ -5,7 +5,8 @@ Flow for a browser task that mentions ``cred:github.com/owner``:
 1. The handle is looked up in the owner's chosen backend (backends.py).
 2. The first time an agent signs in to a site the owner is asked (``authorize``);
    an approval writes a per-site rule the owner can revoke in the Credentials
-   section, and later logins on that site run without asking.
+   section, and later logins on that site run without asking. In Bypass nothing
+   asks: the login is used and recorded, and no rule is written for later.
 3. The values go to the browser runner as ``sensitive_data`` bound to the site
    (it types them only there); the model reads and writes placeholders such as
    ``<secret>cred_github_com_owner_password</secret>``, never values.
@@ -25,10 +26,11 @@ import asyncio
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -42,7 +44,7 @@ from .backends import (
     OnePasswordBackend,
     Secrets,
 )
-from .handles import Handle, find_handles
+from .handles import HANDLE_RE, Handle, find_handles
 
 log = logging.getLogger(__name__)
 
@@ -96,7 +98,10 @@ class SiteRules:
             os.replace(tmp, self._path)
         except OSError:
             tmp.unlink(missing_ok=True)
+            # Read the file again next time: what was not written does not hold.
+            self._data = None
             log.warning("credential broker: could not write %s", self._path, exc_info=True)
+            raise
 
     def backend(self) -> str:
         with self._lock:
@@ -114,28 +119,38 @@ class SiteRules:
     def find(
         self, agent_id: str, domain: str, account: str | None = None
     ) -> dict[str, Any] | None:
-        expected_handle = str(Handle(domain, account)) if account is not None else None
-        for rule in self.items():
-            if rule["agent_id"] != agent_id or rule["domain"] != domain:
+        for rule in sorted(self.items(), key=lambda rule: rule["domain"] != domain):
+            # A rule for ``example.com`` stands for ``login.example.com`` too: it was saved
+            # before the handles of a site that rents out names carried the whole host.
+            saved = str(rule["domain"])
+            if rule["agent_id"] != agent_id or not f".{domain}".endswith(f".{saved}"):
                 continue
-            if expected_handle is None or rule.get("handle") == expected_handle:
+            if account is None or rule.get("handle") == str(Handle(saved, account)):
                 return rule
         return None
 
-    def add(self, agent_id: str, handle: Handle) -> dict[str, Any]:
+    def add(
+        self, agent_id: str, handle: Handle, *, backend: str = "", item: str = "", bind: str = ""
+    ) -> dict[str, Any]:
+        """Remember the owner's yes, bound to the manager and the item they saw: in the rule
+        ``bind`` that answered (:meth:`find`), else in the one for ``handle``."""
         with self._lock:
             rules = self._load()["rules"]
             handle_str = str(handle)
             for rule in rules:
-                if (
-                    rule["agent_id"] == agent_id
+                if rule["id"] == bind or (
+                    not bind
+                    and rule["agent_id"] == agent_id
                     and rule["domain"] == handle.domain
                     and rule.get("handle") == handle_str
                 ):
+                    if (rule.get("backend"), rule.get("item")) != (backend, item):
+                        rule.update(backend=backend, item=item)
+                        self._save()
                     return dict(rule)
             rule = {
                 "id": uuid.uuid4().hex[:12], "agent_id": agent_id, "domain": handle.domain,
-                "handle": handle_str, "otp_from_mail": False,
+                "handle": handle_str, "backend": backend, "item": item, "otp_from_mail": False,
                 "created_ms": int(time.time() * 1000),
             }
             rules.append(rule)
@@ -164,28 +179,30 @@ class SiteRules:
 
 # ------------------------------------------------------------- redaction
 
+#: What to mask: the value, how it may be printed, and the name shown in its place.
+_Mask = tuple[str, re.Pattern[str], str]
+
 _ACTIVE_LOCK = threading.Lock()
-_ACTIVE: dict[int, list[tuple[str, str]]] = {}
+_ACTIVE: dict[int, list[_Mask]] = {}
 
 
-def _needles(label: str, secrets: Secrets) -> list[tuple[str, str]]:
-    from dodaios.society.credentials import _encodings, username_is_private
+def _needles(label: str, secrets: Secrets) -> list[_Mask]:
+    from dodaios.society.credentials import printed, username_is_private
 
     plain = [secrets.password, secrets.totp_seed or ""]
     if username_is_private(secrets.username):
         plain.append(secrets.username)
-    out = [
-        (form, label) for value in plain if value and len(value) >= _MIN_REDACT_CHARS
-        for form in _encodings(value)
-    ]
-    return sorted(out, key=lambda pair: len(pair[0]), reverse=True)
+    return [(value, printed(value), label) for value in plain if len(value) >= _MIN_REDACT_CHARS]
 
 
-def _scrub(needles: list[tuple[str, str]], payload: Any) -> Any:
+def _longest_first(needles: Iterable[_Mask]) -> list[_Mask]:
+    return sorted(needles, key=lambda mask: len(mask[0]), reverse=True)
+
+
+def _scrub(needles: list[_Mask], payload: Any) -> Any:
     if isinstance(payload, str):
-        for needle, label in needles:
-            if needle in payload:
-                payload = payload.replace(needle, f"[credential {label}]")
+        for _, pattern, label in needles:
+            payload = pattern.sub(f"[credential {label}]", payload)
         return payload
     if isinstance(payload, dict):
         return {key: _scrub(needles, item) for key, item in payload.items()}
@@ -199,10 +216,7 @@ def _scrub(needles: list[tuple[str, str]], payload: Any) -> Any:
 def redact_active(payload: Any) -> Any:
     """``payload`` with the value of every login a running task holds masked."""
     with _ACTIVE_LOCK:
-        needles = sorted(
-            (pair for group in _ACTIVE.values() for pair in group),
-            key=lambda pair: len(pair[0]), reverse=True,
-        )
+        needles = _longest_first(mask for group in _ACTIVE.values() for mask in group)
     return _scrub(needles, payload) if needles else payload
 
 
@@ -217,7 +231,9 @@ class BrowserLogins:
     sensitive_data: dict[str, dict[str, str]] = field(default_factory=dict)
     used: list[str] = field(default_factory=list)
     unavailable: dict[str, str] = field(default_factory=dict)
-    _needles: list[tuple[str, str]] = field(default_factory=list, repr=False)
+    #: Sites the owner said no to in this task.
+    declined: set[str] = field(default_factory=set)
+    _needles: list[_Mask] = field(default_factory=list, repr=False)
     _released: bool = False
 
     def redact(self, payload: Any) -> Any:
@@ -317,27 +333,29 @@ class CredentialBroker:
 
     async def prepare_browser(
         self, agent_id: str, task: str, authorize: Authorize, *,
-        session_id: str = "", trace_id: str = "",
+        session_id: str = "", trace_id: str = "", in_bypass: bool = False,
     ) -> BrowserLogins:
         """Resolve every handle named in ``task``; the result is a lease to release."""
         handles = find_handles(task)
         lease = BrowserLogins(task=task)
         if not handles:
             return lease
-        needles: list[tuple[str, str]] = []
+        needles: list[_Mask] = []
+        texts: dict[str, str] = {}
         for handle in handles:
-            text = await self._one(
-                agent_id, handle, authorize, lease, needles, session_id, trace_id,
+            texts[str(handle)] = await self._one(
+                agent_id, handle, authorize, lease, needles, session_id, trace_id, in_bypass,
             )
-            lease.task = lease.task.replace(str(handle), text)
-        lease._needles = sorted(needles, key=lambda pair: len(pair[0]), reverse=True)
+        # In one pass over whole handles: ``…/github`` is also the start of ``…/github-2``.
+        lease.task = HANDLE_RE.sub(lambda found: texts.get(found[0], found[0]), task)
+        lease._needles = _longest_first(needles)
         with _ACTIVE_LOCK:
             _ACTIVE[id(lease)] = list(lease._needles)
         return lease
 
     async def _one(
         self, agent_id: str, handle: Handle, authorize: Authorize, lease: BrowserLogins,
-        needles: list[tuple[str, str]], session_id: str, trace_id: str,
+        needles: list[_Mask], session_id: str, trace_id: str, in_bypass: bool,
     ) -> str:
         def refuse(reason: str, outcome: str, approval: str = "none") -> str:
             lease.unavailable[str(handle)] = reason
@@ -350,25 +368,49 @@ class CredentialBroker:
                 "password, stop and tell the owner)"
             )
 
-        approval = "always_rule"
-        if self.rules.find(agent_id, handle.domain, handle.account) is None:
-            if not await authorize(handle):
-                return refuse("the owner did not allow it", "denied")
-            self.rules.add(agent_id, handle)
-            approval = "owner_click"
+        def denied() -> str:
+            lease.declined.add(handle.domain)
+            return refuse("the owner did not allow it", "denied")
+
+        approval, yes = "always_rule", "stance" if in_bypass else "owner_click"
+        manager = self.active_name()
+        rule = self.rules.find(agent_id, handle.domain, handle.account)
+        if rule is None or rule.get("backend") not in (None, "", manager):
+            if not in_bypass and not await authorize(handle):
+                return denied()
+            approval, rule = yes, {}
         try:
-            secrets = await asyncio.to_thread(self.backend().resolve, agent_id, handle)
+            secrets = await asyncio.to_thread(self.backend(manager).resolve, agent_id, handle)
         except BackendError as exc:  # the reason is shown to the owner and audited
             return refuse(str(exc), "failed", approval)
-        except Exception:  # noqa: BLE001 — a backend fault costs this login, not the task
-            log.warning("credential broker: lookup failed for %s", handle, exc_info=True)
+        except Exception as exc:  # noqa: BLE001 — a backend fault costs this login, not the task
+            # The type alone: an error text may quote the entry it could not read.
+            log.warning("credential broker: lookup failed for %s (%s)", handle, type(exc).__name__)
             return refuse("the password manager could not be read", "failed", approval)
+        if rule.get("item") not in (None, "", secrets.item):
+            # Another item took this name in the manager; the yes was for the first one.
+            if not in_bypass and not await authorize(handle):
+                return denied()
+            approval, rule = yes, {}
+        try:
+            if approval != "stance":
+                self.rules.add(
+                    agent_id, handle, backend=manager, item=secrets.item, bind=rule.get("id", "")
+                )
+        except OSError:  # logged by the store: this task goes on, the next one asks again
+            pass
+        from dodaios.society.credentials import login_patterns, username_is_private
+
         base = handle.placeholder_base
-        scoped = lease.sensitive_data.setdefault(f"*.{handle.domain}", {})
-        scoped[f"{base}_password"] = secrets.password
-        scoped[f"{base}_username"] = secrets.username
+        typed = {f"{base}_password": secrets.password}
+        # A public username is named in the task: as a placeholder, every address and
+        # page that contains it would be out of the browser model's reach.
+        if username_is_private(secrets.username):
+            typed[f"{base}_username"] = secrets.username
         if secrets.totp_seed:
-            scoped[f"{base}_bu_2fa_code"] = secrets.totp_seed
+            typed[f"{base}_bu_2fa_code"] = secrets.totp_seed
+        for pattern in login_patterns(handle.domain):
+            lease.sensitive_data.setdefault(pattern, {}).update(typed)
         needles.extend(_needles(str(handle), secrets))
         lease.used.append(str(handle))
         self._record(
@@ -378,10 +420,22 @@ class CredentialBroker:
         return self._usage(handle, secrets, base, agent_id)
 
     def _usage(self, handle: Handle, secrets: Secrets, base: str, agent_id: str) -> str:
+        from dodaios.society.credentials import only_front_page, username_is_private
+
         rule = self.rules.find(agent_id, handle.domain, handle.account) or {}
+        username = (
+            f"<secret>{base}_username</secret>" if username_is_private(secrets.username)
+            else secrets.username or "unknown"
+        )
+        where = (
+            " It is typed on that one host only, because other people have pages on the same site: "
+            "if the form is on another host, stop and tell the owner to add the address of the "
+            "sign-in page to this entry."
+        ) if only_front_page(f"https://{handle.domain}/") else ""
         if secrets.totp_seed:
             code = (
-                f" If the site asks for a one-time code, enter <secret>{base}_bu_2fa_code</secret>."
+                f" If the site asks for a one-time code, enter <secret>{base}_bu_2fa_code</secret>"
+                + ("." if rule.get("otp_from_mail") else "; never read one-time codes from mail.")
             )
         elif rule.get("otp_from_mail"):
             code = (
@@ -394,9 +448,9 @@ class CredentialBroker:
                 "owner to take over the browser; never read one-time codes from mail."
             )
         return (
-            f"the stored login {handle} (username <secret>{base}_username</secret>, password "
+            f"the stored login {handle} (username {username}, password "
             f"<secret>{base}_password</secret>; use the sign-in form on {handle.domain}, you "
-            f"never see the values).{code}"
+            f"never see the values behind the <secret> tags).{where}{code}"
         )
 
 

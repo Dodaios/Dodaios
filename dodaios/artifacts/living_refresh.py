@@ -102,9 +102,13 @@ async def _delete_routines(runtime: Any, task_store: Any, scheduler: Any, page_i
 async def start_refresh(store: LivingPageStore, page_id: str) -> LivingPage:
     """Schedule (or re-schedule) the page's refresh routine and mark it live.
 
+    Whoever resumes it, the routine keeps the limits of the work that wrote ``track``: those
+    words are what it is told to do.
+
     Raises ``LivingPageError`` for an unknown page, ``RuntimeError`` when the
     society runtime or its scheduler is not running.
     """
+    from dodaios.society.autonomous_routines import asked_through
     from dodaios.society.routines import build_task_spec, create_routine
 
     page = store.get(page_id)
@@ -119,7 +123,8 @@ async def start_refresh(store: LivingPageStore, page_id: str) -> LivingPage:
         prompt=refresh_prompt(page),
         schedule={"kind": "every", "interval_seconds": page.every_minutes * 60},
     )
-    spec = spec.model_copy(update={"tags": (*spec.tags, tag_for(page.id))})
+    spec = spec.model_copy(update={"tags": (*spec.tags, tag_for(page.id), *page.track_origin)})
+    spec = asked_through(runtime, None, spec)
     task_id = await create_routine(task_store, scheduler, spec)
     log.info("living page %s: refresh every %d min (task %s)", page.id, page.every_minutes, task_id)
     return store.set_refresh(page.id, refreshing=True, task_id=task_id)

@@ -26,6 +26,19 @@ ROLES: tuple[tuple[str, str], ...] = (
     ("stt", "stt.provider"),
     ("learning", "memory.learning.provider"),
 )
+_FALLBACKS: tuple[str, ...] = ("fallback_provider", "fallback_provider_2")
+#: What takes over or takes part in a role by itself; named when it leaves the computer.
+_ALSO: dict[str, tuple[str, ...]] = {
+    "brain": (
+        "brain.deep_brain",
+        "brain.tool_model.provider",
+        "brain.worker.provider",
+        *(f"brain.{t}.{s}" for t in ("router", "tool_model", "worker") for s in _FALLBACKS),
+    ),
+    "realtime": tuple(f"brain.realtime.{slot}" for slot in _FALLBACKS),
+    "tts": ("tts.fallback",),
+    "stt": ("stt.fallback",),
+}
 
 
 def _get(obj: Any, dotted: str) -> Any:
@@ -55,6 +68,50 @@ def is_local_provider(provider_id: str) -> bool:
     )
 
 
+def _models_on(cfg: Any, provider_id: str) -> list[str]:
+    """Every model the setup names for this provider: its own, and one a tier pins."""
+    own = (_get(cfg, "brain.providers") or {}).get(provider_id)
+    models = [getattr(own, name, None) for name in ("model", "deep_model", "tool_model")]
+    for tier in ("router", "tool_model", "worker"):
+        for nth in ("{}", "fallback_{}", "fallback_{}_2"):
+            if _get(cfg, f"brain.{tier}.{nth.format('provider')}") == provider_id:
+                models.append(_get(cfg, f"brain.{tier}.{nth.format('model')}"))
+    if _get(cfg, "brain.local_fallback") == provider_id:
+        models.append(_get(cfg, "brain.local_fallback_model"))
+    return [model for model in models if isinstance(model, str)]
+
+
+def _stays_here(cfg: Any, provider_id: str) -> bool:
+    """Whether a role on this provider sends nothing to another machine.
+
+    A local kind of provider can be pointed at a server elsewhere, and a local
+    server can hand a ``-cloud`` model on. A setup nobody can read counts as
+    leaving: the page must not promise more than it knows.
+    """
+    if not is_local_provider(provider_id):
+        return False
+    try:
+        from dodaios.brain.app_control import get_spec
+        from dodaios.brain.ollama_inventory import is_cloud_reference
+        from dodaios.brain.ollama_runtime import host_kind
+        from dodaios.core.config import resolve_provider_endpoint
+        from dodaios.core.ollama_endpoint import default_server_root
+
+        spec = get_spec(provider_id)
+        if spec is None or not spec.supports_base_url:
+            return True
+        default = default_server_root() if provider_id == "ollama" else spec.default_base_url
+        endpoint = resolve_provider_endpoint(
+            provider_id, vendor_default_base_url=default, config=cfg
+        )
+        if endpoint.base_url and host_kind(endpoint.base_url) != "local":
+            return False
+        return not any(map(is_cloud_reference, _models_on(cfg, provider_id)))
+    except Exception:  # broad-except: unknown is reported as leaving, never as local
+        log.warning("privacy overview: no endpoint for %s", provider_id, exc_info=True)
+        return False
+
+
 def _provider_label(provider_id: str) -> str:
     try:
         from dodaios.brain.app_control import get_spec
@@ -68,6 +125,26 @@ def _provider_label(provider_id: str) -> str:
     return provider_id
 
 
+def _row(role: str, provider: str, *, local: bool) -> dict[str, Any]:
+    return {
+        "role": role,
+        "provider": provider,
+        "label": _provider_label(provider),
+        "local": local,
+    }
+
+
+def _next_in_line(cfg: Any, provider: str) -> list[str]:
+    """Who gets the question when a local main brain does not answer."""
+    try:
+        from dodaios.brain.resolver import fallback_families
+
+        return fallback_families(cfg, provider)
+    except Exception:  # broad-except: a half-read setup still lists what it names itself
+        log.warning("privacy overview: no fallback chain for %s", provider, exc_info=True)
+        return []
+
+
 def providers_in_use(cfg: Any) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for role, path in ROLES:
@@ -75,14 +152,16 @@ def providers_in_use(cfg: Any) -> list[dict[str, Any]]:
         if not isinstance(provider, str) or not provider.strip():
             continue
         provider = provider.strip()
-        out.append(
-            {
-                "role": role,
-                "provider": provider,
-                "label": _provider_label(provider),
-                "local": is_local_provider(provider),
-            }
-        )
+        local = _stays_here(cfg, provider)
+        out.append(_row(role, provider, local=local))
+        named = {"", "auto", provider}  # "auto" never leaves a local one
+        spares = [str(_get(cfg, slot) or "").strip() for slot in _ALSO.get(role, ())]
+        if role == "brain" and local:
+            spares += _next_in_line(cfg, provider)
+        for spare in spares:
+            if spare not in named and not _stays_here(cfg, spare):
+                out.append(_row(role, spare, local=False))
+            named.add(spare)
     return out
 
 

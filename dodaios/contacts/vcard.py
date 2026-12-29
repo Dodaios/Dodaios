@@ -263,6 +263,7 @@ def import_records(store: ContactStore, records: list[dict[str, Any]]) -> dict[s
     """
     created = updated = skipped = 0
     errors: list[str] = []
+    index = store.name_index()
     for rec in records:
         name = (rec.get("name") or "").strip()
         if not name:
@@ -279,9 +280,9 @@ def import_records(store: ContactStore, records: list[dict[str, Any]]) -> dict[s
                 # not the whole record.
                 pass
         try:
-            existing = store.find_by_alias(name)
+            existing = store.find_by_alias(name, index)
             if existing is None:
-                store.put(
+                saved = store.put(
                     name=name,
                     aliases=rec.get("aliases") or [],
                     birthday=rec.get("birthday"),
@@ -297,7 +298,7 @@ def import_records(store: ContactStore, records: list[dict[str, Any]]) -> dict[s
                 created += 1
             else:
                 addr = dict(existing.address) or (rec.get("address") or {})
-                store.put(
+                saved = store.put(
                     slug=existing.slug,
                     name=existing.name,
                     aliases=_union(existing.aliases, rec.get("aliases") or []),
@@ -314,7 +315,8 @@ def import_records(store: ContactStore, records: list[dict[str, Any]]) -> dict[s
                     note=existing.note_md if existing.note_md.strip() else rec.get("note"),
                 )
                 updated += 1
-        except ValueError as exc:
+            index |= dict.fromkeys(set(saved.name_keys) - index.keys(), saved.slug)
+        except (ValueError, OSError) as exc:
             skipped += 1
             if len(errors) < _MAX_ERRORS_REPORTED:
                 errors.append(f"{name}: {exc}")

@@ -83,7 +83,7 @@ PAGE_PROPOSALS: Final[int] = 300
 PAGE_RUNS: Final[int] = 120
 #: What only the detail of a run in work or in review reads. A settled run is an entry
 #: of the history, which shows none of it, so the page does not carry it for one.
-REVIEW_FACTS: Final[tuple[str, ...]] = ("tests", "changed", "critic", "journal")
+REVIEW_FACTS: Final[tuple[str, ...]] = ("head", "tests", "changed", "critic", "journal")
 
 Publish = Callable[[Any], Awaitable[None]]
 
@@ -209,6 +209,10 @@ class Folio:
 
     def confirmed(self) -> bool:
         return self.store.meta(META_CONFIRMED) == "1"
+
+    def _after_first_visit(self) -> None:
+        if not self.confirmed():
+            raise BuildError("confirm on the page which projects to look after first")
 
     def paused(self) -> bool:
         return self.store.meta(META_PAUSED) == "1"
@@ -509,6 +513,7 @@ class Folio:
 
     async def add_proposal(self, project_key: str, title: str, prompt: str) -> dict[str, Any]:
         """An idea the person typed in. It waits for their seal; the critic answers first."""
+        self._after_first_visit()
         title, prompt = " ".join(title.split())[:120], prompt.strip()[:4_000]
         if not title or not prompt:
             raise BuildError("an idea needs a title and what should be done")
@@ -666,11 +671,11 @@ class Folio:
             "Do all of it on this branch, run the checks again, commit, and end with the summary.",
         )
 
-    async def approve(self, run_id: str) -> str:
+    async def approve(self, run_id: str, head: str = "") -> str:
         run = self.store.run(run_id)
         if run is None:
             raise BuildError("no such run")
-        waits = await review.approve(self.deps, run)
+        waits = await review.approve(self.deps, run, head)
         self.changed()
         return self.deps.say(f"note.{waits}") if waits else ""
 
@@ -703,6 +708,7 @@ class Folio:
         return await asyncio.to_thread(review.diff, run)
 
     async def scout_now(self, project_key: str) -> int:
+        self._after_first_visit()
         project = self.store.project(project_key)
         if project is None or project.gone:
             raise BuildError("no such project")
@@ -859,7 +865,8 @@ class Folio:
             return shown
         judged = data.get("critic")
         verdict: dict[str, Any] = judged if isinstance(judged, dict) else {}
-        review = {
+        facts = {
+            "head": review._seen(run),
             "tests": str(data.get("tests") or ""),
             "changed": [str(path) for path in data.get("changed") or []],
             "critic": {
@@ -868,7 +875,7 @@ class Folio:
             },
             "journal": self.store.journal(run.id),
         }
-        return {**shown, **review}
+        return {**shown, **facts}
 
     async def overview(self) -> dict[str, Any]:
         """The page. It never waits for the library to be read: a first visit starts

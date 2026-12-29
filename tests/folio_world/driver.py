@@ -930,6 +930,8 @@ def prompt_lists(prompt: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[s
             return ()
         found: list[str] = []
         for line in lines[lines.index(heading) + 1 :]:
+            if line == "```" and not found:
+                continue  # what earlier runs wrote stands in a fence
             if not line.startswith("- "):
                 break
             found.append(line[2:])

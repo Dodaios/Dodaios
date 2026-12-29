@@ -31,9 +31,8 @@ from typing import Any
 
 from loguru import logger
 
-from . import change_authors, pane_changes
+from . import change_authors, git_ops, pane_changes
 from .git_changes import FileDiff, _git, _tree_file_diff
-from .turn_checkpoints import _disable_filters
 from .turn_checkpoints import _git as _git_ok
 
 #: Files one turn's card lists.
@@ -235,10 +234,9 @@ def _tree_with(root: Path, paths: set[str]) -> str:
         has_head = _git(["rev-parse", "--verify", "--quiet", "HEAD"], root)
         if has_head is not None and has_head.returncode == 0:
             _git_ok(["read-tree", "HEAD"], root, env=env, what="read HEAD into temp index")
-        flags = _disable_filters(root)
         for chunk in pane_changes._chunks(sorted(paths)):
             _git_ok(
-                [*flags, "update-index", "--add", "--remove", "--", *chunk],
+                ["update-index", "--add", "--remove", "--", *chunk],
                 root,
                 env=env,
                 what="add the turn's files",
@@ -294,7 +292,10 @@ def _read_checkout(
     paths -= _ignored(root, paths)
     generated = pane_changes.generated_paths(root, paths)
     paths -= generated
-    out = TurnFiles(partial=partial or bool(generated))
+    # Behind a filter only the repository defines: only a committed version can be compared.
+    hidden = git_ops.unchecked(root, paths)
+    paths -= hidden - committed
+    out = TurnFiles(partial=partial or bool(generated | hidden))
     base = _ends(root, commits)[0] if commits else None
     base = base or pane_changes.session_base(root, turn.started_ms)
     if not paths or not base:
@@ -306,7 +307,7 @@ def _read_checkout(
         if item.get("folder") == str(root)
     }
     bases = {path: tree for path, tree in held.items() if tree and path not in committed}
-    out.files = _compare(root, paths, bases, base, _tree_with(root, paths))
+    out.files = _compare(root, paths, bases, base, _tree_with(root, paths - hidden))
     for item in out.files:
         item.pending = item.path in dirty
     gone = (written & paths) - {item.path for item in out.files}

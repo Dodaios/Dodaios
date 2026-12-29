@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from dodaios.memory.secret_guard import contains_secret
+
 log = logging.getLogger(__name__)
 
 CORE_MEMORY_FILENAME = "core_memory.json"
@@ -110,7 +112,9 @@ class CoreMemory:
         self.save()
 
     def add_fact(self, fact: str, category: str = "general") -> None:
-        """Appends a free-form fact to `user_facts[category]`."""
+        """Appends a free-form fact to `user_facts[category]`; a secret is refused."""
+        if contains_secret(fact):
+            raise ValueError("looks like a secret")
         facts = self._data.setdefault("user_facts", {})
         bucket = facts.setdefault(category, [])
         if fact not in bucket:

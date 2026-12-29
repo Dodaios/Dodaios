@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 from .chat_turn import ChatCompletion as ChatCompletion
@@ -221,6 +221,16 @@ class ExecutionContext:
     config: dict[str, Any]
     memory_read: Any  # MemoryStore read-only handle
     approved_by: str | None = None  # "auto" | "user" | None (falls tier=safe)
+
+
+#: ``approved_by`` of a call that ran because the app or its chat is in Bypass.
+BYPASS_ANSWERS: Final[frozenset[str]] = frozenset({"bypass", "chat-bypass"})
+
+
+def has_a_yes(approved_by: str | None) -> bool:
+    """Whether this answer lets a call run that only a person may allow: theirs, or that of a
+    chat or an app they put in Bypass. A standing grant or a rule is neither."""
+    return approved_by == "user" or approved_by in BYPASS_ANSWERS
 
 
 @dataclass(frozen=True, slots=True)
@@ -496,6 +506,10 @@ class WorkspaceOrchestrationGateway(Protocol):
 
     async def run(self, args: dict[str, Any], *, trace_id: str = "") -> dict[str, Any]: ...
 
+    def asks_before(self, args: dict[str, Any]) -> list[str]:
+        """The terminals the person says yes to before this call types there, by name."""
+        ...
+
 
 @runtime_checkable
 class SupervisorToolGateway(Protocol):
@@ -654,6 +668,9 @@ class Observation:
     # every click miss (live 2026-06-28: 150% primary + 100% secondary). (0,0,0,0)
     # = unknown (older sources / non-screenshot observes) -> caller falls back.
     monitor_geom: tuple[int, int, int, int] = (0, 0, 0, 0)
+    # Every node the walk read, before pruning, for a caller that asked: privacy
+    # redaction must see what the model's short view leaves out. Memory only.
+    raw_nodes: tuple[Any, ...] = field(default=(), repr=False)
 
 
 @runtime_checkable

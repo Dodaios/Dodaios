@@ -200,7 +200,6 @@ class BrowserJobs:
             "running": self.running_for(agent.agent_id)
             or bool(session and session.run_lock.locked()),
             "session_ready": bool(session and not session.closed),
-            "cdp_url": self._cdp_url if str(agent.browser_mode) == "attach" else None,
         }
 
     async def close(self) -> None:

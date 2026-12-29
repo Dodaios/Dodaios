@@ -13,6 +13,8 @@ from typing import Any
 
 import aiosqlite
 
+from dodaios.core.redact import redact_secrets
+
 from .schema import WORKFLOW_RUN_TERMINAL_STATES, WorkflowDef
 
 SCHEMA_FILE = Path(__file__).parent / "schema.sql"
@@ -199,6 +201,7 @@ class WorkflowStore:
     ) -> None:
         conn = self._require_conn()
         now = time.time_ns()
+        error = redact_secrets(error) if error else error
         if state in WORKFLOW_RUN_TERMINAL_STATES:
             await conn.execute(
                 """
@@ -331,7 +334,15 @@ class WorkflowStore:
             SET finished_at_ns = ?, success = ?, output = ?, error = ?
             WHERE run_id = ? AND seq = ?
             """,
-            (time.time_ns(), 1 if success else 0, output, error, run_id, seq),
+            # The output is the input of a chained routine: stored as it came back.
+            (
+                time.time_ns(),
+                1 if success else 0,
+                output,
+                redact_secrets(error) if error else error,
+                run_id,
+                seq,
+            ),
         )
 
     # ------------------------------------------------------------------

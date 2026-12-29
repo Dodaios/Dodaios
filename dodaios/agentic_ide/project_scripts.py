@@ -32,6 +32,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -39,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dodaios.core.env_prefix import CONFIG_ENV_PREFIX, LEGACY_CONFIG_ENV_PREFIX
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger(__name__)
@@ -302,12 +304,40 @@ def _safe_relative_path(root: Path, rel: str) -> Path | None:
     return candidate
 
 
-_SCRUB_ENV_EXACT = frozenset({"JARVIS_CONTROL_API_KEY", "DODAIOS_AUDIO_TOKEN"})
+#: Dodaios' own variables: control keys, session tokens and where its data lies.
+_OWN_ENV_PREFIXES = tuple(
+    prefix.partition("_")[0] for prefix in (CONFIG_ENV_PREFIX, LEGACY_CONFIG_ENV_PREFIX)
+)
+
+
+#: A name that says it holds a credential, whoever reads it: the app's providers, chat
+#: channels and coding CLIs have dozens, and the next one is not on any list yet.
+_CREDENTIAL_ENV = re.compile(
+    r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|_PASS|_PAT)S?(?:_|\d|$)"
+    r"|_(?:AUTH|PWD)$|^(?:BW|OP)_SESSION"  # the last two open a password vault
+)
+#: What a setup itself needs one for: private packages, the code host, a local database.
+_SETUP_ENV = re.compile(
+    r"(?:NPM|NODE_AUTH|YARN|PNPM|PIP|UV|POETRY|PDM|HATCH|CARGO|BUNDLE|COMPOSER|NUGET|GRADLE|MAVEN)_"
+    r"|(?:POSTGRES|MYSQL|MARIADB|REDIS|DB|DATABASE)_(?:\w+_)?PASSWORD$|PGPASS"
+    r"|(?:CI_JOB|GITHUB|GH|GITLAB)_TOKEN$"
+    r"|GIT_CONFIG_KEY_\d"  # the name of a setting; without it every git stops
+)
 
 
 def _scrubbed_script_env() -> dict[str, str]:
-    """Strip internal Dodaios control keys from repo-configured shell scripts."""
-    return {k: v for k, v in os.environ.items() if k not in _SCRUB_ENV_EXACT}
+    """The app's environment without its own variables and without credentials.
+
+    A repository chose the command. What a package manager, the code host or a local
+    database reads stays, because a setup may need it. On Linux a program of the same
+    user can still read what the app was started with from ``/proc``.
+    """
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if not (upper := name.upper()).startswith(_OWN_ENV_PREFIXES)
+        and (_SETUP_ENV.match(upper) or not _CREDENTIAL_ENV.search(upper))
+    }
 
 
 def _run_shell_command(

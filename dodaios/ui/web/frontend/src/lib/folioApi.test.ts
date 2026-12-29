@@ -59,7 +59,7 @@ describe("folioApi routes", () => {
     await folioApi.seal("p-1");
     await folioApi.discard("p-1");
     await folioApi.discard("p-2", "not now");
-    await folioApi.approve("r-1");
+    await folioApi.approve("r-1", "abc123");
     await folioApi.requestChanges("r-1", "Round later.");
     await folioApi.reject("r-1");
     await folioApi.stop("r-1");
@@ -73,7 +73,7 @@ describe("folioApi routes", () => {
       { url: "/api/folio/proposals/p-1/seal", method: "POST", body: {} },
       { url: "/api/folio/proposals/p-1/discard", method: "POST", body: {} },
       { url: "/api/folio/proposals/p-2/discard", method: "POST", body: { note: "not now" } },
-      { url: "/api/folio/runs/r-1/approve", method: "POST", body: {} },
+      { url: "/api/folio/runs/r-1/approve", method: "POST", body: { head: "abc123" } },
       { url: "/api/folio/runs/r-1/changes", method: "POST", body: { text: "Round later." } },
       { url: "/api/folio/runs/r-1/reject", method: "POST", body: {} },
       { url: "/api/folio/runs/r-1/stop", method: "POST", body: {} },

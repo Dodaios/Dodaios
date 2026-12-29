@@ -22,6 +22,7 @@ still hold their tables, which nothing reads.
 | `scheduler.py` | the only path from an ASSIGN to work: kill switch, tier wall, depth ≤ 2, target, budgets, caps; refusals are VETO envelopes |
 | `bridge.py` | mission envelopes → board (attributed to the owning agent, else the lead) |
 | `approvals.py` | the unattended ask-queue: require > always-allow > tier vs ceiling; expiry parks, never drops |
+| `command_lines.py` | which app commands a shell line runs and what they do, for the ask-first rules |
 | `routines.py` | per-agent routines as tagged Automations tasks |
 | `surface.py` | the `society` chat surface: per-session hands (grant/focus/deny), the briefing, the ecosystem card |
 | `memory_books.py` | isolated USER.md and MEMORY.md notebooks, journaled legacy migration and locked atomic updates |

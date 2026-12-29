@@ -15,7 +15,13 @@ test runs on any OS.
 """
 from __future__ import annotations
 
+import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any, Literal
+from uuid import uuid4
+
+from dodaios.core.protocols import Observation, UIANode
 
 # ---------------------------------------------------------------------------
 # RawNode — intermediate representation during the traversal.
@@ -55,6 +61,17 @@ class RawNode:
 
 DEFAULT_MAX_DEPTH: int = 6
 DEFAULT_MAX_NODES: int = 150
+# A login form in a web page sits far below the depth above. The search for one
+# (``deep_nodes`` of each tree source) goes this deep, for at most this long.
+DEEP_WALK_DEPTH: int = 40
+DEEP_WALK_BUDGET_S: float = 1.2
+
+
+def walk_deadline(max_depth: int) -> float | None:
+    """When a deep walk has to end; the normal depth bounds itself."""
+    return time.monotonic() + DEEP_WALK_BUDGET_S if max_depth > DEFAULT_MAX_DEPTH else None
+
+
 DEFAULT_INTERESTING_ROLES: tuple[str, ...] = (
     "Button",
     "Edit",
@@ -175,6 +192,36 @@ def _remap_parent_indices(
                 break
             # Ancestor was pruned away → search one level up.
             original_parent = parent_node.parent_index
+
+
+def tree_observation(
+    tree_hash: str,
+    nodes: tuple[UIANode, ...],
+    window_title: str,
+    active_pid: int,
+    source: Literal["full", "screenshot_only", "ui_tree_only"],
+    *,
+    stats: dict[str, int],
+    raw_nodes: Iterable[Any],
+) -> Observation:
+    """What one tree walk saw, in the form every source reports it."""
+    return Observation(
+        trace_id=uuid4(),
+        timestamp_ns=time.time_ns(),
+        screenshot_path=None,
+        screenshot_hash=tree_hash,
+        nodes=nodes,
+        window_title=window_title,
+        active_pid=active_pid,
+        source=source,
+        pruning_stats={**stats, "nodes_after": len(nodes)},
+        raw_nodes=tuple(raw_nodes),
+    )
+
+
+def walk_was_cut(nodes: list[RawNode], *, max_depth: int) -> bool:
+    """Whether the walk stopped at its depth limit: what lies deeper was never read."""
+    return any(node.depth >= max_depth for node in nodes)
 
 
 def prune_tree(
