@@ -8344,6 +8344,19 @@
     "settings_updated": "已更新：设置",
     "note_saved": "已记下"
   },
+  "provider_errors": {
+    "missing_key": "此模型尚未设置 API 密钥。请连接服务商，或选择其他模型。",
+    "bad_key": "服务商拒绝了此模型的 API 密钥。请检查密钥，或选择其他模型。",
+    "account_blocked": "服务商账户已被封锁或余额不足。请在服务商处处理，或连接其他服务商。",
+    "vision_unsupported": "此模型无法读取图片。请选择其他模型后重新发送。",
+    "invalid_model": "服务商不提供此模型。请选择其他模型后重新发送。",
+    "local_context": "本地模型的上下文窗口对这段对话来说太小。请选择其他模型后重新发送。",
+    "rate_limit": "服务商正在限制请求。请稍等片刻后重新发送。",
+    "unreachable": "无法连接到服务商。请检查网络连接后重新发送。",
+    "no_model": "没有模型作出回答。请稍后重新发送消息。",
+    "not_installed": "此电脑上未安装 {runtime}。请安装它，或连接其他服务商。",
+    "signed_out": "此模型的账户已退出登录。请重新登录，或选择其他模型。"
+  },
   "thread_turn": {
     "model_fallback": {
       "switched_until": "{limit} 已达上限，{when} 恢复 – 已改用 {model} 继续",
