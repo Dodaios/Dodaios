@@ -379,6 +379,27 @@ export async function searchAgentChatSessions(
 }
 
 /** The lead's one endless conversation; the server creates it on first use. */
+/** What the person connected in setup: a provider id or a coding CLI's registry name. */
+export interface FirstSeatPick {
+  provider: string;
+  model?: string;
+}
+
+/**
+ * End of setup: move the still unused front-page chat to the pick, else to the
+ * first provider that works on this computer. True when its seat changed.
+ */
+export async function seatFirstChat(pick: FirstSeatPick | null): Promise<boolean> {
+  const res = await fetch("/api/agent-chat/lead/first-seat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(pick ?? {}),
+    // Setup never waits longer for this than a person would.
+    signal: AbortSignal.timeout(5000),
+  });
+  return (await json<{ changed: boolean }>(res, "first-seat-failed")).changed;
+}
+
 export async function fetchLeadSession(): Promise<AgentChatSession> {
   return json<AgentChatSession>(await fetch("/api/agent-chat/lead"), "lead-failed");
 }

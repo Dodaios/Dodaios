@@ -8344,6 +8344,19 @@
     "settings_updated": "Updated: Settings",
     "note_saved": "Noted"
   },
+  "provider_errors": {
+    "missing_key": "No API key is set for this model. Connect a provider, or pick another model.",
+    "bad_key": "The provider rejected the API key for this model. Check the key, or pick another model.",
+    "account_blocked": "The provider account is blocked or out of credit. Fix it at the provider, or connect another one.",
+    "vision_unsupported": "This model cannot read images. Pick another model and send again.",
+    "invalid_model": "The provider does not offer this model. Pick another model and send again.",
+    "local_context": "The local model's context window is too small for this conversation. Pick another model and send again.",
+    "rate_limit": "The provider is limiting requests right now. Wait a moment and send again.",
+    "unreachable": "The provider could not be reached. Check the connection and send again.",
+    "no_model": "No model answered. Send the message again in a moment.",
+    "not_installed": "{runtime} is not installed on this computer. Install it, or connect another provider.",
+    "signed_out": "This model's account is signed out. Sign in again, or pick another model."
+  },
   "thread_turn": {
     "model_fallback": {
       "switched_until": "{limit} limit reached until {when} – continued on {model}",

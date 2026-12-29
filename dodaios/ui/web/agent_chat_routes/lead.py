@@ -18,6 +18,7 @@ from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
     LeadBriefBody,
     LeadCheckinBody,
+    LeadFirstSeatBody,
     LeadInsightFeedbackBody,
     LeadLifeAdminBody,
     LeadProactiveBody,
@@ -42,6 +43,19 @@ async def get_lead_session(request: Request) -> dict[str, Any]:
     d["running"] = svc.is_running(session.session_id)
     d["lead"] = True
     return d
+
+
+@router.post(
+    "/lead/first-seat",
+    summary="Put a still unused lead conversation on a provider that works here (end of setup)",
+)
+async def seat_first_chat(body: LeadFirstSeatBody, request: Request) -> dict[str, bool]:
+    from dodaios.ui.web.agent_chat_routes.first_seat import seat_unused_lead
+    from dodaios.ui.web.provider_routes import _resolve_cfg
+
+    svc = await _r._async_service(request)
+    pick = body.provider.strip().lower()
+    return {"changed": await seat_unused_lead(svc, _resolve_cfg(request), pick, body.model.strip())}
 
 
 @router.get(

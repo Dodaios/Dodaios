@@ -8344,6 +8344,19 @@
     "settings_updated": "Atualizadas: Definições",
     "note_saved": "Anotado"
   },
+  "provider_errors": {
+    "missing_key": "Não há nenhuma chave de API para este modelo. Conecte um provedor ou escolha outro modelo.",
+    "bad_key": "O provedor recusou a chave de API deste modelo. Verifique a chave ou escolha outro modelo.",
+    "account_blocked": "A conta no provedor está bloqueada ou sem crédito. Resolva com o provedor ou conecte outro.",
+    "vision_unsupported": "Este modelo não consegue ler imagens. Escolha outro modelo e envie novamente.",
+    "invalid_model": "O provedor não oferece este modelo. Escolha outro modelo e envie novamente.",
+    "local_context": "A janela de contexto do modelo local é pequena demais para esta conversa. Escolha outro modelo e envie novamente.",
+    "rate_limit": "O provedor está limitando as solicitações. Espere um momento e envie novamente.",
+    "unreachable": "Não foi possível contactar o provedor. Verifique a conexão e envie novamente.",
+    "no_model": "Nenhum modelo respondeu. Envie a mensagem novamente daqui a pouco.",
+    "not_installed": "{runtime} não está instalado neste computador. Instale-o ou conecte outro provedor.",
+    "signed_out": "A conta deste modelo está desconectada. Inicie sessão novamente ou escolha outro modelo."
+  },
   "thread_turn": {
     "model_fallback": {
       "switched_until": "Limite de {limit} atingido até {when} – continua com {model}",

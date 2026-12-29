@@ -29,6 +29,7 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("GET", "/api/agent-chat/sessions/search"),
     ("POST", "/api/agent-chat/sessions"),
     ("GET", "/api/agent-chat/lead"),
+    ("POST", "/api/agent-chat/lead/first-seat"),
     ("GET", "/api/agent-chat/lead/threads"),
     ("GET", "/api/agent-chat/thread-links/{ref}"),
     ("GET", "/api/agent-chat/lead/files"),

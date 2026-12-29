@@ -97,8 +97,9 @@ button at the right end of the top bar shows or hides the panel.
 
 The model picker in the message box shows which model answers. If it fails,
 another compatible configured provider may be tried. If none answers, the
-conversation shows the error. Test provider health under **Settings > API Keys**
-before retrying.
+conversation shows why below your message. **Retry** sends the message again, and
+**Open API Keys** appears when a key or a sign-in is missing. The notice
+disappears with your next message.
 
 A short answer stays in the conversation. Pages and files the assistant makes for
 you are under **Nodes**.

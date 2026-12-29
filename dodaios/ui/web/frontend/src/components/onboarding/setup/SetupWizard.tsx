@@ -16,6 +16,7 @@ import { useAutostart } from "@/hooks/useAutostart";
 import { useKeybinds, validateCombo } from "@/hooks/useHotkey";
 import { useWakeWord } from "@/hooks/useWakeWord";
 import { fill, setUiLanguage, useT, useUiLanguage, type UiLanguage } from "@/i18n";
+import type { FirstSeatPick } from "@/lib/agentChatApi";
 import { backendMessage } from "@/lib/backendMessage";
 import { cn } from "@/lib/utils";
 import { formatCombo, validationText } from "@/views/settings/KeybindRow";
@@ -47,6 +48,7 @@ export function SetupWizard({
   onStep,
   onTakeTour,
   onComplete,
+  onPick,
   onWakeRestartChange,
 }: {
   step: WizardStepId;
@@ -59,7 +61,9 @@ export function SetupWizard({
   /** Start the optional 30-second guided tour. */
   onTakeTour: () => void;
   /** Finish setup directly into the workspace (`connected` = anything ready). */
-  onComplete: (connected: boolean) => void;
+  onComplete: (connected: boolean) => Promise<void>;
+  /** What the person connected during setup; the first chat starts on it. */
+  onPick: (pick: FirstSeatPick) => void;
   /** Notify whether wake-word activation changed during this setup session. */
   onWakeRestartChange: (required: boolean) => void;
 }) {
@@ -95,6 +99,7 @@ export function SetupWizard({
               onOpenVoice={() => onStep("voice")}
               onTakeTour={onTakeTour}
               onComplete={onComplete}
+              onPick={onPick}
             />
           )}
           {step === "voice" && (
@@ -103,7 +108,7 @@ export function SetupWizard({
               restartRequired={restartRequired}
               onBack={() => onStep("connect")}
               onTakeTour={onTakeTour}
-              onFinish={() => onComplete(true)}
+              onFinish={() => void onComplete(true)}
               onWakeRestartChange={onWakeRestartChange}
             />
           )}
@@ -181,13 +186,16 @@ function ConnectStepFrame({
   onOpenVoice,
   onTakeTour,
   onComplete,
+  onPick,
 }: {
   onOpenVoice: () => void;
   onTakeTour: () => void;
-  onComplete: (anything: boolean) => void;
+  onComplete: (anything: boolean) => Promise<void>;
+  onPick: (pick: FirstSeatPick) => void;
 }) {
   const t = useT();
   const [anything, setAnything] = useState(false);
+  const [finishing, setFinishing] = useState(false);
   const [checking, setChecking] = useState(true);
   const onConnectedChange = useCallback((any: boolean, isChecking?: boolean) => {
     setAnything(any);
@@ -198,7 +206,7 @@ function ConnectStepFrame({
     <>
       <StepHead title={t("first_run.connect.title")} lede={t("first_run.connect.lede")} />
       <div className="mt-5">
-        <ConnectStep onConnectedChange={onConnectedChange} />
+        <ConnectStep onConnectedChange={onConnectedChange} onPick={onPick} />
       </div>
       {!checking && !anything && (
         <p className="mt-4 text-xs leading-relaxed text-muted-foreground" data-testid="setup-connect-nothing">
@@ -219,11 +227,15 @@ function ConnectStepFrame({
       >
         <Button
           variant={anything ? "default" : "outline"}
-          onClick={() => onComplete(anything)}
+          disabled={finishing}
+          onClick={() => {
+            setFinishing(true);
+            void onComplete(anything);
+          }}
           data-testid="onboarding-primary"
         >
           {anything ? t("first_run.connect.start_coding") : t("first_run.connect.later")}
-          <ArrowRight aria-hidden />
+          {finishing ? <Loader2 aria-hidden className="animate-spin" /> : <ArrowRight aria-hidden />}
         </Button>
       </StepFooter>
     </>

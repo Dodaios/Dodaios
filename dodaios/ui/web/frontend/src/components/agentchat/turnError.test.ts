@@ -196,3 +196,24 @@ describe("turnErrorView for the backend's usage-limit reason", () => {
     expect(iso.retryable).toBe(false);
   });
 });
+
+describe("turnErrorView for a provider that is not connected", () => {
+  const t = (key: string) => (key.endsWith(".not_installed") ? "T:{runtime} missing" : `T:${key}`);
+
+  it.each([
+    ["No API key is set for this model. Add one in Settings and send again.", "missing_key", true],
+    ["The API key for this model was rejected. Check it in Settings and send again.", "bad_key", true],
+    ["The provider could not be reached. Check the connection and send again.", "unreachable", false],
+    ["Not logged in \u00b7 Please run /login", "signed_out", true],
+  ])("%s", (error, key, connect) => {
+    const view = turnErrorView(error, null, t);
+    expect(view?.reason).toBe(`T:provider_errors.${key}`);
+    expect(Boolean(view?.connect)).toBe(connect);
+  });
+
+  it("names a coding CLI that is not installed", () => {
+    expect(turnErrorView("Codex CLI (codex) is not installed or not on PATH.", null, t)).toMatchObject({
+      reason: "T:Codex CLI missing", connect: true,
+    });
+  });
+});
