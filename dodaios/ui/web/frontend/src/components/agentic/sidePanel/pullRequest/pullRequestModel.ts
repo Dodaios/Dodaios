@@ -95,11 +95,13 @@ export const canWrite = (pr: Detail) => ["ADMIN", "MAINTAIN", "WRITE"].includes(
  * conflicts come first, a draft is made ready, a queued or armed merge is
  * only shown, unfinished checks arm auto-merge, and otherwise it merges.
  */
-export type PrimaryControl = "merged" | "closed" | "resolve" | "ready" | "queued" | "armed" | "auto" | "merge" | null;
+export type PrimaryControl = "merged" | "closed" | "never" | "resolve" | "ready" | "queued" | "armed" | "auto" | "merge" | null;
 
 export function primaryControl(pr: Detail, checks: ChecksState): PrimaryControl {
   if (pr.state === "MERGED") return "merged";
   if (pr.state === "CLOSED") return "closed";
+  // A feature bet's prototype is looked at, never merged: nothing here moves it toward a merge.
+  if (pr.neverMerged) return "never";
   if (pr.mergeable === "CONFLICTING") return "resolve";
   if (pr.isDraft) return pr.viewerCanUpdate ? "ready" : null;
   if (pr.isInMergeQueue || pr.mergeQueueEntry) return "queued";

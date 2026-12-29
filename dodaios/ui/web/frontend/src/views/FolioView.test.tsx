@@ -831,6 +831,23 @@ describe("a run in review", () => {
     expect(within(run).getByTestId("folio-reject-open")).toBeTruthy();
   });
 
+  it.each([
+    ["a bet's prototype", "bet", "prototype", false],
+    ["a bet's trial", "bet", "feature", true],
+    ["a prototype that is no bet's", "idea", "prototype", true],
+  ] as const)("on GitHub before its pull request opens: %s is approved only when it is ever merged", async (_name, source, kind, merges) => {
+    state.runs.find((r) => r.id === "r-paste")!.pr = null;
+    const paste = state.proposals.find((p) => p.id === "p-paste")!;
+    paste.source = source;
+    paste.kind = kind;
+    renderView();
+    await screen.findByTestId("folio-project");
+    const run = within(openRow("review:r-paste")).getByTestId("folio-run-review");
+    expect(run.dataset.host).toBe("github");
+    expect(within(run).queryByTestId("folio-approve") !== null).toBe(merges);
+    expect(within(run).queryByTestId("folio-never-merged") !== null).toBe(!merges);
+  });
+
   it("says in the person's language that a prototype is never merged, and where a bet's work came from", async () => {
     const units = state.proposals.find((p) => p.id === "p-units")!;
     units.source = "bet";

@@ -706,7 +706,11 @@
       "removal_title": "Quitar: {title}",
       "removal_why": "Su prueba alcanzó {count} de {at_least} en {days} días, así que ahora se ejecuta la retirada que lleva desde su caso.",
       "restore_title": "Restaurar: {title}",
-      "restore_why": "Deshiciste la retirada de esta apuesta."
+      "restore_why": "Deshiciste la retirada de esta apuesta.",
+      "removal_why_ended": "Terminaste su prueba el día {day} de {days}, con {count} de {at_least}, así que ahora se ejecuta la retirada que lleva desde su caso.",
+      "shelved_note": "La apuesta se archivó antes de que esto se ejecutara.",
+      "ended_note": "La prueba terminó antes de que esto se ejecutara.",
+      "taken_back_note": "Deshiciste la retirada antes de que se ejecutara."
     }
   },
   "proactive": {

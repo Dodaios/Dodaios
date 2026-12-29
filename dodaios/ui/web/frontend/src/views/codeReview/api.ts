@@ -44,6 +44,8 @@ export type Detail = Row & {
   url?: string; mergedAt?: string | null; closedAt?: string | null; mergedBy?: Actor;
   headRef?: { id: string } | null; headRepository?: { nameWithOwner: string } | null;
   isMergeQueueEnabled?: boolean; isInMergeQueue?: boolean;
+  /** A feature bet's prototype: looked at, never merged (the server refuses its merge). */
+  neverMerged?: boolean;
 };
 export type LineNote = { path: string; line: number; side: "LEFT" | "RIGHT"; body: string };
 export type FileChange = {
@@ -142,7 +144,7 @@ export function useText() {
 
 export function errorKey(error: unknown) {
   const code = error instanceof Error ? error.message : "";
-  return ["stale", "not_connected", "unreachable", "repo_missing", "rate_limited", "refused", "unavailable", "app_outdated"].includes(code)
+  return ["stale", "not_connected", "unreachable", "repo_missing", "rate_limited", "refused", "never_merged", "unavailable", "app_outdated"].includes(code)
     ? code : "failed";
 }
 

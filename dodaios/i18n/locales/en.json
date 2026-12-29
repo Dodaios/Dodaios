@@ -706,7 +706,11 @@
       "removal_title": "Remove: {title}",
       "removal_why": "Its trial reached {count} of {at_least} in {days} days, so the removal it carried since its case runs now.",
       "restore_title": "Restore: {title}",
-      "restore_why": "You took the removal of this bet back."
+      "restore_why": "You took the removal of this bet back.",
+      "removal_why_ended": "You ended its trial on day {day} of {days}, at {count} of {at_least}, so the removal it carried since its case runs now.",
+      "shelved_note": "The bet was shelved before this ran.",
+      "ended_note": "The trial was ended before this ran.",
+      "taken_back_note": "You took the removal back before it ran."
     }
   },
   "proactive": {

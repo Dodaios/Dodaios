@@ -27,7 +27,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -969,6 +969,41 @@ class FolioStore:
             )
             self._conn.commit()
         return run
+
+    def save_run_in(
+        self,
+        run: Run,
+        states: Collection[str],
+        *,
+        state: str | None = None,
+        stage: str | None = None,
+        note: str | None = None,
+        **data: Any,
+    ) -> bool:
+        """:meth:`save_run`, only while the run is still in one of ``states`` here.
+
+        A writer that read the run before something else moved it on (the person stopped or
+        ended it, a pass settled it) writes nothing over that, and its changes go onto the
+        run as it is stored now, not onto the copy it read. True when written, and ``run``
+        is then the stored run; False when the run moved on, and nothing changed."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT state, stage, note, data FROM runs WHERE id = ?", (run.id,)
+            ).fetchone()
+            if row is None or str(row[0]) not in states:
+                return False
+            run.state = state if state is not None else str(row[0])
+            run.stage = stage if stage is not None else str(row[1])
+            run.note = note if note is not None else str(row[2])
+            run.data = {**_loads(row[3], {}), **data}
+            run.updated_ms = now_ms()
+            self._conn.execute(
+                "UPDATE runs SET state = ?, stage = ?, data = ?, note = ?, updated_ms = ?"
+                " WHERE id = ?",
+                (run.state, run.stage, json.dumps(run.data), run.note, run.updated_ms, run.id),
+            )
+            self._conn.commit()
+        return True
 
     def runs_since(self, since_ms: int, *, project: str = "") -> int:
         where = "started_ms >= ?" + (" AND project = ?" if project else "")

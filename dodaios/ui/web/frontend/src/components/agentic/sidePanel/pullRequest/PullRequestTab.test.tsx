@@ -215,6 +215,30 @@ describe("the Pull request tab", () => {
     await waitFor(() => expect(posts[1]).toMatchObject({ action: "DELETE_BRANCH" }));
   });
 
+  it("offers no merge for a feature bet's prototype, whatever its checks say", async () => {
+    const running = { nodes: [{ commit: { statusCheckRollup: { state: "PENDING", contexts: { totalCount: 1, nodes: [{ name: "test", status: "IN_PROGRESS" }] } } } }] };
+    for (const changes of [{}, { commits: running }]) {
+      current = detail({ ...changes, neverMerged: true });
+      mount();
+      expect((await screen.findByTestId("pr-state-never-merged")).textContent).toBe("Never merged");
+      expect(screen.queryByTestId("pr-primary")).toBeNull();
+      fireEvent.click(screen.getByTestId("pr-more"));
+      const menu = screen.getByTestId("pr-menu");
+      for (const item of ["pr-menu-merge", "pr-menu-enable", "pr-method-squash"]) expect(within(menu).queryByTestId(item)).toBeNull();
+      cleanup();
+    }
+    expect(posts).toEqual([]);
+  });
+
+  it("says why the server refused to merge a prototype", async () => {
+    refusal = json({ detail: "never_merged" }, 409);
+    mount();
+    const merge = await screen.findByTestId("pr-primary");
+    fireEvent.click(merge);
+    fireEvent.click(merge);
+    await waitFor(() => expect(useEventStore.getState().toasts.at(-1)?.message).toBe("This pull request is a feature bet's prototype: it is never merged."));
+  });
+
   it("updates a branch that fell behind from the warning beside its base", async () => {
     current = detail({ mergeStateStatus: "BEHIND" });
     mount();

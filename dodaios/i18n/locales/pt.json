@@ -706,7 +706,11 @@
       "removal_title": "Remover: {title}",
       "removal_why": "O teste alcançou {count} de {at_least} em {days} dias, então a remoção que ela traz desde o caso é executada agora.",
       "restore_title": "Restaurar: {title}",
-      "restore_why": "Desfizeste a remoção desta aposta."
+      "restore_why": "Desfizeste a remoção desta aposta.",
+      "removal_why_ended": "Terminaste o teste no dia {day} de {days}, com {count} de {at_least}, então a remoção que ela traz desde o caso é executada agora.",
+      "shelved_note": "A aposta foi arquivada antes de isto correr.",
+      "ended_note": "O teste foi terminado antes de isto correr.",
+      "taken_back_note": "Desfizeste a remoção antes de ela correr."
     }
   },
   "proactive": {

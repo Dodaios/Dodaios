@@ -55,14 +55,19 @@ def ci_order(failing: tuple[str, ...]) -> str:
 
 # ------------------------------------------------------------------ settling
 
+#: The states a look at a run in review may write over: one that moved on meanwhile (the
+#: person stopped, rejected or ended it, a bet kept its prototype) is not written back.
+_LOOKED_AT: Final[tuple[str, ...]] = ("review",)
+#: The states a run is settled from, once only.
+_SETTLES: Final[tuple[str, ...]] = ("review", "building")
+
 
 async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -> None:
-    """The run reached its end: ``merged`` or ``closed``."""
+    """The run reached its end: ``merged`` or ``closed``. Once only: a run that ended
+    meanwhile (the person, or a bet that kept its prototype) is left as it ended."""
     store = deps.store
-    held = store.run(run.id)
-    if held is not None and held.state not in ("review", "building"):
-        return  # it ended meanwhile (the person, or a bet that kept its prototype): once only
     proposal = store.proposal(run.proposal)
+    landed: dict[str, str] = {}
     if (
         state == "merged"
         and proposal
@@ -71,9 +76,12 @@ async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -
     ):
         folder = str(run.data.get("folder") or "")
         base = str(run.data.get("base") or "")
-        landed = await asyncio.to_thread(gitcmd.out, ["rev-parse", f"refs/heads/{base}"], folder)
-        store.save_run(run, merged_revision=landed)
-    store.save_run(run, state=state, stage="done", corrected=corrected)
+        revision = await asyncio.to_thread(gitcmd.out, ["rev-parse", f"refs/heads/{base}"], folder)
+        landed["merged_revision"] = revision
+    if not store.save_run_in(
+        run, _SETTLES, state=state, stage="done", corrected=corrected, **landed
+    ):
+        return
     if state == "merged":
         proved = [str(command) for command in run.data.get("proved") or []]
         store.promote_checks(run.id, project=run.project, commands=proved)
@@ -130,21 +138,26 @@ def refusal_reason(exc: Exception) -> str:
 def _note_refusal(deps: Deps, run: Run, exc: Exception) -> str:
     """Write down why a merge was refused, once per reason; the reason."""
     reason = refusal_reason(exc)
-    if run.data.get("merge_refused") != reason:
-        deps.store.save_run(run, merge_refused=reason)
+    if run.data.get("merge_refused") != reason and deps.store.save_run_in(
+        run, _LOOKED_AT, merge_refused=reason
+    ):
         builder._note(deps, run, "review", deps.say("journal.merge_refused", reason=reason))
     return reason
 
 
 async def _keep_held(deps: Deps, run: Run, host: Any, pull: Any, released: bool) -> Any:
-    """Hold a pull request that may not merge yet, and keep the page's copy current."""
+    """Hold a pull request that may not merge yet, and keep the page's copy current.
+    ``None`` when the run left review while GitHub was asked: then nothing is written."""
+    store = deps.store
     if not released and pull.auto_merge:
         pull = await asyncio.to_thread(host.hold, pull)
         if not run.data.get("hold_noted"):
-            deps.store.save_run(run, hold_noted=True)
+            if not store.save_run_in(run, _LOOKED_AT, hold_noted=True):
+                return None
             builder._note(deps, run, "review", deps.say("journal.pull_held"))
     if builder.pull_json(pull) != run.data.get("pr"):
-        deps.store.save_run(run, pr=builder.pull_json(pull))
+        if not store.save_run_in(run, _LOOKED_AT, pr=builder.pull_json(pull)):
+            return None
         deps.changed()
     return pull
 
@@ -154,7 +167,8 @@ def _ci_follow_up(deps: Deps, run: Run, pull: Any) -> str:
     fixes = int(run.data.get("ci_fixes") or 0)
     if fixes >= MAX_CI_FIXES or not run.data.get("session_id"):
         return ""
-    deps.store.save_run(run, ci_fixes=fixes + 1)
+    if not deps.store.save_run_in(run, _LOOKED_AT, ci_fixes=fixes + 1):
+        return ""  # it left review meanwhile: no follow-up for a run that ended
     failing = ", ".join(pull.failing)
     builder._note(deps, run, "nudge", deps.say("journal.ci_failed", checks=failing))
     return ci_order(pull.failing)
@@ -197,6 +211,8 @@ async def _look_pull(deps: Deps, run: Run) -> str:
         return ""
     released = bool(run.data.get("released")) or run.mode >= 3
     pull = await _keep_held(deps, run, host, pull, released)
+    if pull is None:
+        return ""
     if pull.checks == "failing":
         return _ci_follow_up(deps, run, pull)
     if released and _green(run, pull):

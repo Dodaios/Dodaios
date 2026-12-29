@@ -74,6 +74,16 @@ describe("folio strings", () => {
     }
   });
 
+  it("what a feature bet's work says on the review screen is translated in every language", () => {
+    const english = leaves(chunkEn);
+    for (const [lang, , chunk] of LANGS.slice(1)) {
+      const target = leaves(chunk);
+      for (const key of ["folio.source.bet", "folio.review.never_merged"]) {
+        expect(target.get(key), `${lang} ${key}`).not.toBe(english.get(key));
+      }
+    }
+  });
+
   it("German uses real umlauts, never ae/oe/ue stand-ins", () => {
     const texts = [...leaves(chunkDe).values()].map(String);
     expect(texts.join(" ")).toMatch(/[äöüß]/);
@@ -109,7 +119,7 @@ describe("folio strings", () => {
       "folio.mode.2.": ["name", "text", "text_local"],
       "folio.mode.3.": ["name", "text"],
       "folio.kind.": ["fix", "test", "feature", "prototype", "exploration", "chore"],
-      "folio.source.": ["issue", "scout", "idea", "person", "signal"],
+      "folio.source.": ["issue", "scout", "idea", "person", "signal", "bet"],
       "folio.size.": ["small", "medium", "large"],
       "folio.loop.": ["observe", "hypothesize", "experiment", "verify", "learn"],
       "folio.stage.": ["worktree", "coding", "judging", "critic", "pushing", "review", "landing", "done"],

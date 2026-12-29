@@ -100,6 +100,11 @@ export function PrimaryAction({ pr, control, method, pending, run }: {
   if (control === "closed") {
     return <Badge testId="pr-state-closed" tone={cn("border-border", PULL_REQUEST_TONE.closed)} icon={<StateIcon pr={pr} />}>{t("state.closed")}</Badge>;
   }
+  if (control === "never") {
+    return <QuickTooltip side="bottom" content={t("never_merged_hint")}>
+      <Badge testId="pr-state-never-merged" tone="border-border text-muted-foreground" icon={<StateIcon pr={pr} />}>{t("never_merged")}</Badge>
+    </QuickTooltip>;
+  }
   if (control === "queued") {
     const position = pr.mergeQueueEntry?.position;
     return <QuickTooltip side="bottom" content={t("queued_hint")}>
@@ -297,9 +302,9 @@ export function MoreActions({ pr, control, methods, method, setMethod, pending, 
           ? <MenuItem testId="pr-menu-dequeue" icon={<X />} disabled={busy} onClick={() => act({ action: "DEQUEUE" })}>{t("dequeue")}</MenuItem>
           : pr.autoMergeRequest && pr.viewerCanDisableAutoMerge
             ? <MenuItem testId="pr-menu-disable" icon={<X />} disabled={busy} onClick={() => act({ action: "DISABLE" })}>{t("disable_auto")}</MenuItem>
-            : !pr.isDraft && control !== "auto" && pr.viewerCanEnableAutoMerge
+            : !pr.isDraft && control !== "auto" && control !== "never" && pr.viewerCanEnableAutoMerge
               && ask("ENABLE", t("enable_auto"), t("confirm_auto"), { action: "ENABLE", method }, <GitMerge />)}
-        {writer && !pr.isMergeQueueEnabled && methods.length > 1 && <>
+        {writer && control !== "never" && !pr.isMergeQueueEnabled && methods.length > 1 && <>
           <Separator />
           <div role="group" aria-label={t("merge_method")}>
             {methods.map((option) => <button key={option} type="button" role="menuitemradio" aria-checked={option === method}

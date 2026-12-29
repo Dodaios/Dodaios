@@ -702,17 +702,36 @@ server it needs), what it adds to the product's surface, and what it replaces
 or which existing place it moves into. It also says whether it adds a new
 top-level place to the product (yes or no; a yes is marked on the bet), the
 name of the switch its trial hides behind, and the measure of its trial. A
-case that leaves any of them empty is refused with the first one it lacks
-(`bet_case_replaces`, `bet_case_ends`, ...). The charter decides what a bet may
-need, and its silence is no yes: a case that names a service needs a charter
-in force (`bet_needs_charter`), a line of it outside the hard limits and the
-"not" list that names the service (`bet_service_not_allowed`; the person allows
-a service by naming it in a line of their charter), and no hard limit or "not"
-line that names it (`bet_crosses_limit`). A case that waits may wait for its
-charter, so only a limit that names its service refuses it; from the go at the
-case on, the charter is asked again at every edit of the case and at the go
-before the trial. Every bet carries its removal from the case on: the prompt of
-the run that would take it out again.
+case that leaves any of them empty is refused with the first one it lacks, in
+this order: `bet_case_title`, then `bet_case_problem`, `bet_case_audience`,
+`bet_case_why_now`, `bet_case_proof`, `bet_case_ends`, `bet_case_cost`,
+`bet_case_surface`, `bet_case_replaces`, then `bet_case_new_place`,
+`bet_case_services`, `bet_case_switch` and `bet_measure`. The case is the
+person's words and is never cut: a title over 120 characters, a field over 600
+or a service over 80 (whitespace counted once) is refused with `_too_long`
+after its name (`bet_case_title_too_long`, `bet_case_problem_too_long`, ...,
+`bet_case_services_too_long`), and nothing of it is stored.
+
+The charter decides what a bet may need, and neither its silence nor a
+prohibition is a yes. A case that names a service needs a charter in force
+(`bet_needs_charter`) and, for every service it names, a line of the
+audience, jobs or principles that names it as a word of its own
+("Redistribution" names no Redis; Chinese may stand right beside it) and
+rules nothing out (`bet_service_not_allowed`: the person allows a service by
+naming it plainly, "The job queue runs on Redis."). Any hard limit or "not"
+line that names a service, and any line of any list that names it beside a
+word that rules something out ("Everything runs on this computer: never
+Redis or any other server."), refuses the case (`bet_crosses_limit`), even
+when another line allows it: a prohibition wins. The words that rule out are
+read in the interface's languages (English: no, not, never, without, "don't",
+...; German, Spanish, Portuguese and Chinese likewise); a line that is unclear
+("no server but Redis") is read as a bar, and the person says it plainly to
+allow the service. In another language only the limits and the "not" list
+bar a service. A case that waits may wait for its charter, so only
+`bet_crosses_limit` refuses it then; from the go at the case on, the charter
+is asked again, in full, at every edit of the case and at the go before the
+trial. Every bet carries its removal from the case on: the prompt of the run
+that would take it out again.
 
 **Nothing starts by itself.** A case queues no work, in any mode. The person's
 go at the case queues the prototype; the person's go after seeing the
@@ -724,20 +743,40 @@ settle a bet's work: the person asked for it, and may ask again.
 
 **The prototype** is one run on its own branch and is never merged: its run is
 opened in mode 1 whatever the project's mode, and an approval of it is refused
-(`bet_prototype_never_merges`). The person sees it in its pull request or, on a
-project that is not on GitHub, on its local branch with the diff, as any other
-run. When the person moves on to the trial or stops the bet, the prototype's
-run ends as stopped (it counts neither for the level nor in the record), its
-pull request is closed and its worktree removed, and its branch stays (the run
-is stopped first, so a pass that looks at runs in review does not settle it as
-closed and delete its branch). A shelved prototype keeps its branch name and
-what it established; the next prototypes of the project are told what it
-established, and its branch while git still finds it. A prototype the person
-rejects in review, or whose run fails or is closed, loses its branch as any
-such run does ("Reject this work? Its branch is deleted."); what it
-established is still told. A prototype being built is stopped at its run
-first (`bet_prototype_running`); one the person stopped and then discarded is
-shelved. The review screen offers no merge for a prototype.
+(`bet_prototype_never_merges`). Only a bet's prototype is: work of kind
+`prototype` from another source runs and merges as the project's mode says.
+The person sees it in its pull request or, on a project that is not on
+GitHub, on its local branch with the diff, as any other run. Neither offers a
+merge: Folio's review screen shows "A prototype is never merged." instead of
+an approval, the IDE's Pull request tab shows "Never merged" instead of
+Merge and Auto-merge, and the Code Review page offers no auto-merge (the
+server marks the pull request `neverMerged` in its detail and answers 409
+`never_merged` to a merge or an auto-merge of it, whoever asks). A
+prototype merged anyway, on github.com or by git outside Folio, is no
+prototype to try: its change is in the product without a switch. The go
+before the trial refuses it (`bet_prototype_merged`), the next pass ends the
+bet `shelved` with code `prototype_merged` (the project is free for the next
+bet), and taking the change back is the person's, in the repository; a later
+prototype is told it was merged.
+
+When the person moves on to the trial or stops the bet, the prototype's run
+ends as stopped (it counts neither for the level nor in the record), its
+pull request is closed and its worktree removed, and its branch stays. The
+run is stopped first, and only while it still waits in review; a pass that
+read it in review before writes nothing back over it (it writes a run only
+while the run is in review), so it does not settle it as closed, delete its
+branch or send it a follow-up. Its history says, in the person's language,
+that the prototype stays on its branch. A shelved prototype keeps its branch
+name and what it established; the next prototypes of the project (and only
+of that project, the 3 newest) are told what it established, and its branch
+while git still finds it there or as fetched from GitHub (asked before the
+store is locked, git being slow). A prototype the person rejects in review, or
+whose run fails or is closed, loses its branch as any such run does ("Reject
+this work? Its branch is deleted."); what it established (900 characters at
+most) is still told. A prototype being built is stopped at its run first
+(`bet_prototype_running`); one the person stopped and then discarded is
+shelved (`prototype_discarded`), one not built yet is never built once the
+bet is shelved.
 
 **The trial** builds the capability behind the switch, off by default for
 everyone but the person, and merges like any other change of the project's
@@ -745,80 +784,143 @@ mode. Its measure is fixed from the person's go on: the case can still be
 edited before, never after (`bet_measure_fixed`), and `folio.db` refuses a
 change of it with a trigger. Its days count from the moment its change
 merged: not from the go, not while it waits in review. A measure is one of two
-kinds, counted by code, never by a model:
+kinds, counted by code, never by a model, with `at_least` from 1 to 1000 and
+`days` from 7 to 60:
 
 - `uses`: uses the person reports while the trial runs
-  (`POST /api/folio/bets/{id}/uses`); a report outside the trial is refused;
-- `references`: the lines that name the capability on the default branch,
-  counted by `git grep`, beyond those that were there when the trial landed
-  (the trial's own lines among them). On a project on GitHub the default
-  branch is fetched first, so what was pushed since counts and the trial's own
-  lines are in the first reading. Git is asked at most once an hour, and
-  always at the trial's end; when it cannot say, nothing is concluded and the
-  bet waits, asked again hourly.
+  (`POST /api/folio/bets/{id}/uses`, 1000 kept per bet); a report outside the
+  trial, or on a measure of `references`, is refused (`bet_no_trial_running`);
+- `references`: the lines that name `name` (3 to 80 characters, one line) on
+  the default branch, counted by `git grep`, beyond those that were there when
+  the trial landed (the trial's own lines among them). On a project on GitHub
+  the default branch is fetched first (30 seconds at most), so what was pushed
+  since counts and the trial's own lines are in the first reading. Git is asked
+  at most once an hour, counted from when it was last asked whatever it
+  answered (a fetch that fails waits its hour too), and always once at the
+  trial's end; when it cannot say (no such branch, a failed fetch, a tree it
+  cannot read), nothing is concluded: a landing without its baseline has not
+  landed yet, and a trial at its end waits.
 
-Reached within its days, the bet is kept. Not reached when its days are over,
-the removal prepared with the case is queued, sealed by the person's go
-before the trial, with what the trial landed (branch, pull request, commits).
-Once it merged, the bet ends as `removed`, with the counts: "reached 1 of 2
-in 7 days". A removal that fails is queued again once, then waits for the
-person; one the person rejects, closes or discards keeps the bet.
+Reached within its days, the bet is kept (`used`). Not reached when its days
+are over, the removal prepared with the case is queued, sealed by the person's
+go before the trial, with what the trial landed (branch, pull request,
+commits). Once it merged, the bet ends as `removed`, with the counts: "reached
+1 of 2 in 7 days" (`unused`). A removal that fails is queued again once, then
+waits for the person; one the agent declines waits for the person at once; one
+the person rejects, closes or discards keeps the bet (`removal_refused`).
 
 **Ending a trial.** The person can end a trial at any time (step `end`). One
 that has not landed stops, as if it had never been built (`trial_stopped`);
 while its run is built or waits in review, the person stops or rejects that run
-first (`bet_trial_running`). One that landed has its prepared removal queued
-now, with the use counted so far: the way out of a trial whose use git can no
-longer read. A trial whose run the person stopped and whose work they then
-discarded ends as never built (`trial_not_built`) and frees the project.
+first (`bet_trial_running`). One that landed, whether or not a pass has seen it
+yet, has its prepared removal queued now, with the use counted so far (a use
+reported since the last pass included) and the day of its trial it was ended
+on: once the removal merged it ends `removed` with code `ended`, "ended on day
+1 of 7 at 1 of 2", not `unused`, since its days were not over. It is the way
+out of a trial whose use git can no longer read. A trial whose run fails, is
+declined or closed, or whose work the person stopped and then discarded, ends
+as never built (`trial_not_built`) and frees the project.
 
 **Undo.** The person can take a removal back. Not started yet, it is
-withdrawn and the bet is kept. In review, the person rejects it there and the
-bet is kept. Merged (even before a pass has seen it), a restore run reverts
-its commits; once that merged, the bet is kept again, and a restore that does
+withdrawn and the bet is kept (`removal_withdrawn`). In review, the person
+rejects it there and the bet is kept (`bet_removal_running` until then).
+Merged (even before a pass has seen it), a restore run reverts its commits;
+once that merged, the bet is kept again (`restored`), and a restore that does
 not land leaves it removed, to be asked again. A restore is refused while
 another bet of the project is past its case. A bet that ended stays as it
 ended (`folio.db` refuses anything else); only `removed` can move on, to
-`restoring`.
+`restoring` (`bet_not_removed` for any other).
 
 **Guards against overload.** At most 3 cases wait per project
-(`bet_too_many_cases`), and at most 1 bet per project is past its case
-(`bet_one_at_a_time`): a second bet cannot get its prototype while another is
-in prototype, trial, removal or restore.
+(`bet_too_many_cases`; a bet past its case is not one of them), and at most 1
+bet per project is past its case (`bet_one_at_a_time`): a second bet cannot
+get its prototype while another is in prototype, trial, removal or restore.
+Each decision belongs to its stage: `bet_not_a_case` (go at the case, drop),
+`bet_not_a_prototype` (go before the trial, shelve), `bet_not_a_trial` (end),
+`bet_ended` (an edit of a bet past its prototype), `bet_prototype_not_ready`
+(a go before the trial with nothing in review to see). A step whose work was
+queued before is `bet_work_settled`.
 
 **One writer at a time.** The person's steps and Folio's pass can touch a bet
 at once. Every write names the version of the bet it read; a bet that changed
 in between is not overwritten, and the pass reads it again next time
-(`bet_moved`). A use the person reports while a pass reads the bet is kept.
+(`bet_moved`). A use the person reports while a pass reads the bet is kept. A
+bet the pass cannot read or write (a guard of the table refused it, a refusal
+of its work) is logged and waits; the other bets and the rest of the pass go
+on, and so does a pass whose `bets` table cannot be read at all. A `folio.db`
+whose `bets` table an earlier version made gets the columns it lacks on its
+first open.
 
 **Shares of self-started work.** The person splits what Folio starts by itself,
 per project, into upkeep, improvement (research's proposals) and bets; 70, 20
-and 10 by default, whole numbers that make 100 (`PUT
-/api/folio/projects/{key}/shares`). The next run Folio starts by itself comes
-from the share furthest behind its part over the last 7 days (a tie goes to
-upkeep, then improvement); a share with nothing to start yields its turn, and a
-share of 0 starts nothing. Below 5
-starts in the window, `GET /api/folio/projects/{key}/bets` says the shares
-cannot be judged yet, with the starts so far of the 5 needed.
-A discovery round for new capabilities (#2358) counts against the bets share:
-one runs only while that share is behind its part, and with a bets share of 0
-none runs (`bets.may_discover`). What the person
-sealed, a bet's work included, is not self-started and is not counted.
+and 10 by default, whole numbers from 0 to 100 that make 100 (`PUT
+/api/folio/projects/{key}/shares`, else `bet_shares`). The next run Folio
+starts by itself comes from the share furthest behind its part over the last
+7 days, counting only that project's runs (a tie goes to upkeep, then
+improvement); a share with nothing to start yields its turn, and a share of 0
+starts nothing. Below 5 starts in the window, `GET
+/api/folio/projects/{key}/bets` says the shares cannot be judged yet, with
+the starts so far of the 5 needed. A discovery round for new capabilities
+(#2358) counts against the bets share: one runs only while that share is
+behind its part, and with a bets share of 0 none runs (`bets.may_discover`).
+What the person sealed, a bet's work included, is not self-started and is not
+counted.
 
 Drafting a case from an opportunity (`bets.draft`) asks the model once, through
 the background path research uses, and then applies the checks of a case a
-person writes. The opportunity is noted on the bet, so it is drafted once.
+person writes (an answer over a limit is refused like the person's words).
+The opportunity is noted on the bet, so it is drafted once
+(`bet_opportunity_taken`; `bet_opportunity_unknown` for one without an id).
 
-Routes, all under `/api/folio`: `GET /projects/{key}/bets` (the bets, the
-cases waiting "x of 3", the bets past their case "x of 1", and the shares with
-their starts), `POST /projects/{key}/bets` (a new case), `PUT /bets/{id}` (the
-case, before its trial), `POST /bets/{id}/{step}` with `step` one of
-`prototype`, `trial`, `drop`, `shelve`, `end`, `restore`, `POST /bets/{id}/uses`,
-and `PUT /projects/{key}/shares`. A refusal answers 409 with its code.
+**Routes**, all under `/api/folio`, each answering JSON:
 
-Limits fixed in code (`bets.py`): 600 characters per field of the case, 120 per
-title, 8 services, trials of 7 to 60 days, 2 tries of a removal, a fetch of 30
-seconds at most.
+| Route | Answers |
+|---|---|
+| `GET /projects/{key}/bets` | the page (below); 404 `bet_no_project` for an unknown or gone project |
+| `POST /projects/{key}/bets` | the new case as one bet; anyone who may read the page may write one |
+| `PUT /bets/{id}` | the bet with the person's words for its case, before its trial |
+| `POST /bets/{id}/{step}` | the bet after the person's decision; `step` is `prototype`, `trial`, `drop`, `shelve`, `end` or `restore` |
+| `POST /bets/{id}/uses` | the bet with one more use |
+| `PUT /projects/{key}/shares` | the shares, as in the page |
+
+Every route but the first two needs the person at the app's window (403
+otherwise). A refusal answers 409 with its code as `detail` (every `bet_...`
+code on this page, `bet_no_project` and `bet_unknown` for an unknown project
+or bet, `bet_first_visit` before the person's first visit, `bet_no_revision`
+for a project Folio cannot read yet). A body that is not a case (a field over
+4,000 characters, a title over 400, a switch over 200, more than 40 services,
+a value of the wrong type) and an unknown step answer 422 before any check, and
+503 means Folio is not running.
+
+The page is `{project, bets, cases: {waiting, of: 3}, past_case: {open, of:
+1}, shares}`, the bets newest first. One bet is `{id, project, opportunity,
+title, case, measure, measure_fixed, new_place, stage, removal: {prompt,
+tries, waits}, prototype: {branch, run, ready, pr, established}, trial: {run,
+landed_ms, deadline_ms}, reading: {count, of, at_ms, unreadable}, result,
+decisions, created_ms, updated_ms, trial_ms, ended_ms}`: `case` holds the
+fields above with `services`, `switch` and `new_place`; `measure` is `{kind,
+at_least, days, name}`; `removal.waits` is `failed` or `declined` once a
+removal waits for the person; `reading` is "x of n", the use counted so far
+of the use that keeps it, and `unreadable` says git could not say at the
+trial's end; `decisions` are the person's steps `{step, at_ms}`; `result` is
+empty while the bet is open and then `{code, ...}`. The codes: `dropped`;
+`shelved`, `prototype_failed`, `prototype_declined`, `prototype_closed`,
+`prototype_discarded`, `prototype_merged` (with `branch` and `established`);
+`trial_stopped`, `trial_not_built`; `used`, `unused`, `ended`,
+`removal_withdrawn`, `removal_refused`, `restored` (with `count`, `at_least`,
+`days` and `kind`, `ended` also with `day`, `unused` and `ended` with
+`removal_run`). The shares are `{shares: {upkeep, improvement, bets}, starts:
+{upkeep, improvement, bets}, total, days: 7, too_few, needed: 5, discovery}`,
+`discovery` saying whether a discovery round may run at all.
+
+Limits fixed in code (`bets.py`): 3 cases waiting and 1 bet past its case per
+project; 120 characters per title, 600 per field, 8 services of 80 characters;
+a switch is one name of 2 to 63 letters, digits, `_`, `.` or `-` starting with
+a letter; trials of 7 to 60 days, a measure of 1 to 1000, a `references` name
+of 3 to 80 characters on one line; 1000 uses kept; 2 tries of a removal; git
+asked once an hour and a fetch of 30 seconds at most; 3 earlier prototypes
+told, with 900 characters of what each established; a 7-day share window and
+5 starts to judge it.
 
 ## Who may do what
 

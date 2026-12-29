@@ -706,7 +706,11 @@
       "removal_title": "Entfernen: {title}",
       "removal_why": "Ihre Erprobung erreichte {count} von {at_least} in {days} Tagen, deshalb läuft jetzt die Entfernung, die sie seit ihrem Fall mitträgt.",
       "restore_title": "Wiederherstellen: {title}",
-      "restore_why": "Du hast die Entfernung dieser Wette zurückgenommen."
+      "restore_why": "Du hast die Entfernung dieser Wette zurückgenommen.",
+      "removal_why_ended": "Du hast ihre Erprobung an Tag {day} von {days} beendet, bei {count} von {at_least}, deshalb läuft jetzt die Entfernung, die sie seit ihrem Fall mitträgt.",
+      "shelved_note": "Die Wette wurde zurückgelegt, bevor das lief.",
+      "ended_note": "Die Erprobung wurde beendet, bevor das lief.",
+      "taken_back_note": "Du hast die Entfernung zurückgenommen, bevor sie lief."
     }
   },
   "proactive": {

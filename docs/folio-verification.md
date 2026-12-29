@@ -234,7 +234,11 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   the scripted coding agent). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
-  the run another way, fails the gate.
+  the run another way, fails the gate. The gate runs in CI with the light tool
+  set of the `gates` job only (no optional extras such as `aiosqlite`), so a
+  test a mutant is judged by imports nothing beyond it: the coding agent's
+  event readers that Folio's supervisor uses (`society/coding_threads.py`)
+  load without the society store for that reason.
 
 Run it alone with `--always --only <name>`. A mutant that survives is a
 finding: either the harness does not check that rule (add a claim, or a

@@ -51,6 +51,10 @@ describe("the primary control", () => {
     expect(control({ isInMergeQueue: true, mergeQueueEntry: { position: 2 } })).toBe("queued");
     expect(control({ autoMergeRequest: { mergeMethod: "SQUASH" } })).toBe("armed");
     expect(control(withChecks({ name: "slow", status: "IN_PROGRESS" }))).toBe("auto");
+    // A feature bet's prototype is never merged: open, it shows that and nothing to merge with.
+    expect(control({ neverMerged: true })).toBe("never");
+    expect(control({ ...withChecks({ name: "slow", status: "IN_PROGRESS" }), neverMerged: true })).toBe("never");
+    expect(control({ neverMerged: true, state: "MERGED" })).toBe("merged");
     expect(control({ ...withChecks({ name: "slow", status: "IN_PROGRESS" }), viewerCanEnableAutoMerge: false })).toBe("merge");
   });
 

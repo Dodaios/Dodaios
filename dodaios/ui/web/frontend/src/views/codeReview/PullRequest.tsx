@@ -123,7 +123,8 @@ export function PullRequest({ pr, pinned, togglePin, back, refresh, work }: Prop
   const update = (next: LineNote[]) => { setNotes(next); if (next.length) drafts.set(draftKey, next); else drafts.delete(draftKey); };
   const state = pr.isDraft && pr.state === "OPEN" ? "draft" : pr.state.toLowerCase();
   const auto = pr.autoMergeRequest ? "DISABLE" : "ENABLE";
-  const canAuto = pr.autoMergeRequest ? pr.viewerCanDisableAutoMerge : pr.viewerCanEnableAutoMerge;
+  // A feature bet's prototype is never merged: no auto-merge is offered for it.
+  const canAuto = pr.autoMergeRequest ? pr.viewerCanDisableAutoMerge : pr.viewerCanEnableAutoMerge && !pr.neverMerged;
   const copy = async () => {
     try { await navigator.clipboard.writeText(urlOf(pr)); setCopied(true); setTimeout(() => setCopied(false), 1800); }
     catch (error) { console.warn("Clipboard unavailable", error); open("copy"); }

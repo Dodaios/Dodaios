@@ -604,10 +604,15 @@ class Folio:
         return run
 
     def _follow_up(self, run: Run, order: str) -> None:
-        """An order for a run that is in review: back to the coding agent."""
+        """An order for a run that is in review: back to the coding agent. A run that left
+        review since the order was written (the person stopped, rejected or ended it)
+        gets none."""
         if run.id in self._runs:
             return
-        self.store.save_run(run, state="building", stage="coding", critic_done=False)
+        if not self.store.save_run_in(
+            run, ("review",), state="building", stage="coding", critic_done=False
+        ):
+            return
         self.store.update_proposal(run.proposal, state="running")
         self._launch(run, first=order)
         self.changed()
@@ -669,7 +674,7 @@ class Folio:
         run = self.store.run(run_id)
         if run is None:
             raise BuildError("no such run")
-        bets.refuse_merge(self.store, run)
+        await asyncio.to_thread(bets.refuse_merge, self.store, run)
         waits = await review.approve(self.deps, run)
         self.changed()
         return self.deps.say(f"note.{waits}") if waits else ""
