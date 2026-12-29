@@ -575,6 +575,31 @@ async def test_an_open_thread_follows_its_call(
     assert looked  # A conversation that began by voice has an id to find.
 
 
+async def test_calling_again_at_once_goes_on_with_the_same_conversation(
+    registry: Registry, voice: None, chat: AgentChatService, tmp_path: Path
+) -> None:
+    sid = _thread(chat, tmp_path)
+    phases: list[str] = []
+
+    def hear(_sid: str, event: dict[str, Any]) -> None:
+        if event["kind"] == "voice_call":
+            phases.append(event["payload"].get("phase", "over"))
+
+    chat.add_event_listener(hear)
+    talked_in = []
+    for _call in range(2):
+        registry._pty.on = False
+        await thread_voice.open_pane(chat, sid)
+        await _until(lambda: phases[-1:] == ["listening"])
+        found = thread_voice.pane_of(sid)
+        assert found is not None
+        talked_in.append(found[1].resume.id)
+        await thread_voice.close_pane(sid)
+        phases.append("hung up")
+    assert talked_in == ["11111111-1111-4111-8111-111111111111"] * 2
+    await _until(lambda: phases[-1] == "over")
+
+
 async def test_the_calls_other_buttons_press_the_clis_own_keys(
     registry: Registry, chat: AgentChatService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

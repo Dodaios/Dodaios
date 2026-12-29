@@ -43,8 +43,8 @@ SAY_AGAIN_S: Final[float] = 2.0
 
 #: Threads whose voice pane is being opened, before it has a process.
 _opening: set[str] = set()
-#: Threads whose call is being shown (:func:`_follow`).
-_following: set[str] = set()
+#: Threads whose call is being shown, and in which pane it runs (:func:`_follow`).
+_following: dict[str, Terminal] = {}
 _tasks: set[asyncio.Task[Any]] = set()
 _import_locks: dict[str, asyncio.Lock] = {}
 
@@ -293,9 +293,9 @@ async def _follow(svc: Any, term: Terminal) -> None:
     from .session import get_registry
 
     session_id, clock = term.thread_id, asyncio.get_running_loop().time
-    if session_id in _following:
+    if _following.get(session_id) is term:
         return
-    _following.add(session_id)
+    _following[session_id] = term
     shown: dict[str, Any] | None = None
     mark: Any = None
     next_read = say_again = 0.0
@@ -321,8 +321,10 @@ async def _follow(svc: Any, term: Terminal) -> None:
                 next_read = clock() + max(READ_EVERY_S, 10 * (clock() - began))
             await asyncio.sleep(TICK_S)
     finally:
-        _following.discard(session_id)
-        await svc.show_voice_call(session_id, None)
+        # A call started right after this one was hung up has the thread now.
+        if _following.get(session_id) is term:
+            del _following[session_id]
+            await svc.show_voice_call(session_id, None)
 
 
 def _stamp(term: Terminal) -> tuple[int, int] | None:
