@@ -509,7 +509,12 @@ finished piece of work. It is all counting; no model is asked.
   run of a project Folio looks after waits for the person's review; a question
   that is already open is not shown then either. A run of a project that was
   switched off, is gone or is no longer active holds nothing back: the page no
-  longer shows that project, so the person could neither see nor decide it.
+  longer shows that project, so the person could neither see nor decide it. A
+  blocked project (its folder is no git repository any more, say) is still
+  looked after: it keeps its tab and its reviews stay in "Needs you", so they
+  hold the question back. Folio's pass and the page take this one set of
+  projects (`worth.looked_after`), so a question is never asked that the page
+  would not show.
 - **How**: as an ordinary row of "Needs you". Nothing is spoken and no notice
   is sent. Its detail has two answers, "Worth it" and "Not worth it", and an
   optional sentence of up to 1,000 characters, kept word for word (a longer one

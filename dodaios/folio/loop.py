@@ -273,7 +273,7 @@ class Folio:
     def _ask_worth(self, stamp: int) -> bool:
         """Blocking: end the question about worth whose time is up, and ask this week's if
         one is due (:func:`.worth.step`). True when one was asked or ended."""
-        looked_after = [p for p in self.store.projects() if p.enabled and not p.blocked]
+        looked_after = worth.looked_after(self.store.projects())
         return worth.step(self.store, looked_after, self._facts, stamp)
 
     def _give_up(self, project: Project, stamp: int) -> bool:
@@ -616,7 +616,7 @@ class Folio:
         return shown
 
     def _worth_json(self, stamp: int) -> dict[str, Any]:
-        looked_after = {p.key for p in self.store.projects() if p.enabled}
+        looked_after = {p.key for p in worth.looked_after(self.store.projects())}
         return worth.page(self.store, stamp, looked_after)
 
     # ------------------------------------------------------------ runs
@@ -1003,7 +1003,7 @@ class Folio:
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
             "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],
-            "worth": worth.page(store, stamp, set(learned)),
+            "worth": worth.page(store, stamp, {p.key for p in worth.looked_after(projects)}),
         }
 
 

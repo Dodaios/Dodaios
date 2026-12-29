@@ -610,10 +610,12 @@ class World:
             await self._answer_worth(plan.worth)
 
     async def _answer_worth(self, person: WorthPerson) -> None:
-        """The page shows a question about worth (``worth.shown``, what ``Folio._overview``
-        puts on it): the person answers it the first time they see it, through the call the
-        route makes, or leaves it; each question is decided once, by the world's own lot."""
-        shown = worth.shown(self.store, self.clock.peek(), set(self.names))
+        """The page shows a question about worth (``worth.shown`` over the projects
+        ``worth.looked_after`` names, what ``Folio._overview`` puts on it): the person answers
+        it the first time they see it, through the call the route makes, or leaves it; each
+        question is decided once, by the world's own lot."""
+        on_page = {project.key for project in worth.looked_after(self.store.projects())}
+        shown = worth.shown(self.store, self.clock.peek(), on_page)
         if shown is None or shown.id in self._worth_seen:
             return
         self._worth_seen.add(shown.id)

@@ -678,6 +678,94 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_WORTH}::test_a_resting_level_kind_keeps_at_most_two_goals_open",),
         "while the level kind rests, the level goal stays open and counts toward the two",
     ),
+    Mutant(
+        "worth-level-rest-opens-level",
+        "worth",
+        "goals.py",
+        "wanted = [goal for goal in wanted if goal.kind not in rested]",
+        'wanted = [goal for goal in wanted if goal.kind not in rested or goal.kind == "level"]',
+        (f"{_WORTH}::test_while_the_level_kind_rests_no_level_goal_opens",),
+        "while the level kind rests, no level goal opens",
+    ),
+    Mutant(
+        "worth-pass-skips-blocked",
+        "worth",
+        "loop.py",
+        "        looked_after = worth.looked_after(self.store.projects())\n",
+        "        looked_after = [\n"
+        "            p for p in worth.looked_after(self.store.projects()) if not p.blocked\n"
+        "        ]\n",
+        (f"{_WORTH}::test_a_blocked_project_holds_the_question_back_in_the_pass_and_on_the_page",),
+        "Folio's pass and the page hold the question back for the same projects",
+    ),
+    Mutant(
+        "worth-blocked-not-looked-after",
+        "worth",
+        "worth.py",
+        "    return [project for project in projects if project.enabled]\n",
+        "    return [project for project in projects if project.enabled and not project.blocked]\n",
+        (
+            f"{_WORTH}::test_a_blocked_project_holds_the_question_back_in_the_pass_and_on_the_page",
+            f"{_WORTH}::test_get_api_folio_holds_the_question_back_for_the_projects_it_shows",
+        ),
+        "a blocked project keeps its tab, and its review holds the question back",
+    ),
+    Mutant(
+        "worth-page-every-project",
+        "worth",
+        "loop.py",
+        '"worth": worth.page(store, stamp, {p.key for p in worth.looked_after(projects)}),',
+        '"worth": worth.page(store, stamp, {p.key for p in projects}),',
+        (
+            f"{_WORTH}::test_get_api_folio_holds_the_question_back_for_the_projects_it_shows",
+            f"{_WORTH}::test_folio_asks_while_a_project_it_left_holds_a_run_in_review",
+        ),
+        "a review in a project the page does not show hides nothing on the page",
+    ),
+    Mutant(
+        "worth-answer-every-project",
+        "worth",
+        "loop.py",
+        "        looked_after = {p.key for p in worth.looked_after(self.store.projects())}\n",
+        "        looked_after = {p.key for p in self.store.projects()}\n",
+        (f"{_WORTH}::test_folio_asks_while_a_project_it_left_holds_a_run_in_review",),
+        "the page an answer returns holds the question back for the same projects",
+    ),
+    Mutant(
+        "worth-rank-other-project",
+        "worth",
+        "worth.py",
+        "    worth, not_worth = counted.get((candidate.project, candidate.topic), (0, 0))\n",
+        "    worth, not_worth = next(\n"
+        "        (v for (_p, t), v in counted.items() if t == candidate.topic), (0, 0)\n"
+        "    )\n",
+        (
+            f"{_WORTH}::test_answers_count_for_a_topic_in_its_own_project_only",
+            f"{_WORTH}::test_the_pass_chooses_by_the_answers_of_each_candidate_s_own_project",
+        ),
+        "a topic's answers are counted in its own project",
+    ),
+    Mutant(
+        "worth-note-limit-short",
+        "worth",
+        "worth.py",
+        "if len(note) > NOTE_CHARS:",
+        "if len(note) >= NOTE_CHARS:",
+        (
+            f"{_WORTH}::test_a_sentence_of_exactly_the_longest_length_is_kept",
+            f"{_WORTH}::test_the_route_keeps_a_sentence_of_the_longest_length",
+        ),
+        "a sentence of up to 1,000 characters is kept",
+    ),
+    Mutant(
+        "worth-shown-after-its-time",
+        "worth",
+        "worth.py",
+        "if asked.until_ms > now and asked.project in projects:",
+        "if asked.project in projects:",
+        (f"{_WORTH}::test_an_unanswered_question_disappears_and_is_not_counted",),
+        "the question disappears after three days, on the page at once",
+    ),
 )
 
 #: The worlds whose fingerprints must match across processes.

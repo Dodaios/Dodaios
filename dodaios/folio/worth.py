@@ -5,6 +5,10 @@ were worth the effort. Their attention is scarce, so Folio asks rarely, and abou
 piece of work whose answer it is least sure of. All of it is counting; no model is
 asked.
 
+* **The projects Folio looks after** (:func:`looked_after`): the ones the page shows,
+  switched on or active and not gone, a blocked one included. One set serves the pass
+  that asks and the page that shows, so a review that keeps the question from being
+  asked also keeps it from being shown, and the other way round.
 * **What can be asked about** (:func:`candidates`): a goal of a project Folio looks
   after that ended ``met`` or ``met_at_a_cost``, and a run that was merged, in the last
   :data:`PERIOD_MS`. Each is asked about once and never again.
@@ -47,7 +51,7 @@ import json
 import sqlite3
 import threading
 import weakref
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -255,6 +259,18 @@ def _close_open(store: FolioStore, now: int, *, only_due: bool) -> bool:
 
 
 # ------------------------------------------------------------------ what can be asked
+
+
+def looked_after(projects: Iterable[Project]) -> list[Project]:
+    """The projects the question is about, and whose runs in review hold it back: those
+    the page shows, switched on (or ``auto`` and active) and not gone.
+
+    A blocked project counts: it keeps its tab, and its runs in review stay in the page's
+    "Needs you". Folio's pass (:func:`step`) and the page (:func:`page`) both take this
+    set; were they to differ, a question could be asked that the page never shows, and
+    disappear unanswered.
+    """
+    return [project for project in projects if project.enabled]
 
 
 def cell_topic(proposal: Proposal) -> str:
