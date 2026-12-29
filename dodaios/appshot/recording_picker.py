@@ -86,6 +86,9 @@ class RecordingPicker(Picker):
             f"{effective_fps(preferences.fps, screen.refreshRate())} FPS · "
             f"{preferences.bitrate_mbps} Mbps"
         )
+        if preferences.microphone:
+            # Said before the recording starts: what the person says will be in it.
+            screen_labels["select"] += f" · {self._labels['microphone_on']}"
         old = self._prepared.get(screen)
         if old is not None and old[0] == key:
             _, window, panel = old
