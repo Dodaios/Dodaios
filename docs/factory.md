@@ -5,8 +5,8 @@ app. Coding threads are manufactured as real workpieces inside a bright,
 metric-grid **Precision Gigafactory** hall where articulated robot teams
 collaborate from the first streamed token to the delivered result.
 
-Open it with the Factory button on the rail, from **Settings → Tools →
-Factory**, with the quick switcher, or by voice ("open the factory"). The
+Open it with the Factory button on the rail, with the quick switcher, or by
+voice ("open the factory"). The
 Agents board remains unchanged.
 
 ## The Production Chain (8 Real Stages)

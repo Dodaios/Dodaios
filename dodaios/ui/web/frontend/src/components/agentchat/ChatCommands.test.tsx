@@ -34,7 +34,7 @@ beforeEach(() => {
     { type: "user", id: "u-1", text: "Keep this context", attachments: [], tsMs: 1 },
   ] }, busy: false });
   vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
-    if (!init?.method) return new Response(JSON.stringify({ state, commands: CHAT_COMMAND_NAMES.map((name) => ({ name, available: true, kind: "control", example: `/${name}` })) }));
+    if (!init?.method) return new Response(JSON.stringify({ state, commands: CHAT_COMMAND_NAMES.map((name) => ({ name, available: true, kind: "control", example: name === "goal" ? "/goal Finish the task" : `/${name}` })) }));
     const body = JSON.parse(init.body);
     requests.push(body);
     if (failOnce) { failOnce = false; throw new Error("Connection lost"); }
@@ -44,23 +44,39 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it("offers all sixteen commands and supports keyboard selection", async () => {
+it("offers the catalog commands with their own icons and supports keyboard selection", async () => {
   type("/");
   await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(17));
   type("/go");
   expect(screen.getAllByRole("option")).toHaveLength(1);
+  expect(screen.getByRole("option").querySelector(".lucide-target")).toBeTruthy();
+  const example = await screen.findByTestId("slash-command-picker-usage");
+  expect(example.textContent).toBe("/goal Finish the task");
+  expect(example.closest(".sr-only, [hidden]")).toBeNull();
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Tab" });
   expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("/goal ");
   expect(requests).toHaveLength(0);
 });
 
 it("floats outside the clipping container while staying inside the agent dialog", async () => {
+  const anchor = screen.getByRole("textbox").parentElement!;
+  vi.spyOn(anchor, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 530, 460, 90));
   type("/");
   const popup = await screen.findByRole("listbox");
   expect(popup.parentElement).toBe(screen.getByRole("dialog"));
   expect(screen.getByTestId("scroll-container").contains(popup)).toBe(false);
   expect(popup.classList.contains("fixed")).toBe(true);
-  expect(popup.style.bottom).not.toBe("");
+  expect(popup.style.bottom).toBe((window.innerHeight - 530 + 8) + "px");
+  expect(popup.style.width).toBe("460px");
+});
+
+it("opens below a composer near the top and stays inside the viewport on the right", async () => {
+  const anchor = screen.getByRole("textbox").parentElement!;
+  vi.spyOn(anchor, "getBoundingClientRect").mockReturnValue(new DOMRect(window.innerWidth - 200, 18, 180, 74));
+  type("/");
+  const popup = await screen.findByRole("listbox");
+  expect(popup.style.top).toBe("100px");
+  expect(parseFloat(popup.style.left) + parseFloat(popup.style.width)).toBe(window.innerWidth - 8);
 });
 
 it("selects an exact command on Enter and dismisses without losing the draft", async () => {

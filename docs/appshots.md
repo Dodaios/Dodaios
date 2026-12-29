@@ -309,7 +309,7 @@ it outside the editor; **not done** = not built, with the reason.
 | Arrow, line, rectangle, filled rectangle, ellipse, pencil, highlighter, text, counter, spotlight, pixelate, blur, crop with aspect ratio | Done |
 | Background tool (presets, padding, aspect/position) | Done: presets, padding, corners, shadow. Custom uploads, saved presets, auto-balance and aspect ratio of the frame are not done. |
 | Colour picker with saved palette | Done: presets + any colour, last one remembered (not a palette of several) |
-| Arrow styles (4 curved) | Not done: one straight arrow |
+| Arrow styles (4 curved) | Partly: 3 styles (tapered, classic, two heads), each straight or bent into a curve |
 | Text styles (7) | Partly: 3 styles |
 | Move/select annotations | Done |
 | Rotate, flip, resize image | Not done |
@@ -324,7 +324,7 @@ it outside the editor; **not done** = not built, with the reason.
 | Cloud upload and sharing | Not done — appshots stay on this machine by design |
 | Text recognition (OCR), QR codes | Not done in the editor; the model reads the picture itself when it gets it |
 | Pin to screen (floating screenshot) | Not done: needs an always-on-top native window per OS |
-| Capture history | Not done: only the last appshot is kept, in memory |
+| Capture history | Done: [the gallery](#the-gallery) keeps the newest 500 appshots on disk and can be switched off |
 
 Every editor feature is web code in the app's own WebView, so it behaves the
 same on Windows, macOS and Linux. The two native paths are the clipboard
@@ -466,7 +466,7 @@ and served with `Cache-Control: no-store`.
 
 ## Settings
 
-`[appshot]` in `jarvis.toml`, written only through the app or
+`[appshot]` in `dodaios.toml`, written only through the app or
 `dodaios api appshot put-settings`:
 
 | Key | Default | Meaning |
@@ -480,6 +480,11 @@ and served with `Cache-Control: no-store`.
 | `effect` | `true` | Flash and corner thumbnail |
 | `card_seconds` | `6` | How long the corner card rests, 0–600 seconds; `0` = until closed |
 | `library` | `true` | Keep every appshot and saved edit in the gallery (`<data dir>/appshots/`, newest 500) |
+| `keep_newest` | `0` | Keep only the newest N appshots and the newest N recordings, 0–500; `0` = every recording and the usual 500 appshots |
+| `recording_resolution` | `"1080p"` | `720p`, `1080p`, `1440p`, `2160p` or `native` |
+| `recording_fps` | `60` | `30`, `60` or `120` |
+| `recording_bitrate_mbps` | `12` | Whole number from 1 to 100 |
+| `recording_system_audio` | `false` | Record the default playback device with the video |
 | `copy_to_clipboard` | `true` | Put shortcut and button appshots on the clipboard (see [Paste it anywhere](#paste-it-anywhere)) |
 
 To change a shortcut, select its field, hold the new keys and release them.

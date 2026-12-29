@@ -8,7 +8,7 @@ order: 4
 diataxis: reference
 status: active
 owner: maintainers
-last_reviewed: 2026-07-21
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [app-commands, voice, chat, cli, api, automation]
@@ -17,8 +17,7 @@ related: [workflows-and-commands, cli-reference, control-api-reference]
 
 The App Command Registry is Dodaios's curated catalog of high-value
 actions. Each entry assigns one action a stable ID, an input schema, safety
-metadata, a sidebar section ID, example phrases, and one existing REST
-operation.
+metadata, an app section ID, example phrases, and one existing REST operation.
 
 The registry creates the conversational tools and the catalog exposed through
 the command-line interface (CLI) and REST. Desktop controls and feature-specific
@@ -47,7 +46,7 @@ provider or connection.
 Use the [generated App Command catalog](https://github.com/Dodaios/Dodaios/blob/main/docs/commands-reference.md)
 for a readable summary of every command on the current public `main` branch.
 It is generated from the registry source and includes each command's endpoint,
-arguments, confirmation marker, sidebar section ID, and first English alias.
+arguments, confirmation marker, app section ID, and first English alias.
 
 For the exact catalog shipped with your running installation, use the CLI:
 
@@ -83,8 +82,8 @@ discovery and authentication.
 | `path_params` | Inputs inserted into the endpoint path rather than its body or query |
 | `dangerous` | Whether the conversational tool starts at the `ask` risk tier instead of `monitor` |
 | `worker_allowed` | Whether the command is eligible for an explicit, mission-scoped worker grant |
-| `ui_section` | Stable internal ID of the sidebar section associated with the action |
-| `voice_aliases` | Example input phrases for German, English, and Spanish; not guaranteed triggers or valid argument values |
+| `ui_section` | Stable internal ID of the app section associated with the action; some sections, such as `agents`, no longer have a menu entry |
+| `voice_aliases` | Example input phrases for German, English, Spanish, and Portuguese; not guaranteed triggers or valid argument values |
 
 The generated catalog is a compact summary. Use `dodaios commands show` or the
 live REST entry when exact defaults, limits, every alias, or Dodaios-Agent
@@ -94,9 +93,9 @@ Aliases make the intended natural-language meaning easier to discover, but
 they are not executable samples. Voice and chat selection still depends on an
 available conversational tool path, the request's context, and valid inputs.
 CLI and REST callers should use the exact command ID, endpoint, and schema
-values rather than guessing from an alias. In the catalog reviewed on
-2026-07-21, the `stt-switch` English alias names Deepgram even though that
-entry's provider enum contains no Deepgram ID.
+values rather than guessing from an alias. For example, the `stt-switch`
+English alias names Deepgram even though that entry's provider enum contains no
+Deepgram ID.
 
 `worker_allowed` and IDs such as `jarvis-agent-switch` use stable internal
 terminology. The agent appears as `Dodaios-Agent` in the app.
@@ -124,7 +123,7 @@ path, and OpenAPI metadata.
 
 | Surface | How you find or run a command | Confirmation behavior |
 |---|---|---|
-| Voice or chat | Ask naturally; a tool-capable Brain path can select the command's tool | An `ask` decision waits for a separate yes-or-no turn; runtime policy can approve, add confirmation, or block |
+| Voice or chat | Ask naturally; a tool-capable Brain path can select the command's tool | In voice, an `ask` decision waits for a separate yes-or-no turn; in chat it shows an approval card. The permission mode and runtime policy can approve, add confirmation, or block |
 | Desktop | Use the normal feature control associated with `ui_section` | The feature's own dialog and safety behavior apply; there is no separate catalog screen |
 | CLI | Browse with `commands list/show`; execute through a curated feature command or `dodaios api` | The executing CLI path applies its own `--yes` rules; browsing never executes the action |
 | REST | Read the catalog routes, then call the listed endpoint | Catalog metadata does not open a confirmation prompt; direct mutations run with the global API boundary and that route's checks |
@@ -137,7 +136,7 @@ turn an unavailable feature into a working one.
 ## How It Fits Together
 
 1. The registry maps a curated action to a stable ID, conversational schema,
-   default risk tier, sidebar section ID, and existing REST operation.
+   default risk tier, app section ID, and existing REST operation.
 2. `GET /api/commands` and `dodaios commands` expose that metadata for discovery.
 3. Voice and chat load one tool per registry entry. The tool validates its
    schema and calls the listed route through the running app.

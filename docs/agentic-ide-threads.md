@@ -68,17 +68,18 @@ window frame's darkest ground with the caption: the house (it always brings
 the list back; from another page it returns to the chat page that was open
 last, from the assistant's conversation it shows the coding chats, and from a
 coding chat it opens the assistant's conversation), the pages reached most
-(Extensions, Voice, Nodes, Folio, Factory, Appshots), what needs the person, and at its
+(Plugins, Dictation, Nodes, Code Review, Ideas & Implementation, Factory,
+Appshots), what needs the person, and at its
 foot the marketplace, the update button and the person's own button. It is
 52 px wide with 36 px tiles. The list beside it is a panel one step lighter,
 with a line along its left and top edge; the top line runs straight on over
 the main area, whose corner is square. The first caption button folds the list
 away and brings it back, and the list can be dragged wider or shut; shut, the
 rail stands alone with the assistant under the house. On a page that fills the
-window (Agents, Docs, Memory, Factory) or lies over it (Plugins, MCPs, Skills
-and the Settings pages) there is no sidebar, so the first caption button is
-Home there and does what the house does (`SectionNavButtons.tsx`,
-`lib/fullscreenSections.ts`). Beside it stand Back and Forward over the places
+window (Docs, Memory, Factory) or lies over it (the Settings pages) there is no
+sidebar, so the first caption button is Home there and does what the house does
+(`SectionNavButtons.tsx`, `lib/fullscreenSections.ts`). Plugins, MCPs and Skills
+stand beside the rail with a list of their own, which the button folds. Beside it stand Back and Forward over the places
 visited (`store/viewHistory.ts`). A place is the page plus what is open in it:
 the thread, the file, the side panel's tab, a page's own detail. One press is
 one step; typing, and what the app changes on its own, is none. Back passes
@@ -174,7 +175,9 @@ marks the pull request ready or merges it.
   into the side panel or the terminal: **Changes** with the folder's
   uncommitted files and their lines, **Files** with the folder's name,
   **Terminal** with how many the folder has open, **Git** with the branch.
-  Below them, each only when the thread has it: the **background tasks**
+  Below them, each only when the thread has it: the **dev servers** running out
+  of the thread's folder, each with its address, what runs and for how long, and
+  a button that stops it; the **background tasks**
   running beside the agent right now (a shell it sent to the background, a
   background agent, a monitor), each with how long it has run; its **pull
   requests** with how each stands (checks running or failed, awaiting review,
@@ -188,6 +191,22 @@ marks the pull request ready or merges it.
   beside the conversation with what the agent changed in it, a background
   agent's conversation (a background shell has nothing to open). Longer lists
   fold after three pull requests and four files, tasks or links.
+
+  A dev server is a web server whose process works in the thread's folder,
+  whoever started it: the agent, the terminal drawer or a terminal outside the
+  app. It is still listed after the turn has ended and after a restart of
+  Dodaios. Threads that share a checkout share its servers; a worktree inside
+  the folder keeps its own. Only what answers HTTP counts, so a database does
+  not, and never this app, a coding CLI, an MCP server or a browser. A server
+  inside a container or a virtual machine works in no folder of this computer
+  and is not found. Stop ends the server and everything below it, and what
+  restarts it by itself (a reloader); the command around it goes on or ends as
+  if the server had quit. It takes only a handle the last reading gave out, for
+  the process that was measured. The list is read when the card shows, after a
+  step of the thread and every ten seconds, never while card or window is
+  hidden. A thread on another computer has none, and a person looking at the
+  app from another device sees what runs but cannot open or stop it
+  (`dodaios/agentic_ide/dev_servers.py`, `threads/ThreadServers.tsx`).
 
   Background tasks come from the `background_tasks` event, which the runner
   sends whenever the list changes, also while the agent still writes; a turn
@@ -320,8 +339,10 @@ marks the pull request ready or merges it.
   the CLI as `--command <name>`. A message with an attachment is never read
   as a thread command. Nothing is put in
   front of a message that opens with a command (not even the effort note),
-  because the CLI runs a command only as the message's first word. The list is plain,
-  like the CLI's own: one line per entry, no icons, files by their whole path.
+  because the CLI runs a command only as the message's first word. The menu groups
+  adjacent suggestions and shows icons, filenames and parent folders. A file pick
+  inserts the full relative path. Provider descriptions stay visible. Built-in
+  commands can supply localized descriptions for display and search.
   In the text box a command the seat knows, a known `$skill` and a picked
   `@file` are drawn in blue; a name the seat does not know stays plain, which
   shows a typo before it is sent. An approval or a question the
@@ -385,6 +406,25 @@ marks the pull request ready or merges it.
   branch (the base of the worktree, or the branch to switch the checkout to),
   plus the machine picker (`ThreadMachineChip.tsx`) for targeting this
   computer, a paired SSH computer, or the active runner's subscription cloud.
+- **One message, several models:** the plus beside a new thread's model pick
+  adds up to three further models, also the same one again. A bar above the
+  composer lists them. Sending starts one thread per model, each in a git
+  worktree of its own from the same branch, and shows them side by side as far
+  as columns are free (four in all; the list holds every one). Each is an
+  ordinary thread from then on. Attached files are copied into each worktree.
+  The first model's thread starts first: when that fails, no other starts, and
+  the words come back with the picked models. A further
+  model that cannot start leaves neither thread nor worktree, and a message
+  names it. The backend starts them, so closing the window afterwards loses
+  none. They take over the first thread's effort and its access mode, or the
+  closest one their agent has. Not every coding CLI has one as strict (some
+  cannot ask back in a chat), so the bar says which one each gets, in amber
+  when it does more without asking than the one picked, whatever the mode is
+  called, or when its access could not be read. In Plan it names the plan and
+  the mode it is built in. Escape does not take
+  back a message that went to several. Offered in a Git repository on this
+  computer only; it works for every coding agent, whatever its CLI
+  (`agent_chat_routes/siblings.py`, `threads/AlsoModels.tsx`).
 - **Caption buttons:** at the right end of the window caption, beside the
   window buttons. In threads there are two: the terminal drawer, then the side
   panel. The grid has only the side panel button, since its panes are
@@ -458,7 +498,7 @@ runner names:
 
 | Runner | Mode | Environment / project ID | CLI execution (`cloud_runner.py` / `drive.py`) |
 |---|---|---|---|
-| `claude-cli` | `session` | Optional | `claude -p --output-format json --cloud [session_id]`, with `--environment <id>` on a new session when one is picked (`stream-json` is unsupported with `--cloud`); supports local apply/teleport and portal links |
+| `claude-cli` | `session` | Optional; self-hosted `ccpool_…` IDs only | `claude --cloud "<prompt>"` opens a session, with `--environment <id>` when a self-hosted one is picked; follow-ups run `claude -p --output-format json --cloud <session_id>` (`stream-json` is unsupported with `--cloud`); supports local apply/teleport and portal links |
 | `codex-cli` | `task` | Resolved from the repository on creation | WHAM creates the task. A follow-up carries the stored task ID and the preceding assistant turn ID. The CLI fallback supports initial submission, status, diff and apply. |
 | `devin-cli` | `session` | Provider default | The first cloud prompt opens a session. Follow-ups pass its ID with `-r`. |
 
@@ -586,7 +626,7 @@ plan leaves the thread's access mode as it is.
 
 A thread in Plan Mode that kept no mode to return to (one from before the
 field existed) shows and returns to the lowest rung of its ladder ("Ask before
-edits" on Claude Code), never the ladder's default "Bypass permissions". A
+edits" on Claude Code), never a wider one. A
 fork keeps its source's mode. **Build it** sends the mode the pill shows, so
 the button's words are what runs. "Always allow" on the plan card approves
 the plan only: the CLI's own suggestion to switch the session to another
@@ -694,8 +734,8 @@ only when you ask for one: a terminal, a pane, or the grid.
   refused unless the call carries a new `request_id` of its own
   (`dodaios/agentic_ide/creation_claims.py`).
 - **Access:** the app's default access mode, the one a grid pane opens in
-  too. For Claude Code and Codex that is the mode that never asks (bypass
-  permissions, full access). You can lower it in the thread's composer.
+  too: the one that asks (Ask before edits on Claude Code), or a sandboxed one
+  (Auto on Codex). You can change it in the thread's composer.
 - **What you see:** after a spoken request the IDE comes forward in Chat on
   the new thread. Dodaios's chat adds no line for the start: you asked for it,
   and the thread is in the IDE.
@@ -828,7 +868,7 @@ one thread (`dodaios/agent_chat/model_fallback.py`, called from
   with its own error, on the model the thread had.
 - **Chain:** `[agentic_ide] model_fallback_chains`, one list per runner, most
   preferred first. Without it, Claude Code uses Fable 5.2, Opus 5.5, Sonnet
-  5.5, and Codex uses GPT-5.6 Sol, Terra, Luna. A thread walks down the chain
+  5.5, and Codex uses GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Terra. A thread walks down the chain
   from its own model and never up: an Opus thread goes on on Sonnet, not on
   Fable. A model outside the chain tries it from the top. A limit that names
   a family ("Fable limit") skips every model of that family. An empty list

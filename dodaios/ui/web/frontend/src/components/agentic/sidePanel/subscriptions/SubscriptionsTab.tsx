@@ -10,10 +10,12 @@ import {
   type AgentAccountsResponse,
   type UsageWindow,
 } from "@/lib/agentAccountsApi";
+import { SUBSCRIPTION_CHANGED } from "@/lib/subscriptionEvents";
 import { cn } from "@/lib/utils";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { AutoSwitchBar, SeatSwitchProvider, SwitchSeatButton } from "./SeatSwitch";
+import { AddSubscription } from "./AddSubscription";
 import { BankedResets } from "./BankedResets";
 import {
   groupSubscriptions,
@@ -100,6 +102,11 @@ function useSubscriptions() {
     };
   }, [force]);
   const refresh = useCallback(() => setForce((value) => value + 1), []);
+  // A sign-in finished, here or on another page: its row belongs on screen now.
+  useEffect(() => {
+    window.addEventListener(SUBSCRIPTION_CHANGED, refresh);
+    return () => window.removeEventListener(SUBSCRIPTION_CHANGED, refresh);
+  }, [refresh]);
   const updateUsage = useCallback((reading: AccountUsage) => {
     setUsage((previous) => [...previous.filter((item) => item.account_id !== reading.account_id), reading]);
   }, []);
@@ -353,6 +360,7 @@ export function SubscriptionsTab() {
             {groups.map((group) => (
               <SubscriptionBlock key={group.platform} group={group} now={now} revision={revision} onUsage={updateUsage} />
             ))}
+            {accounts && <AddSubscription platforms={accounts.platforms ?? []} />}
           </div>
         </div>
       </div>

@@ -6,6 +6,8 @@ Endpoints (under ``/api/agentic-ide/resources``)::
                  split into agents (with their tools and linked apps), this
                  app and everything else, plus the last minutes as series
     POST /end    End tools an agent started (handles from the last GET only)
+    GET  /servers       The web servers running out of one thread's folder
+    POST /servers/stop  Stop one of them (a handle from the last GET only)
 
 The GET measures on request and nothing runs between requests, so a closed
 panel costs nothing. Both handlers are plain ``def``: the read takes tens of
@@ -22,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 from loguru import logger
 from pydantic import BaseModel, Field
 
+from dodaios.agentic_ide.dev_servers import DevServers, UnknownServer
 from dodaios.agentic_ide.resource_sampler import ResourceSampler, SampleContext
 from dodaios.agentic_ide.resource_usage import AgentSignature, KnownRoot
 from dodaios.ui.web.surface_security import is_loopback_request
@@ -33,6 +36,7 @@ router = APIRouter(prefix="/api/agentic-ide/resources", tags=["agentic-ide-resou
 _GENERIC_BINARIES = frozenset({"agent", "ai", "code", "run"})
 
 _sampler: ResourceSampler | None = None
+_servers = DevServers()
 _sampler_lock = threading.Lock()
 
 
@@ -191,3 +195,43 @@ def end(body: EndRequest, request: Request) -> dict[str, int]:
     if not is_loopback_request(request.scope):
         raise HTTPException(status_code=403, detail="Only available on this computer.")
     return {"ended": get_sampler().end_tools(body.ids)}
+
+
+@router.get("/servers", summary="Web servers running out of a thread's folder")
+def servers(request: Request, session_id: str) -> dict[str, Any]:
+    """``available`` is false for a thread on another computer: its servers run there.
+
+    ``local`` is false for a request from another device: a ``localhost`` address
+    leads nowhere there, and nothing can be stopped from it.
+    """
+    from dodaios.agent_chat.app_service import service_from_state
+
+    service = service_from_state(request.app.state)
+    session = service.store.get_session(session_id) if service is not None else None
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    here = bool(session.cwd) and not session.computer_id
+    return {
+        "available": here,
+        "local": is_loopback_request(request.scope),
+        "servers": _servers.list(session.cwd, signatures()) if here else [],
+    }
+
+
+class StopServerRequest(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+
+
+@router.post(
+    "/servers/stop",
+    summary="Stop a web server running out of a thread's folder",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
+def stop_server(body: StopServerRequest, request: Request) -> dict[str, bool]:
+    """``stopped`` is whether it is gone; a server that ended by itself counts."""
+    if not is_loopback_request(request.scope):
+        raise HTTPException(status_code=403, detail="Only available on this computer.")
+    try:
+        return {"stopped": _servers.stop(body.id, signatures())}
+    except UnknownServer as exc:
+        raise HTTPException(status_code=404, detail="server not listed") from exc

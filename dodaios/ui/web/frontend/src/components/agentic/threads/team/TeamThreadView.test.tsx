@@ -326,3 +326,35 @@ it("offers no way back once the team thread is over", async () => {
   fireEvent.click(await screen.findByTestId("team-node-m3"));
   expect(within(await screen.findByTestId("team-chat-m3")).queryByTestId("team-member-rejoin")).toBeNull();
 });
+
+it("opens the lazy Share run summary dialog from the team header with redacted Markdown", async () => {
+  const ghToken = ["ghp", "11223344556677889900aabbccddeeff"].join("_");
+  const sensitiveTeam: TeamThread = {
+    ...thread,
+    task: `Add retry in C:\\Users\\alice\\shop\\app.py and email alice@example.com`,
+    cwd: "/Users/alice/shop",
+    entries: [
+      ...thread.entries.slice(0, 6),
+      entry(7, "build", "m1", { text: `Built with ${ghToken} in /home/alice/shop/app.py`, files: ["app.py", "test_app.py"], stat: "2 files" }, "build"),
+      ...thread.entries.slice(7),
+    ],
+  };
+  mount("t1", sensitiveTeam);
+
+  fireEvent.click(await screen.findByTestId("team-header-share-run"));
+  const preview = (await screen.findByTestId("share-run-preview")) as HTMLTextAreaElement;
+  expect(preview.value).toContain("# Add a retry");
+  expect(preview.value).toContain("Claude");
+  expect(preview.value).toContain("GPT");
+  expect(preview.value).toContain("- `app.py`");
+  expect(preview.value).toContain("- `test_app.py`");
+  expect(preview.value).not.toContain(ghToken);
+  expect(preview.value).not.toContain("alice");
+  expect(preview.value).not.toContain("alice@example.com");
+
+  const toggle = screen.getByTestId("share-run-redact-toggle") as HTMLInputElement;
+  expect(toggle.checked).toBe(true);
+  fireEvent.click(toggle);
+  expect(preview.value).toContain(ghToken);
+  expect(preview.value).toContain("alice@example.com");
+});

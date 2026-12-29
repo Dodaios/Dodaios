@@ -8,15 +8,20 @@
       "progress": "Fortschritt der Einrichtung",
       "language": "Sprache"
     },
-    "name": {
-      "pill": "Name",
-      "title": "Lerne Dodaios kennen",
-      "lede": "Sag „Dodaios“, um ein Gespräch zu starten. Du kannst die lokale Erkennung bei der Spracheinrichtung einschalten oder das Tastenkürzel für Anrufe nutzen."
-    },
     "connect": {
       "pill": "Verbinden",
-      "title": "Verbinde deine KI",
-      "lede": "Verbinde ein Abo oder hinterlege einen API-Schlüssel, um mit {name} zu chatten.",
+      "title": "Bereit zum Coden mit {name}",
+      "lede": "Dein Assistent heißt standardmäßig Dodaios (jederzeit in den Einstellungen änderbar). Nutze bereits installierte Coding-CLIs, verbinde ein Abo oder einen API-Schlüssel oder starte ein kostenloses lokales Modell.",
+      "detected_banner": "Auf diesem Computer erkannt: {items}",
+      "detected_sub": "Sofort startklar zum Coden – oder verbinde unten weitere Anbieter.",
+      "group_installed_signin": "Installiert — 1-Klick-Anmeldung",
+      "cli_detected": "Auf diesem Computer erkannt",
+      "cli_custom": "Eigene CLI erkannt",
+      "cli_not_installed": "Noch nicht installiert",
+      "install_helper": "Installationsbefehl",
+      "start_coding": "Loslegen",
+      "configure_voice": "Stimme & Weckwort einrichten",
+      "take_tour": "30-Sek.-Rundgang starten",
       "sign_in": "Mit Abo anmelden",
       "api_key": "API-Schlüssel hinzufügen",
       "manage_key": "API-Schlüssel verwalten",
@@ -29,6 +34,7 @@
       "plans_or_key": "{plans} oder ein API-Schlüssel",
       "key_only": "API-Schlüssel",
       "more": "Weitere Anbieter",
+      "more_with_local": "Weitere Anbieter & lokales Modell (Ollama)",
       "finish_in_browser": "Schließe die Anmeldung im geöffneten Fenster ab.",
       "install_first": "Installiere es zuerst: Führe das in einem Terminal aus und prüfe dann erneut.",
       "check_again": "Erneut prüfen",
@@ -37,9 +43,9 @@
       "key_connected": "Verbunden: {provider}.",
       "key_partial": "Einige Teile wurden nicht umgestellt ({parts}). Du kannst das später auf der Seite API-Schlüssel beheben.",
       "live_ready": "Live-Sprache ist an: Sprich, und {name} antwortet sofort.",
-      "live_missing": "Im Schritt „Stimme“ wählst du einen Anbieter für Anrufe.",
+      "live_missing": "Wähle in den optionalen Spracheinstellungen einen Anbieter für Anrufe.",
       "key_security": "Abos kosten einen festen Monatspreis. Schlüssel landen im Schlüsselbund deines Systems und gehen nur an den Anbieter, den du gewählt hast.",
-      "nothing_yet": "Noch nichts verbunden. Ohne Abo oder Schlüssel bleiben Chat und Sprache aus. Du kannst später auf der Seite API-Schlüssel etwas verbinden.",
+      "nothing_yet": "Noch nichts verbunden. Verbinde eine Coding-CLI, einen API-Schlüssel oder ein lokales Ollama-Modell – oder überspringe diesen Schritt und richte später auf der Seite API-Schlüssel etwas ein.",
       "later": "Erst mal überspringen"
     },
     "voice": {
@@ -63,8 +69,9 @@
       "login_title": "Beim Anmelden starten",
       "login_detail": "Öffnet {name}, wenn dein Computer startet, damit es dich gleich hören kann.",
       "preview_note": "Das ist eine Wiederholung, es wird nichts neu gestartet.",
-      "restart_note": "Als Nächstes zeigt dir ein kurzer Rundgang die App. Am Ende startet die App einmal neu (etwa zehn Sekunden), um alles einzuschalten.",
-      "start": "Zeig mir alles"
+      "no_restart_note": "Kein Neustart nötig – du landest direkt in deinem Arbeitsbereich.",
+      "restart_note": "Die App startet einmal neu (etwa zehn Sekunden), um deine Sprach- oder Weckwort-Änderungen zu übernehmen.",
+      "start": "Loslegen"
     },
     "tour": {
       "title": "Ein Rundgang durch {name}",
@@ -114,6 +121,7 @@
     "conversation": {
       "label": "Kennenlernen",
       "skip_all": "Kennenlernen überspringen",
+      "open_ide": "Agentic IDE öffnen",
       "hello": "Hallo, ich bin {name}. Drei kurze Fragen, damit ich dir vom ersten Tag an helfen kann. Du kannst jede davon überspringen.",
       "assistant_fallback": "dein Assistent",
       "ask_name": "Zuerst: Wie soll ich dich nennen?",
@@ -151,7 +159,7 @@
   },
   "app_tour": {
     "replay_title": "Einführung wiederholen",
-    "replay_body": "Öffnet das Einrichtungsfenster erneut (Name, KI-Verbindungen, Stimme) und danach den Rundgang durch die App. Es wird nichts neu gestartet.",
+    "replay_body": "Öffnet das Einrichtungsfenster erneut (KI-Verbindungen, optionale Stimme, optionaler Rundgang). Es wird nichts neu gestartet.",
     "replay": "Wiederholen"
   }
 }
