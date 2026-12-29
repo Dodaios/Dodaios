@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState } from "react";
 import type { useOnboarding } from "@/hooks/useOnboarding";
 import { useLocaleChunk, useUiLanguage, type UiLanguage } from "@/i18n";
-import { seatFirstChat, type FirstSeatPick } from "@/lib/agentChatApi";
 import { useAgentChatStore } from "@/store/agentChat";
+import { seatFirstChat, type FirstSeatPick } from "./firstSeat";
 import { SectionWalk } from "./SectionWalk";
 import { SetupWizard } from "./SetupWizard";
 import { isWizardStep, resumeStep, type SetupStepId } from "./setupSteps";

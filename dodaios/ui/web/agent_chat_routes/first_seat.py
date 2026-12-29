@@ -63,35 +63,44 @@ async def _local_seat(cfg: Any) -> dict[str, str] | None:
     return None
 
 
-async def usable_seat(
-    svc: Any, cfg: Any, pick: str = "", model: str = ""
+async def _picked_seat(
+    cfg: Any, clis: list[ds.CodingAgentCandidate], pick: str, model: str
 ) -> dict[str, str] | None:
+    """The seat of what the person connected in setup, when it can answer."""
+    row = next((r for r in rows_for(lead.SURFACE) if r.id == pick), None)
+    if row is not None and row.keyless and model:
+        return {"provider": pick, "model": model}
+    for candidate in clis:
+        if pick in (candidate.provider_id, candidate.cli):
+            return await asyncio.to_thread(_cli_seat, candidate)
+    return await _key_seat(cfg, pick) if row is not None else None
+
+
+def _on_a_plan(candidate: ds.CodingAgentCandidate) -> bool:
+    """Whether a confirmed subscription login can take a message right now."""
+    return candidate.auth_state == ds.AUTH_SUBSCRIPTION and candidate.health_state in (
+        ds.HEALTH_HEALTHY,
+        ds.HEALTH_DEGRADED,
+    )
+
+
+async def usable_seat(svc: Any, cfg: Any, pick: str = "", model: str = "") -> dict[str, str] | None:
     """What the person connected in setup, else the first provider that can answer here.
 
     ``pick`` is a catalog id or a coding CLI's registry name. Without a usable
     pick: a confirmed subscription login, a saved key, a local model, and last
     an installed CLI whose login only the CLI itself can tell.
     """
-    offered = {row.id: row for row in rows_for(lead.SURFACE)}
-    if pick in offered and offered[pick].keyless and model:
-        return {"provider": pick, "model": model}
+    offered = [row for row in rows_for(lead.SURFACE) if not row.keyless]
+    ids = {row.id for row in offered}
     ranked = await asyncio.to_thread(ds.rank_coding_agents, service=svc)
-    clis = [
-        c for c in ranked if c.provider_id in offered and c.auth_state != ds.AUTH_SIGNED_OUT
-    ]
-    for candidate in clis:
-        if pick and pick in (candidate.provider_id, candidate.cli):
-            return await asyncio.to_thread(_cli_seat, candidate)
-    if pick in offered and (seat := await _key_seat(cfg, pick)):
+    clis = [c for c in ranked if c.provider_id in ids and c.auth_state != ds.AUTH_SIGNED_OUT]
+    if pick and (seat := await _picked_seat(cfg, clis, pick, model)):
         return seat
-    for candidate in clis:
-        if candidate.auth_state == ds.AUTH_SUBSCRIPTION and candidate.health_state in (
-            ds.HEALTH_HEALTHY,
-            ds.HEALTH_DEGRADED,
-        ):
-            return await asyncio.to_thread(_cli_seat, candidate)
-    for provider, row in offered.items():
-        if not row.keyless and (seat := await _key_seat(cfg, provider)):
+    if plan := next((c for c in clis if _on_a_plan(c)), None):
+        return await asyncio.to_thread(_cli_seat, plan)
+    for row in offered:
+        if seat := await _key_seat(cfg, row.id):
             return seat
     if seat := await _local_seat(cfg):
         return seat

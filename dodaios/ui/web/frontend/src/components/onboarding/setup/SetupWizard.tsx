@@ -16,7 +16,6 @@ import { useAutostart } from "@/hooks/useAutostart";
 import { useKeybinds, validateCombo } from "@/hooks/useHotkey";
 import { useWakeWord } from "@/hooks/useWakeWord";
 import { fill, setUiLanguage, useT, useUiLanguage, type UiLanguage } from "@/i18n";
-import type { FirstSeatPick } from "@/lib/agentChatApi";
 import { backendMessage } from "@/lib/backendMessage";
 import { cn } from "@/lib/utils";
 import { formatCombo, validationText } from "@/views/settings/KeybindRow";
@@ -25,6 +24,7 @@ import { GuidePetFigure } from "../pet/GuidePet";
 import { TOUR_LAYER_ATTR } from "../tourEvents";
 import { QuietAction } from "../ui";
 import { ConnectStep } from "./ConnectStep";
+import type { FirstSeatPick } from "./firstSeat";
 import type { WizardStepId } from "./setupSteps";
 
 const OnboardingVoiceProviders = lazy(() => import("@/views/apikeys/VoiceProviderSetup"));

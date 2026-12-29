@@ -22,7 +22,6 @@ import { Button } from "@/components/ui/button";
 import { switchBrainProvider, useProviders, type ProviderDescriptor } from "@/hooks/useProviders";
 import { applyStarterPlan, getStarterPlans, selectStarterPlan, type StarterPlan } from "@/hooks/useStarterPlans";
 import { fill, useT } from "@/i18n";
-import type { FirstSeatPick } from "@/lib/agentChatApi";
 import { subscriptionConnected } from "@/lib/providerFamilies";
 import { SUBSCRIPTION_CLI } from "@/lib/subscriptionLogin";
 import { cn } from "@/lib/utils";
@@ -34,6 +33,7 @@ import {
   type DiscoveredCli,
   type OllamaProbeState,
 } from "./connectDetection";
+import type { FirstSeatPick } from "./firstSeat";
 
 /** How a subscription reads its CLI login, and when it counts as signed in. */
 export interface SubscriptionSpec {

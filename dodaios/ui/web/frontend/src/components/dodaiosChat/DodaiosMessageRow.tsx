@@ -412,8 +412,11 @@ const TurnView = memo(function TurnView({
   );
 
   const showWorkingStatus = showTyping && live && interactiveTools.length === 0;
+  // The agents' chat draws the same line (MessengerTurn): a turn that goes on,
+  // or that answered, has not failed.
+  const failed = turn.error != null && (turn.status === "error" || (turn.status === "done" && segments.length === 0));
 
-  if (!showWorkingStatus && segments.length === 0 && interactiveTools.length === 0 && turn.error == null) {
+  if (!showWorkingStatus && segments.length === 0 && interactiveTools.length === 0 && !failed) {
     return null;
   }
 
@@ -488,7 +491,7 @@ const TurnView = memo(function TurnView({
         <DodaiosWorkingStatus blocks={turn.blocks} turn={turn} testId="dodaios-turn-thinking" />
       )}
 
-      {turn.error != null && (
+      {failed && (
         <TurnFailure view={turnErrorView(turn.error, turn.errorDetails, t)} onRetry={onRetry} />
       )}
     </div>
