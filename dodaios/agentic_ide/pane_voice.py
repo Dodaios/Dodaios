@@ -184,6 +184,6 @@ async def _problem(term: Terminal, voice: cli_voice.CliVoice, earlier: str) -> s
             break
         await asyncio.sleep(0.1)
     if refused:
-        return refused.lstrip("■•⚠✗› ")
+        return refused.lstrip("■•⚠✗›⎿└│ \xa0")
     since = f" It needs version {voice.min_version} or later." if voice.min_version else ""
     return f"{term.display_name} did not show that its voice mode is on.{since}"

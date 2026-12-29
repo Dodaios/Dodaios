@@ -734,6 +734,8 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         extra_path_dirs=("~/.grok/bin",),
         launch_args=("--no-auto-update",),
         cli_voice=_GROK_VOICE,
+        # Its prompt box has a frame, so the sign is not the row's first character.
+        input_markers=("│ ❯", "❯", ">", "›"),
         file_reference="at",
         instruction_filename="AGENTS.md",
         spoken_aliases=("grok", "groc", "grock", "grok build"),

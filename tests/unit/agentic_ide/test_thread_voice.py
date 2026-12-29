@@ -163,7 +163,7 @@ async def test_the_clis_own_refusal_is_what_the_person_reads(
     registry: Registry, voice: None, tmp_path: Path
 ) -> None:
     term = await _pane(registry, tmp_path)
-    registry._pty.refuses = "■ Sign in to use voice chat."
+    registry._pty.refuses = "  ⎿  Sign in to use voice chat."
     for _attempt in range(2):  # Still on the screen from the first try.
         with pytest.raises(SessionError, match=r"^Sign in to use voice chat\.$"):
             await pane_voice.start(registry, term.name)
@@ -413,3 +413,18 @@ def test_every_declared_voice_mode_can_be_read_off_the_screen() -> None:
     assert re.search(declared["grok-build"].on_screen, "◎ Recording 0:03 ▂▃ [stop]")
     assert re.search(declared["claude"].on_screen, "manual mode on   ● REC · tap to send")
     assert re.search(declared["antigravity"].on_screen, "● Live 00:07 · listening · f6 mute")
+
+
+def test_a_framed_prompt_box_counts_as_ready() -> None:
+    """Grok Build draws its box with a border; read off 1.0.122."""
+    from types import SimpleNamespace
+
+    from dodaios.agentic_ide.fleet_actions import input_line_visible
+    from dodaios.agentic_ide.transcript import Transcript
+
+    transcript = Transcript(cols=60, rows=12)
+    term = SimpleNamespace(agent="grok-build", status="live", pty_id="p", transcript=transcript)
+    transcript.feed("starting")
+    assert not input_line_visible(term)
+    transcript.feed("\r\n  ╭──────────╮\r\n  │ ❯        │\r\n  ╰──────────╯\r\n  Shift+Tab:mode")
+    assert input_line_visible(term)
