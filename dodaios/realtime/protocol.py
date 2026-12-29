@@ -202,6 +202,11 @@ class RealtimeSession(Protocol):
     declare it keep failing closed, which is the correct default for anything
     the model itself generates.
 
+    Optional capability (probed with ``getattr``, defaulting to ``False``):
+    ``reports_speech_start``, a ``speech_started`` event whenever the user
+    begins to speak, also while the model is silent. Without it the app waits
+    longer after a yes: only the next words show that the user speaks on.
+
     Optional capability (probed with ``getattr``, defaulting to
     ``supports_direct_tools``): ``supports_tool_results``. A transport with no
     native function calling has no wire to carry a ``function_call_output``

@@ -1,5 +1,6 @@
 """Only active grants authorize paths provided to chat, Git and IDE routes."""
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -8,10 +9,15 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from dodaios.agent_chat import attachments as chat_attachments
 from dodaios.agent_chat import lead_files
-from dodaios.agentic_ide import folder_view, library, session, thread_folders
+from dodaios.agent_chat.service import AgentChatService
+from dodaios.agent_chat.store import AgentChatStore
+from dodaios.agentic_ide import drops, folder_view, library, session, thread_folders
+from dodaios.platform.approved_paths import approved_path
 from dodaios.platform.open_path import ChatOpenRejected, prepare_chat_open
 from dodaios.ui.web import agent_chat_routes, agentic_ide_git_routes, settings_routes
+from dodaios.ui.web.agent_chat_routes import router
 from dodaios.ui.web.agent_chat_routes.files import _attachment_paths
 
 
@@ -160,4 +166,167 @@ def test_default_folder_is_private_even_if_service_returns_home(folders):
     default = agent_chat_routes.chat_default_folder(svc, "agent")
     assert Path(default) == outside.parent / "chat"
     assert agent_chat_routes._validate_cwd(default) == default
+    assert thread_folders.allowed_thread_folder(outside) is None
+
+
+CANARY = "CANARY-OUTSIDE-7731"
+
+
+def _link(path: Path, target: Path) -> None:
+    try:
+        path.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as exc:  # Windows without the symlink privilege
+        pytest.skip(f"no symlinks here: {exc}")
+
+
+@pytest.fixture()
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    root = tmp_path.resolve()
+    project, outside = root / "repo" / "app", root / "private"
+    project.mkdir(parents=True)
+    outside.mkdir()
+    (outside / "id_rsa").write_text(CANARY, encoding="utf-8")
+    monkeypatch.setattr(library, "_projects_path", lambda: root / "projects.json")
+    monkeypatch.setattr(thread_folders, "_picked", set())
+    monkeypatch.setattr("dodaios.core.paths.chat_workspace_dir", lambda: root / "chat")
+    monkeypatch.setattr(
+        "dodaios.agentic_ide.session.get_registry",
+        lambda: type("Registry", (), {"sessions": [], "get": lambda self, _id: None})(),
+    )
+    library.ensure_project(project)
+    return project, outside
+
+
+def test_a_project_folder_replaced_by_a_link_loses_its_grant(world: tuple[Path, Path]) -> None:
+    project, outside = world
+    secret = outside / "id_rsa"
+    assert approved_path(project, thread_folders.approved_chat_roots()) == project
+    assert approved_path(secret, thread_folders.approved_chat_roots()) is None
+    project.rmdir()
+    _link(project, outside)  # what `git pull` does when upstream turns the folder into a link
+    assert outside not in thread_folders.approved_chat_roots()
+    assert approved_path(secret, thread_folders.approved_chat_roots()) is None
+
+
+def test_a_file_swapped_after_the_check_is_not_copied_in(
+    world: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    project, outside = world
+    report = project / "report.txt"
+    report.write_text("fine", encoding="utf-8")
+    ingest = chat_attachments.ingest
+
+    async def swap_then_ingest(*args, **kwargs):
+        report.unlink()
+        _link(report, outside / "id_rsa")
+        return await ingest(*args, **kwargs)
+
+    monkeypatch.setattr(chat_attachments, "ingest", swap_then_ingest)
+    app = FastAPI()
+    app.state.agent_chat = AgentChatService(
+        AgentChatStore(str(tmp_path / "chat.db")), folder_guard=thread_folders.require_chat_folder
+    )
+    app.include_router(router)
+    response = TestClient(app).post(
+        "/api/agent-chat/attachments", data={"paths": str(report), "cwd": str(project)}
+    )
+    assert CANARY not in response.text
+    copies = [p for p in (project / ".jarvis").rglob("*") if p.is_file()]
+    assert not any(CANARY in p.read_text(encoding="utf-8") for p in copies)
+
+
+@pytest.mark.parametrize("step", ["within_workspace", "_open_resolved"])
+def test_a_picture_swapped_after_the_check_is_not_shown(
+    world: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, step: str
+) -> None:
+    project, outside = world
+    picture = project / "pic.png"
+    picture.write_bytes(b"fine")
+    original = getattr(drops, step)
+
+    def then_swap(*args):
+        result = original(*args)
+        try:
+            picture.unlink()
+        except PermissionError:  # Windows keeps an open file where it is
+            return result
+        _link(picture, outside / "id_rsa")
+        return result
+
+    monkeypatch.setattr(drops, step, then_swap)
+    app = FastAPI()
+    app.include_router(router)
+    response = TestClient(app).get(
+        "/api/agent-chat/attachments/file", params={"cwd": str(project), "reference": "pic.png"}
+    )
+    # Before the file is open there is nothing to show. After that it is the one that was checked.
+    assert (response.status_code, response.content == b"fine") in ((404, False), (200, True))
+    assert CANARY not in response.text
+
+
+@pytest.mark.skipif(os.open not in os.supports_dir_fd, reason="opened by its whole path here")
+def test_a_folder_that_is_a_link_only_while_the_file_is_opened_is_not_followed(
+    world: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, outside = world
+    _link(project / "sub", outside)
+    # A second process swaps the folder back for the moment somebody looks at the path.
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: self)
+    with pytest.raises(OSError):
+        drops.read_for_analysis(project / "sub" / "id_rsa")
+    with pytest.raises(drops.DropError):
+        drops.store(project, [("id_rsa", project / "sub" / "id_rsa")])
+
+
+@pytest.fixture(params=["project", "workspace"])
+def connected(request, tmp_path, monkeypatch):
+    folder, outside = tmp_path / "proj", tmp_path / "outside"
+    folder.mkdir()
+    outside.mkdir()
+    sessions = []
+    monkeypatch.setattr(library, "_projects_path", lambda: tmp_path / "projects.json")
+    monkeypatch.setattr(session, "get_registry", lambda: SimpleNamespace(sessions=sessions))
+    monkeypatch.setattr(thread_folders, "_picked", set())
+    monkeypatch.setattr("dodaios.core.paths.chat_workspace_dir", lambda: tmp_path / "chat")
+    if request.param == "project":
+        library.ensure_project(folder)
+    else:
+        sessions.append(SimpleNamespace(folder=str(folder)))
+    return folder, outside
+
+
+def test_a_folder_replaced_by_a_link_grants_nothing(connected):
+    folder, outside = connected
+    assert thread_folders.allowed_thread_folder(folder) == folder.resolve()
+    assert thread_folders.allowed_thread_folder(outside) is None
+
+    folder.rename(folder.with_name("moved"))
+    try:
+        folder.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account may not create links")
+
+    assert thread_folders.allowed_thread_folder(outside) is None
+    with pytest.raises(PermissionError):
+        thread_folders.require_chat_folder(str(outside))
+
+
+def test_a_worktree_under_a_linked_home_keeps_its_access(world, tmp_path, monkeypatch):
+    """The workspace is filed under its project, whose id is not the id of its own folder."""
+    project, outside = world
+    home = tmp_path / "home"
+    _link(home, project.parent)
+    worktree = project.with_name("app-fix")
+    worktree.mkdir()
+    opened = home / "app-fix"
+    space = SimpleNamespace(
+        folder=str(opened),
+        project_id=library.project_id_for(project),
+        folder_id=library.project_id_for(opened),
+    )
+    monkeypatch.setattr(session, "get_registry", lambda: SimpleNamespace(sessions=[space]))
+    assert thread_folders.allowed_thread_folder(worktree) == worktree
+
+    worktree.rmdir()
+    _link(worktree, outside)
     assert thread_folders.allowed_thread_folder(outside) is None

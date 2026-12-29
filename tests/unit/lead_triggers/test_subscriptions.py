@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
+from dodaios.core.protocols import ExecutionContext
 from dodaios.lead_triggers import TriggerEvent, TriggerService, TriggerSettings
 from dodaios.lead_triggers.event import normalize
 from dodaios.lead_triggers.subscriptions import (
@@ -172,7 +175,8 @@ def test_mandate_is_written_once() -> None:
     assert store.subscribe("mail", "t", "j", mandate={"origin": "lead", "scope": "a"})
     assert not store.subscribe("mail", "t", "j", mandate={"origin": "lead", "scope": "ANY"})
     assert store.for_job("j")[0].mandate["scope"] == "a"
-    assert mandate_problem({"scope": "a"}, mail(1, scope="b"), TriggerSettings()) == "scope_changed"
+    mandate = {"origin": "lead", "source": "mail", "scope": "a"}
+    assert mandate_problem(mandate, mail(1, scope="b"), TriggerSettings()) == "scope_changed"
 
 
 async def test_many_to_many() -> None:
@@ -183,6 +187,44 @@ async def test_many_to_many() -> None:
     assert {s.job_id for s in store.for_thread("mail", "t")} == {"j1", "j2"}
     assert len(store.for_job("j1")) == 2
     assert store.unsubscribe("j1", "mail", "t") == 1 and len(store.for_job("j1")) == 1
+
+
+def _chat_of(agent: str) -> ExecutionContext:
+    """What the tool gateway stamps on a call from that agent's own chat."""
+    return ExecutionContext(uuid4(), "", {"approval_ref": f"agent-chat:society:{agent}"}, None)
+
+
+async def test_an_agent_returns_only_its_own_copy_of_a_shared_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.lead_triggers import wiring
+    from dodaios.orchestrator import jobs
+    from dodaios.plugins.tool.thread_tools import SocietyHandbackEventTool
+
+    async def slowly(*_: Any) -> str:
+        await asyncio.sleep(0.005)  # agent-2 is the newest receiver, by the clock
+        return "delivered"
+
+    h = Owned()
+    await h.configure()
+    h.service._deliverer = slowly
+    monkeypatch.setattr(wiring, "get_service", lambda: h.service)
+    jobs.set_ledger(jobs.JobLedger(":memory:"))
+    try:
+        for n in ("1", "2"):
+            jobs.get_ledger().create(
+                "society_assignment", job_id=f"job-{n}", target=f"agent-{n}", title="t"
+            )
+            h.service.subscribe(mail(1), f"job-{n}", target=f"agent-{n}")
+            await asyncio.sleep(0.005)
+        await h.service.submit(follow_up("t1", 3))
+        back = await SocietyHandbackEventTool().execute(
+            {"event_id": "mail:f3", "reason": "not mine", "unsubscribe": True}, _chat_of("agent-1")
+        )
+    finally:
+        jobs.set_ledger(None)
+    assert back.success
+    assert [s.job_id for s in h.subs.for_thread("mail", "t1")] == ["job-2"]
 
 
 async def test_tools_follow_unfollow_and_handback(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -207,9 +249,13 @@ async def test_tools_follow_unfollow_and_handback(monkeypatch: pytest.MonkeyPatc
         assert not bad.success
 
         await h.service.submit(follow_up("t1", 3, scope="inbox"))
-        back = await HandbackEventTool().execute(
-            {"event_id": "mail:f3", "reason": "off topic", "unsubscribe": True}, None  # type: ignore[arg-type]
-        )
+        args_back = {"event_id": "mail:f3", "reason": "off topic", "unsubscribe": True}
+        # Another agent, or nobody at all, cannot return what agent-1 was handed.
+        for stranger in (_chat_of("agent-2"), None):
+            for claim in ({}, {"job_id": "job-1"}):
+                refused = await HandbackEventTool().execute({**args_back, **claim}, stranger)
+                assert not refused.success and h.subs.for_thread("mail", "t1") == [sub]
+        back = await HandbackEventTool().execute(args_back, _chat_of("agent-1"))
         assert back.success and h.subs.for_thread("mail", "t1") == []
         miss = await HandbackEventTool().execute(
             {"event_id": "mail:zzz", "reason": "x"}, None  # type: ignore[arg-type]
@@ -233,3 +279,40 @@ async def test_kinds_without_a_direct_path_are_left_to_the_lead() -> None:
 
     sub = Subscription("mail", "t1", "job-1", kind="routine", target="job-1")
     assert await wiring.deliver_to_job(sub, mail(1), "text") == "unsupported"
+
+
+async def _owned() -> Owned:
+    h = Owned()
+    await h.configure(accept="auto")
+    first = mail(1, scope="inbox-a")
+    h.service.subscribe(first, "job-1", kind="society_assignment", target="a",
+                        mandate=make_mandate(first, origin="trigger", policy_id="inv"))
+    return h
+
+
+async def test_an_unreadable_mandate_is_not_delivered() -> None:
+    h = await _owned()
+    h.subs._conn.execute("UPDATE thread_subscriptions SET mandate = '{\"origin\": \"trig'")
+    h.subs._conn.commit()
+    assert await h.service.submit(follow_up("t1", 4, scope="other-scope")) == "candidate"
+
+
+async def test_a_policy_removed_during_a_model_pass_no_longer_delivers() -> None:
+    h = await _owned()
+    gate, entered = asyncio.Event(), asyncio.Event()
+
+    async def slow(_prompt: str) -> str:
+        entered.set()
+        await gate.wait()
+        return answer()
+
+    h.service._seat = slow
+    await h.service.submit(mail(7, scope="inbox-a"))
+    run = asyncio.create_task(h.service.process())
+    await entered.wait()
+    late = asyncio.create_task(h.service.submit(follow_up("t1", 4, scope="inbox-a")))
+    await asyncio.sleep(0.05)
+    await h.configure(accept="auto", policies=[])
+    gate.set()
+    await run
+    assert await late == "candidate"

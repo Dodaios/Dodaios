@@ -11,8 +11,13 @@ headless container with no optional package installed.
 from __future__ import annotations
 
 import io
+import struct
 import zipfile
+import zlib
 
+import pytest
+
+from dodaios.documents import extract
 from dodaios.documents.extract import ExtractResult, detect_kind, extract_text
 
 
@@ -423,6 +428,109 @@ def test_an_xml_entity_bomb_is_refused_rather_than_expanded():
     )
     assert "lollol" not in result.text
     assert len(result.text) < 10_000
+
+
+_DTD = '<!DOCTYPE s [<!ENTITY c "ENTITY-WAS-EXPANDED">]>'
+_UTF16 = '<?xml version="1.0" encoding="utf-16"?>'
+_PAD = "<!--" + "x" * 5000 + "-->"
+
+
+def _xlsx(shared: str | bytes, cells: str = '<c t="s"><v>0</v></c>', before: str = "") -> bytes:
+    return _zip(
+        {
+            "xl/workbook.xml": "<workbook/>",
+            "xl/sharedStrings.xml": shared,
+            "xl/worksheets/sheet1.xml": (
+                f"{before}<worksheet><sheetData><row>{cells}</row></sheetData></worksheet>"
+            ),
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "book",
+    [
+        _xlsx(_PAD + _DTD + "<sst><si><t>&c;</t></si></sst>"),
+        _xlsx((_UTF16 + _DTD + "<sst><si><t>&c;</t></si></sst>").encode("utf-16")),
+        _xlsx("<sst/>", "<c><v>&c;</v></c>", before=_PAD + _DTD),
+    ],
+    ids=["far-into-the-part", "utf-16", "in-a-sheet"],
+)
+def test_an_entity_is_refused_wherever_and_however_it_is_declared(book):
+    assert "ENTITY-WAS-EXPANDED" not in extract_text(book, filename="a.xlsx").text
+
+
+def test_a_clean_utf16_workbook_is_still_read():
+    shared = (_UTF16 + "<sst><si><t>plain</t></si></sst>").encode("utf-16")
+    assert "plain" in extract_text(_xlsx(shared), filename="a.xlsx").text
+
+
+@pytest.fixture
+def inflated(monkeypatch) -> list[int]:
+    """The size of every piece ``zipfile`` really decompresses."""
+    sizes: list[int] = []
+    make = zipfile._get_decompressor
+
+    class Counting:
+        def __init__(self, inner) -> None:
+            self._inner = inner
+
+        def __getattr__(self, name: str):
+            return getattr(self._inner, name)
+
+        def decompress(self, *args) -> bytes:
+            out = self._inner.decompress(*args)
+            sizes.append(len(out))
+            return out
+
+    monkeypatch.setattr(zipfile, "_get_decompressor", lambda kind: Counting(make(kind)))
+    return sizes
+
+
+def test_a_part_larger_than_its_header_says_is_not_unpacked(monkeypatch, inflated):
+    monkeypatch.setattr(extract, "MAX_DOCUMENT_BYTES", 1024 * 1024)
+    head = b"<w:p><w:t>hello</w:t></w:p>"
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", head + b"A" * (8 << 20))
+    raw = bytearray(buffer.getvalue())
+    central = raw.find(b"PK\x01\x02")
+    for crc_at, size_at in ((14, 22), (central + 16, central + 24)):
+        struct.pack_into("<I", raw, crc_at, zlib.crc32(head))
+        struct.pack_into("<I", raw, size_at, len(head))
+
+    result = extract_text(bytes(raw), filename="x.docx")
+
+    assert sum(inflated) <= 1024 * 1024, "the limit trusted the size in the header"
+    assert not result.ok
+
+
+def test_one_workbook_has_one_size_budget(monkeypatch, inflated):
+    monkeypatch.setattr(extract, "MAX_DOCUMENT_BYTES", 100_000)
+    text = "ab cd " * 10_000  # 60 kB: each part is under the limit, both are over it
+
+    result = extract_text(
+        _xlsx(f"<sst><si><t>{text}</t></si></sst>", f"<c><v>{text}</v></c>"), filename="x.xlsx"
+    )
+
+    assert sum(inflated) == 0
+    assert not result.ok and "within the limits" in result.reason
+
+
+def test_a_repeated_shared_string_stops_at_the_text_limit(monkeypatch):
+    """The cells name one string by number; without a limit 1 kB becomes gigabytes."""
+    monkeypatch.setattr(extract, "_MAX_TEXT_CHARS", 5_000)
+    joined: list[int] = []
+    clean = extract._clean
+    monkeypatch.setattr(extract, "_clean", lambda text: joined.append(len(text)) or clean(text))
+
+    result = extract_text(
+        _xlsx(f"<sst><si><t>{'x' * 1000}</t></si></sst>", '<c t="s"><v>0</v></c>' * 500),
+        filename="x.xlsx",
+    )
+
+    assert result.ok
+    assert max(joined) < 6_500
 
 
 def test_a_high_ratio_office_zip_bomb_is_refused_before_decompression():

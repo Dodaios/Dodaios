@@ -8,7 +8,9 @@ Skip strategy: if `git` is not found in PATH, skip all tests.
 """
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -706,3 +708,82 @@ def test_prune_and_sweep_leaked_handles_missing_outputs_root(
     )
     report = fresh_mgr.prune_and_sweep_leaked(max_age_hours=6.0)
     assert report["swept_run_dirs"] == 0
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes and links")
+def test_removing_a_replaced_workspace_removes_only_the_link(
+    tmp_path: Path, manager: WorktreeManager
+) -> None:
+    checkout = manager._repo_root
+    before = _mode(checkout), sorted(p.name for p in checkout.iterdir())
+    workspace = manager.create(mission_slug="m", task_id="t", needs_repo=False)
+    workspace.rename(tmp_path / "moved")
+    workspace.symlink_to(checkout)
+    manager.remove(workspace, force=True)
+    assert not workspace.is_symlink()
+    assert (_mode(checkout), sorted(p.name for p in checkout.iterdir())) == before
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes and links")
+def test_the_rmtree_handler_opens_the_folder_and_never_what_a_link_points_to(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "a.txt"
+    target.write_text("one", encoding="utf-8")
+    target.chmod(0o644)
+    folder = tmp_path / "modcache"
+    folder.mkdir()
+    (folder / "cur").symlink_to(target)
+    folder.chmod(0o555)
+    WorktreeManager._on_rmtree_error(os.unlink, str(folder / "cur"), None)
+    assert not (folder / "cur").is_symlink()
+    assert _mode(target) == 0o644 and target.read_text(encoding="utf-8") == "one"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes and links")
+def test_the_rmtree_handler_keeps_the_mode_of_a_shared_outputs_folder(tmp_path: Path) -> None:
+    run_dir = tmp_path / "outputs" / "run"
+    run_dir.mkdir(parents=True)
+    run_dir.parent.chmod(0o755)
+    # What a process that still writes into the folder causes: rmdir finds it not empty.
+    WorktreeManager._on_rmtree_error(os.rmdir, str(run_dir), None)
+    assert not run_dir.exists()
+    assert _mode(run_dir.parent) == 0o755
+
+
+def _registered(manager: WorktreeManager) -> list[Path]:
+    """The worktrees git lists, as paths: on Windows it prints them with forward slashes."""
+    lines = manager._run_git(["git", "worktree", "list", "--porcelain"]).stdout.splitlines()
+    return [Path(line[len("worktree ") :]) for line in lines if line.startswith("worktree ")]
+
+
+def test_prune_leaves_the_persons_own_absent_worktree(
+    tmp_path: Path, manager: WorktreeManager
+) -> None:
+    repo, own = manager._repo_root, tmp_path / "usb" / "own"
+    subprocess.run(["git", "worktree", "add", "-q", str(own)], cwd=repo, check=True)
+    mission = manager.create(mission_slug="m", task_id="t", needs_repo=True)
+    own.rename(tmp_path / "away")
+    shutil.rmtree(mission)
+    manager.prune_orphans()
+    listed = _registered(manager)
+    assert own in listed and mission not in listed
+
+
+def test_a_locked_workspace_does_not_keep_the_others_listed(
+    tmp_path: Path, manager: WorktreeManager
+) -> None:
+    locked, other = (
+        manager.create(mission_slug="m", task_id=task, needs_repo=True) for task in "ab"
+    )
+    # git leaves such a lock when `git worktree add` is interrupted.
+    subprocess.run(["git", "worktree", "lock", str(locked)], cwd=manager._repo_root, check=True)
+    shutil.rmtree(locked)
+    shutil.rmtree(other)
+    manager.prune_orphans()
+    listed = _registered(manager)
+    assert locked in listed and other not in listed

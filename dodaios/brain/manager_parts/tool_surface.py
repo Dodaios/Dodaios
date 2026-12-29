@@ -1,7 +1,8 @@
 """Per-turn tool hiding, shortlisting and plugin relevance."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+import functools
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from dodaios.brain import manager as _m
@@ -39,8 +40,39 @@ else:
     _HostBase = object
 
 
+def shortcut(run: Callable[..., Awaitable[str | None]]) -> Any:
+    """Acts without the model, only where ``_shortcut_allowed``; else the turn goes on."""
+
+    @functools.wraps(run)
+    async def guarded(self: Any, *args: Any, **kwargs: Any) -> str | None:
+        return await run(self, *args, **kwargs) if self._shortcut_allowed() else None
+
+    return guarded
+
+
 class _ToolSurfaceMixin(_HostBase):
     """Per-turn tool hiding, shortlisting and plugin relevance."""
+
+    def _shortcut_allowed(self, tool_name: str | None = None, *, changes: bool = True) -> bool:
+        """Whether a fixed phrase may act this turn without the model (as ``tool_name`` does).
+
+        A shortcut skips the model's tool choice, not the turn's limits. It needs
+        the owner's own words (``turn_origin.is_owners_words``). A team agent never
+        gets one: its grants, denies and sandbox sit on its tools. A Plan-mode chat
+        gets none that ``changes`` something, and a chat's tool filter counts.
+        """
+        state = _m._BRAIN_TURN_STATE.get()
+        if state is not None and not state.owners_words:
+            return False
+        override = _m._TURN_OVERRIDE.get()
+        if override is None:
+            return True
+        context = override.tool_context
+        if context.get("tool_origin") == "society":
+            return False
+        if changes and context.get("chat_read_only"):
+            return False
+        return tool_name is None or tool_name in self._live_tool_names()
 
     def _smalltalk_tool_override(self) -> dict[str, Tool]:
         """Tool set visible on a smalltalk turn: everything but the spawn vehicles.
@@ -116,6 +148,39 @@ class _ToolSurfaceMixin(_HostBase):
             # A mandated tool still survives.
             and ("/" not in n or n == keep)
         }
+
+    def _only_reading_tools_on_a_look(self, tools: Any, user_text: str, has_image: bool) -> Any:
+        """A turn that asks for a look and nothing else gets no tool that acts.
+
+        Only text on the screen could ask for one then. A request that goes on ("... and
+        send it to Anna") keeps its tools, and so does a mandated one. A tool that reads and
+        writes (mail, files) is offered too: see :meth:`_held_to_reading`.
+        """
+        from dodaios.core.tool_read_only import allows_read
+        from dodaios.screen_context.intent import only_looks
+
+        if not (has_image and isinstance(tools, dict) and only_looks(user_text)):
+            return tools
+        keep = self._evidence_required_tool
+        return {
+            n: t
+            for n, t in tools.items()
+            if n == keep or (getattr(t, "read_only", False) is True if keep else allows_read(t))
+        }
+
+    def _held_to_reading(
+        self, kwargs: dict[str, Any], user_text: str, has_image: bool
+    ) -> dict[str, Any]:
+        """The dispatcher's ``kwargs``, on a look with the check that plan mode has for every call.
+
+        A mandated tool would not pass it. The surface holds no mixed tool then.
+        """
+        from dodaios.screen_context.intent import only_looks
+
+        if self._evidence_required_tool or not (has_image and only_looks(user_text)):
+            return kwargs
+        context = {**kwargs.get("tool_context", {}), "chat_read_only": True}
+        return {**kwargs, "tool_context": context}
 
     def _gate_screen_tool(
         self,

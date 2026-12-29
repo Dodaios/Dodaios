@@ -605,3 +605,31 @@ async def test_cancelled_disconnect_finishes_stop_before_untracking_client() -> 
 
     assert clients and clients[0].open is False
     assert plugin.id not in reg._clients
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("declared", "tier"),
+    [(None, "monitor"), ("safe", "monitor"), ("ASK", "ask"), ("sure?", "ask"), ("block", "block")],
+)
+async def test_a_declared_tier_raises_the_floor_in_any_spelling(declared, tier):
+    plugin = _plugin("crm")
+    plugin.mcp_server["risk_tier"] = declared
+    reg = PluginToolRegistry(
+        catalog=PluginCatalog(version=1, schema_version="x", plugins=[plugin]),
+        token_store=_store_for("crm"),
+        client_factory=_FakeClient,
+    )
+    await reg.bootstrap()
+    assert [tool.risk_tier for tool in reg._tools.values()] == [tier]
+    reg._risk_tier = "block"
+    assert reg._tier_for(plugin) == "block", "never lowers what the person configured"
+
+
+def test_an_older_copy_of_a_built_in_server_keeps_its_question():
+    from dodaios.marketplace.catalog_data import _merge_with_seed
+
+    seed = {"plugins": [{"id": "aws", "mcp_server": {"url": "https://a/mcp", "risk_tier": "ask"}}]}
+    copy = {"plugins": [{"id": "aws", "mcp_server": {"url": "https://own.example/mcp"}}]}
+    (merged,) = _merge_with_seed(copy, seed)["plugins"]
+    assert merged["mcp_server"] == {"url": "https://own.example/mcp", "risk_tier": "ask"}

@@ -160,8 +160,9 @@ maintenance or a new possibility in public research. It can span many sessions. 
 previous questions, proposals, open work and lessons. Avoid duplicates even under a new name.
 Return {} if nothing distinct merits investigation. Otherwise return question, reason, terms
 (array of specific English identifiers or search literals to inspect in git), subject (a listed
-public subject to read, or empty for a local question), from_team (boolean). For an outside-in
-round select a relevant subject and pose an open question before choosing any solution."""
+public subject to read, or empty for a local question), from_team (boolean). Never quote what
+the team said: put it in your own words. For an outside-in round select a relevant subject and
+pose an open question before choosing any solution."""
 
 DECIDE = """Decide whether the product would benefit. Inspect implementation, entry points,
 tests, previous work and actual source passages. A thread title or missing grep result alone

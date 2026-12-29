@@ -27,6 +27,20 @@ from dodaios.core.protocols import ExecutionContext, ToolResult
 log = logging.getLogger(__name__)
 
 
+def _configured_risk_tier() -> Any:
+    """``harness.default_risk_tier`` of the running app; ``ask`` when it cannot be read."""
+    try:
+        from dodaios.core import runtime_refs
+        from dodaios.core.config import load_config
+
+        state = getattr(runtime_refs.get_web_app(), "state", None)
+        cfg = getattr(state, "cfg", None) or getattr(state, "config", None) or load_config()
+        return cfg.harness.default_risk_tier
+    except Exception as exc:  # broad-except: an unreadable config costs a question, not the tools
+        log.warning("mcp-loader: the configured risk tier is unreadable (%s): asking", exc)
+        return "ask"
+
+
 class McpToolLoader:
     """Virtual MCP-tool loader.
 
@@ -71,6 +85,7 @@ class McpToolLoader:
             log.warning("mcp-loader: active_clients() failed: %s", exc)
             return []
 
+        risk_tier = _configured_risk_tier()
         adapters: list[Any] = []
         for client in active.values():
             tool_defs: list[dict[str, Any]] = getattr(client, "_tools_cache", [])
@@ -78,7 +93,7 @@ class McpToolLoader:
                 try:
                     from dodaios.mcp.adapter import MCPToolAdapter
 
-                    adapter = MCPToolAdapter(client, tool_def, risk_tier="monitor")
+                    adapter = MCPToolAdapter(client, tool_def, risk_tier=risk_tier)
                     adapters.append(adapter)
                 except Exception as exc:  # noqa: BLE001
                     log.warning(

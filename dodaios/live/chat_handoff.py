@@ -63,6 +63,7 @@ def handoff_tool_result_to_chat(
     tools = getattr(session, "_tools", None)
     if (
         tools is None
+        or not getattr(tools, "owner_on_line", True)  # not the owner's order to follow up
         or tools.cancel_token.is_cancelled()
         or name in _SKIP_TOOL_NAMES
         or result.get("pending")

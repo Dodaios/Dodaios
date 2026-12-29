@@ -136,9 +136,8 @@ async def test_readonly_browser_enforces_action_boundary(tmp_path, monkeypatch, 
     rt.browser.live.executor = SimpleNamespace(execute=execute)
     rt.browser.live.run = run
     try:
-        agent, _ = await rt.roster.create(
-            name="Reader", provider="openai", permission_ceiling="safe"
-        )
+        # An ordinary agent: the read-only run itself refuses, not the agent's ceiling.
+        agent, _ = await rt.roster.create(name="Reader", provider="openai")
         result = await execute_live(
             rt,
             agent,
@@ -309,7 +308,7 @@ async def test_page_work_runs_without_a_card_and_an_upload_still_asks(tmp_path, 
     monkeypatch.setattr("dodaios.core.config.get_jarvis_agent_secret", lambda _: None)
     asked = []
 
-    async def refuse(runtime, approval_id, session):
+    async def refuse(runtime, approval_id, session, **_):
         asked.append(approval_id)
         return False
 
@@ -330,8 +329,11 @@ async def test_page_work_runs_without_a_card_and_an_upload_still_asks(tmp_path, 
         return await tool.execute(args, None)
 
     async def run(agent, *, action, **kwargs):
+        target = {"tag": "button", "label": "Next"}
         for name in ("click", "input", "select_dropdown_option", "send_keys", "upload_file"):
-            verdict = await action({"action": {name: {}}, "apply": apply_for(name)})
+            verdict = await action(
+                {"action": {name: {}}, "target": target, "apply": apply_for(name)}
+            )
             verdicts[name] = verdict["ok"]
         return {"ok": True, "artifacts": []}
 
@@ -339,11 +341,8 @@ async def test_page_work_runs_without_a_card_and_an_upload_still_asks(tmp_path, 
     rt.browser.live.executor = SimpleNamespace(execute=execute)
     rt.browser.live.run = run
     try:
-        agent, _ = await rt.roster.create(
-            name="Driver", provider="openai", permission_ceiling="monitor"
-        )
         await execute_live(
-            rt, agent, rt.browser, {"task": "Look for flights"},
+            rt, await rt.roster.get(rt.lead_id), rt.browser, {"task": "Look for flights"},
             SimpleNamespace(trace_id="one", config={}),
         )
         assert applied == ["click", "input", "select_dropdown_option", "send_keys"]
@@ -351,8 +350,7 @@ async def test_page_work_runs_without_a_card_and_an_upload_still_asks(tmp_path, 
             "click": True, "input": True, "select_dropdown_option": True,
             "send_keys": True, "upload_file": False,
         }
-        # The upload never ran: asked, or above this agent's ceiling and refused.
-        assert len(asked) <= 1
+        assert len(asked) == 1
     finally:
         await rt.close()
 

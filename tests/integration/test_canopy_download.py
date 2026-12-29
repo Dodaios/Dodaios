@@ -15,6 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from dodaios.core import peer_owner
 from dodaios.platform import open_path, user_dirs
 from dodaios.ui.web import (
     canopy_download,
@@ -23,7 +24,6 @@ from dodaios.ui.web import (
     canopy_update,
     downloads_routes,
     missions_auth,
-    peer_owner,
     surface_security,
 )
 

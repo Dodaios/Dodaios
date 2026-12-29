@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -386,3 +387,36 @@ def test_a_busy_only_reminder_names_no_title_and_an_old_one_its_text(store):
     busy, bank = told.split("\n")
     assert "busy (the calendar shares no details)" in busy and "[ev:" not in told
     assert "(reminder): call the bank" in bank
+
+
+def test_a_team_agent_recalls_only_its_own_chats_and_work(store, ledger, monkeypatch):
+    """Every agent has the tool; the person's words to the lead are not for them."""
+    lead = _lead(store)
+    _add(store, lead, "user_message", text="my private plan")
+    for sid in ("society:ada", "society:bob", "society:ada:with:bob"):
+        store.create_session(
+            provider="x", model="m", effort="", cwd=".", session_id=sid, surface="society"
+        )
+        _add(store, sid, "user_message", text=f"hello {sid}")
+    coding = store.create_session(provider="x", model="m", effort="", cwd=".").session_id
+    _add(store, coding, "user_message", text="fix the build")
+    store.set_thread_owner(coding, owner_session="society:ada", owner_agent="ada")
+    for job_id, owner, target in (
+        ("job_a1b2c3", lead, "ada"), ("job_a1b2c4", "society:ada", ""), ("job_a1b2c5", lead, "bob"),
+    ):
+        ledger.create("society_assignment", job_id=job_id, owner_session=owner, target=target)
+    monkeypatch.setattr(recall, "live_sources", lambda: _sources(store, ledger))
+
+    def found(session: str, ref: str) -> bool:
+        ctx = SimpleNamespace(config={"approval_ref": f"agent-chat:{session}"})
+        return _run(RecallTool().execute({"id": ref}, ctx)).success
+
+    own = ["ev:1", "ev:society:ada:with:bob:1", f"ev:{coding}:1", f"thread:{coding}"]
+    own += ["thread:society:ada", "job_a1b2c3", "job_a1b2c4"]
+    foreign = [f"ev:{lead}:1", f"thread:{lead}", "thread:society:bob", "ev:society:bob:1"]
+    foreign += ["job_a1b2c5", "trg:mail:m1"]
+    for reader in ("society:ada", coding):  # also from the coding thread it opened
+        assert [ref for ref in own[1:] if not found(reader, ref)] == []
+        assert [ref for ref in foreign if found(reader, ref)] == []
+    assert found("society:ada", "ev:1")
+    assert found(lead, "thread:society:bob") and found("society:jarvis", f"ev:{lead}:1")

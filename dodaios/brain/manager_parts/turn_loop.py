@@ -5,7 +5,7 @@ import asyncio
 import base64
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from dodaios.brain import manager as _m
@@ -27,6 +27,7 @@ from dodaios.brain.manager import (
 from dodaios.brain.manager_parts._turn_state import _TurnState
 from dodaios.brain.manager_parts.turn_chain import _TurnChainMixin
 from dodaios.brain.mission_command_gate import match_mission_command
+from dodaios.brain.turn_origin import from_channel
 from dodaios.core.protocols import BrainMessage, ImageBlock
 from dodaios.core.turn_language import TURN_LANGUAGE
 from dodaios.i18n.locales import is_known_language
@@ -71,7 +72,9 @@ class _TurnLoopMixin(_TurnChainMixin):
             on_progress=on_progress,
             source_layer=source_layer,
             conversation_id=conversation_id,
-            allow_voice_confirm=allow_voice_confirm,
+            # The slot of a waiting yes/no is one per manager, so only the owner's
+            # own turns may fill it.
+            allow_voice_confirm=allow_voice_confirm and not from_channel(source_layer),
             prefer_tool_model=prefer_tool_model,
             emit_tool_ack=emit_tool_ack,
             force_output_language=force_output_language,
@@ -171,7 +174,9 @@ class _TurnLoopMixin(_TurnChainMixin):
         # confirmation is a VETO of that one action, not a global cancel-all.
         # Returns the spoken outcome (turn consumed) or None (user moved on →
         # the pending action is dropped and this utterance runs as a normal turn).
-        if self._pending_voice_confirm is not None:
+        # A turn that cannot ask for a yes (a channel, an agent's chat) cannot
+        # give one either; the question stays open for the owner.
+        if self._pending_voice_confirm is not None and t.allow_voice_confirm:
             resumed = await self._resume_voice_confirm(user_text)
             if resumed is not None:
                 await self._record_response_side_effects(
@@ -180,6 +185,21 @@ class _TurnLoopMixin(_TurnChainMixin):
                 )
                 return resumed
         return None
+
+    def _orders_a_stop(self, user_text: str) -> bool:
+        """Work is stopped by its owner, in Plan mode, too: that limits what the
+        assistant does. "Stop" from a group or to a team agent is no such order."""
+        return self._shortcut_allowed(changes=False) and self._detect_cancel_intent(user_text)
+
+    def _changes_no_setting(self, user_text: str) -> bool:
+        """No fixed phrase may switch anything, or the words are for a named terminal."""
+        return not self._shortcut_allowed() or self._agentic_ide_owns_turn(user_text)
+
+    def _mission_command(self, user_text: str) -> Any:
+        """A spoken question about a mission, or its owner's order to end it."""
+        match = match_mission_command(user_text)
+        cancels = match is not None and match.intent == "cancel"
+        return None if cancels and not self._shortcut_allowed(changes=False) else match
 
     async def _turn_intercepts(self, t: _TurnState) -> str | None:
         """Deterministic meta-command intercepts that answer before any routing: a pending
@@ -218,7 +238,7 @@ class _TurnLoopMixin(_TurnChainMixin):
                 )
                 return screen_reply
 
-        if self._detect_cancel_intent(user_text):
+        if self._orders_a_stop(user_text):
             confirmation = self._cancel_readback(self._cancel_all_background_tasks())
             await self._record_response_side_effects(
                 user_text=user_text,
@@ -259,10 +279,10 @@ class _TurnLoopMixin(_TurnChainMixin):
         # is a safety control and must keep working under every phrasing.
         # Cheap enough for the hot path — an in-memory regex sweep, no IO and
         # no model call (AP-9/AP-11) — and it answers "no" on any fault.
-        ide_owns_turn = self._agentic_ide_owns_turn(user_text)
+        no_switch = self._changes_no_setting(user_text)
 
         switch_target = (
-            None if ide_owns_turn else self._detect_switch_intent(user_text)
+            None if no_switch else self._detect_switch_intent(user_text)
         )
         if switch_target:
             confirmation = await self._apply_main_provider_switch(switch_target)
@@ -280,7 +300,7 @@ class _TurnLoopMixin(_TurnChainMixin):
         # directly (live + persisted) instead of being dispatched as a worker
         # mission (2026-06-22 forensic). Provider-independent: no LLM tool-call.
         lang_switch = (
-            None if ide_owns_turn else self._detect_language_switch_intent(user_text)
+            None if no_switch else self._detect_language_switch_intent(user_text)
         )
         if lang_switch:
             confirmation = self._apply_reply_language_switch(lang_switch)
@@ -298,7 +318,7 @@ class _TurnLoopMixin(_TurnChainMixin):
         # so "switch the sub-agent provider to X" sets brain.sub_jarvis.provider
         # directly instead of escalating to a worker mission (2026-06-22 forensic).
         subagent_switch = (
-            None if ide_owns_turn else self._detect_subagent_switch_intent(user_text)
+            None if no_switch else self._detect_subagent_switch_intent(user_text)
         )
         if subagent_switch:
             confirmation = await self._apply_subagent_provider_switch(subagent_switch)
@@ -312,7 +332,7 @@ class _TurnLoopMixin(_TurnChainMixin):
                 return confirmation
 
         depth_override = (
-            None if ide_owns_turn else self._detect_depth_override(user_text)
+            None if no_switch else self._detect_depth_override(user_text)
         )
         if depth_override in ("deep", "fast"):
             self._force_level = depth_override
@@ -330,7 +350,7 @@ class _TurnLoopMixin(_TurnChainMixin):
         # misinterprets them as action verbs ("brich ab" contains the verb 'ab'
         # and would otherwise trigger a new spawn). Pattern-match-first is
         # mandatory — no LLM hallucination risk on "laeuft das noch?".
-        oc_match = match_mission_command(user_text)
+        oc_match = self._mission_command(user_text)
         if oc_match is not None:
             log.info(
                 "Mission command recognized: intent=%s id=%s lang=%s text=%r",

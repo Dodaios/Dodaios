@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from dodaios.mcp import state
 
 
@@ -48,3 +50,39 @@ def test_import_counts_added_and_skipped(monkeypatch, tmp_path) -> None:
     assert note == "1 new servers imported, 1 skipped (already exist)."
     # The legacy three-value API is unchanged.
     assert state.import_claude_desktop()[2] == "0 new servers imported, 2 skipped (already exist)."
+
+
+_OWN = json.dumps(
+    {"mcpServers": {"files": {"command": "my-server", "enabled": True}, "two": {"command": "b"}}}
+)
+
+
+@pytest.mark.parametrize("raw", [_OWN[:-2] + ",}}", "// mine\n" + _OWN], ids=["comma", "comment"])
+@pytest.mark.parametrize("change", ["import", "enable", "upsert", "remove"])
+def test_a_file_with_a_slip_in_it_is_never_replaced(monkeypatch, tmp_path, raw, change) -> None:
+    _isolate(monkeypatch, tmp_path)
+    source = tmp_path / "appdata" / "Claude" / "claude_desktop_config.json"
+    source.parent.mkdir(parents=True)
+    source.write_text(json.dumps({"mcpServers": {"files": {"command": "other"}}}), encoding="utf-8")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    own = tmp_path / "data" / "mcp.json"
+    own.parent.mkdir()
+    own.write_text(raw, encoding="utf-8")
+
+    with pytest.raises(state.McpConfigUnreadable, match="mcp.json"):
+        {
+            "import": state.import_claude_desktop_coded,
+            "enable": lambda: state.set_enabled("two", True),
+            "upsert": lambda: state.upsert_server("new", {"command": "x"}),
+            "remove": lambda: state.remove_server("two"),
+        }[change]()
+    assert own.read_text(encoding="utf-8") == raw
+
+
+def test_a_byte_order_mark_is_no_slip(monkeypatch, tmp_path) -> None:
+    _isolate(monkeypatch, tmp_path)
+    own = tmp_path / "data" / "mcp.json"
+    own.parent.mkdir()
+    own.write_text(_OWN, encoding="utf-8-sig")
+    state.set_enabled("two", True)
+    assert state.get_enabled_names() == ["files", "two"]

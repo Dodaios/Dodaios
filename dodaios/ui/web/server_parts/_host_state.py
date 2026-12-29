@@ -90,6 +90,9 @@ class WebServerHostState:
     def _schedule_credential_migration(self) -> None:
         raise NotImplementedError
 
+    def _schedule_dictation_audio_prune(self) -> None:
+        raise NotImplementedError
+
     def _schedule_distribution_check(self) -> None:
         raise NotImplementedError
 

@@ -38,10 +38,14 @@ from uuid import uuid4
 from dodaios.core.protocols import CancelToken, Observation, UIANode
 
 from .pruning import (
+    DEEP_WALK_DEPTH,
     DEFAULT_INTERESTING_ROLES,
     DEFAULT_MAX_NODES,
     RawNode,
     prune_tree,
+    tree_observation,
+    walk_deadline,
+    walk_was_cut,
 )
 from .role_map import normalize_role
 
@@ -108,6 +112,7 @@ class AtspiTreeSource:
         *,
         cancel_token: CancelToken | None = None,
         window_title_filter: str | None = None,
+        with_raw: bool = False,
     ) -> Observation:
         if self._closed:
             raise RuntimeError("AtspiTreeSource is closed")
@@ -136,6 +141,8 @@ class AtspiTreeSource:
         nodes_before = 0
         depth_used = _DEPTH_RETRY_LADDER[0]
         pruned: list[RawNode] = []
+        everything: list[RawNode] = []
+        cut = False
         window_title = ""
         active_pid = 0
         for depth in _DEPTH_RETRY_LADDER:
@@ -148,6 +155,9 @@ class AtspiTreeSource:
                 window_title_filter,
             )
             nodes_before = len(raw_nodes)
+            if depth == _DEPTH_RETRY_LADDER[0]:
+                everything = raw_nodes
+                cut = walk_was_cut(raw_nodes, max_depth=depth)
             pruned = prune_tree(
                 raw_nodes,
                 max_depth=depth,
@@ -174,21 +184,16 @@ class AtspiTreeSource:
 
         tree_hash = self._hash_tree(window_title, active_pid, nodes)
 
-        return Observation(
-            trace_id=uuid4(),
-            timestamp_ns=time.time_ns(),
-            screenshot_path=None,
-            screenshot_hash=tree_hash,
-            nodes=nodes,
-            window_title=window_title,
-            active_pid=active_pid,
-            source=source,
-            pruning_stats={
-                "nodes_before": nodes_before,
-                "nodes_after": len(nodes),
-                "depth_used": depth_used,
-            },
+        return tree_observation(
+            tree_hash, nodes, window_title, active_pid, source,
+            stats={"nodes_before": nodes_before, "depth_used": depth_used, "cut": int(cut)},
+            raw_nodes=everything if with_raw else (),
         )
+
+    async def deep_nodes(self) -> list[RawNode]:
+        """The unpruned tree, below the depth :meth:`observe` stops at."""
+        traverse_fn = self._traverser or self._traverse_via_pyatspi
+        return (await asyncio.to_thread(traverse_fn, DEEP_WALK_DEPTH, None))[2]
 
     async def close(self) -> None:
         self._closed = True
@@ -276,7 +281,10 @@ class AtspiTreeSource:
 
         nodes: list[RawNode] = []
         try:
-            _atspi_flatten(app, depth=0, max_depth=max_depth, parent_index=-1, out=nodes)
+            _atspi_flatten(
+                app, depth=0, max_depth=max_depth, parent_index=-1, out=nodes,
+                deadline=walk_deadline(max_depth),
+            )  # fmt: skip
         except Exception:  # noqa: BLE001
             logger.warning("AT-SPI traversal aborted", exc_info=True)
 
@@ -523,6 +531,7 @@ def _atspi_flatten(
     max_depth: int,
     parent_index: int,
     out: list[RawNode],
+    deadline: float | None = None,
 ) -> None:
     """Recursive depth-first flatten of an AT-SPI Accessible into ``RawNode``.
 
@@ -530,7 +539,7 @@ def _atspi_flatten(
     (AD-10). A dropped role (``None``) is still recorded structurally (empty
     role) so the parent hierarchy survives; the role-whitelist prune removes it.
     """
-    if depth > max_depth:
+    if depth > max_depth or (deadline is not None and time.monotonic() >= deadline):
         return
     try:
         native_role = _atspi_role_name(element)
@@ -543,7 +552,9 @@ def _atspi_flatten(
         enabled = _atspi_enabled(element)
         focused = _atspi_focused(element)
         # AT-SPI marks secure edits with a dedicated ROLE, not a flag.
-        secure_state_known = bool(native_role.strip())
+        secure_state_known = native_role.strip().upper() not in {
+            "", "ROLE_INVALID", "ROLE_UNKNOWN"
+        }
         is_password = native_role.strip().upper() == "ROLE_PASSWORD_TEXT"
     except Exception:  # noqa: BLE001
         return
@@ -594,6 +605,7 @@ def _atspi_flatten(
             max_depth=max_depth,
             parent_index=my_index,
             out=out,
+            deadline=deadline,
         )
 
 

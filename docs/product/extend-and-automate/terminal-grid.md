@@ -55,7 +55,9 @@ its files stay.
 ### Add a CLI of Your Own
 
 Open **Add coding agent** and select **Add a CLI**. Enter a name and the command that
-starts it. The CLI then appears in every list, and you can say its name.
+starts it. The CLI then appears in every list, and you can say its name. If the command
+only opens a shell, such as `ssh` to another computer, you type into that pane
+yourself; your assistant does not.
 
 Under **Run in threads (optional)** you can also enter a **Headless command**, which lets
 the CLI answer in coding chats.
@@ -93,7 +95,9 @@ Press **Ctrl+B** twice to send it to the agent itself. Change the shortcut under
 
 Type into a pane as in any terminal. To use your assistant instead, name the pane and the
 work: "Tell T2 to review the failing tests." The assistant reads the project, writes a
-fuller instruction, and types it into the pane.
+fuller instruction, and types it into the pane. In a chat that asks before acting, you
+confirm first when the pane itself works without asking, unless you made that the
+default in its CLI's own settings.
 
 - "Tell T1 and T2 to run the same checks" sends one instruction to both.
 - "Have T1 and T2 split the accessibility audit" gives each its own part.
@@ -157,7 +161,7 @@ its menu has no such limit, if the CLI keeps a record.
 | What you see | What it usually means | What to do |
 |---|---|---|
 | No coding agent to choose | None is installed, or the app cannot find it | Install one, then open **CLIs** from the quick switcher and check it |
-| An instruction reaches no pane | The name was missing or fits several panes | Use the call-sign in the pane's title, such as **T2** |
+| An instruction reaches no pane | The name was missing or fits several panes, or the work was started by someone else's message or an outside event and the pane acts without asking | Use the call-sign in the pane's title, such as **T2**, or give the instruction yourself |
 | A pane says it **stopped unexpectedly** | The CLI crashed | Choose **Restart agent** in the pane's menu |
 | A workspace cannot be reopened | Its folder is not reachable | Restore the folder or connect its drive, then try again |
 | The text is hard to read with many panes | Each pane is too narrow | Zoom one pane, or spread the agents over several workspaces |

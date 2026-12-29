@@ -74,6 +74,9 @@ class UndoLedger:
     def __init__(self, *, window_ms: int = UNDO_WINDOW_MS) -> None:
         self._window_ms = window_ms
         self._entries: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        #: When each window closes on the steady clock: the wall clock in the
+        #: entry is for display, it can be set back.
+        self._closes: dict[str, float] = {}
         self._listeners: list[Listener] = []
         self._runner: Runner | None = None
 
@@ -116,8 +119,9 @@ class UndoLedger:
             "state": "ready",
         }
         self._entries[entry["id"]] = entry
+        self._closes[entry["id"]] = time.monotonic() + self._window_ms / 1000
         while len(self._entries) > _KEEP:
-            self._entries.popitem(last=False)
+            self._closes.pop(self._entries.popitem(last=False)[0], None)
         for listener in list(self._listeners):
             try:
                 listener(dict(entry))
@@ -133,13 +137,17 @@ class UndoLedger:
         return [dict(e) for e in self._entries.values()]
 
     async def undo(self, undo_id: str) -> dict[str, Any]:
-        """Run the inverse. Returns the entry with its new ``state`` and ``error``."""
+        """Run the inverse, once. Returns the entry with its new ``state`` and ``error``.
+
+        One that was cancelled on its way may have taken effect, so it is not
+        offered again.
+        """
         entry = self._entries.get(undo_id)
         if entry is None:
             raise KeyError(undo_id)
         if entry["state"] != "ready":
             return dict(entry)
-        if int(time.time() * 1000) > int(entry["expires_ms"]):
+        if time.monotonic() > self._closes[undo_id]:
             entry["state"] = "expired"
             return dict(entry)
         if self._runner is None:
@@ -151,7 +159,8 @@ class UndoLedger:
         try:
             result = await self._runner(inverse["tool"], dict(inverse["args"]), dict(entry))
         except asyncio.CancelledError:
-            entry["state"] = "ready"
+            entry["state"] = "failed"
+            entry["error"] = "cancelled while it ran; it may have taken effect"
             raise
         except Exception as exc:  # noqa: BLE001 — reported on the entry, never raised to the route
             entry["state"] = "failed"
@@ -165,6 +174,7 @@ class UndoLedger:
 
     def _reset_for_tests(self) -> None:
         self._entries.clear()
+        self._closes.clear()
         self._listeners.clear()
         self._runner = None
 

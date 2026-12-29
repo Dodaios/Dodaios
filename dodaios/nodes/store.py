@@ -560,6 +560,7 @@ class NodeStore:
         node_id: str,
         *,
         track: str | None = None,
+        track_origin: tuple[str, ...] | None = None,
         every_minutes: Any = None,
         refreshing: bool | None = None,
         task_id: str | None = None,
@@ -571,6 +572,7 @@ class NodeStore:
         updated = replace(
             node,
             track=node.track if track is None else " ".join(str(track).split())[:MAX_TRACK_CHARS],
+            track_origin=node.track_origin if track_origin is None else track_origin,
             every_minutes=(
                 node.every_minutes if every_minutes is None else clamp_every(every_minutes)
             ),

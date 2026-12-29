@@ -20,6 +20,8 @@ export type Changes = {
   files: ChangeFile[];
   actions: { id: string; redo: boolean; time: number }[];
   redo: boolean;
+  /** Files the turn may have edited, but whose text no snapshot holds. */
+  left_out?: string[];
 };
 
 export type Conflict = {

@@ -77,7 +77,7 @@ def test_desktop_dependency_plan_is_complete_and_verified(capsys) -> None:
     )
     output = capsys.readouterr().out
     assert "--require-hashes" in output
-    assert ".[full]" in output
+    assert "-r requirements-full.txt" in output
     assert "dependency consistency check" in output
 
 

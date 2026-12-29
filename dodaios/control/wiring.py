@@ -8,7 +8,8 @@ The mandate requires: `Ctrl+Alt+Shift+K` aborts within <2 s. Voice command
 phrases are matched against a regex in the existing `TranscriptFinal`
 pipeline — no new skill/tool infrastructure needed.
 
-Integration point is Task 12 (main app startup).
+The app starts neither the hotkey nor the voice phrase yet: its emergency stop is the
+tray menu and "Stop everything" (ADR-0004, "What is connected today").
 """
 from __future__ import annotations
 

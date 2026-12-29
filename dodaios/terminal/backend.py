@@ -92,6 +92,14 @@ class PtyBackend(Protocol):
         """
 
 
+def _remembered(handle: PtyHandle, env: Mapping[str, str] | None) -> PtyHandle:
+    """``handle``, once the app keeps what it told the program of an agent in it."""
+    from dodaios.core.calling_program import remember
+
+    remember(handle.pid, env)
+    return handle
+
+
 # ----------------------------------------------------------------------
 # Windows — pywinpty (str in / str out)
 # ----------------------------------------------------------------------
@@ -159,7 +167,7 @@ class WinptyBackend:
             env=dict(env) if env is not None else None,
             dimensions=(rows, cols),
         )
-        return _WinptyHandle(proc)
+        return _remembered(_WinptyHandle(proc), env)
 
 
 # ----------------------------------------------------------------------
@@ -263,7 +271,7 @@ class UnixPtyBackend:
             env=dict(env) if env is not None else None,
             dimensions=(rows, cols),
         )
-        return _UnixPtyHandle(proc)
+        return _remembered(_UnixPtyHandle(proc), env)
 
 
 # ----------------------------------------------------------------------

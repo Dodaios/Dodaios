@@ -69,7 +69,7 @@ from dodaios.rsi.budget import BUDGET_SHARE, CEILING_CALLS, Budget, Usage, plan_
 from dodaios.rsi.gate.decide import LIVE, Decision, MeasuredGate
 from dodaios.rsi.sequential import interval_of
 from dodaios.self_change import Draft, SelfChangeRegistry, State, Surface
-from dodaios.self_change.registry import LOCKED_REASON, UNREADABLE_REASON
+from dodaios.self_change.registry import LOCKED_REASON, STOPPED_REASON, UNREADABLE_REASON
 
 __all__ = [
     "BUDGET_SHARE",
@@ -116,6 +116,8 @@ MODEL_PRACTICE: Final[int] = 12
 TUNER: Final = "tuner"
 LINES: Final = "lines"
 _LOOP_KEY: Final = "loop"
+#: The person's stop, in a row of its own: a round that ends writes ``_LOOP_KEY``.
+_STOP_KEY: Final = "stop"
 
 
 @dataclass(slots=True)
@@ -236,6 +238,7 @@ class Night:
         held: Callable[[], str] | None = None,
     ) -> None:
         self.registry = registry
+        registry.set_stop(self.paused)
         #: Why the round may not start more heavy work right now ("" while it may):
         #: the person came back, the backend let go. Asked between the steps.
         self._held = held
@@ -258,11 +261,13 @@ class Night:
     # ---------------------------------------------------------------- state
 
     def paused(self) -> bool:
-        return bool(self.bench.get_meta(_LOOP_KEY).get("paused"))
+        stop = self.bench.get_meta(_STOP_KEY)
+        # An earlier version kept it in the loop's row.
+        return bool((stop or self.bench.get_meta(_LOOP_KEY)).get("paused"))
 
     def pause(self, paused: bool) -> None:
         """The person's stop. Nothing is proposed, measured or changed while it is set."""
-        self.bench.set_meta(_LOOP_KEY, {**self.bench.get_meta(_LOOP_KEY), "paused": bool(paused)})
+        self.bench.set_meta(_STOP_KEY, {"paused": bool(paused)})
 
     def last_ms(self) -> int:
         return int(self.bench.get_meta(_LOOP_KEY).get("last_ms") or 0)
@@ -301,9 +306,10 @@ class Night:
                 continue
             if change.state is State.BLOCKED and change.note in (
                 LOCKED_REASON,
+                STOPPED_REASON,
                 UNREADABLE_REASON,
             ):
-                continue  # the person's lock refused it: the gate never turned it down
+                continue  # the person's lock or stop refused it: the gate never turned it down
             if change.state in (State.BLOCKED, State.REVERTED, State.PROPOSED):
                 try:
                     skip.add((change.target, json.loads(change.after or "{}").get("value")))
@@ -530,7 +536,9 @@ class Night:
 
     def _parks(self, report: NightReport) -> bool:
         """Whether the round stops here (and why, on the report): no more heavy work starts."""
-        why = self._held() if self._held is not None else ""
+        why = STOPPED_REASON if self.paused() else ""
+        if not why and self._held is not None:
+            why = self._held()
         if why and not report.parked:
             report.parked = why
             log.info("self-improvement: the round stops early: %s", why)
@@ -893,21 +901,26 @@ def install(
     if config is None:
         return NightService(Night(registry, bench, lambda: {}), _person_idle, halt=halt)
     world = LiveWorld(vault_runtime.vault_path(config), home / "rsi")
+    world.close()  # a copy that an earlier version or a killed round left behind
     maker = OwnRecallMaker(
-        bench, world, home / "agent_chat.db", _model_ask(config, loop, halt.is_set)
+        bench, world, home / "agent_chat.db", _model_ask(config, loop, lambda: halted())
     )
 
     tonight: dict[str, Any] = {}
 
+    def halted() -> bool:
+        """No model call starts any more: the backend let go, or the person pressed Stop."""
+        return halt.is_set() or night.paused()
+
     def held() -> str:
-        return _held(halt)
+        return STOPPED_REASON if night.paused() else _held(halt)
 
     def prepare() -> dict[str, Any]:
         clones: list[str] = []
         made = _past_work(bench, folders=clones)
         if held():
             return made
-        made.update(_lead(bench, home, loop, tonight, clones, halted=halt.is_set))
+        made.update(_lead(bench, home, loop, tonight, clones, halted=halted))
         if held() or not world.refresh():
             return made
         from dodaios.rsi import adopt
@@ -919,7 +932,7 @@ def install(
             fallback=calls_tonight(bench),
             usage=_seat_usage(config),  # the seat may have changed since the last round
             idle=_person_idle,
-            halted=halt.is_set,
+            halted=halted,
         )
         return {**maker.run(allowance, lambda: tasks_wanted(night.gate)), **made}
 

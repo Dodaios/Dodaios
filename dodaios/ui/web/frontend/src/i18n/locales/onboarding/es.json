@@ -99,7 +99,7 @@
         "chat": "¡Hola, soy {pet}! Te enseño la app. Este es tu chat con {name}. Escribe aquí lo que quieras: una pregunta, una tarea, un archivo para revisar. Nunca eliges tú una herramienta o un modelo; {name} decide lo que hace falta.",
         "voice": "¿Prefieres hablar? Este es el chat de voz. Haz clic en la barra, di tu palabra de activación o pulsa tu atajo de llamada y habla. La onda muestra quién está hablando.",
         "ide": "La Agentic IDE ejecuta agentes de programación como Claude Code y Codex en terminales reales, sobre tus propios proyectos. Escríbeles directamente o deja que {name} los dirija por voz.",
-        "plugins": "Los plugins conectan {name} con las apps que usas: correo, calendario, notas, hogar inteligente y más. Cada uno se convierte en una herramienta nueva, y todo lo que envía o cambia algo te pregunta antes.",
+        "plugins": "Los plugins conectan {name} con las apps que usas: correo, calendario, notas, hogar inteligente y más. Cada uno se convierte en una herramienta nueva. En Preguntar, todo lo que envía o cambia algo te pregunta antes; en Bypass no se pregunta nada.",
         "wake": "Activa aquí la detección local y di «Dodaios» para iniciar una conversación. También puedes comprobar el modelo y el micrófono.",
         "done": "¡Ese fue el recorrido! Habla con {name} cuando quieras y, si alguna vez te atascas, pregúntale. En Ajustes → App puedes repetir esta guía."
       }
@@ -151,7 +151,7 @@
       },
       "other_label": "Otra cosa",
       "other_placeholder": "Otra cosa…",
-      "ask_accounts": "¿Qué cuentas conecto? Todo lo que envía o cambia algo te pregunta antes.",
+      "ask_accounts": "¿Qué cuentas conecto? En Preguntar, todo lo que envía o cambia algo te pregunta antes; en Bypass no se pregunta nada.",
       "accounts_none": "Ahora mismo no hay cuentas que ofrecer.",
       "accounts_later": "Puedes conectar más en cualquier momento en Plugins.",
       "account_connect": "Conectar",

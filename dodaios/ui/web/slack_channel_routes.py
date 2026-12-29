@@ -36,7 +36,14 @@ from dodaios.channels.slack_api import (
     create_app_url,
     manifest,
 )
-from dodaios.core.config import delete_secret, get_secret, load_config, set_secret
+from dodaios.core.config import (
+    delete_secret,
+    get_secret,
+    load_config,
+    set_secret,
+    unreadable_credential_file,
+)
+from dodaios.core.credential_file import unreadable_copy, why_not_deleted
 
 log = logging.getLogger(__name__)
 
@@ -164,38 +171,41 @@ async def slack_channel_connect(body: ConnectBody, request: Request) -> dict[str
     finally:
         await api.aclose()
 
-    stored = await asyncio.to_thread(set_secret, _BOT_SECRET, body.bot_token.strip())
-    stored = stored and await asyncio.to_thread(set_secret, _APP_SECRET, body.app_token.strip())
-    if not stored:
-        raise HTTPException(
-            status_code=500,
-            detail={"code": "store_failed", "message": "The keys could not be stored."},
-        )
-
     from dodaios.core.config_writer import set_slack_channel
+    from dodaios.marketplace.channel_runtime import apply_channel_live
 
     previous = cfg.integrations.slack
     same_workspace = previous.team_id == keys.team_id
-    owners = [str(v) for v in previous.allowed_user_ids] if same_workspace else []
-    if owner and owner not in owners:
-        owners = [owner, *owners]
-    # Owner and workspace before the switch: a crash between the writes never
-    # leaves the channel on with an allowlist meant for another workspace.
+    paired = [str(v) for v in previous.allowed_user_ids]
+    owners = paired if same_workspace else []
+    if owner:
+        owners = [owner]  # whoever paired before is not the owner
+    # Owner and workspace before the keys and the switch: neither a failed step nor
+    # a crash puts the new bot on a channel that somebody else may command or claim.
+    # For the same reason the old bot is off before any of its owners is dropped.
+    off_first = not same_workspace or not set(paired) <= set(owners)
+    if off_first:
+        await asyncio.to_thread(set_slack_channel, enabled=False)
     await asyncio.to_thread(
         set_slack_channel,
         allowed_user_ids=owners,
         pair_on_first_dm=not owners,
         team_id=keys.team_id,
     )
+    stored = await asyncio.to_thread(set_secret, _BOT_SECRET, body.bot_token.strip())
+    stored = stored and await asyncio.to_thread(set_secret, _APP_SECRET, body.app_token.strip())
+    if not stored:
+        message = "The keys could not be stored."
+        if off_first:
+            await apply_channel_live(request.app.state, "slack")
+            message += " Slack is switched off until you connect again."
+        raise HTTPException(status_code=500, detail={"code": "store_failed", "message": message})
     await asyncio.to_thread(set_slack_channel, enabled=True)
     log.info(
         "slack channel connected (workspace %s, owner %s)",
         keys.team_name or "?",
         "known" if owners else "pairs by the first direct message",
     )
-
-    from dodaios.marketplace.channel_runtime import apply_channel_live
-
     live = await apply_channel_live(request.app.state, "slack")
     state = await _state(request)
     state["live_applied"] = live
@@ -220,14 +230,23 @@ async def slack_channel_disconnect(request: Request) -> dict[str, Any]:
     from dodaios.core.config_writer import set_slack_channel
 
     await asyncio.to_thread(set_slack_channel, enabled=False)
-    await asyncio.to_thread(delete_secret, _BOT_SECRET)
-    await asyncio.to_thread(delete_secret, _APP_SECRET)
+    kept = [
+        k
+        for k in (_BOT_SECRET, _APP_SECRET)
+        # A file nobody can read may hold a copy, but the key is out of use: named below.
+        if not await asyncio.to_thread(delete_secret, k) and unreadable_copy(k) is None
+    ]
     await asyncio.to_thread(set_slack_channel, allowed_user_ids=[], pair_on_first_dm=True)
     from dodaios.marketplace.channel_runtime import apply_channel_live
 
     await apply_channel_live(request.app.state, "slack")
+    if kept:
+        log.warning("slack channel is off, but %d key(s) could not be deleted", len(kept))
+        message = why_not_deleted(kept[0], "Slack is switched off, but a key is still stored.")
+        message += " Unlock the store and disconnect again."
+        raise HTTPException(status_code=500, detail={"code": "delete_failed", "message": message})
     log.info("slack channel disconnected")
-    return await _state(request)
+    return await _state(request) | {"unreadable_copy": unreadable_credential_file()}
 
 
 __all__ = ["router"]

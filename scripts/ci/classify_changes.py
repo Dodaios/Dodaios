@@ -78,7 +78,9 @@ _DEPS_FILES = {
     "pyproject.toml",
     "requirements.in",
     "requirements.txt",
+    "requirements-full.txt",
     "uv.lock",
+    "packaging/full-constraints.txt",
     "packaging/native-crypto.json",
     "packaging/native-crypto-uv.toml",
     "dodaios/assets/browser/pyproject.toml",
@@ -205,6 +207,7 @@ _INSTALLER_PREFIXES = ("install/",)
 _INSTALLER_FILES = {
     "pyproject.toml",
     "requirements.txt",
+    "requirements-full.txt",
     "dodaios/__main__.py",
     "dodaios/setup/prefetch.py",
     "dodaios/setup/model_report.py",

@@ -72,9 +72,9 @@ function FileDiff({ file }: { file: PatchFile }) {
   );
 }
 
-export function DiffInlay({ run }: { run: string }) {
+export function DiffInlay({ run, head }: { run: string; head: string }) {
   const t = useT();
-  const diff = useFolioDiff(run, true);
+  const diff = useFolioDiff(run, head, true);
   const parsed = useMemo(() => parsePatch(diff.data?.patch ?? ""), [diff.data?.patch]);
   const [picked, setPicked] = useState<string | null>(null);
 

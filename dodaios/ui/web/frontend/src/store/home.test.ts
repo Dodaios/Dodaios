@@ -120,6 +120,24 @@ describe("voice conversation boundaries", () => {
     expect(useHomeStore.getState().liveConversationId).toBe("archive");
   });
 
+  it("keeps the desk's call in the window while a phone call runs beside it", () => {
+    const { ingest } = useHomeStore.getState();
+    const said = (session_id: string, segment_id: string, text: string) => ({
+      session_id, segment_id, role: "user", text, revision: 1, start_ms: 0, end_ms: 0,
+    });
+    ingest("VoiceSessionStarted", { session_id: "desk-1" }, 1);
+    ingest("VoiceTranscriptUpdated", said("desk-1", "a", "desk one"), 2);
+    ingest("VoiceSessionStarted", { session_id: "phone-CA9" }, 3);
+    ingest("VoiceTranscriptUpdated", said("phone-CA9", "b", "caller words"), 4);
+    ingest("VoiceTranscriptUpdated", said("desk-1", "c", "desk two"), 5);
+    ingest("VoiceSessionEnded", { session_id: "phone-CA9", hangup_reason: "client_stop" }, 6);
+    ingest("VoiceTranscriptUpdated", said("desk-1", "d", "desk three"), 7);
+    const { liveSessionId, transcript } = useHomeStore.getState();
+    expect(liveSessionId).toBe("desk-1");
+    expect(transcript.map((line) => ("text" in line ? line.text : "")))
+      .toEqual(["desk one", "desk two", "desk three"]);
+  });
+
   it("does not attach a fresh call to a stale archive selection", () => {
     useHomeStore.setState({ continuedVoiceId: "old-archive" });
     useEventStore.setState({ activeKind: "voice", activeThreadId: null });

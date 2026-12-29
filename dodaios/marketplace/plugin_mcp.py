@@ -84,9 +84,9 @@ def plugin_to_mcp_server_spec(
             description=plugin.description,
             install_command=resolved_install,
             transport="stdio",
-            # Every non-seed plugin (community or locally uploaded manifest)
-            # runs with an isolated environment so it never inherits the owner's
-            # other credentials (dodaios.mcp.env_isolation).
+            # A community plugin runs with an isolated environment so it never
+            # inherits the owner's other credentials (dodaios.mcp.env_isolation).
+            # What the owner uploaded themselves keeps the whole environment.
             isolate_env=plugin.source not in {"seed", "builtin", "local"},
         )
         return server_spec, env_overrides

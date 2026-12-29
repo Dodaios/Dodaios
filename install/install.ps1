@@ -1098,17 +1098,32 @@ function Get-RefArchivePath {
 }
 # --- install-ref end
 
+# Files for a clone that wrote none (--no-checkout): the signed commit's, never the branch's.
+# (POSIX twin: checkout_payload_commit in install.sh.)
+function Invoke-PayloadCheckout {
+    if (-not $env:JARVIS_PAYLOAD_COMMIT) { return $true }
+    & git @GitNetOpts -C $InstallDir fetch --quiet --depth 1 origin $env:JARVIS_PAYLOAD_COMMIT 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        # A server that answers no fetch by commit gives the whole history instead.
+        & git @GitNetOpts -C $InstallDir fetch --quiet --unshallow origin
+        if ($LASTEXITCODE -ne 0) { return $false }
+    }
+    & git -C $InstallDir checkout --quiet --detach $env:JARVIS_PAYLOAD_COMMIT
+    return ($LASTEXITCODE -eq 0)
+}
+
 function Invoke-CloneWithRetry {
     Write-Note 'About 80 MB: a few minutes on a slow connection.'
     $Attempt = 1
+    $NoFiles = if ($env:JARVIS_PAYLOAD_COMMIT) { @('--no-checkout') } else { @() }
     while ($true) {
         # Attempt 1 uses git's default transport; later attempts force
         # HTTP/1.1 - the known cure for a family of "RPC failed; curl 28 /
         # early EOF" aborts that only bite the bulk pack stream while small
         # requests sail through (observed on the test Mac, 2026-07-18).
         $HttpMode = if ($Attempt -gt 1) { @('-c', 'http.version=HTTP/1.1') } else { @() }
-        $code = Invoke-UiGit -Arguments (@($GitNetOpts) + @($HttpMode) + @('clone', '--depth', '1', '--branch', $Branch, $RepoUrl, $InstallDir))
-        if ($code -eq 0) { return $true }
+        $code = Invoke-UiGit -Arguments (@($GitNetOpts) + @($HttpMode) + @('clone') + @($NoFiles) + @('--depth', '1', '--branch', $Branch, $RepoUrl, $InstallDir))
+        if ($code -eq 0 -and (Invoke-PayloadCheckout)) { return $true }
         try { Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction Stop } catch {}
         if ($Attempt -ge 3) {
             Write-Warn 'git could not finish the download on this network (3 attempts).'
@@ -1187,6 +1202,9 @@ function Invoke-FetchPayload {
     Write-Err 'The download kept failing (the connection dropped mid-transfer).'
     Write-Note 'Check your internet connection (Wi-Fi, VPN, proxy), then run the installer'
     Write-Note 'again. It is safe to re-run and picks up where it makes sense.'
+    if ($env:JARVIS_PAYLOAD_COMMIT) {
+        Write-Note "If it keeps failing, the signed commit $($env:JARVIS_PAYLOAD_COMMIT) may be missing: then the release is inconsistent."
+    }
     return $false
 }
 
@@ -1425,6 +1443,20 @@ function Invoke-InstallDirMigration {
     return $Effective
 }
 
+# WAVE 5 - payload-commit pin (axis E, Wave-5 audit Finding 2).
+#
+# install-verify.ps1 sets $env:JARVIS_PAYLOAD_COMMIT containing the signed
+# payload commit SHA (Wave 1+2+4-authenticated). If set, every download below
+# asks for that commit and not for a branch or tag, so nothing of a ref that
+# was moved after the release is run (Invoke-InstallDirMigration reads a
+# program out of what was fetched) or left on disk. The signed SHA may be
+# 40-char (git SHA-1) or 64-char (git SHA-256 repos).
+$PayloadCommit = $env:JARVIS_PAYLOAD_COMMIT
+if ($PayloadCommit -and $PayloadCommit -cnotmatch '^[0-9a-f]{40}([0-9a-f]{24})?$') {
+    Write-Err "JARVIS_PAYLOAD_COMMIT is not a well-formed git SHA: '$PayloadCommit' - refusing."
+    Exit-Install 1
+}
+
 $Branch = Resolve-InstallRef
 Write-Note "Release $Branch into $InstallDir"
 $FetchWatch = [Diagnostics.Stopwatch]::StartNew()
@@ -1435,10 +1467,20 @@ $FetchWatch = [Diagnostics.Stopwatch]::StartNew()
 if (Test-Path (Join-Path $InstallDir '.git')) {
     Update-LegacyOrigin
     $UpdateOk = $true
+    $PinMissing = $false
     Push-Location $InstallDir
     try {
-        $code = Invoke-UiGit -Arguments (@($GitNetOpts) + @('fetch', '--depth', '1', 'origin', $Branch))
+        $Wanted = if ($PayloadCommit) { $PayloadCommit } else { $Branch }
+        $code = Invoke-UiGit -Arguments (@($GitNetOpts) + @('fetch', '--depth', '1', 'origin', $Wanted))
         if ($code -ne 0) { $UpdateOk = $false }
+        if ($UpdateOk -and $PayloadCommit) { $UpdateOk = "$(& git rev-parse FETCH_HEAD)".Trim() -ceq $PayloadCommit }
+        if (-not $UpdateOk -and $PayloadCommit) {
+            & git rev-parse --quiet --verify HEAD 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                & git cat-file -e "$PayloadCommit^{commit}" 2>$null
+                $PinMissing = ($LASTEXITCODE -ne 0)
+            }
+        }
         if ($UpdateOk) {
             Stop-RunningApp
             $InstallDir = [string](Invoke-InstallDirMigration)
@@ -1456,6 +1498,11 @@ if (Test-Path (Join-Path $InstallDir '.git')) {
     }
     if ($UpdateOk) {
         Write-Ok "Updated the install to $Branch" $FetchWatch.Elapsed.TotalSeconds
+    } elseif ($PinMissing) {
+        Write-Err "failed to fetch payload-commit $PayloadCommit - refusing."
+        Write-Note 'Nothing was changed. Check your connection and run the installer again. If it keeps'
+        Write-Note 'failing, the repository does not contain the signed commit; release may be inconsistent.'
+        Exit-Install 1
     } else {
         Write-Note 'existing checkout would not update (broken git state) - reinstalling in place.'
         Invoke-SalvageReclone
@@ -1470,19 +1517,8 @@ if (Test-Path (Join-Path $InstallDir '.git')) {
     }
 }
 
-# WAVE 5 - payload-commit pin (axis E, Wave-5 audit Finding 2).
-#
-# install-verify.ps1 sets $env:JARVIS_PAYLOAD_COMMIT containing the
-# signed payload commit SHA (Wave 1+2+4-authenticated). If set, bind the
-# cloned tree to that exact commit so an attacker who flips `main` post-
-# release cannot influence what we install. The signed SHA may be 40-char
-# (git SHA-1) or 64-char (git SHA-256 repos).
-if ($env:JARVIS_PAYLOAD_COMMIT) {
-    $PayloadCommit = $env:JARVIS_PAYLOAD_COMMIT
-    if ($PayloadCommit -notmatch '^[0-9a-f]{40}([0-9a-f]{24})?$') {
-        Write-Err "JARVIS_PAYLOAD_COMMIT is not a well-formed git SHA: '$PayloadCommit' - refusing."
-        Exit-Install 1
-    }
+# WAVE 5: the pin above decided what was downloaded. Say so, and check it.
+if ($PayloadCommit) {
     if (-not (Test-Path (Join-Path $InstallDir '.git'))) {
         # Tarball-fallback install: the tree was fetched from the commit-
         # addressed archive URL, so the pin is embedded in the download
@@ -1495,24 +1531,9 @@ if ($env:JARVIS_PAYLOAD_COMMIT) {
     if (-not $PinnedViaArchive) {
     Push-Location $InstallDir
     try {
-        # Shallow clones don't carry full history; deepen to retrieve the
-        # target SHA explicitly. github.com defaults allow fetching arbitrary
-        # SHAs on most repos; fall back to unshallow if direct-SHA fetch
-        # fails (e.g. tag pushed but workflow ref-name was the merge commit).
-        & git fetch --quiet --depth 1 origin $PayloadCommit 2>$null
-        if ($LASTEXITCODE -ne 0) {
-            & git fetch --quiet --unshallow origin
-            if ($LASTEXITCODE -ne 0) { & git fetch --quiet origin }
-        }
-        & git checkout --quiet --detach $PayloadCommit
-        if ($LASTEXITCODE -ne 0) {
-            Write-Err "failed to checkout payload-commit $PayloadCommit - refusing."
-            Write-Note 'the cloned tree does not contain the signed commit; release may be inconsistent.'
-            Exit-Install 1
-        }
         # Defensive verify: HEAD must be exactly the signed SHA byte-for-byte.
         $ActualHead = (& git rev-parse HEAD).Trim()
-        if ($ActualHead -ne $PayloadCommit) {
+        if ($ActualHead -cne $PayloadCommit) {
             Write-Err "HEAD drift detected: pinned=$PayloadCommit, actual=$ActualHead - refusing."
             Exit-Install 1
         }
@@ -1546,8 +1567,14 @@ if (-not (Test-Path $VenvPython)) {
 Write-Ok 'Virtual environment ready' $script:UiLastSeconds
 
 # installer.py itself needs only the standard library and this checkout
-# until its own phase 4 has run; an up-to-date pip installs that phase.
-$BootstrapArgs = @('-m', 'pip', 'install', '--quiet', '--upgrade', 'pip', 'packaging')
+# until its own phase 4 has run; an up-to-date pip installs that phase. The
+# pins are hashed: these tools run before every later hash check.
+$BootstrapPins = Join-Path $InstallDir 'install\requirements-bootstrap.txt'
+$BootstrapArgs = @('-m', 'pip', 'install', '--quiet', '--require-hashes', '--only-binary=:all:', '-r', $BootstrapPins)
+if (-not (Test-Path $BootstrapPins)) {
+    # This script can be newer than the release it installs. One from before the pins has none.
+    $BootstrapArgs = @('-m', 'pip', 'install', '--quiet', '--upgrade', 'pip', 'packaging')
+}
 $code = Invoke-UiSpin -Label 'Installer tools (pip, packaging)' -FilePath $VenvPython -Arguments $BootstrapArgs
 if ($code -ne 0) {
     # Once more: a dropped connection or a file an antivirus scanner still

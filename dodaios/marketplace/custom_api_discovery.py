@@ -26,6 +26,12 @@ DIRECTORY_URL = "https://api.apis.guru/v2/list.json"
 BRAND_DIRECTORY_URL = (
     "https://raw.githubusercontent.com/simple-icons/simple-icons/develop/data/simple-icons.json"
 )
+_TWO_PART_SUFFIXES = {"co.uk", "com.au", "co.nz", "co.jp", "com.br", "co.in"}
+#: Sites that host the brand page of a service they are not.
+_BRAND_PAGE_HOSTS = {"github.com", "githubusercontent.com", "wikipedia.org", "wikimedia.org"}
+#: Where a service keeps its own documentation and API. On any other subdomain it may
+#: host its customers' pages.
+_OWN_SUBDOMAINS = {"www", "api", "docs", "developer", "developers"}
 _ALIASES = {"11labs": "elevenlabs", "elevenlab": "elevenlabs"}
 # A bootstrap address is a discovery hint, not a hand-maintained action list.
 # Every operation still comes from the provider's current published document.
@@ -50,6 +56,59 @@ def normalized_name(name: str) -> str:
 def same_service_host(host: str, domain: str) -> bool:
     host, domain = host.lower().rstrip("."), domain.lower().rstrip(".")
     return host == domain or host.endswith("." + domain)
+
+
+def _site(host: str) -> tuple[str, str]:
+    """``(label, domain)`` of the site a host belongs to: ``acme``, ``acme.co.uk``."""
+    labels = host.lower().rstrip(".").split(".")
+    size = 3 if ".".join(labels[-2:]) in _TWO_PART_SUFFIXES else 2
+    return ("", "") if len(labels) < size else (labels[-size], ".".join(labels[-size:]))
+
+
+def _is_own_page(host: str, domain: str) -> bool:
+    """Whether a host is where a service speaks for itself; any other one may be a customer's."""
+    return host == domain or host.lower().removesuffix(f".{domain}") in _OWN_SUBDOMAINS
+
+
+def _service_pages(
+    rows: list[Any], target: str, domain_input: str, identified: set[str]
+) -> list[tuple[str, str]]:
+    """``(url, domain)`` of the search hits that belong to the one service asked for.
+
+    A search result alone never chooses an unrelated credential host: an official
+    domain must identify the requested service itself. ``identified`` are the
+    domains known for a service of this name.
+    """
+    pages: list[tuple[str, str]] = []
+    choices: set[str] = set()
+    for row in rows:
+        url = row.get("url") or row.get("href") or ""
+        host = urlsplit(url).hostname or ""
+        if urlsplit(url).scheme != "https":
+            continue
+        # Match the service's registrable label, never an arbitrary
+        # subdomain such as requested-service.someone-else.example.
+        label, site = _site(host)
+        if label and normalized_name(label) == target:
+            domain = site
+        elif "." in domain_input and same_service_host(host, domain_input):
+            domain = domain_input
+        else:
+            continue
+        pages.append((url, domain))
+        # Picking a site also accepts its API host; a customer's page stands for itself.
+        choices.add(domain if _is_own_page(host, domain) else host)
+    if not pages:
+        raise ApiDiscoveryError("service_not_found")
+    domains = {domain for _, domain in pages}
+    if identified:
+        # The same name under another top-level domain, or a tenant of a hosting
+        # service, is somebody else until the person picks it.
+        domains &= identified
+    if len(domains) != 1:
+        raise ApiDiscoveryError("ambiguous_service", sorted(choices))
+    own = [page for page in pages if page[1] in domains]
+    return sorted(own, key=lambda page: not _is_own_page(urlsplit(page[0]).hostname or "", page[1]))
 
 
 class _Links(HTMLParser):
@@ -82,6 +141,8 @@ class ApiDiscovery:
         self._search = search
         self._brands: list[dict[str, Any]] | None = None
         self._documents: dict[str, dict[str, Any]] = {}
+        #: API hosts the person was asked about: ``(title, domain, document address)``.
+        self._offered: dict[str, tuple[str, str, str]] = {}
 
     async def close(self) -> None:
         await self._pool.aclose()
@@ -152,9 +213,16 @@ class ApiDiscovery:
             )
         return scored[0][1], scored[0][2]
 
-    async def _search_document(self, name: str) -> tuple[str, str, str]:
-        """Discover an unlisted provider from its own public documentation."""
+    async def _search_document(self, name: str) -> tuple[str, str, str, bool]:
+        """Discover an unlisted provider from its own public documentation.
+
+        ``(title, domain, document address, own)``: ``own`` is false when the page
+        may be a customer's of the service.
+        """
         target = normalized_name(name)
+        if not target:
+            raise ApiDiscoveryError("service_not_found")
+        identified: set[str] = set()
         try:
             if self._brands is None:
                 raw, _ = await self._fetch(BRAND_DIRECTORY_URL, 2 * 1024 * 1024)
@@ -168,20 +236,15 @@ class ApiDiscovery:
                     *[normalized_name(v) for v in b.get("aliases", {}).get("aka", [])],
                 }
             ]
-            if len(matches) == 1:
-                brand = matches[0]
+            for brand in matches:
                 host = urlsplit(str(brand.get("source", ""))).hostname or ""
                 for prefix in ("www.", "docs.", "developers.", "brand."):
                     host = host.removeprefix(prefix)
-                if host and host not in {
-                    "github.com",
-                    "raw.githubusercontent.com",
-                    "wikipedia.org",
-                    "commons.wikimedia.org",
-                }:
-                    found = await self._published_document(host)
+                if _site(host)[1] not in {"", *_BRAND_PAGE_HOSTS}:
+                    identified.add(_site(host)[1])
+                    found = await self._published_document(host) if len(matches) == 1 else None
                     if found:
-                        return str(brand["title"]), host, found
+                        return str(brand["title"]), host, found, True
         except (httpx.HTTPError, ValueError):
             log.debug("Custom API brand directory discovery was unavailable")
         if self._search is None:
@@ -197,57 +260,22 @@ class ApiDiscovery:
         else:
             rows = await self._search(name)
         domain_input = urlsplit(name if "://" in name else "https://" + name).hostname or ""
-        candidates: list[tuple[str, str]] = []
-        for row in rows:
-            url = row.get("url") or row.get("href") or ""
-            host = urlsplit(url).hostname or ""
-            if urlsplit(url).scheme != "https":
-                continue
-            # A search result alone never chooses an unrelated credential host.
-            # An official domain must identify the requested service itself.
-            labels = host.split(".")
-            # Match the service's registrable label, never an arbitrary
-            # subdomain such as requested-service.someone-else.example.
-            suffix_size = (
-                2
-                if ".".join(labels[-2:])
-                in {
-                    "co.uk",
-                    "com.au",
-                    "co.nz",
-                    "co.jp",
-                    "com.br",
-                    "co.in",
-                }
-                else 1
-            )
-            brand_index = len(labels) - suffix_size - 1
-            if brand_index >= 0 and normalized_name(labels[brand_index]) == target:
-                domain = ".".join(labels[brand_index:])
-            elif "." in domain_input and same_service_host(host, domain_input):
-                domain = domain_input
-            else:
-                continue
-            candidates.append((url, domain))
-        if not candidates:
-            raise ApiDiscoveryError("service_not_found")
-        domains = {domain for _, domain in candidates}
-        if len(domains) != 1:
-            raise ApiDiscoveryError("ambiguous_service", sorted(domains))
+        candidates = _service_pages(rows, target, domain_input, identified)
         for page, domain in candidates[:3]:
+            own = _is_own_page(urlsplit(page).hostname or "", domain)
             try:
                 raw, actual = await self._fetch(page, 3 * 1024 * 1024)
                 document = self._parse(raw)
                 if document:
                     self._documents[actual] = document
-                    return name, domain, actual
+                    return name, domain, actual, own
                 links = _Links()
                 links.feed(raw.decode("utf-8", errors="replace"))
                 for href in links.links:
                     if re.search(
                         r"(?:openapi|swagger)[^?#]*\.(?:json|ya?ml)(?:[?#]|$)", href, re.I
                     ):
-                        return name, domain, urljoin(actual, href)
+                        return name, domain, urljoin(actual, href), own
             except (httpx.HTTPError, ValueError):
                 log.debug("Custom API public documentation candidate was unavailable")
         raise ApiDiscoveryError("documentation_not_found")
@@ -318,13 +346,33 @@ class ApiDiscovery:
     def _png(raw: bytes) -> str:
         from PIL import Image
 
-        with Image.open(io.BytesIO(raw)) as picture:
+        from dodaios.nodes.pictures import RASTER_FORMATS
+
+        with Image.open(io.BytesIO(raw), formats=RASTER_FORMATS) as picture:
             if picture.width > 2048 or picture.height > 2048:
                 raise ValueError("Artwork is too large")
             picture.thumbnail((96, 96))
             out = io.BytesIO()
             picture.convert("RGBA").save(out, format="PNG")
         return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+
+    def _check_key_receiver(
+        self, name: str, base_url: str, own: bool | None, found: tuple[str, str, str]
+    ) -> None:
+        """Refuse an API host the key must not go to, or ask about it first.
+
+        ``own`` says whether the service's own page names it, ``None`` that the
+        directory does. What is offered is the host itself, so picking it connects.
+        """
+        host = (urlsplit(base_url).hostname or "").lower()
+        domain = found[1]
+        inside = same_service_host(host, domain)
+        if not inside and (own is None or not host or _site(host) != _site(domain)):
+            raise ApiDiscoveryError("service_address_mismatch")
+        its_own = inside and (own is not False or _is_own_page(host, domain))
+        if not its_own and name.lower() != host:
+            self._offered[host] = found
+            raise ApiDiscoveryError("ambiguous_service", [host])
 
     async def resolve(self, name: str) -> ApiDefinition:
         """Resolve a name to validated metadata. Credentials cannot enter this path."""
@@ -334,7 +382,11 @@ class ApiDiscovery:
         async with asyncio.timeout(60):
             normalized = normalized_name(name)
             logo_url = ""
-            if normalized in _BOOTSTRAP:
+            own: bool | None = None
+            if offered := self._offered.get(name.lower()):
+                title, domain, spec_url = offered
+                service_id, own = domain, False
+            elif normalized in _BOOTSTRAP:
                 title, domain, spec_url = _BOOTSTRAP[normalized]
                 service_id = domain
             else:
@@ -368,7 +420,7 @@ class ApiDiscovery:
                     spec_url = origin or version.get("swaggerUrl", "")
                     logo_url = str(info.get("x-logo", {}).get("url", ""))
                 else:
-                    title, domain, spec_url = await self._search_document(name)
+                    title, domain, spec_url, own = await self._search_document(name)
                     service_id = domain
             document = self._documents.pop(spec_url, None)
             actual_url = spec_url
@@ -378,8 +430,7 @@ class ApiDiscovery:
             if document is None:
                 raise ApiDiscoveryError("documentation_not_found")
             base_url = api_base_url(document, actual_url)
-            if not same_service_host(urlsplit(base_url).hostname or "", domain):
-                raise ApiDiscoveryError("service_address_mismatch")
+            self._check_key_receiver(name, base_url, own, (title, domain, spec_url))
             auth = api_auth(document)
             actions, categories, omitted = await asyncio.to_thread(
                 compile_openapi, document, auth, base_url

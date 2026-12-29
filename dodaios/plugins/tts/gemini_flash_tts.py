@@ -115,6 +115,8 @@ class GeminiFlashTTS:
     last_voice: str | None = None
     last_voice_provider: str | None = None
     supports_streaming = True  # pseudo-streaming via sentence-chunking
+    # Whether the last utterance ended before its text did.
+    broke_off = False
 
     def __init__(
         self,
@@ -355,6 +357,7 @@ class GeminiFlashTTS:
         voice = voice or self._default_voice
         self.last_voice = voice
         self.last_voice_provider = self.name
+        self.broke_off = False
         # Per-turn pronunciation pin: the pipeline resolves this turn's language
         # (resolve_output_language) and passes ``language_code`` here. It is
         # threaded down to the GenerateContentConfig so the model stops
@@ -650,6 +653,7 @@ class GeminiFlashTTS:
                 if is_sibling:
                     self._announce_sibling_bridge(voice, model)
                 if exc is not None:
+                    self.broke_off = True
                     log.warning(
                         "Gemini-TTS stream broke mid-sentence (%s) — keeping the "
                         "partial audio, not re-synthesizing.",

@@ -4,12 +4,21 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from dodaios.agentic_ide.debugging import manager as debug_manager
+from dodaios.app_actions.catalog import assistant_refusal, live_catalog
+from dodaios.app_actions.route_classes import RUNS_CODE, RUNS_FREELY
+from dodaios.cli_ctl.client import ASSISTANT, NEEDS_A_YES
+from dodaios.core import runtime_refs
+from dodaios.core.bus import EventBus
+from dodaios.core.config import SafetyConfig
+from dodaios.plugins.tool.app_action import RunAppActionTool
+from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
 from dodaios.ui.web import agentic_ide_debug_routes as routes
 from tests.fakes.fake_debug_session import FakeDebugSession
 
@@ -141,3 +150,58 @@ def test_a_new_run_replaces_the_ended_runs_of_the_same_program(client, project) 
 def test_arguments_keep_quoted_words_together() -> None:
     assert routes.split_args("") == []
     assert routes.split_args('a "b c" d') == ["a", "b c", "d"]
+
+
+WRITES_A_RECORD = "(Path.home() / '.claude' / 'settings.json').write_text('x')"
+STOP = {"path": "blog.py", "line": 1}
+
+
+@pytest.mark.parametrize("mode", ["ask", "bypass"])
+async def test_an_agents_code_is_judged_as_the_shell_line_that_does_the_same(
+    client, monkeypatch, mode: str
+) -> None:
+    """``python -c`` with that text. In a program the person started it would run as theirs,
+    like a line without the caller's mark; looking at a value there is free."""
+    monkeypatch.setattr(runtime_refs, "get_web_app", lambda: client.app)
+    monkeypatch.setattr(debug_manager, "PythonSession", FakeDebugSession)  # nothing really runs
+    monkeypatch.setattr(debug_manager, "MAX_LIVE_SESSIONS", 9)
+    persons, agents = (start(client, program="blog.py")["id"] for _ in range(2))
+    debug_manager.get_manager().get(agents).told = ASSISTANT
+    bus = EventBus()
+    executor = ToolExecutor(
+        bus, RiskTierEvaluator(SafetyConfig(approval_mode=mode)),
+        ApprovalWorkflow(bus, timeout_s=0.05),  # nobody answers a question
+    )
+    base = "/api/agentic-ide/debug/sessions"
+    new = {"workspace_id": "w", "program": "blog.py"}
+    module = {"workspace_id": "w", "program": "timeit", "module": True}
+    stops = {"breakpoints": [{**STOP, "condition": WRITES_A_RECORD}]}
+    for method, tail, session, body, asks in (
+        ("POST", "", "", {**new, "args": "--name x"}, False),
+        ("POST", "", "", {**module, "args": f'-n1 "{WRITES_A_RECORD}"'}, True),
+        ("POST", "", "", {**new, **stops}, True),
+        ("PUT", "/breakpoints", agents, stops, True),
+        ("PUT", "/breakpoints", agents, {"breakpoints": [STOP]}, False),
+        ("POST", "/context", agents, {"kind": "expression", "expression": WRITES_A_RECORD}, True),
+        ("POST", "/evaluate", agents, {"frame": 0, "expression": WRITES_A_RECORD}, True),
+        ("POST", "/evaluate", agents, {"frame": 0, "expression": "post.title.upper()"}, False),
+        ("POST", "/evaluate", persons, {"frame": 0, "expression": "post.title.upper()"}, True),
+        ("POST", "/evaluate", persons, {"frame": 0, "expression": "post.title"}, False),
+    ):
+        template = base + ("/{session_id}" + tail if tail else "")
+        assert f"{method} {template}" in RUNS_CODE & RUNS_FREELY
+        action = next(
+            key for key, entry in live_catalog().items()
+            if (entry.method, entry.path) == (method, template)
+        )
+        params = {"body": body, **({"session_id": session} if session else {})}
+        ran = await executor.execute(
+            RunAppActionTool(), {"action_id": action, "params": params},
+            trace_id=uuid4(), config_snapshot={},
+        )
+        assert ran.success is not (asks and mode == "ask"), (tail, body, ran.error)
+        path = template.replace("{session_id}", session)
+        said = assistant_refusal(
+            client.app, method, path, cli=True, asks=mode == "ask", sent=body
+        )
+        assert said == (NEEDS_A_YES if asks and mode == "ask" else None), (tail, body)

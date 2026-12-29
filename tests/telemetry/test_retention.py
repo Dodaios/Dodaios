@@ -121,6 +121,23 @@ async def test_sweep_ignores_subdirectories(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_one_unreadable_entry_does_not_stop_the_sweep(tmp_path: Path, monkeypatch) -> None:
+    blobs = tmp_path / "blobs"
+    old = [_make_blob(blobs, f"{name}.png", age_days=30) for name in ("a", "b", "c")]
+    is_file = Path.is_file
+
+    def refuses_one(self: Path) -> bool:
+        if self.name == "b.png":
+            raise PermissionError(self)
+        return is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", refuses_one)
+    stats = await sweep_old_blobs(flight_recorder_dir=tmp_path, retention_days=10)
+    assert (stats["removed"], stats["errors"]) == (2, 1)
+    assert [path.exists() for path in old] == [False, True, False]
+
+
+@pytest.mark.asyncio
 async def test_sweep_boundary_just_under_cutoff_is_kept(tmp_path: Path) -> None:
     """A blob slightly younger than the cutoff is kept (strict ``<`` boundary)."""
     blobs = tmp_path / "blobs"

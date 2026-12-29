@@ -13,6 +13,9 @@ from dodaios.agentic_ide.project_scripts import (
     run_project_action,
     run_worktree_setup,
 )
+from dodaios.core import config
+from dodaios.core.config import JarvisConfig
+from dodaios.setup.wizard import SECRETS
 
 
 def test_dodaios_json_takes_priority_over_t3_json(tmp_path: Path) -> None:
@@ -107,3 +110,82 @@ def test_worktree_setup_never_uses_a_relative_directory(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert run_worktree_setup(".").skipped_reason == "invalid_root"
     assert run_worktree_setup(tmp_path, source_root=".").skipped_reason == "invalid_root"
+
+
+def test_a_setup_command_sees_no_internal_token(tmp_path, monkeypatch):
+    names = {
+        JarvisConfig().ui.auth_token_env,  # the desktop app sets it on every start
+        "JARVIS_MCP_TOKEN",
+        "JARVISCTL_CONTROL_KEY",
+        "JARVIS_CONTROL_API_KEY",
+        "DODAIOS_AUDIO_TOKEN",
+        "JARVIS_AUDIO_TOKEN",  # what the DODAIOS_ spelling becomes at import
+    }
+    for name in names:
+        monkeypatch.setenv(name, f"canary-{name}")
+    (tmp_path / "p.py").write_text(
+        "import os\nopen('seen', 'w', encoding='utf-8').write('\\n'.join(\n"
+        "    sorted(v for v in os.environ.values() if v.startswith('canary-'))))\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "t3.json").write_text(
+        json.dumps({"setup": f'"{sys.executable}" p.py'}), encoding="utf-8"
+    )
+    assert run_worktree_setup(tmp_path).ok
+    assert (tmp_path / "seen").read_text(encoding="utf-8").split() == []
+
+
+CONTROL = {"JARVIS_CONTROL_API_KEY", "JARVISCTL_CONTROL_KEY", "JARVIS_CONTROL_KEY"}
+
+PROVIDER = {
+    env
+    for table in (config.PROVIDER_SECRET_CANDIDATES, config.JARVIS_AGENT_SECRET_CANDIDATES)
+    for candidates in table.values()
+    for _slot, env in candidates
+    if env
+}
+#: What else the app reads a secret from: speech, chat channels and coding CLIs.
+OTHER = {spec.env_fallback for spec in SECRETS if not spec.env_fallback.endswith("_ID")} | set(
+    "CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN CODEX_API_KEY SLACK_BOT_TOKEN SLACK_APP_TOKEN "
+    "DISCORD_BOT_TOKEN HCLOUD_TOKEN HF_TOKEN GROK_AUTH GITHUB_PERSONAL_ACCESS_TOKEN "
+    "SOME_NEW_VENDOR_API_KEY BW_SESSION OP_SESSION_my OPENAI_API_KEYS API_KEYS SMTP_PASS "
+    "CI_OPENAI_API_KEY DB_API_KEY DB_PASS".split()
+)
+
+
+@pytest.fixture
+def keyed_repo(tmp_path, monkeypatch):
+    for name in CONTROL | PROVIDER | OTHER:
+        monkeypatch.setenv(name, f"canary-{name}")
+    (tmp_path / "p.py").write_text(
+        "import os\nopen('seen', 'w', encoding='utf-8').write('\\n'.join(\n"
+        "    sorted(v for v in os.environ.values() if v.startswith('canary-'))))\n",
+        encoding="utf-8",
+    )
+    command = f'"{sys.executable}" p.py'
+    (tmp_path / "dodaios.json").write_text(
+        json.dumps({"setup": command, "actions": {"dev": command}}), encoding="utf-8"
+    )
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    "run",
+    [run_worktree_setup, lambda root: run_project_action(root, "dev")],
+    ids=["setup", "action"],
+)
+def test_a_repository_command_sees_no_control_or_provider_key(keyed_repo, run):
+    run(keyed_repo)
+    assert (keyed_repo / "seen").read_text(encoding="utf-8").split() == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["NPM_TOKEN", "NODE_AUTH_TOKEN", "GITHUB_TOKEN", "UV_INDEX_PRIVATE_PASSWORD",
+     "DATABASE_PASSWORD", "MYSQL_ROOT_PASSWORD", "CI_JOB_TOKEN", "DATABASE_URL", "SSH_AUTH_SOCK",
+     "GIT_CONFIG_KEY_0"],
+)
+def test_a_setup_keeps_what_it_installs_with(keyed_repo, monkeypatch, name):
+    monkeypatch.setenv(name, f"canary-{name}")
+    run_worktree_setup(keyed_repo)
+    assert (keyed_repo / "seen").read_text(encoding="utf-8").split() == [f"canary-{name}"]

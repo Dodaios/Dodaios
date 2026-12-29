@@ -397,9 +397,15 @@ class SocietyMemory:
         text = str(text or "").strip()[:_MAX_TEXT]
         if not text:
             raise MemoryRefused("text is required")
-        if _contains_secret(text):
+        if _contains_secret(f"{title or ''}\n{text}"):
             raise MemoryRefused("memory never holds a secret")
+        from .memory_books import folder_for
+
         vault = self.root(root)
+        try:
+            folder_for(vault, agent.agent_id)
+        except ValueError as exc:
+            raise MemoryRefused(str(exc)) from exc
         title = _FRONTMATTER_SAFE.sub(" ", str(title or text[:60])).strip() or "note"
         slug = slugify(title)[:60] or "note"
         today = _dt.datetime.now(tz=_dt.UTC).date().isoformat()

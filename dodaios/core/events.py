@@ -390,6 +390,11 @@ class ActionApprovalRequired(Event):
     worker_id: str | None = None
     #: Correlation for a surface answering its own approval cards (``agent-chat:<session_id>``).
     approval_ref: str | None = None
+    #: Where a command of this tool starts when its arguments do not say.
+    folder: str = ""
+    #: Whether Bypass of the chat in ``approval_ref`` may answer: not for what an event or
+    #: somebody else started.
+    bypass_counts: bool = True
     effect: str = ""
     target_origin: str = ""
     origin_source: str = ""
@@ -398,7 +403,7 @@ class ActionApprovalRequired(Event):
 @dataclass(frozen=True, slots=True)
 class ActionApproved(Event):
     tool_name: str = ""
-    approved_by: str = "auto"  # "auto" | "user" | "whitelist"
+    approved_by: str = "auto"  # "auto" | "user" | "whitelist" | "bypass" | "chat-bypass"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1286,6 +1291,16 @@ class VoiceBootStatus(Event):
         }
 
 
+#: Every phone call's ``session_id`` starts with this (``telephony_routes``). Observers that
+#: follow the desk's one voice call tell a phone call by it; ``store/home.ts`` mirrors it.
+PHONE_SESSION_PREFIX = "phone-"
+
+
+def is_phone_session(session_id: object) -> bool:
+    """Whether a voice session belongs to a phone call, not to the desk."""
+    return str(session_id or "").startswith(PHONE_SESSION_PREFIX)
+
+
 @dataclass(frozen=True, slots=True)
 class VoiceSessionStarted(Event):
     """Wake word detected — a new voice session is starting."""
@@ -1358,6 +1373,9 @@ class VoiceSessionEnded(Event):
     turn_count: int = 0
     duration_s: float = 0.0
     detail: str = ""
+    #: False after a phone call with somebody else: what they asked for is
+    #: nobody's order to carry on with.
+    owner_on_line: bool = True
 
 
 @dataclass(frozen=True, slots=True)

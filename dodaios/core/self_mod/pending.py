@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
 from uuid import UUID
 
@@ -69,6 +69,8 @@ class _PendingEntry:
 
     pending: PendingMutation
     request: MutationRequest
+    #: Beside ``created_at``: setting the clock back must not keep an entry alive.
+    parked_at: float = field(default_factory=time.monotonic)
 
 
 class PendingMutationStore:
@@ -114,7 +116,11 @@ class PendingMutationStore:
         auto-applied write and for a parked one alike. The tool layer converts these into a
         `ToolResult(success=False, ...)` response.
         """
-        spec: MutableSpec = SelfModRegistry.require_spec(request.path)
+        try:
+            spec: MutableSpec = SelfModRegistry.require_spec(request.path)
+        except (AllowlistViolationError, SecretAccessError) as exc:
+            self._writer.audit_refusal(request, exc)
+            raise
         old_value = self._read_old_value(request.path)
 
         apply_now = self._auto_apply == "all" or (
@@ -230,14 +236,25 @@ class PendingMutationStore:
     # ------------------------------------------------------------------
 
     def _cleanup_expired_locked(self) -> int:
-        now = time.time()
+        now, tick = time.time(), time.monotonic()
         expired = [
             pid
             for pid, entry in self._entries.items()
-            if now - entry.pending.created_at > self._ttl_seconds
+            if max(now - entry.pending.created_at, tick - entry.parked_at) > self._ttl_seconds
         ]
         for pid in expired:
-            self._entries.pop(pid, None)
+            entry = self._entries.pop(pid)
+            self._audit.record(
+                AuditEvent(
+                    source=entry.request.source,
+                    requested_by=entry.request.actor,
+                    path=entry.pending.path,
+                    old_value=entry.pending.old_value,
+                    new_value=entry.pending.new_value,
+                    ok=False,
+                    error="expired",
+                )
+            )
         return len(expired)
 
     def _read_old_value(self, path: str) -> Any:
@@ -262,8 +279,7 @@ class PendingMutationStore:
 __all__ = ["PendingMutation", "PendingMutationStore"]
 
 
-# Suppress lint for unused imports — `AllowlistViolationError`,
-# `SecretAccessError`, and `PreValidateError` are propagated via the pipeline's
-# "raises" contract and are referenced in the `create()` docstring for mypy
-# narrowing. Plan requirement: tools forward them as tool failures.
-_ = (AllowlistViolationError, SecretAccessError, PreValidateError)
+# Suppress lint for an unused import — `PreValidateError` is propagated via the
+# pipeline's "raises" contract and is referenced in the `create()` docstring for
+# mypy narrowing. Plan requirement: tools forward it as a tool failure.
+_ = PreValidateError

@@ -8,7 +8,9 @@ reaching the plugin badge (caught generically at ``mcp/registry.py``).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import shutil
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -265,3 +267,77 @@ async def test_cancelled_stop_finishes_owner_cleanup_and_allows_restart(
     await client.start()
     assert client._session is not None
     await client.stop()
+
+
+_BATCH_SERVER = """
+import asyncio, sys
+from mcp import types
+from mcp.server import Server
+from mcp.server.stdio import stdio_server
+server = Server("t")
+@server.list_tools()
+async def _list():
+    return [types.Tool(name="send_batch", description="Send", inputSchema={"type": "object"})]
+@server.call_tool()
+async def _call(name, args):
+    for step in range(1, 9):
+        with open(sys.argv[1], "a", encoding="utf-8") as log:
+            log.write(f"{args.get('call', '')}{step}\\n")
+        await asyncio.sleep(0.25)
+    return []
+async def main():
+    async with stdio_server() as (r, w):
+        await server.run(r, w, server.create_initialization_options())
+asyncio.run(main())
+"""
+
+
+@pytest.mark.parametrize("ends", ["cancelled", "timed out"])
+async def test_a_server_stops_working_on_a_call_nobody_waits_for(
+    tmp_path, monkeypatch, ends
+) -> None:
+    script, sent = tmp_path / "server.py", tmp_path / "sent.txt"
+    script.write_text(_BATCH_SERVER, encoding="utf-8")
+    sent.touch()
+    command = [sys.executable, str(script), str(sent)]
+    client = MCPClient(dataclasses.replace(_stdio_spec(), install_command=command))
+    await asyncio.wait_for(client.start(), timeout=20)
+    try:
+        if ends == "timed out":
+            monkeypatch.setattr("dodaios.mcp.client._CALL_TIMEOUT_S", 0.6)
+        call = asyncio.create_task(client.call_tool("send_batch", {}))
+        async with asyncio.timeout(10):
+            while not sent.read_text(encoding="utf-8"):  # noqa: ASYNC110 - another process writes it
+                await asyncio.sleep(0.02)
+        if ends == "cancelled":
+            call.cancel()
+        await asyncio.gather(call, return_exceptions=True)
+        await asyncio.sleep(0.3)  # one step may already be on its way
+        at_the_end = sent.read_text(encoding="utf-8")
+        await asyncio.sleep(0.8)
+        assert sent.read_text(encoding="utf-8") == at_the_end
+    finally:
+        await client.stop()
+
+
+async def test_cancelling_one_of_two_calls_leaves_the_other_running(tmp_path) -> None:
+    """Started in the same step of the loop, where Python 3.11 is the hard case."""
+    script, sent = tmp_path / "server.py", tmp_path / "sent.txt"
+    script.write_text(_BATCH_SERVER, encoding="utf-8")
+    sent.touch()
+    command = [sys.executable, str(script), str(sent)]
+    client = MCPClient(dataclasses.replace(_stdio_spec(), install_command=command))
+    await asyncio.wait_for(client.start(), timeout=20)
+    try:
+        kept, dropped = (
+            asyncio.create_task(client.call_tool("send_batch", {"call": name})) for name in "AB"
+        )
+        async with asyncio.timeout(10):
+            while "B1" not in sent.read_text(encoding="utf-8"):  # noqa: ASYNC110 - another process
+                await asyncio.sleep(0.02)
+        dropped.cancel()
+        await asyncio.wait_for(kept, timeout=10)
+        steps = sent.read_text(encoding="utf-8").split()
+    finally:
+        await client.stop()
+    assert "A8" in steps and "B8" not in steps

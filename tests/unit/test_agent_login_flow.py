@@ -290,3 +290,31 @@ def test_success_stamps_the_onboarding_marker_into_the_account_config(
     _wait_for(lambda: _state(state["flow_id"])["status"] == "success")
     doc = json.loads((tmp_path / "seat" / ".claude.json").read_text(encoding="utf-8"))
     assert doc["hasCompletedOnboarding"] is True
+
+
+def test_a_code_the_cli_repeats_reaches_neither_the_flow_state_nor_the_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from loguru import logger
+
+    code = "canaryCODE123#canarySTATE456"
+    lines: list[str] = []
+    sink = logger.add(lambda message: lines.append(str(message)), level="DEBUG")
+    try:
+        handle, _backend, state = _start(monkeypatch, tmp_path, ["Paste code here if prompted > "])
+        flow_id = state["flow_id"]
+        _wait_for(lambda: _state(flow_id)["code_expected"])
+        agent_login_flow.submit_code(flow_id, code)
+        assert handle.writes == [code + "\r"]
+        # The terminal echoes and wraps the line, then the CLI names what it refused.
+        handle.feed(f"canaryCO\r\nDE123#canarySTATE456\r\nOAuth error: Invalid code {code}\r\n")
+        _wait_for(lambda: "Invalid code" in _state(flow_id)["tail"])
+        handle.alive = False
+        _wait_for(lambda: _state(flow_id)["finished"])
+        shown = str(_state(flow_id))
+    finally:
+        logger.remove(sink)
+    assert "Invalid code" in shown, "the reason stays readable"
+    for part in ("canaryCO", "DE123", "canarySTATE456"):
+        assert part not in shown
+        assert not any(part in line for line in lines)

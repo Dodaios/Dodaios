@@ -406,3 +406,53 @@ async def test_failed_window_discards_the_suffix_and_allows_the_next_turn():
     await _say(session, seconds=.384)
     assert (await out.wait(p.TRANSCRIPT_INPUT))["text"] == "next utterance"
     session.close()
+
+
+async def test_a_fixed_line_is_spoken_without_the_model_and_talking_over_it_changes_nothing():
+    said = []
+
+    class Slow(FakeTts):
+        def stream(self, text, *, stop=None):
+            said.append(text)
+            return super().stream(text, stop=stop)
+
+    llm = FakeLlm([(["Never."], [])])
+    session, out, _ = _session(llm, stt=FakeStt(["yes"]), tts=Slow(chunks=6, pause_s=0.1))
+    line = "Nova needs a decision from you: rm -rf *.tmp. Say yes to allow it."
+    session.on_say("l1", line, "en")
+    await out.wait(p.SAY_STARTED)
+    await _say(session)  # the person talks into it and is heard
+    assert (await out.wait(p.TRANSCRIPT_INPUT))["text"] == "yes"
+    assert p.SAY_DONE not in out.types()
+    done = await out.wait(p.SAY_DONE)
+    assert done["ok"] and done["line"] == "l1" and out.audio_frames > 0
+    assert " ".join(said) == line and llm.calls == []
+    assert p.INTERRUPTED not in out.types() and p.RESPONSE_DONE not in out.types()
+    await _say(session)  # the answer to it stands alone: nobody orders a model turn here
+    assert (await out.wait(p.TRANSCRIPT_INPUT, 2))["text"] == "yes"
+    session.close()
+
+
+async def test_the_answer_to_a_fixed_line_is_no_part_of_the_next_order():
+    llm = FakeLlm([(["It is sent."], [])])
+    session, out, _ = _session(llm, stt=FakeStt(["yes", "what is the weather in Oslo"]))
+    session.on_say("l1", "Say yes to allow it.", "en")
+    await out.wait(p.SAY_DONE)
+    await _say(session)
+    assert (await out.wait(p.TRANSCRIPT_INPUT))["text"] == "yes"
+    session.on_text("The user approved it. Tell them the outcome.")
+    await out.wait(p.RESPONSE_DONE)
+    await _say(session)
+    assert (await out.wait(p.TRANSCRIPT_INPUT, 2))["text"] == "what is the weather in Oslo"
+    session.close()
+
+
+async def test_a_fixed_line_that_could_not_be_spoken_says_so():
+    class Broken(FakeTts):
+        def stream(self, text, *, stop=None):
+            raise RuntimeError("voice gone")
+
+    session, out, _ = _session(FakeLlm([]), tts=Broken())
+    session.on_say("l1", "Say yes to allow it.")
+    assert (await out.wait(p.SAY_DONE))["ok"] is False
+    session.close()

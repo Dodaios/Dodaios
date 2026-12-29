@@ -44,7 +44,7 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
     destroy() { this.emit("closed"); }
   }
   const input = {
-    BrowserWindow: Window, windows, emit: (event) => events.push(event.visible),
+    BrowserWindow: Window, windows, keepOnApp() {}, emit: (event) => events.push(event.visible),
     wireActivity: (child, contents) => (force) => {
       assert.equal(contents(), child.webContents);
       activity.push([force, child.isVisible()]);
@@ -113,7 +113,7 @@ test("Prewarming loads the bar chat hidden and throttled, then reveals instantly
     destroy() { this.emit("closed"); }
   }
   const input = {
-    BrowserWindow: Window, windows, emit: (event) => events.push(event.visible),
+    BrowserWindow: Window, windows, keepOnApp() {}, emit: (event) => events.push(event.visible),
     anchor: null, url: "/?view=quick-chat&solo=1",
     screen: {
       screenToDipRect: (_, rect) => rect,

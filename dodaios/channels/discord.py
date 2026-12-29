@@ -37,10 +37,14 @@ from uuid import UUID, uuid4
 
 from dodaios.channels.base import (
     FIRST_CONTACT_PAIRING_WINDOW_S,
+    ONE_OWNER,
     ChannelMessage,
     ChannelSession,
+    message_time,
+    pairing_seconds_left,
+    sent_in_pairing_window,
 )
-from dodaios.channels.chat_text import readable_text
+from dodaios.channels.chat_text import message_text
 from dodaios.channels.manager import ChannelContext, ChannelStartError
 from dodaios.core.bus import EventBus
 from dodaios.core.config import DiscordConfig, get_secret
@@ -118,6 +122,7 @@ class DiscordChannel:
         # instance is built (see FIRST_CONTACT_PAIRING_WINDOW_S).
         self._pairing_closes_at = time.monotonic() + FIRST_CONTACT_PAIRING_WINDOW_S
         self._pairing_closed_logged = False
+        self._pairing_opened_at = time.time()
 
     @classmethod
     def from_context(cls, ctx: ChannelContext) -> DiscordChannel:
@@ -203,6 +208,8 @@ class DiscordChannel:
 
         self._started = True
         log.info("DiscordChannel started")
+        if len(self._cfg.allowed_user_ids) > 1:
+            log.info(ONE_OWNER, "DiscordChannel")
 
     async def _run_client(self) -> None:
         if self._client is None:
@@ -303,9 +310,10 @@ class DiscordChannel:
                     "discord_channel_id": channel_id,
                     "discord_user_id": author_id,
                     "discord_username": getattr(author, "name", None),
-                    # A direct message (no server): only these may reach the
-                    # owner's own conversation (channels/chat_bridge.py).
-                    "discord_dm": getattr(message, "guild", None) is None,
+                    # The owner's direct message (no server): only these may reach
+                    # the owner's own conversation (channels/chat_bridge.py).
+                    "discord_owner": getattr(message, "guild", None) is None
+                    and author_id in self._cfg.allowed_user_ids[:1],
                     # Stable thread key: the chat-bridge groups all messages of a
                     # Discord channel into one conversation thread (discord:<id>).
                     "channel_session_id": channel_id,
@@ -327,14 +335,12 @@ class DiscordChannel:
         if guild is None:  # direct message
             return getattr(author, "id", None) in self._cfg.allowed_user_ids
 
-        if self._cfg.guild_policy == "disabled":
-            return False
         channel = getattr(message, "channel", None)
         channel_id = getattr(channel, "id", None)
-        if (
-            self._cfg.guild_policy == "allowlist"
-            and channel_id not in self._cfg.allowed_channel_ids
-        ):
+        # Only "open" opens the door; a misspelt policy shuts it.
+        policy = self._cfg.guild_policy
+        listed = policy == "allowlist" and channel_id in self._cfg.allowed_channel_ids
+        if policy != "open" and not listed:
             return False
 
         if self._cfg.require_mention and self._bot_user_id:
@@ -368,7 +374,7 @@ class DiscordChannel:
         except (TypeError, ValueError):
             return False
 
-        if time.monotonic() > self._pairing_closes_at:
+        if pairing_seconds_left(self._pairing_closes_at, self._pairing_opened_at) < 0:
             if not self._pairing_closed_logged:
                 self._pairing_closed_logged = True
                 log.warning(
@@ -379,11 +385,20 @@ class DiscordChannel:
                 )
             return False
 
-        self._cfg.allowed_user_ids.append(user_id)
+        sent_at = message_time(getattr(message, "created_at", None))
+        if not sent_in_pairing_window(self._pairing_opened_at, sent_at):
+            log.warning(
+                "Discord first-user pairing refused: the message was sent before "
+                "this channel started. Send the bot a new message to pair."
+            )
+            return False
+
         try:
             from dodaios.core.config_writer import add_discord_allowed_user_id
 
-            add_discord_allowed_user_id(user_id)
+            if add_discord_allowed_user_id(user_id) is False:
+                log.warning("Discord first-user pairing refused: the saved bot has an owner")
+                return False
         except Exception as exc:  # noqa: BLE001
             log.warning(
                 "Discord first-user pairing could not be persisted "
@@ -391,6 +406,7 @@ class DiscordChannel:
                 user_id,
                 exc,
             )
+        self._cfg.allowed_user_ids.append(user_id)
         log.info("Discord first-user pairing: user_id=%s allowed", user_id)
         return True
 
@@ -470,17 +486,19 @@ class DiscordChannel:
         except (TypeError, ValueError):
             log.warning("Invalid discord_channel_id: %r — drop", raw)
             return
-        await self._send_text(channel_id, msg.content, language="en")
+        await self._send_text(channel_id, msg.content, language="en", metadata=msg.metadata)
 
     async def broadcast_event(self, event: Event) -> None:
         """No-op: Discord routing goes through InflightMap, not broadcast."""
 
-    async def _send_text(self, channel_id: int, text: str, *, language: str) -> None:
+    async def _send_text(
+        self, channel_id: int, text: str, *, language: str, metadata: dict[str, Any] | None = None
+    ) -> None:
         client = self._client
         if client is None:
             log.debug("DiscordChannel send aborted: not started")
             return
-        cleaned = readable_text(text)
+        cleaned = message_text(text, metadata or {})
         if not cleaned:
             log.debug("DiscordChannel send aborted: nothing to send")
             return

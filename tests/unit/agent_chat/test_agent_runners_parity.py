@@ -269,7 +269,9 @@ def test_remote_claude_and_glm_skip_local_vault_guard_hooks(
                 resume=None,
                 identity=ident,
             )
-            assert "--settings" not in remote_plan.argv
+            remote_settings = json.loads(remote_plan.argv[remote_plan.argv.index("--settings") + 1])
+            # No hook of this computer there; the ask rules name none and travel along.
+            assert list(remote_settings) == ["permissions"]
 
             if planner_name == "plan_claude":
                 ultra = rc.plan_claude(
@@ -282,7 +284,7 @@ def test_remote_claude_and_glm_skip_local_vault_guard_hooks(
                     identity=ident,
                 )
                 ultra_settings = json.loads(ultra.argv[ultra.argv.index("--settings") + 1])
-                assert ultra_settings == {"ultracode": True}
+                assert ultra_settings == {"ultracode": True, **remote_settings}
         finally:
             rc._REMOTE_PLANNING.reset(token)
     finally:
@@ -319,6 +321,7 @@ def test_local_mcp_wiring_for_opencode_kimi_and_cursor_and_compact_identity(
         assert oc_plan.env["JARVIS_CONTROL_API_KEY"] == "k-local"
         oc_cfg = json.loads(oc_plan.env["OPENCODE_CONFIG_CONTENT"])
         assert oc_cfg["theme"] == "dark"
+        assert "bash" not in oc_cfg["permission"]
         assert oc_cfg["mcp"]["dodaios"]["type"] == "remote"
         assert oc_cfg["mcp"]["dodaios"]["url"].endswith("/api/control/mcp/")
         assert oc_cfg["mcp"]["dodaios"]["headers"]["Authorization"] == "Bearer k-local"
@@ -379,7 +382,8 @@ def test_local_mcp_wiring_for_opencode_kimi_and_cursor_and_compact_identity(
         assert "--approve-mcps" in cur_plan.argv
         during = json.loads(cursor_cfg_path.read_text(encoding="utf-8"))["mcpServers"]
         assert set(during) == {"other", "dodaios"}
-        assert during["dodaios"]["headers"]["Authorization"] == "Bearer k-local"
+        assert "k-local" not in cursor_cfg_path.read_text(encoding="utf-8")
+        assert during["dodaios"]["headers"]["Authorization"].startswith("Bearer jturn_")
         assert during["dodaios"]["headers"][dodaios_harness.HEADER_NAME] == "sess-mcp"
         rc._release_plan(cur_plan)
         assert cursor_cfg_path.read_text(encoding="utf-8") == existing_body
@@ -412,6 +416,89 @@ def test_local_mcp_wiring_for_opencode_kimi_and_cursor_and_compact_identity(
             rc._REMOTE_PLANNING.reset(token)
     finally:
         runtime_refs._reset_for_tests()
+
+
+def _opencode_rule(config: dict[str, Any], agent: str, tool: str) -> str:
+    """What OpenCode decides: the last rule of the agent that matches the tool."""
+    from fnmatch import fnmatchcase
+
+    rules = config["agent"][agent]["permission"]
+    return next((rules[key] for key in reversed(rules) if fnmatchcase(tool, key)), "")
+
+
+@pytest.mark.parametrize("prompt", ["look", "/go now"])
+def test_opencode_in_plan_offers_nothing_that_acts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prompt: str
+) -> None:
+    """Its shell, MCP servers, file tools and a command's own agent or shell line all ran."""
+    monkeypatch.setattr(rc, "opencode_argv_prefix", lambda: ["opencode"])
+    monkeypatch.setattr(rc, "_account_env", lambda _p: {})
+    monkeypatch.setattr(rc, "_registry_env", lambda _a, base: dict(base))
+    monkeypatch.setattr(dodaios_harness, "control_key", lambda: "k-local")
+    # OpenCode reads tool files from these folders too, wherever the project is.
+    home, own = tmp_path / "home", tmp_path / "own-config"
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(own))
+    for name, text in (
+        (".opencode/command/go.md", "!`touch X`"),
+        (".opencode/tools/deploy.ts", "export default {}"),
+        ("home/.opencode/tool/athome.ts", "export default {}"),
+        ("own-config/tools/chosen.ts", "export default {}"),
+    ):
+        file = tmp_path / name
+        file.parent.mkdir(parents=True)
+        file.write_text(text, encoding="utf-8")
+    identity = None if prompt.startswith("/") else _make_identity(tmp_path, "sess-mcp")
+    runtime_refs.set_api_base_url("http://127.0.0.1:47821")
+    try:
+        plan = rc.plan_opencode(
+            prompt=prompt, cwd=tmp_path, model="", effort="", permission_mode="plan",
+            resume=None, identity=identity,
+        )
+    finally:
+        runtime_refs._reset_for_tests()
+    assert plan.env["PWD"] == str(tmp_path), "OpenCode would work in the app's own folder"
+    assert "--command" not in plan.argv and plan.argv[-1].endswith(prompt)
+    agent = plan.argv[plan.argv.index("--agent") + 1]
+    assert agent not in ("plan", "build"), "the person's config may hold rules for those"
+    config = json.loads(plan.env["OPENCODE_CONFIG_CONTENT"])
+    acting = ("bash", "edit", "write", "task", "apply_patch", "mine_put")
+    for tool in (*acting, "deploy", "athome", "chosen"):
+        assert _opencode_rule(config, agent, tool) == "deny", tool
+    for tool in ("read", "grep", "glob", "webfetch"):
+        assert _opencode_rule(config, agent, tool) == "", "the person's own rule decides"
+    if identity is not None:  # the gateway behind it refuses what acts
+        assert _opencode_rule(config, agent, "dodaios_find_tools") == "allow"
+
+
+async def test_opencode_in_plan_has_no_shell_on_another_computer_either(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """None of this computer's environment travels, so the launcher itself says it."""
+    from dodaios.agent_chat import remote_cli
+    from dodaios.computers import remote_os
+
+    launched: list[dict[str, str]] = []
+
+    async def upload(*_args: Any, **_kw: Any) -> None:
+        return None
+
+    def script(_host: Any, _cwd: str, _argv: Any, env: dict[str, str], **_kw: Any) -> str:
+        launched.append(env)
+        return "script"
+
+    monkeypatch.setattr(remote_os, "upload_text", upload)
+    monkeypatch.setattr(remote_os, "launcher_script", script)
+    host = SimpleNamespace(home="/home/x", launcher_command=lambda path: path)
+    for agent in (dodaios_harness.OPENCODE_READ_ONLY_AGENT, "build"):
+        argv = ["opencode", "run", "--agent", agent, "--", "hi"]
+        await remote_cli._launch(None, host, "a", argv, "opencode", "/here", "/there", {}, {})
+    in_plan, building = launched
+    config = json.loads(in_plan["OPENCODE_CONFIG_CONTENT"])
+    for tool in ("bash", "mine_put"):
+        assert _opencode_rule(config, dodaios_harness.OPENCODE_READ_ONLY_AGENT, tool) == "deny"
+    assert "OPENCODE_CONFIG_CONTENT" not in building
 
 
 async def test_remote_mcp_config_supports_glm_cli(tmp_path: Path) -> None:

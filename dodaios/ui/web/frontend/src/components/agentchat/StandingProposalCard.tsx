@@ -72,6 +72,7 @@ export function StandingProposalCard({ item }: { item: NoticeItem }) {
 
   const title = text(item.data.title) || task?.title || "";
   const goal = text(item.data.goal) || task?.goal || "";
+  const how = text(item.data.how) || task?.how || "";
   if (!id || !(title || goal || item.text)) return null;
 
   const autonomy = text(item.data.autonomy) || task?.autonomy || "";
@@ -95,6 +96,8 @@ export function StandingProposalCard({ item }: { item: NoticeItem }) {
   // it cannot be read at all, the buttons stay and the server has the last word.
   const unreadable = list.isError || (lookUp && own.isError);
   const canDecide = standing === "open" || (standing === "unknown" && unreadable && !action.isPending);
+  // Accept takes the task as it is written, so nothing of it is cut off beside the button.
+  const whole = canDecide ? "max-h-40 overflow-y-auto whitespace-pre-wrap" : "line-clamp-2";
   const settled = standing === "accepted" || standing === "declined" || standing === "ended";
 
   return (
@@ -105,10 +108,15 @@ export function StandingProposalCard({ item }: { item: NoticeItem }) {
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-muted-foreground">{t("standing.card_title")}</p>
           <p className="text-sm font-medium text-foreground">{title || item.text}</p>
-          {goal && <p className="line-clamp-2 text-sm text-foreground">{goal}</p>}
+          {goal && <p className={cn("text-sm text-foreground", whole)}>{goal}</p>}
+          {how && (
+            <p className={cn("mt-1 text-xs text-muted-foreground", whole)} data-testid="standing-proposal-how">
+              <span className="font-medium text-foreground">{t("standing.how_label")}:</span> {how}
+            </p>
+          )}
           {manner && <p className="mt-1 text-xs text-muted-foreground">{manner}</p>}
           {limits && (
-            <p className="mt-1 line-clamp-2 text-xs text-muted-foreground" data-testid="standing-proposal-limits">
+            <p className={cn("mt-1 text-xs text-muted-foreground", whole)} data-testid="standing-proposal-limits">
               <span className="font-medium text-foreground">{t("standing.limits_label")}:</span> {limits}
             </p>
           )}

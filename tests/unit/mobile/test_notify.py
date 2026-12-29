@@ -158,3 +158,17 @@ async def test_no_phones_means_nothing_is_sent(tmp_path) -> None:
     notifier = MobilePushNotifier(devices=MobileDevices(tmp_path / "d.json"), sender=sender)
     assert await notifier.push(tag="a", title="t", body="b") == 0
     assert sender.sent == []
+
+
+async def test_a_phone_removed_during_a_round_gets_no_push(paired: MobileDevices) -> None:
+    class _Slow(_Sender):
+        async def send(self, subscription, payload, **kwargs):  # noqa: ANN001, ANN003, ANN202
+            for device in paired.devices():
+                if device.push and device.push.endpoint != subscription.endpoint:
+                    paired.revoke(device.id)  # the person removes it while this one is sent
+            return await super().send(subscription, payload, **kwargs)
+
+    sender = _Slow()
+    assert len(paired.push_targets()) > 1
+    await MobilePushNotifier(devices=paired, sender=sender).push(tag="a", title="t", body="b")
+    assert len(sender.sent) == 1

@@ -329,9 +329,13 @@ class RunSkillTool:
 
     def _read_resource(self, skill: Any, resource_rel: str) -> ToolResult:
         """Serve a bundled skill file (L3). Fails closed on traversal."""
-        registered: set[str] = set()
-        for files in (skill.resources or {}).values():
-            registered.update(str(f).replace("\\", "/") for f in files)
+        # The loader lists files relative to their kind folder; a call names them
+        # from the skill's folder ("references/guide.md").
+        registered = {
+            name if name.startswith(f"{kind}/") else f"{kind}/{name}"
+            for kind, files in (skill.resources or {}).items()
+            for name in (str(f).replace("\\", "/") for f in files)
+        }
         normalized = resource_rel.replace("\\", "/")
         if normalized not in registered:
             return ToolResult(

@@ -16,13 +16,18 @@ import tempfile
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 from uuid import uuid4
 
 from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from dodaios.core.paths import user_data_dir
+from dodaios.core.plugin_token_store import (
+    CUSTOM_API_TOKEN_PREFIX,
+    StoreRefused,
+    UnverifiedDeletion,
+)
 from dodaios.marketplace.token_store import Tokens, TokenStore
 
 log = logging.getLogger(__name__)
@@ -231,6 +236,25 @@ class ApiDefinition(BaseModel):
         return self
 
 
+def _clean_key(credential: str | None) -> str | None:
+    """The key without the space it was pasted with; a header may not end in one."""
+    if credential is None:
+        return None
+    if not credential.strip() or any(ord(c) < 32 for c in credential):
+        raise ValueError("Enter a nonempty API key without control characters")
+    return credential.strip()
+
+
+def _holds(value: Any, key: str) -> bool:
+    """Whether ``key`` stands in any text of ``value``, plain or percent-encoded."""
+    if isinstance(value, dict):
+        return any(_holds(part, key) for pair in value.items() for part in pair)
+    if isinstance(value, (list, tuple)):
+        return any(_holds(part, key) for part in value)
+    text = str(value)
+    return key in text or key in unquote(text) or key in unquote_plus(text)
+
+
 class CustomApiStore:
     def __init__(self, directory: Path | None = None, tokens: TokenStore | None = None) -> None:
         data_root = (
@@ -249,7 +273,7 @@ class CustomApiStore:
 
     @staticmethod
     def credential_id(api_id: str) -> str:
-        return f"custom-api-{api_id}"
+        return f"{CUSTOM_API_TOKEN_PREFIX}{api_id}"
 
     def get(self, api_id: str) -> ApiDefinition | None:
         path = self._path(api_id)
@@ -306,14 +330,19 @@ class CustomApiStore:
                 raise ValueError("API key missing or no longer matches this service")
             return key
 
-    def save(self, definition: ApiDefinition, credential: str | None = None) -> None:
+    def _forget_key(self, api_id: str) -> Path | None:
+        try:
+            self.tokens.delete(self.credential_id(api_id))
+        except UnverifiedDeletion as exc:  # gone from every store in use
+            return exc.copy
+        return None
+
+    def save(self, definition: ApiDefinition, credential: str | None = None) -> Path | None:
+        """Store it; the file returned may still hold a copy of a key it no longer needs."""
         self.directory.mkdir(parents=True, exist_ok=True)
         with FileLock(self.directory / ".lock", timeout=5):
             previous = self.get(definition.id)
-            if credential is not None and (
-                not credential.strip() or any(ord(c) < 32 for c in credential)
-            ):
-                raise ValueError("Enter a nonempty API key without control characters")
+            credential = _clean_key(credential)
             if (
                 previous is not None
                 and previous.auth.mode != "none"
@@ -328,16 +357,16 @@ class CustomApiStore:
             if definition.enabled and definition.auth.mode != "none" and not key:
                 raise ValueError("Enter an API key before enabling this service")
             # A copied key must not leak into a shareable definition.
-            if key and key in definition.model_dump_json():
+            if key and _holds(definition.model_dump(), key):
                 raise ValueError("Keep the API key only in the protected credential field")
             if credential is not None and definition.auth.mode != "none":
-                self.tokens.save(
-                    self.credential_id(definition.id),
-                    Tokens(
-                        access=credential,
-                        extra={"api_scope": self._credential_scope(definition)},
-                    ),
-                )
+                scope = {"api_scope": self._credential_scope(definition)}
+                try:
+                    self.tokens.save(
+                        self.credential_id(definition.id), Tokens(access=credential, extra=scope)
+                    )
+                except StoreRefused as exc:  # below it means "saved, but the old key stays"
+                    raise RuntimeError("the API key could not be saved") from exc
             fd, temporary = tempfile.mkstemp(dir=self.directory, suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -352,12 +381,14 @@ class CustomApiStore:
                 and previous is not None
                 and previous.auth.mode != "none"
             ):
-                self.tokens.delete(self.credential_id(definition.id))
+                return self._forget_key(definition.id)
+            return None
 
-    def delete(self, api_id: str) -> None:
+    def delete(self, api_id: str) -> Path | None:
+        """Remove it and its key; the file returned may still hold a copy of the key."""
         self.directory.mkdir(parents=True, exist_ok=True)
         with FileLock(self.directory / ".lock", timeout=5):
             # Removing the definition first revokes retained tool references even
             # if the credential store is temporarily locked during deletion.
             self._path(api_id).unlink(missing_ok=True)
-            self.tokens.delete(self.credential_id(api_id))
+            return self._forget_key(api_id)

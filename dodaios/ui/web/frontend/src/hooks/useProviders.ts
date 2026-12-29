@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { translate } from "@/i18n";
+import { warnUnreadableCopy, warnUnreadableStore } from "@/lib/unreadableCopy";
 
 export type AuthMode = "api_key" | "codex" | "antigravity" | "claude_cli" | "grok_build" | "opencode" | "none";
 // Mirror of provider_spec.Tier. "dictation" is the odd one out and deliberately
@@ -513,6 +514,7 @@ export async function postSecret(
     body: JSON.stringify(scope ? { value, scope } : { value }),
   });
   if (!res.ok) {
+    if (res.status === 500) void warnUnreadableStore();
     const body = await res.json().catch(() => ({}));
     throw new Error(body.detail ?? `HTTP ${res.status}`);
   }
@@ -523,10 +525,10 @@ export async function deleteSecret(key: string): Promise<void> {
   const res = await fetch(`/api/secrets/${encodeURIComponent(key)}`, {
     method: "DELETE",
   });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail ?? `HTTP ${res.status}`);
-  }
+  if (res.status === 500) void warnUnreadableStore();
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail ?? `HTTP ${res.status}`);
+  warnUnreadableCopy(body);
 }
 
 export async function saveProviderBaseUrl(

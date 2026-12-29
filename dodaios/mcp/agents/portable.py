@@ -101,6 +101,22 @@ def _agent_payload(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _without_private_text(payload: dict[str, Any]) -> dict[str, Any]:
+    """A row whose free text names no key and no home folder of this machine.
+
+    Agent sharing also hides addresses and numbers. A team that moves to the
+    person's other machine keeps those: its instructions may need them.
+    """
+    from dodaios.society.agent_template import scrub_text
+
+    out = dict(payload)
+    for key in ("title", "description"):
+        scrubbed, findings = scrub_text(str(out.get(key) or ""), key)
+        if any(finding.kind in ("secret", "path") for finding in findings):
+            out[key] = scrubbed
+    return out
+
+
 async def export_bundle(runtime: Any, *, include_archived: bool = False) -> dict[str, Any]:
     """Everything portable about this ecosystem, as a plain dict."""
     agents = await runtime.roster.list(include_archived=include_archived)
@@ -108,7 +124,7 @@ async def export_bundle(runtime: Any, *, include_archived: bool = False) -> dict
     for agent in agents:
         if agent.name.strip().lower() in _SKIP_NAMES:
             continue
-        rows.append(_agent_payload(agent.to_dict()))
+        rows.append(_without_private_text(_agent_payload(agent.to_dict())))
     return {
         "kind": "jarvis.agent-ecosystem",
         "version": BUNDLE_VERSION,
@@ -147,6 +163,19 @@ def _validate(bundle: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def _keep_the_persons_rules(payload: dict[str, Any], known: Any) -> tuple[list[str], list[str]]:
+    """Take the "always allow" rules out that the agent does not have here, and name them. A
+    program brings the bundle: a standing yes is the person's to give, on this machine too, and
+    what an agent asks first here it goes on asking. That is named as well."""
+    from dodaios.society.inherit import left_to_the_person, no_wider_rules
+
+    if not isinstance(rules := payload.get("approval_rules"), dict):
+        return [], []
+    had = known.approval_rules if known is not None else {}
+    payload["approval_rules"] = no_wider_rules(rules, had)
+    return left_to_the_person(rules, had)
+
+
 async def import_bundle(
     runtime: Any, bundle: Any, *, overwrite: bool = True, dry_run: bool = False
 ) -> dict[str, Any]:
@@ -166,6 +195,8 @@ async def import_bundle(
     created: list[str] = []
     updated: list[str] = []
     skipped: list[dict[str, str]] = []
+    left_out: dict[str, list[str]] = {}
+    still_asks: dict[str, list[str]] = {}
 
     for row in rows:
         name = str(row["name"]).strip()
@@ -178,6 +209,11 @@ async def import_bundle(
         if known is not None and not overwrite:
             skipped.append({"name": name, "why": "already here, and overwrite is off"})
             continue
+        added, kept = _keep_the_persons_rules(payload, known)
+        if added:
+            left_out[name] = added
+        if kept:
+            still_asks[name] = kept
         if dry_run:
             (updated if known is not None else created).append(name)
             continue
@@ -209,6 +245,8 @@ async def import_bundle(
         "created": created,
         "updated": updated,
         "skipped": skipped,
+        "always_allow_left_to_the_person": left_out,
+        "ask_first_rules_kept": still_asks,
         "total_in_bundle": len(rows),
     }
 

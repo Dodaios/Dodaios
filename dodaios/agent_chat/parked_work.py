@@ -36,6 +36,7 @@ from uuid import uuid4
 
 from dodaios.core.delegated_work import DelegatedWork, collect_delegated_work
 from dodaios.core.protocols import current_chat_turn
+from dodaios.safety.bypass import as_ordered
 
 from .delegation_wait import DelegationWait, SeatYielded, continuation_prompt
 
@@ -372,9 +373,11 @@ class ParkedWorkBoard:
         gate.on_pending_change = (
             lambda pending: self._emit_wait(session_id, parked.turn_id, pending)
         )
-        parked.task = asyncio.create_task(
-            self._carry(session_id, parked), name=f"chat-parked-{turn_id[:8]}"
-        )
+        order = await asyncio.to_thread(self._service.turn_order, session_id, turn_id)
+        with as_ordered(order):  # what is left of the request asks as its turn did
+            parked.task = asyncio.create_task(
+                self._carry(session_id, parked), name=f"chat-parked-{turn_id[:8]}"
+            )
         log.info("agent chat %s: wait of turn %s resumed after a restart", session_id, turn_id)
         return True
 
