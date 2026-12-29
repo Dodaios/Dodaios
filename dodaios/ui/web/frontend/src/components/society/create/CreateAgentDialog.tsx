@@ -24,7 +24,6 @@ import { cn } from "@/lib/utils";
 import { AgentNameTaken, rowToAgent, useCreateSocietyAgent, type SocietyAgent } from "../data";
 import type { SocietyAgentRow } from "@/lib/societyApi";
 import { defaultCompanion, type CompanionAppearance } from "../companion/appearance";
-import { announceSpawn } from "../world/spawnStore";
 import { useCreateAgentDialog, type CreateAgentMode } from "./createAgentStore";
 import { seedFirstMessage } from "./firstMessage";
 import { EMPTY_IMPORT, ImportTemplatePane, type ImportState } from "./ImportTemplatePane";
@@ -142,8 +141,6 @@ function CreateAgentDialog() {
 
   async function afterInstall(result: InstallStarterResult, firstMessage: string) {
     const agent = rowToAgent(result.agent as unknown as SocietyAgentRow);
-    // The island owes this row an entrance: it walks out of the foundry.
-    announceSpawn(agent.agentId);
     await client.invalidateQueries({ queryKey: ["society", "roster"] });
     await seedFirstMessage(agent, firstMessage).catch(() => false);
     if (result.routine_error) {

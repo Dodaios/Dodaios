@@ -1,5 +1,9 @@
 # Character Pipeline — the 3D figure standard
 
+> **The built figures no longer ship (2026-12-29).** Nothing in the app drew them after the 3D
+> island left. The build in `scripts/figures/` and its gate stay for new 3D work; the runtime
+> modules this document names under `src/components/society/figures/` are gone.
+
 > Art-production workflow amendment (2026-09-08): follow
 > [Game-art production standard](game-art-pipeline.md) for future asset/design work.
 > It governs reference-scene approval and rollout; this document's current runtime

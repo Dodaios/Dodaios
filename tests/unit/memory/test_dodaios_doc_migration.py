@@ -10,7 +10,6 @@ from dodaios.memory.dodaios_doc import (
     LEARNED_END_MARKER,
     LEARNED_START_MARKER,
     LEGACY_MIGRATED_DIR,
-    append_learned_rule,
     ensure_dodaios_doc,
     migrate_legacy_workspace_files,
     read_dodaios_doc,
@@ -185,30 +184,6 @@ relationship: colleague
     assert not (ws_dir / USER_MD).exists()
     assert not (ws_dir / BOOTSTRAP_MD).exists()
     assert read_dodaios_doc(ws_dir) == doc_text
-
-
-def test_append_learned_rule_deduplicates(tmp_path: Path) -> None:
-    ws_dir = tmp_path / "workspace"
-    ensure_dodaios_doc(ws_dir)
-
-    assert append_learned_rule(ws_dir, "Run ruff before landing changes", source="ci-loop") is True
-    # Exact duplicate or case/whitespace/source variant is ignored
-    assert (
-        append_learned_rule(ws_dir, "  run ruff before landing changes  ", source="manual")
-        is False
-    )
-    assert append_learned_rule(ws_dir, "- Run ruff before landing changes") is False
-    assert append_learned_rule(ws_dir, "   ") is False
-
-    # Distinct rule is added
-    assert append_learned_rule(ws_dir, "Use worktrees for every coding agent") is True
-
-    text = read_dodaios_doc(ws_dir)
-    assert text.count("Run ruff before landing changes") == 1
-    assert "(source: ci-loop)" in text
-    assert "- Use worktrees for every coding agent" in text
-    assert text.index(LEARNED_START_MARKER) < text.index("Run ruff before landing changes")
-    assert text.index("Use worktrees for every coding agent") < text.index(LEARNED_END_MARKER)
 
 
 def test_update_doc_and_soul_fallback_to_dodaios_md(tmp_path: Path) -> None:

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { previewOf } from "@/components/agentchat/inspector/inspectorRows";
-import { previewText } from "@/components/society/roster/rosterPreview";
 import { stripInlineMarks } from "./plainMarks";
 
 describe("stripInlineMarks", () => {
@@ -18,11 +17,6 @@ describe("stripInlineMarks", () => {
 });
 
 describe("plain previews keep file names whole", () => {
-  it("in the roster preview and the chat header", () => {
-    expect(previewText("I saved `qa_note.txt` in the **workspace**.")).toBe("I saved qa_note.txt in the workspace.");
-    expect(previewText("- wrote qa_note.txt\n> quoted")).toBe("wrote qa_note.txt quoted");
-  });
-
   it("in the work trace rows", () => {
     expect(previewOf("## Result\nCreated qa_note.txt")).toBe("Result");
     expect(previewOf("Created *qa_note.txt*")).toBe("Created qa_note.txt");

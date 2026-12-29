@@ -1,4 +1,3 @@
-import { describeTrigger } from "@/lib/triggerDescription";
 export { describeTrigger } from "@/lib/triggerDescription";
 /**
  * The per-agent detail the roster row does not carry.
@@ -34,14 +33,6 @@ export interface AgentActivity {
   costUsd: number;
 }
 
-/** A skill the agent authored for itself after a finished task. */
-export interface LearnedSkill {
-  slug: string;
-  name: string;
-  description: string;
-  whenToUse: string;
-}
-
 /** A scheduled task tagged for this agent, as the Automations store holds it. */
 export interface LiveRoutine {
   id: string;
@@ -64,24 +55,6 @@ export interface LiveRoutine {
   model?: string;
   effort?: string;
   account_id?: string;
-}
-
-/** Per-agent browser status from `GET /api/society/agents/{id}/browser`. */
-export interface AgentBrowserStatus {
-  installed: boolean;
-  mode: string;
-  loggedIn: boolean;
-  running: boolean;
-}
-
-/** Machine-wide browser-use venv install, from `GET /api/society/browser/status`. */
-export interface BrowserInstallStatus {
-  installed: boolean;
-  phase: string;
-  percent: number;
-  detail: string;
-  error: string;
-  running: boolean;
 }
 
 const AGENT_TITLE_PREFIX = /^\[agent:[^\]]+\]\s*/i;
@@ -110,11 +83,6 @@ async function getJson<T>(url: string): Promise<T | null> {
   } catch {
     return null; // the card says nothing rather than an error nobody can act on
   }
-}
-
-/** The line the routines list shows: live trigger, else the sample's own phrase. */
-export function routineScheduleLine(routine: Pick<LiveRoutine, "trigger" | "schedule">, t: (key: string) => string): string {
-  return describeTrigger(routine.trigger, t) || routine.schedule;
 }
 
 /** Nanoseconds (what the task store stores) to epoch ms, or null. */
@@ -153,27 +121,6 @@ export function useAgentActivity(agentId: string | null) {
         }))
         .reverse(); // newest first
       return { events, activeRuns: Number(body?.active_runs ?? 0) };
-    },
-  });
-}
-
-/** The skills the agent taught itself, newest first is not knowable — as served. */
-export function useAgentSkills(agentId: string | null) {
-  return useQuery({
-    queryKey: ["society", "agent-skills", agentId],
-    enabled: Boolean(agentId),
-    staleTime: 60_000,
-    retry: false,
-    queryFn: async (): Promise<LearnedSkill[]> => {
-      const body = await getJson<{
-        skills?: { slug?: string; name?: string; description?: string; when_to_use?: string }[];
-      }>(`/api/society/agents/${encodeURIComponent(agentId ?? "")}/skills`);
-      return (body?.skills ?? []).map((s) => ({
-        slug: String(s.slug ?? ""),
-        name: String(s.name ?? s.slug ?? ""),
-        description: String(s.description ?? ""),
-        whenToUse: String(s.when_to_use ?? ""),
-      }));
     },
   });
 }
@@ -246,38 +193,6 @@ export function useAgentRoutines(agentId: string | null) {
   });
 }
 
-/** This agent's own browser profile: installed / logged-in / running. */
-export function useAgentBrowser(agentId: string | null) {
-  return useQuery({
-    queryKey: ["society", "agent-browser", agentId],
-    enabled: Boolean(agentId),
-    staleTime: 3_000,
-    refetchInterval: import.meta.env.MODE === "test" ? false : 5_000,
-    retry: false,
-    queryFn: async (): Promise<AgentBrowserStatus> => {
-      const body = await getJson<{
-        installed?: boolean;
-        mode?: string;
-        logged_in_profile?: boolean;
-        running?: boolean;
-      }>(`/api/society/agents/${encodeURIComponent(agentId ?? "")}/browser`);
-      return {
-        installed: Boolean(body?.installed),
-        mode: String(body?.mode ?? "own"),
-        loggedIn: Boolean(body?.logged_in_profile),
-        running: Boolean(body?.running),
-      };
-    },
-  });
-}
-
-function installIsBusy(row: BrowserInstallStatus | undefined): boolean {
-  if (!row) return false;
-  if (row.running) return true;
-  if (row.installed || row.phase === "idle" || row.phase === "done" || row.phase === "error") return false;
-  return row.phase.length > 0;
-}
-
 /** The one-click browser-use venv on this machine. */
 /** Whether the agent's browser is already running. A read that never launches one. */
 export function useAgentBrowserOpen(agentId: string) {
@@ -309,62 +224,6 @@ export interface AgentBrowserOpenStatus {
   profileId: string | null;
   profileName: string;
   connected: boolean;
-}
-
-export function useBrowserInstallStatus() {
-  return useQuery({
-    queryKey: ["society", "browser-install"],
-    staleTime: 2_000,
-    refetchInterval: (query) =>
-      import.meta.env.MODE === "test" ? false : installIsBusy(query.state.data) ? 1_000 : 15_000,
-    retry: false,
-    queryFn: async (): Promise<BrowserInstallStatus> => {
-      const body = await getJson<{
-        installed?: boolean;
-        phase?: string;
-        percent?: number;
-        detail?: string;
-        error?: string;
-        running?: boolean;
-      }>("/api/society/browser/status");
-      return {
-        installed: Boolean(body?.installed),
-        phase: String(body?.phase ?? "idle"),
-        percent: Number(body?.percent ?? 0),
-        detail: String(body?.detail ?? ""),
-        error: String(body?.error ?? ""),
-        running: Boolean(body?.running),
-      };
-    },
-  });
-}
-
-export function useStartBrowserInstall() {
-  const client = useQueryClient();
-  return useCallback(async () => {
-    const res = await fetch("/api/society/browser/install", { method: "POST" });
-    if (!res.ok) throw new Error(`install ${res.status}`);
-    await client.invalidateQueries({ queryKey: ["society", "browser-install"] });
-    await client.invalidateQueries({ queryKey: ["society", "agent-browser"] });
-  }, [client]);
-}
-
-/**
- * Opens the headed login window on this computer. The request stays open
- * until that window closes (up to 15 minutes), so the caller must not await
- * it as if it were a short POST — fire and let the status poll catch up.
- */
-export function useAgentBrowserLogin() {
-  const client = useQueryClient();
-  return useCallback((agentId: string) => {
-    void fetch(`/api/society/agents/${encodeURIComponent(agentId)}/browser/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ start_url: "" }),
-    }).finally(() => {
-      void client.invalidateQueries({ queryKey: ["society", "agent-browser", agentId] });
-    });
-  }, [client]);
 }
 
 export function useCreateAgentRoutine() {

@@ -5,12 +5,14 @@
  * useWebSocket → WSClient → store path (via a MockWebSocket) and asserts that a
  * VoiceBootStatus frame flips `voiceReady` in the store.
  */
+import { useRef, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useWebSocket } from "@/hooks/useWebSocket";
-import { ChatInput } from "@/components/ChatInput";
+import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
+import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
 import { readDictationLevel } from "@/lib/dictationLevel";
 import { useI18nStore } from "@/i18n";
 import {
@@ -22,6 +24,25 @@ import { useHomeStore } from "@/store/home";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { SPEAKER_MUTE_EVENT } from "@/lib/speakerMute";
+
+/** A text box with the dictation parts every composer shares. */
+function DictationBox() {
+  const [value, setValue] = useState("");
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const dictation = useComposerDictation(setValue, () => {}, { ref, value });
+  const shared = {
+    dictating: dictation.dictating, transcribing: dictation.finishing,
+    sendQueued: dictation.sendQueued, onCancel: dictation.cancel,
+  };
+  return (
+    <>
+      <textarea data-jarvis-chat-input="" ref={ref} value={value} onChange={(e) => setValue(e.target.value)} />
+      {dictation.dictating || dictation.finishing
+        ? <DictationBar {...shared} onStop={dictation.stop} stopLabel="Stop" />
+        : <DictationButton {...shared} onToggle={dictation.toggle} startLabel="Dictate" stopLabel="Stop" />}
+    </>
+  );
+}
 
 /** Minimal mock for WebSocket (mirrors __tests__/ws.test.ts). */
 class MockWebSocket {
@@ -347,7 +368,7 @@ describe("useWebSocket VoiceBootStatus handling", () => {
     });
     try {
       useEventStore.setState({ connected: true });
-      render(<QueryClientProvider client={queryClient}><WebSocketHarness /><ChatInput /></QueryClientProvider>);
+      render(<QueryClientProvider client={queryClient}><WebSocketHarness /><DictationBox /></QueryClientProvider>);
       await Promise.resolve();
       const ws = MockWebSocket.last!;
       const emit = (name: string, payload = {}) => act(() => ws.deliver(envelope(name, payload)));

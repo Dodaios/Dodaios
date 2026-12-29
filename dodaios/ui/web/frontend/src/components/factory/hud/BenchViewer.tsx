@@ -6,7 +6,7 @@ import { AgentMark } from "@/components/agentic/AgentMark";
 import { cn } from "@/lib/utils";
 
 import { clock, fetchOrderFile, revisionDiff, verdictOf, type FactoryOrder, type OrderArtifact, type OrderFile, type OrderRevision } from "../data/orders";
-import type { Say } from "../line/plateArt";
+import type { Say } from "../say";
 
 /**
  * The bench's viewer: the real result of the order whose piece stands at the
