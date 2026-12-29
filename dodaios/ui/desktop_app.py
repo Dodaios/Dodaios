@@ -3505,42 +3505,6 @@ class DesktopApp:
 
         return dispatch_window_zoom(self, factor, view)
 
-    def browser_panel_host(self, view: str | None) -> int | None:
-        """The native handle of the window that shows ``view`` (main when None).
-
-        The IDE browser panel puts the user's own browser window inside this
-        window (see ``dodaios.ui.browser_embed``). None off Windows or when that
-        window is not open.
-        """
-        if sys.platform != "win32":
-            return None
-        from dodaios.ui.window_frame import native_hwnd
-
-        window = self._detached_windows.get(section_window(view)) if view else self._window
-        return native_hwnd(window) if window is not None else None
-
-    @staticmethod
-    def _release_browser_panel(window: Any) -> None:
-        """Close the panel's browser window before ``window`` is destroyed.
-
-        A child window goes down with its parent; closing it first lets the
-        browser keep its normal window bounds. Never raises: closing the app
-        window must not depend on it.
-        """
-        if sys.platform != "win32" or window is None:
-            return
-        try:
-            from dodaios.ui.browser_embed import release_host_if_any
-            from dodaios.ui.window_frame import native_hwnd
-
-            hwnd = native_hwnd(window)
-            if hwnd:
-                release_host_if_any(hwnd)
-        except Exception:  # noqa: BLE001
-            from loguru import logger
-
-            logger.exception("The browser panel was not released before the window closed")
-
     def _arm_window_frame(self, window: Any) -> None:
         """Let a frameless Windows window still be resized from its edges.
 
@@ -3729,7 +3693,6 @@ class DesktopApp:
         if view == "quick-chat":
             bind_bar_visibility(self, window)
         window.events.loaded += lambda w=window, v=view: self._inject_into_secondary(w, v)
-        window.events.closing += lambda w=window: self._release_browser_panel(w)
         window.events.closed += lambda v=view: self._on_detached_closed(v)
         self._publish_detached_event_threadsafe(view, opened=True)
         return {"ok": True, "already_open": False, "view": view}
@@ -3972,17 +3935,6 @@ class DesktopApp:
         # page load, and the UI reloads itself after each frontend build.
         self._window.events.loaded += lambda w=self._window: self._register_native_drop(w)
         self._arm_window_frame(self._window)
-        if sys.platform == "win32":
-            self._window.events.shown += self._park_browser_panel_window
-
-    @staticmethod
-    def _park_browser_panel_window() -> None:
-        """Take charge of a browser panel window the previous app run left behind."""
-        from dodaios.ui.browser_embed import park_left_over_window  # noqa: PLC0415
-
-        threading.Thread(
-            target=park_left_over_window, name="browser-panel-park", daemon=True,
-        ).start()
 
     @staticmethod
     def _register_native_drop(window: Any) -> None:
@@ -5114,7 +5066,6 @@ class DesktopApp:
         are released. Explicit Quit always overrides the background preference.
         """
         self._main_window_closing = True
-        self._release_browser_panel(self._window)
         if not self._detached_windows and not self._background_keeps_running():
             self._user_requested_quit = True
             self._begin_quit_from_close()
@@ -5362,10 +5313,6 @@ class DesktopApp:
         from dodaios.ui.electron_host import shutdown_electron_host  # noqa: PLC0415
 
         shutdown_electron_host(self)
-        if sys.platform == "win32":
-            from dodaios.ui.browser_embed import shutdown_embed
-
-            shutdown_embed()
         self._destroy_background_keeper()
 
         # A shutting-down backend fails every health probe by design; without

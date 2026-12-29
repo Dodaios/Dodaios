@@ -130,7 +130,6 @@
     "tests/unit/platform/test_permissions.py": 1,
     "tests/unit/plugins/stt/test_transcript_filter_parity.py": 1,
     "tests/unit/plugins/tool/test_navigate.py": 1,
-    "tests/unit/realtime/test_dictionary_applies_in_realtime.py": 1,
     "tests/unit/scripts/test_health_report.py": 1,
     "tests/unit/self_build/test_self_build_code.py": 1,
     "tests/unit/self_change/test_registry.py": 6,

@@ -31,9 +31,7 @@ import { TileSectionContext } from "@/components/layout/tiling/tileSection";
 import type { AgenticIdeViewProps } from "@/views/AgenticIdeView";
 // The default section is the one view that must be on screen the moment React
 // mounts, so it stays statically linked into the entry chunk. Every other view
-// is code-split below. `ChatsSurface` picks the mission deck or the classic
-// chat view from the stored preference — both travel in the entry chunk because
-// either one can be the very first thing painted.
+// is code-split below.
 import { ChatsSurface } from "@/views/ChatsSurface";
 
 /**

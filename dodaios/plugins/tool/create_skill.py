@@ -8,9 +8,7 @@ The brain had NO way to write a skill — the only live authoring path was the
 UI dialog (``POST /api/skills/creator/*``) and, indirectly, ``jarvisctl skills
 draft`` + ``jarvisctl skills commit`` with JSON piped between them. The model
 spent three tool rounds reading ``jarvisctl --help`` and the turn timed out.
-The router tool documented as "deliberately unreachable" since 2026-07-25
-(``dodaios/brain/tools/skill_authoring.py``) was unreachable because it needed
-a worker runner the entry-point loader could not supply. This tool needs
+This tool needs
 nothing the loader cannot give: it resolves the live registry and the live
 brain lazily at execute time (the wiki-ingest / spawn-worker resolver pattern).
 

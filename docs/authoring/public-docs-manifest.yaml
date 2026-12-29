@@ -106,7 +106,7 @@ pages:
     diataxis: tutorial
     summary: "Send a first message, dictate a draft, add a file, and find earlier conversations again."
     authoritative_sources:
-      - dodaios/ui/web/frontend/src/views/ChatsView.tsx
+      - dodaios/ui/web/frontend/src/views/ChatsSurface.tsx
       - dodaios/ui/web/chats_routes.py
       - dodaios/state/chat_store.py
       - dodaios/ui/web/frontend/src/lib/chatsApi.ts
@@ -148,7 +148,7 @@ pages:
     diataxis: howto
     summary: "Talk to your assistant in one lasting conversation, add files, dictate, and find earlier chats again."
     authoritative_sources:
-      - dodaios/ui/web/frontend/src/views/ChatsView.tsx
+      - dodaios/ui/web/frontend/src/views/ChatsSurface.tsx
       - dodaios/ui/web/chats_routes.py
       - dodaios/channels/chat_bridge.py
       - dodaios/state/chat_store.py
@@ -390,7 +390,7 @@ pages:
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/SettingsView.tsx
       - dodaios/ui/web/frontend/src/views/settings/AppSettingsGroup.tsx
-      - dodaios/ui/web/frontend/src/views/settings/OverlayTaskbarGroup.tsx
+      - dodaios/ui/overlay_styles.py
       - dodaios/ui/web/frontend/src/views/settings/KeyboardMap.tsx
       - dodaios/ui/web/settings_routes.py
     related:
@@ -413,7 +413,6 @@ pages:
       - dodaios/brain/agent_instructions.py
       - dodaios/brain/persona_loader.py
       - dodaios/brain/DODAIOS_PERSONA.md
-      - dodaios/ui/web/frontend/src/views/settings/SystemPromptGroup.tsx
     related:
       - chats
       - profile-and-contacts
@@ -520,7 +519,6 @@ pages:
       - dodaios/ui/web/frontend/src/views/BoardView.tsx
       - dodaios/ui/web/board_routes.py
       - dodaios/board/aggregator.py
-      - dodaios/board/sync.py
       - docs/dodaios-board/ARCHITECTURE.md
     related:
       - profile-and-contacts

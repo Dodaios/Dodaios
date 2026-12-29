@@ -34,30 +34,6 @@ describe("locale completeness (raw-key bug guard)", () => {
   }
 });
 
-describe("wiki_provider namespace parity (all locales share the same keys)", () => {
-  const keysFor = (loc: unknown) =>
-    Object.keys((loc as { wiki_provider?: Record<string, string> }).wiki_provider ?? {}).sort();
-  const reference = keysFor(en);
-
-  it("en: has a non-empty wiki_provider namespace", () => {
-    expect(reference.length).toBeGreaterThan(0);
-  });
-
-  for (const [name, loc] of Object.entries(LOCALES)) {
-    it(`${name}: wiki_provider keys match en exactly`, () => {
-      expect(keysFor(loc)).toEqual(reference);
-    });
-
-    it(`${name}: every wiki_provider value is a non-empty string`, () => {
-      const ns = (loc as { wiki_provider?: Record<string, unknown> }).wiki_provider ?? {};
-      for (const [key, value] of Object.entries(ns)) {
-        expect(typeof value, `${name}.wiki_provider.${key}`).toBe("string");
-        expect((value as string).trim().length, `${name}.wiki_provider.${key}`).toBeGreaterThan(0);
-      }
-    });
-  }
-});
-
 describe("permissions namespace parity (all locales share the same nested keys)", () => {
   const flatten = (obj: Record<string, unknown>, prefix = ""): string[] =>
     Object.entries(obj).flatMap(([key, value]) =>

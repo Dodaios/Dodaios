@@ -30,7 +30,7 @@ class TestReach:
         # the reach now spans the whole schema, not a curated subset.
         paths = _paths(introspect_mutable_specs())
         assert "brain.plausibility.confidence_threshold" in paths
-        assert "brain.policy.prompt_cache_heartbeat_seconds" in paths
+        assert "brain.policy.use_routing_model_for_intent" in paths
 
     def test_top_level_primitive_field_is_mutable(self) -> None:
         paths = _paths(introspect_mutable_specs())
@@ -110,7 +110,7 @@ class TestSpecShape:
         # A field with no override gets the safe, honest "restart to be sure".
         spec = next(
             s for s in introspect_mutable_specs()
-            if s.path == "brain.policy.prompt_cache_heartbeat_seconds"
+            if s.path == "brain.policy.use_routing_model_for_intent"
         )
         assert spec.needs_restart is True
 
