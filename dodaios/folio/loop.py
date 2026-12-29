@@ -278,8 +278,10 @@ class Folio:
 
     def _give_up(self, project: Project, stamp: int) -> bool:
         """Blocking: a project that is gone or switched off fills no window any more, so its
-        open goals end as given up. True when one did."""
-        if not self.store.goals(project.key, states=("open",), limit=1):
+        open goals end as given up and the goals that wait for the seal are dropped. True
+        when one did."""
+        busy = self.store.goals(project.key, states=("open",), limit=1)
+        if not busy and not goals.waiting(self.store, project.key, stamp):
             return False
         runs, proposals = self._facts(project.key)
         code = "project_gone" if project.gone else "project_off"

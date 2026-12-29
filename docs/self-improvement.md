@@ -43,8 +43,9 @@ the registry refuses any self-change that touches them, and also one that
 touches what the kernel reads its evidence through (`EVIDENCE_PATHS` in
 `dodaios/self_change/surfaces.py`: the chat event store, the judge from
 another model family, the skill replay, the seat that may be asked, the CI
-workflows, the metrics Folio's goals are measured with). A learner proposes;
-only the kernel decides.
+workflows, what Folio's goals are measured with: the metric registry and the
+modules a goal is counted and judged through). A learner proposes; only the
+kernel decides.
 
 No person approves anything. A change that the gate cannot measure stays a
 candidate and is never applied. The person keeps three controls: stop, undo, and

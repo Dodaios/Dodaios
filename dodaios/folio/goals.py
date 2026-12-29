@@ -58,16 +58,23 @@ are three fixed sentences (:data:`FIXED`). A fourth kind, ``composed``, is any
 other sentence: one small model call may write up to :data:`MAX_COMPOSED` of
 them when a seat is free (:func:`compose_step`), and Python checks each before it
 counts (:func:`refusal`): a known subject, a registered metric, a target the
-baseline allows, a window within limits, and no duplicate. A composed goal opens
-by itself in modes 2 and 3 and waits for the person's seal in mode 1; while it
-waits it takes one of the :data:`MAX_OPEN` places, against the fixed rules too.
-Every step on a project's goals holds one lock per ``folio.db`` (:func:`_step`) from
-its first read to its last write, so two steps in two threads never take one place.
+baseline allows, a window within limits, and no duplicate: no goal on the same
+subject and metric is open or waits, ended within :data:`DUPLICATE_MS`, or was
+turned down by the person ("Not this one", :func:`discard`) within as long. A
+composed goal opens by itself in modes 2 and 3 and waits for the person's seal in
+mode 1; while it waits it takes one of the :data:`MAX_OPEN` places, against the
+fixed rules too. The fixed rules open nothing on a subject and metric an open or
+waiting goal already holds, so no two goals are the same bet at once. Every step
+on a project's goals holds one lock per ``folio.db`` (:func:`_step`) from its first
+read to its last write, so two steps in two threads never take one place.
 
-What a goal is measured with (:mod:`.metrics`, :func:`measure`) is fixed in the
-kernel. A goal only names a metric; nothing it holds can change how the metric
-is counted, and no subject of the grammar is the assistant's own permissions,
-budgets, modes or accounts.
+What a goal is measured with is kernel code: the registry (:mod:`.metrics`)
+counts each metric, and this file, :mod:`.record`, :mod:`.capability` and
+:mod:`.store` choose which runs and proposals a goal counts, judge it and keep
+what it is judged against (``EVIDENCE_PATHS`` in ``dodaios/self_change/surfaces.py``):
+no self-change can edit them. A goal only names a metric; nothing it holds can
+change how the metric is counted, and no subject of the grammar is the
+assistant's own permissions, budgets, modes or accounts.
 
 What a goal changes: nothing by itself. It is a measurement Folio commits to
 before the runs happen; what it learns from goes into the lessons and into the
@@ -90,7 +97,7 @@ from loguru import logger
 from dodaios.core.trigger_context import CapacityDeferred
 
 from . import capability, metrics, record
-from .store import FolioStore, Goal, Project, Proposal, Run, new_id
+from .store import GOAL_ENDS, FolioStore, Goal, Project, Proposal, Run, new_id
 
 MAX_OPEN: Final[int] = 2
 SOURCE_LOOK: Final[int] = 4
@@ -165,6 +172,8 @@ SHOWN: Final[int] = 12
 #: slowest.
 IDLE_WINDOWS: Final[int] = 40
 _META_WAITING: Final[str] = "goals.waiting."
+#: The composed goals the person turned down ("Not this one"), kept for DUPLICATE_MS.
+_META_TURNED_DOWN: Final[str] = "goals.turned_down."
 _META_COMPOSED: Final[str] = "goals.composed."
 #: One lock per ``folio.db`` for the steps on its goals (:func:`_step`).
 _STEPS: Final[weakref.WeakKeyDictionary[FolioStore, threading.RLock]] = weakref.WeakKeyDictionary()
@@ -178,8 +187,8 @@ def _step(store: FolioStore) -> threading.RLock:
     decide what they write from the open goals and the goals that wait for the seal, and
     they run in different threads (the learning pass, the person's seal, the composing
     step); without it two of them could both see the same free place, or one could write
-    back a waiting list another had just changed. Reentrant; taken before any lock of the
-    store, never while one is held."""
+    back a waiting list another had just changed or emptied. Reentrant; taken before any
+    lock of the store, never while one is held."""
     with _STEPS_GUARD:
         lock = _STEPS.get(store)
         if lock is None:
@@ -593,19 +602,22 @@ def _open_wanted(
     after: int,
     now: int,
     *,
-    waits: int,
+    drafts: Sequence[Sentence],
 ) -> bool:
     """Open what the record asks for, up to :data:`MAX_OPEN` goals open or waiting for the
-    seal. ``waits``: how many composed goals wait; each holds its place against the fixed
-    rules too, so the person's seal never finds it taken. A new level goal takes the place
-    of the level goals in ``replaced``, which end as superseded by it. True when a goal was
-    opened."""
+    seal. ``drafts``: the composed goals that wait; each holds its place, and its subject and
+    metric, against the fixed rules too, so the person's seal never finds either taken. No
+    goal opens on a subject and metric an open goal holds, a composed one included: one bet
+    is counted, judged and taught from once. A new level goal takes the place of the level
+    goals in ``replaced``, which end as superseded by it. True when a goal was opened."""
     changed = False
+    waits = len(drafts)
     taken = {_key(goal) for goal in still_open}
+    bets = {sentence_of(goal).key() for goal in still_open} | {said.key() for said in drafts}
     for goal in wanted:
         if len(still_open) + waits >= MAX_OPEN:
             break
-        if _key(goal) in taken:
+        if _key(goal) in taken or sentence_of(goal).key() in bets:
             continue
         goal.after_ms, goal.opened_ms = after, now
         old = replaced if goal.kind == "level" else []
@@ -616,6 +628,7 @@ def _open_wanted(
             store.settle_goal(gone, "superseded", gone.result, now, reason=why)
         still_open.append(opened)
         taken.add(_key(goal))
+        bets.add(sentence_of(goal).key())
         changed = True
     return changed
 
@@ -668,8 +681,8 @@ def review(
         # Only what ends after this moment counts for a new goal, never what led to it.
         newest = max([now, *(r.updated_ms for r in runs), *(p.updated_ms for p in proposals)])
         wanted = _wanted(project, runs, proposals)
-        waits = len(waiting(store, project, now))
-        opened = _open_wanted(store, wanted, still_open, replaced, newest, now, waits=waits)
+        drafts = _sentences(waiting(store, project, now))
+        opened = _open_wanted(store, wanted, still_open, replaced, newest, now, drafts=drafts)
         return opened or changed
 
 
@@ -684,14 +697,19 @@ def give_up(
     """End every open goal of a project whose windows can no longer be filled.
 
     ``code`` says why (``project_off``, ``project_gone``). Each goal keeps the numbers it
-    had got to; none leaves a lesson. True when a goal ended.
+    had got to; none leaves a lesson. The composed goals that wait for the seal are dropped
+    too: set now, none could be filled either. The person did not turn them down, so they
+    are not remembered as such. True when a goal ended or one that waited was dropped.
     """
     with _step(store):
         found = store.goals(project, states=("open",))
         for goal in found:
             ended = _end(goal, runs, proposals)
             store.settle_goal(goal, "given_up", ended, now, reason={"code": code})
-        return bool(found)
+        drafts = waiting(store, project, now)
+        if drafts:
+            _keep_waiting(store, project, [])
+        return bool(found or drafts)
 
 
 # ------------------------------------------------------------------ composed goals
@@ -810,14 +828,18 @@ def _unworthy(said: Sentence, runs: list[Run], proposals: list[Proposal]) -> dic
 
 
 def _duplicate(
-    said: Sentence, taken: Sequence[Sentence], ended: Sequence[Goal], now: int
+    said: Sentence, taken: Sequence[Sentence], ended: Sequence[Goal], refused: Sequence[Sentence]
 ) -> dict[str, Any] | None:
-    """A goal on the same subject and metric is open, waits, or ended within DUPLICATE_MS."""
+    """A goal on the same subject and metric is open or waits (``taken``), ended within
+    DUPLICATE_MS (``ended``, :func:`_ended`), or the person turned it down within as long
+    (``refused``, :func:`turned_down`)."""
     if any(other.key() == said.key() for other in taken):
         return {"code": "duplicate", "of": "open"}
     for goal in ended:
-        if sentence_of(goal).key() == said.key() and now - goal.settled_ms < DUPLICATE_MS:
+        if sentence_of(goal).key() == said.key():
             return {"code": "duplicate", "of": goal.id}
+    if any(other.key() == said.key() for other in refused):
+        return {"code": "duplicate", "of": "turned_down"}
     return None
 
 
@@ -829,21 +851,22 @@ def refusal(
     taken: Sequence[Sentence],
     ended: Sequence[Goal],
     room: int,
-    now: int,
+    refused: Sequence[Sentence] = (),
 ) -> dict[str, Any] | None:
     """Why a composed sentence may not become a goal; ``None`` when it may.
 
     ``taken``: the sentences of the open goals and of those that wait for the seal.
-    ``ended``: the goals that ended. ``room``: how many more goals may be open. The reason
-    is ``{"code", ...}`` with the numbers behind it: first a free place, then the grammar
-    (:func:`_malformed`), the minimal criterion (:func:`_unworthy`) and duplicates.
+    ``ended``: the goals that ended within DUPLICATE_MS. ``refused``: the sentences the
+    person turned down within as long. ``room``: how many more goals may be open. The
+    reason is ``{"code", ...}`` with the numbers behind it: first a free place, then the
+    grammar (:func:`_malformed`), the minimal criterion (:func:`_unworthy`) and duplicates.
     """
     if room <= 0:
         return {"code": "full", "open": MAX_OPEN}
     return (
         _malformed(said, runs, proposals)
         or _unworthy(said, runs, proposals)
-        or _duplicate(said, taken, ended, now)
+        or _duplicate(said, taken, ended, refused)
     )
 
 
@@ -878,14 +901,14 @@ def _open_composed(
     return store.open_goal(goal)
 
 
-def waiting(store: FolioStore, project: str, now: int) -> list[dict[str, Any]]:
-    """The composed goals that wait for the person's seal (mode 1), the oldest first:
-    ``[{"id", "sentence", "at_ms"}]``. One older than :data:`WAIT_MS` is no longer offered."""
-    raw = store.meta(_META_WAITING + project, "[]") or "[]"
+def _kept(store: FolioStore, key: str, now: int, within: int) -> list[dict[str, Any]]:
+    """The sentences kept under one ``meta`` key, ``[{"sentence", "at_ms", ...}]``, the
+    oldest first; one older than ``within`` is left out."""
+    raw = store.meta(key, "[]") or "[]"
     try:
         found = json.loads(raw)
     except ValueError:
-        logger.warning("folio: the goals waiting for the seal in {} could not be read", project)
+        logger.warning("folio: the goals kept as {} could not be read", key)
         return []
     if not isinstance(found, list):
         return []
@@ -894,26 +917,46 @@ def waiting(store: FolioStore, project: str, now: int) -> list[dict[str, Any]]:
         for item in found
         if isinstance(item, dict)
         and parse(item.get("sentence")) is not None
-        and now - int(item.get("at_ms") or 0) < WAIT_MS
+        and now - int(item.get("at_ms") or 0) < within
     ]
+
+
+def waiting(store: FolioStore, project: str, now: int) -> list[dict[str, Any]]:
+    """The composed goals that wait for the person's seal (mode 1), the oldest first:
+    ``[{"id", "sentence", "at_ms"}]``. One older than :data:`WAIT_MS` is no longer offered."""
+    return _kept(store, _META_WAITING + project, now, WAIT_MS)
+
+
+def turned_down(store: FolioStore, project: str, now: int) -> list[dict[str, Any]]:
+    """The composed goals the person turned down ("Not this one") within DUPLICATE_MS, the
+    oldest first: ``[{"sentence", "at_ms"}]``. Each is a duplicate for as long."""
+    return _kept(store, _META_TURNED_DOWN + project, now, DUPLICATE_MS)
+
+
+def _sentences(items: Sequence[dict[str, Any]]) -> list[Sentence]:
+    return [said for item in items if (said := parse(item.get("sentence"))) is not None]
 
 
 def _keep_waiting(store: FolioStore, project: str, items: list[dict[str, Any]]) -> None:
     store.set_meta(_META_WAITING + project, json.dumps(items))
 
 
+def _ended(store: FolioStore, project: str, now: int) -> list[Goal]:
+    """The goals that ended within DUPLICATE_MS, however long before they were opened."""
+    return store.goals(project, states=GOAL_ENDS, settled_after=now - DUPLICATE_MS)
+
+
 def _room(
     store: FolioStore, project: str, now: int, *, leave: str = ""
-) -> tuple[int, list[Sentence], list[Goal]]:
+) -> tuple[int, list[Sentence], list[Goal], list[Sentence]]:
     """How many more goals may be open, the sentences already taken (open or waiting, less
-    the waiting one ``leave``), and the goals that ended."""
-    found = store.goals(project, limit=60)
-    open_goals = [goal for goal in found if goal.state == "open"]
+    the waiting one ``leave``), the goals that ended within DUPLICATE_MS, and the sentences
+    the person turned down within as long. Every open goal counts, however old."""
+    open_goals = store.goals(project, states=("open",))
     drafts = [item for item in waiting(store, project, now) if item.get("id") != leave]
-    taken = [sentence_of(goal) for goal in open_goals]
-    taken += [said for item in drafts if (said := parse(item.get("sentence"))) is not None]
-    ended = [goal for goal in found if goal.state != "open"]
-    return MAX_OPEN - len(open_goals) - len(drafts), taken, ended
+    taken = [sentence_of(goal) for goal in open_goals] + _sentences(drafts)
+    refused = _sentences(turned_down(store, project, now))
+    return MAX_OPEN - len(open_goals) - len(drafts), taken, _ended(store, project, now), refused
 
 
 def offer(
@@ -933,8 +976,10 @@ def offer(
     ``{"state": "refused", "reason"}``.
     """
     with _step(store):
-        room, taken, ended = _room(store, project, now)
-        reason = refusal(said, runs, proposals, taken=taken, ended=ended, room=room, now=now)
+        room, taken, ended, refused = _room(store, project, now)
+        reason = refusal(
+            said, runs, proposals, taken=taken, ended=ended, room=room, refused=refused
+        )
         if reason is not None:
             return {"state": "refused", "reason": reason}
         if mode <= 1:
@@ -961,8 +1006,10 @@ def seal(
         said = parse(item.get("sentence")) if item is not None else None
         if said is None:
             return {"state": "refused", "reason": {"code": "not_waiting"}}
-        room, taken, ended = _room(store, project, now, leave=item_id)
-        reason = refusal(said, runs, proposals, taken=taken, ended=ended, room=room, now=now)
+        room, taken, ended, refused = _room(store, project, now, leave=item_id)
+        reason = refusal(
+            said, runs, proposals, taken=taken, ended=ended, room=room, refused=refused
+        )
         if reason is not None:
             return {"state": "refused", "reason": reason}
         goal = _open_composed(store, project, said, runs, proposals, now)
@@ -971,22 +1018,55 @@ def seal(
 
 
 def discard(store: FolioStore, project: str, item_id: str, now: int) -> bool:
-    """The person does not want a composed goal that waits. True when one was dropped."""
+    """The person does not want a composed goal that waits ("Not this one"). It is dropped
+    and remembered as turned down: for DUPLICATE_MS no goal on its subject and metric is
+    composed again (:func:`turned_down`), and the model is told so. True when one was
+    dropped."""
     with _step(store):
         drafts = waiting(store, project, now)
         kept = [d for d in drafts if d.get("id") != item_id]
         _keep_waiting(store, project, kept)
-        return len(kept) != len(drafts)
+        gone = [{"sentence": d["sentence"], "at_ms": now} for d in drafts if d not in kept]
+        if gone:
+            refused = [*turned_down(store, project, now), *gone]
+            store.set_meta(_META_TURNED_DOWN + project, json.dumps(refused))
+        return bool(gone)
+
+
+def _listed(
+    store: FolioStore,
+    project: str,
+    now: int,
+    open_goals: list[Goal],
+    drafts: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """The subjects and metrics a composed goal may not take, as the model is shown them:
+    each sentence with its ``state``, ``open``, ``waiting``, ``turned_down`` (the person's
+    "Not this one") or how it ended within DUPLICATE_MS. One per subject and metric, at most
+    :data:`SHOWN`."""
+    listed = [{**sentence_of(goal).to_json(), "state": "open"} for goal in open_goals]
+    listed += [{**dict(item["sentence"]), "state": "waiting"} for item in drafts]
+    refused = turned_down(store, project, now)
+    listed += [{**dict(item["sentence"]), "state": "turned_down"} for item in refused[::-1]]
+    listed += [{**sentence_of(g).to_json(), "state": g.state} for g in _ended(store, project, now)]
+    seen: set[tuple[Any, Any, Any]] = set()
+    shown: list[dict[str, Any]] = []
+    for item in listed:
+        key = (item.get("subject"), item.get("of"), item.get("metric"))
+        if key not in seen:
+            seen.add(key)
+            shown.append(item)
+    return shown[:SHOWN]
 
 
 def _shown(
     runs: list[Run],
     proposals: list[Proposal],
-    goals_now: list[Goal],
-    drafts: list[dict[str, Any]],
+    listed: list[dict[str, Any]],
     room: int,
 ) -> dict[str, Any]:
-    """What the composing model sees: the registry and the record in counts, nothing else."""
+    """What the composing model sees: the registry and the record in counts, nothing else.
+    ``listed``: the subjects and metrics already taken (:func:`_listed`)."""
     found = record.cells(runs, {p.id: p for p in proposals})
     cells = sorted(found.values(), key=lambda cell: -cell.settled)[:SHOWN]
     folders: dict[str, int] = {}
@@ -995,8 +1075,6 @@ def _shown(
             folders[folder] = folders.get(folder, 0) + 1
     busiest = sorted(folders.items(), key=lambda item: (-item[1], item[0]))[:SHOWN]
     sources = [s for s in record.sources(proposals, {}) if s["source"] in record.OWN_SOURCES]
-    listed = [{**sentence_of(g).to_json(), "state": g.state} for g in goals_now[:SHOWN]]
-    listed += [{**dict(d["sentence"]), "state": "waiting"} for d in drafts]
     return {
         "subjects": list(SUBJECTS),
         "metrics": metrics.describe(),
@@ -1046,13 +1124,13 @@ async def compose_step(
     if last.isdigit() and now - int(last) < COMPOSE_EVERY_MS:
         return 0
     runs, proposals = await asyncio.to_thread(facts, key)
-    goals_now = store.goals(key, limit=60)
+    open_goals = store.goals(key, states=("open",))
     drafts = waiting(store, key, now)
-    open_now = sum(1 for goal in goals_now if goal.state == "open")
+    open_now = len(open_goals)
     room = min(MAX_COMPOSED, MAX_OPEN - open_now - len(drafts))
     if room <= 0 or len(record.settled(runs)) < COMPOSE_FROM:
         return 0
-    data = _shown(runs, proposals, goals_now, drafts, room)
+    data = _shown(runs, proposals, _listed(store, key, now, open_goals, drafts), room)
     instruction = _INSTRUCTION.format(room=room, low=SPAN_MIN, high=SPAN_MAX)
     try:
         answer = await ask(instruction, data)
@@ -1130,8 +1208,10 @@ def to_json(
 def page(
     store: FolioStore, project: str, runs: list[Run], proposals: list[Proposal]
 ) -> list[dict[str, Any]]:
-    """The project's goals for the page: the open ones first, then the newest settled."""
-    found = store.goals(project, limit=60)
+    """The project's goals for the page: the open ones first, however long ago they opened,
+    then the newest settled."""
+    found = store.goals(project, states=("open",))
+    found += store.goals(project, states=GOAL_ENDS, limit=60)
     found.sort(key=lambda g: (g.state != "open", -(g.settled_ms or g.opened_ms)))
     shown: list[dict[str, Any]] = []
     for goal in found[:PAGE_GOALS]:

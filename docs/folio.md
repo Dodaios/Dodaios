@@ -425,7 +425,10 @@ per project:
 A goal holds its metric, its target, the numbers it started from and a
 window counted in runs or proposals. Only what ends after the goal was opened
 counts. When more goals are asked for than two, the level goal comes first,
-then the sources, then the follow-up orders.
+then the sources, then the follow-up orders. A rule opens no goal on a subject
+and metric that an open goal, or a composed goal that waits for the person,
+already holds (see "Goals Folio composes" below): one bet is counted, judged
+and taught from once.
 
 **Every goal is a sentence** of one grammar:
 `<subject, metric, direction, target, window, guardrails>`.
@@ -467,7 +470,11 @@ direction, a shape (a count or a median) and the guardrails it implies:
 (`dodaios/self_change/surfaces.py`, `EVIDENCE_PATHS`): Folio composes goals,
 never its yardstick, and no change the assistant makes to itself can reach the
 file. It imports no other Folio module, so nothing outside it moves how a
-metric is counted.
+metric is counted. The modules a goal is counted and judged through are kernel
+paths too: `goals.py` (which runs and proposals a goal counts, `measure`,
+`guard`, `met`), `record.py` and `capability.py` (what a settled run, a decided
+proposal and a run at a level are) and `store.py` (what a goal is judged
+against, and the refusal to write a target again).
 
 **A goal is a bet.** From the moment it opens it also holds the four fields
 below. They are written once. Neither they nor the target can be written
@@ -504,7 +511,7 @@ written again.
 | `met` | the window is full, the target was reached and no guardrail fell | `target_met` | no |
 | `met_at_a_cost` | the window is full and the target was reached, but a guardrail fell | `guardrail_fell`, with `guardrails`: the metrics that fell | no |
 | `missed` | the window is full and the target was not reached | `target_missed` | yes |
-| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), the source is no longer one Folio answers for (`source_off`), or a composed goal's subject gets too little of the work (`subject_idle`: since it opened the project's own runs, or decided proposals, would have filled its window 40 times over, `IDLE_WINDOWS`, and its own window is still not full; with `project`, how many of those ended, and `counted`, how many the goal counted) | as named | no |
+| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`) or the project is gone from the library (`project_gone`), and then the composed goals that wait for the seal are dropped too; the source is no longer one Folio answers for (`source_off`), or a composed goal's subject gets too little of the work (`subject_idle`: since it opened the project's own runs, or decided proposals, would have filled its window 40 times over, `IDLE_WINDOWS`, and its own window is still not full; with `project`, how many of those ended, and `counted`, how many the goal counted) | as named | no |
 | `superseded` | another goal replaced it: the project fell below the level the goal counts, so the goal for the level it is at now took its place | `level_fell`, with `by`: the id of the new goal | no |
 
 `given_up` and `superseded` leave no lesson: nothing was measured to the end.
@@ -512,9 +519,9 @@ A project that is only inactive for a while keeps its goals open; a composed
 goal on a folder or cell the work has moved away from does not hold one of the
 2 places for good.
 
-What a goal is measured with is the registry (`metrics.py`); `goals.py` only
-picks what it counts (`measure`, `guard`). A goal names a metric and nothing
-more; no field of a goal changes how the metric is counted.
+What a goal is measured with is the registry (`metrics.py`); `goals.py` picks
+what it counts (`measure`, `guard`), and both are kernel code. A goal names a
+metric and nothing more; no field of a goal changes how the metric is counted.
 
 #### Goals Folio composes
 
@@ -525,9 +532,12 @@ call goes through the seat research uses: a subscription or a local model,
 never a paid key. When no seat is free the call defers: nothing is composed,
 nothing fails, and the next pass may try again. A project is asked at most once
 a day (`COMPOSE_EVERY_MS`), only with 10 settled runs or more (`COMPOSE_FROM`),
-and only while fewer than 2 goals are open or wait (`MAX_OPEN`). The model sees
-the registry, the subjects, and the record in counts (the cells, the sources,
-the busiest folders, the goals there are); nothing about the assistant itself.
+and only while fewer than 2 goals are open or wait (`MAX_OPEN`); every open
+goal counts, however long ago it opened. The model sees the registry, the
+subjects, and the record in counts (the cells, the sources, the busiest
+folders); nothing about the assistant itself. It is also told each subject and
+metric it may not take, once, with why: a goal on it is open, waits, was
+turned down by the person, or ended within the last 14 days.
 
 Python checks every sentence before it counts, and refuses it with a reason
 code and the numbers behind it:
@@ -544,7 +554,7 @@ code and the numbers behind it:
 | `too_few` | fewer than a window of runs or proposals has ended to count the baseline from |
 | `already_met` | the baseline, the last window before now, already reaches the target |
 | `out_of_reach` | the target lies further from the baseline than the band allows: for a count 2 of every 5 of the window (`BAND`), at least 1; for a median half the baseline rounded up (`MEDIAN_BAND`), at least 1. Whatever the band, no target is below 0 (no count and no median is) and a count target is never above the window: such a goal could never be met |
-| `duplicate` | a goal with the same subject and metric is open or waits, or ended less than 14 days ago (`DUPLICATE_MS`) |
+| `duplicate` | a goal with the same subject and metric is open or waits (`of`: `open`), ended less than 14 days ago (`DUPLICATE_MS`; `of`: its id, however long ago it opened), or the person turned it down with "Not this one" less than 14 days ago (`of`: `turned_down`) |
 
 `already_met` and `out_of_reach` are the minimal criterion: a goal is worth
 setting only if it is not already reached and not out of reach. A composed goal
@@ -559,14 +569,19 @@ at least 4."
 In mode 1 a composed goal waits for the person's seal instead, marked as
 composed. It waits 14 days at most (`WAIT_MS`) and, while it waits, takes one
 of the 2 places, against the fixed rules too: they open nothing into a place a
-waiting goal holds, so at most 2 goals are open or wait at any time and the
-person's "Set this goal" never finds its place taken. Setting it checks it
-again against the record as it is then; a refusal leaves it waiting and says
-why. In modes 2 and 3 it opens at once. The learning pass, the composing step
-and the person's seal or discard run in different threads; each step on a
-project's goals holds one lock per `folio.db` from its first read to its last
-write, so two of them never take the same place or write back a list of waiting
-goals the other has just changed.
+waiting goal holds, nor on its subject and metric, so at most 2 goals are open
+or wait at any time and the person's "Set this goal" never finds its place or
+its bet taken. Setting it checks it again against the record as it is then; a
+refusal leaves it waiting and says why. "Not this one" drops it and remembers
+it for 14 days: until then the same subject and metric is a duplicate, and the
+model is told the person turned it down, so it does not wait under "Needs you"
+again the next day. A project switched off or gone drops what waits with its
+open goals; that is not remembered as turned down. In modes 2 and 3 a composed
+goal opens at once. The learning pass, the composing step and the person's
+seal or discard run in different threads; each step on a project's goals
+(`review`, `give_up`, `offer`, `seal`, `discard`) holds one lock per `folio.db`
+from its first read to its last write, so two of them never take the same
+place or write back a list of waiting goals the other has just changed.
 `GET /api/folio` lists what waits as `waiting_goals`
 (`[{"id", "project", "sentence", "at_ms"}]`); every goal carries `metric` and
 the registry's `direction`. The person sets one with

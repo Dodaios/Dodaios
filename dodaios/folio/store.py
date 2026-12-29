@@ -1140,9 +1140,14 @@ class FolioStore:
         )
 
     def goals(
-        self, project: str = "", *, states: tuple[str, ...] = (), limit: int = 200
+        self,
+        project: str = "",
+        *,
+        states: tuple[str, ...] = (),
+        limit: int = 200,
+        settled_after: int | None = None,
     ) -> list[Goal]:
-        """Goals, the newest first."""
+        """Goals, the newest first. ``settled_after``: only those that ended after it."""
         where: list[str] = []
         args: list[Any] = []
         if project:
@@ -1151,6 +1156,9 @@ class FolioStore:
         if states:
             where.append(f"state IN ({', '.join('?' for _ in states)})")
             args.extend(states)
+        if settled_after is not None:
+            where.append("state != 'open' AND settled_ms > ?")
+            args.append(int(settled_after))
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
