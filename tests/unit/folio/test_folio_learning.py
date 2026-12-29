@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import math
 from collections import Counter
 from pathlib import Path
@@ -16,6 +15,7 @@ from dodaios.folio import capability, choice, goals, loop, record, scouts
 from dodaios.folio import store as store_mod
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 from dodaios.i18n import t
+from dodaios.i18n.locales import SUPPORTED_LOCALES
 from tests.unit.self_build.code_sandbox import git, sandbox
 
 from .test_folio_runs import only_run, ready
@@ -1029,8 +1029,8 @@ def test_the_journal_names_the_part_of_the_score_that_chose() -> None:
     picked = _pick([mastered, twin, flat, waited], now=now)
     assert picked.proposal.id == "b" and picked.reason == "learning_only"
 
-    # Every sentence is true of the choice it names, in every catalog, all fields filled.
-    catalogs = Path(__file__).resolve().parents[3] / "dodaios" / "i18n" / "locales"
+    # Every sentence is true of the choice it names, in every catalog, all fields filled
+    # (tests/unit/i18n checks that every catalog has the keys and placeholders of English).
     seen = {
         "learning_waited": _pick([rising, waited], now=now),
         "learning_weighed": _pick([rising, waited, longer], now=now),
@@ -1041,14 +1041,13 @@ def test_the_journal_names_the_part_of_the_score_that_chose() -> None:
         "learning": _pick([_ended("h", "ffcc", now=now), _ended("i", "cfcf", now=now)], now=now),
     }
     assert set(seen) == set(choice.LEARNING_REASONS)
+    english = {reason: t(f"folio.choice.{reason}", "en", **c.fields) for reason, c in seen.items()}
     for reason, chosen in seen.items():
         assert chosen.reason == reason
-        for lang in ("en", "de", "es", "pt"):
-            raw = json.loads((catalogs / f"{lang}.json").read_text(encoding="utf-8"))
-            assert reason in raw["folio"]["choice"], (lang, reason)
+        for lang in SUPPORTED_LOCALES:
             text = t(f"folio.choice.{reason}", lang, **chosen.fields)
             assert "{" not in text and str(chosen.fields["recent"]) in text, (lang, reason)
-    english = {reason: t(f"folio.choice.{reason}", "en", **c.fields) for reason, c in seen.items()}
+            assert lang == "en" or text != english[reason], f"{lang} reads English: {reason}"
     assert "waited the longest" in english["learning_waited"]
     assert "the fewest finished runs (4)" in english["learning_fewest"]
     assert "the only kind of work still being learned" in english["learning_only"]
