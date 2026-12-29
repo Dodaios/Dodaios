@@ -12,26 +12,34 @@
 <h3 align="center">अपने कोडिंग एजेंट्स को हाथ से संभालना बंद करें।</h3>
 
 <p align="center">
-  <strong>Dodaios</strong> सॉफ़्टवेयर डेवलपमेंट के लिए आपका ओपन-सोर्स पर्सनल AI एजेंट है।<br>
-  टेक्स्ट या वॉइस से बताएं कि आपको क्या चाहिए। यह प्रोजेक्ट के पुराने निर्णय निकालता है, आपके अपने प्लान, API कीज़ या लोकल मॉडल पर Claude Code, Codex, Cursor CLI और OpenCode के लिए रिपॉज़िटरी-आधारित ब्रीफ़ लिखता है, उन्हें समानांतर चलाता है और सारे नतीजे एक ही चैट में वापस लाता है।
+  <strong>Dodaios</strong> एक ओपन-सोर्स डेस्कटॉप ऐप (Windows, macOS, Linux) है जो आपके कोडिंग एजेंट्स के ऊपर एक पर्सनल असिस्टेंट देता है।<br>
+  टेक्स्ट या वॉइस से बताएं कि आपको क्या चाहिए। असिस्टेंट प्रोजेक्ट के पुराने निर्णय निकालता है, आपके अपने प्लान, API कीज़ या लोकल मॉडल पर Claude Code, Codex, Cursor CLI और OpenCode के लिए रिपॉज़िटरी-आधारित ब्रीफ़ लिखता है, उन्हें समानांतर चलाता है और नतीजे एक ही चैट में वापस लाता है।
 </p>
 
 <p align="center">
-  <a href="#इंस्टॉल"><strong>इंस्टॉल</strong></a> ·
-  <a href="https://github.com/Dodaios/Dodaios/releases/latest">डाउनलोड</a> ·
-  <a href="#dodaios-क्यों">Dodaios क्यों</a> ·
-  <a href="#डॉक्यूमेंटेशन">डॉक्यूमेंटेशन</a> ·
-  <a href="https://discord.gg/x7USduHxbc">Discord</a> ·
-  <a href="https://dodaios.ai/">वेबसाइट</a>
+  <a href="https://github.com/Dodaios/Dodaios/releases/latest"><img src="https://img.shields.io/github/v/release/Dodaios/Dodaios?style=flat-square&label=release&labelColor=0A0A0A&color=FAFAFA" alt="नवीनतम रिलीज़"></a>
+  <a href="https://github.com/Dodaios/Dodaios/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Dodaios/Dodaios?style=flat-square&label=license&labelColor=0A0A0A&color=FAFAFA" alt="Apache 2.0 लाइसेंस"></a>
+  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md"><img src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-FAFAFA?style=flat-square&labelColor=0A0A0A&color=FAFAFA" alt="Windows, macOS और Linux"></a>
+  <a href="https://discord.gg/x7USduHxbc"><img src="https://img.shields.io/badge/Discord-community-FAFAFA?style=flat-square&labelColor=0A0A0A&color=FAFAFA" alt="Discord समुदाय"></a>
 </p>
 
-![Dodaios डेस्कटॉप डेमो: असिस्टेंट Codex को दस रनर्स में स्पीड सेटिंग्स जांचने और Antigravity को इनलाइन रिप्लाई कोट्स जोड़ने का निर्देश देता है, फिर दोनों नतीजे उसी चैट में वापस लाता है।](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+<p align="center">
+  <a href="#इंस्टॉल"><strong>इंस्टॉल</strong></a> · <a href="https://github.com/Dodaios/Dodaios/releases/latest">डाउनलोड</a> · <a href="#dodaios-क्यों">Dodaios क्यों</a> · <a href="#डॉक्यूमेंटेशन">डॉक्यूमेंटेशन</a> · <a href="https://discord.gg/x7USduHxbc">Discord</a> · <a href="https://dodaios.ai/">वेबसाइट</a>
+</p>
 
 <p align="center">
-  <sub>Dodaios डेस्कटॉप ऐप में स्क्रिप्टेड वॉकथ्रू: एक ही असिस्टेंट दो कोडिंग टूल्स को अलग-अलग कार्य सौंपता है (दस रनर्स में स्पीड-मोड जांच और इनलाइन रिप्लाई कोट्स) और दोनों परिणाम एक ही चैट में वापस लाता है।</sub>
+  <sub><a href="https://github.com/Dodaios/Dodaios/blob/main/README.md">English</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md">简体中文</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md">Español</a> · <strong>हिन्दी</strong> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md">العربية</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md">Français</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md">বাংলা</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md">Português (Brasil)</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md">Русский</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md">Bahasa Indonesia</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md">日本語</a></sub>
+</p>
+
+![Dodaios डेस्कटॉप ऐप में स्क्रिप्टेड वॉकथ्रू: असिस्टेंट दस रनर्स में स्पीड मोड की जांच के लिए अलग ब्रांच पर GPT-6.3 Astra कोडिंग थ्रेड को रिपॉज़िटरी-आधारित ब्रीफ़ भेजता है, इनलाइन रिप्लाई कोट्स के लिए समानांतर Gemini 4 Neon एजेंट शुरू करता है और दोनों सारांश मुख्य चैट में वापस लाता है।](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+
+<p align="center">
+  <sub>Dodaios डेस्कटॉप ऐप में स्क्रिप्टेड वॉकथ्रू: एक असिस्टेंट दो समानांतर कोडिंग एजेंट्स (यहाँ GPT-6.3 Astra और Gemini 4 Neon) को अलग-अलग कार्य सौंपता है, तैयार ब्रीफ़ और टेस्ट रन देखने के लिए लाइव कोडिंग थ्रेड खोलता है और दोनों परिणाम मुख्य चैट में रिपोर्ट करता है।</sub>
 </p>
 
 ## इंस्टॉल
+
+केवल आधिकारिक स्रोत: github.com/Dodaios/Dodaios और dodaios.ai — Apache 2.0, मुफ़्त, कोई पेड टियर नहीं, कोई टोकन नहीं।
 
 **macOS / Linux**
 
@@ -45,9 +53,9 @@ curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/instal
 irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex
 ```
 
-**सीधे इंस्टॉलर:** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage)
+**सीधे इंस्टॉलर:** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage) · [Linux .deb (Releases)](https://github.com/Dodaios/Dodaios/releases/latest)
 
-[इंस्टॉलर सोर्स](https://github.com/Dodaios/Dodaios/tree/main/install) · [मैनुअल सेटअप](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [हेडलेस Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
+[इंस्टॉलर सोर्स](https://github.com/Dodaios/Dodaios/tree/main/install) · [मैनुअल सेटअप](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [डाउनलोड सत्यापित करें (`SHA256SUMS` और `gh attestation verify`)](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md#verify-a-download) · [हेडलेस Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
 
 अपने ऐप्लिकेशन मेनू से Dodaios खोलें या टर्मिनल से डेस्कटॉप ऐप लॉन्च करें:
 
@@ -55,7 +63,7 @@ irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 |
 dodaios
 ```
 
-इसके लिए 64-बिट [Windows, macOS (Xcode Command Line Tools के साथ), या glibc-आधारित Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md), Python 3.11–3.14 और Git आवश्यक हैं। Windows इंस्टॉलर अभी कोड-साइन नहीं हैं ([कोड-साइनिंग नीति](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md))।
+64-बिट [Windows, macOS, या glibc-आधारित Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md) का समर्थन करता है। Python 3.11–3.14 (और Windows पर MinGit) न होने पर इंस्टॉल स्क्रिप्ट अपने आप एक अलग कॉपी डाउनलोड कर लेती हैं; macOS डेस्कटॉप लॉन्चर के लिए Xcode Command Line Tools आवश्यक हैं। Windows इंस्टॉलर अभी कोड-साइन नहीं हैं ([कोड-साइनिंग नीति](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md))।
 
 ## Dodaios क्यों
 
@@ -83,7 +91,7 @@ Dodaios आपके कोडिंग टूल्स से एक स्त�
 
 1. अपने ऐप्लिकेशन मेनू से **Dodaios लॉन्च करें** या टर्मिनल में `dodaios` चलाएं।
 2. [प्रथम-रन सेटअप](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md) में **एक मॉडल और एक कोडिंग CLI जोड़ें**। API की जोड़ें, किसी मौजूदा CLI (`claude`, `codex`, आदि) में साइन इन करें, या लोकल Ollama मॉडल चुनें।
-3. **कोई विश्वसनीय रिपॉज़िटरी खोलें और उसे एक वास्तविक काम दें।** केवल-पढ़ने वाले पहले रन के लिए **Plan** मोड चुनें और असिस्टेंट से फ़ाइलें संपादित किए बिना किसी बग का पता लगाने या किसी ओपन ब्रांच की समीक्षा करने को कहें।
+3. **कोई विश्वसनीय रिपॉज़िटरी खोलें और उसे एक वास्तविक काम दें** — या अपना कोड जोड़े बिना जोखिम-मुक्त पहले अनुभव के लिए **Try safe playground repo** पर क्लिक करके **Dodaios Playground** लॉन्च करें, जो एक फ़ेल होने वाले टेस्ट के साथ वन-क्लिक ऑफ़लाइन सैंपल रिपॉज़िटरी है। किसी मौजूदा रिपॉज़िटरी पर केवल-पढ़ने वाले रन के लिए **Plan** मोड चुनें और असिस्टेंट से फ़ाइलें संपादित किए बिना किसी बग का पता लगाने या किसी ओपन ब्रांच की समीक्षा करने को कहें।
 
 ## जानने योग्य बातें
 
@@ -94,7 +102,7 @@ Dodaios आपके कोडिंग टूल्स से एक स्त�
 चैट, मेमोरी, दस्तावेज़/प्रेज़ेंटेशन/शीट्स/व्हाइटबोर्ड (नोड्स), रन रिकॉर्ड और सेटिंग्स आपके कंप्यूटर पर फ़ाइलों के रूप में रहते हैं ([लोकल डेटा और गोपनीयता](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md))। क्लाउड मॉडल, रिमोट ट्रांसक्रिप्शन और जुड़े हुए CLIs को केवल अनुरोध के अपने हिस्से के लिए आवश्यक संदर्भ मिलता है। वैकल्पिक Google, Slack और Figma साइन-इन प्रोजेक्ट की OAuth टोकन सेवा का उपयोग करते हैं। डाउनलोड किए गए Ollama मॉडल और लोकल स्पीच रिकग्निशन के साथ पूरी तरह ऑफ़लाइन इंफ़रेंस चलता है।
 
 **असिस्टेंट या कोडिंग CLI को कुछ नुकसानदेह करने से क्या रोकता है?**  
-नई चैट [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md) में शुरू होती हैं: संपादन, शेल कमांड और उच्च-जोखिम वाली कार्रवाइयाँ (पैसे, क्रेडेंशियल, स्थायी विलोपन, पहला संपर्क) आपकी मंज़ूरी का इंतज़ार करती हैं। 7.4.0 और उससे पहले के संस्करणों में वे **Bypass permissions** में शुरू होती थीं; वॉइस और बैकग्राउंड का काम अब भी इसी मोड का उपयोग करता है। वहाँ लगभग कुछ नहीं रुकता: फिर भी भुगतान, एडमिनिस्ट्रेटर कार्रवाइयों, आपकी फ़ाइलें मिटाने या सहेजे गए पासवर्ड पढ़ने वाले कमांड और किसी नए व्यक्ति को पहले संदेश जैसी चीज़ों के लिए पूछा जाता है। ब्लॉक की गई कार्रवाइयाँ हर मोड में अस्वीकार होती हैं। असिस्टेंट आपके लिए जो कोडिंग थ्रेड खोलता है, वे पूर्ण एक्सेस के साथ चलते हैं और अनुमति नहीं माँगते; आप इसे थ्रेड में कम कर सकते हैं। प्रत्येक कोडिंग CLI अपनी स्वयं की [अनुमति सेटिंग्स](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md) बनाए रखता है।
+नई इंटरैक्टिव चैट [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md) में शुरू होती हैं (संपादन, शेल कमांड और पैसे, क्रेडेंशियल, स्थायी विलोपन व पहले संपर्क जैसी उच्च-जोखिम वाली कार्रवाइयाँ आपकी मंज़ूरी का इंतज़ार करती हैं), और आपके द्वारा खोले गए नए कोडिंग थ्रेड भी डिफ़ॉल्ट रूप से सुरक्षित अनुमोदन या सैंडबॉक्स मोड में शुरू होते हैं (जिन CLIs में पूछने का मोड नहीं है, वे अपनी नीति पर चलते हैं), जहाँ एक क्लिक में **Auto** या **Bypass permissions** पर बदला जा सकता है। वॉइस, बैकग्राउंड/Society ऑटोमेशन और 7.4.0 या उससे पहले की चैट **Bypass permissions** का उपयोग करती हैं, जहाँ लगभग कुछ नहीं रुकता (भुगतान, एडमिनिस्ट्रेटर कार्रवाइयाँ, आपकी फ़ाइलें मिटाने या सहेजे गए पासवर्ड पढ़ने वाले कमांड और किसी नए व्यक्ति को पहला संदेश अब भी अनुमति माँगते हैं); असिस्टेंट द्वारा सौंपे गए कोडिंग थ्रेड भी तब तक पूर्ण एक्सेस के साथ खुलते हैं जब तक आप उन्हें थ्रेड में कम न करें। ब्लॉक की गई कार्रवाइयाँ हर मोड में अस्वीकार होती हैं, और प्रत्येक कोडिंग CLI अपनी स्वयं की [अनुमति सेटिंग्स](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md) बनाए रखता है।
 
 **अभी क्या अधूरा या कच्चा है?**  
 Dodaios सक्रिय बीटा में है। Windows इंस्टॉलर अभी कोड-साइन नहीं हैं इसलिए पहली बार चलाने पर SmartScreen चेतावनी दिखाता है, macOS और Linux पर Windows 11 की तुलना में दर्ज की गई लाइव जाँचें कम हैं, लंबी बातचीत की याददाश्त सारांश पर निर्भर करती है और पुरानी शब्दावली छूट सकती है, और केवल असिस्टेंट द्वारा सौंपे गए रन ही diff सत्यापन से गुज़रते हैं।
@@ -108,13 +116,6 @@ Dodaios सक्रिय बीटा में है। Windows इंस्
 | ब्रीफ़, रिकॉल और सत्यापन देखना | [एजेंट ब्रीफ़](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) · [बातचीत रिकॉल](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) · [सत्यापन](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) |
 | वॉइस, फ़ोन या SSH हैंडऑफ़ इस्तेमाल करना | [वॉइस](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/start-your-first-voice-conversation.md) · [मोबाइल कंपैनियन](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md) · [सेशन हैंडऑफ़](https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md) |
 | CLI कमांड, सुरक्षा या समाधान देखना | [CLI संदर्भ](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md) · [समस्या निवारण](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) · [सुरक्षा](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md) |
-
-<details>
-<summary>अन्य भाषाएँ</summary>
-
-[English](https://github.com/Dodaios/Dodaios/blob/main/README.md) · [简体中文](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md) · [Español](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md) · [العربية](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md) · [Français](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md) · [বাংলা](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md) · [Português (Brasil)](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md) · [Русский](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md) · [Bahasa Indonesia](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md) · [日本語](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md)
-
-</details>
 
 ## डेवलपमेंट
 
