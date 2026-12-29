@@ -433,6 +433,7 @@ def test_folios_rules_are_shown_and_a_learned_value_can_be_undone_and_locked(
             "changes",
             "measure",
             "log",
+            "resting",
             "calibration",
             "last_round_ms",
             "round_ms",

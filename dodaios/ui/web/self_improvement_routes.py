@@ -75,6 +75,9 @@ def _folio_rules(request: Request, service: NightService) -> dict[str, Any] | No
 
 
 def _overview(request: Request, service: NightService) -> dict[str, Any]:
+    # Lazy, like the rest of this module: the overview pulls the night's stores.
+    from dodaios.rsi import overview
+
     found = overview.build(service.night, chat_db=service.chat_db)
     found["folio_policy"] = _folio_rules(request, service)
     return found
@@ -82,8 +85,6 @@ def _overview(request: Request, service: NightService) -> dict[str, Any]:
 
 @router.get("")
 async def get_overview(request: Request) -> dict[str, Any]:
-    from dodaios.rsi import overview
-
     service = _service(request)
     return await asyncio.to_thread(_overview, request, service)
 
