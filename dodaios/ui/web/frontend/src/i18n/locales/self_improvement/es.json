@@ -98,7 +98,7 @@
       "values": "{before} → {after}",
       "since": "desde {when}",
       "held": "confirmado de nuevo en {n} tareas",
-      "kinds": "Cuatro tipos de cambio: valores que ajustó y demostró con tareas, cómo dirige a los agentes de código, demostrado en la mitad de tus peticiones, las reglas con las que Folio elige su trabajo, demostradas en las propias decisiones de Folio echadas a suertes, y notas que se escribió a sí mismo, que están en vigor pero aún no se han medido.",
+      "kinds": "Tres tipos de cambio: valores que ajustó y demostró con tareas, cómo dirige a los agentes de código, demostrado en la mitad de tus peticiones, y notas que se escribió a sí mismo, que están en vigor pero aún no se han medido.",
       "note_title": "Una nota que se escribió a sí mismo",
       "note_gone": "Esta nota ya no está en la memoria.",
       "not_measured": "aún sin medir"

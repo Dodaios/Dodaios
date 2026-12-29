@@ -98,7 +98,7 @@
       "values": "{before} → {after}",
       "since": "seit {when}",
       "held": "auf {n} Aufgaben erneut bestätigt",
-      "kinds": "Vier Arten von Änderungen: Werte, die er eingestellt und an Aufgaben belegt hat, wie er Coding-Agenten steuert, belegt an der Hälfte deiner Anfragen, die Regeln, nach denen Folio seine Arbeit wählt, belegt an Folios eigenen ausgelosten Entscheidungen, und Notizen, die er sich selbst geschrieben hat; die sind in Kraft, aber noch nicht gemessen.",
+      "kinds": "Drei Arten von Änderungen: Werte, die er eingestellt und an Aufgaben belegt hat, wie er Coding-Agenten steuert, belegt an der Hälfte deiner Anfragen, und Notizen, die er sich selbst geschrieben hat; die sind in Kraft, aber noch nicht gemessen.",
       "note_title": "Eine Notiz an sich selbst",
       "note_gone": "Diese Notiz ist nicht mehr im Gedächtnis.",
       "not_measured": "noch nicht gemessen"

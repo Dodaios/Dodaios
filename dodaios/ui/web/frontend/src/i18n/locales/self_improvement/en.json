@@ -98,7 +98,7 @@
       "values": "{before} → {after}",
       "since": "since {when}",
       "held": "held again on {n} tasks",
-      "kinds": "Four kinds of change: values it tuned and proved on tasks, how it steers coding agents, proved on half of your requests, the rules Folio picks its work by, proved on Folio's own decisions drawn by lot, and notes it wrote for itself, which are in effect but not measured yet.",
+      "kinds": "Three kinds of change: values it tuned and proved on tasks, how it steers coding agents, proved on half of your requests, and notes it wrote for itself, which are in effect but not measured yet.",
       "note_title": "A note it wrote for itself",
       "note_gone": "This note is gone from the memory.",
       "not_measured": "not measured yet"
