@@ -1,5 +1,3 @@
-import { create } from "zustand";
-
 import { useRoutineNavigation } from "@/components/society/chat/routineNavigation";
 import { readLeadSessionId, useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
@@ -9,10 +7,8 @@ import { useHomeStore } from "@/store/home";
  * One way to bring an agent (and one card in its chat) on screen, from
  * anywhere in the app: the "needs you" inbox, a desktop notification, a toast.
  *
- * `openAgent` records the request and switches to the Agents section;
- * `SocietyView` takes the request, opens that agent's chat and then calls
- * `revealCard`, which waits for the card to render, scrolls it into view and
- * marks it for a moment. Nothing here knows how a chat is laid out: a card is
+ * `openAgent` opens the assistant's conversation and calls `revealCard`, which
+ * waits for the card to render, scrolls it into view and marks it for a moment. Nothing here knows how a chat is laid out: a card is
  * found by its `data-card-ref`, or else as the newest open card of its kind.
  */
 
@@ -20,30 +16,6 @@ import { useHomeStore } from "@/store/home";
 const LEAD_AGENT_ID = "jarvis";
 
 export type CardKind = "question" | "approval" | "credential" | "proposal" | "browser_takeover";
-
-export interface AgentNavigationRequest {
-  agentId: string;
-  /** The chat the card lives in, when it is not the agent's main chat. */
-  sessionId?: string;
-  /** The card to reveal (a question, approval or credential request id). */
-  cardRef?: string;
-  kind?: CardKind;
-  /** Distinguishes two requests for the same agent. */
-  nonce: number;
-}
-
-export interface AgentOnScreen {
-  agentId: string;
-  sessionId?: string;
-}
-
-interface AgentNavigationState {
-  request: AgentNavigationRequest | null;
-  /** The agent whose chat the person is looking at, if any. */
-  onScreen: AgentOnScreen | null;
-}
-
-export const useAgentNavigation = create<AgentNavigationState>(() => ({ request: null, onScreen: null }));
 
 /**
  * Bring the card an agent's notice points at on screen.
@@ -99,27 +71,10 @@ export function openAgent(
   }
 }
 
-/** Take the pending request (once): the caller is about to honour it. */
-export function takeAgentRequest(): AgentNavigationRequest | null {
-  const { request } = useAgentNavigation.getState();
-  if (request) useAgentNavigation.setState({ request: null });
-  return request;
-}
-
-/** Record which agent is on screen (`null` when none is). */
-export function setAgentOnScreen(next: AgentOnScreen | null): void {
-  const current = useAgentNavigation.getState().onScreen;
-  if (current?.agentId === next?.agentId && current?.sessionId === next?.sessionId) return;
-  useAgentNavigation.setState({ onScreen: next });
-}
-
 /** Whether the person is looking at `agentId` right now. */
 export function isAgentOnScreen(agentId: string): boolean {
-  const section = useEventStore.getState().activeSection;
   // The assistant's conversation is the front page.
-  if (agentId === LEAD_AGENT_ID) return section === "chats";
-  const { onScreen } = useAgentNavigation.getState();
-  return section === "agents" && onScreen?.agentId === agentId;
+  return agentId === LEAD_AGENT_ID && useEventStore.getState().activeSection === "chats";
 }
 
 /** The newest open card of each kind, as the chat cards mark themselves. */

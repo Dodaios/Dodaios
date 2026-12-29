@@ -10,9 +10,6 @@ import {
   isAgentOnScreen,
   openAgent,
   revealCard,
-  setAgentOnScreen,
-  takeAgentRequest,
-  useAgentNavigation,
 } from "./agentNavigation";
 
 function card(html: string): HTMLElement {
@@ -23,7 +20,6 @@ function card(html: string): HTMLElement {
 }
 
 beforeEach(() => {
-  useAgentNavigation.setState({ request: null, onScreen: null });
   useEventStore.setState({ activeSection: "chats", activeKind: "text", activeThreadId: null });
   useHomeStore.setState({ agentChatId: null, continuedVoiceId: null });
   useRoutineNavigation.setState({ target: null });
@@ -40,7 +36,6 @@ describe("openAgent", () => {
     useEventStore.setState({ activeSection: "memory" });
     openAgent("scout", { sessionId: "society:scout", cardRef: "q1", kind: "question" });
     expect(useEventStore.getState().activeSection).toBe("chats");
-    expect(takeAgentRequest()).toBeNull();
   });
 
   it("opens the chat a card lives in when it is not the conversation itself", () => {
@@ -96,7 +91,6 @@ describe("on screen", () => {
   });
 
   it("never counts another agent: its page is retired", () => {
-    setAgentOnScreen({ agentId: "scout" });
     expect(isAgentOnScreen("scout")).toBe(false);
     useEventStore.getState().setActiveSection("agents");
     expect(isAgentOnScreen("scout")).toBe(false);

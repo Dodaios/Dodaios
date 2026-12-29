@@ -1544,57 +1544,6 @@ class SocietyQuestChanged(Event):
 
 
 @dataclass(frozen=True, slots=True)
-class SocietyTeamChanged(Event):
-    """A team's lead, goals or tasks changed; the team board re-reads."""
-
-    group_id: str = ""
-    goal_id: str = ""
-    state: str = ""
-    reason: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class SocietyMessageSent(Event):
-    """One agent spoke to another or into a room; ``text`` is a preview, never the body.
-
-    The board trace rides as ``society_trace`` because the WS sanitizer lifts ``trace_id`` out.
-    """
-
-    event_id: str = ""
-    seq: int = 0
-    msg_type: str = ""
-    from_agent: str = ""
-    #: "" means the line went into a room rather than to one teammate.
-    to_agent: str = ""
-    #: "" means a direct message.
-    room_id: str = ""
-    #: Named for the builtin it would otherwise shadow (``round``).
-    room_round: int = 0
-    society_trace: str = ""
-    text: str = ""
-    text_chars: int = 0
-    truncated: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class SocietyRoomChanged(Event):
-    """A bounded group discussion opened or settled (``dodaios/society/rooms.py``)."""
-
-    room_id: str = ""
-    phase: str = ""
-    opened_by: str = ""
-    members: tuple[str, ...] = ()
-    topic: str = ""
-    reason: str = ""
-    rounds: int = 0
-    messages: int = 0
-    max_rounds: int = 0
-    max_messages: int = 0
-    society_trace: str = ""
-
-
-
-@dataclass(frozen=True, slots=True)
 class UserVisibleFeedback(Event):
     """Generalised "did the user receive the feedback?" event (ADR-0016): intent vs observed."""
     surface: str = ""
