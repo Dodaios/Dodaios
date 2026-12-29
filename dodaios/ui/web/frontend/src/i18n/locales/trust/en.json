@@ -216,7 +216,7 @@
     "channels_intro": "Conversations also reach you here.",
     "channels_none": "No chat channel is connected.",
     "screen_title": "Screen",
-    "screen_intro": "One capture of the screen under your cursor, only when you ask for it, then dropped.",
+    "screen_intro": "One capture of the screen under your cursor, only when you ask for it. If you ask by typing in the chat, the picture is saved in the chat's folder; copies older than 7 days are deleted when the next file is saved there.",
     "screen_switch": "May look at the screen when you ask",
     "recipients_line": "{count} recipients written to from here",
     "state_on": "On",

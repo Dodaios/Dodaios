@@ -1,7 +1,6 @@
 """Where an agent IS on the island — derived, never decided by a model.
 
-``docs/agent-society/world-behaviour-manual.md`` §3 and ``memory-house.md``
-§3.4. The rules run over facts the runtime already has and answer with one
+The rules run over facts the runtime already has and answer with one
 checkpoint of the five-layer vocabulary (``events.Checkpoint``). The first
 rule that matches wins:
 
@@ -75,15 +74,14 @@ __all__ = [
     "family_of_tool",
 ]
 
-#: Tool calls that decide the dominant family (world-behaviour-manual.md §3 rule 5).
+#: Tool calls that decide the dominant family (rule 6).
 FAMILY_WINDOW: Final[int] = 8
 #: Seconds a different family must dominate before the figure changes shops.
 FAMILY_HYSTERESIS_S: Final[float] = 20.0
 #: The watcher re-checks a turn that emits nothing for this long (a stuck runner
 #: never leaves a figure standing in a shop forever).
 _WATCH_IDLE_S: Final[float] = 15.0
-#: How long a delivered RESULT keeps the figure at the Gallery
-#: (world-behaviour-manual.md §3 rule 4).
+#: How long a delivered RESULT keeps the figure at the Gallery (rule 4).
 GALLERY_HOLD_S: Final[float] = 6.0
 
 #: The three town halls that stand for a KIND OF WORK rather than a kind of

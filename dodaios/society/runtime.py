@@ -1134,7 +1134,7 @@ class SocietyRuntime:
             incoming_context.reset(token)
         hold = self._drill_seconds("slow_start_s")
         if hold:
-            # A drill the person switched on (docs/agent-society/team-leads.md):
+            # A drill the person switched on:
             # the turn is running, and this start now takes long enough for the
             # board to give up on it, exactly as a slow start does.
             log.warning("society drill: holding the start of %s for %.0f s", target.name, hold)

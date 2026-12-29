@@ -216,7 +216,7 @@
     "channels_intro": "Gespräche erreichen dich auch hier.",
     "channels_none": "Kein Chat-Kanal ist verbunden.",
     "screen_title": "Bildschirm",
-    "screen_intro": "Eine Aufnahme des Bildschirms unter deinem Cursor, nur wenn du danach fragst, danach verworfen.",
+    "screen_intro": "Eine Aufnahme des Bildschirms unter deinem Cursor, nur wenn du danach fragst. Fragst du im Chat schriftlich, wird das Bild im Ordner des Chats gespeichert; Kopien, die älter als 7 Tage sind, werden gelöscht, sobald dort die nächste Datei gespeichert wird.",
     "screen_switch": "Darf auf den Bildschirm schauen, wenn du fragst",
     "recipients_line": "{count} Empfänger von hier angeschrieben",
     "state_on": "An",

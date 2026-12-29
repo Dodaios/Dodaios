@@ -27,7 +27,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { BUILDING, CEREMONY, NATURE } from "./worldPalette";
 
 /**
- * The four-step light ramp every lit object shares (world-masterplan-v2.md §3.4):
+ * The four-step light ramp every lit object shares:
  * a deep shade, a mid tone, a lit face and a bright top. Toon shading with a
  * ramp is the Clash-of-Clans look — one saturated hue per material, light
  * carried by steps instead of by a smooth gradient.

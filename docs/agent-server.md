@@ -44,8 +44,8 @@ failure. This is a user process on Windows, not a SYSTEM service.
 The server owns the roster, chat events, routine scheduler, conversations,
 memory, skills, delegation, provider access and tool authorization.
 
-Agent services start after the HTTP surface is available, even if no client
-opens the Society page. Startup itself makes no model warm-up request.
+Agent services start after the HTTP surface is available, even if no client is
+connected. Startup itself makes no model warm-up request.
 Provider calls retain their existing account and background billing policies.
 
 The existing chat stream replays stored events after a sequence cursor. Live

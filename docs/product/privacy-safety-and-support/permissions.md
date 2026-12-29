@@ -8,7 +8,7 @@ order: 3
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-29
 phase: "-"
 audience: end-user
 tags: [permissions, macos, privacy, computer-use, safety, approvals]
@@ -39,8 +39,8 @@ connected-account access, and Dodaios safety approvals remain separate.
   (the terminal), not for the installed app. A copy running outside Applications
   does the same, for that copy only.
 - Decide which features you need. Text chat requires none of these permissions.
-- Finish or stop active Dodaios-Agent missions first: **Quit and reopen** refuses to
-  stop a running mission.
+- Finish or stop active Dodaios-Agent missions first. **Quit and reopen** warns you
+  once when one is running; pressing it again ends the mission.
 - Enter credentials only in **Settings > API Keys** or the connection screen. A
   system permission prompt never needs an API key, password, token, or recovery code.
 
@@ -48,25 +48,24 @@ connected-account access, and Dodaios safety approvals remain separate.
 
 | Platform | What you see | What you still need to check |
 |---|---|---|
-| macOS desktop | Apple dialogs at first use (German and Spanish text in new builds, English otherwise), and one short Dodaios message only when something you started is blocked | The installed app identity, the native dialogs, and any restart notice |
+| macOS desktop | Apple dialogs at first use (German, Spanish, and Portuguese text in new builds, English otherwise), and one short Dodaios message only when something you started is blocked | The installed app identity, the native dialogs, and any restart notice |
 | Windows desktop | Dodaios asks for no extra desktop privacy permissions here. Nothing is shown | Windows microphone privacy, User Account Control, file access, and the feature itself |
 | Linux desktop | The same: nothing is asked and nothing is shown | Audio device access, file ownership, desktop session, and required desktop tools |
 | Headless or remote browser | No local desktop grant can create a microphone or live display | Browser site access and whether the host has the required device or desktop session |
 
 Not asking means only that Dodaios has no macOS permission to manage; it is not a
-device-health check. Current global shortcuts and Computer Use cannot inject
-input in a Linux Wayland session, and Computer Use needs a live desktop, so it is
-unavailable on a headless server.
+device-health check. Global shortcuts and Computer Use do not work in a Linux
+Wayland session or on a headless server.
 
 ## When macOS Asks
 
 | Permission | What it allows | When Dodaios asks | If you say no |
 |---|---|---|---|
 | **Microphone** | Capture local microphone audio | The first time you press the dictation key or button, start a voice conversation, use push-to-talk, switch the wake word on, run the microphone check, or record your screen | Voice and dictation stop with a note; recordings lack your voice |
-| **Screen Recording** | Capture visible screen content | The first time you ask your assistant to look at your screen: Computer Use, a screen snapshot, screen context, or an appshot | The capture is refused with a message, never a blank or wallpaper-only picture |
+| **Screen Recording** | Capture visible screen content | The first time you ask your assistant to look at your screen: Computer Use, screen context, an appshot, or a screen recording | The capture is refused with a message, never a blank or wallpaper-only picture |
 | **Accessibility** | Click, type, focus, and move windows for you | The first time Dodaios must type or click for you: Computer Use input, typing dictated text into another app, window control | Dictated text stays on the clipboard so you can paste it; Computer Use input is refused |
 | **Input Monitoring** | Listen for system-wide keyboard shortcuts | When you save a global shortcut (on the Keyboard shortcuts page), or choose the Call shortcut in setup. A shortcut works while another app is in front, so no single key press could carry the question | Shortcuts that work while another app is in front stay off; the app's buttons and voice keep working |
-| **Automation (Music & Spotify)** | Send Apple Events to Music and Spotify | When muting music while dictating is on (off by default) and a player runs | Dodaios skips volume control for that player and dictation continues |
+| **Automation (Music & Spotify)** | Send Apple Events to Music and Spotify | When you switch on **Mute music while dictating** (off by default) while a player runs | Dodaios skips volume control for that player and dictation continues |
 | **Keychain (API keys)** | Store API keys in macOS Keychain | When Dodaios first stores or reads a key; macOS shows its own Keychain prompt | Keys are kept in a permission-restricted local file instead |
 
 Dodaios does not ask for a permission that a feature you have not turned on needs.
@@ -75,8 +74,9 @@ they quietly do less. macOS owns the wording and the look of its dialogs. On
 some macOS versions the system may add its own extra Screen Recording
 confirmation; that comes from macOS, not from Dodaios.
 
-The Appshots both-Option shortcut is not listed under Input Monitoring: it is not
-established whether macOS requires that permission for it.
+Appshot and recording shortcuts need **Input Monitoring** too. Saving a key
+combination asks for it. The two-key shortcuts, such as both **Option** keys, never
+ask; **Settings > Appshots** names a shortcut that is not active and why.
 
 ## If You Say No
 
@@ -99,8 +99,9 @@ to hear you." The button is one of:
 - **Quit and reopen**, only when a permission is on but macOS applies it to a
   fresh process, and only after a real attempt failed.
 
-A Mac restricted by device policy gets a sentence and no button. One background feature may speak up: if the wake word you switched
-on cannot listen because the microphone is off, Dodaios says so once per session.
+A Mac restricted by device policy gets a sentence and no button. One background
+feature may speak up: if the wake word you switched on cannot listen because the
+microphone is off, Dodaios says so once per session.
 Dictation also shows its own short line on the bar, and Computer Use reads its
 reason aloud.
 
@@ -110,9 +111,10 @@ app's signature, start over (next section).
 
 ## Start Over for One Permission
 
-There is no permissions page and no reset button in the app. To make macOS forget
-its answer for Dodaios, so it asks again the next time you use the
-feature, run this in a terminal on the Mac (it works with Dodaios closed):
+The app has no general reset button; only the Input Monitoring notice under
+**Settings > Appshots** offers **Ask macOS again**. To make macOS forget its answer,
+so it asks at the next use, run this in a terminal on the Mac (it works with Dodaios
+closed):
 
 ```bash
 dodaios permissions reset microphone --yes
@@ -128,19 +130,17 @@ or `automation`. The command resets only Dodaios's own record for that one
 permission, for the installed app (`--bundle-id` names the other app when both the
 installer's and the downloaded app are installed), never another app's. `--dry-run`
 shows the exact `tccutil` command without running it. Quit and reopen Dodaios
-afterwards, then use the feature. Other systems print one line and stop. The raw
-`tccutil` commands are in [Troubleshooting](troubleshooting). `dodaios permissions
-status` shows where each permission stands and never asks.
+afterwards, then use the feature. Other systems print one line and stop.
+`dodaios permissions status` shows where each permission stands and never asks.
 
 **Keychain (API keys)** has no System Settings pane and no reset. If Keychain access
 was declined, Dodaios keeps working with a permission-restricted local file;
 `dodaios permissions request credential_store` retries Keychain access. The local
 file is a compatibility fallback, not encrypted Keychain storage.
 
-To revoke access, turn off the app in the matching macOS **Privacy &
-Security** pane. The app has no **Revoke** or **Reset all permissions** button.
-Revoking stops later use; it does not delete audio, screenshots, action records, or
-provider data that already exists.
+To revoke access, turn off the app in the matching macOS **Privacy & Security**
+pane. Revoking stops later use; it does not delete audio, screenshots, action
+records, or provider data that already exists.
 
 Grants for the app the installer builds are recorded against a local signing
 certificate it creates once (macOS asks for your login password that one time), so
@@ -227,9 +227,9 @@ The macOS behaviour on this page is not verified on a real Mac yet; see
 | No message appeared, but the feature does nothing | The Dodaios window was hidden when the message was due, or the use was started in the background | Open the main Dodaios window and press the feature again, or switch the app on yourself in **System Settings > Privacy & Security** |
 | System Settings shows the switch on, but the feature still fails | The record may belong to an older version of the app | Run `dodaios permissions reset <permission> --yes` with Dodaios closed, reopen it, and use the feature; if that fails, turn the switch off and on, then restart the Mac |
 | The message says Dodaios is not running as an installed app | Dodaios was started from a terminal or a copy, so macOS would record access for that program | Open the installed Dodaios app, or choose **Ask macOS now** for the program that started Dodaios |
-| The permission dialog is in the wrong language | German and Spanish text needs a system in that language and a new build (an installer's app already on your Mac gets it when next rebuilt); otherwise it is English | Change the system language, or reply to the dialog as it is shown |
+| The permission dialog is in the wrong language | German, Spanish, and Portuguese text needs a system in that language and a new build (an installer's app already on your Mac gets it when next rebuilt); otherwise it is English | Change the system language, or reply to the dialog as it is shown |
 | Permissions are asked for again after an update | The new version was signed differently, so macOS treats it as a new app | Answer once more. A build signed with a stable certificate keeps its grants |
-| **Quit and reopen** refuses to restart | A Dodaios-Agent mission is still running | Finish or stop the mission, then try again |
+| **Quit and reopen** warns instead of restarting | A Dodaios-Agent mission is still running | Finish the mission first, or press again to restart and end it |
 | `dodaios permissions status` says `not_required` but the feature is blocked | The host is not macOS, or a browser, device, display session, Wayland, or file boundary owns the failure | Test the feature directly and review the relevant host or browser settings |
 | Every permission reads `granted`, but the feature fails | A restart, device, model, connection, account scope, or target application is still unavailable | Follow the dependent feature's troubleshooting steps |
 
