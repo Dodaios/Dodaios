@@ -101,7 +101,13 @@ class UiLayoutBody(BaseModel, extra="forbid"):
     pages: PageLayout | None = Field(
         default=None, description="How many pages share the window, and how."
     )
-    zoom_percent: int | None = Field(default=None, ge=25, le=300, description="The app's zoom.")
+    zoom_percent: int | None = Field(
+        default=None,
+        ge=25,
+        le=300,
+        description="The desktop window's zoom. A browser tab has only the browser's own, "
+        "which this does not change.",
+    )
 
 
 def _chat_surface(request: Request, chat: str) -> str:
