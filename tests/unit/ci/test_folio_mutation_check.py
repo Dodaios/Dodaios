@@ -160,7 +160,8 @@ def test_the_unit_tests_mutants_are_judged_by_need_only_what_the_gate_installs(
     store) is red there before any mutant, and the gate fails (#2347). So they run here
     with every module the gates job would not have refused. The world harness is left to
     the gate itself, which runs it in minutes."""
-    allowed = _with_requirements([*_gate_tools(), "dodaios"])
+    # The app itself goes in too (without its requirements), as the distribution of its package.
+    allowed = _with_requirements([*_gate_tools(), check.PACKAGE.partition(".")[0]])
     refused = sorted(
         top
         for top, dists in metadata.packages_distributions().items()
