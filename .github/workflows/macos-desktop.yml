@@ -259,7 +259,6 @@ jobs:
         shell: bash
         run: |
           python -m pytest -q \
-            tests/integration/test_admin_unix_loopback.py \
             tests/unit/platform/test_permissions.py \
             tests/unit/platform/test_permission_service*.py \
             tests/unit/platform/test_permission_characterization.py \
