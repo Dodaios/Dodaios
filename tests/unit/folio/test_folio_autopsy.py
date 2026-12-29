@@ -4,13 +4,13 @@ script, or its seats are listed by the test."""
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import json
+import sys
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -192,26 +192,19 @@ def test_a_learner_cannot_move_the_bar_a_missed_goal_is_judged_by(name: str) -> 
     assert surfaces.core_reasons(Surface.CODE, "x", "text", (path,))
 
 
-@pytest.mark.parametrize("module", ["autopsy", "goals"])
-def test_every_module_a_verdict_imports_is_kernel(module: str) -> None:
-    """What the cause of a miss is decided by reads only kernel code: every module of the
-    app that ``autopsy.py`` and ``goals.py`` import, at the top or inside a function."""
+@pytest.mark.parametrize("module", [autopsy, goals], ids=["autopsy", "goals"])
+def test_every_module_a_verdict_holds_is_kernel(module: ModuleType) -> None:
+    """What the cause of a miss is decided by reads only kernel code: every module of the app
+    that ``autopsy`` and ``goals`` hold, or that a function or class they hold comes from."""
+    held = {
+        value.__name__ if isinstance(value, ModuleType) else getattr(value, "__module__", "")
+        for value in vars(module).values()
+    }
+    ours = sorted(name for name in held if isinstance(name, str) and name.startswith("dodaios."))
+    assert "dodaios.folio.store" in ours, "the walk sees what the module holds"
     root = Path(goals.__file__).resolve().parents[2]
-    tree = ast.parse((root / f"dodaios/folio/{module}.py").read_text(encoding="utf-8"))
-    imported: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            base = ".".join(part for part in ("dodaios.folio" * node.level, node.module) if part)
-            # Each name is a module, or a name defined in the module it comes from.
-            imported.update(f"{base}.{alias.name}" for alias in node.names)
-        elif isinstance(node, ast.Import):
-            imported.update(alias.name for alias in node.names)
-    ours = sorted(name for name in imported if name.startswith("dodaios."))
-    assert "dodaios.folio.store.FolioStore" in ours, "the walk reads every import"
     for name in ours:
-        path, parent = name.replace(".", "/"), name.rsplit(".", 1)[0].replace(".", "/")
-        files = (f"{path}.py", f"{path}/__init__.py", f"{parent}.py", f"{parent}/__init__.py")
-        found = next(file for file in files if (root / file).exists())
+        found = Path(str(sys.modules[name].__file__)).resolve().relative_to(root).as_posix()
         assert surfaces.is_kernel_path(found), found
 
 

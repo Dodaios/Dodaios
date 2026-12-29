@@ -243,6 +243,24 @@ def new_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+def _narrowed(
+    project: str, states: Collection[str] | None, ids: Collection[str] = ()
+) -> tuple[list[str], list[Any]]:
+    """``WHERE`` conditions and their values: rows of ``project``, in one of ``states``,
+    named in ``ids``; each only when given."""
+    where: list[str] = []
+    args: list[Any] = []
+    for column, values in (
+        ("project", [project] if project else []),
+        ("state", states),
+        ("id", ids),
+    ):
+        if values:
+            where.append(f"{column} IN ({', '.join('?' for _ in values)})")
+            args.extend(values)
+    return where, args
+
+
 def _loads(raw: Any, default: Any) -> Any:
     try:
         value = json.loads(raw or "")
@@ -812,17 +830,7 @@ class FolioStore:
         limit: int = 200,
     ) -> list[Proposal]:
         """Proposals, the last changed first; only those named in ``ids`` when it names any."""
-        where: list[str] = []
-        args: list[Any] = []
-        if project:
-            where.append("project = ?")
-            args.append(project)
-        if states:
-            where.append(f"state IN ({', '.join('?' for _ in states)})")
-            args.extend(states)
-        if ids:
-            where.append(f"id IN ({', '.join('?' for _ in ids)})")
-            args.extend(ids)
+        where, args = _narrowed(project, states, ids)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
@@ -922,17 +930,7 @@ class FolioStore:
         limit: int = 100,
     ) -> list[Run]:
         """Runs, the last changed first; only those named in ``ids`` when it names any."""
-        where: list[str] = []
-        args: list[Any] = []
-        if project:
-            where.append("project = ?")
-            args.append(project)
-        if states:
-            where.append(f"state IN ({', '.join('?' for _ in states)})")
-            args.extend(states)
-        if ids:
-            where.append(f"id IN ({', '.join('?' for _ in ids)})")
-            args.extend(ids)
+        where, args = _narrowed(project, states, ids)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
@@ -956,8 +954,8 @@ class FolioStore:
         oldest_first: bool,
         limit: int | None,
     ) -> list[Any]:
-        where = ["project = ?", f"state IN ({', '.join('?' for _ in states)})", *where]
-        args = [project, *states, *args]
+        narrowed, values = _narrowed(project, states)
+        where, args = [*narrowed, *where], [*values, *args]
         if after_ms is not None:
             where.append("updated_ms > ?")
             args.append(after_ms)
@@ -1256,17 +1254,7 @@ class FolioStore:
     ) -> list[Goal]:
         """Goals, the newest first; only those named in ``ids`` when it names any, only those
         that ended after ``settled_after`` when it is set. ``limit=None``: every one."""
-        where: list[str] = []
-        args: list[Any] = []
-        if project:
-            where.append("project = ?")
-            args.append(project)
-        if states:
-            where.append(f"state IN ({', '.join('?' for _ in states)})")
-            args.extend(states)
-        if ids:
-            where.append(f"id IN ({', '.join('?' for _ in ids)})")
-            args.extend(ids)
+        where, args = _narrowed(project, states, ids)
         if settled_after:
             where.append("settled_ms > ?")
             args.append(settled_after)
