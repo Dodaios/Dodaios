@@ -519,9 +519,10 @@ finished piece of work. It is all counting; no model is asked.
   is sent. Its detail has two answers, "Worth it" and "Not worth it", and an
   optional sentence of up to 1,000 characters, kept word for word (a longer one
   is refused, never cut).
-- **Unanswered**: the question disappears after 3 days. That is no answer, not
-  "no": it is counted nowhere, rests nothing and does not break a run of
-  answers.
+- **Unanswered**: the question disappears 3 days after it was asked: from that
+  moment the page no longer shows it and an answer is refused, even before
+  Folio's next pass ends it. That is no answer, not "no": it is counted
+  nowhere, rests nothing and does not break a run of answers.
 - **What follows**: the answers are counted per kind of goal and per cell, and
   go into the record (`record[].worth`). The page shows them as "worth it:
   x of n answers" beside how a goal ended and beside a kind of work's outcomes;
