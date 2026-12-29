@@ -105,7 +105,8 @@
       "reject_confirm": "Diese Arbeit ablehnen? Der Pull-Request wird geschlossen und sein Branch gelöscht.",
       "reject_confirm_local": "Diese Arbeit ablehnen? Ihr Branch wird gelöscht.",
       "reject_yes": "Ja, ablehnen",
-      "keep": "Behalten"
+      "keep": "Behalten",
+      "never_merged": "Ein Prototyp wird nie gemergt."
     },
     "critic": {
       "title": "Der Kritiker",
@@ -190,7 +191,8 @@
       "scout": "beim Lesen des Codes gefunden",
       "idea": "eine Idee von {name}",
       "person": "deine eigene Idee",
-      "signal": "aus dem Team-Gespräch"
+      "signal": "aus dem Team-Gespräch",
+      "bet": "aus einer Wette, die du entschieden hast"
     },
     "size": {
       "small": "kleine Änderung",

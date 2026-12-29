@@ -423,8 +423,12 @@ def defer(store: FolioStore, project: str, stamp: int) -> int:
 
 
 def due(store: FolioStore, project: str, stamp: int) -> bool:
-    """At most one round per project in :data:`ROUND_EVERY_MS`, and none while a round
-    that could not finish waits (:func:`defer`)."""
+    """At most one round per project in :data:`ROUND_EVERY_MS`, none while a round that
+    could not finish waits (:func:`defer`), and none with a bets share of zero
+    (``bets.may_discover``'s first rule; its second, a discovery within the share's seven
+    days, is this weekly cadence already)."""
+    if bets.shares(store, project)["bets"] <= 0:
+        return False
     last = last_round(store, project)
     if last and stamp - int(last["at_ms"]) < ROUND_EVERY_MS:
         return False
@@ -1184,9 +1188,8 @@ class Opportunities:
         if room <= 0 or project.blocked:
             return False
         stamp = now_ms()
-        # A bets share of zero stops discovery (``bets.may_discover``'s first rule). Its
-        # second, a discovery within the share's seven days, is this round's own weekly
-        # cadence already; asked here it would hold the next round back by a moment.
+        # A bets share of zero stops discovery and the drafting a round still owes (``due``
+        # says the same for the page).
         if (await asyncio.to_thread(bets.shares, self.store, project.key))["bets"] <= 0:
             return False
         if await asyncio.to_thread(self._waiting, project.key) >= bets.MAX_CASES:

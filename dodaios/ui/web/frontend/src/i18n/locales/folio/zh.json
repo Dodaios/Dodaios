@@ -105,7 +105,8 @@
       "reject_confirm": "要拒绝这项工作吗？拉取请求会被关闭，它的分支会被删除。",
       "reject_confirm_local": "要拒绝这项工作吗？它的分支会被删除。",
       "reject_yes": "是的，拒绝",
-      "keep": "保留"
+      "keep": "保留",
+      "never_merged": "原型永远不会被合并。"
     },
     "critic": {
       "title": "评审者",
@@ -190,7 +191,8 @@
       "scout": "阅读代码时发现",
       "idea": "{name} 的想法",
       "person": "你自己的想法",
-      "signal": "来自团队的讨论"
+      "signal": "来自团队的讨论",
+      "bet": "来自你决定的一个押注"
     },
     "size": {
       "small": "小改动",

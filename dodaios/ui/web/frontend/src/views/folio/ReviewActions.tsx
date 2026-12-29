@@ -7,10 +7,15 @@ import { useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { FolioActions } from "@/hooks/useFolio";
-import { folioApi, type FolioRun } from "@/lib/folioApi";
+import { folioApi, type FolioProposal, type FolioRun } from "@/lib/folioApi";
 import { ErrorLine } from "./parts";
 
 export type ReviewPanel = "none" | "changes" | "reject";
+
+/** A feature bet's prototype is looked at, never merged: the server refuses its approval. */
+export function neverMerged(proposal?: FolioProposal): boolean {
+  return proposal?.source === "bet" && proposal.kind === "prototype";
+}
 
 export function useReviewDecision(run: FolioRun, actions: FolioActions) {
   const [panel, setPanel] = useState<ReviewPanel>("none");
@@ -39,17 +44,26 @@ export function ReviewActionButtons({
   decision,
   local,
   trailing,
+  merges = true,
 }: {
   decision: ReviewDecisionState;
   local: boolean;
   trailing?: ReactNode;
+  /** False for work that is never merged (a bet's prototype): no approval is offered. */
+  merges?: boolean;
 }) {
   const t = useT();
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" disabled={decision.busy} data-testid="folio-approve" onClick={decision.approve}>
-        {t(local ? "folio.review.approve_local" : "folio.review.approve")}
-      </Button>
+      {merges ? (
+        <Button type="button" disabled={decision.busy} data-testid="folio-approve" onClick={decision.approve}>
+          {t(local ? "folio.review.approve_local" : "folio.review.approve")}
+        </Button>
+      ) : (
+        <span className="text-body text-muted-foreground" data-testid="folio-never-merged">
+          {t("folio.review.never_merged")}
+        </span>
+      )}
       <Button
         type="button"
         variant="outline"

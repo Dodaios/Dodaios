@@ -14,27 +14,37 @@ by measured use (docs/folio.md, "Feature bets")::
   needs), what it adds to the product's surface and what it replaces or which
   existing place it moves into; whether it adds a new top-level place; the
   name of the switch its trial hides behind; and the measure of its trial. A
-  case without any of them is refused (:func:`check_case`).
+  case without any of them is refused (:func:`check_case`). The charter
+  decides what it may need (:func:`charter_refusal`), at the go at the case,
+  at every edit after it and again at the go before the trial.
 * **Nothing here starts by itself.** The person decides at the case, in every
   mode, and again before the trial. Each decision queues one piece of work as
-  a sealed proposal (source ``bet``); Folio's ordinary runs build it.
+  a sealed proposal (source ``bet``); Folio's ordinary runs build it. The
+  proposal and the bet's row are written in one transaction.
 * **The prototype** is one run on its own branch, never merged: its run is
   opened in mode 1 whatever the project's mode (:func:`run_project`), an
   approval of it is refused (:func:`refuse_merge`), and the way to see it is
   its pull request or local branch. When the person moves on, its run ends
   as stopped (it counts for nothing) and its branch stays; a prototype not
-  taken further keeps its branch name and what it established in this table.
+  taken further keeps its branch name and what it established in this table,
+  and a later prototype is told about it (naming its branch only while git
+  still finds it: a rejected, failed or closed run's branch is deleted).
 * **The trial** merges behind the switch, off by default for everyone but the
   person. From the moment the person starts it, its measure cannot change: the
   store refuses it and so does ``folio.db`` (a trigger). Its clock starts when
-  the trial's change landed. Used by its measure within its days, it is kept;
-  not used, its prepared removal (written with the case) is queued, and the
-  bet ends as ``removed`` with the counts once the removal merged.
+  the trial's change landed (merged). Used by its measure within its days, it
+  is kept; not used, its prepared removal (written with the case) is queued,
+  and the bet ends as ``removed`` with the counts once the removal merged. The
+  person can end a trial at any time (step ``end``): one not landed yet stops,
+  one that landed has its removal queued now.
 * **Undo.** The person can take a removal back: queued, it is withdrawn and
   the bet is kept; merged, a restore reverts its commits and the bet is kept
   again. A removal the person rejects in review keeps the bet too.
 * **Guards against overload**: at most :data:`MAX_CASES` cases wait per
-  project, and at most :data:`MAX_PAST_CASE` bet is past the case stage.
+  project, and at most :data:`MAX_PAST_CASE` bet is past the case stage: in
+  prototype, trial, removal or restore.
+* **One writer at a time.** Every write of a bet names the version it read;
+  a bet that changed in between is not overwritten (:class:`Moved`).
 * **The person's reasons.** A "no" at the case (:func:`drop`) or at the
   prototype (:func:`shelve`) keeps the person's reason word for word with the
   bet; later rounds of discovery are shown it (``record.turned_down``).
@@ -45,7 +55,8 @@ by measured use (docs/folio.md, "Feature bets")::
   upkeep, improvement and bets (:data:`DEFAULT_SHARES`). The next run Folio
   starts by itself comes from the share that is furthest behind
   (:func:`within_shares`); a share of zero starts nothing, and with a bets
-  share of zero no discovery round runs (:func:`may_discover`).
+  share of zero no discovery round runs. A discovery round notes itself
+  (:func:`note_discovery`, from ``Opportunities.step``).
 
 What a trial is measured with is fixed here (:data:`MEASURE_KINDS`,
 :func:`count`): a measure names a kind and its numbers, nothing more, and it is
@@ -62,6 +73,7 @@ import asyncio
 import dataclasses
 import json
 import re
+import sqlite3
 import weakref
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -151,6 +163,9 @@ SHARE_WINDOW_MS: Final[int] = 7 * 86_400_000
 SHARE_TOO_FEW: Final[int] = 5
 #: A trial measured by references asks git at most this often; its last day is always read.
 READ_EVERY_MS: Final[int] = 3_600_000
+#: A GitHub project's default branch is fetched before git counts on it (a stale copy would
+#: miss what was pushed, or count the trial's own lines); a fetch that hangs is given up on.
+FETCH_TIMEOUT_S: Final[float] = 30.0
 #: Use reports kept per bet; a trial that needs more is decided long before.
 MAX_USES: Final[int] = MAX_AT_LEAST
 #: What an established prototype keeps of its run's summary.
@@ -169,7 +184,7 @@ DAY_MS: Final[int] = 86_400_000
 _SWITCH: Final[re.Pattern[str]] = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{1,62}")
 
 #: The decisions the person takes on a bet (``POST /api/folio/bets/{id}/{step}``).
-STEPS: Final[tuple[str, ...]] = ("prototype", "trial", "drop", "shelve", "restore")
+STEPS: Final[tuple[str, ...]] = ("prototype", "trial", "drop", "shelve", "end", "restore")
 
 DRAFT: Final[str] = f"""Write the one-page case for one new capability of a software project,
 from the candidate below, the project's charter and the capabilities it already has. Be concrete
@@ -205,7 +220,8 @@ CREATE TABLE IF NOT EXISTS bets (
     created_ms  INTEGER NOT NULL,
     updated_ms  INTEGER NOT NULL,
     trial_ms    INTEGER NOT NULL DEFAULT 0,
-    ended_ms    INTEGER NOT NULL DEFAULT 0
+    ended_ms    INTEGER NOT NULL DEFAULT 0,
+    version     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS bets_project ON bets(project, stage);
 CREATE TRIGGER IF NOT EXISTS bets_keep_their_measure
@@ -218,7 +234,7 @@ BEGIN SELECT RAISE(ABORT, 'a bet that ended stays as it ended'); END;
 """
 _COLS: Final[str] = (
     "id, project, opportunity, title, case_json, measure, new_place, stage, removal, data,"
-    " result, created_ms, updated_ms, trial_ms, ended_ms"
+    " result, created_ms, updated_ms, trial_ms, ended_ms, version"
 )
 _READY: weakref.WeakSet[FolioStore] = weakref.WeakSet()
 
@@ -230,6 +246,10 @@ Ask = Callable[[str, Any, int], Awaitable[dict[str, Any]]]
 
 class Refused(BuildError):
     """A bet call that cannot be done; the message is a code the page has words for."""
+
+
+class Moved(Refused):
+    """The bet changed between its read and this write: nothing was written (``bet_moved``)."""
 
 
 @dataclass(slots=True)
@@ -260,6 +280,8 @@ class Bet:
     #: When the person started the trial; from then on the measure is fixed.
     trial_ms: int = 0
     ended_ms: int = 0
+    #: One more with every write; a write names the version it read (:func:`_write`).
+    version: int = 0
 
 
 # ------------------------------------------------------------------ the case
@@ -350,22 +372,43 @@ def _mentions(line: str, name: str) -> bool:
     return bool(re.search(rf"(?<!\w){re.escape(name.casefold())}(?!\w)", line.casefold()))
 
 
+#: The lists of a charter that bar what they name; the other lists can allow it.
+_BARRING: Final[tuple[str, ...]] = ("limits", "not")
+
+
 def charter_refusal(case: Mapping[str, Any], in_force: Mapping[str, list[str]] | None) -> str:
     """Why the charter stops a case that needs a service or server, ``""`` when it does not.
 
-    The charter decides what a bet may need: without a confirmed charter a case that names
-    a service cannot pass its case stage (``bet_needs_charter``), and one whose service a
-    hard limit or a "not" line names is refused (``bet_crosses_limit``).
+    The charter decides what a bet may need, and its silence is no yes: without a confirmed
+    charter a case that names a service cannot pass its case stage (``bet_needs_charter``);
+    one whose service a hard limit or a "not" line names is refused (``bet_crosses_limit``);
+    and one whose service no other line of the charter names is refused too
+    (``bet_service_not_allowed``): the person allows a service by naming it in a line of
+    their charter.
     """
     services = [str(s) for s in case.get("services") or []]
     if not services:
         return ""
     if in_force is None:
         return "bet_needs_charter"
-    lines = [*in_force.get("limits", []), *in_force.get("not", [])]
-    if any(_mentions(line, service) for service in services for line in lines):
+    barring = [line for name in _BARRING for line in in_force.get(name, [])]
+    if any(_mentions(line, service) for service in services for line in barring):
         return "bet_crosses_limit"
+    allowing = [line for name, lines in in_force.items() if name not in _BARRING for line in lines]
+    if not all(any(_mentions(line, service) for line in allowing) for service in services):
+        return "bet_service_not_allowed"
     return ""
+
+
+def _charter_check(
+    case: Mapping[str, Any], in_force: Mapping[str, list[str]] | None, *, passed: bool
+) -> None:
+    """:class:`Refused` when the charter stops the case. A case that waits may wait for a
+    charter, or for a line of it that allows its service; only a limit that bars it refuses
+    it. From the go at the case on (``passed``), everything :func:`charter_refusal` says."""
+    refusal = charter_refusal(case, in_force)
+    if refusal and (passed or refusal == "bet_crosses_limit"):
+        raise Refused(refusal)
 
 
 def removal_work(title: str, case: Mapping[str, Any]) -> dict[str, Any]:
@@ -421,6 +464,7 @@ def _bet(row: Sequence[Any]) -> Bet:
         updated_ms=int(row[12]),
         trial_ms=int(row[13]),
         ended_ms=int(row[14]),
+        version=int(row[15]),
     )
 
 
@@ -459,7 +503,7 @@ def _insert(store: FolioStore, bet: Bet) -> None:
     conn, lock = _db(store)
     with lock:
         conn.execute(
-            f"INSERT INTO bets ({_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed column list
+            f"INSERT INTO bets ({_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed column list
             (
                 bet.id,
                 bet.project,
@@ -476,30 +520,40 @@ def _insert(store: FolioStore, bet: Bet) -> None:
                 bet.updated_ms,
                 bet.trial_ms,
                 bet.ended_ms,
+                bet.version,
             ),
         )
         conn.commit()
+
+
+def _write(conn: Any, bet: Bet, stamp: int) -> None:
+    """Write what a bet's passage changes, on ``conn`` and without committing: its stage,
+    data, result and end, never its case, its measure or when its trial started. Only over
+    the version it was read at; :class:`Moved` when another write came first."""
+    moved = conn.execute(
+        "UPDATE bets SET stage = ?, data = ?, result = ?, updated_ms = ?, ended_ms = ?,"
+        " version = version + 1 WHERE id = ? AND version = ?",
+        (
+            bet.stage,
+            json.dumps(bet.data, ensure_ascii=False),
+            json.dumps(bet.result, ensure_ascii=False),
+            stamp,
+            bet.ended_ms,
+            bet.id,
+            bet.version,
+        ),
+    )
+    if moved.rowcount != 1:
+        raise Moved("bet_moved")
+    bet.version += 1
+    bet.updated_ms = stamp
 
 
 def _save(store: FolioStore, bet: Bet, stamp: int) -> Bet:
-    """Write what a bet's passage changes: its stage, data, result and end. Never its case,
-    its measure or when its trial started."""
-    bet.updated_ms = stamp
+    """:func:`_write` in a transaction of its own."""
     conn, lock = _db(store)
-    with lock:
-        conn.execute(
-            "UPDATE bets SET stage = ?, data = ?, result = ?, updated_ms = ?, ended_ms = ?"
-            " WHERE id = ?",
-            (
-                bet.stage,
-                json.dumps(bet.data, ensure_ascii=False),
-                json.dumps(bet.result, ensure_ascii=False),
-                bet.updated_ms,
-                bet.ended_ms,
-                bet.id,
-            ),
-        )
-        conn.commit()
+    with lock, conn:
+        _write(conn, bet, stamp)
     return bet
 
 
@@ -510,8 +564,12 @@ def _end(store: FolioStore, bet: Bet, stage: str, result: dict[str, Any], stamp:
     return _save(store, bet, stamp)
 
 
-def _decided(bet: Bet, step: str, stamp: int, reason: str = "") -> None:
-    bet.data.setdefault("decisions", []).append({"step": step, "at_ms": stamp, "reason": reason})
+def _decided(bet: Bet, step: str, stamp: int, reason: str | None = None) -> None:
+    """Note the person's decision; a "no" (``drop``, ``shelve``) keeps its ``reason``."""
+    entry: dict[str, Any] = {"step": step, "at_ms": stamp}
+    if reason is not None:
+        entry["reason"] = reason
+    bet.data.setdefault("decisions", []).append(entry)
 
 
 def check_reason(raw: Any) -> str:
@@ -544,8 +602,7 @@ def open_case(
     (:func:`check_case`), when :data:`MAX_CASES` cases wait already, when its opportunity
     has a bet, or when a confirmed charter's limit names a service it needs."""
     name, case, measure = check_case(title, raw)
-    if in_force is not None and charter_refusal(case, in_force) == "bet_crosses_limit":
-        raise Refused("bet_crosses_limit")
+    _charter_check(case, in_force, passed=False)
     stamp = stamp or now_ms()
     _stones(store, project, case, stamp)
     conn, lock = _db(store)
@@ -572,37 +629,48 @@ def open_case(
 
 
 def edit_case(
-    store: FolioStore, bet_id: str, title: Any, raw: Mapping[str, Any], *, stamp: int = 0
+    store: FolioStore,
+    bet_id: str,
+    title: Any,
+    raw: Mapping[str, Any],
+    *,
+    in_force: Mapping[str, list[str]] | None = None,
+    stamp: int = 0,
 ) -> Bet:
     """The person's own words for a case, its measure included. Only before the trial: once
-    it started, the measure is fixed (``bet_measure_fixed``)."""
-    bet = _bet_or_refuse(store, bet_id)
-    if bet.trial_ms:
-        raise Refused("bet_measure_fixed")
-    if bet.stage not in ("case", "prototype"):
-        raise Refused("bet_ended")
+    it started, the measure is fixed (``bet_measure_fixed``). The charter decides again: a
+    case is refused what a limit bars (``bet_crosses_limit``), and once it passed its case
+    stage, everything :func:`charter_refusal` refuses."""
     name, case, measure = check_case(title, raw)
-    _stones(store, bet.project, case, bet.created_ms)
     stamp = stamp or now_ms()
     conn, lock = _db(store)
     with lock:
-        moved = conn.execute(
-            "UPDATE bets SET title = ?, case_json = ?, measure = ?, new_place = ?, removal = ?,"
-            " updated_ms = ? WHERE id = ? AND trial_ms = 0",
-            (
-                name,
-                json.dumps(case, ensure_ascii=False),
-                json.dumps(measure, ensure_ascii=False),
-                int(case["new_place"]),
-                json.dumps(removal_work(name, case), ensure_ascii=False),
-                stamp,
-                bet.id,
-            ),
-        )
-        conn.commit()
-        if moved.rowcount != 1:  # its trial started between the read and this write
+        bet = _bet_or_refuse(store, bet_id)
+        if bet.trial_ms:
             raise Refused("bet_measure_fixed")
-    return _bet_or_refuse(store, bet_id)
+        if bet.stage not in ("case", "prototype"):
+            raise Refused("bet_ended")
+        _charter_check(case, in_force, passed=bet.stage != "case")
+        _stones(store, bet.project, case, bet.created_ms)
+        with conn:
+            moved = conn.execute(
+                "UPDATE bets SET title = ?, case_json = ?, measure = ?, new_place = ?, removal = ?,"
+                " updated_ms = ?, version = version + 1"
+                " WHERE id = ? AND trial_ms = 0 AND version = ?",
+                (
+                    name,
+                    json.dumps(case, ensure_ascii=False),
+                    json.dumps(measure, ensure_ascii=False),
+                    int(case["new_place"]),
+                    json.dumps(removal_work(name, case), ensure_ascii=False),
+                    stamp,
+                    bet.id,
+                    bet.version,
+                ),
+            )
+            if moved.rowcount != 1:  # its trial started between the read and this write
+                raise Refused("bet_measure_fixed")
+        return _bet_or_refuse(store, bet_id)
 
 
 def _bet_or_refuse(store: FolioStore, bet_id: str) -> Bet:
@@ -651,22 +719,39 @@ def _landed(run: Run) -> str:
     return where
 
 
-def _earlier(store: FolioStore, bet: Bet) -> list[str]:
-    """What shelved prototypes of the project established, newest first."""
+def _branch_there(folder: str, branch: str) -> bool:
+    """Does git still find ``branch`` in the project, on this computer or as fetched?"""
+    if not folder or not branch:
+        return False
+    return any(
+        gitcmd.out(["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], folder)
+        for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}")
+    )
+
+
+def _earlier(store: FolioStore, bet: Bet, folder: str) -> list[str]:
+    """What shelved prototypes of the project established, newest first. A branch is named
+    only while git finds it: a rejected, failed or closed run's branch was deleted."""
     lines: list[str] = []
     for other in bets(store, bet.project, stages=("shelved",)):
+        if other.id == bet.id:
+            continue
         proto = other.data.get("prototype") or {}
         branch = str(proto.get("branch") or "")
-        if other.id == bet.id or not branch:
-            continue
         what = str(proto.get("established") or other.result.get("established") or "")
-        lines.append(f"- {other.title} (branch {branch}): {what or 'nothing written down'}")
+        there = _branch_there(folder, branch)
+        if not there and not what:
+            continue
+        where = f" (its branch {branch} is still there)" if there else ""
+        lines.append(f"- {other.title}{where}: {what or 'nothing written down'}")
         if len(lines) >= EARLIER_PROTOTYPES:
             break
     return lines
 
 
-def prototype_prompt(store: FolioStore, bet: Bet) -> str:
+def prototype_prompt(store: FolioStore, bet: Bet, folder: str = "") -> str:
+    """The prototype's order; ``folder`` is the project's, where git is asked which branches
+    of earlier prototypes are still there."""
     parts = [
         f"Build a prototype of a new capability for this project: {bet.title}.",
         "",
@@ -681,13 +766,9 @@ def prototype_prompt(store: FolioStore, bet: Bet) -> str:
     stones = _built_on(store, bet)
     if stones:
         parts += ["", "## It builds on these earlier bets of this project", *stones]
-    earlier = _earlier(store, bet)
+    earlier = _earlier(store, bet, folder)
     if earlier:
-        parts += [
-            "",
-            "## Earlier prototypes in this project (not merged; their branches still exist)",
-            *earlier,
-        ]
+        parts += ["", "## Earlier prototypes in this project (never merged)", *earlier]
     return "\n".join(parts)
 
 
@@ -729,29 +810,43 @@ def trial_prompt(bet: Bet, prototype: Run | None) -> str:
 
 
 def _queue(
-    store: FolioStore, bet: Bet, step: str, *, title: str, why: str, prompt: str
+    store: FolioStore,
+    bet: Bet,
+    step: str,
+    *,
+    title: str,
+    why: str,
+    prompt: str,
+    stamp: int,
+    change: Callable[[Proposal], None],
+    writer: Callable[[Any, Bet, int], None] | None = None,
 ) -> Proposal:
-    """One piece of a bet's work as a proposal the person's decision already sealed."""
-    done = sum(1 for key in bet.data.get("work", []) if str(key).startswith(step))
-    proposal = store.add_proposal(
-        Proposal(
-            id=new_id(),
-            project=bet.project,
-            source=SOURCE,
-            kind=KINDS[step],
-            title=" ".join(title.split())[:MAX_TITLE_CHARS],
-            prompt=prompt,
-            why=why,
-            size="small" if step in ("removal", "restore") else "large",
-            level=LEVELS[step],
-            state="queued",
-            sealed=True,
-            dedupe=f"bet:{bet.id}:{step}:{done + 1}",
-        )
+    """One piece of a bet's work as a proposal the person's decision already sealed, and
+    the bet's passage that goes with it (``change``, written by ``writer``, by default
+    :func:`_write`), in one transaction: neither is stored without the other."""
+    done = sum(1 for key in bet.data.get("work", []) if str(key).startswith(f"{step}:"))
+    proposal = Proposal(
+        id=new_id(),
+        project=bet.project,
+        source=SOURCE,
+        kind=KINDS[step],
+        title=" ".join(title.split())[:MAX_TITLE_CHARS],
+        prompt=prompt,
+        why=why,
+        size="small" if step in ("removal", "restore") else "large",
+        level=LEVELS[step],
+        state="queued",
+        sealed=True,
+        dedupe=f"bet:{bet.id}:{step}:{done + 1}",
     )
-    if proposal is None:  # a declined run settled this work already: its explanation stands
+
+    def write(conn: Any) -> None:
+        bet.data.setdefault("work", []).append(f"{step}:{proposal.id}")
+        change(proposal)
+        (writer or _write)(conn, bet, stamp)
+
+    if store.add_asked_proposal(proposal, write) is None:  # this piece was queued before
         raise Refused("bet_work_settled")
-    bet.data.setdefault("work", []).append(f"{step}:{proposal.id}")
     return proposal
 
 
@@ -764,40 +859,51 @@ def _work_run(store: FolioStore, proposal_id: str) -> tuple[Proposal | None, Run
 # ------------------------------------------------------------------ the person's decisions
 
 
+def _busy(store: FolioStore, bet: Bet) -> None:
+    """:class:`Refused` while another bet of the project is past its case: in prototype,
+    trial, removal or restore (``bet_one_at_a_time``)."""
+    others = [b for b in bets(store, bet.project, stages=PAST_CASE) if b.id != bet.id]
+    if len(others) >= MAX_PAST_CASE:
+        raise Refused("bet_one_at_a_time")
+
+
 def go_prototype(
     store: FolioStore,
     bet_id: str,
     *,
     say: Say,
     in_force: Mapping[str, list[str]] | None,
+    folder: str = "",
     stamp: int = 0,
 ) -> Bet:
     """The person's go at the case: its prototype is queued. Refused while another bet of
-    the project is past its case (``bet_one_at_a_time``), and when the charter stops it."""
+    the project is past its case (``bet_one_at_a_time``), and when the charter stops it.
+    ``folder``: the project's, where git says which earlier prototypes' branches are there."""
     stamp = stamp or now_ms()
     conn, lock = _db(store)
     with lock:
         bet = _bet_or_refuse(store, bet_id)
         if bet.stage != "case":
             raise Refused("bet_not_a_case")
-        busy = [b for b in bets(store, bet.project, stages=PAST_CASE) if b.id != bet.id]
-        if len(busy) >= MAX_PAST_CASE:
-            raise Refused("bet_one_at_a_time")
-        refusal = charter_refusal(bet.case, in_force)
-        if refusal:
-            raise Refused(refusal)
-        proposal = _queue(
+        _busy(store, bet)
+        _charter_check(bet.case, in_force, passed=True)
+
+        def change(proposal: Proposal) -> None:
+            bet.stage = "prototype"
+            bet.data["prototype"] = {"proposal": proposal.id}
+            _decided(bet, "prototype", stamp)
+
+        _queue(
             store,
             bet,
             "prototype",
             title=say("bet.prototype_title", title=bet.title),
             why=say("bet.prototype_why"),
-            prompt=prototype_prompt(store, bet),
+            prompt=prototype_prompt(store, bet, folder),
+            stamp=stamp,
+            change=change,
         )
-        bet.stage = "prototype"
-        bet.data["prototype"] = {"proposal": proposal.id}
-        _decided(bet, "prototype", stamp)
-        return _save(store, bet, stamp)
+        return bet
 
 
 def drop(store: FolioStore, bet_id: str, *, reason: Any = None, stamp: int = 0) -> Bet:
@@ -821,38 +927,54 @@ def _prototype_ready(store: FolioStore, bet: Bet) -> Run | None:
     return run if run is not None and run.state in ("review", "merged") else None
 
 
-def go_trial(store: FolioStore, bet_id: str, *, say: Say, stamp: int = 0) -> tuple[Bet, Run]:
-    """The person's go before the trial. From now on its measure is fixed. Returns the bet
-    and its prototype's run, which the caller ends (:func:`close_prototype`)."""
+def go_trial(
+    store: FolioStore,
+    bet_id: str,
+    *,
+    say: Say,
+    in_force: Mapping[str, list[str]] | None = None,
+    stamp: int = 0,
+) -> tuple[Bet, Run]:
+    """The person's go before the trial. From now on its measure is fixed. The charter
+    decides once more, on the case as it stands now. Returns the bet and its prototype's
+    run, which the caller ends (:func:`close_prototype`)."""
     stamp = stamp or now_ms()
     conn, lock = _db(store)
     with lock:
         bet = _bet_or_refuse(store, bet_id)
         if bet.stage != "prototype":
             raise Refused("bet_not_a_prototype")
+        _charter_check(bet.case, in_force, passed=True)
         prototype = _prototype_ready(store, bet)
         if prototype is None:
             raise Refused("bet_prototype_not_ready")
-        _note_prototype(bet, prototype)
-        proposal = _queue(
+
+        def change(proposal: Proposal) -> None:
+            _note_prototype(bet, prototype)
+            bet.data["trial"] = {"proposal": proposal.id}
+            _decided(bet, "trial", stamp)
+
+        def start(conn: Any, held: Bet, at: int) -> None:
+            moved = conn.execute(
+                "UPDATE bets SET stage = 'trial', trial_ms = ?, data = ?, updated_ms = ?,"
+                " version = version + 1 WHERE id = ? AND trial_ms = 0 AND version = ?",
+                (at, json.dumps(held.data, ensure_ascii=False), at, held.id, held.version),
+            )
+            if moved.rowcount != 1:  # its trial started, or it moved, since it was read
+                raise Moved("bet_moved")
+
+        _queue(
             store,
             bet,
             "trial",
             title=say("bet.trial_title", title=bet.title),
             why=say("bet.trial_why", switch=bet.case.get("switch", "")),
             prompt=trial_prompt(bet, prototype),
+            stamp=stamp,
+            change=change,
+            writer=start,
         )
-        bet.data["trial"] = {"proposal": proposal.id}
-        _decided(bet, "trial", stamp)
-        moved = conn.execute(
-            "UPDATE bets SET stage = 'trial', trial_ms = ?, data = ?, updated_ms = ?"
-            " WHERE id = ? AND trial_ms = 0",
-            (stamp, json.dumps(bet.data, ensure_ascii=False), stamp, bet.id),
-        )
-        conn.commit()
-        if moved.rowcount != 1:
-            raise Refused("bet_measure_fixed")
-    return _bet_or_refuse(store, bet_id), prototype
+        return _bet_or_refuse(store, bet_id), prototype
 
 
 def shelve(
@@ -860,8 +982,9 @@ def shelve(
 ) -> tuple[Bet, Run | None]:
     """The person stops a prototype, with their reason kept word for word. The bet keeps the
     prototype's branch name and what it established. Returns the run the caller ends
-    (:func:`close_prototype`), if one waits. Read, checked and written under the store's
-    lock, as the go before the trial is: a trial that started first is never overwritten
+    (:func:`close_prototype`), if one waits. Refused while the prototype is being built
+    (``bet_prototype_running``). Read, checked and written under the store's lock, as the
+    go before the trial is: a trial that started first is never overwritten
     (``bet_not_a_prototype``)."""
     said = check_reason(reason)
     stamp = stamp or now_ms()
@@ -890,30 +1013,90 @@ def shelve(
         return _end(store, bet, "shelved", result, stamp), waiting
 
 
-def restore(store: FolioStore, bet_id: str, *, say: Say, stamp: int = 0) -> Bet:
-    """The person takes a removal back. Not started yet: it is withdrawn and the bet is kept.
-    Merged: a restore that reverts its commits is queued. While the removal runs or waits
-    in review, the person stops or rejects that run instead (``bet_removal_running``)."""
+def _running(proposal: Proposal | None, run: Run | None) -> bool:
+    """Is a piece of work being built or waiting in review right now?"""
+    if run is not None and run.state in ("building", "review"):
+        return True
+    return proposal is not None and proposal.state in ("running", "review")
+
+
+def _merged(proposal: Proposal | None, run: Run | None) -> bool:
+    return (proposal is not None and proposal.state == "merged") or (
+        run is not None and run.state == "merged"
+    )
+
+
+def end_trial(store: FolioStore, bet_id: str, *, say: Say, stamp: int = 0) -> Bet:
+    """The person ends a trial now. One that has not landed stops, as if it had never been
+    built (``trial_stopped``); refused while its run is built or waits in review
+    (``bet_trial_running``: the person stops or rejects that run there). One that landed has
+    its prepared removal queued now, with the use counted so far."""
     stamp = stamp or now_ms()
     conn, lock = _db(store)
     with lock:
         bet = _bet_or_refuse(store, bet_id)
-        if bet.stage == "removing":
-            removal = bet.data.get("removal") or {}
-            proposal, run = _work_run(store, str(removal.get("proposal") or ""))
-            if run is not None and run.state in ("building", "review"):
-                raise Refused("bet_removal_running")
-            if proposal is not None and proposal.state in ("proposed", "queued"):
-                store.update_proposal(proposal.id, state="superseded", note="taken back")
-            _decided(bet, "restore", stamp)
-            measured = dict(bet.data.get("measured") or _measured(bet))
-            return _end(store, bet, "kept", {**measured, "code": "removal_withdrawn"}, stamp)
-        if bet.stage != "removed":
-            raise Refused("bet_not_removed")
+        if bet.stage != "trial":
+            raise Refused("bet_not_a_trial")
+        trial = bet.data.setdefault("trial", {})
+        proposal, run = _work_run(store, str(trial.get("proposal") or ""))
+        if run is not None and _merged(proposal, run):
+            trial.setdefault("run", run.id)
+            if bet.measure.get("kind") == "uses" and trial.get("landed_ms"):
+                bet.data["reading"] = {"count": count(bet, None, run) or 0, "at_ms": stamp}
+            _decided(bet, "end", stamp)
+            _queue_removal(store, bet, run, stamp, say)
+            return bet
+        if _running(proposal, run):
+            raise Refused("bet_trial_running")
+        if proposal is not None and proposal.state in ("proposed", "queued"):
+            store.update_proposal(proposal.id, state="superseded", note="the trial was ended")
+        _decided(bet, "end", stamp)
+        return _end(store, bet, "shelved", {"code": "trial_stopped"}, stamp)
+
+
+def _removed(bet: Bet, run: Run | None) -> dict[str, Any]:
+    """How a bet ends once its removal merged: unused, with the counts."""
+    measured = dict(bet.data.get("measured") or _measured(bet))
+    return {**measured, "code": "unused", "removal_run": run.id if run else ""}
+
+
+def restore(store: FolioStore, bet_id: str, *, say: Say, stamp: int = 0) -> Bet:
+    """The person takes a removal back. Not started yet: it is withdrawn and the bet is kept.
+    Merged (whether or not a pass has seen it yet): a restore that reverts its commits is
+    queued, unless another bet of the project is past its case (``bet_one_at_a_time``).
+    While the removal runs or waits in review, the person stops or rejects that run instead
+    (``bet_removal_running``)."""
+    stamp = stamp or now_ms()
+    conn, lock = _db(store)
+    with lock:
+        bet = _bet_or_refuse(store, bet_id)
         removal = bet.data.get("removal") or {}
-        _proposal, run = _work_run(store, str(removal.get("proposal") or ""))
+        proposal, run = _work_run(store, str(removal.get("proposal") or ""))
+        if bet.stage == "removing":
+            if _merged(proposal, run):
+                # Merged before a pass saw it: the bet is removed, so the removal is reverted.
+                bet.result, bet.ended_ms = _removed(bet, run), stamp
+            elif _running(proposal, run):
+                raise Refused("bet_removal_running")
+            else:
+                if proposal is not None and proposal.state in ("proposed", "queued"):
+                    store.update_proposal(proposal.id, state="superseded", note="taken back")
+                _decided(bet, "restore", stamp)
+                measured = dict(bet.data.get("measured") or _measured(bet))
+                return _end(store, bet, "kept", {**measured, "code": "removal_withdrawn"}, stamp)
+        elif bet.stage == "removed":
+            _busy(store, bet)
+        else:
+            raise Refused("bet_not_removed")
         where = _landed(run) if run is not None else "the removal of this capability"
-        proposal = _queue(
+
+        def change(proposal: Proposal) -> None:
+            bet.data["restore"] = {"proposal": proposal.id}
+            bet.data["removed"] = dict(bet.result)
+            bet.stage = "restoring"
+            _decided(bet, "restore", stamp)
+
+        _queue(
             store,
             bet,
             "restore",
@@ -925,12 +1108,10 @@ def restore(store: FolioStore, bet_id: str, *, say: Say, stamp: int = 0) -> Bet:
                 f"as its trial left it: behind the switch `{bet.case.get('switch', '')}`, off "
                 "by default for everyone but the owner of this repository. Change nothing else."
             ),
+            stamp=stamp,
+            change=change,
         )
-        bet.data["restore"] = {"proposal": proposal.id}
-        bet.data["removed"] = dict(bet.result)
-        bet.stage = "restoring"
-        _decided(bet, "restore", stamp)
-        return _save(store, bet, stamp)
+        return bet
 
 
 def note_use(store: FolioStore, bet_id: str, *, stamp: int = 0) -> Bet:
@@ -954,14 +1135,22 @@ def note_use(store: FolioStore, bet_id: str, *, stamp: int = 0) -> Bet:
 # ------------------------------------------------------------------ measuring
 
 
-def _default_ref(project: Project, run: Run) -> list[str]:
+def _fresh_refs(project: Project, run: Run) -> list[str]:
+    """The default branch the trial merged into, as git can count on it now. On GitHub its
+    copy here is fetched first, else it would miss what was pushed since the last run (or,
+    right after the merge, not hold the trial's own lines); ``[]`` when that fails."""
     base = str(run.data.get("base") or "")
     if not base:
         return []
-    local = f"refs/heads/{base}"
-    if run.data.get("host") == "github":
-        return [f"refs/remotes/origin/{base}", local]
-    return [local]
+    if run.data.get("host") != "github":
+        return [f"refs/heads/{base}"]
+    fetched = gitcmd.git(
+        ["fetch", "--quiet", "origin", base], project.folder, timeout=FETCH_TIMEOUT_S
+    )
+    if not fetched.ok:
+        logger.info("folio: {} not fetched, the trial is read later: {}", base, fetched.tail(200))
+        return []
+    return [f"refs/remotes/origin/{base}"]
 
 
 def references(folder: str, refs: Sequence[str], name: str) -> int | None:
@@ -1002,7 +1191,7 @@ def count(bet: Bet, project: Project | None, trial_run: Run | None) -> int | Non
         return sum(1 for u in uses if landed <= u < deadline)
     if project is None or trial_run is None:
         return None
-    now = references(project.folder, _default_ref(project, trial_run), str(bet.measure["name"]))
+    now = references(project.folder, _fresh_refs(project, trial_run), str(bet.measure["name"]))
     if now is None:
         return None
     return max(0, now - int(trial.get("baseline") or 0))
@@ -1035,17 +1224,26 @@ def _note_prototype(bet: Bet, run: Run) -> None:
     )
 
 
-#: A piece of work the person threw away before it ran.
+#: A piece of work the person threw away.
 _THROWN_AWAY: Final[tuple[str, ...]] = ("discarded", "superseded")
+
+
+def _thrown_away(proposal: Proposal | None, run: Run | None) -> bool:
+    """The person threw the work away before it came to anything: before it ran, or after
+    they stopped its run (a stopped run's work goes back to the list, where it can be
+    discarded) while nothing of it is built or waits in review."""
+    if proposal is None or proposal.state not in _THROWN_AWAY:
+        return False
+    return run is None or run.state not in ("building", "review", "merged")
 
 
 def _advance_prototype(store: FolioStore, bet: Bet, stamp: int) -> bool:
     proto = bet.data.get("prototype") or {}
     proposal, run = _work_run(store, str(proto.get("proposal") or ""))
+    if _thrown_away(proposal, run):
+        _end(store, bet, "shelved", {"code": "prototype_discarded"}, stamp)
+        return True
     if run is None:
-        if proposal is not None and proposal.state in _THROWN_AWAY:
-            _end(store, bet, "shelved", {"code": "prototype_discarded"}, stamp)
-            return True
         return False
     if run.state in ("review", "merged"):
         if proto.get("ready") and proto.get("run") == run.id:
@@ -1073,14 +1271,14 @@ def _advance_prototype(store: FolioStore, bet: Bet, stamp: int) -> bool:
 def _advance_trial(store: FolioStore, bet: Bet, project: Project, stamp: int, say: Say) -> bool:
     trial = bet.data.get("trial") or {}
     proposal, run = _work_run(store, str(trial.get("proposal") or ""))
+    if trial.get("landed_ms") and run is not None:
+        return _measure_trial(store, bet, run, project, stamp, say)
+    if _thrown_away(proposal, run):
+        _end(store, bet, "shelved", {"code": "trial_not_built"}, stamp)
+        return True
     if run is None:
-        if proposal is not None and proposal.state in _THROWN_AWAY:
-            _end(store, bet, "shelved", {"code": "trial_not_built"}, stamp)
-            return True
         return False
-    if not trial.get("landed_ms"):
-        return _land_trial(store, bet, trial, run, project, stamp)
-    return _measure_trial(store, bet, run, project, stamp, say)
+    return _land_trial(store, bet, trial, run, project, stamp)
 
 
 def _land_trial(
@@ -1095,10 +1293,11 @@ def _land_trial(
         return False
     trial["run"] = run.id
     if bet.measure.get("kind") == "references":
-        baseline = references(project.folder, _default_ref(project, run), str(bet.measure["name"]))
+        baseline = references(project.folder, _fresh_refs(project, run), str(bet.measure["name"]))
         if baseline is None:  # git cannot say now: the landing is read again next pass
             return False
         trial["baseline"] = baseline
+    # The run's last write is its merge; the go is the earliest a trial can land.
     landed = max(run.updated_ms, bet.trial_ms)
     trial["landed_ms"] = landed
     trial["deadline_ms"] = landed + int(bet.measure["days"]) * DAY_MS
@@ -1108,6 +1307,17 @@ def _land_trial(
     return True
 
 
+def _read_lately(bet: Bet, stamp: int, deadline: int) -> bool:
+    """Was git asked less than :data:`READ_EVERY_MS` ago, so it is not asked now? Before
+    the trial's end, since the last reading; from its end on, since its use last could not
+    be read (until then, the last day is always read)."""
+    if stamp < deadline:
+        last = int((bet.data.get("reading") or {}).get("at_ms") or 0)
+    else:
+        last = int(bet.data.get("unreadable") or 0)
+    return bool(last) and stamp - last < READ_EVERY_MS
+
+
 def _measure_trial(
     store: FolioStore, bet: Bet, run: Run, project: Project, stamp: int, say: Say
 ) -> bool:
@@ -1115,7 +1325,7 @@ def _measure_trial(
     reading = bet.data.get("reading") or {}
     deadline = int(bet.data["trial"]["deadline_ms"])
     by_git = bet.measure.get("kind") == "references"
-    if by_git and stamp < deadline and stamp - int(reading.get("at_ms") or 0) < READ_EVERY_MS:
+    if by_git and _read_lately(bet, stamp, deadline):
         return False
     used = count(bet, project, run)
     if used is not None:
@@ -1138,12 +1348,12 @@ def _trial_over(
 ) -> bool:
     """Its days are over and its measure was not reached."""
     if used is None:
-        # Its use cannot be read: nothing is concluded from that, and the bet waits.
-        if not bet.data.get("unreadable"):
-            bet.data["unreadable"] = True
-            _save(store, bet, stamp)
-            return True
-        return False
+        # Its use cannot be read: nothing is concluded from that, and the bet waits (the
+        # person can end it). The time is kept, so git is asked again in an hour.
+        first = not bet.data.get("unreadable")
+        bet.data["unreadable"] = stamp
+        _save(store, bet, stamp)
+        return first
     bet.data.pop("unreadable", None)
     _queue_removal(store, bet, run, stamp, say)
     return True
@@ -1158,7 +1368,18 @@ def _queue_removal(
         if trial_run is not None
         else ""
     )
-    proposal = _queue(
+    tries = int((bet.data.get("removal") or {}).get("tries") or 0)
+
+    def change(proposal: Proposal) -> None:
+        bet.data["removal"] = {
+            "proposal": proposal.id,
+            "tries": tries,
+            "trial_run": trial_run.id if trial_run is not None else "",
+        }
+        bet.data["measured"] = measured
+        bet.stage = "removing"
+
+    _queue(
         store,
         bet,
         "removal",
@@ -1170,16 +1391,9 @@ def _queue_removal(
             days=measured["days"],
         ),
         prompt=str(bet.removal.get("prompt") or "") + facts,
+        stamp=stamp,
+        change=change,
     )
-    removal = bet.data.get("removal") or {}
-    bet.data["removal"] = {
-        "proposal": proposal.id,
-        "tries": int(removal.get("tries") or 0),
-        "trial_run": trial_run.id if trial_run is not None else "",
-    }
-    bet.data["measured"] = measured
-    bet.stage = "removing"
-    _save(store, bet, stamp)
 
 
 def _advance_removal(store: FolioStore, bet: Bet, stamp: int, say: Say) -> bool:
@@ -1187,11 +1401,10 @@ def _advance_removal(store: FolioStore, bet: Bet, stamp: int, say: Say) -> bool:
     proposal, run = _work_run(store, str(removal.get("proposal") or ""))
     if proposal is None:
         return False
-    measured = dict(bet.data.get("measured") or _measured(bet))
-    if proposal.state == "merged":
-        result = {**measured, "code": "unused", "removal_run": run.id if run else ""}
-        _end(store, bet, "removed", result, stamp)
+    if _merged(proposal, run):
+        _end(store, bet, "removed", _removed(bet, run), stamp)
         return True
+    measured = dict(bet.data.get("measured") or _measured(bet))
     if proposal.state in ("rejected", "closed", "discarded"):
         # The person turned the removal down in review: they keep the capability.
         _end(store, bet, "kept", {**measured, "code": "removal_refused"}, stamp)
@@ -1213,21 +1426,34 @@ def _advance_removal(store: FolioStore, bet: Bet, stamp: int, say: Say) -> bool:
 
 def _advance_restore(store: FolioStore, bet: Bet, stamp: int) -> bool:
     restoring = bet.data.get("restore") or {}
-    proposal, _run = _work_run(store, str(restoring.get("proposal") or ""))
+    proposal, run = _work_run(store, str(restoring.get("proposal") or ""))
     if proposal is None:
         return False
-    if proposal.state == "merged":
+    if _merged(proposal, run):
         removed = dict(bet.data.get("removed") or {})
         _end(store, bet, "kept", {**removed, "code": "restored"}, stamp)
         return True
-    if proposal.state in ("failed", "declined", "rejected", "closed", "discarded"):
+    if proposal.state in ("failed", "declined", "rejected", "closed", "discarded", "superseded"):
         # The restore did not land: the removal stands, and the person can ask again.
         restoring["ended"] = proposal.state
         bet.data["restore"] = restoring
         bet.stage = "removed"
         bet.result = dict(bet.data.get("removed") or bet.result)
+        bet.ended_ms = bet.ended_ms or stamp
         _save(store, bet, stamp)
         return True
+    return False
+
+
+def _advance(store: FolioStore, bet: Bet, project: Project, stamp: int, say: Say) -> bool:
+    if bet.stage == "prototype":
+        return _advance_prototype(store, bet, stamp)
+    if bet.stage == "trial":
+        return _advance_trial(store, bet, project, stamp, say)
+    if bet.stage == "removing":
+        return _advance_removal(store, bet, stamp, say)
+    if bet.stage == "restoring":
+        return _advance_restore(store, bet, stamp)
     return False
 
 
@@ -1236,22 +1462,21 @@ def review(store: FolioStore, project: Project, *, say: Say, stamp: int = 0) -> 
 
     Reads the runs the bets queued and, for a trial measured by references, git. Starts
     nothing by itself: the only work it queues is a trial's prepared removal, which the
-    person's go before the trial sealed.
+    person's go before the trial sealed. A bet the person changed while it was read is
+    not overwritten: it is read again on the next pass.
     """
     stamp = stamp or now_ms()
     moved = False
     for bet in bets(store, project.key, stages=PAST_CASE):
         try:
-            if bet.stage == "prototype":
-                moved = _advance_prototype(store, bet, stamp) or moved
-            elif bet.stage == "trial":
-                moved = _advance_trial(store, bet, project, stamp, say) or moved
-            elif bet.stage == "removing":
-                moved = _advance_removal(store, bet, stamp, say) or moved
-            elif bet.stage == "restoring":
-                moved = _advance_restore(store, bet, stamp) or moved
-        except Refused as exc:  # its work was settled by a declined run: the person decides
+            moved = _advance(store, bet, project, stamp, say) or moved
+        except Moved:
+            logger.debug("folio: bet {} changed while it was read; read again next pass", bet.id)
+        except Refused as exc:  # its work cannot be queued now: the person decides
             logger.info("folio: bet {} waits for the person ({})", bet.id, exc)
+        except sqlite3.IntegrityError:
+            # A guard of the table refused the write: that bet waits, the rest of Folio goes on.
+            logger.opt(exception=True).warning("folio: bet {} not written", bet.id)
     return moved
 
 
@@ -1292,14 +1517,18 @@ async def _close_pull(deps: Deps, data: Mapping[str, Any]) -> None:
 async def close_prototype(deps: Deps, run: Run | None) -> None:
     """End a prototype's run that waits in review, keeping its branch.
 
-    Its pull request is closed and its worktree removed; the branch stays on this computer
-    and on GitHub, so a later trial or bet can build on it. The run ends as stopped: it
-    counts neither for the level nor in the record.
+    The run ends as stopped first (it counts neither for the level nor in the record), so
+    a pass that looks at runs in review meanwhile no longer settles it as closed, which
+    would delete its branch. Then its pull request is closed and its worktree removed; the
+    branch stays on this computer and on GitHub, so a later trial or bet can build on it.
     """
     if run is None or run.state != "review":
         return
     store = deps.store
-    data = run.data
+    data = dict(run.data)
+    branch = str(data.get("branch") or "")
+    store.save_run(run, state="stopped", stage="done", note=f"prototype kept on {branch}")
+    store.update_proposal(run.proposal, state="superseded")
     await _close_pull(deps, data)
     session_id = str(data.get("session_id") or "")
     if session_id:
@@ -1314,9 +1543,6 @@ async def close_prototype(deps: Deps, run: Run | None) -> None:
         )
         if not removed.ok:
             logger.info("folio: prototype worktree kept: {}", removed.err[:200])
-    branch = str(data.get("branch") or "")
-    store.save_run(run, state="stopped", stage="done", note=f"prototype kept on {branch}")
-    store.update_proposal(run.proposal, state="superseded")
     store.write(run.id, "review", deps.say("journal.prototype_kept", branch=branch))
     deps.changed()
 
@@ -1642,7 +1868,11 @@ async def write_case(folio: Folio, key: str, raw: Mapping[str, Any]) -> dict[str
 
 
 async def change_case(folio: Folio, bet_id: str, raw: Mapping[str, Any]) -> dict[str, Any]:
-    bet = await asyncio.to_thread(edit_case, folio.store, bet_id, raw.get("title"), raw)
+    current = await asyncio.to_thread(_bet_or_refuse, folio.store, bet_id)
+    in_force = await asyncio.to_thread(_in_force, folio, current.project)
+    bet = await asyncio.to_thread(
+        edit_case, folio.store, bet_id, raw.get("title"), raw, in_force=in_force
+    )
     folio.changed()
     return to_json(bet)
 
@@ -1661,15 +1891,22 @@ async def decide(folio: Folio, bet_id: str, step: str, reason: Any = None) -> di
         if project.blocked:
             raise Refused("bet_no_revision")
         in_force = await asyncio.to_thread(_in_force, folio, project.key)
-        bet = await asyncio.to_thread(go_prototype, store, bet_id, say=say, in_force=in_force)
+        bet = await asyncio.to_thread(
+            go_prototype, store, bet_id, say=say, in_force=in_force, folder=project.folder
+        )
     elif step == "drop":
         bet = await asyncio.to_thread(lambda: drop(store, bet_id, reason=reason))
     elif step == "trial":
-        bet, prototype = await asyncio.to_thread(go_trial, store, bet_id, say=say)
+        in_force = await asyncio.to_thread(_in_force, folio, project.key)
+        bet, prototype = await asyncio.to_thread(
+            go_trial, store, bet_id, say=say, in_force=in_force
+        )
         await close_prototype(folio.deps, prototype)
     elif step == "shelve":
         bet, waiting = await asyncio.to_thread(lambda: shelve(store, bet_id, reason=reason))
         await close_prototype(folio.deps, waiting)
+    elif step == "end":
+        bet = await asyncio.to_thread(end_trial, store, bet_id, say=say)
     else:
         bet = await asyncio.to_thread(restore, store, bet_id, say=say)
     folio.changed()

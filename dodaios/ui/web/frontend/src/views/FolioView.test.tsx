@@ -14,7 +14,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { FolioView } from "@/views/FolioView";
-import { loadLocaleChunk, setUiLanguage } from "@/i18n";
+import { loadLocaleChunk, setUiLanguage, translate } from "@/i18n";
 import { normalizeOverview, type FolioOverview } from "@/lib/folioApi";
 import { useEventStore } from "@/store/events";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
@@ -816,6 +816,43 @@ describe("a run in review", () => {
     await waitFor(() => expect(screen.queryByTestId("folio-changes-form")).toBeNull());
   });
 
+  it("of a feature bet's prototype offers no merge, only a look, a request and a reject", async () => {
+    const units = state.proposals.find((p) => p.id === "p-units")!;
+    units.source = "bet";
+    units.kind = "prototype";
+    renderView();
+    await screen.findByTestId("folio-project");
+    fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
+    const run = within(openRow("review:r-units")).getByTestId("folio-run-review");
+    expect(within(run).queryByTestId("folio-approve")).toBeNull();
+    const buttons = within(run).getAllByRole("button").map((button) => button.textContent ?? "");
+    expect(buttons.filter((text) => text.startsWith("Approve"))).toEqual([]);
+    expect(within(run).queryByText("Ready to merge into the local branch.")).toBeNull();
+    expect(within(run).getByTestId("folio-never-merged").textContent).toBe("A prototype is never merged.");
+    expect(within(run).getByTestId("folio-changes-open")).toBeTruthy();
+    expect(within(run).getByTestId("folio-reject-open")).toBeTruthy();
+  });
+
+  it("says in the person's language that a prototype is never merged, and where a bet's work came from", async () => {
+    const units = state.proposals.find((p) => p.id === "p-units")!;
+    units.source = "bet";
+    units.kind = "prototype";
+    setUiLanguage("de");
+    await loadLocaleChunk("folio");
+    try {
+      expect(translate("folio.source.bet")).toBe("aus einer Wette, die du entschieden hast"); // i18n-allow: the German catalog under test
+      renderView();
+      await screen.findByTestId("folio-project");
+      fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
+      const run = within(openRow("review:r-units")).getByTestId("folio-run-review");
+      expect(within(run).getByTestId("folio-never-merged").textContent).toBe("Ein Prototyp wird nie gemergt."); // i18n-allow: the German catalog under test
+      expect(run.textContent).not.toContain("bet_prototype_never_merges");
+      expect(run.textContent).not.toContain(translate("folio.review.approve_local"));
+    } finally {
+      setUiLanguage("en");
+    }
+  });
+
   it("rejects only after the person has confirmed it", async () => {
     renderView();
     await screen.findByTestId("folio-project");
@@ -1543,7 +1580,7 @@ describe("every word on the page is a word", () => {
   it("for every value the contract can send: stage, kind, source, size, outcome, journal kind", async () => {
     const stages = ["worktree", "coding", "judging", "critic", "pushing", "review", "landing", "done"] as const;
     const kinds = ["fix", "test", "feature", "prototype", "exploration", "chore"] as const;
-    const sources = ["issue", "scout", "idea", "person", "signal"] as const;
+    const sources = ["issue", "scout", "idea", "person", "signal", "bet"] as const;
     const sizes = ["small", "medium", "large"] as const;
     const template = state.runs.find((run) => run.id === "r-search")!;
     const proposal = state.proposals.find((p) => p.id === "p-mic")!;
