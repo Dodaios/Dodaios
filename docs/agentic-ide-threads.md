@@ -61,6 +61,13 @@ not be listed. Without the event (an older turn, a thread on another computer,
 a folder without Git) the card lists what the editing calls name. Undo opens the
 time machine and shows only when the turn worked in the thread's own checkout.
 
+
+## Time machine
+
+Use [Time machine](coding-time-machine.md) under a completed coding answer
+to undo individual edits. A saved entry in the chat opens a new preview to
+reverse the operation without losing later messages or unrelated changes.
+
 ## Sidebar
 
 The sidebar has two columns on two grounds. The rail on the left shares the

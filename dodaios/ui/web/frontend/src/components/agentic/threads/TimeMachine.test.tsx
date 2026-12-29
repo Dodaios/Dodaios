@@ -102,3 +102,31 @@ describe("time machine in a reopened thread", () => {
     await screen.findByText(/No file changes/);
   });
 });
+
+it("opens a saved chat entry on its own operation with a fresh preview and no automatic write", async () => {
+  const action = "1797789255430000000-1";
+  const request = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response({ ...changes, actions: [{ id: action, redo: true, time: 1797789255430 }], redo: true }))
+    .mockResolvedValueOnce(response(review))
+    .mockResolvedValueOnce(response({ action: "1797789255500000000-0" }));
+  const { items } = reduceEvents(EMPTY_TIMELINE, [
+    { seq: 1, ts_ms: 10, kind: "user_message", payload: { text: "Later question" } },
+    { seq: 2, ts_ms: 20, kind: "notice", payload: {
+      kind: "turn_edit", turn_id: "one", action, redo: true, file: "app.py", count: 1,
+    } },
+  ]);
+  render(<ThreadTimeline items={items} sessionId="session" bottomInset={0} />);
+  expect(request).not.toHaveBeenCalled();
+  expect(screen.getByTestId("turn-edit-notice").textContent).toContain("app.py");
+  fireEvent.click(screen.getByTestId("turn-edit-review"));
+  await screen.findByTestId("time-effect");
+  expect(request.mock.calls[0][0]).toBe("/api/agent-chat/sessions/session/checkpoints/one/changes?source=" + action);
+  expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual({
+    source: action, selected: ["0.0", "0.1"], decisions: {},
+  });
+  expect(request).toHaveBeenCalledTimes(2);
+  fireEvent.click(await button("Redo changes"));
+  await screen.findByRole("status");
+  expect(JSON.parse(String(request.mock.calls[2][1]?.body)).token).toBe("signed");
+  expect(screen.getByText("Later question")).toBeTruthy();
+});

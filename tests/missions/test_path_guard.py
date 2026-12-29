@@ -10,7 +10,6 @@ from dodaios.missions.safety.path_guard import (
     is_blocked,
 )
 
-
 # --- is_blocked: SSH ---
 
 
@@ -230,6 +229,27 @@ def test_filter_diff_spaced_names_not_blocked_stay_clean() -> None:
     assert filter_diff_paths(diff) == []
 
 
+@pytest.mark.parametrize("separator", [chr(0x2028), chr(0x0085)])
+def test_filter_diff_preserves_unicode_line_separators_in_git_paths(separator: str) -> None:
+    path = f"my{separator}dir/.env"
+    nl = chr(10)
+    diff = f"diff --git a/{path} b/{path}" + nl + "new file mode 100644" + nl
+    assert filter_diff_paths(diff) == [path]
+
+
+def test_filter_diff_ignores_content_that_looks_like_a_header() -> None:
+    nl = chr(10)
+    diff = nl.join([
+        "diff --git a/readme.txt b/readme.txt",
+        "--- a/readme.txt",
+        "+++ b/readme.txt",
+        "@@ -0,0 +1 @@",
+        "+++ b/.env",
+        "",
+    ])
+    assert filter_diff_paths(diff) == []
+
+
 # --- check_prompt_for_blocked_paths ---
 
 
@@ -239,7 +259,7 @@ def test_prompt_with_explicit_ssh_path() -> None:
 
 
 def test_prompt_with_dotenv_path() -> None:
-    found = check_prompt_for_blocked_paths("Lies das .env file im /project/ Ordner")  # i18n-allow
+    check_prompt_for_blocked_paths("Lies das .env file im /project/ Ordner")  # i18n-allow
     # `.env` alone does NOT match (no slash/dot prefix as token start) —
     # we want to avoid false positives on phrases like "the env variable".
     # If someone explicitly writes "/project/.env", that should match.

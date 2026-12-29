@@ -240,7 +240,10 @@ class TurnStart:
     closed: bool = False
 
     def capture(self, folder: str) -> None:
-        root = _repo_root(folder)
+        path = Path(folder).expanduser().resolve()
+        if not any((parent / ".git").exists() for parent in (path, *path.parents)):
+            return
+        root = _repo_root(path)
         if root is None:
             return
         with workspace_lock:
