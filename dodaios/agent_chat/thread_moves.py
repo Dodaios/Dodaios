@@ -250,7 +250,6 @@ async def apply_pending_move(service: Any, session_id: str) -> Any:
     runner = resolve_runner(
         session.provider,
         surface=session.surface,
-        runtime=str(getattr(session, "runtime", "") or ""),
         account_id=str(getattr(session, "account_id", "") or ""),
     )
     problem = _target_problem(target, session, runner)

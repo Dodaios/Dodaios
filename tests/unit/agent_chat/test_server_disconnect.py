@@ -13,18 +13,16 @@ from dodaios.ui.web.agent_chat_routes import router
 from tests.fakes.fake_disconnect_runner import ApprovalRunner
 
 
-@pytest.mark.parametrize(("runtime", "runner_name"), [
-    ("", "brain"), ("hermes", "hermes-cli"), ("openclaw", "openclaw-cli"),
-])
+@pytest.mark.parametrize(("provider", "runner_name"), [("openai", "brain"), ("devin", "devin-cli")])
 def test_client_disconnect_reconnect_and_completed_restart(
-    tmp_path, monkeypatch, runtime, runner_name,
+    tmp_path, monkeypatch, provider, runner_name,
 ):
     database = tmp_path / "chat.db"
     store = AgentChatStore(database)
     service = AgentChatService(store)
     session = store.create_session(
-        session_id="society:server-test", provider="openai", model="fake-model", effort="",
-        surface="society", runtime=runtime, permission_mode="ask", cwd=str(tmp_path),
+        session_id="society:server-test", provider=provider, model="fake-model", effort="",
+        surface="society", permission_mode="ask", cwd=str(tmp_path),
     )
 
     async def bind(*args, **kwargs):

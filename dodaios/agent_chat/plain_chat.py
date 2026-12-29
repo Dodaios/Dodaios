@@ -113,7 +113,7 @@ NATIVE_IMAGE_RUNNERS = frozenset({"claude-cli", "glm-cli", "codex-cli"})
 
 #: ACP-backed runners that can receive inline image blocks whenever the agent
 #: advertises ``promptCapabilities.image`` during ``initialize``.
-ACP_IMAGE_RUNNERS = frozenset({"agy-cli", "devin-cli", "hermes-cli", "openclaw-cli"})
+ACP_IMAGE_RUNNERS = frozenset({"agy-cli", "devin-cli"})
 
 #: Runners whose pictures travel inside the prompt itself (base64 image blocks
 #: on stdin), so they reach a CLI on a connected computer too. Codex takes a

@@ -6,9 +6,8 @@
  * always did, because it moves the agent rather than tuning it.
  *
  * Every field rides `PATCH /api/society/agents/{id}`, and only the fields that
- * changed are sent. Hermes and OpenClaw agents read the same roster row on
- * every turn (the per-turn tool filter), so a saved change applies from the
- * agent's next turn on every runtime.
+ * changed are sent. The roster row is read on every turn (the per-turn tool
+ * filter), so a saved change applies from the agent's next turn.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -59,7 +58,7 @@ export function ToolsTab({ agent, sample }: { agent: SocietyAgent; sample: boole
   const assistantName = useEventStore((s) => s.assistantName);
   const capabilities = useSocietyCapabilities(!sample);
   const providers = useQuery({ queryKey: ["society", "providers"], queryFn: fetchSocietyProviders, enabled: !lead && !sample, retry: false });
-  // The runner that answers this agent (Hermes and OpenClaw run their own).
+  // The runner that answers this agent.
   const runner = runnerFor(agent, providers.data);
 
   const base = useMemo(() => draftFromAgent(agent), [agent]);

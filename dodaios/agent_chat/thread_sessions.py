@@ -206,7 +206,6 @@ def fork_session(
         title=(title or source.title) if is_latest else "",
         surface=source.surface,
         account_id=source.account_id,
-        runtime=source.runtime,
         computer_id=source.computer_id,
         cloud_repo=source.cloud_repo,
         cloud_branch=source.cloud_branch,

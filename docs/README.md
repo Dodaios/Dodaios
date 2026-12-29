@@ -84,7 +84,7 @@ design record.
 
 - [Master plan](agent-society/MASTERPLAN.md), [what an agent is](agent-society/agent-definition.md),
   [team leads](agent-society/team-leads.md), [learning](agent-society/self-learning.md),
-  [memory house](agent-society/memory-house.md), [agent runtimes](agent-runtimes.md),
+  [memory house](agent-society/memory-house.md), [ACP client](agent-runtimes.md),
   [code sandbox](agent-sandbox.md)
 - [World plan](agent-society/world-masterplan-v2.md), [art direction](agent-society/world-art-direction.md),
   [behaviour](agent-society/world-behaviour-manual.md)

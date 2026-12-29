@@ -42,15 +42,11 @@ failure. This is a user process on Windows, not a SYSTEM service.
 ## Ownership and recovery
 
 The server owns the roster, chat events, routine scheduler, conversations,
-memory, skills, delegation, provider access, model gateway and tool authorization.
-Dodaios, Hermes and OpenClaw use those same services. External runtimes live on
-the server and reach its local model and MCP endpoints; a remote UI does not
-need either runtime installed.
+memory, skills, delegation, provider access and tool authorization.
 
 Agent services start after the HTTP surface is available, even if no client
 opens the Society page. Startup itself makes no model warm-up request.
-Runtime preparation and provider calls retain their existing account and
-background billing policies.
+Provider calls retain their existing account and background billing policies.
 
 The existing chat stream replays stored events after a sequence cursor. Live
 approvals remain owned by the server when a client disconnects. Reconnection
@@ -75,7 +71,7 @@ or grant new device access.
 
 ## Verification
 
-The disconnect contract is exercised for Dodaios, Hermes and OpenClaw dispatches
+The disconnect contract is exercised for Dodaios' own loop and an ACP agent
 with scripted runners: disconnect during approval, reconnect with a cursor,
 approve once, collect one result, and reopen the durable store. The runtime tests
 exercise ACP subprocess translation and session restoration against scripted

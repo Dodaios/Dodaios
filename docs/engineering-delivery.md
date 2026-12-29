@@ -36,7 +36,6 @@ protocol. The same model family can be reached over different transports.
 | `devin-cli` | Local ACP text block. | Session mode and model checked before the prompt. No independent effort switch. |
 | `grok-cli`, `opencode-cli`, `cursor-cli`, `kimi-cli` | One prompt argument. | Resume through native flags. Effort support varies. The last runner implements plan mode through text only. An unknown Windows batch shim flattens line breaks. |
 | `dsh-cli`, `custom-cli` | One argument for the first. A custom command receives a single `{prompt}` substitution or stdin. | Harness-defined tool policy. Stateless unless the custom entry supplies a resume command. Duplicate substitutions are refused. |
-| `hermes-cli`, `openclaw-cli` | The runtime launcher prepares the model route. `agent_runtimes/acp.py` writes one text block on `session/prompt`. | Runtime setup, identity, MCP grants and plan restrictions apply. Capability negotiation determines native features. |
 | `api`, including `gemini` and `vertex` | `runner_api.run_api_turn` reconstructs prior messages, then appends the current user message. Protocols use system context. | The session supplies the provider, model and effort. Plan mode only exposes reading tools. Each provider round replays conversation history as required by its API. |
 
 The CLI runner prepares a working directory, account-specific environment

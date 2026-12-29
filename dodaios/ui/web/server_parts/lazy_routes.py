@@ -629,16 +629,6 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
             ("dodaios.ui.web.browser_profile_routes", "router"),
         ),
     ),
-    _GroupSpec(
-        "agent-runtimes",
-        ("/api/agent-runtimes",),
-        (("dodaios.ui.web.agent_runtime_routes", "router"),),
-    ),
-    _GroupSpec(
-        "runtime-gateway",
-        ("/api/runtime-gateway/v1",),
-        (("dodaios.ui.web.runtime_gateway_routes", "router"),),
-    ),
     _GroupSpec("drop", ("/api/chat",), (("dodaios.ui.web.drop_routes", "router"),)),
     _GroupSpec(
         "missions",
