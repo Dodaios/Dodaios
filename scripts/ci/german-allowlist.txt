@@ -154,11 +154,6 @@ tests/unit/speech/test_announcement_user_speaking_guard.py
 #     forensic / routing fixtures under test (transcript reconstruction, idle-
 #     window re-arm after an out-of-band failure readback, ack-failover, CLI
 #     intent routing), same rationale as the voice turn-taking block above ---
-tests/unit/runs/test_transcript.py
-tests/unit/runs/test_loader_outcome.py
-tests/unit/runs/test_loader_transcript.py
-tests/unit/runs/test_outcome_activity.py
-tests/unit/runs/test_tools_outcome.py
 tests/unit/speech/test_idle_keeps_session_during_cu.py
 tests/unit/brain/test_ack_brain/test_run_stream.py
 tests/unit/brain/test_cli_capability_routing.py
