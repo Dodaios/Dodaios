@@ -209,7 +209,9 @@ _ROW_LABELS: Final[dict[PermissionId, str]] = {
 # FIRST one is the feature a request without a ``feature`` is attributed to. The
 # Keychain has no feature in that vocabulary: the UI names the row by its id.
 _USED_FOR: Final[dict[PermissionId, tuple[str, ...]]] = {
-    PermissionId.MICROPHONE: ("voice", "dictation", "wake_word", "browser_voice"),
+    PermissionId.MICROPHONE: (
+        "voice", "dictation", "wake_word", "browser_voice", "appshot",
+    ),
     PermissionId.SCREEN_RECORDING: ("computer_use", "screen_context", "appshot"),
     PermissionId.ACCESSIBILITY: ("computer_use", "window_control", "dictation_insert"),
     PermissionId.INPUT_MONITORING: ("global_shortcuts",),

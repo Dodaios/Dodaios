@@ -72,7 +72,10 @@ def plan_devin(
         # Bypass is Devin's own mode. What still asks there is an
         # organisation's rule, and that stays a question for the person.
         auto_deny=mode == "plan",
-        mcp_servers=dodaios_harness.acp_mcp_servers(app_tools.session_for(identity)),
+        mcp_servers=[
+            *dodaios_harness.acp_mcp_servers(app_tools.session_for(identity)),
+            *dodaios_harness.acp_thread_servers(),
+        ],
         supported_mcp_only=True,
         idle_limit=False,
         sign_in_hint=devin_auth.NOT_SIGNED_IN,

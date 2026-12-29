@@ -21,6 +21,15 @@ class ApprovalsMixin(_HostBase):
 
     # ------------------------------------------------------------ approvals
 
+    async def ask_in_turn(
+        self, session_id: str, name: str, args: dict[str, Any], summary: str
+    ) -> str:
+        """The person's answer to a card in the running turn; ``deny`` without a turn."""
+        turn_id = self.running_turn_id(session_id)
+        if not turn_id:
+            return "deny"
+        return await self._ask(session_id, turn_id, uuid.uuid4().hex, name, args, summary)
+
     async def _ask(
         self,
         session_id: str,
@@ -32,8 +41,10 @@ class ApprovalsMixin(_HostBase):
     ) -> str:
         # A hard limit (money, credentials, deleting for good, a new recipient)
         # always asks: no rule of the person's, however it was saved, covers it.
+        from dodaios.agent_chat.approval_card import opened_agents
         from dodaios.trust.hooks import before_execute
 
+        summary = opened_agents(name, args) or summary
         if self.deferred_approvals.take_grant(session_id, name, args):
             # The person approved exactly this call on a card they had set aside
             # (approval_defer.py): their click, given earlier, answers it.

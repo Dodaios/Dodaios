@@ -334,6 +334,23 @@ async def _preflight_cli_turn(handle: TurnHandle, runner: str) -> _Outcome | Non
     return None
 
 
+def _opens_agents(handle: TurnHandle, runner: str, *, elsewhere: tuple[Any, ...]) -> str:
+    """The thread's id when its CLI may open other coding agents (``society/thread_spawn``).
+
+    ``elsewhere`` names what takes the turn away from that: an assistant's
+    identity, another computer, a provider's cloud.
+    """
+    session = handle.session
+    able = (
+        not any(elsewhere)
+        and getattr(session, "surface", "") == "agent"
+        and runner in dodaios_harness.THREAD_TOOL_RUNNERS
+        and not getattr(handle, "tools_disabled", False)
+        and not getattr(handle, "gateway_only", False)
+    )
+    return str(session.session_id) if able else ""
+
+
 async def _run_cli_once(
     handle: TurnHandle,
     user_text: str,
@@ -404,6 +421,9 @@ async def _run_cli_once(
     try:
         with (
             dodaios_harness.use_mcp_base(mcp_proxy_base),
+            dodaios_harness.use_coding_thread(
+                _opens_agents(handle, runner, elsewhere=(identity, placement, cloud_mode))
+            ),
             cli_catalog_scope(
                 cwd=cwd,
                 exact_account=bool(

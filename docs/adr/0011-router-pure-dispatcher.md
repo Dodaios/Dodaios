@@ -1612,7 +1612,9 @@ as well.
   rewording a message in a chat asks first, because it arrives as the person's
   own words.
 - Unchanged: both names stay in the worker broker's forbidden list and in
-  `NEVER_GRANTED`; terminal panes get no tools; a coding thread gets no spawn tool.
+  `NEVER_GRANTED`; terminal panes get no tools. A coding thread gets none of the
+  lead's spawn tools; it opens other agents through `create_agent_threads` on a
+  surface of its own, with the limits of that tool.
 
 ### Regression guards
 

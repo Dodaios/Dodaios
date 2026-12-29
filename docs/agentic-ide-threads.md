@@ -759,6 +759,52 @@ person types into the thread is theirs and wakes no agent. After 25 automatic
 updates for one thread the agent stops following it until the person writes
 in the agent's chat again.
 
+## Threads a coding agent opens
+
+A coding agent can open other coding agents. Tell one thread "fix the parser
+and let a Gemini agent write the tests", and it opens the second agent with a
+task it wrote itself. The new agent starts at once; nobody has to prompt it.
+
+It is an ordinary thread. It stands at the top of the project like one you
+opened, without the Dodaios mark on its logo, runs on its own and stays when the
+first thread is done. Its first message carries the name of the agent that wrote
+it. It does not report back to the thread that opened it. A **sub-agent** is
+something else: it belongs to the thread that called it and is listed under that
+thread, never as a row of its own.
+
+- **Where:** the folder of the thread that opens it, a worktree included, so
+  both work on the same files. Another folder only when you name one.
+- **Which agent:** the one you named, by its CLI or its brand ("Gemini" is
+  Antigravity, "OpenAI" is Codex). When you name none, the same agent and model
+  as the thread that opens it.
+- **Access:** the mode that CLI starts in on your computer. For Claude Code that
+  is `permissions.defaultMode` in its `settings.json`, for Codex `sandbox_mode`
+  and `approval_policy` in its `config.toml`; without a setting, the app's
+  default for that CLI. A thread in Plan opens agents in Plan.
+- **Effort:** a level the opening agent names is folded onto the levels the
+  chosen model has. When it names none, the size of the task decides: a small
+  change gets a lower level than a bug hunt ([agent briefs](agent-briefs.md)). A
+  model that has its level in its name, or a CLI without the setting, keeps its
+  own.
+- **When you are asked:** once, on a card in the opening thread, when the new
+  agent could do more without asking than the thread itself, or when its folder
+  is not a connected project. In "Ask before edits" Claude Code shows its own
+  card for the call instead. A thread with full access is not asked.
+- **Limits:** at most eight agents per call. An agent that a coding agent opened
+  opens none itself until you or Dodaios write to it, so a chain ends after one
+  step. A mistake in one entry opens nothing, and the same call again in one
+  turn returns the first receipt.
+
+Every agent can be opened this way. Claude Code, GLM, Codex, Antigravity,
+OpenCode and Devin can also open others. Cursor, Grok Build and Kimi Code cannot:
+they read their tool servers only from a file in the project or the home folder,
+which threads in one folder would overwrite for each other. The DeepSeek harness
+and a CLI you added take no tool server. Threads on another computer or in a
+provider's cloud do not reach this app and cannot open agents either.
+
+The tool is `create_agent_threads` (`dodaios/society/thread_spawn.py`) on a
+surface of its own, `/api/control/mcp/threads` ([agent MCP](agent-mcp.md)).
+
 ## Coding agents Dodaios starts for you
 
 When you ask Dodaios for a new coding agent, by voice or in its chat ("start

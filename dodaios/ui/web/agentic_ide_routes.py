@@ -2970,7 +2970,8 @@ _NEW_CODING_AGENT_INSTEAD = (
     "tool with action create: cli, model, effort, count, folder or project or workspace, "
     "and the task as prompt. Or delegate with target coding_agent. It opens as a chat "
     "thread; pass mode grid ONLY when the person asked for a terminal, a pane or the grid. "
-    "A coding chat has neither tool: there the app action Create a chat session starts one."
+    "A coding chat has neither tool: it calls its own create_agent_threads, or, where it does "
+    "not have that one, runs the app action Create a chat session."
 )
 _NOT_AN_APP_ACTION = {"x-jarvis-exclude": True, "x-jarvis-instead": _NEW_CODING_AGENT_INSTEAD}
 

@@ -62,7 +62,7 @@ unavailable on a headless server.
 
 | Permission | What it allows | When Dodaios asks | If you say no |
 |---|---|---|---|
-| **Microphone** | Capture local microphone audio | The first time you press the dictation key or button, start a voice conversation, use push-to-talk, switch the wake word on, or run the microphone check | Voice and dictation stop with a note; typed chat is unaffected |
+| **Microphone** | Capture local microphone audio | The first time you press the dictation key or button, start a voice conversation, use push-to-talk, switch the wake word on, run the microphone check, or record your screen | Voice and dictation stop with a note; recordings lack your voice |
 | **Screen Recording** | Capture visible screen content | The first time you ask your assistant to look at your screen: Computer Use, a screen snapshot, screen context, or an appshot | The capture is refused with a message, never a blank or wallpaper-only picture |
 | **Accessibility** | Click, type, focus, and move windows for you | The first time Dodaios must type or click for you: Computer Use input, typing dictated text into another app, window control | Dictated text stays on the clipboard so you can paste it; Computer Use input is refused |
 | **Input Monitoring** | Listen for system-wide keyboard shortcuts | When you save a global shortcut (on the Keyboard shortcuts page), or choose the Call shortcut in setup. A shortcut works while another app is in front, so no single key press could carry the question | Shortcuts that work while another app is in front stay off; the app's buttons and voice keep working |
