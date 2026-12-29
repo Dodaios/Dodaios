@@ -3,8 +3,10 @@
 > **Status (2026-10-05):** the "one shared memory" design below is history. Each agent now keeps
 > private notebooks (`USER.md`, `MEMORY.md`) and private skills; `society/shared/` is reached only
 > through the person's promote action. The current behavior is
-> [`self-learning.md`](self-learning.md); the island building and its checkpoint rules below
-> still apply.
+> [`self-learning.md`](self-learning.md). The island building (§3.5), its build script and its
+> model are no longer in the tree since named agents left the product (2026-11-11, see
+> [`MASTERPLAN.md`](MASTERPLAN.md)); the checkpoint rules live on in
+> `dodaios/society/checkpoints.py`.
 
 Original status: **binding for the memory wave, written 2026-09-02.** Subordinate to
 [`MASTERPLAN.md`](MASTERPLAN.md) §2/§6 and [`agent-definition.md`](agent-definition.md) §5

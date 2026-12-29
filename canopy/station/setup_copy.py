@@ -16,10 +16,11 @@ import stat
 import sys
 import zipfile
 import zlib
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Iterator
+from typing import BinaryIO
 
 from station import installer
 
@@ -166,10 +167,9 @@ def _matches(path: Path, release: _Release) -> bool:
         )
 
 
-def verified_setup(base: Path) -> Path | None:
-    """Check availability or recheck before download, in a worker thread.
+def _offered(base: Path, check: Callable[[Path, _Release], bool]) -> Path | None:
+    """Frozen builds accept only the managed copy from their own installation.
 
-    Frozen builds accept only the managed copy from their own installation.
     Source-mode development and tests retain the previous local fixture path.
     """
     try:
@@ -189,7 +189,7 @@ def verified_setup(base: Path) -> Path | None:
             if marker.read(64) != installer.APP.encode("ascii"):
                 return None
         path = directory / _SETUP
-        return path if _matches(path, release) else None
+        return path if check(path, release) else None
     except (
         OSError,
         ValueError,
@@ -201,3 +201,18 @@ def verified_setup(base: Path) -> Path | None:
         zlib.error,
     ):
         return None  # A failed check hides the installer without disabling the game.
+
+
+def offered_setup(base: Path) -> Path | None:
+    """Tell whether an offline copy can be offered, without reading its body."""
+    return _offered(
+        base,
+        lambda path, release: 1024
+        <= _plain(path).st_size - release.station_bytes - release.package_bytes
+        <= _MAX_STUB,
+    )
+
+
+def verified_setup(base: Path) -> Path | None:
+    """Check every byte of the offline copy before a download, in a worker thread."""
+    return _offered(base, _matches)

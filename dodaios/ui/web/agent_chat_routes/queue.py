@@ -114,6 +114,38 @@ async def side_thread_to_main(session_id: str, side_id: str, request: Request) -
     return {"outcome": outcome}
 
 
+class LimitResumeChange(BaseModel):
+    operation: Literal["schedule", "cancel"]
+    #: The failed turn on screen; a thread that moved on meanwhile refuses.
+    turn_id: str = Field(min_length=1, max_length=128)
+
+
+@router.post(
+    "/sessions/{session_id}/limit-resume",
+    summary="Continue a thread a usage limit stopped once that limit resets, or call that off",
+    # The continued turn spends the subscription's allowance without another click.
+    openapi_extra={"x-jarvis-dangerous": True},
+)
+async def change_limit_resume(
+    session_id: str, body: LimitResumeChange, request: Request
+) -> dict[str, Any]:
+    """``at_ms`` is when the thread goes on. The thread's events carry every change."""
+    from dodaios.agent_chat import limit_resume
+
+    svc = await _r._async_service(request)
+    if svc.store.get_session(session_id) is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    state = request.app.state
+    if getattr(state, "task_scheduler", None) is None:
+        raise HTTPException(status_code=503, detail="Scheduler unavailable")
+    if body.operation == "cancel":
+        return {"cancelled": await limit_resume.disarm(state, session_id, body.turn_id)}
+    try:
+        return {"at_ms": await limit_resume.arm(svc, state, session_id, body.turn_id)}
+    except limit_resume.NotResumable as exc:
+        raise HTTPException(status_code=409, detail="The thread has moved on") from exc
+
+
 class LoopChange(BaseModel):
     operation: Literal["save", "pause", "resume", "remove"]
     prompt: str = Field(default="", max_length=16384)

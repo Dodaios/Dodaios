@@ -51,10 +51,25 @@ def test_the_reported_list_is_the_slash_list(tmp_path: Path):
     assert {r["kind"] for r in rows} == {"command"}
     # Another seat's list is its own (Claude's reported commands never leak to Codex).
     codex_names = {
-        r["value"] for r in typeahead.suggest(runner="codex-cli", cwd=tmp_path, trigger="/")["items"]
+        r["value"]
+        for r in typeahead.suggest(runner="codex-cli", cwd=tmp_path, trigger="/")["items"]
     }
     assert "deploy" not in codex_names
     assert {"compact", "review", "init"} <= codex_names
+
+
+def test_only_app_supplied_hints_can_be_localized(tmp_path: Path):
+    typeahead.remember_cli_commands(
+        "claude-cli", tmp_path, [*REPORT, {"name": "ask", "description": "Custom behavior"}]
+    )
+    items = typeahead.suggest(
+        runner="claude-cli", cwd=tmp_path, trigger="/", surface="agent"
+    )
+    by_name = {row["value"]: row for row in items["items"]}
+    assert by_name["handover"]["localize_hint"] is True
+    for name in ("ask", "goal", "effort", "usage"):
+        assert not by_name[name].get("localize_hint")
+    assert by_name["ask"]["hint"] == "Custom behavior"
 
 
 def test_the_disk_does_not_add_to_what_the_cli_reports(tmp_path: Path, monkeypatch):

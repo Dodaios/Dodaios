@@ -189,7 +189,7 @@ def apply_macos_clear_backing() -> None:
             orb_log.warning(
                 "pyobjc (AppKit) unavailable — Tk 9 paints the orb backing "
                 "as an opaque grey box. Install the [desktop-macos] extra "
-                "(pip install 'personal-jarvis[desktop-macos]') to fix it."
+                "(pip install 'dodaios[desktop-macos]') to fix it."
             )
         return
     try:

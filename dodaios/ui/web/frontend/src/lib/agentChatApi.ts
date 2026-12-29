@@ -120,6 +120,8 @@ export interface AgentChatSession {
   needs?: "" | "question" | "plan" | "credential" | "failed" | "reply";
   /** How the last turn ended (done, error, cancelled); "" while one runs or before the first. */
   outcome?: string;
+  /** When a thread a usage limit stopped goes on by itself, in epoch ms; 0 when it does not. */
+  resumes_ms?: number;
   /**
    * The name the coding CLI gave this conversation itself (Claude Code's
    * session title, Codex's thread name) — set on the IDE's own sessions while
@@ -750,6 +752,8 @@ export interface ChatAttachment {
   described_by: "vision" | "extraction" | "none";
   /** Why `detail` is empty or shortened. Empty on the happy path. */
   note: string;
+  /** Where it was attached; goes back with the message. */
+  folder?: string;
 }
 
 /**

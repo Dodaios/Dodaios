@@ -454,11 +454,12 @@ client does that.
   `_file_turns` publishes them as `VoiceTurnStarted` and `VoiceTurnCompleted`
   at the client's times, with the tools the call ran in each turn
   (`GoogleVoiceTools.used`). The archive, the chat's history and the recap
-  card then work as for every other live call. Captions during the call are
-  not built: the client gives no text before its voice chat stops.
+  card then work as for every other live call. The captions shown during the
+  call come from the client's screen (see "Captions come from the client's
+  screen" above) and are replaced by this record.
 - **The call is over for the person when they hang up.** The turns have to be
   published before `VoiceSessionEnded`: the recorder files nothing after it.
-  So the call returns only when it has the record, at most 4.5 seconds later
+  So the call returns only when it has the record, at most 2.5 seconds later
   (`_RECORD_WAIT_S`; a call without a record ends without its text). The
   person does not wait for that: the call's surface goes and the disconnect
   earcon plays with the hang-up (`_sound_disconnect`), and the session's own

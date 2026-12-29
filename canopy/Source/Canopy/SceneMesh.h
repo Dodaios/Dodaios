@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-struct FMeshDescription;
 class FJsonObject;
 
 namespace Canopy
@@ -26,7 +25,17 @@ struct MeshSlice
 };
 
 bool ReadHeader(const FString& File, TArray<uint8>& Binary, uint32& Size, TSharedPtr<FJsonObject>& Doc);
-bool Geometry(FMeshDescription& M, const MeshSlice& Slice);
+
+// The offline bake and the viewer share one tangent frame.
+inline FVector VertexNormal(const Vertex& P)
+{
+    return FVector(P.NX, P.NY, P.NZ).GetSafeNormal(1.e-12, FVector::UpVector);
+}
+inline FVector VertexTangent(const FVector& Normal)
+{
+    const FVector Axis = FMath::Abs(Normal.Z) < .92 ? FVector::UpVector : FVector::RightVector;
+    return FVector::CrossProduct(Axis, Normal).GetSafeNormal();
+}
 
 // Eaves and structural ribs can span the whole hall in a few hundred
 // triangles. At one near clipmap radius they start covering large sets

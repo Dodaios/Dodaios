@@ -1,9 +1,11 @@
 # Coding activity in a turn
 
-The chat and IDE derive the activity panel from the same turn events. A command
-counts as active from its call until its result. A detached process can outlive
-that call. Only a separate task receipt lets the panel keep tracking it. A
-runner's interactive terminal can expose more information than its headless
+The chat and IDE read a turn's commands and background tasks from the same turn
+events. The work trace lists every command, and the thread overview lists the
+background tasks. No separate bar counts running, failed or finished work
+under a turn. A command counts as active from its call until its result. A
+detached process can outlive that call. Only a separate task receipt keeps it
+tracked. A runner's interactive terminal can expose more information than its headless
 stream.
 
 ## Inputs by runner
@@ -58,12 +60,7 @@ See [CLI plans](../dodaios/agent_chat/runner_cli/plans.py),
   A missing outcome stays unknown. A launch result alone never proves that a
   detached process succeeded. `background_wait` names work an idle turn awaits.
 - Explicit queued, paused and waiting states, reported dependencies and
-  output updates travel on task rows. Grouping by parent uses the call path
-  so two agents with identical names remain distinct. The interface remembers
-  expansion for the last 100 opened panels in memory, never confirmations.
-- The turn summary shows reported usage, context and metered charges. It
-  does not assign a shared cost or model limit to each process. The working
-  directory and permission mode reflect the turn at launch.
+  output updates travel on task rows.
 - Replay rebuilds history from stored calls, results and snapshots. For a
   running session the server sends the latest open previews after the last
   snapshot page, including on incremental reconnect. Their sequence is zero.
@@ -77,15 +74,13 @@ See [CLI plans](../dodaios/agent_chat/runner_cli/plans.py),
 
 ## Actions and verification
 
-Expand a row to inspect available details and copy displayed commands or
-output. A linked agent opens in the IDE when the host supplies navigation.
 Existing approvals and whole-turn cancellation retain their original scope.
-When a local control stream advertises `can_stop`, the user can confirm a
-request to stop that task. The server verifies the live session, turn and
-active task ID again. An accepted request leaves the task running in the
-panel until the provider reports its outcome. No OS process IDs are used
-for control. Other streams are read-only. Pause, resume and retry require
-a separate supported operation and are unavailable here.
+When a local control stream advertises `can_stop`,
+`POST /api/agent-chat/sessions/{id}/activities/stop` asks to stop that one
+task. The interface has no button for it. The server verifies the live session,
+turn and active task ID. An accepted request leaves the task running until the
+provider reports its outcome. No OS process IDs are used for control. Pause,
+resume and retry are unavailable.
 
 [Stream tests](../tests/unit/agent_chat/test_background_wait.py) and
 [terminal tests](../tests/unit/agent_chat/test_terminal_activity.py) use

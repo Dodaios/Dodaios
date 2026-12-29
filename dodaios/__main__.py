@@ -798,7 +798,7 @@ def _launch_detached() -> int:
 def _missing_desktop_dependency() -> str | None:
     """Explain a missing window toolkit, or ``None`` when the desktop can run.
 
-    The base install is deliberately window-less (``pip install personal-jarvis``
+    The base install is deliberately window-less (``pip install dodaios``
     ships the server; the window lives in the ``[full]`` extra), so an arbitrary
     downloader typing ``jarvis`` can legitimately have no pywebview. Without
     this check they get a bare ``ModuleNotFoundError`` traceback — and under
@@ -812,7 +812,7 @@ def _missing_desktop_dependency() -> str | None:
         return None
     return (
         "The desktop window needs pywebview, which this install does not have.\n"
-        "  Install it:  pip install 'personal-jarvis[full]'\n"
+        "  Install it:  pip install 'dodaios[full]'\n"
         f"  Or run without a window:  {main_command()} serve"
     )
 
