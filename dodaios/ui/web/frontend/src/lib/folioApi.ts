@@ -13,6 +13,7 @@
  */
 
 import { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile } from "./folioDiff";
+import { normalizeCalibration, type FolioCalibration } from "./folioCalibration";
 export { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile };
 
 /** 1: proposals wait for the person. 2: runs alone up to a pull request. 3: runs alone to main. */
@@ -486,6 +487,8 @@ export interface FolioOverview {
   record: FolioRecord[];
   /** The goals the assistant set itself, open and settled, of the projects that are switched on. */
   goals: FolioGoal[];
+  /** Per project that is switched on: its predictions against its results, and the line of its goals. `normalizeOverview` always sets it. */
+  calibration?: FolioCalibration[];
 }
 
 // ------------------------------------------------------------------ reading
@@ -904,6 +907,7 @@ export function normalizeOverview(raw: unknown): FolioOverview {
     goals: list<Partial<FolioGoal>>(data.goals)
       .map(normalizeGoal)
       .filter((goal) => GOAL_KINDS.includes(goal.kind)),
+    calibration: list<unknown>(data.calibration).map(normalizeCalibration),
   };
 }
 

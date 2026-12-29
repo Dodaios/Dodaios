@@ -348,8 +348,14 @@ def _key(goal: Goal) -> tuple[str, str]:
 
 
 def _end(goal: Goal, runs: list[Run], proposals: list[Proposal]) -> dict[str, Any]:
-    """The numbers a goal ends with: its metric and one reading per guardrail."""
-    return {**measure(goal, runs, proposals), "guardrails": guard(goal, runs, proposals)}
+    """The numbers a goal ends with: its metric, one reading per guardrail, and ``window``:
+    the ids of what its window counted, the oldest first. The window is kept by id because
+    the record a later page reads may no longer hold it (:mod:`.calibration`)."""
+    return {
+        **measure(goal, runs, proposals),
+        "guardrails": guard(goal, runs, proposals),
+        "window": [item.id for item in _window(goal, runs, proposals)],
+    }
 
 
 def _judge(store: FolioStore, goal: Goal, result: dict[str, Any], now: int) -> None:
