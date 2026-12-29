@@ -26,7 +26,7 @@ to prove (`scripts/ci/plan_run.py` emits the tier and every job matrix):
 | --- | --- | --- | --- |
 | `pr` | pull request including drafts (`opened`, `synchronize`, `reopened`), branch run dispatched by the merge train | Static gates, the whole Linux suite, the Windows tests the change can reach (the whole Windows suite when it reaches everything), every affected lane on Linux and Windows. No macOS. Drafts use the same checks. Marking ready does not repeat the run. | ~10 min |
 | `queue` | merge-queue group; a push that reached main without the queue | Everything `pr` runs, the whole Windows suite, plus at most two macOS jobs: the macOS tests the change can reach, filled up to about five minutes with the tests that name macOS (one runner), and the Apple Silicon desktop bundle when the macOS lane is affected. The blocking proof of the exact tree main gets. | ~10-13 min |
-| `full` | nightly, release tag, manual full dispatch | The wide matrix: Intel macOS, the ARM runners, every interpreter, the macOS test shards, all three macOS desktop rows, and the Hermes install on Windows. A red nightly opens the issue "Nightly CI is red" (`nightly-alert.yml`). | ~40 min |
+| `full` | nightly, release tag, manual full dispatch | The wide matrix: Intel macOS, the ARM runners, every interpreter, the macOS test shards, and all three macOS desktop rows. A red nightly opens the issue "Nightly CI is red" (`nightly-alert.yml`). | ~40 min |
 | proven | push to main of a commit the merge queue already passed | `detect` and `CI gate` only. | under 1 min |
 
 A queue group and the push that lands it are one commit, so the push run
@@ -38,12 +38,6 @@ to the `queue` tier. A nightly run never accepts an earlier proof.
 at once on five macOS slots. The
 first queue runs of this design carried six to eight macOS legs each: three
 groups and one manual full run waited more than half an hour on macOS alone.
-And the Hermes install on Windows (13 minutes of upstream installer before
-the first turn, 14 to 23 minutes a job) was the last job of three in four
-merge groups. The Hermes install on Windows therefore runs nightly and on
-release tags; a regression that only shows there is found by the next
-nightly run, which opens the issue "Nightly CI is red", and at the latest by
-the release run, which blocks publication.
 
 macOS has five runner slots for everything: every pull request, every merge
 group and every rebuild of a group after an entry ahead of it failed. Three
@@ -73,8 +67,7 @@ So a test that a change breaks on macOS stops it in the queue, and a broken
 macOS bundle does too. The whole Python suite on macOS runs after the merge
 (see "macOS after the merge" below). What neither proves runs nightly and on
 release tags: the lanes themselves on macOS (realtime contract, updater,
-agent-runtime unit suite on the portable base install, native crypto on
-Intel), the real Hermes and the real browser. A macOS failure there is
+native crypto on Intel) and the real browser. A macOS failure there is
 found by the next nightly run, which opens the issue "Nightly CI is red",
 and at the latest by the release run, which blocks publication. A branch can ask for all of it at any time with
 `gh workflow run ci.yml --ref <branch> -f full=false -f include_macos=true`.
@@ -109,7 +102,7 @@ request, merge queue, and again on the push of the same commit).
 | `tests macos impact` | Merge queue: the macOS tests the change can reach, before it lands, on one runner. A change that reaches everything (the pipeline, conftest, the lockfile) runs the macOS-focused set instead: the tests of the code that asks for or acts on a macOS facility, about 200 files. Either selection is filled up to about five minutes with the tests that name macOS or belong to the macOS lane. Selected once, in `detect`. | `scripts/ci/select_tests.py --one-runner` |
 | `test report + floor` | Proves the six Linux shards cover every discovered file exactly once, enforces the min-passed floor. Detection freezes one shared duration snapshot for all shards, including partial reruns. | `scripts/ci/ratchet_tests.py` |
 | `duration cache` | Runs on main only (nightly, a manual run, a push that bypassed the queue) and only after every Linux and Windows shard succeeded: merges the shard timings into one history per OS, on top of the history the run started from, so a file that was flaky in one run keeps its timing. Windows shards by its own history; until one exists it uses the Linux one. | `scripts/ci/ratchet_tests.py durations` |
-| Lanes | `frontend` (three test shards and the build, side by side), `jarvisctl`, `deps`, `realtime` (+ slim container), `updater` (in-app update, native handover, restart helper), `agent runtimes` (+ slim container + the real Hermes at its pinned version; see [agent-runtimes.md](agent-runtimes.md#ci-and-release-gates)), `dragdrop`, `browser`, `macOS desktop`, `installer smoke` — each only when its paths change, each as wide as the tier: Linux + Windows on a pull request, + macOS in the merge queue, + Intel and ARM in the wide matrix. | `scripts/ci/plan_run.py` |
+| Lanes | `frontend` (three test shards and the build, side by side), `jarvisctl`, `deps`, `realtime` (+ slim container), `updater` (in-app update, native handover, restart helper), `dragdrop`, `browser`, `macOS desktop`, `installer smoke` — each only when its paths change, each as wide as the tier: Linux + Windows on a pull request, + macOS in the merge queue, + Intel and ARM in the wide matrix. | `scripts/ci/plan_run.py` |
 | `release qualification` | Tag CI requires a full run with macOS and the browser-auth E2E evidence gate: a plugin labeled verified needs a completed journey, every completed journey ships as verified, and every other plugin ships labeled preview. The step summary counts both. Ordinary branch/PR/nightly CI skips this release-only job. | `scripts/ci/check_plugin_auth_contract.py --require-e2e-pass` |
 | `CI gate` | Aggregates every job. **The only required check**, on the pull request and again on its merge-queue group. A missing or skipped selected lane fails. Unselected lanes may skip; nightly is strict except event-specific jobs. | `scripts/ci/required_results.py` |
 
@@ -243,11 +236,11 @@ layer, or let the lower layer publish an event that the higher one subscribes to
 
 ### Code split out of a file
 
-Lanes, the agent-runtime suite and the test selection find code by file name. A
+Lanes and the test selection find code by file name. A
 module that was split out of `a.py` is therefore judged as `a.py` too: it turns on
 every lane and selects every test of the file it came from
-(`scripts/ci/_split_origins.py`, read by `classify_changes.py`,
-`agent_runtime_suite.py` and `select_tests.py`). A route package
+(`scripts/ci/_split_origins.py`, read by `classify_changes.py` and
+`select_tests.py`). A route package
 `dodaios/ui/web/<area>_routes/` is recognised by its name. Every other split gets a
 line in `ORIGINS` in that file, in the commit that makes the split.
 `tests/unit/ci/test_split_origins.py` fails when a listed path or its origin no

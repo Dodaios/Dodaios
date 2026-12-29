@@ -126,10 +126,6 @@ datas.append(
         "dodaios/agentic_ide/debugging/debuggee",
     )
 )
-# The Hermes / OpenClaw pins (agent_runtimes/versions.py). The package-data
-# sweep below also finds them; named here so a narrower sweep cannot drop them
-# and send a frozen app's setup to upstream latest.
-datas.append((str(PROJECT_ROOT / "dodaios/agent_runtimes/runtime-versions.json"), "dodaios/agent_runtimes"))
 # Translated system phrases (dodaios/i18n/catalog.py); without them every
 # error and fallback phrase would raise instead of being spoken.
 datas.append((str(PROJECT_ROOT / "dodaios/i18n/locales"), "dodaios/i18n/locales"))

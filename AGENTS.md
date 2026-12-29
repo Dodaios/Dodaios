@@ -47,10 +47,9 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
 - **The person's own Dodaios app always runs `main`.** Never run a branch in it. Try a
   browser checks by default. Launch a Dev window only at the user’s explicit request
   (docs/dev-preview.md, docs/dev-instance.md).
-- **A pull request from outside the repository is read, never run.** Its code would
-  run with the person's accounts. `dev_preview.py` refuses one; never pass
-  `--run-untrusted-code`, and never commit, push or start a coding agent in a checkout
-  of it (docs/dev-preview.md).
+- **A pull request from outside the repository is read, never run.** Its code would run with the
+  person's accounts. `dev_preview.py` refuses one; never pass `--run-untrusted-code`, and never
+  commit, push or start a coding agent in a checkout of it (docs/dev-preview.md).
 - **A probe against the running app spends real money.** Turns sent to it bill the
   person's own keys. Send one turn on a subscription or against `tests/fakes/`, never
   a loop against a paid provider.
@@ -67,6 +66,9 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
   `scripts/bench/responsiveness.py` green; checklist in docs/performance.md.
 - **Lean changes, no slop.** Smallest diff that fixes the cause; reuse before adding; no
   speculative layers, dead code or comments restating code. Measure before "faster".
+- **A feature that goes, goes whole.** Removing or hiding something a person could use also
+  removes, in the same change, its backend, routes, start-up work, settings, dependencies, CI,
+  strings, tests and docs. Name in the PR what stays and why; what has to wait gets an issue.
 - **Never swallow an exception** without logging, re-raising or saying why silence is
   right. Never add a config field nothing reads. Both are gated.
 - **Secrets only through `get_secret`.** Never in code, config or a commit; voice and
@@ -75,11 +77,10 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
   macOS and Linux, including a headless server with no screen or audio; the base
   install boots without optional extras (docs/os-parity.md). A failure the person
   can hit is fixable inside the app, never "drop to a shell".
-- **Agentic IDE features ship for every coding-agent runner, never one CLI alone.**
-  Any thread UI, composer, tool-tracking, sub-agent display, or session-discovery
-  change must wire the shared protocol/capability contract across all runners in
-  `dodaios/agent_chat/runner_cli/plans.py` and ACP runtimes in
-  `dodaios/agent_runtimes/acp.py`. Never hardcode a single CLI in routes or
+- **Agentic IDE features ship for every coding-agent runner, never one CLI alone.** Any thread UI,
+  composer, tool-tracking, sub-agent display, or session-discovery change must wire the shared
+  protocol/capability contract across all runners in `dodaios/agent_chat/runner_cli/plans.py` and
+  ACP runtimes in `dodaios/agent_runtimes/acp.py`. Never hardcode a single CLI in routes or
   frontend views; gate on runner capabilities and document genuine CLI limits.
 - **No product or competitor brand names** of other coding agents in prose, code or docs.
 - **Docs change in the same PR as the feature** (gate `docs-follow-code`, docs/ci-pipeline.md):
@@ -101,17 +102,16 @@ to record evidence and release your slot. See docs/dev-preview.md. Never use
 the person's app or acceptance controls. Report concrete blockers.
 
 ## Landing
-`python scripts/agent_land.py` updates from origin/main, checks the worktree and pushes
-a draft. CI starts before approval. Diagnose and fix failures. Push corrections to the
-same PR and repeat the walkthrough for each new head. Use `--resume` after verification.
-Send the **personal test link** printed by the done gate, agent name, PR, short commit
-and test steps in your reply. Check local feedback with `python scripts/dev_preview.py
-<PR> --status`. A clear user instruction in chat to merge this PR counts as approval. Use
-`--approve` without requiring a personal test click. Feature reviews is optional. A fix
-request alone is not consent. After approval, fix failures on the same PR with `--repair
-"reason"` and `--resume`. Recheck every head. Never weaken tests. If behavior, scope,
-contracts, permissions or data handling change materially, use `--new-review` and get
-fresh consent. See docs/ci-pipeline.md. No skip flags.
+`python scripts/agent_land.py` updates from origin/main, checks the worktree and pushes a draft.
+CI starts before approval. Diagnose and fix failures. Push corrections to the same PR and repeat
+the walkthrough for each new head. Use `--resume` after verification. Send the **personal test
+link** printed by the done gate, agent name, PR, short commit and test steps in your reply. Check
+local feedback with `python scripts/dev_preview.py <PR> --status`. A clear user instruction in
+chat to merge this PR counts as approval. Use `--approve` without requiring a personal test click.
+Feature reviews is optional. A fix request alone is not consent. After approval, fix failures on
+the same PR with `--repair "reason"` and `--resume`. Recheck every head. Never weaken tests. If
+behavior, scope, contracts, permissions or data handling change materially, use `--new-review` and
+get fresh consent. See docs/ci-pipeline.md. No skip flags.
 
 Check open PRs (`gh pr list --state open`) before you touch shared infrastructure.
 A PR that fixes an issue says `Fixes #<n>`, one that touches it `Refs #<n>` (gate-checked).

@@ -1,22 +1,17 @@
-"""Why a provider refused a Hermes / OpenClaw model call, in words a person can act on.
+"""Why a provider refused a model call, in words a person can act on.
 
 A provider's HTTP status alone misleads: OpenAI answers an empty credit
 balance with 429 and OpenRouter with 402. Each of those reads as "rate
 limited, try again in 30 s" — and no retry will ever succeed. This module
-tells them apart (a Claude subscription never reaches a provider's HTTP API
-here: it runs through the official Claude CLI, ``model_map``):
+tells them apart:
 
-* **No credits / no quota** on a key -> 402 ``billing`` (a runtime does not
-  retry it; Hermes classifies 402 as billing and stops).
+* **No credits / no quota** on a key -> 402 ``billing``.
 * **Usage limit reached** (a plan's allowance, such as a subscription's or a
   daily quota, is used up until it resets) -> 429 ``usage_limit``: never
-  "try again in 30 s", but when the allowance resets, if known, and another
-  connected model to use until then.
+  "try again in 30 s", but another connected model to use until then.
 * **Provider not reachable** (a local model server that is not running, no
   network) -> 503 ``provider_unreachable``.
-* **Context too long** -> 400 ``context_length_exceeded`` with the words
-  "context length exceeded", which both runtimes read as "compress the
-  conversation and send it again".
+* **Context too long** -> 400 ``context_length_exceeded``.
 * **Took too long** (a read timeout while the model was still working) -> 504
   ``timeout``, never "not reachable".
 * **Model not offered**, **tools not supported**, **tool schema refused** ->
@@ -24,14 +19,11 @@ here: it runs through the official Claude CLI, ``model_map``):
   ``invalid_tool_schema``: deterministic, so nothing retries them.
 
 Messages never copy the provider's response body; the body is only matched.
-:func:`describe` gives a bounded, redacted line for the log, so a failed
-turn can be diagnosed without reproducing it.
 """
 
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass
 from typing import Final
 
@@ -142,45 +134,13 @@ _TOOL_SCHEMA_PHRASES: Final[tuple[str, ...]] = (
     "json schema is invalid",
 )
 
-#: Codes after which the Jarvis turn ends at once: no retry, compression or
-#: wait inside the runtime changes the answer (a rate limit carries the
-#: cooldown the person is told about). Every other failure goes back to the
-#: runtime, whose own retry and compression handle it.
-TERMINAL_CODES: Final[frozenset[str]] = frozenset(
-    {
-        "billing",
-        "provider_auth",
-        "model_not_found",
-        "invalid_tool_schema",
-        "tools_unsupported",
-        "rate_limited",
-        "usage_limit",
-        "incomplete",
-    }
-)
-
-#: Key- and token-shaped strings masked in :func:`describe`.
-_SECRET_RE: Final = re.compile(
-    r"(sk-[A-Za-z0-9_\-]{6,}|AIza[0-9A-Za-z_\-]{10,}|jrg_[A-Za-z0-9_\-]{6,}"
-    r"|[Bb]earer\s+[A-Za-z0-9._\-]{10,}|eyJ[A-Za-z0-9._\-]{20,})"
-)
-
-
 @dataclass(frozen=True, slots=True)
 class Refusal:
-    """What the runtime is told: HTTP status, machine code, plain message."""
+    """HTTP status, machine code and plain message of a refused model call."""
 
     status: int
     code: str
     message: str
-
-
-class ProviderRefusal(Exception):
-    """A refusal already explained where its context was known (the login)."""
-
-    def __init__(self, refusal: Refusal) -> None:
-        super().__init__(refusal.message)
-        self.refusal = refusal
 
 
 def _status(exc: BaseException) -> int | None:
@@ -222,7 +182,7 @@ def _chain(exc: BaseException) -> list[BaseException]:
     return seen
 
 
-#: How the gateway's providers are named in a message (the id otherwise).
+#: How providers are named in a message (the id otherwise).
 _LABELS: Final[dict[str, str]] = {
     "claude-api": "Anthropic",
     "openai": "OpenAI",
@@ -241,31 +201,12 @@ def _label(provider: str) -> str:
     return _LABELS.get(provider, provider)
 
 
-def provider_label(provider: str) -> str:
-    """How ``provider`` is named in a message a person reads."""
-    return _label(provider)
-
-
-def usage_limit_message(provider: str, reset_in: float | None = None) -> str:
-    """A spent allowance in words a person can act on.
-
-    ``reset_in`` is the seconds until the allowance resets when the provider
-    said so; the reset is then named as a UTC time (``resets at
-    2026-10-27T15:04:00Z``), which the chat shows in the person's own clock.
-    Never a short "try again in N s": waiting a moment does not help.
-    """
-    import datetime as _dt
-
-    head = (
-        f"{_label(provider)} reached its usage limit: the plan's allowance is used up "
-        "until it resets"
-    )
-    if reset_in is not None and reset_in > 0:
-        at = _dt.datetime.now(_dt.UTC) + _dt.timedelta(seconds=reset_in)
-        head += f" (it resets at {at.strftime('%Y-%m-%dT%H:%M:%SZ')})"
+def _usage_limit_message(provider: str) -> str:
+    """A spent allowance; never a short "try again in N s": waiting a moment does not help."""
     return (
-        f"{head}. Until then, choose another connected model in the agent's settings. "
-        "No fallback provider was called."
+        f"{_label(provider)} reached its usage limit: the plan's allowance is used up "
+        "until it resets. Until then, choose another connected model in the agent's "
+        "settings. No fallback provider was called."
     )
 
 
@@ -275,8 +216,6 @@ def _class_names(exc: BaseException) -> set[str]:
 
 def classify(provider: str, exc: BaseException, model: str = "") -> Refusal | None:
     """The actionable refusal behind ``exc``, or ``None`` for an ordinary error."""
-    if isinstance(exc, ProviderRefusal):
-        return exc.refusal
     status = _status(exc)
     codes, text = _codes_and_text(exc)
     if status == 402 or (
@@ -293,7 +232,7 @@ def classify(provider: str, exc: BaseException, model: str = "") -> Refusal | No
     if status in (429, None) and (
         codes & _USAGE_LIMIT_CODES or any(phrase in text for phrase in _USAGE_LIMIT_PHRASES)
     ):
-        return Refusal(429, "usage_limit", usage_limit_message(provider))
+        return Refusal(429, "usage_limit", _usage_limit_message(provider))
     if (status in (400, 413, 422) or status is None) and (
         codes & _OVERFLOW_CODES or any(phrase in text for phrase in _OVERFLOW_PHRASES)
     ):
@@ -359,57 +298,3 @@ def _unreachable(provider: str) -> Refusal:
         "computer, start it; otherwise check the connection, or choose another "
         "model in the agent's settings.",
     )
-
-
-def gateway_refusal(provider: str, exc: BaseException, model: str = "") -> Refusal:
-    """Every provider failure as the status, code and message a runtime gets."""
-    found = classify(provider, exc, model)
-    if found is not None:
-        return found
-    status = _status(exc)
-    if status == 429:
-        return Refusal(429, "rate_limited", f"{_label(provider)} returned HTTP 429 (rate limit).")
-    if status in (401, 403):
-        return Refusal(
-            401,
-            "provider_auth",
-            f"{_label(provider)} refused the saved key. Check it in Settings → API keys.",
-        )
-    if status in (503, 529):
-        return Refusal(
-            503,
-            "provider_overloaded",
-            f"{_label(provider)} is overloaded right now (HTTP {status}). Try again shortly.",
-        )
-    if status is not None and 400 <= status < 500:
-        return Refusal(
-            400,
-            "invalid_request",
-            f"{_label(provider)} rejected the request (HTTP {status}, {type(exc).__name__}).",
-        )
-    return Refusal(502, "provider_error", f"{provider} could not answer ({type(exc).__name__}).")
-
-
-def is_terminal(code: str) -> bool:
-    """Whether a failure with ``code`` ends the Jarvis turn at once."""
-    return code in TERMINAL_CODES
-
-
-def describe(exc: BaseException, limit: int = 400) -> str:
-    """A one-line, bounded, redacted account of ``exc`` for the log.
-
-    Provider error messages name the parameter, code and limit that failed;
-    they do not echo the conversation. Anything shaped like a key or bearer
-    token is masked, and the line is cut at ``limit`` characters.
-    """
-    status = _status(exc)
-    codes, _text = _codes_and_text(exc)
-    message = _SECRET_RE.sub("[redacted]", " ".join(str(exc).split()))
-    if len(message) > limit:
-        message = message[:limit] + "…"
-    parts = [type(exc).__name__]
-    if status is not None:
-        parts.append(f"status={status}")
-    if codes:
-        parts.append("codes=" + ",".join(sorted(codes)[:4]))
-    return f"{' '.join(parts)}: {message}"

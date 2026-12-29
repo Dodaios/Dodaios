@@ -12,7 +12,6 @@ from __future__ import annotations
 import ast
 import json
 import re
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -104,7 +103,7 @@ def _docstring_nodes(tree: ast.AST) -> set[tuple[int, int]]:
 
 @SERVERS
 def test_a_runtimes_own_spelling_is_normalised(server: str) -> None:
-    """Hermes, OpenClaw and Grok each spell the same tool their own way."""
+    """Each runner spells the same tool its own way."""
     from dodaios.agent_runtimes.acp import normalize_tool_name
 
     expected = f"mcp__{server}__society_memory_recall"
@@ -137,48 +136,6 @@ def test_the_society_classifies_a_call_by_the_tool_behind_the_server(server: str
     assert family_of_tool(f"mcp__{server}__gmail", cli_seat=True) == "comms"
     # Any other server stays an MCP capability, whatever its tool is called.
     assert family_of_tool("mcp__github__gmail", cli_seat=True) == "mcp"
-
-
-@SERVERS
-@pytest.mark.parametrize("hashed", [False, True])
-def test_a_resumed_hermes_conversation_drops_its_pinned_tool_list(
-    tmp_path: Path, server: str, hashed: bool
-) -> None:
-    """Without this a conversation resumed after the rename keeps offering dead tools."""
-    from dodaios.agent_runtimes.tool_snapshot import refresh_tool_search_cache
-
-    name = f"mcp__{server}__society_ask_user"
-    snapshot = (
-        json.dumps({"tools": [{"function": {"name": name}}, {"function": {"name": "tool_search"}}]})
-        if hashed
-        else json.dumps([name, "tool_search"])
-    )
-    pin = "snapshot-hash" if hashed else snapshot
-    with sqlite3.connect(tmp_path / "state.db") as db:
-        db.executescript(
-            "CREATE TABLE sessions (id TEXT PRIMARY KEY, tool_names TEXT);"
-            "CREATE TABLE system_prompts (hash TEXT PRIMARY KEY, prompt TEXT);"
-        )
-        db.execute("INSERT INTO sessions VALUES (?, ?)", ("selected", pin))
-        db.execute("INSERT INTO system_prompts VALUES (?, ?)", ("snapshot-hash", snapshot))
-
-    assert refresh_tool_search_cache(tmp_path, "selected")
-    with sqlite3.connect(tmp_path / "state.db") as db:
-        assert db.execute("SELECT tool_names FROM sessions").fetchone() == (None,)
-
-
-def test_a_hermes_tool_list_without_the_apps_tools_is_kept(tmp_path: Path) -> None:
-    from dodaios.agent_runtimes.tool_snapshot import refresh_tool_search_cache
-
-    pin = json.dumps(["mcp__github__create_issue", "terminal"])
-    with sqlite3.connect(tmp_path / "state.db") as db:
-        db.executescript(
-            "CREATE TABLE sessions (id TEXT PRIMARY KEY, tool_names TEXT);"
-            "CREATE TABLE system_prompts (hash TEXT PRIMARY KEY, prompt TEXT);"
-        )
-        db.execute("INSERT INTO sessions VALUES (?, ?)", ("selected", pin))
-
-    assert not refresh_tool_search_cache(tmp_path, "selected")
 
 
 # ---------------------------------------------------------------------------

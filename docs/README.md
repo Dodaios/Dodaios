@@ -80,7 +80,7 @@ behind it are in the [decision records](decision-records.md).
 `dodaios/society/` was built for named agents, which left the product on
 11 November 2026. It still carries the assistant's chat, routines and approvals.
 
-- [Agent runtimes](agent-runtimes.md) and the [code sandbox](agent-sandbox.md)
+- [ACP client](agent-runtimes.md) and the [code sandbox](agent-sandbox.md)
 - [Notebooks](agent-society/memory-house.md) and their [review](agent-society/self-learning.md)
 - For 3D work: [characters](agent-society/character-pipeline.md) and
   [art production](agent-society/game-art-pipeline.md)

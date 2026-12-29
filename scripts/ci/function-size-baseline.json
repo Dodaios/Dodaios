@@ -76,8 +76,6 @@
     "dodaios/agent_resets.py::_snapshot#complexity": 23,
     "dodaios/agent_runtimes/acp.py::AcpTurn._on_update#complexity": 21,
     "dodaios/agent_runtimes/acp.py::AcpTurn._permission#complexity": 26,
-    "dodaios/agent_runtimes/gateway.py::chat_request#complexity": 43,
-    "dodaios/agent_runtimes/model_map.py::_checked_model#complexity": 25,
     "dodaios/agent_runtimes/provider_errors.py::classify#complexity": 35,
     "dodaios/agent_usage.py::_claude_usage#complexity": 21,
     "dodaios/agentic_ide/agent_sessions.py::_kimi_buckets_for#complexity": 21,

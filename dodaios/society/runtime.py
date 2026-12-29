@@ -275,7 +275,6 @@ class SocietyRuntime:
         self._retirement_task: asyncio.Task[None] | None = None
         # Runs for the whole session, so it is not one of ``_watchers``
         # (finite background work that callers may wait for).
-        self._runtime_updates_task: asyncio.Task[None] | None = None
         self._skill_routines_task: asyncio.Task[None] | None = None
         self._project_review_task: asyncio.Task[None] | None = None
         self._standing_heal_task: asyncio.Task[None] | None = None
@@ -403,20 +402,8 @@ class SocietyRuntime:
         from dodaios.rituals.prepare import run_clock as run_ritual_clock
 
         self._ritual_clock_task = asyncio.create_task(run_ritual_clock())
-        self._runtime_updates_task = asyncio.create_task(self._keep_agent_runtimes_current())
         log.info("society runtime started (%s)", self.store.path)
         return self
-
-    async def _keep_agent_runtimes_current(self) -> None:
-        """Daily Hermes / OpenClaw updates for the runtimes agents use
-        (``agent_runtimes.manager.keep_current``; first round after 10 min)."""
-        from dodaios.agent_runtimes import manager
-
-        async def in_use() -> set[str]:
-            agents = await self.roster.list()
-            return {str(agent.runtime) for agent in agents} - {"", "jarvis"}
-
-        await manager.keep_current(in_use)
 
     async def _delivery_failed(self, env: SocietyEnvelope) -> None:
         """Project a terminal scheduler veto onto an already-visible chat receipt."""
@@ -684,10 +671,6 @@ class SocietyRuntime:
             from dodaios.orchestrator.watchdog.live import stop_current as stop_watchdog
 
             cleanup.callback(stop_watchdog)
-            # Hermes / OpenClaw agents: their Gateways must not outlive the app.
-            from dodaios.agent_runtimes import stop_all as stop_agent_runtimes
-
-            cleanup.push_async_callback(stop_agent_runtimes)
 
             tasks: set[asyncio.Task[Any]] = set(self._watchers)
             for task in (
@@ -695,7 +678,6 @@ class SocietyRuntime:
                 self._context_start_task,
                 self._delivery_task,
                 self._retirement_task,
-                self._runtime_updates_task,
                 self._skill_routines_task,
                 self._project_review_task,
                 self._standing_heal_task,
@@ -718,8 +700,6 @@ class SocietyRuntime:
                     self._context_start_task = None
                 if self._delivery_task is not None and self._delivery_task.done():
                     self._delivery_task = None
-                if self._runtime_updates_task is not None and self._runtime_updates_task.done():
-                    self._runtime_updates_task = None
                 if self._project_review_task is not None and self._project_review_task.done():
                     self._project_review_task = None
                 if self._skill_routines_task is not None and self._skill_routines_task.done():
