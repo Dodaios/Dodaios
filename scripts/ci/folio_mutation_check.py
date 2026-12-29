@@ -714,7 +714,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "worth-page-every-project",
         "worth",
         "loop.py",
-        '"worth": worth.page(store, stamp, {p.key for p in worth.looked_after(projects)}),',
+        '"worth": self._worth_json(stamp, projects),',
         '"worth": worth.page(store, stamp, {p.key for p in projects}),',
         (
             f"{_WORTH}::test_get_api_folio_holds_the_question_back_for_the_projects_it_shows",
@@ -726,10 +726,13 @@ MUTANTS: tuple[Mutant, ...] = (
         "worth-answer-every-project",
         "worth",
         "loop.py",
-        "        looked_after = {p.key for p in worth.looked_after(self.store.projects())}\n",
-        "        looked_after = {p.key for p in self.store.projects()}\n",
-        (f"{_WORTH}::test_folio_asks_while_a_project_it_left_holds_a_run_in_review",),
-        "the page an answer returns holds the question back for the same projects",
+        "        looked_after = {p.key for p in worth.looked_after(projects)}\n",
+        "        looked_after = {p.key for p in projects}\n",
+        (
+            f"{_WORTH}::test_get_api_folio_holds_the_question_back_for_the_projects_it_shows",
+            f"{_WORTH}::test_folio_asks_while_a_project_it_left_holds_a_run_in_review",
+        ),
+        "the page holds the question back for the same projects on GET and after a POST",
     ),
     Mutant(
         "worth-rank-other-project",

@@ -9,6 +9,7 @@ argument. No model, no network, no real clock.
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
@@ -633,9 +634,9 @@ def test_folio_asks_while_a_project_it_left_holds_a_run_in_review(
     assert folio.learn()
     (asked,) = worth.questions(store)
     assert asked.project == KEY
-    # The page (GET /api/folio) and the answer to a POST both show it.
+    # The page (GET /api/folio) and the answer to a POST (the switch, left on) both show it.
     assert folio._overview()["worth"]["question"]["id"] == asked.id
-    assert folio._worth_json(clock())["question"]["id"] == asked.id
+    assert asyncio.run(folio.ask_worth(True))["question"]["id"] == asked.id
     store.close()
 
 
@@ -663,7 +664,7 @@ def test_a_blocked_project_holds_the_question_back_in_the_pass_and_on_the_page(
     assert [r["id"] for r in page["runs"] if r["state"] == "review"] == [review.id]
     assert worth.questions(store) == []
     assert page["worth"]["question"] is None
-    assert folio._worth_json(clock())["question"] is None
+    assert asyncio.run(folio.ask_worth(True))["question"] is None
     # The person decided the review: the next pass asks, and the page shows it.
     store.save_run(review, state="closed")
     clock.advance(HOUR)
@@ -671,7 +672,7 @@ def test_a_blocked_project_holds_the_question_back_in_the_pass_and_on_the_page(
     (asked,) = worth.questions(store)
     assert (asked.project, asked.state) == (KEY, "open")
     assert folio._overview()["worth"]["question"]["id"] == asked.id
-    assert folio._worth_json(clock())["question"]["id"] == asked.id
+    assert asyncio.run(folio.ask_worth(True))["question"]["id"] == asked.id
     store.close()
 
 

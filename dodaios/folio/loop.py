@@ -596,7 +596,7 @@ class Folio:
                 worth.answer(self.store, question, said, note, stamp)
             except worth.Refused as exc:
                 raise BuildError(str(exc)) from exc
-            return self._worth_json(stamp)
+            return self._worth_json(stamp, self.store.projects())
 
         shown = await asyncio.to_thread(write)
         self.changed()
@@ -609,14 +609,17 @@ class Folio:
         def write() -> dict[str, Any]:
             stamp = now_ms()
             worth.set_asking(self.store, on, stamp)
-            return self._worth_json(stamp)
+            return self._worth_json(stamp, self.store.projects())
 
         shown = await asyncio.to_thread(write)
         self.changed()
         return shown
 
-    def _worth_json(self, stamp: int) -> dict[str, Any]:
-        looked_after = {p.key for p in worth.looked_after(self.store.projects())}
+    def _worth_json(self, stamp: int, projects: Collection[Project]) -> dict[str, Any]:
+        """The question about worth as the page gets it, held back for the projects the page
+        shows (:func:`.worth.looked_after`): one builder for ``GET /api/folio`` and for the
+        answer to a ``POST /api/folio/worth``, so the two never disagree."""
+        looked_after = {p.key for p in worth.looked_after(projects)}
         return worth.page(self.store, stamp, looked_after)
 
     # ------------------------------------------------------------ runs
@@ -1003,7 +1006,7 @@ class Folio:
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
             "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],
-            "worth": worth.page(store, stamp, {p.key for p in worth.looked_after(projects)}),
+            "worth": self._worth_json(stamp, projects),
         }
 
 
