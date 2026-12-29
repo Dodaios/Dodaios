@@ -3,8 +3,8 @@
 Every change the assistant makes to its own behaviour is recorded, checked
 before it counts, and can be undone. The assistant may not change what defines
 who it is or how it is judged. Nothing asks the owner for approval: they can keep
-or undo what is in effect, and lock a parameter or a coding policy so that no
-learner changes it.
+or undo what is in effect, and lock a parameter, a coding policy or a value of
+Folio's rules so that no learner changes it.
 
 ```
  propose ──> gate ──> trial ──> live
@@ -14,9 +14,12 @@ learner changes it.
               └─ unverified > proposed (never applied, no notice)
 ```
 
-A change of a **measured surface** (today: a parameter) takes another path. No
-one is asked, and no check of its wording lets it in: the benchmark decides
-(`docs/self-improvement.md`).
+A change of a **measured surface** (today: a parameter, and a value of Folio's
+rules) takes another path. No one is asked, and no check of its wording lets it
+in: a measurement decides. For a parameter that is the benchmark
+(`docs/self-improvement.md`); for a value of Folio's rules, a replay of Folio's
+decision log on decisions drawn by lot (`docs/folio.md`, "Folio changes its own
+rules").
 
 ```
  propose ──> candidate ──admit──> trial ──settle──> live
@@ -57,6 +60,7 @@ author (which agent, which turn), the reason, the gate result and the state
 | `routine`, `agent` | self-built routines and agents | mirrored from the self-build ledger |
 | `coding_policy` | how coding runs are steered | `dodaios/rsi/trainer.py` |
 | `parameter` | a tunable number inside fixed limits | the learners, as candidates |
+| `folio_policy` | a value of Folio's choice and goal rules, inside fixed limits | Folio's rule learner (`dodaios/folio/policy.py`), as candidates |
 
 ## The gate
 
@@ -109,7 +113,8 @@ the list as `proposed` ("Not applied"). Nothing can apply it any more.
 
 ## Locks
 
-The owner can lock a target of the surface `parameter` or `coding_policy`:
+The owner can lock a target of the surface `parameter`, `coding_policy` or
+`folio_policy`:
 `registry.lock(surface, target)` and `registry.unlock(surface, target)`. Both
 refuse any actor but the owner. Nothing else can be locked: a lesson is changed by
 the memory, outside this registry, and a skill or code change has no automatic

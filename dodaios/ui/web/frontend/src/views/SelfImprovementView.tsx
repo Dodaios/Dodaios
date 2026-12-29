@@ -45,7 +45,7 @@ import { relativeTime } from "./selfBuild/shared";
 import { AdvantageCurve } from "./selfImprovement/AdvantageCurve";
 import { ChangeDetail } from "./selfImprovement/ChangeDetail";
 import { DailyUseSection } from "./selfImprovement/DailyUse";
-import { FolioRulesSection } from "./selfImprovement/FolioRules";
+import { FOLIO_RULES_ID, FolioRulesDetail, FolioRulesSection, showsFolioRules } from "./selfImprovement/FolioRules";
 import { folioProof, folioTitle, folioValues, isFolioRule } from "./selfImprovement/folioRules";
 import { LockButton, LockMark, LockedRow, type LockHandle } from "./selfImprovement/LockControl";
 import { NightsSection } from "./selfImprovement/Nights";
@@ -98,11 +98,19 @@ function nightDidSomething(night: Night): boolean {
 export function isEmpty(data: SelfImprovementOverview): boolean {
   return (
     data.domains.every((d) => d.tasks_total === 0 && !d.measured) &&
-    data.stack.length === 0 &&
-    data.candidates.length === 0 &&
+    ownChanges(data, data.stack).length === 0 &&
+    ownChanges(data, data.candidates).length === 0 &&
     data.resting.length === 0 &&
     (data.locks?.length ?? 0) === 0
   );
+}
+
+/**
+ * The changes the page lists in its own sections. Folio's values have a section of their
+ * own, which opens the same case file; where it exists they are listed there only.
+ */
+export function ownChanges(data: SelfImprovementOverview, changes: LearnedChange[]): LearnedChange[] {
+  return data.folio_policy ? changes.filter((change) => !isFolioRule(change)) : changes;
 }
 
 /** The loss "as good" may hide: `NOT_WORSE` of the gate (dodaios/rsi/gate/rules.py). */
@@ -128,6 +136,11 @@ export function SelfImprovementView() {
     [data, selectedId],
   );
   const inStack = Boolean(selected && data?.stack.some((c) => c.id === selected.id));
+  // Folio's values are listed in their own section; the rest where they always were.
+  const stackShown = data ? ownChanges(data, data.stack) : [];
+  const candidatesShown = data ? ownChanges(data, data.candidates) : [];
+  const folioRules = data?.folio_policy ?? null;
+  const rests = selected && folioRules ? (folioRules.changes.find((c) => c.id === selected.id)?.rests ?? "") : "";
 
   const takeBack = (change: LearnedChange) => {
     setError(null);
@@ -229,10 +242,9 @@ export function SelfImprovementView() {
                 <EmptyCard />
                 {/* Daily use comes from the chat record, not from the benchmark, so it can exist already. */}
                 <DailyUseSection daily={data.daily_use} locale={locale} />
-                {data.folio_policy && (
+                {showsFolioRules(data.folio_policy) && (
                   <FolioRulesSection
                     rules={data.folio_policy}
-                    stack={data.stack}
                     locale={locale}
                     now={data.now_ms}
                     selectedId={selectedId}
@@ -255,14 +267,14 @@ export function SelfImprovementView() {
 
                 <DailyUseSection daily={data.daily_use} locale={locale} />
 
-                <Section id="si-stack" title={t("self_improvement.stack.title")} count={data.stack.length || undefined}>
-                  {data.stack.length ? (
+                <Section id="si-stack" title={t("self_improvement.stack.title")} count={stackShown.length || undefined}>
+                  {stackShown.length ? (
                     <>
                       <p className="mb-2.5 px-1 text-sm leading-relaxed text-muted-foreground" data-testid="si-stack-kinds">
                         {t("self_improvement.stack.kinds")}
                       </p>
                       <ul className={LIST}>
-                        {data.stack.map((change) => (
+                        {stackShown.map((change) => (
                           <ChangeRow
                             key={change.id}
                             change={change}
@@ -303,10 +315,9 @@ export function SelfImprovementView() {
                 <NightsSection nights={data.nights} locale={locale} />
 
                 {/* Folio's own rules: the learned values against the fixed rule, in counts. */}
-                {data.folio_policy && (
+                {showsFolioRules(data.folio_policy) && (
                   <FolioRulesSection
                     rules={data.folio_policy}
-                    stack={data.stack}
                     locale={locale}
                     now={data.now_ms}
                     selectedId={selectedId}
@@ -314,10 +325,10 @@ export function SelfImprovementView() {
                   />
                 )}
 
-                {data.candidates.length > 0 && (
-                  <Section id="si-candidates" title={t("self_improvement.candidates.title")} count={data.candidates.length}>
+                {candidatesShown.length > 0 && (
+                  <Section id="si-candidates" title={t("self_improvement.candidates.title")} count={candidatesShown.length}>
                     <ul className={LIST}>
-                      {data.candidates.map((change) => (
+                      {candidatesShown.map((change) => (
                         <ChangeRow
                           key={change.id}
                           change={change}
@@ -348,11 +359,17 @@ export function SelfImprovementView() {
         )}
       </div>
 
+      {selectedId === FOLIO_RULES_ID && folioRules && data && (
+        <DetailSheet onClose={() => setSelectedId(null)} testId="si-sheet">
+          <FolioRulesDetail rules={folioRules} locale={locale} now={data.now_ms} onClose={() => setSelectedId(null)} />
+        </DetailSheet>
+      )}
       {selected && (
         <DetailSheet onClose={() => setSelectedId(null)} testId="si-sheet">
           <ChangeDetail
             key={selected.id}
             change={selected}
+            rests={rests}
             locale={locale}
             busy={busyId === selected.id}
             onUndo={inStack ? () => takeBack(selected) : undefined}
@@ -636,10 +653,12 @@ function ChangeRow({
   const when = relativeTime(change.since_ms, locale);
   // Two lines: where the change stands, then what proved it. The proof is the
   // line a person reads for, so it never shares its width with anything else.
-  const waits = policy ? "self_improvement.policy.on_trial" : folio ? "self_improvement.folio.waiting" : "self_improvement.candidates.row";
-  const standing = candidate
-    ? [fill(t(waits), { when })]
-    : [wordFor(t, "state_word", change.state), fill(t("self_improvement.stack.since"), { when })];
+  const waits = policy ? "self_improvement.policy.on_trial" : "self_improvement.candidates.row";
+  // A value of Folio's rules says where it stands and since when, the time last.
+  const standing =
+    candidate && !folio
+      ? [fill(t(waits), { when })]
+      : [wordFor(t, "state_word", change.state), fill(t("self_improvement.stack.since"), { when })];
   if (!candidate && change.last_check && change.last_check.verdict === "accept") {
     // Folio's rules are checked on decisions, everything else on tasks.
     standing.push(fill(t(folio ? "self_improvement.folio.held" : "self_improvement.stack.held"), { n: change.last_check.n }));
@@ -649,7 +668,7 @@ function ChangeRow({
   // A value of Folio's rules the same, in counts of decisions drawn by lot.
   let proof: string;
   if (policy) proof = candidate ? claimWords(t, policy.policy) : policyProof(t, change.admitted, locale);
-  else if (folio) proof = candidate ? t("self_improvement.folio.claim") : folioProof(t, change.admitted);
+  else if (folio) proof = candidate ? "" : folioProof(t, change.admitted);
   else if (candidate) proof = "";
   else if (note) proof = [t("self_improvement.stack.not_measured"), trackPhrase(t, change.track, locale)].filter(Boolean).join(" · ");
   else proof = effectWords(t, change.admitted, locale);

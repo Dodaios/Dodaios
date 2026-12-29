@@ -356,7 +356,6 @@
     },
     "folio": {
       "title": "Folios eigene Regeln",
-      "intro": "Folio wählt seine nächste Arbeit nach ein paar festen Zahlen. Ein Lerner darf pro Runde eine davon ändern, aus Folios eigenem Entscheidungsprotokoll. Eine Änderung kommt nur hinein, wenn sie, nachgespielt auf ausgelosten Entscheidungen, die der Lerner nie gesehen hat, öfter Arbeit startet, die unverändert zusammengeführt wird, als die feste Regel, und nie mehr Arbeit startet, die die feste Regel als gemeistert zählt. Woran sie gemessen wird, kann sie nicht ändern.",
       "about": "Eine der Regeln, nach denen Folio seine nächste Arbeit wählt. Sie wurde aus Folios Entscheidungsprotokoll gelernt und bleibt nur, solange sie auf ausgelosten Entscheidungen besser abschneidet als die feste Regel.",
       "measure_title": "Die geltenden Regeln gegen die feste Regel",
       "fixed_in_effect": "Folio arbeitet nach der festen Regel: kein gelernter Wert ist in Kraft.",
@@ -405,7 +404,14 @@
         "scout": "im Code gefunden",
         "signal": "Team-Gespräch",
         "idea": "Ideen"
-      }
+      },
+      "fixed_short": "die feste Regel gilt",
+      "guard_short": "abgelehnt: hätte in {of} Entscheidungen {learned}-mal gemeisterte Arbeit gestartet, die feste Regel {fixed}-mal",
+      "rests_short": "ohne Wirkung in dieser Version",
+      "rests": "In dieser Version hat der Wert keine Wirkung, also misst ihn nichts. Er gilt wieder, sobald eine Version ihn nutzen kann.",
+      "trial_locked": "Gesperrt: Der Wert bleibt, wie er ist, und wird weder durch eine Messung behalten noch zurückgenommen, bis du ihn entsperrst.",
+      "field_measure": "Gegen die feste Regel",
+      "field_resting": "Ohne Wirkung in dieser Version"
     }
   }
 }

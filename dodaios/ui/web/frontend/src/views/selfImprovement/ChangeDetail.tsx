@@ -23,8 +23,11 @@ export function ChangeDetail({
   onUndo,
   lock,
   onClose,
+  rests = "",
 }: {
   change: LearnedChange;
+  /** Why the value of a change of Folio's rules has no effect in this version; "" when it has one. */
+  rests?: string;
   locale: string;
   busy: boolean;
   onUndo?: () => void;
@@ -199,9 +202,25 @@ export function ChangeDetail({
                     {change.last_check ? (
                       <FolioMeasurement found={change.last_check} kind="checked" locale={locale} />
                     ) : (
-                      <Quiet>{t(change.state === "trial" ? "self_improvement.folio.trial" : "self_improvement.detail.not_checked")}</Quiet>
+                      <Quiet>
+                        {t(
+                          change.state !== "trial"
+                            ? "self_improvement.detail.not_checked"
+                            : change.locked
+                              ? "self_improvement.folio.trial_locked"
+                              : "self_improvement.folio.trial",
+                        )}
+                      </Quiet>
                     )}
                   </Field>
+                  {rests && (
+                    <Field label={t("self_improvement.folio.field_resting")}>
+                      <div className="space-y-1" data-testid="si-detail-folio-rests">
+                        <Quiet>{t("self_improvement.folio.rests")}</Quiet>
+                        <p className="font-mono text-xs leading-relaxed text-muted-foreground">{rests}</p>
+                      </div>
+                    </Field>
+                  )}
                 </>
               )}
             </>

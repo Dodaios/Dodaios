@@ -555,12 +555,18 @@ target of follow-up orders below the bar that opened the goal).
 **The learner** (`folio-learner`) runs at most once in 20 hours, in Folio's
 own pass, through the self-change registry (surface `folio_policy`), and
 never while self-improvement or Folio is stopped. It proposes one changed
-value a round, and only when no value of this surface waits or is on trial:
-the neighbour of the value in effect (one step, or two names of an order
-swapped) that would have done best on its own half of the decisions drawn by
-lot. It only proposes values the decision log can measure (the last column);
-a proposal of any other value is blocked by the gate's check before it costs
-anything. A proposal that was turned down is not made again for 30 days.
+value a round, and only when no value of this surface waits or is on trial (a
+value the person locked on trial is theirs and does not count): the neighbour
+of the policy in effect (one step, or two names of an order swapped) that would
+have done best on its own half of the decisions drawn by lot, once at least 20
+of them have ended. It only proposes values the decision log can measure (the
+last column); a proposal of any other value is blocked by the gate's check
+before it costs anything. The gate's check reads the limits between values
+against the policy in effect, the same as the learner, so a value one step from
+it is never refused only because the shipped defaults could not stand beside
+it. A value that was turned down, or taken back by its trial, by a recheck or
+by the person, is not proposed again for 30 days, counted from when that
+happened (for one turned down after waiting 30 days, from its decline).
 
 **The gate** replays the candidate and the fixed rule on the other half of the
 decisions drawn by lot: the half is fixed by a hash of the run's id, never by
@@ -583,14 +589,27 @@ the mean difference, read in an order fixed by a hash of the run ids.
   lot" or "not certain yet: the range includes zero". A candidate not shown
   better in 30 days is turned down.
 
-**The trial.** A value let in is in effect at once. Every round compares it
-with the fixed rule again, on the decisions drawn by lot that came after it
-went in: it is kept once its range lies above zero, or after 30 such decisions
-when it is not behind; it is taken back by itself when the guardrail falls,
-when the range lies below zero, or when it is behind after 30 decisions. After
-an app update, or when the app ships another default for a learned value, the
-rules in effect are judged again on the gate's half of the whole log, and a
-value under rules that no longer hold is taken back.
+**The trial.** A value let in is in effect at once. Every round judges it
+again on the decisions drawn by lot that came after it went in, twice: against
+the fixed rule, and against the rules in effect without it (so an earlier
+learned value cannot carry a worse one). It is kept once its range against the
+fixed rule lies above zero and it is not behind the rules without it, or after
+30 such decisions when its runs merged as built more often than the fixed
+rule's and not less often than without it; never on no evidence. It is taken
+back by itself when the guardrail falls, when it is clearly worse than either,
+and after 30 decisions that did not show it better. A value the person locked
+stays as it is: the measurement neither keeps nor takes it back.
+
+**After an app update**, or when the app ships another default for a learned
+value, every learned value in effect is judged again on the gate's half of the
+whole log, the newest first, each with and without itself: it is taken back
+when the rules do clearly worse with it than without it, when the guardrail
+falls with it, or when the rules in effect are now clearly behind the fixed
+rule and it does not help them; it is kept otherwise. Taking a value back also takes back what was learned on top of it
+for the same setting, so the newest goes first and a good older value is never
+lost for a newer one that hurts. A stored value this version cannot use (an
+unknown name, outside today's limits, or unable to stand beside the others)
+rests without effect; one on trial is taken back, as nothing could measure it.
 
 **What it can never change.** What it is measured with: the gate, the replay,
 the guardrail and the limits are in `policy.py`, which is a kernel path (the
@@ -599,15 +618,23 @@ the replay reads (`decisions.py`, `record.py`, evidence paths). A learned value
 is a number or an order and nothing else: the gate's check refuses a value that
 carries anything more, names a value the log cannot measure, or breaks a limit.
 
-**The person** sees the values in Self-improvement ("Folio's own rules"): the
-rules in effect against the fixed rule as counts, "merged as built in x of n
-decisions drawn by lot, the fixed rule in y of n", "not certain yet" while the
-range includes zero, and the number still needed while there are too few. A
-learned value opens its case file, where it can be taken back and locked like a
-setting; a locked value is never changed or taken back by the learner. How
-well goals were predicted (a prediction within 1 of the result) is shown
-before the first learned value and since. It is shown only and decides
-nothing.
+**The person** sees the values in Self-improvement, in the section "Folio's
+own rules", a plain list that shows only once there is something to tell (a
+value of the rules, or a decision drawn by lot). Its first row is the rules in
+effect against the fixed rule, with one line of facts in counts ("merged as
+built in x of n decisions drawn by lot, the fixed rule in y of n", "not certain
+yet" while the range includes zero, the number still needed while there are too
+few, and only "turned down" when the guardrail fell) ending in the time of the
+last round. It opens the counts, how well goals were predicted and the size of
+the decision log. Then each value of the rules that waits, is on trial, is kept
+or rests, the newest first: its title, its value, its state, its time. A value
+is listed there only, never again under "In effect"; its row opens its case
+file, where it can be taken back and locked like a setting; a locked value is
+never changed or taken back by the learner. How well goals were predicted is
+counted the way the Folio page counts it (#2353): a goal measured to the end,
+not missed because the surroundings broke, whose prediction lies within half a
+run of its result; before the first learned value and since. It is shown only
+and decides nothing.
 
 Today no start is drawn by lot (that comes with the choice of #2346), so the
 gate says "too few runs drawn by lot" and no learned value is ever applied.

@@ -71,12 +71,17 @@ export function folioProof(t: T, found: Measurement | null | undefined): string 
   return where ? `${counts}, ${where}` : counts;
 }
 
+/** Did the guardrail fall: would the rule start work the fixed rule counts as mastered more often? */
+export function guardFell(counts: FolioCounts | undefined): boolean {
+  return Boolean(counts && counts.mastered.learned > counts.mastered.fixed);
+}
+
 /**
  * The guardrail in counts, only when it fell: a rule that starts work the fixed rule
  * counts as mastered more often games the yardstick, and is refused whatever it scores.
  */
 export function folioGuard(t: T, counts: FolioCounts | undefined): string {
-  if (!counts || counts.mastered.learned <= counts.mastered.fixed) return "";
+  if (!counts || !guardFell(counts)) return "";
   return fill(t("self_improvement.folio.guard"), {
     learned: counts.mastered.learned,
     fixed: counts.mastered.fixed,

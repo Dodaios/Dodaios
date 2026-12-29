@@ -93,6 +93,17 @@ export interface FolioRuleChange {
   default: unknown;
   since_ms: number;
   locked: boolean;
+  /** Why its value has no effect in this version (the kernel's words); "" while it has one. */
+  rests?: string;
+}
+
+/** A stored value of Folio's rules that has no effect in this version (`Entry.public`). */
+export interface FolioRestingValue {
+  name: string;
+  value: unknown;
+  base: unknown;
+  status: "dormant" | string;
+  why: string;
 }
 
 /** Folio's own rules on the Self-improvement page (`folio_policy` of the overview). */
@@ -109,11 +120,19 @@ export interface FolioRules {
     learned_differs: boolean;
   };
   log: { decisions: number; lot: number };
+  /** Stored values with no effect in this version. */
+  resting?: FolioRestingValue[];
   /**
-   * How often a goal's prediction came within `band` of its result, before the first
-   * learned value and since. Shown only: it decides nothing.
+   * How often a goal's prediction came within `close` of its result (the Folio page's own
+   * measure, #2353), before the first learned value and since; `at_ms`: when the newest
+   * counted goal ended. Shown only: it decides nothing.
    */
-  calibration: { band: number; before: { hit: number; of: number }; after: { hit: number; of: number } | null };
+  calibration: {
+    close: number;
+    before: { hit: number; of: number };
+    after: { hit: number; of: number } | null;
+    at_ms?: number;
+  };
   /** When the learner last looked; 0 before its first round. */
   last_round_ms: number;
   round_ms: number;

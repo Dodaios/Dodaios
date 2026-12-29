@@ -356,7 +356,6 @@
     },
     "folio": {
       "title": "As regras próprias do Folio",
-      "intro": "O Folio escolhe o seu próximo trabalho com alguns números fixos. Um aprendiz pode alterar um deles por ronda, a partir do registo de decisões do Folio. Uma alteração só entra se, repetida sobre decisões tiradas à sorte que o aprendiz nunca viu, começar mais vezes do que a regra fixa trabalho que é integrado tal como foi construído, e nunca começar mais trabalho que a regra fixa conta como dominado. Não pode alterar aquilo com que é medida.",
       "about": "Uma das regras com que o Folio escolhe o seu próximo trabalho. Foi aprendida a partir do registo de decisões do Folio e só se mantém enquanto se sair melhor do que a regra fixa em decisões tiradas à sorte.",
       "measure_title": "As regras em vigor face à regra fixa",
       "fixed_in_effect": "O Folio funciona com a regra fixa: nenhum valor aprendido está em vigor.",
@@ -405,7 +404,14 @@
         "scout": "encontrado no código",
         "signal": "conversa da equipa",
         "idea": "ideias"
-      }
+      },
+      "fixed_short": "a regra fixa em vigor",
+      "guard_short": "recusado: teria começado trabalho dominado {learned} vezes em {of} decisões, a regra fixa {fixed}",
+      "rests_short": "sem efeito nesta versão",
+      "rests": "Não tem efeito nesta versão, por isso nada o mede. Volta a aplicar-se assim que uma versão o puder usar.",
+      "trial_locked": "Bloqueado: fica como está, sem ser mantido nem desfeito por nenhuma medição, até o desbloquear.",
+      "field_measure": "Face à regra fixa",
+      "field_resting": "Sem efeito nesta versão"
     }
   }
 }

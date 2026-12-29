@@ -356,7 +356,6 @@
     },
     "folio": {
       "title": "Folio's own rules",
-      "intro": "Folio picks its next work by a few fixed numbers. A learner may change one of them a round, from Folio's own decision log. A change is let in only when, replayed on decisions drawn by lot that the learner never saw, it starts work that merges as built more often than the fixed rule, and never starts more work the fixed rule counts as mastered. It cannot change what it is measured with.",
       "about": "One of the rules Folio picks its next work by. It was learned from Folio's decision log and is kept only while it does better than the fixed rule on decisions drawn by lot.",
       "measure_title": "The rules in effect against the fixed rule",
       "fixed_in_effect": "Folio runs on the fixed rule: no learned value is in effect.",
@@ -405,7 +404,14 @@
         "scout": "found in the code",
         "signal": "team talk",
         "idea": "ideas"
-      }
+      },
+      "fixed_short": "the fixed rule in effect",
+      "guard_short": "turned down: would start mastered work {learned} times in {of}, the fixed rule {fixed}",
+      "rests_short": "no effect in this version",
+      "rests": "It has no effect in this version, so nothing measures it. It applies again as soon as a version can use it.",
+      "trial_locked": "Locked: it stays as it is, neither kept nor taken back by measurement, until you unlock it.",
+      "field_measure": "Against the fixed rule",
+      "field_resting": "No effect in this version"
     }
   }
 }

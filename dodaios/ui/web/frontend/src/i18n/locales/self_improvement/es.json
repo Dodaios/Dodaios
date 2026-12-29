@@ -356,7 +356,6 @@
     },
     "folio": {
       "title": "Las reglas propias de Folio",
-      "intro": "Folio elige su siguiente trabajo con unos pocos números fijos. Un aprendiz puede cambiar uno de ellos por ronda, a partir del registro de decisiones de Folio. Un cambio solo entra si, repetido sobre decisiones echadas a suertes que el aprendiz nunca vio, empieza más a menudo que la regla fija trabajo que se fusiona tal como se construyó, y nunca empieza más trabajo que la regla fija da por dominado. No puede cambiar aquello con lo que se le mide.",
       "about": "Una de las reglas con las que Folio elige su siguiente trabajo. Se aprendió del registro de decisiones de Folio y solo se conserva mientras lo haga mejor que la regla fija en decisiones echadas a suertes.",
       "measure_title": "Las reglas en vigor frente a la regla fija",
       "fixed_in_effect": "Folio funciona con la regla fija: no hay ningún valor aprendido en vigor.",
@@ -405,7 +404,14 @@
         "scout": "encontrado en el código",
         "signal": "conversación del equipo",
         "idea": "ideas"
-      }
+      },
+      "fixed_short": "la regla fija en vigor",
+      "guard_short": "rechazado: habría empezado trabajo dominado {learned} veces en {of} decisiones, la regla fija {fixed}",
+      "rests_short": "sin efecto en esta versión",
+      "rests": "No tiene efecto en esta versión, así que nada lo mide. Vuelve a aplicarse en cuanto una versión pueda usarlo.",
+      "trial_locked": "Bloqueado: se queda como está, sin conservarse ni deshacerse por ninguna medición, hasta que lo desbloquees.",
+      "field_measure": "Frente a la regla fija",
+      "field_resting": "Sin efecto en esta versión"
     }
   }
 }
