@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import inspect
 import itertools
+import math
+import random
 import sqlite3
 import sys
+from fractions import Fraction
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -19,7 +22,7 @@ from typing import Any
 import pytest
 
 from dodaios.folio import investigate as inv
-from dodaios.folio import lesson_worth
+from dodaios.folio import lesson_worth, record
 from dodaios.folio import store as store_mod
 from dodaios.folio.lesson_worth import MIN_RUNS, Worth
 from dodaios.folio.store import FolioStore, Lesson, Proposal, Run
@@ -31,6 +34,7 @@ from .world import World, make_world
 
 ISSUE_FIX = "issue/fix/1"
 SCOUT_FIX = "scout/fix/1"
+SCOUT_TEST = "scout/test/1"
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -172,8 +176,11 @@ def test_offered_counts_each_prompt_and_the_run_keeps_what_it_held(tmp_path: Pat
     other = store.open_run(_proposal(store), 2)
     store.offered(other, [])
 
-    uses = {row["text"]: row["uses"] for row in store.lessons("p")}
-    assert uses == {"first": 2, "second": 1}
+    uses = {row["text"]: (row["uses"], row["shown_in"]) for row in store.lessons("p")}
+    # Each keeps the cell of the run it was shown to, once however many prompts held it.
+    assert uses == {"first": (2, [ISSUE_FIX]), "second": (1, [ISSUE_FIX])}
+    store.offered(store.open_run(_proposal(store, "scout"), 2), [two.id])
+    assert store.lesson_rows("p", limit=1)[0].shown_in == (ISSUE_FIX, SCOUT_FIX)
     assert store.run(run.id).data["lessons"] == sorted([one.id, two.id])  # type: ignore[union-attr]
     # A prompt that held no lesson is written down too: the run counts as one without.
     assert store.run(other.id).data["lessons"] == []  # type: ignore[union-attr]
@@ -294,10 +301,18 @@ async def test_the_idea_step_is_never_given_an_archived_lesson(
 # ------------------------------------------------------------------ worth
 
 
-def _run(rid: str, *, at: int, clean: bool, held: list[int] | None, state: str = "") -> Run:
+def _run(
+    rid: str,
+    *,
+    at: int,
+    clean: bool,
+    held: list[int] | None,
+    state: str = "",
+    cell: str = ISSUE_FIX,
+) -> Run:
     data: dict[str, Any] = {} if held is None else {"lessons": held}
     ended = state or ("merged" if clean else "failed")
-    return Run(id=rid, proposal="x", project="p", state=ended, data=data, started_ms=at)
+    return Run(id=rid, proposal="x", project="p", state=ended, data=data, started_ms=at, cell=cell)
 
 
 def test_worth_counts_runs_with_it_and_without_it() -> None:
@@ -314,12 +329,15 @@ def test_worth_counts_runs_with_it_and_without_it() -> None:
         _run("held", at=160, clean=True, held=[7], state="stopped"),  # stopped: not an end
     ]
     found = lesson_worth.worth(lesson, runs)
-    assert found == Worth(clean_with=1, runs_with=2, clean_without=2, runs_without=3)
+    assert found == Worth(1, 2, 2, 3, cells=((ISSUE_FIX, 1, 2, 2, 3),))
     assert found.to_json() == {
         "verdict": "too_few",
         "with": {"clean": 1, "of": 2},
         "without": {"clean": 2, "of": 3},
         "needed": MIN_RUNS,
+        "cells": [
+            {"cell": ISSUE_FIX, "with": {"clean": 1, "of": 2}, "without": {"clean": 2, "of": 3}}
+        ],
     }
     # A merge the person changed first is not "as built".
     corrected = _run("corrected", at=170, clean=True, held=[7])
@@ -355,16 +373,16 @@ def test_a_verdict_needs_eight_settled_runs_on_each_side() -> None:
 def test_worse_means_rarer_than_once_in_20_by_chance() -> None:
     # 1 of 8 against 5 of 8: by chance about once in 20 (0.0594): not yet.
     assert Worth(1, 8, 5, 8).verdict == "unclear"
-    assert lesson_worth._lower_tail(1, 8, 5, 8) == pytest.approx(0.0594, abs=1e-4)
+    assert lesson_worth._lower_tail(((1, 8, 5, 8),)) == pytest.approx(0.0594, abs=1e-4)
     # 1 of 9 against 6 of 9: about once in 40 (0.0249): worse.
     assert Worth(1, 9, 6, 9).verdict == "worse"
-    assert lesson_worth._lower_tail(1, 9, 6, 9) == pytest.approx(0.0249, abs=1e-4)
+    assert lesson_worth._lower_tail(((1, 9, 6, 9),)) == pytest.approx(0.0249, abs=1e-4)
     # The bar itself, from both sides: 3 of 12 against 8 of 12 (0.04977) is worse;
     # 1 of 15 against 6 of 16 (0.05003) is not.
     assert Worth(3, 12, 8, 12).verdict == "worse"
-    assert lesson_worth._lower_tail(3, 12, 8, 12) == pytest.approx(0.04977, abs=1e-5)
+    assert lesson_worth._lower_tail(((3, 12, 8, 12),)) == pytest.approx(0.04977, abs=1e-5)
     assert Worth(1, 15, 6, 16).verdict == "unclear"
-    assert lesson_worth._lower_tail(1, 15, 6, 16) == pytest.approx(0.05003, abs=1e-5)
+    assert lesson_worth._lower_tail(((1, 15, 6, 16),)) == pytest.approx(0.05003, abs=1e-5)
 
 
 def _record(
@@ -379,9 +397,7 @@ def _record(
 
 
 def _review(store: FolioStore) -> bool:
-    runs = store.runs(project="p", limit=10_000)
-    proposals = store.proposals(project="p", limit=10_000)
-    return lesson_worth.review(store, "p", runs, proposals, 1234)
+    return lesson_worth.review(store, "p", 1234)
 
 
 def _used(store: FolioStore, lesson: Lesson, times: int) -> None:
@@ -403,6 +419,13 @@ def test_a_worse_record_at_the_stated_count_archives_the_lesson(tmp_path: Path) 
         "with": {"clean": 1, "of": MIN_RUNS},
         "without": {"clean": 7, "of": MIN_RUNS},
         "needed": MIN_RUNS,
+        "cells": [
+            {
+                "cell": ISSUE_FIX,
+                "with": {"clean": 1, "of": MIN_RUNS},
+                "without": {"clean": 7, "of": MIN_RUNS},
+            }
+        ],
     }
     assert _review(store) is False, "an archived lesson is not judged again"
 
@@ -462,6 +485,220 @@ def test_only_runs_of_the_lessons_cell_count(tmp_path: Path) -> None:
     assert store.lessons("p")[0]["state"] == "active"
 
 
+def _ticking(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each write a millisecond after the one before: "before the lesson" is exact."""
+    ticks = itertools.count(store_mod.now_ms() + 1)
+    monkeypatch.setattr(store_mod, "now_ms", lambda: next(ticks))
+
+
+def test_a_lesson_is_judged_in_every_cell_it_was_put_in_front_of(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    _ticking(monkeypatch)
+    words = "Speed up the tokenizer"
+    # Before the lesson: 20 runs of a cell that has no lesson of its own, all merged as built.
+    for _ in range(20):
+        _ended(store, _proposal(store, "scout", "test"), clean=True, held=None)
+    lesson = _lesson(store, "Parser rewrite: the tokenizer tests failed")  # issue/fix/1
+    # No lesson of that cell matches, so its runs are shown the issue cell's: 2 of 20 merge.
+    for n in range(20):
+        offered = [found.id for found in store.offer("p", words, cell=SCOUT_TEST)]
+        assert offered == [lesson.id]
+        _shown(store, _proposal(store, "scout", "test"), clean=n < 2, held=offered)
+    # A cell it was never put in front of says nothing about it.
+    for _ in range(MIN_RUNS):
+        _shown(store, _proposal(store, "idea"), clean=False, held=[])
+
+    counts = {"with": {"clean": 2, "of": 20}, "without": {"clean": 20, "of": 20}}
+    (row,) = lesson_worth.page(store, store.lessons("p"))
+    assert row["cell"] == ISSUE_FIX and row["shown_in"] == [SCOUT_TEST] and row["uses"] == 20
+    assert row["worth"]["verdict"] == "worse"
+    assert {side: row["worth"][side] for side in counts} == counts
+    assert row["worth"]["cells"] == [{"cell": SCOUT_TEST, **counts}]
+
+    assert _review(store) is True
+    (archived,) = store.lessons("p")
+    assert archived["state"] == "archived"
+    assert archived["worth"]["cells"] == [{"cell": SCOUT_TEST, **counts}]
+    assert store.offer("p", words, cell=SCOUT_TEST) == [], "no longer offered there"
+
+
+@pytest.mark.parametrize("past", ["runs", "proposals", "its own runs"])
+def test_a_lessons_counts_reach_past_the_newest_runs_and_proposals_the_page_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, past: str
+) -> None:
+    """A verdict never rests on a capped read: the overview's lists read the newest
+    ``record.RUNS_READ`` runs and ``record.PROPOSALS_READ`` proposals, a lesson's counts
+    read every settled run of its cells."""
+    store = _store(tmp_path)
+    _ticking(monkeypatch)
+    # Before the lesson: 10 runs of its cell, 8 merged as built. After it: 1 of 8.
+    for n in range(10):
+        _ended(store, _proposal(store), clean=n < 8, held=None)
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    for n in range(MIN_RUNS):
+        _shown(store, _proposal(store), clean=n < 1, held=[lesson.id])
+    # A newer lesson in as many prompts, of a cell whose runs are still under way.
+    newer = _lesson(store, "Docs: the index was stale", cell="idea/docs/1")
+    for _ in range(MIN_RUNS):
+        store.offered(store.open_run(_proposal(store, "idea", "docs"), 2), [newer.id])
+    # Then the project moves on: more runs than the page reads, of another cell or of its
+    # own (those did not hold it and merged), or more proposals that never ran (the
+    # scouts propose far more than is run).
+    if past != "proposals":
+        later = _proposal(store, "scout") if past == "runs" else _proposal(store)
+        for _ in range(record.RUNS_READ + 1):
+            _ended(store, later, clean=True, held=[])
+    for n in range(record.PROPOSALS_READ + 1 if past == "proposals" else 0):
+        added = store.add_proposal(
+            Proposal(
+                id="",
+                project="p",
+                source="scout",
+                kind="test",
+                title=f"Cover branch {n} of the tokenizer",
+                prompt="Add a test.",
+                dedupe=f"branch-{n}",
+            )
+        )
+        assert added is not None
+    # Read through the newest pages, its runs with it are gone: too few runs to say.
+    runs = store.runs(project="p", limit=record.RUNS_READ)
+    cells = {
+        p.id: lesson_worth.scope_of(p)
+        for p in store.proposals(project="p", limit=record.PROPOSALS_READ)
+    }
+    capped = [run for run in runs if cells.get(run.proposal) == ISSUE_FIX]
+    assert lesson_worth.worth(lesson, capped).verdict == "too_few"
+
+    more = record.RUNS_READ + 1 if past == "its own runs" else 0
+    counts = {
+        "with": {"clean": 1, "of": MIN_RUNS},
+        "without": {"clean": 8 + more, "of": 10 + more},
+    }
+    shown = {row["id"]: row["worth"] for row in lesson_worth.page(store, store.lessons("p"))}
+    assert shown[str(lesson.id)]["verdict"] == "worse"
+    assert {side: shown[str(lesson.id)][side] for side in counts} == counts
+    assert _review(store) is True
+    states = {row["id"]: (row["state"], row["worth"]) for row in store.lessons("p")}
+    assert states[str(lesson.id)][0] == "archived"
+    assert {side: states[str(lesson.id)][1][side] for side in counts} == counts
+    assert states[str(newer.id)][0] == "active", "judged too, and too few runs to say"
+
+
+def test_the_settled_runs_of_a_cell_are_read_by_an_index(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    run = _ended(store, _proposal(store), clean=True, held=[])
+    _ended(store, _proposal(store, "scout"), clean=True, held=[])
+    store.open_run(_proposal(store), 2)  # under way: not settled
+    asked: list[str] = []
+    store._conn.set_trace_callback(asked.append)
+    found = store.settled_runs("p", sorted(record.SETTLED), cells=[ISSUE_FIX])
+    store._conn.set_trace_callback(None)
+    assert [r.id for r in found] == [run.id] and found[0].cell == ISSUE_FIX
+    (query,) = asked
+    plan = " ".join(str(row[3]) for row in store._conn.execute(f"EXPLAIN QUERY PLAN {query}"))
+    assert "runs_cell" in plan, plan
+
+
+def test_a_run_moves_with_its_proposal_to_another_cell(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    proposal = _proposal(store)
+    run = _ended(store, proposal, clean=True, held=[])
+    # The counter-check of an idea can come back after its run started, with another level.
+    store.update_proposal(proposal.id, level=2)
+    moved = store.proposal(proposal.id)
+    assert moved is not None
+    assert store.run(run.id).cell == lesson_worth.scope_of(moved) == "issue/fix/2"  # type: ignore[union-attr]
+    assert [r.id for r in store.settled_runs("p", ["merged"], cells=["issue/fix/2"])] == [run.id]
+    assert store.settled_runs("p", ["merged"], cells=[ISSUE_FIX]) == []
+    store.update_proposal(proposal.id, kind="feature")
+    assert store.run(run.id).cell == "issue/feature/2"  # type: ignore[union-attr]
+
+
+def _cell_runs(cell: str, with_clean: int, with_runs: int, clean: int, without: int) -> list[Run]:
+    """Settled runs of ``cell``: ``with_runs`` that held lesson 7 (``with_clean`` merged as
+    built), ``without`` from before it existed (``clean`` merged as built)."""
+    held = [
+        _run(f"{cell}-with-{n}", at=200, clean=n < with_clean, held=[7], cell=cell)
+        for n in range(with_runs)
+    ]
+    return held + [
+        _run(f"{cell}-before-{n}", at=50, clean=n < clean, held=None, cell=cell)
+        for n in range(without)
+    ]
+
+
+def test_a_lesson_is_compared_with_its_absence_inside_each_cell_never_across_them() -> None:
+    lesson = Lesson(
+        id=7, project="p", text="t", ts_ms=100, run="origin", cell=ISSUE_FIX, shown_in=(SCOUT_TEST,)
+    )
+    # Shown mostly where runs seldom merge, absent mostly where they usually do: added up,
+    # 9 of 38 against 16 of 22 reads worse, yet in neither cell did it do worse.
+    found = lesson_worth.worth(
+        lesson, _cell_runs(ISSUE_FIX, 6, 8, 16, 20) + _cell_runs(SCOUT_TEST, 3, 30, 0, 2)
+    )
+    assert (found.clean_with, found.runs_with, found.clean_without, found.runs_without) == (
+        9,
+        38,
+        16,
+        22,
+    )
+    assert Worth(9, 38, 16, 22).verdict == "worse", "what the counts added up would say"
+    assert found.verdict == "unclear"
+    # And the other way: worse than its absence in both cells, the same share added up.
+    found = lesson_worth.worth(
+        lesson, _cell_runs(ISSUE_FIX, 30, 40, 10, 10) + _cell_runs(SCOUT_TEST, 0, 10, 20, 40)
+    )
+    assert (found.clean_with, found.runs_with, found.clean_without, found.runs_without) == (
+        30,
+        50,
+        30,
+        50,
+    )
+    assert Worth(30, 50, 30, 50).verdict == "unclear"
+    assert found.verdict == "worse"
+    assert [cell["cell"] for cell in found.to_json()["cells"]] == [ISSUE_FIX, SCOUT_TEST]
+
+
+def _exact_lower_tail(cells: list[tuple[int, int, int, int]]) -> Fraction:
+    """The same chance by brute force, in fractions: every way each cell's clean runs could
+    fall on its two sides, kept when the runs with the lesson hold as few or fewer."""
+    ways = [
+        [
+            (
+                k,
+                Fraction(
+                    math.comb(x + y, k) * math.comb(n + m - x - y, n - k), math.comb(n + m, n)
+                ),
+            )
+            for k in range(max(0, x + y - m), min(n, x + y) + 1)
+        ]
+        for x, n, y, m in cells
+    ]
+    observed = sum(x for x, _, _, _ in cells)
+    total = Fraction(0)
+    for way in itertools.product(*ways):
+        if sum(k for k, _ in way) <= observed:
+            total += math.prod((p for _, p in way), start=Fraction(1))
+    return total
+
+
+def test_the_chance_over_several_cells_is_worked_out_exactly() -> None:
+    rng = random.Random(2350)  # noqa: S311 - a fixed sample of cases, not a secret
+    for _ in range(300):
+        cells = []
+        for _ in range(rng.randint(1, 3)):
+            n, m = rng.randint(0, 8), rng.randint(0, 8)
+            cells.append((rng.randint(0, n), n, rng.randint(0, m), m))
+        want = float(_exact_lower_tail(cells))
+        assert lesson_worth._lower_tail(tuple(cells)) == pytest.approx(want, abs=1e-12), cells
+    # Each cell at the least it can hold: the chance is the two cells' chances multiplied.
+    both = math.comb(40, 10) / math.comb(50, 10) * math.comb(30, 10) / math.comb(50, 10)
+    assert lesson_worth._lower_tail(((30, 40, 10, 10), (0, 10, 20, 40))) == pytest.approx(both)
+
+
 async def test_get_api_folio_shows_an_archived_lesson_with_its_counts(
     world: World, tmp_path: Path
 ) -> None:
@@ -483,6 +720,7 @@ async def test_get_api_folio_shows_an_archived_lesson_with_its_counts(
         "with": {"clean": 0, "of": 0},
         "without": {"clean": 0, "of": 0},
         "needed": MIN_RUNS,
+        "cells": [],
     }
     assert active["uses"] == 0 and active["cell"] == "scout/feature/1"
 
@@ -532,6 +770,13 @@ async def test_get_api_folio_counts_an_active_lessons_runs_from_the_projects_rec
         "with": {"clean": 1, "of": 3},
         "without": {"clean": 2, "of": 2},
         "needed": MIN_RUNS,
+        "cells": [
+            {
+                "cell": "scout/feature/1",
+                "with": {"clean": 1, "of": 3},
+                "without": {"clean": 2, "of": 2},
+            }
+        ],
     }
 
     async def shown() -> dict[str, Any]:
@@ -545,7 +790,17 @@ async def test_get_api_folio_counts_an_active_lessons_runs_from_the_projects_rec
     assert await shown() == counted
 
 
-def test_the_page_counts_an_active_lessons_own_cell_not_its_origin_run(tmp_path: Path) -> None:
+def _shown(store: FolioStore, proposal: Proposal, *, clean: bool, held: list[int]) -> Run:
+    """A run of ``proposal`` whose prompt held ``held`` (:meth:`FolioStore.offered`), then
+    merged as built (``clean``) or failed."""
+    run = store.open_run(proposal, 2)
+    store.offered(run, held)
+    return store.save_run(run, state="merged" if clean else "failed")
+
+
+def test_the_page_counts_a_lesson_in_every_cell_it_was_shown_in_not_its_origin_run(
+    tmp_path: Path,
+) -> None:
     store = _store(tmp_path)
     origin = store.open_run(_proposal(store), 2)  # issue/fix/1
     store.add_lesson("p", "Parser rewrite: the tokenizer tests failed", run=origin.id)
@@ -556,24 +811,36 @@ def test_the_page_counts_an_active_lessons_own_cell_not_its_origin_run(tmp_path:
     store.save_run(origin, state="failed", lessons=[])  # where it came from: not counted
     # Its own cell: with it 1 of 3 merged as built, without it 2 of 2.
     for clean in (True, False, False):
-        _ended(store, _proposal(store), clean=clean, held=held)
+        _shown(store, _proposal(store), clean=clean, held=held)
     for _ in range(2):
-        _ended(store, _proposal(store), clean=True, held=[])
-    # Another cell, that held it only because no lesson of its own matched: not counted.
+        _shown(store, _proposal(store), clean=True, held=[])
+    # Another cell, shown it because no lesson of its own matched: counted there too, its
+    # runs that held it (2 of 2) and those that did not (0 of 3).
     for _ in range(2):
-        _ended(store, _proposal(store, "scout"), clean=True, held=held)
+        _shown(store, _proposal(store, "scout"), clean=True, held=held)
     for _ in range(3):
-        _ended(store, _proposal(store, "scout"), clean=False, held=[])
+        _shown(store, _proposal(store, "scout"), clean=False, held=[])
+    # A cell it was never shown in says nothing about it.
+    for _ in range(4):
+        _shown(store, _proposal(store, "idea"), clean=False, held=[everywhere.id])
 
-    def facts(key: str) -> tuple[list[Run], list[Proposal]]:
-        return store.runs(project=key, limit=10_000), store.proposals(project=key, limit=10_000)
-
-    worth = {row["text"][:6]: row["worth"] for row in lesson_worth.page(store.lessons("p"), facts)}
-    assert worth["Parser"]["with"] == {"clean": 1, "of": 3}
-    assert worth["Parser"]["without"] == {"clean": 2, "of": 2}
+    shown = {row["text"][:6]: row for row in lesson_worth.page(store, store.lessons("p"))}
+    assert shown["Parser"]["shown_in"] == [ISSUE_FIX, SCOUT_FIX]
+    parser = shown["Parser"]["worth"]
+    assert parser["with"] == {"clean": 3, "of": 5}
+    assert parser["without"] == {"clean": 2, "of": 5}
+    assert parser["cells"] == [
+        {"cell": ISSUE_FIX, "with": {"clean": 1, "of": 3}, "without": {"clean": 2, "of": 2}},
+        {"cell": SCOUT_FIX, "with": {"clean": 2, "of": 2}, "without": {"clean": 0, "of": 3}},
+    ]
     # A lesson of the whole project counts every cell, the failed run it never came from too.
-    assert worth["Folio "]["with"] == {"clean": 3, "of": 5}
-    assert worth["Folio "]["without"] == {"clean": 2, "of": 6}
+    assert shown["Folio "]["worth"]["with"] == {"clean": 3, "of": 9}
+    assert shown["Folio "]["worth"]["without"] == {"clean": 2, "of": 6}
+    assert [cell["cell"] for cell in shown["Folio "]["worth"]["cells"]] == [
+        "idea/fix/1",
+        ISSUE_FIX,
+        SCOUT_FIX,
+    ]
 
 
 def _reads_through(module: ModuleType) -> set[str]:
@@ -644,9 +911,28 @@ def test_the_learning_book_reads_an_archived_lesson_as_archived() -> None:
 def test_a_file_from_before_lessons_had_a_cell_takes_it_from_their_runs(tmp_path: Path) -> None:
     path = tmp_path / "folio.db"
     store = FolioStore(path)
-    run = store.open_run(_proposal(store, "scout", "docs"), 2)
+    run = store.save_run(store.open_run(_proposal(store, "scout", "docs"), 2), state="merged")
     store.close()
+    # As main wrote it: runs without their cell, lessons without cell, uses and state.
     old = sqlite3.connect(path)
+    old.execute("DROP INDEX runs_cell")
+    old.execute("ALTER TABLE runs RENAME TO runs_now")
+    old.execute(
+        "CREATE TABLE runs (id TEXT PRIMARY KEY, proposal TEXT NOT NULL, project TEXT NOT NULL,"
+        " mode INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'building',"
+        " stage TEXT NOT NULL DEFAULT 'worktree', data TEXT NOT NULL DEFAULT '{}',"
+        " note TEXT NOT NULL DEFAULT '', started_ms INTEGER NOT NULL,"
+        " updated_ms INTEGER NOT NULL)"
+    )
+    old.execute(
+        "INSERT INTO runs SELECT id, proposal, project, mode, state, stage, data, note,"
+        " started_ms, updated_ms FROM runs_now"
+    )
+    old.execute("DROP TABLE runs_now")
+    old.execute(
+        "INSERT INTO runs (id, proposal, project, state, started_ms, updated_ms)"
+        " VALUES ('orphan', 'gone', 'p', 'merged', 1, 1)"
+    )
     old.execute("DROP TABLE lessons")
     old.execute(
         "CREATE TABLE lessons (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL,"
@@ -661,9 +947,19 @@ def test_a_file_from_before_lessons_had_a_cell_takes_it_from_their_runs(tmp_path
     old.commit()
     old.close()
 
-    again = FolioStore(path)
-    rows = {row["text"]: row for row in again.lessons("p")}
-    assert rows["Docs: it failed"]["cell"] == "scout/docs/1"
-    assert rows["A goal missed"]["cell"] == ""
-    assert {row["state"] for row in rows.values()} == {"active"}
-    assert {row["uses"] for row in rows.values()} == {0}
+    for _ in range(2):  # and the second time it opens, nothing more happens
+        again = FolioStore(path)
+        rows = {row["text"]: row for row in again.lessons("p")}
+        assert rows["Docs: it failed"]["cell"] == "scout/docs/1"
+        assert rows["A goal missed"]["cell"] == ""
+        assert {row["state"] for row in rows.values()} == {"active"}
+        assert {row["uses"] for row in rows.values()} == {0}
+        assert {tuple(row["shown_in"]) for row in rows.values()} == {()}
+        # Each run takes the cell of its proposal; one whose proposal is gone has none.
+        assert again.run(run.id).cell == "scout/docs/1"  # type: ignore[union-attr]
+        assert again.run("orphan").cell == ""  # type: ignore[union-attr]
+        found = again.settled_runs("p", ["merged"], cells=["scout/docs/1"])
+        assert [r.id for r in found] == [run.id]
+        indexes = {str(row[1]) for row in again._conn.execute("PRAGMA index_list(runs)")}
+        assert "runs_cell" in indexes
+        again.close()

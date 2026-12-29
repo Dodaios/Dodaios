@@ -255,7 +255,7 @@ class Folio:
         runs, proposals = self._facts(project.key)
         rested = record.sync_rests(self.store, project.key, proposals, stamp)
         judged = goals.review(self.store, project.key, runs, proposals, stamp)
-        archived = lesson_worth.review(self.store, project.key, runs, proposals, stamp)
+        archived = lesson_worth.review(self.store, project.key, stamp)
         return judged or rested or archived
 
     def learn(self) -> bool:
@@ -906,7 +906,6 @@ class Folio:
             "record": {"project": project.key, **known},
             "goals": goals.page(self.store, project.key, runs, proposals),
             "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
-            "facts": (runs, proposals),
         }
 
     def _overview(self) -> dict[str, Any]:
@@ -957,8 +956,8 @@ class Folio:
             "named_runs": named,
             "checks": [checks.to_json(c) for c in store.checks()],
             "lessons": lesson_worth.page(
+                store,
                 store.lessons(limit=lesson_worth.LISTED, archived=lesson_worth.ARCHIVED_LISTED),
-                lambda key: learned[key]["facts"] if key in learned else self._facts(key),
             ),
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],

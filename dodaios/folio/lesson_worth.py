@@ -6,39 +6,50 @@ Every lesson in ``folio.db`` (``store.py``, table ``lessons``) carries:
   proposal whose run taught it (``store.scope``). A lesson no run taught (a
   missed goal's) has none and applies to the whole project;
 * the **run** it came from;
-* its **uses**: how many prompts sent to a coding agent held it. The run keeps
-  which lessons its prompt held (``data["lessons"]``). Both are written only
-  once the prompt was sent (``FolioStore.offered``);
+* its **uses**: how many prompts sent to a coding agent held it, and **shown_in**:
+  the cells of the runs those prompts were for. The run keeps which lessons its
+  prompt held (``data["lessons"]``). All are written only once the prompt was
+  sent (``FolioStore.offered``);
 * its **state**: ``active``, or ``archived`` with the counts that archived it.
 
 **Scope.** A run is offered the lessons of its own cell that share its words,
 best first; lessons from elsewhere in the project only when none of its own
 cell does (``FolioStore.offer``). An archived lesson is never offered.
 
-**Worth**, in counts (:func:`worth`). Among the settled runs of the lesson's
-cell (of the whole project for a lesson without one), leaving out the run it
-came from:
+**Where it applies**: its own cell and every cell it was put in front of
+(:func:`applies_in`); every cell of the project for a lesson without one.
+
+**Worth**, in counts (:func:`worth`). Among the settled runs of the cells it
+applies in, leaving out the run it came from:
 
 * *with it*: the runs whose prompt held it;
 * *without it*: the runs that started before it existed, and the later ones
   whose prompt did not hold it.
 
 A run that started after the lesson but before Folio wrote down what prompts
-held is counted on neither side. Each side reads "x of n merged as built".
-With fewer than :data:`MIN_RUNS` on either side the answer is "too few runs to
-say", and nothing is decided.
+held is counted on neither side. Each side reads "x of n merged as built", in
+all and cell by cell. With fewer than :data:`MIN_RUNS` on either side the
+answer is "too few runs to say", and nothing is decided. The runs are read from
+``folio.db`` whole, by cell (``FolioStore.settled_runs``), never through the
+newest runs and proposals the overview lists, so no verdict depends on how much
+else the project did since.
 
 **Archived** (:func:`review`). A lesson is archived when its runs merged as
 built less often with it than without it, and by more than chance: were the
 lesson no different from its absence, a split this uneven or more would come
-about less than once in 20 (:data:`CHANCE`; the one-sided exact test over the
-two counts, Fisher's). The lesson stays in ``folio.db`` with those counts and
-is never offered again. In the simulated world ``planted_lessons``
-(``docs/folio-verification.md``) over seeds 1 to 20, archiving on any lower
-share loses the note that lifts its cell from 1 in 2 to 7 in 10 in 6 worlds;
-with the chance part in none, and the note that drops its cell to 1 in 5 is
-archived in 18 (in the other two its cell's few runs from before the note
-were unlucky themselves).
+about less than once in 20 (:data:`CHANCE`). The runs with it are compared only
+with runs of their own cell: in one cell this is the one-sided exact test over
+the two counts (Fisher's); over several, the cells' counts are added up exactly
+(:func:`_lower_tail`, the exact form of the Mantel-Haenszel test). So a lesson
+shown mostly where runs seldom merge is not blamed for that, nor one shown
+mostly where they usually do credited for it. The lesson stays in ``folio.db``
+with those counts and is never offered again. In the simulated world
+``planted_lessons`` (``docs/folio-verification.md``) over seeds 1 to 20,
+archiving on any lower share loses the note that lifts its cell from 1 in 2 to
+7 in 10 in 8 worlds; with the chance part in none, and the note that drops its
+cell to 1 in 5 is archived in 19 (in the other, its cell's few runs from before
+the note were unlucky themselves). Adding the cells up instead of comparing
+inside each loses the good note in 3 of the 20.
 
 A missed goal whose cause is ``chance`` or ``surroundings`` leaves no lesson at
 all; that rule belongs to where the cause is found (#2348, ``goals.py``), not here.
@@ -55,8 +66,9 @@ that edits one is refused, so no learner moves the bar it is judged by.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import lru_cache
 from typing import Any, Final
 
@@ -87,28 +99,54 @@ def scope_of(proposal: Proposal) -> str:
     return scope(proposal.source, proposal.kind, proposal.level)
 
 
+#: One cell's counts: ``(clean_with, runs_with, clean_without, runs_without)``.
+Counts = tuple[int, int, int, int]
+
+
 @dataclass(frozen=True, slots=True)
 class Worth:
-    """How the runs a lesson applies to ended, with it in the prompt and without it."""
+    """How the runs a lesson applies to ended, with it in the prompt and without it: in all,
+    and cell by cell, which is what the verdict compares."""
 
     clean_with: int = 0
     runs_with: int = 0
     clean_without: int = 0
     runs_without: int = 0
+    #: ``(cell, clean_with, runs_with, clean_without, runs_without)`` for each cell the
+    #: counts above add up, by cell; empty when they are one cell's.
+    cells: tuple[tuple[str, int, int, int, int], ...] = ()
+
+    @classmethod
+    def of(cls, cells: tuple[tuple[str, int, int, int, int], ...]) -> Worth:
+        """The counts of ``cells``, added up, with the cells they come from."""
+        return cls(
+            clean_with=sum(cell[1] for cell in cells),
+            runs_with=sum(cell[2] for cell in cells),
+            clean_without=sum(cell[3] for cell in cells),
+            runs_without=sum(cell[4] for cell in cells),
+            cells=cells,
+        )
 
     @property
     def too_few(self) -> bool:
         return self.runs_with < MIN_RUNS or self.runs_without < MIN_RUNS
+
+    def by_cell(self) -> tuple[Counts, ...]:
+        """Each cell's counts; the counts above as one cell's when no cell is named."""
+        if self.cells:
+            return tuple((x, n, y, m) for _, x, n, y, m in self.cells)
+        return ((self.clean_with, self.runs_with, self.clean_without, self.runs_without),)
 
     @property
     def verdict(self) -> str:
         """``too_few``, ``worse`` (archived), ``better`` or ``unclear``."""
         if self.too_few:
             return "too_few"
-        x, n, y, m = self.clean_with, self.runs_with, self.clean_without, self.runs_without
-        if x * m < y * n and _lower_tail(x, n, y, m) < CHANCE:
+        cells = self.by_cell()
+        if _fewer(cells) and _lower_tail(cells) < CHANCE:
             return "worse"
-        if x * m > y * n and _lower_tail(n - x, n, m - y, m) < CHANCE:
+        failed = tuple((n - x, n, m - y, m) for x, n, y, m in cells)
+        if _fewer(failed) and _lower_tail(failed) < CHANCE:
             return "better"
         return "unclear"
 
@@ -118,25 +156,52 @@ class Worth:
             "with": {"clean": self.clean_with, "of": self.runs_with},
             "without": {"clean": self.clean_without, "of": self.runs_without},
             "needed": MIN_RUNS,
+            "cells": [
+                {"cell": cell, "with": {"clean": x, "of": n}, "without": {"clean": y, "of": m}}
+                for cell, x, n, y, m in self.cells
+            ],
         }
 
 
+def _fewer(cells: tuple[Counts, ...]) -> bool:
+    """Did fewer runs with the lesson end clean than they would have were the lesson no
+    different, each cell's clean runs falling on its two sides in proportion to their runs?"""
+    expected = sum(Fraction(n * (x + y), n + m) for x, n, y, m in cells if n + m)
+    return sum(x for x, _, _, _ in cells) < expected
+
+
+def _log_choose(a: int, b: int) -> float:
+    return math.lgamma(a + 1) - math.lgamma(b + 1) - math.lgamma(a - b + 1)
+
+
 @lru_cache(maxsize=4096)
-def _lower_tail(x: int, n: int, y: int, m: int) -> float:
-    """Were the ``x + y`` clean runs spread over the ``n`` runs with the lesson and the
-    ``m`` without it by chance alone, how often would ``x`` or fewer fall on the first side?
-    (The hypergeometric distribution: Fisher's exact test, one-sided.)"""
-    total, clean = n + m, x + y
+def _lower_tail(cells: tuple[Counts, ...]) -> float:
+    """Were each cell's clean runs spread over its runs with the lesson and without it by
+    chance alone, how often would the runs with it, in all the cells together, hold as few
+    clean runs as they do, or fewer? In one cell that count is hypergeometric (Fisher's exact
+    test, one-sided); over several, it is the sum of each cell's count, worked out exactly
+    (the exact form of the Mantel-Haenszel test). Runs are only ever compared with runs of
+    their own cell, so where a lesson was shown cannot stand in for what it did."""
+    import numpy as np  # here, not at import: only a verdict needs it
 
-    def log_choose(a: int, b: int) -> float:
-        return math.lgamma(a + 1) - math.lgamma(b + 1) - math.lgamma(a - b + 1)
-
-    whole = log_choose(total, n)
-    low = max(0, clean - m)
-    return sum(
-        math.exp(log_choose(clean, k) + log_choose(total - clean, n - k) - whole)
-        for k in range(low, x + 1)
-    )
+    observed = sum(x for x, _, _, _ in cells)
+    # The chance of each sum of the cells so far, counted from the least that sum can be.
+    sums, least = np.ones(1), 0
+    for x, n, y, m in cells:
+        clean = x + y
+        low, high = max(0, clean - m), min(n, clean)
+        least += low
+        # A sum already above the observed one stays above it: those are dropped.
+        size = observed - least + 1
+        whole = _log_choose(n + m, n)
+        one = np.array(
+            [
+                math.exp(_log_choose(clean, k) + _log_choose(n + m - clean, n - k) - whole)
+                for k in range(low, min(high, low + size - 1) + 1)
+            ]
+        )
+        sums = np.convolve(sums[:size], one)[:size]
+    return float(sums.sum())
 
 
 def held(run: Run) -> frozenset[int] | None:
@@ -149,9 +214,10 @@ def held(run: Run) -> frozenset[int] | None:
 
 
 def worth(lesson: Lesson, runs: Iterable[Run]) -> Worth:
-    """Count the settled ``runs`` the lesson applies to (:func:`applies`), with it and
-    without it. The run it came from is left out: it ended as it did before the lesson."""
-    counts = [0, 0, 0, 0]
+    """Count the settled ``runs`` the lesson applies to (:func:`applies_in`), with it and
+    without it, cell by cell. The run it came from is left out: it ended as it did before
+    the lesson."""
+    counts: dict[str, list[int]] = {}
     for run in runs:
         if run.id == lesson.run or run.state not in record.SETTLED:
             continue
@@ -162,68 +228,76 @@ def worth(lesson: Lesson, runs: Iterable[Run]) -> Worth:
             side = 2
         else:
             continue
-        counts[side + 1] += 1
-        counts[side] += record.outcome(run) == "clean"
-    return Worth(*counts)
+        cell = counts.setdefault(run.cell, [0, 0, 0, 0])
+        cell[side + 1] += 1
+        cell[side] += record.outcome(run) == "clean"
+    return Worth.of(tuple((name, c[0], c[1], c[2], c[3]) for name, c in sorted(counts.items())))
 
 
-def applies(lesson: Lesson, runs: list[Run], cells: Mapping[str, str]) -> list[Run]:
-    """The runs a lesson applies to: those of its cell (``cells``: run id to cell), or
-    every run of the project for a lesson without one."""
-    if not lesson.cell:
-        return runs
-    return [run for run in runs if cells.get(run.id) == lesson.cell]
+def applies_in(lesson: Lesson) -> tuple[str, ...]:
+    """The cells a lesson applies in: its own and every cell whose runs it was put in front
+    of. ``()`` for a lesson without a cell: it applies to every run of its project."""
+    return tuple(sorted({lesson.cell, *lesson.shown_in})) if lesson.cell else ()
 
 
-def _cells(runs: list[Run], proposals: list[Proposal]) -> dict[str, str]:
-    by_id = {p.id: scope_of(p) for p in proposals}
-    return {run.id: by_id[run.proposal] for run in runs if run.proposal in by_id}
+def _settled(store: FolioStore, project: str, lessons: list[Lesson]) -> dict[str, list[Run]]:
+    """By cell, the settled runs ``lessons`` of ``project`` apply to: every one, however
+    old, read from ``folio.db`` in one query (``FolioStore.settled_runs``)."""
+    if not lessons:
+        return {}
+    cells = [applies_in(lesson) for lesson in lessons]
+    wanted = () if not all(cells) else sorted({cell for of in cells for cell in of})
+    by_cell: dict[str, list[Run]] = {}
+    for run in store.settled_runs(project, record.SETTLED, cells=wanted):
+        by_cell.setdefault(run.cell, []).append(run)
+    return by_cell
 
 
-def review(
-    store: FolioStore, project: str, runs: list[Run], proposals: list[Proposal], now: int
-) -> bool:
+def _applying(lesson: Lesson, by_cell: dict[str, list[Run]]) -> list[Run]:
+    """Of the runs ``by_cell``, those ``lesson`` applies to."""
+    cells = applies_in(lesson) or tuple(by_cell)
+    return [run for cell in cells for run in by_cell.get(cell, ())]
+
+
+def review(store: FolioStore, project: str, now: int) -> bool:
     """Archive every active lesson of ``project`` whose runs ended worse with it than
     without it, with the counts. A lesson in fewer than :data:`MIN_RUNS` prompts cannot have
     that many runs with it and is not counted. True when one was archived."""
-    candidates = store.lesson_rows(project, limit=100_000, state="active", min_uses=MIN_RUNS)
-    if not candidates:
-        return False
-    settled = [run for run in runs if run.state in record.SETTLED]
-    cells = _cells(settled, proposals)
+    candidates = store.lesson_rows(project, limit=None, state="active", min_uses=MIN_RUNS)
+    by_cell = _settled(store, project, candidates)
     archived = False
     for lesson in candidates:
-        found = worth(lesson, applies(lesson, settled, cells))
+        found = worth(lesson, _applying(lesson, by_cell))
         if found.verdict == "worse":
             archived = store.archive_lesson(lesson.id, found.to_json(), now) or archived
     return archived
 
 
-def page(
-    lessons: list[dict[str, Any]], facts: Callable[[str], tuple[list[Run], list[Proposal]]]
-) -> list[dict[str, Any]]:
+def page(store: FolioStore, lessons: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The lessons as ``GET /api/folio`` carries them (``FolioStore.lessons`` with
     :data:`LISTED` and :data:`ARCHIVED_LISTED`): an active one with its worth as it stands,
-    an archived one with the counts it was archived with."""
-    read: dict[str, tuple[list[Run], dict[str, str]]] = {}
-    shown: list[dict[str, Any]] = []
+    counted over every settled run it applies to; an archived one with the counts it was
+    archived with."""
+    active: dict[str, list[Lesson]] = {}
     for row in lessons:
-        if row.get("state") != "active":
-            shown.append(row)
-            continue
-        project = str(row.get("project") or "")
-        if project not in read:
-            runs, proposals = facts(project)
-            settled = [run for run in runs if run.state in record.SETTLED]
-            read[project] = (settled, _cells(settled, proposals))
-        settled, cells = read[project]
-        lesson = Lesson(
-            id=int(row["id"]),
-            project=project,
-            text=str(row.get("text") or ""),
-            ts_ms=int(row.get("ts_ms") or 0),
-            run=next(iter(row.get("runs") or ()), ""),
-            cell=str(row.get("cell") or ""),
-        )
-        shown.append({**row, "worth": worth(lesson, applies(lesson, settled, cells)).to_json()})
-    return shown
+        if row.get("state") == "active":
+            project = str(row.get("project") or "")
+            active.setdefault(project, []).append(
+                Lesson(
+                    id=int(row["id"]),
+                    project=project,
+                    text=str(row.get("text") or ""),
+                    ts_ms=int(row.get("ts_ms") or 0),
+                    run=next(iter(row.get("runs") or ()), ""),
+                    cell=str(row.get("cell") or ""),
+                    shown_in=tuple(row.get("shown_in") or ()),
+                )
+            )
+    counted: dict[str, dict[str, Any]] = {}
+    for project, of_project in active.items():
+        by_cell = _settled(store, project, of_project)
+        for lesson in of_project:
+            counted[str(lesson.id)] = worth(lesson, _applying(lesson, by_cell)).to_json()
+    return [
+        {**row, "worth": counted[row["id"]]} if row["id"] in counted else row for row in lessons
+    ]

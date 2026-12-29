@@ -28,7 +28,7 @@ byte for byte.
 | `tests/unit/folio/test_folio_world_baselines.py` | The bar a choice rule must clear, and the witness that it can be cleared. |
 | `tests/unit/folio/test_folio_world_properties.py` | The invariants of `folio.md` over generated worlds and records (Hypothesis). |
 | `tests/unit/folio/test_folio_world_harness.py` | The harness itself: determinism, the seal, the truth, the facts cache. |
-| `tests/unit/folio/test_lesson_worth.py` | The rules of a lesson's scope, use count and worth one at a time, with what no world shows: a prompt that never reached the agent, the idea step, a worse record within chance, too few runs, the counts `GET /api/folio` shows (#2350). |
+| `tests/unit/folio/test_lesson_worth.py` | The rules of a lesson's scope, use count and worth one at a time, with what no world shows: a prompt that never reached the agent, the idea step, a worse record within chance, too few runs, a lesson judged in every cell it was shown in and compared inside each, its counts read past the newest 400 runs and 800 proposals, the counts `GET /api/folio` shows (#2350). |
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
 
 ```bash
@@ -261,11 +261,14 @@ reason in the pull request).
 
 - With #2350, the `planted_lessons` world archives the misleading note after 9
   (seed 1) and 11 (seed 2) runs with it, and keeps the good one. Over seeds 1
-  to 20 the good note is never archived; the misleading one is archived in 18.
-  In the other two (seeds 4 and 11) its cell's 12 and 25 runs from before the
-  note merged 4 and 11 times: so few, and so unlucky, that the 1 in 5 with
-  the note is not worse by more than chance. Archiving on any lower share
-  instead would lose the good note in 6 of the 20.
+  to 20 the good note is never archived; the misleading one is archived in 19.
+  In the other (seed 4) its cell's 12 runs from before the note merged 4
+  times: so few, and so unlucky, that the 1 in 5 with the note is not worse by
+  more than chance. Archiving on any lower share instead would lose the good
+  note in 8 of the 20, and adding up the counts of every cell a note was shown
+  in, instead of comparing inside each, in 3: there the good note is also
+  shown in a cell that merges far more often anyway, whose many runs from
+  before the note then count against it.
 
 - On the `mixed` world, Folio's rule reaches a lower competence than the lot on
   every seed (0.538 to 0.546 against 0.554 to 0.564): a mastered cell is
