@@ -28,7 +28,7 @@ def build_server() -> Any:
 
     server: Any = Server(MCP_THREADS_SERVER_NAME)
 
-    @server.list_tools()  # type: ignore[misc, no-untyped-call]
+    @server.list_tools()
     async def _list_tools() -> list[Any]:
         return [
             types.Tool(
@@ -41,7 +41,7 @@ def build_server() -> Any:
             )
         ]
 
-    @server.call_tool()  # type: ignore[misc, no-untyped-call]
+    @server.call_tool()
     async def _call_tool(name: str, arguments: dict[str, Any] | None) -> Any:
         from dodaios.mcp.agents.context import chat_service
         from dodaios.mcp.dodaios_tools_server import CHAT_SESSION_REF
