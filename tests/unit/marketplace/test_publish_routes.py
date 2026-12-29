@@ -165,10 +165,10 @@ async def test_submit_happy_path(
     assert body["ok"] is True and body["pr_url"] == "https://github.com/pr/9"
     assert body["name"] == "fresh-name" and body["version"] == "1.0.0"
     # The line the author hands to everyone else. Computed by the one standard
-    # module, so it cannot drift from what `jarvis marketplace install` accepts.
+    # module, so it cannot drift from what `dodaios marketplace install` accepts.
     assert body["install"] == {
-        "cli": "jarvis marketplace install fresh-name",
-        "runner": "uvx --from personal-jarvis jarvis marketplace install fresh-name",
+        "cli": "dodaios marketplace install fresh-name",
+        "runner": "uvx --from dodaios dodaios marketplace install fresh-name",
         "prompt": 'Install the "fresh-name" skill from the community marketplace.',
     }
 

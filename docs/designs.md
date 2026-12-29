@@ -5,16 +5,16 @@ wants, a background that moves. A person makes one by telling Dodaios how the
 app should look ("dark blue with a soft glow drifting in the background").
 Dodaios picks the colours, saves the design and switches it on.
 
-**Settings > Designs** lists every design:
+The **Designs** page lists every design. It opens inside Settings, but the
+Settings menu has no entry for it: open the quick switcher (Ctrl+Space, on a
+Mac Option+Space) and type "Designs". The page has:
 
 - a field to describe a new design; the sentence goes into the lead
   conversation as the person's own message;
 - **Standard** (the app's own look) and the person's own designs, each one
   click to switch, with rename and delete;
 - the designs Dodaios ships as examples (Deep Sea, Ember, Forest, Night Sky,
-  Dusk, Paper, Winter); **Winter** is active by default until the person picks
-  another design or switches back to **Standard**, and frames prompt input
-  composers with a frozen ice border and corner-fitted frost-glazed Santa hat;
+  Dusk, Paper). None of them is active until the person picks one;
 - **Back to standard** in the header, which switches designs off. The designs
   stay in the list.
 

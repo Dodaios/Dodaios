@@ -142,6 +142,28 @@ class InstallTests(unittest.TestCase):
         (self.installer.scene / "campus.cny").unlink()
         self.assertFalse(self.installer.installed)
 
+    def test_only_a_fully_checked_and_untouched_game_starts_without_a_new_check(self):
+        self.installer.install()
+        self.assertFalse(self.installer.recognized())
+        self.assertTrue(self.installer.verify())
+        self.assertTrue(Installer(self.base).recognized())
+
+        mesh = self.installer.scene / "campus.cny"
+        original = mesh.read_bytes()
+        mesh.write_bytes(original[::-1])
+        self.assertFalse(self.installer.recognized())
+        mesh.write_bytes(original)
+        self.assertFalse(self.installer.recognized())
+        self.assertTrue(self.installer.verify())
+        self.assertTrue(self.installer.recognized())
+
+        extra = self.installer.exe.parent / "unexpected.dll"
+        extra.write_bytes(b"fixture")
+        self.assertFalse(self.installer.recognized())
+        extra.unlink()
+        (self.base / installer.SEAL).write_text("0" * 64, encoding="ascii")
+        self.assertFalse(self.installer.recognized())
+
     def test_bundle_retries_a_transient_windows_publish_lock(self):
         destination = self.work / "archive"
         locked = PermissionError("scanner")

@@ -24,12 +24,9 @@
     "assets/brand/dodaios-logo.svg": "f598a867f3f8c4827d7c9a45342c679c38e61c59f1cd7429f276c9cc8174ee2e",
     "assets/brand/how-a-request-runs-dark.svg": "a77f26338971ef0496a2dd4f6cf9b81c7cf292512f89e6b1c762d64139f6e424",
     "assets/brand/how-a-request-runs-light.svg": "caed07bb09ebf202cd5bd77ea97e1bf5fa0afa8170db217eb7043e2f5918692f",
-    "assets/brand/how-dodaios-works.png": "e0f4c7e64078fd48fa1584e3a4313777853db995c5371a9a97def99963f518a0",
-    "assets/brand/request-to-result.svg": "bc9648239e352ed0cd0f21bc276e0becc5f89681a2d4137bee2a781cc07214be",
     "assets/brand/social-preview.png": "341a9d0cb2d145d451511ca4e9a6deeec0a037bcba7d52900c0809969fc64f87",
     "assets/demo/readme/agents.webp": "4d3505cfd95ffeefbe5b975f298d97467e90b592cfa323e2026fa9ee3d574558",
     "assets/demo/readme/assistant.webp": "2fd521d0ea6c8cdd479b33b36be2a731e8b783377d32e50fddb0b385a312f064",
-    "assets/demo/readme/dodaios-demo.gif": "566f58a5c8dbf37465521cb8a6f0d9d2b174cc1f399466dc4f1e4cc90b2c8c47",
     "assets/demo/readme/dodaios-demo.mp4": "a176d18119691d15f4d0ef5d413281db9c0752dfe9df1a8b4236ca0823583627",
     "assets/demo/readme/hero.webp": "e3214808524afdcfcae0dd4f9efa78d5949851016d9eebc7bc64b2217a3d3ae1",
     "assets/demo/readme/nodes.webp": "b2cb0299047535a3919ab3d2d28c38f67118d44b44df14565875c6fbde59556e",
@@ -48,12 +45,11 @@
     "assets/readme/results-learning.png": "b16ad3431aa45f73b67149c467a4d100b88c0e44dec784ab97a5b3de87a73279",
     "assets/readme/results-shipping.png": "699232b90256b189148070e83ea8e2c61c72aede52d48e2b0996254a29f86512",
     "assets/readme/side-by-side.png": "03241b05172001ebeca42cb37f9e3d94dda0ab259be133f8f2f8bd8259f9f1d7",
-    "board-backend/LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     "canopy/Docs/Horizon-01/Horizon-01-Blueprint.png": "8290abd8c32a977866824ec1b7b892d2044cf369feb3d79487e2d12c0ab7e7ab",
     "canopy/Docs/Horizon-01/Horizon-01.png": "b8384e1d09c7f811a3e1145c298fed1554af3ef2d474b7367d3572571c468acd",
     "canopy/Portal/redwood.jpg": "90e16bc1c72c274690bfac90e272d2bdbdcac17bcc4c552f9b8557b078a3fe01",
-    "canopy/package-lock.json": "4d1aa406bc01f078bcf679eb650e5a3db83497bee3513e747bf0905aee42627b",
-    "canopy/package.json": "3db97075cd62d7c2a607dbeb5191206e2eb63d5e70e5ef27fb07bb1eada18263",
+    "canopy/package-lock.json": "d8602ab7f20f73bdc600bbe7c0f468bbd24f52be5c88aebf0e41f513e9c04098",
+    "canopy/package.json": "fd47ea282f0b707d76d439f7bb85f524f8dd9a4b8195200044989f725d983d85",
     "canopy/requirements-qa.txt": "7bee0e6851804e6a615260be81085f349fd32880d5a49f2c5adc9e124073abff",
     "canopy/requirements-win64.lock": "bc871bf2ec7849f6049ef7678d1389e1fb8062a9c37d3572fca5c362829024d3",
     "canopy/requirements.txt": "9f06aed356127f1fafc10638a38fcc2eb2b1fbe5ae62e58d50c9fa367ace7e04",
@@ -74,8 +70,8 @@
     "dodaios/assets/lexicon/common_words.bloom": "2a4c27a1ad375608b99667cba420b55ccb2c3687b0d1ef0123d35f2e077c61b6",
     "dodaios/assets/vad/LICENSE": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
     "dodaios/assets/vad/silero_vad.onnx": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
-    "dodaios/assets/wakeword/NOTICE.txt": "1e05085bb8b1dc2c232faa6498e231ee7919931592f5f281d693651e3ab73d5d",
-    "dodaios/assets/wakeword/dodaios.npz": "b7172ba895eb52278971b1c1f5ead493c6a0b734dff02af9f9eab6347997031e",
+    "dodaios/assets/wakeword/NOTICE.txt": "139b4bd4e9e0c2de71be99791fba18b4a653a5eaaedf13a4d71784c1b9101060",
+    "dodaios/assets/wakeword/dodaios.npz": "b93727fdd5dfcb4d3dd8a8205197a71fa475ab42669e5aad4082f1d54653dc76",
     "dodaios/looks/builtin/pulse-ring/preview.svg": "e56e891e784e992274d9abbcd356917b3576ee708b8a4572645abe2ae3b8e86a",
     "dodaios/marketplace/drafts/buildkite/mcp.template.json": "3b6cc00b4513cf47b8a2cef7166976646359f20e5468234dbb6db70c7d3a3aab",
     "dodaios/marketplace/drafts/datadog/mcp.template.json": "a2477f6cbf46a4fda7b95e043e80b8aee47fd513a594878a8715eb37ece4f7a8",
@@ -404,7 +400,7 @@
     "dodaios/ui/web/frontend/src/assets/tool-brands/stripe.svg": "130c6d957b8977f5eda2928267b9df531ca038a400a801765d263801bb1bd870",
     "dodaios/voice_engine/models.py": "9aea1fa3cf0ff682602e5bc473df574a5d3ad9c53a96b9d51dfc2171ba8258f1",
     "dodaios/voice_engine/requirements-engine.txt": "fd0416bf699b350dc1dd10a1f71fa95f60e0d89a79ca807369cd0d90568505ad",
-    "external-licenses/config.json": "e3cabe056aaefb88d937c1350da7e87f06a449d7915617d8cf4f7be08846ba6e",
+    "external-licenses/config.json": "85a96758ef823b632a35bea07d197ac9005d0db009aa56fb51c4b802963bc0c6",
     "external-licenses/sources/CC-BY-4.0.txt": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744",
     "external-licenses/sources/CC-BY-NC-SA-4.0.txt": "600ca4e25fe11762b75a97e714707fab48bb778374e92d24c6ca068791661c11",
     "external-licenses/sources/CC0-1.0.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
@@ -428,9 +424,9 @@
     "external-licenses/sources/saxes.txt": "0fac2374380621b22e6b50451057721a9c52935b02d16d106a9f04897f061d0e",
     "external-licenses/sources/strictdom.txt": "2c0cd14e6202a458ca4831c68bbd5c6f22458fb95e9edce3c48a25db8cbb9273",
     "external-licenses/sources/uri.txt": "c03c6bc1445ed4283d9334d648cb8de3baa3c66da1aeb786a33fbe9ef5cda235",
-    "pyproject.toml": "844a26b41a5540fb28e485377e1df304afee603f68ec83a4c2e0bb74d854185d",
-    "requirements.in": "3569c2d556487c5147cd592d2daa22d2e0b747727fb0db8c51f3d483db1d704c",
-    "requirements.txt": "bacb5a44523877237fc2ffb20feb4ccbbd540d947e43326ddcbd01029d3df9ed",
+    "pyproject.toml": "c76dd1bc009fe04f15e3a4b2e8c85ecced26a65a57067b43539e940ae22302fe",
+    "requirements.in": "63ee8d811e85f83afd1224ff1dc6a59448ce6aa8844b89cc256eba8ae054a0ff",
+    "requirements.txt": "4b8249d3d5635f70a64c7cba4b245bfbafe58161890f0e0420be1d1c51f6b46a",
     "scripts/bench/data/dictation_synthetic_1.wav": "2aacf47e71051dc73258646427cd66b6c3537d0c1c1bfce57e3d65be57fbf239",
     "scripts/bench/data/dictation_synthetic_2.wav": "91edcfa69cc3c3d2c5df3bbed5c550864bd627bd1744ab2a1c2ba124f9b3377c",
     "scripts/bench/data/dictation_synthetic_3.wav": "5fbfba8a4558a20fd9c1bbdb0945700eab5d4a7b16ee7b411b2c0a5ed6721c70",
@@ -594,7 +590,7 @@
     "unreal/FjordWorks/SourceArt/Terrain/Scans/shrub_02/textures/shrub_02_diff_1k.jpg": "9956eff294034d70516d867e9668428a23d782feb3d4c34061dce5e44bacd5a8",
     "unreal/FjordWorks/SourceArt/Terrain/Scans/shrub_02/textures/shrub_02_nor_gl_1k.jpg": "54c24e433365d5410223b7ebd2b33042b80831f80976e10768114db5ef6911d7",
     "unreal/FjordWorks/SourceArt/Terrain/T_Bathymetry.png": "691394bc9363c86e3bce849b6a678b1568d8f0be196ef212369f08854069da06",
-    "uv.lock": "f6e3fce38263b259304d69ab276d36e4fb57831fbc23872b60ae88d7332ceb67"
+    "uv.lock": "5cdd596a5e03e71ddf24ea10b8628361dfebc171b830f5361c38d3edfafb6200"
   },
   "manual_review": {
     "canopy": "Check the separate native game, engine runtime, embedded browser, monitor fonts and studio assets for each platform before distributing a Canopy release.",
@@ -12208,7 +12204,7 @@
       "license": "Apache-2.0",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
-        "pyproject.toml [base] openai>=1.30"
+        "pyproject.toml [base] openai>=1.30,<3"
       ],
       "sha256": "6151bf8f83802f036117f06cc8a57b3a4da60da9926826cc96747888b57f394f",
       "url": "https://files.pythonhosted.org/packages/c6/2e/3f73e8ca53718952222cacd0cf7eecc9db439d020f0c1fe7ae717e4e199a/openai-2.26.0-py3-none-any.whl"
@@ -12220,7 +12216,7 @@
       "license": "Apache-2.0",
       "scopes": [
         "uv.lock",
-        "pyproject.toml [base] openai>=1.30"
+        "pyproject.toml [base] openai>=1.30,<3"
       ],
       "sha256": "65a670b54fadf2268c9e1330133373c963eb779ee969e5cbad419ec2c21dce97",
       "url": "https://files.pythonhosted.org/packages/a3/d2/ba767f4bbb30776c03d40906a2d3afad716a165ffa1771fc23b8992f7920/openai-2.43.0-py3-none-any.whl"
@@ -12232,7 +12228,7 @@
       "license": "Apache-2.0",
       "scopes": [
         "requirements.txt",
-        "pyproject.toml [base] openai>=1.30"
+        "pyproject.toml [base] openai>=1.30,<3"
       ],
       "sha256": "0a2a3ab2e29aeda368700f662ff9ba0f9df17ba4c54577a64e08b8115a3cc0ad",
       "url": "https://files.pythonhosted.org/packages/ae/f4/561ed79fd94876160018a5e75254cfcb9b0e62d4dded9dcb20072e86d623/openai-2.44.0-py3-none-any.whl"
@@ -14978,23 +14974,23 @@
       "license": "BSD-3-Clause",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
-        "pyproject.toml [base] pypdf>=6.21.4"
+        "pyproject.toml [base] pypdf>=7.2.0"
       ],
       "sha256": "c8b09a59399062fb45a1b8156c18a787a10a3dae03ac9674397a226712c94604",
       "url": "https://files.pythonhosted.org/packages/13/f1/a2da3b55acd4ab737bf728c97edaaed5ec1d3c1236acb639dcdfa97e42c7/pypdf-6.16.2-py3-none-any.whl"
     },
-    "pypi:pypdf@6.21.4": {
+    "pypi:pypdf@7.4.2": {
       "documents": {
-        "pypdf-6.21.4.dist-info/licenses/LICENSE": "a97ac230e5f33ef10a5367a850eb01f91f1a0b064e34742c7794d2294557f524"
+        "pypdf-7.4.2.dist-info/licenses/LICENSE": "a97ac230e5f33ef10a5367a850eb01f91f1a0b064e34742c7794d2294557f524"
       },
       "license": "BSD-3-Clause",
       "scopes": [
         "requirements.txt",
         "uv.lock",
-        "pyproject.toml [base] pypdf>=6.21.4"
+        "pyproject.toml [base] pypdf>=7.2.0"
       ],
-      "sha256": "33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c",
-      "url": "https://files.pythonhosted.org/packages/3f/4b/77e8ad4ac42c9d93600f40541a50e9feb3a61d2bbee2d76f659346072051/pypdf-6.21.4-py3-none-any.whl"
+      "sha256": "50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7",
+      "url": "https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl"
     },
     "pypi:pyperclip@1.11.0": {
       "documents": {

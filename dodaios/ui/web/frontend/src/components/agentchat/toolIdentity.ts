@@ -50,6 +50,7 @@ const GREEN: Palette = ["#167344", "#79dca4"];
 const BRANDS: Record<string, Brand> = {
   gmail: { palette: ["#b3261e", "#ff938a"], aliases: ["google-mail", "gws-gmail"] },
   github: { palette: NEUTRAL, mark: "mono", aliases: ["gh"] },
+  buffer: { palette: NEUTRAL, mark: "mono" },
   x: { palette: NEUTRAL, mark: "mono", aliases: ["twitter"] },
   "hacker-news": { palette: ["#a84c14", "#ffb276"], aliases: ["hackernews", "hacker_news", "ycombinator", "y-combinator"] },
   google_drive: { palette: GREEN, aliases: ["google-drive", "gdrive", "gws-drive"] },

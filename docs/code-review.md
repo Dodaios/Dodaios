@@ -1,6 +1,6 @@
 # Code Review
 
-Open Code Review between Nodes and Plugins. Agents lists coding threads, including
+Open Code Review on the rail, between Nodes and Ideas & Implementation. Agents lists coding threads, including
 team members and delegated sessions, plus coding panes in open workspaces. Each
 session has a review page before any commit or pull request exists. Select a
 session to switch between its verified PRs and its local changes. Agents with

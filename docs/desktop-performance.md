@@ -30,9 +30,10 @@ own home folder, voice off. It reports, in milliseconds from process start:
 | `longTasks` | main-thread time in tasks over 50 ms during the first 15 s |
 | `domNodes` | elements in the page after those 15 s |
 
-An empty profile hides most of the cost. The seeded one has 200 coding threads
-in five git repositories (63,742 events) and one assistant conversation of 150
-turns, and can be made larger (`--threads`, `--lead-turns`).
+An empty profile hides most of the cost. The seeded one used for the numbers
+below had 200 coding threads in five git repositories (63,742 events) and one
+assistant conversation of 150 turns. The script now makes 460 threads unless
+told otherwise (`--threads`, `--lead-turns`).
 
 Headless Chromium on Linux is not the desktop window on a person's machine.
 Compare runs of the benchmark with each other, on one machine, and take what
@@ -151,9 +152,11 @@ this was measured on Windows or macOS, or in the Electron window.
    every chunk of a first load after an update wait on the interpreter lock
    and on a shared thread pool. Serving the built UI from the shell process,
    or from a pool of its own, removes that.
-3. **The first screen is 40 to 370 requests.** `/api/ui/bootstrap` exists and
-   carries four small fields; one payload for the first screen would replace
-   most of the burst. The sidebar's per-row status read needs one batched read.
+3. **The first screen is 40 to 370 requests.** Done since:
+   `GET /api/ui/first-screen` answers the first screen's reads in one request,
+   and the sidebar reads all rows through
+   `POST /api/agentic-ide/git/thread-status/batch`
+   ([ADR-0049](adr/0049-responsive-serving-process.md), items 6 and 8).
 4. **Reads that launch processes.** Opening a coding thread still launches 6
    to 32 processes (`git status`, `git diff`, `npm root -g`, a login probe); the
    answers should come from a snapshot per repository that a watcher keeps
@@ -164,9 +167,10 @@ this was measured on Windows or macOS, or in the Electron window.
    shortcut, `lead_triggers`, `mobile.webpush`.
 6. **Polling.** An idle window sends 64 to 123 requests a minute, among them
    the full thread list (432 kB) every 4 s on a coding view.
-7. **The start bundle.** A first load fetches 134 scripts (2.0 MB compressed)
+7. **The start bundle.** A first load fetched 134 scripts (2.0 MB compressed)
    in three lazy levels, with 270 kB of editor grammars and the strings of four
-   unused languages folded in.
+   unused languages folded in. A cold start asks for 15 script files since 7.2.0
+   (ADR-0049, item 24); the size was not measured again.
 8. **Side panel tabs** unmount on a switch, and the Files tree forgets which
    folders were open.
 9. **Restarts.** Following main restarts the whole app, window included, 9 to

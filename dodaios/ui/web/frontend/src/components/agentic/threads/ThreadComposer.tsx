@@ -19,6 +19,7 @@ import { fetchAgentChatQueue, type AgentChatSession, type ApprovalDecision, type
 import { joinProviderOptions, planReturnMode, type ComposerDraft, type ProviderOption } from "@/store/agentChat";
 import { cn } from "@/lib/utils";
 import { effortLadder, snapEffort } from "@/lib/effortLadder";
+import type { FanOut } from "./AlsoModels";
 import { AccessPicker, AgentModelPicker, EffortPicker, modelsOf } from "./ThreadPickers";
 import { useRecalledMessages } from "./recalledMessages";
 import { MagicWordText } from "./MagicWordText";
@@ -26,12 +27,14 @@ import { QueuedMessages } from "./QueuedMessages";
 import { MAGIC_WORD_RUNNERS, hasMagicWord } from "@/lib/magicWords";
 import { isClearCommand } from "@/lib/threadClear";
 import { composerPlaceholder } from "./composerPlaceholder";
-import { defaultHarness, rememberSeat, rememberedSeat, threadAgents, useDraggedThread, useThreadChat, useThreadChatStore } from "./threadModel";
-import { linksToMentions, mentionSpans, mentionsToLinks, type ThreadMention } from "./threadMentions";
-import { draftFileMentions, fileMentionSpans, fileMentionsToLinks, linksToFileMentions, type FileMention } from "./fileMentions";
+import { defaultHarness, rememberSeat, rememberedSeat, threadAgents, useDraggedThread, useThreadChat } from "./threadModel";
+import { asDraft } from "./sentDraft";
+import { usePromptRecall } from "./usePromptRecall";
+import { mentionSpans, mentionsToLinks, type ThreadMention } from "./threadMentions";
+import { draftFileMentions, fileMentionSpans, fileMentionsToLinks, type FileMention } from "./fileMentions";
 import { useInlineMentionDrop } from "./useInlineMentionDrop";
 import {
-  draftPrMentions, linksToPullRequestMentions, prMentionSpans, prMentionsToLinks,
+  draftPrMentions, prMentionSpans, prMentionsToLinks,
   useDraggedPullRequest, type PullRequestMention,
 } from "./prMentions";
 import { ComposerQuoteStrip } from "./ComposerQuoteStrip";
@@ -50,6 +53,7 @@ import {
 } from "../sidePanel/browser/browserAnnotations";
 import { QuestionPanel, useOpenQuestion } from "./ThreadQuestionPanel";
 import { ThreadCloudShortcut } from "./ThreadHandoff";
+import { subscribeThreadDraft, threadDrafts as drafts } from "./threadDraftText";
 
 /**
  * Runners that take a message while their turn is open, at work or waiting
@@ -58,16 +62,8 @@ import { ThreadCloudShortcut } from "./ThreadHandoff";
  */
 const STEERABLE_RUNNERS = new Set(["claude-cli", "glm-cli"]);
 
-/** Draft text per thread, so switching threads never loses a half-written message. */
-const drafts = new Map<string, string>();
-
 /** The other threads named in each draft (dragged in from the sidebar), by thread key. */
 const draftMentions = new Map<string, ThreadMention[]>();
-
-/** The chat provider of a thread the sidebar lists, for a mention's logo. */
-function providerOfThread(sessionId: string): string {
-  return useThreadChatStore.getState().sessions.find((row) => row.session_id === sessionId)?.provider ?? "";
-}
 
 /**
  * The message sent last, with its files and quotes, when it went and where the
@@ -346,7 +342,7 @@ export function ThreadComposer({
   tray,
   handover,
   subagentModel = "",
-  onScreen = true,
+  onScreen = true, fanOut,
 }: {
   /** Which thread the box is typing for — the session id, or `draft:<project>`. */
   threadKey: string;
@@ -364,6 +360,7 @@ export function ThreadComposer({
   subagentModel?: string;
   /** False while the IDE section is hidden: its keys belong to whatever is on screen. */
   onScreen?: boolean;
+  fanOut?: FanOut;
 }) {
   const chat = useThreadChat();
   const draft = chat((state) => state.draft);
@@ -432,7 +429,7 @@ export function ThreadComposer({
 
   // Keep explicit harness picks even while offline. Never replace a local model on reload.
   useEffect(() => {
-    if (activeSessionId || providers.length === 0) return;
+    if (chat.getState().activeSessionId || providers.length === 0) return; // The store: a side column opens its thread after this render.
     if (provider?.model_source_id === draft.provider) {
       const next = defaultHarness(providers, draft.provider);
       if (next?.connected) void chat.getState().setDraft({ provider: next.id, model: draft.model });
@@ -503,6 +500,7 @@ export function ThreadComposer({
     setPrMentionsState(draftPrMentions.get(threadKey) ?? []);
     setPaused(false);
     setProblem("");
+    return subscribeThreadDraft((key, text) => { if (key === threadKey) setValueState(text); });
   }, [threadKey]);
 
   // The server owns the pause: a reloaded page shows a queue Stop paused as paused.
@@ -654,21 +652,18 @@ export function ThreadComposer({
     if (sentFileComments.length > 0) useFileCommentsStore.getState().restoreComments(key, sentFileComments);
     useDebugContextStore.getState().restore(key, sentDebugContext);
     if (!sentText) return;
-    // The thread, file and PR links it was sent with stand as inline mentions again.
-    const threadBack = linksToMentions(sentText, providerOfThread);
-    const fileBack = linksToFileMentions(threadBack.text);
-    const prBack = linksToPullRequestMentions(fileBack.text);
+    const back = asDraft(sentText);
     const current = drafts.get(key) ?? "";
-    const restored = current.trim() ? `${prBack.text}\n${current}` : prBack.text;
+    const restored = current.trim() ? `${back.text}\n${current}` : back.text;
     drafts.set(key, restored);
     const held = draftMentions.get(key) ?? [];
-    const merged = [...held, ...threadBack.mentions.filter((row) => !held.some((old) => old.label === row.label))];
+    const merged = [...held, ...back.mentions.filter((row) => !held.some((old) => old.label === row.label))];
     if (merged.length) draftMentions.set(key, merged);
     const heldFiles = draftFileMentions.get(key) ?? [];
-    const mergedFiles = [...heldFiles, ...fileBack.files.filter((row) => !heldFiles.some((old) => old.label === row.label))];
+    const mergedFiles = [...heldFiles, ...back.files.filter((row) => !heldFiles.some((old) => old.label === row.label))];
     if (mergedFiles.length) draftFileMentions.set(key, mergedFiles);
     const heldPrs = draftPrMentions.get(key) ?? [];
-    const mergedPrs = [...heldPrs, ...prBack.prs.filter((row) => !heldPrs.some((old) => old.label === row.label))];
+    const mergedPrs = [...heldPrs, ...back.prs.filter((row) => !heldPrs.some((old) => old.label === row.label))];
     if (mergedPrs.length) draftPrMentions.set(key, mergedPrs);
     if (key === keyRef.current) {
       setValueState(restored);
@@ -748,7 +743,9 @@ export function ThreadComposer({
     const before = chat.getState();
     const message: SentMessage = { text: typedText, quotes: takenQuotes, browserAnnotations: takenAnnotations, fileComments: takenFileComments, debugContext: takenDebug, files: held, sentMs: Date.now(), sessionId: before.activeSessionId, afterSeq: before.timeline.lastSeq };
     keepSent(message);
+    const others = fanOut?.take();
     const sent = await dispatch(text, attachments, message);
+    if (others?.(sent, message.sessionId, text, attachments)) keepSent(null); // Escape cannot take it back from several agents.
     if (!sent) {
       // It never reached the agent: the words, quotes, annotations, and files come back, in
       // a new thread's draft and in an open thread alike.
@@ -801,8 +798,18 @@ export function ThreadComposer({
   const { suggestion, onSuggestionKey } = usePromptSuggestion(awaitsMessage ? timeline.promptSuggestion : undefined);
   const offered = value === "" ? suggestion : undefined;
 
+  const onRecallKey = usePromptRecall(timeline.items, value, (prompt) => {
+    const back = asDraft(prompt);
+    setValue(back.text);
+    setMentions(back.mentions);
+    setFileMentions(back.files);
+    setPrMentions(back.prs);
+    return back.text;
+  });
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (typeahead.onKeyDown(event)) return;
+    if (onRecallKey(event)) return;
     if (offered && onSuggestionKey(event, setValue)) return;
     if (event.key === "Escape" && dictation.dictating) {
       event.preventDefault();
@@ -951,6 +958,7 @@ export function ThreadComposer({
                   void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model });
                 }
               }} />
+            {fanOut?.add}
             <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated
               onPick={(effort) => void pick({ effort })} onPickSpeed={(speed) => void pick({ speed })} />
             <AccessPicker provider={provider} draft={draft} separated

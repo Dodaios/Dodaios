@@ -4,7 +4,7 @@ import { ChatPromptButton, ChatPromptCard } from "@/components/agentchat/ChatPro
 import { ToolChoiceIcon } from "@/components/agentchat/ToolChoiceChips";
 import { serviceIconRow } from "@/components/agentchat/toolChoices";
 import { refreshPluginAttention, usePluginAttention, type PluginAttentionItem } from "@/hooks/usePluginAttention";
-import { useSignIn } from "@/hooks/useSignIn";
+import { prewarmPluginConnect, useSignIn } from "@/hooks/useSignIn";
 import { fill, useT } from "@/i18n";
 
 /**
@@ -103,6 +103,9 @@ function ReconnectNotice({
     setConnected(true);
     onConnected();
   });
+  const prewarm = () => {
+    if (!connected && phase.kind !== "waiting") prewarmPluginConnect(item.id);
+  };
   const tile = <ToolChoiceIcon row={serviceIconRow("plugin", item.id, label)} size={24} />;
   const look = "pointer-events-auto my-0 w-[400px] max-w-[calc(100vw-2rem)] shadow-lg animate-in slide-in-from-right-4 fade-in duration-200";
 
@@ -138,6 +141,8 @@ function ReconnectNotice({
         <span className="flex shrink-0 items-center gap-1.5">
           <ChatPromptButton
             onClick={() => start(() => connectPlugin(item.id))}
+            onPointerEnter={prewarm}
+            onFocus={prewarm}
             disabled={phase.kind === "waiting"}
             testId="plugin-reconnect-connect"
           >

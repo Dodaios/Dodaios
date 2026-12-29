@@ -163,6 +163,21 @@ _RUNTIME_PROVIDER_UNSUPPORTED: dict[str, str] = {
 }
 
 
+def _resolve_agent_runner(agent: AgentRecord, provider: str, account_id: str | None) -> str:
+    from dodaios.agent_chat.service import resolve_runner
+
+    chosen_runtime = str(agent.runtime)
+    if chosen_runtime not in ("", "jarvis"):
+        from dodaios.agent_runtimes.model_map import supports
+
+        if not supports(provider):
+            raise HTTPException(422, _RUNTIME_PROVIDER_UNSUPPORTED)
+    elif not provider:
+        return "brain"
+    acct = agent.account_id if account_id is None else account_id
+    return resolve_runner(provider, surface="society", runtime=chosen_runtime, account_id=acct)
+
+
 def _validated_chat_runner(
     rt: SocietyRuntime,
     agent: AgentRecord,
@@ -178,31 +193,14 @@ def _validated_chat_runner(
         normalize_permission,
         society_mode_supported,
     )
-    from dodaios.agent_chat.service import resolve_runner
 
-    chosen_runtime = str(agent.runtime)
-    if chosen_runtime not in ("", "jarvis"):
-        from dodaios.agent_runtimes.model_map import supports
-
-        if not supports(provider):
-            raise HTTPException(422, _RUNTIME_PROVIDER_UNSUPPORTED)
-    runner = resolve_runner(
-        provider,
-        surface="society",
-        runtime=chosen_runtime,
-        account_id=agent.account_id if account_id is None else account_id,
-    )
-    mode = approval_mode if approval_mode is not None else (
-        str(agent.approval_mode) if agent.approval_mode is not None else ""
-    )
+    runner = _resolve_agent_runner(agent, provider, account_id)
+    mode = approval_mode if approval_mode is not None else str(agent.approval_mode or "")
     if not mode and agent.agent_id == rt.lead_id:
-        # The lead uses the app's chat policy; NULL is not a legacy Ask choice.
         mode = default_permission("jarvis")
     if mode and not society_mode_supported(runner, mode):
         raise HTTPException(422, "This runner cannot provide an actionable approval for that mode.")
-    ceiling = str(
-        permission_ceiling if permission_ceiling is not None else agent.permission_ceiling
-    )
+    ceiling = str(agent.permission_ceiling if permission_ceiling is None else permission_ceiling)
     if not mode and ceiling != "safe" and not society_mode_supported(runner, "ask"):
         raise HTTPException(
             422, "This runner cannot provide an actionable approval for this legacy agent."

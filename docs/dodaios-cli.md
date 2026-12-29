@@ -26,11 +26,16 @@ The CLI is a **thin HTTP client over the REST API**, in two layers:
    commands with no extra code. This is what guarantees *every* WebUI action is
    reachable.
 2. **Curated layer (`dodaios <group> <command>`)** — hand-written, ergonomic
-   commands for the common domains: `brain`, `config`, `missions`,
-   `sessions`, `skills`, `outputs`, `board`, `costs`, `workflows`, `conductor`,
+   commands for the common domains: `actions`, `brain`, `config`, `missions`,
+   `sessions`, `skills`, `outputs`, `board`, `costs`, `workflows`,
    `contacts`, `telephony`, `marketplace`, `mcps`, `docs`, `frontier`,
    `local-models`, `clis`, `commands`, `computer-use`, `friends`, `ide`,
    `permissions`, `socials`, plus `auth`, `system`, `tasks`.
+
+What lives in the window alone has two routes of its own: `POST /api/ui/open` shows a
+page, chat, workspace, file or settings section, and `POST /api/ui/layout` arranges the
+window (sidebar, side panel, chat or grid, terminal drawer, pages side by side, zoom).
+Every open window does it; with none open the answer is 409.
 
 Because the CLI only ever calls the same routes the WebUI calls, it inherits all
 of Dodaios's safety machinery (risk tiers, the atomic config-write pipeline, the
@@ -144,6 +149,22 @@ tables:
 dodaios --json missions list          # JSON, for scripts/agents
 dodaios missions list                 # rich table, for humans
 ```
+
+## App actions, the way the app allows them
+
+```bash
+dodaios actions find rename chat                      # ids, parameters, whether it asks first
+dodaios actions run <action-id> --yes --params '{"session_id": "..."}'
+echo '{"session_id": "this_chat"}' | dodaios actions run <action-id> --params -
+```
+
+`actions` runs through the app's permission gate: the person's choice per action,
+the risk tier, the log. `dodaios api` does not ask that gate. In a coding thread
+the app sets `JARVIS_CHAT_SESSION` and `JARVIS_APP_TOOLS_URL` for the agent's CLI;
+an action that asks first then waits for that thread's approval card, and
+`this_chat` names the thread. Anywhere else no card can be answered, so `run`
+needs `--yes`. The assistant's own CLI tool cannot use this group; it has the
+same two tools itself.
 
 ## Installing from the marketplace
 
@@ -284,7 +305,8 @@ the genuinely consequential:
   boundary. Excluded routes include credentials, secrets, and auth endpoints,
   `/api/control/*`, `/api/self-mod*`, `/api/app-actions*`, `/api/brain/switch`,
   `/api/mission-billing*`, `*/capacity-decision`,
-  `/api/self-build/(settings|pause)`, and the person's learning locks
+  `/api/self-build/(settings|pause)`, `/api/trust/resume-everything`,
+  `/api/onboarding/accept-terms`, and the person's learning locks
   (`/api/self-improvement/locks*`, see
   [`docs/self-improvement.md`](self-improvement.md)). Under the same marker,
   `dodaios/cli_ctl/dynamic.py::build_api_group` builds no command for an

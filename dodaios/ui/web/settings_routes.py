@@ -34,7 +34,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
 from dodaios.core.config import RECOGNITION_LANGUAGE_CHOICES
-from dodaios.i18n.locales import SUPPORTED_LOCALES
+from dodaios.i18n.locales import REPLY_LANGUAGE_CHOICES
 from dodaios.ui.overlay_styles import OVERLAY_STYLES, normalize_overlay_style
 from dodaios.ui.web.realtime_display import (
     realtime_model_label as _realtime_model_label,
@@ -44,16 +44,12 @@ from dodaios.ui.web.realtime_display import (
 )
 
 from .error_text import LOG_HINT
-from .lifecycle_guard import require_interactive_desktop_action
+from .lifecycle_guard import RESTART_IS_THE_PERSONS, require_interactive_desktop_action
 from .settings_approval_helpers import (
     ApprovalModesBody,
     apply_approval_modes_in_memory,
     permission_modes_payload,
 )
-
-# Kept locally from i18n.locales so importing settings_routes does not pull in
-# dodaios.brain.manager (~700 ms + httpx/rich/pydantic.v1) for one tuple.
-SUPPORTED_REPLY_LANGUAGES: tuple[str, ...] = ("auto", *SUPPORTED_LOCALES)
 
 log = logging.getLogger(__name__)
 
@@ -157,11 +153,11 @@ def get_reply_language(request: Request) -> dict[str, object]:
     brain = _require_brain(request)
     return {
         "language": getattr(brain, "reply_language", "auto"),
-        "options": list(SUPPORTED_REPLY_LANGUAGES),
+        "options": list(REPLY_LANGUAGE_CHOICES),
     }
 
 
-@router.put("/reply-language")
+@router.put("/reply-language", summary="Change the language the assistant answers in")
 def put_reply_language(body: ReplyLanguageBody, request: Request) -> dict[str, object]:
     brain = _require_brain(request)
 
@@ -405,7 +401,7 @@ def get_ui_language(request: Request) -> dict[str, object]:
     return {"language": _current_ui_language(request), "options": list(_UI_LANGUAGES)}
 
 
-@router.put("/ui-language")
+@router.put("/ui-language", summary="Change the language of the app's interface")
 async def put_ui_language(body: UiLanguageBody, request: Request) -> dict[str, object]:
     lang = (body.language or "").strip().lower()
     if lang not in _UI_LANGUAGES:
@@ -488,7 +484,10 @@ def get_appearance(request: Request) -> dict[str, object]:
     return {"theme": _current_ui_theme(request), "options": list(_UI_THEMES)}
 
 
-@router.put("/appearance")
+@router.put(
+    "/appearance",
+    summary="Change the app's theme: dark mode, light mode or like the system",
+)
 async def put_appearance(body: AppearanceBody, request: Request) -> dict[str, object]:
     """Switch the app's colour theme and persist it as the boot default."""
     theme = (body.theme or "").strip().lower()
@@ -726,7 +725,7 @@ def get_stt_language(request: Request) -> dict[str, object]:
     return {"language": _current_stt_language(request), "options": list(_STT_LANGUAGES)}
 
 
-@router.put("/stt-language")
+@router.put("/stt-language", summary="Change the language speech is recognised in")
 def put_stt_language(body: SttLanguageBody, request: Request) -> dict[str, object]:
     lang = (body.language or "").strip().lower()
     if lang not in _STT_LANGUAGES:
@@ -1320,7 +1319,7 @@ def _ask_input_monitoring_for_saved_shortcut(
         log.debug("Asking for Input Monitoring after a shortcut save failed.", exc_info=True)
 
 
-@router.put("/keybinds")
+@router.put("/keybinds", summary="Change a global keyboard shortcut for voice or dictation")
 def put_keybind(body: KeybindBody, request: Request) -> dict[str, object]:
     from dodaios.core.config_writer import KEYBIND_ACTIONS, KEYBIND_TOML_KEY
     from dodaios.trigger.hotkey import (
@@ -1673,7 +1672,7 @@ def get_background(request: Request) -> dict[str, object]:
     return _background_payload(request)
 
 
-@router.put("/background")
+@router.put("/background", summary="Set whether routines keep running with the app closed")
 async def put_background(body: BackgroundBody, request: Request) -> dict[str, object]:
     from dodaios.core import config_writer
 
@@ -2113,7 +2112,11 @@ async def _run_off_pool(fn: Callable[[], object]) -> object:
     return await fut
 
 
-@router.post("/restart-app", openapi_extra={"x-jarvis-dangerous": True})
+@router.post(
+    "/restart-app",
+    summary="Restart the app",
+    openapi_extra={"x-jarvis-dangerous": True, **RESTART_IS_THE_PERSONS},
+)
 async def restart_app(request: Request, force: bool = False) -> dict[str, object]:
     """Cleanly self-restart the desktop app.
 
@@ -2199,7 +2202,7 @@ def get_input_isolation() -> dict[str, object]:
 @router.post(
     "/restart-unelevated",
     summary="Restart the app without administrator rights",
-    openapi_extra={"x-jarvis-dangerous": True},
+    openapi_extra={"x-jarvis-dangerous": True, **RESTART_IS_THE_PERSONS},
 )
 async def restart_unelevated(request: Request, force: bool = False) -> dict[str, object]:
     """Restart the desktop app stripped of its administrator rights.
@@ -2450,7 +2453,10 @@ def get_bar_persistent(request: Request) -> dict[str, object]:
     return {"enabled": bool(getattr(ui, "bar_persistent", True))}
 
 
-@router.put("/bar-persistent")
+@router.put(
+    "/bar-persistent",
+    summary="Keep the voice bar on screen, or show it only during a call",
+)
 async def put_bar_persistent(body: BoolToggleBody, request: Request) -> dict[str, object]:
     enabled = bool(body.enabled)
     cfg = _config(request)
@@ -2502,7 +2508,7 @@ def get_bar_follow_cursor(request: Request) -> dict[str, object]:
     return {"enabled": bool(getattr(ui, "bar_follow_cursor_monitor", True))}
 
 
-@router.put("/bar-follow-cursor")
+@router.put("/bar-follow-cursor", summary="Let the voice bar follow the mouse to another monitor")
 async def put_bar_follow_cursor(
     body: BoolToggleBody, request: Request
 ) -> dict[str, object]:
@@ -2574,7 +2580,7 @@ def get_bar_size(request: Request) -> dict[str, object]:
     }
 
 
-@router.put("/bar-size")
+@router.put("/bar-size", summary="Change the size of the voice bar")
 async def put_bar_size(body: BarSizeBody, request: Request) -> dict[str, object]:
     scale = float(body.scale)  # already range-validated by the Pydantic Field
     cfg = _config(request)
@@ -2898,7 +2904,10 @@ def get_silence_window(request: Request) -> dict[str, object]:
     }
 
 
-@router.put("/silence-window")
+@router.put(
+    "/silence-window",
+    summary="Set how long a pause ends what the person is saying in a call",
+)
 def put_silence_window(body: SilenceWindowBody, request: Request) -> dict[str, object]:
     ms = _normalise_silence_window_ms(body.ms)
 
@@ -3002,7 +3011,7 @@ def get_tts_volume(request: Request) -> dict[str, object]:
     }
 
 
-@router.put("/tts-volume")
+@router.put("/tts-volume", summary="Set the volume of the assistant's voice")
 def put_tts_volume(body: TtsVolumeBody, request: Request) -> dict[str, object]:
     volume = float(body.volume)  # already range-validated by the Pydantic Field
 

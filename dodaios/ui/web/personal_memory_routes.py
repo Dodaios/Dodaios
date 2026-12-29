@@ -4,7 +4,7 @@
 * ``GET    /api/memory/vault/items``           memories (``kind``, ``origin``, ``since``,
   ``until``, ``q``, ``history``, ``sort``, ``offset``/``limit`` paging, ``total``).
 * ``POST   /api/memory/vault/forget``          forget a selection; answers an undo token.
-* ``POST   /api/memory/vault/undo/{token}``    bring a just-forgotten selection back.
+* ``POST   /api/memory/vault/undo/{undo_id}``  bring a just-forgotten selection back.
 * ``POST   /api/memory/vault/items``           add one in the user's words.
 * ``PUT    /api/memory/vault/items/{id}``      edit: a new version supersedes it.
 * ``POST   /api/memory/vault/items/{id}/pin``  pin or unpin.
@@ -248,7 +248,7 @@ def items(
     }
 
 
-@router.post("/items")
+@router.post("/items", summary="Remember a fact: add a memory")
 def add(body: NewMemory) -> dict[str, Any]:
     vault = _vault()
     try:
@@ -270,7 +270,7 @@ def add(body: NewMemory) -> dict[str, Any]:
     return {"action": result.action, "item": _row(memory, vault.now()) if memory else None}
 
 
-@router.put("/items/{memory_id}")
+@router.put("/items/{memory_id}", summary="Correct a memory")
 def edit(memory_id: str, body: EditMemory) -> dict[str, Any]:
     vault = _vault()
     try:
@@ -292,7 +292,7 @@ def edit(memory_id: str, body: EditMemory) -> dict[str, Any]:
     return {"action": result.action, "item": _row(memory, vault.now()) if memory else None}
 
 
-@router.post("/items/{memory_id}/pin")
+@router.post("/items/{memory_id}/pin", summary="Pin or unpin a memory")
 def pin(memory_id: str, body: PinBody) -> dict[str, Any]:
     if not _vault().pin(memory_id, body.pinned):
         raise HTTPException(status_code=404, detail="no such memory")
@@ -300,7 +300,7 @@ def pin(memory_id: str, body: PinBody) -> dict[str, Any]:
     return {"ok": True}
 
 
-@router.post("/items/{memory_id}/end")
+@router.post("/items/{memory_id}/end", summary="Mark a memory as no longer true")
 def end(memory_id: str) -> dict[str, Any]:
     if not _vault().invalidate(memory_id, reason="ended in the memory section"):
         raise HTTPException(status_code=404, detail="no current memory with that id")
@@ -308,7 +308,7 @@ def end(memory_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
-@router.delete("/items/{memory_id}")
+@router.delete("/items/{memory_id}", summary="Forget a memory and all its versions")
 def forget(memory_id: str) -> dict[str, Any]:
     count, token = _forget_chains(_vault(), [memory_id], "forgotten in the memory section")
     if not count:
@@ -329,11 +329,14 @@ def forget_many(body: ForgetMany) -> dict[str, Any]:
     return {"forgotten": count, "undo_token": token, "undo_seconds": UNDO_WINDOW_SECONDS}
 
 
-@router.post("/undo/{token}")
-def undo_forget(token: str) -> dict[str, Any]:
-    """Bring back what a forget just erased, while the undo window is open."""
+@router.post("/undo/{undo_id}", summary="Undo forgetting a memory")
+def undo_forget(undo_id: str) -> dict[str, Any]:
+    """Bring back what a forget just erased, while the undo window is open.
+
+    ``undo_id`` is the ``undo_token`` the forget returned.
+    """
     with _undo_lock:
-        entry = _undo.pop(token, None)
+        entry = _undo.pop(undo_id, None)
     if entry is None or entry[0] <= time.monotonic():
         raise HTTPException(status_code=410, detail="the undo window has closed")
     restored = _vault().restore(entry[1])
@@ -512,7 +515,7 @@ def export(
     )
 
 
-@router.post("/import")
+@router.post("/import", summary="Import memories from an exported bundle")
 async def import_bundle(request: Request) -> dict[str, Any]:
     import asyncio
 

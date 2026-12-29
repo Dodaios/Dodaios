@@ -14,6 +14,7 @@ read it.
 | block | dark web: `.onion`, `.i2p`, Tor and I2P gateways, starting Tor | refused | refused | refused | refused |
 
 A standing "always allow" rule removes `ask` cards, never `confirm` cards.
+For an app action it covers that one action, never the tool that runs them all.
 Nothing the person clicks makes a `block` action run; the agent is told why
 and does not try another way.
 
@@ -24,6 +25,7 @@ and does not try another way.
 | Browser click | the label of the control (`society/browser/commit_gate.py`, English and German) |
 | Browser typing | the field's autocomplete, name and label, or 13 to 19 typed digits (`payment_step`) |
 | Browser navigation | the destination and the current page's host (`host_risk`) |
+| App action (`run-app-action`) | the catalog (`dodaios/app_actions/catalog.py`): a GET reads, a change is logged, a DELETE or a marked route asks, and so does writing a message into a chat. Sending a draft card is the person's click and is not offered |
 | Any tool | `url` arguments, `command` arguments (`shell_risk`), money tools (`trust/hard_limits.py`) via `tool_call_risk` in `RiskTierEvaluator.evaluate` |
 | Chat in Bypass | `approval_bridge._decide_inline` asks for `confirm` calls before it answers for the person |
 

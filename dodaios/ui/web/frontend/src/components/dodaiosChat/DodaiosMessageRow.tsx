@@ -16,6 +16,10 @@ import { PAGE_NOTICE_KIND, PageCard, pageModesForTurn } from "@/components/agent
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { isRoutineResult } from "@/components/agentchat/routineResult";
 import { sideThreadCards, sideThreadMessages } from "@/components/agentchat/SideThread";
+import { MessageWithChips } from "@/components/agentchat/ToolChoiceChips";
+import type { ToolChoice } from "@/components/agentchat/toolChoices";
+import { turnErrorView } from "@/components/agentchat/turnError";
+import { TurnFailure } from "@/components/agentchat/TurnFailure";
 import type { SidePart, TurnPart } from "@/components/agentchat/chronology";
 import {
   ASIDE_ASKED,
@@ -33,6 +37,7 @@ import {
   type UserAttachment,
   type UserItem,
 } from "@/components/agentchat/reduce";
+import { useT } from "@/i18n";
 import type { ApprovalDecision, ApprovalRuleChoice, PlanReviewPayload } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
 import type { AgentChatStoreHook } from "@/store/agentChat";
@@ -182,11 +187,13 @@ const UserBubble = memo(function UserBubble({
   messageId,
   text,
   attachments,
+  toolChoices = [],
   replyTo,
 }: {
   messageId: string;
   text: string;
   attachments?: readonly UserAttachment[];
+  toolChoices?: ToolChoice[];
   replyTo?: ReplyToMeta;
 }) {
   const collapsible = useMemo(() => isLongUserMessage(text), [text]);
@@ -225,7 +232,7 @@ const UserBubble = memo(function UserBubble({
               )}
               data-testid="dodaios-user-text"
             >
-              {text}
+              <MessageWithChips text={text} choices={toolChoices} />
             </div>
             {collapsible && (
               <button
@@ -379,11 +386,14 @@ const TurnView = memo(function TurnView({
   turn,
   onDecide,
   showTyping = true,
+  onRetry,
 }: {
   turn: TurnItem;
   onDecide: DodaiosDecide;
   showTyping?: boolean;
+  onRetry?: () => void;
 }) {
+  const t = useT();
   const segments = useMemo(() => extractChatSegments(turn.blocks), [turn.blocks]);
   const live = turn.status === "running";
 
@@ -402,8 +412,11 @@ const TurnView = memo(function TurnView({
   );
 
   const showWorkingStatus = showTyping && live && interactiveTools.length === 0;
+  // The agents' chat draws the same line (MessengerTurn): a turn that goes on,
+  // or that answered, has not failed.
+  const failed = turn.error != null && (turn.status === "error" || (turn.status === "done" && segments.length === 0));
 
-  if (!showWorkingStatus && segments.length === 0 && interactiveTools.length === 0 && !turn.error) {
+  if (!showWorkingStatus && segments.length === 0 && interactiveTools.length === 0 && !failed) {
     return null;
   }
 
@@ -478,14 +491,8 @@ const TurnView = memo(function TurnView({
         <DodaiosWorkingStatus blocks={turn.blocks} turn={turn} testId="dodaios-turn-thinking" />
       )}
 
-      {turn.error && (
-        <div
-          role="alert"
-          className="max-w-[82%] rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
-          data-testid="dodaios-turn-error"
-        >
-          {turn.error}
-        </div>
+      {failed && (
+        <TurnFailure view={turnErrorView(turn.error, turn.errorDetails, t)} onRetry={onRetry} />
       )}
     </div>
   );
@@ -784,12 +791,15 @@ export interface DodaiosMessageRowProps {
   item: TimelineItem;
   onDecide: DodaiosDecide;
   showTyping?: boolean;
+  /** Sends the message a failed turn did not answer again. */
+  onRetry?: () => void;
 }
 
 export const DodaiosMessageRow = memo(function DodaiosMessageRow({
   item,
   onDecide,
   showTyping = true,
+  onRetry,
 }: DodaiosMessageRowProps) {
   if (item.type === "user") {
     const userItem: UserItem = item;
@@ -799,12 +809,13 @@ export const DodaiosMessageRow = memo(function DodaiosMessageRow({
         messageId={userItem.id}
         text={userItem.text}
         attachments={userItem.attachments}
+        toolChoices={userItem.toolChoices}
         replyTo={userItem.replyTo}
       />
     );
   }
   if (item.type === "turn") {
-    return <TurnView turn={item} onDecide={onDecide} showTyping={showTyping} />;
+    return <TurnView turn={item} onDecide={onDecide} showTyping={showTyping} onRetry={onRetry} />;
   }
   if (item.type === "error") {
     return <ErrorRow item={item} />;

@@ -410,7 +410,7 @@ function NotAvailableNotice() {
           {t("telephony_view.unavailable_body")}
         </p>
         <code className="mt-2 inline-block rounded border border-border bg-background px-2 py-1 font-mono text-xs break-all">
-          pip install &quot;personal-jarvis[telephony]&quot;
+          pip install &quot;dodaios[telephony]&quot;
         </code>
       </div>
     </div>

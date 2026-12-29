@@ -11,6 +11,42 @@ versioning per [SemVer](https://semver.org/).
 
 ---
 
+## [7.4.0] — 2026-12-27
+
+### Added
+
+- Give one first message to several models at once (#2723)
+- The vault bundle is a valid Portable Memory (.mem) bundle (#2642)
+- Show a thread's running dev servers, open and stop them (#2718)
+- French replies end to end: detection, reply language and voice (#2717)
+- Go on after a usage limit resets, recall sent messages, find in a conversation (#2714)
+- Offer every coding agent's suggested next message, taken with Tab (#2713)
+- Hand a pull request's conflicts to a coding agent (#2692)
+- Split coding work across models and review the combined change (#2687)
+- Show an open ring for sidebar progress (#2677)
+- Render live GitHub PR links inline in assistant replies (#2673)
+
+### Fixed
+
+- Bring back the @ list in the Dodaios chat box (#2722)
+- Find and name dev servers by what runs, not by the path (#2719)
+- Coding agents go on by themselves after every kind of internet block (#2715)
+- Never take other background work for a continuation after a usage limit (#2716)
+- Show the changed-files card under every finished turn (#2708)
+- Align sticky-scroll line numbers with glyph margin (#2709)
+- Resolve thread media and external file references in side File tab (#2705)
+- The start zoom follows the monitor, 110 % on 2560 x 1440 (#2706)
+- Drag models and agents in the picker with either mouse button (#2700)
+- Hide sub-agent tray while a coding-agent question card is open (#2699)
+- Show a pull request on a forked thread that goes on with it (#2697)
+- Size the Dodaios Bar for the monitor it is on (#2693)
+- Stop announcing accepted pull request actions in pop-ups (#2690)
+- Surface sub-agent prompts immediately across runners and note encrypted runtimes (#2684)
+- Place file comments directly below their selected lines (#2682)
+- Show a pull request's own state and refresh its marks after an action (#2678)
+
+---
+
 ## [7.3.1] — 2026-12-21
 
 This release carries every change of 7.3.0 below, which was tagged but not published.

@@ -687,9 +687,10 @@ _ENQUEUE = (
 
 
 def gh_json(*args: str) -> object:
+    # stderr is not captured: gh's own words ("HTTP 502") belong in the log.
     out = subprocess.run(  # noqa: S603
         ["gh", *args],  # noqa: S607
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         check=True,
@@ -1206,9 +1207,11 @@ def open_pull_requests(
             "main",
             "--limit",
             "100",
+            # Never `mergeStateStatus`: GitHub works it out per pull request, and
+            # for 80 of them that runs into its 10 s limit (HTTP 502).
             "--json",
             "id,number,title,headRefName,headRefOid,isDraft,labels,baseRefName,"
-            "isCrossRepository,mergeable,mergeStateStatus,autoMergeRequest,author,createdAt",
+            "isCrossRepository,mergeable,autoMergeRequest,author,createdAt",
         )
         prs = listing if isinstance(listing, list) else []
         computing = sum(1 for pr in prs if eligible(pr) and pr.get("mergeable") == "UNKNOWN")
@@ -1315,7 +1318,7 @@ def plan(repo: str, max_updates: int, now: datetime | None = None) -> dict[str, 
                 "note": note,
                 "state": state,
                 "labels": sorted(lb["name"] for lb in pr.get("labels", [])),
-                "merge_state": pr.get("mergeStateStatus") or "",
+                "merge_state": "DIRTY" if mergeable == "CONFLICTING" else "",
                 "auto_merge": bool(pr.get("autoMergeRequest")),
                 "idle_minutes": _age(run_finished_at(runs), now, 60),
                 "frozen_by": freeze.number if freeze else None,

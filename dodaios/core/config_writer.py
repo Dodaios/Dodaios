@@ -143,6 +143,11 @@ def set_agentic_ide_model_fallback(enabled: bool, *, path: Path = DEFAULT_CONFIG
     _patch_table(path, "agentic_ide", "model_fallback", bool(enabled))
 
 
+def set_agentic_ide_resume_after_limit(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Set ``[agentic_ide] resume_after_limit``: a limited thread goes on at the reset."""
+    _patch_table(path, "agentic_ide", "resume_after_limit", bool(enabled))
+
+
 def set_agentic_ide_provider_failover(
     *,
     enabled: bool | None = None,
@@ -1059,7 +1064,7 @@ APPSHOT_SETTING_KEYS: frozenset[str] = frozenset(
     {"keep_newest",
      "hotkey", "region_hotkey", "region_keep_area", "recording_hotkey", "target", "sound",
      "effect", "card_seconds", "library", "copy_to_clipboard", "recording_resolution",
-     "recording_fps", "recording_bitrate_mbps", "recording_system_audio"}
+     "recording_fps", "recording_bitrate_mbps", "recording_system_audio", "recording_microphone"}
 )
 
 
@@ -2230,7 +2235,7 @@ _TTS_DEFAULTS: dict[str, dict[str, str]] = {
         # it belongs.
         #
         # The installer fetches one voice per reply language — German,
-        # English, Spanish and Portuguese (PIPER_DEFAULT_VOICES in
+        # English, Spanish, Portuguese and French (PIPER_DEFAULT_VOICES in
         # dodaios/speech/local_models.py); the German and English ones fill the
         # two voice keys below, and the plugin finds the others by language.
         # They are named rather than left blank so switching away from a cloud provider does not
@@ -2262,6 +2267,7 @@ _VOICES_FOR_PROVIDER: dict[str, frozenset[str]] = {
             "vits-piper-es_ES-davefx-medium",
             "vits-piper-es_ES-sharvard-medium",
             "vits-piper-pt_PT-tugao-medium",
+            "vits-piper-fr_FR-siwis-medium",
         }
     ),
     "gemini-flash-tts": frozenset(

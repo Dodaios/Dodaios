@@ -64,6 +64,8 @@ class CreateSessionBody(BaseModel):
     cloud_repo: str = Field(default="", max_length=200)
     #: Remote branch name targeted in provider cloud mode.
     cloud_branch: str = Field(default="", max_length=200)
+    #: The sidebar group a coding thread starts in; "" = none.
+    group_id: str = Field(default="", max_length=64)
 
 
 class ForkSessionBody(BaseModel):
@@ -146,6 +148,17 @@ class MessageBody(BaseModel):
     #: Specific earlier message the person clicked Reply on; prepended into the
     #: model prompt while keeping ``typed`` clean in the chat UI.
     reply_to: ReplyToBody | None = None
+
+
+class SiblingBody(MessageBody):
+    """A new thread's first message for one more model (``agent_chat_routes/siblings.py``)."""
+
+    provider: str = Field(min_length=1, max_length=120)
+    model: str = Field(default="", max_length=200)
+    #: The checkout its worktree is made from.
+    folder: str = Field(min_length=1, max_length=4096)
+    #: The branch or commit the worktree starts from; empty = the checkout's own.
+    base: str = Field(default="", max_length=400)
 
 
 class PlanCommentBody(BaseModel):
@@ -268,6 +281,14 @@ class ProviderHealthResponse(BaseModel):
     providers: list[ProviderHealthRow]
     checked_at: float = 0.0
     cached: bool = False
+
+
+class LeadFirstSeatBody(BaseModel):
+    """What the person connected in setup; empty = the first provider that works here."""
+
+    #: A catalog provider id or a coding CLI's registry name.
+    provider: str = Field(default="", max_length=128)
+    model: str = Field(default="", max_length=256)
 
 
 class LeadBriefBody(BaseModel):

@@ -16,6 +16,7 @@ from dodaios.agent_chat.archived_speech import mark_archived_speech
 from dodaios.agent_chat.catalog import offers
 from dodaios.agent_chat.effort import normalize_effort
 from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.media import has_preview_image, restore_preview_images
 from dodaios.agent_chat.permissions import (
     PLAN_MODES,
     is_permission_mode,
@@ -331,7 +332,8 @@ async def preload_session(session_id: str, request: Request) -> dict[str, Any] |
     if session is None or session.surface != "agent":
         return None
     events = await asyncio.to_thread(svc.store.preload_events, session_id)
-    if not events:
+    # A sidebar hover must not import files. Defer legacy images to the snapshot.
+    if not events or any(has_preview_image(event) for event in events):
         return None
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
@@ -365,6 +367,8 @@ async def get_session(
     d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
     await asyncio.to_thread(_r._decorate_session_title, svc, session, d)
     events = await asyncio.to_thread(svc.store.list_events, session_id, tail=tail)
+    if session.surface == "agent":
+        await asyncio.to_thread(restore_preview_images, session, events)
     if session.surface == "jarvis":
         events = await asyncio.to_thread(
             mark_archived_speech, events, getattr(request.app.state, "session_store", None)
@@ -666,7 +670,10 @@ def _check_session_edit(svc: Any, session_id: str, existing: Any) -> None:
         raise HTTPException(status_code=409, detail="Agent chat is working")
 
 
-@router.patch("/sessions/{session_id}")
+@router.patch(
+    "/sessions/{session_id}",
+    summary="Switch a chat's model, reasoning effort, speed, folder or access mode",
+)
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
 ) -> dict[str, Any]:
@@ -795,7 +802,7 @@ async def patch_session(
     return d
 
 
-@router.delete("/sessions/{session_id}")
+@router.delete("/sessions/{session_id}", summary="Delete a chat for good")
 async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
     svc = await _r._async_service(request)
     if svc.store.handoffs.get(session_id):
@@ -817,6 +824,9 @@ async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
         if await state.task_store.schedule_summary(key):
             await state.task_scheduler.cancel_task(key)
             await state.task_store.delete(key)
+        from dodaios.agent_chat import limit_resume
+
+        await limit_resume.forget(svc, state, session_id)
 
     # Drop queued follow-ups before stopping the turn so cancellation never wakes them.
     await send_queue.clear(svc, session_id, reason="closed")
@@ -841,7 +851,7 @@ def _message_dispatch_kwargs(body: MessageBody) -> dict[str, Any]:
     return kwargs
 
 
-@router.post("/sessions/{session_id}/messages", status_code=202)
+@router.post("/sessions/{session_id}/messages", summary="Send a message to a chat", status_code=202)
 async def post_message(session_id: str, body: MessageBody, request: Request) -> dict[str, Any]:
     from dodaios.tasks.calendar import calendar_zone
     from dodaios.tasks.context import client_timezone
@@ -854,6 +864,8 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
     from dodaios.agent_chat.send_queue import QueueFull, send_or_queue, try_steer
 
     svc = await _r._async_service(request)
+    if body.attachments:
+        await asyncio.to_thread(_bring_files_along, svc, session_id, body.attachments)
     token = client_timezone.set(body.timezone)
     try:
         # A ritual's phrase typed into the assistant's conversation starts the
@@ -917,6 +929,19 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
         # "/clear" in a coding thread: the conversation started over, no turn runs.
         return {"turn_id": "", "session_id": session_id, "cleared": True}
     return {"turn_id": turn_id, "session_id": session_id}
+
+
+def _bring_files_along(svc: Any, session_id: str, attachments: list[dict[str, Any]]) -> None:
+    """A thread in a fresh worktree gets the files that were attached before it existed."""
+    from dodaios.agentic_ide.drops import DropError, bring_along
+
+    session = svc.store.get_session(session_id)
+    if session is None or session.surface != "agent" or session.computer_id or not session.cwd:
+        return
+    try:
+        bring_along(session.cwd, attachments)
+    except (DropError, OSError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 async def _ask_aside(svc: Any, session_id: str, text: str, *, has_files: bool) -> str:

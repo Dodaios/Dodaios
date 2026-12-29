@@ -2,7 +2,8 @@
 
 **Status:** SHIPPED in-app on 2026-08-22 — the Marketplace section's Publish Studio
 (`components/marketplace/PublishStudio.tsx`, routes in `marketplace_publish_routes.py`);
-this document remains the design record · **Written:** 2026-08-14 ·
+this document remains the design record. The `dodaios plugin …` commands (§4, Path 1)
+and the shared `submission_rules.py` (§5) were not built · **Written:** 2026-08-14 ·
 **Consumes:** [community-registry.md](community-registry.md) (the shipped
 consumer half) · [agent-plugins-standard.md](agent-plugins-standard.md)
 (the packaging policy) · [public-marketplace-analysis.md](public-marketplace-analysis.md)
@@ -30,7 +31,7 @@ Three concrete gaps, in order of how much they hurt:
    That storefront repo does not exist. Today the only real path is: hand-write
    `submissions/<name>.json`, fork, open a PR. Nobody outside this project
    will do that.
-2. **One file per submission.** `scripts/automerge_gate.py` matches
+2. **One file per submission.** `scripts/automerge_gate.py` in the registry repository matches
    `^submissions/[a-z0-9][a-z0-9.-]*\.json$` and requires the PR to change
    *exactly one* file. Bundled skills fit inside that file, so this is no
    longer a blocker for the standard — but a skill with `references/`, or
@@ -144,17 +145,17 @@ on emitting both `plugins[]` and `skills[]`.
 
 ## 4. The upload paths, in build order
 
-### Path 1 — `jarvis plugin …` (the CLI) · **Recommended first**
+### Path 1 — `dodaios plugin …` (the CLI) · **Recommended first**
 
 The contract already demands it (a feature is a REST route
 plus an auto-CLI), the audience already has Dodaios installed, and it costs
 zero infrastructure.
 
 ```
-jarvis plugin init <name>        # scaffold the directory, ask the 6 questions
-jarvis plugin validate [path]    # the exact rules CI and the client apply
-jarvis plugin publish [path]     # fork + branch + commit + PR, via gh
-jarvis plugin status <name>      # PR checks, merge state, live in the index?
+dodaios plugin init <name>       # scaffold the directory, ask the 6 questions
+dodaios plugin validate [path]   # the exact rules CI and the client apply
+dodaios plugin publish [path]    # fork + branch + commit + PR, via gh
+dodaios plugin status <name>     # PR checks, merge state, live in the index?
 ```
 
 `publish` shells out to `gh` — already a hard dependency of our GitHub
@@ -200,7 +201,7 @@ would make it three copies and guarantee drift.
 
 **Decision: the client loader is the single implementation.** Extract the
 rule set into `dodaios/marketplace/submission_rules.py`; the registry's CI
-job installs the published `personal-jarvis` package and calls it. The
+job installs the published `dodaios` package and calls it. The
 client keeps re-validating at install time — that is not duplication, it is
 the deliberate defence against a poisoned index — but it runs *the same
 code*, so "CI green" and "the app will accept this" can no longer disagree.

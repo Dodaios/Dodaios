@@ -622,6 +622,12 @@ class SwitchSeatRequest(BaseModel):
     account_id: str = Field(description="Id of a stored subscription of that agent.")
 
 
+class LimitResumeRequest(BaseModel):
+    """Whether a coding thread a usage limit stopped goes on by itself."""
+
+    enabled: bool = Field(description="Continue a limited thread when its limit resets.")
+
+
 class ModelFallbackRequest(BaseModel):
     """Whether a coding thread moves on to another model when its model is limited."""
 
@@ -2562,7 +2568,7 @@ async def restore_workspace_entry(
 ) -> dict[str, object]:
     folder = await _workspace_folder(workspace_id)
     try:
-        restored = await asyncio.to_thread(delete_undo.restore, folder, req.token)
+        restored = await asyncio.to_thread(delete_undo.restore, folder, req.undo_id)
     except file_editing.EditError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except OSError as exc:
@@ -2963,7 +2969,9 @@ _NEW_CODING_AGENT_INSTEAD = (
     "To start a new coding agent (Claude Code, Codex, ...) call the workspace-orchestrate "
     "tool with action create: cli, model, effort, count, folder or project or workspace, "
     "and the task as prompt. Or delegate with target coding_agent. It opens as a chat "
-    "thread; pass mode grid ONLY when the person asked for a terminal, a pane or the grid."
+    "thread; pass mode grid ONLY when the person asked for a terminal, a pane or the grid. "
+    "A coding chat has neither tool: it calls its own create_agent_threads, or, where it does "
+    "not have that one, runs the app action Create a chat session."
 )
 _NOT_AN_APP_ACTION = {"x-jarvis-exclude": True, "x-jarvis-instead": _NEW_CODING_AGENT_INSTEAD}
 
@@ -3459,7 +3467,7 @@ async def get_ui_preferences() -> dict:
     }
 
 
-@router.put("/ui-preferences", summary="Remember a workspace display preference")
+@router.put("/ui-preferences", summary="Change the text size in the terminals")
 async def set_ui_preferences(req: TerminalTextSizeRequest) -> dict:
     """Remember the terminal text size until it is changed again.
 
@@ -3639,6 +3647,23 @@ async def set_model_fallback(req: ModelFallbackRequest) -> dict:
 
     await asyncio.to_thread(config_writer.set_agentic_ide_model_fallback, req.enabled)
     return await asyncio.to_thread(_model_fallback_status)
+
+
+@router.get("/accounts/limit-resume", summary="Whether limited threads continue by themselves")
+async def get_limit_resume() -> dict:
+    """Whether a thread a usage limit stopped continues on its own when the limit resets."""
+    from dodaios.agent_chat import limit_resume
+
+    return {"ok": True, "enabled": await asyncio.to_thread(limit_resume.enabled)}
+
+
+@router.put("/accounts/limit-resume", summary="Continue limited threads by themselves")
+async def set_limit_resume(req: LimitResumeRequest) -> dict:
+    """Saved in ``[agentic_ide] resume_after_limit``; the next limited turn reads it."""
+    from dodaios.core import config_writer
+
+    await asyncio.to_thread(config_writer.set_agentic_ide_resume_after_limit, req.enabled)
+    return await get_limit_resume()
 
 
 def _provider_failover_status() -> dict:
@@ -5017,10 +5042,21 @@ async def _analyze_drops(
 # Not an app action (``x-jarvis-exclude``): a model reaches coding panes through
 # workspace-orchestrate, which addresses them by ID and keeps a delivery receipt.
 # These routes pick a pane by call-sign in whichever workspace is in front.
+_BRIEF_AGENTS_INSTEAD = {
+    "x-jarvis-exclude": True,
+    "x-jarvis-instead": (
+        "To brief running coding agents call the workspace-orchestrate tool: it addresses them "
+        "by id and keeps a receipt. A coding chat does not have that tool and cannot write "
+        "into a terminal. It can use the app actions for chats: send a message to a chat, or "
+        "give a team of coding agents one task (a team thread)."
+    ),
+}
+
+
 @router.post(
     "/fanout",
     summary="Run one task across several coding agents",
-    openapi_extra={"x-jarvis-exclude": True},
+    openapi_extra=_BRIEF_AGENTS_INSTEAD,
 )
 async def fanout(request: Request, req: FanOutRequest) -> dict:
     """Brief a fleet: open the panes if asked, divide the work, deliver it.
@@ -5263,7 +5299,7 @@ def _unknown_terminal_detail(registry: object, wanted: str) -> str:
 @router.post(
     "/terminals/{name}/prompt",
     summary="Send a prompt to one terminal",
-    openapi_extra={"x-jarvis-exclude": True},  # see /fanout
+    openapi_extra=_BRIEF_AGENTS_INSTEAD,
 )
 async def terminal_prompt(
     request: Request, name: str, req: PromptRequest, workspace: str | None = None

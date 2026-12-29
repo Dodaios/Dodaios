@@ -64,6 +64,7 @@ def _gates(base: str) -> list[Gate]:
         Gate("type-ignore", ((PY, ci + "check_type_ignore.py"),)),
         Gate("source-text-tests", ((PY, ci + "check_source_text_tests.py"),)),
         Gate("frontend-escapes", ((PY, ci + "check_frontend_escapes.py"),)),
+        Gate("ui-state", ((PY, ci + "check_ui_state.py"),)),
         Gate("duplicates", ((PY, ci + "check_duplicates.py"),)),
         Gate("layers", ((PY, ci + "check_layers.py"),)),
         Gate("package-interfaces", ((PY, ci + "check_package_interfaces.py"),)),
@@ -78,6 +79,10 @@ def _gates(base: str) -> list[Gate]:
         ),
         Gate("docs-privacy", ((PY, ci + "docs_privacy_scan.py"),)),
         Gate("public-docs", ((PY, ci + "check_public_docs.py"),)),
+        Gate(
+            "readme-i18n-sync",
+            ((PY, ci + "check_readme_i18n_sync.py", *(("--base", base) if base else ())),),
+        ),
         Gate("shell-bash32", ((PY, ci + "check_shell_bash32.py", "--require"),), needs_docker=True),
         Gate("privacy", ((PY, ci + "privacy_scan_ci.py", "--base", base),), needs_base=True),
         # Runs only when Folio or its harness changed since the base (origin/main without one).
