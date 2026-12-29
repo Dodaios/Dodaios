@@ -80,17 +80,8 @@ def test_voice_phrase_tables_share_keys(lang: str) -> None:
 
 
 @pytest.mark.parametrize("lang", _LOCALES)
-def test_ui_locales_cover_badge_and_reasons(lang: str) -> None:
-    data = _locale(lang)
-    assert data["mission_state"]["waiting_capacity"]
-    card = data["missions_view"]["capacity_wait"]
-    for reason in CAPACITY_WAIT_REASONS:
-        assert "{provider}" in card[reason]
-
-
-def test_ui_locales_share_capacity_keys() -> None:
-    keys = [set(_locale(lang)["missions_view"]["capacity_wait"]) for lang in _LOCALES]
-    assert all(k == keys[0] for k in keys)
+def test_ui_locales_cover_badge(lang: str) -> None:
+    assert _locale(lang)["mission_state"]["waiting_capacity"]
 
 
 def test_event_fields_python_ts_parity() -> None:

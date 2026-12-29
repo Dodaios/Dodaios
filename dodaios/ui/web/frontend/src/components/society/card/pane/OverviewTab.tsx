@@ -189,13 +189,12 @@ export function OverviewTab({ agent, sample, queue, onTab, onPage, onModelSaving
                 triggerClassName="ap-line" />
             </AgentChatStoreProvider>
             {!sample ? <ApprovalModePicker agent={agent} /> : null}
-            <div className="ap-line" data-static="true">
-              <span className="ap-line-label">{t("society.agent_pane.runtime")}</span>
-              <span className="ap-line-value" title={t(`society.runtime.${agent.runtime ?? "jarvis"}_hint`)}>
-                {t(`society.runtime.${agent.runtime ?? "jarvis"}`)}
-                {agent.executionEnvironment === "sandbox" ? ` · ${t("society.sandbox.code")}` : ""}
-              </span>
-            </div>
+            {agent.executionEnvironment === "sandbox" ? (
+              <div className="ap-line" data-static="true">
+                <span className="ap-line-label">{t("society.agent_pane.runtime")}</span>
+                <span className="ap-line-value">{t("society.sandbox.code")}</span>
+              </div>
+            ) : null}
           </div>
         )}
       </PaneSection>

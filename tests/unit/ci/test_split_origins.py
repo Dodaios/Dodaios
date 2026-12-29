@@ -1,7 +1,7 @@
 """A file split out of another gets at least every CI lane and every test of its origin.
 
-The map lives in ``scripts/ci/_split_origins.py`` and is read by the lane classifier, the
-agent-runtime suite and the test selector. The real-tree test compares lanes AND selected
+The map lives in ``scripts/ci/_split_origins.py`` and is read by the lane classifier and the
+test selector. The real-tree test compares lanes AND selected
 tests for every mapped pair, every ``x.py`` -> ``x/`` / ``x_parts/`` pair and every route
 package, and fails when a mapped path or its origin no longer exists.
 """
@@ -120,12 +120,6 @@ def test_classify_lights_the_updater_lane_for_the_file_split_out_of_the_desktop_
     assert classify.classify(["dodaios/ui/desktop_app.py"])["updater"]
     assert classify.classify(["dodaios/ui/desktop_boot.py"])["updater"]
     assert classify.classify(["dodaios/speech/realtime_session_runner.py"])["macos_desktop"]
-
-
-def test_the_runtime_suite_touches_the_parts_of_a_listed_file() -> None:
-    suite_module = _load("agent_runtime_suite")
-    assert suite_module.touches("dodaios/agent_chat/service.py")
-    assert suite_module.touches("dodaios/agent_chat/service_parts/events.py")
 
 
 def test_select_applies_the_file_name_rule_to_the_origin_too() -> None:

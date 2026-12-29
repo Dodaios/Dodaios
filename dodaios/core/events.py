@@ -592,6 +592,14 @@ class UiViewInvalidated(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class UiCommand(Event):
+    """Show or arrange something in the open windows (``ui/web/ui_command_routes.py``);
+    ``kind`` is open or layout."""
+    kind: str = ""
+    args: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
 class AgenticIdePromptSent(Event):
     """A prompt was typed into one pane by Jarvis; ``submitted`` is true, false or null (unseen)."""
     session_id: str = ""
@@ -1008,29 +1016,6 @@ class TaskFailed(Event):
 class TaskInterrupted(Event):
     """Found on app startup: the task was in state 'running' (cleaned up on startup, ADR-0003)."""
     task_id: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class AdminOperationRequested(Event):
-    op_id: str = ""                     # UUID des Requests
-    op_type: str = ""                   # "install_winget" | ...
-    destructive: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class AdminOperationCompleted(Event):
-    op_id: str = ""
-    op_type: str = ""
-    success: bool = False
-    duration_ms: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class AdminOperationRejected(Event):
-    """The destructive prompt was declined, HMAC validation failed, or the op is not allowlisted."""
-    op_id: str = ""
-    op_type: str = ""
-    reason: str = ""                    # "user_declined" | "hmac_invalid" | "not_whitelisted" | ...
 
 
 @dataclass(frozen=True, slots=True)

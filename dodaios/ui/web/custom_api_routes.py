@@ -203,7 +203,12 @@ async def connect_api_by_name(body: ConnectApiRequest, request: Request) -> Conn
     return await _connection_summary(request, definition)
 
 
-@router.patch("/connections/{api_id}", response_model=ConnectionSummary)
+@router.patch(
+    "/connections/{api_id}",
+    response_model=ConnectionSummary,
+    # Resuming gives every agent the service back.
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 async def set_api_connection_enabled(
     api_id: str, body: ConnectionEnabledRequest, request: Request
 ) -> ConnectionSummary:

@@ -52,7 +52,10 @@ def get_keybindings() -> dict[str, object]:
     return {"overrides": overrides}
 
 
-@router.put("/keybindings")
+@router.put(
+    "/keybindings",
+    summary="Change keyboard shortcuts of the app window (new chat, settings, command palette)",
+)
 def put_keybindings(body: KeybindingsBody) -> dict[str, object]:
     from dodaios.core import config_writer
 

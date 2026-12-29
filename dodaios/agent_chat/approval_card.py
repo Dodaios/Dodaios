@@ -3,7 +3,7 @@
 Every approval source ends in ``AgentChatService._ask``: the ToolExecutor
 bridge (brain runner and the MCP gateway), the API loop's folder tools, Claude
 Code's stdin control protocol and ACP ``session/request_permission`` from
-Hermes or OpenClaw. This module turns the call that asks ``(name, args,
+Devin. This module turns the call that asks ``(name, args,
 summary)`` into the fields the card reads. Nothing here decides anything: the
 decision set (allow / allow_always / deny / cancel / expired) and every policy
 stay where they are.

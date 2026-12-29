@@ -372,7 +372,7 @@ def test_codex_kimi_cursor_and_acp_runners_emit_subagent_events() -> None:
     )
     assert [e["kind"] for e in cur_done] == ["tool_result", "subagent_finished"]
 
-    # ACP (Devin, Hermes, OpenClaw)
+    # ACP (Devin)
     acp = AcpTurn(turn_id="t1", cwd="/repo", prompt_text="go")
     io = _FakeAcpIO()
     asyncio.run(

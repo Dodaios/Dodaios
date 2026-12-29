@@ -1,11 +1,4 @@
-"""Every runtime test runs against a private user-data folder.
-
-Runtime code derives its folders from ``dodaios.core.paths.user_data_dir`` (agent
-folders, Jarvis' own OpenClaw copy, the last-good pins). A test that redirected
-only ``runtimes_root`` once wrote stub binaries into the person's real
-``agent_runtimes/openclaw-cli`` (2026-10-07), which the live app would then
-have tried to run. The whole package is redirected here instead.
-"""
+"""Every ACP test runs against a private user-data folder."""
 
 from __future__ import annotations
 

@@ -371,7 +371,6 @@
       "model_group_chatgpt": "Subscrição ChatGPT / Codex",
       "model_group_grok": "Subscrição Grok",
       "model_group_google": "Subscrição Google / Gemini",
-      "model_extra_usage": "faturado como utilização extra",
       "model_scope": "Aplica-se às próximas mensagens e execuções de rotinas deste agente. O histórico do chat mantém-se.",
       "model_busy": "Aguarda pela resposta atual antes de mudar de modelo.",
       "model_save_failed": "Não foi possível guardar o modelo",

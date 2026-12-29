@@ -12,33 +12,17 @@ import type { SocietyAgent } from "../data";
 
 export { AGENT_APPROVAL_MODES };
 
-/** Hermes and OpenClaw run every turn in their own loop (service.EXTERNAL_RUNTIME_RUNNERS). */
-const EXTERNAL_RUNNERS: Record<string, string> = {
-  hermes: "hermes-cli",
-  openclaw: "openclaw-cli",
-};
-
-const ASK_RUNNERS: ReadonlySet<string> = new Set([
-  "brain",
-  "codex-cli",
-  "claude-cli",
-  "glm-cli",
-  "hermes-cli",
-  "openclaw-cli",
-]);
-// OpenClaw asks before every native call through Dodaios' gate plugin.
-const ALWAYS_ASK_RUNNERS: ReadonlySet<string> = new Set(["brain", "codex-cli", "openclaw-cli"]);
+const ASK_RUNNERS: ReadonlySet<string> = new Set(["brain", "codex-cli", "claude-cli", "glm-cli"]);
+const ALWAYS_ASK_RUNNERS: ReadonlySet<string> = new Set(["brain", "codex-cli"]);
 
 /**
  * The runner that answers this agent's turns, or null while it is not known
  * yet (the provider list is still loading, or names no such provider).
  */
 export function runnerFor(
-  agent: Pick<SocietyAgent, "provider" | "runtime">,
+  agent: Pick<SocietyAgent, "provider">,
   providers: readonly Pick<SocietyProviderRow, "id" | "runner">[] | undefined,
 ): string | null {
-  const external = agent.runtime ? EXTERNAL_RUNNERS[agent.runtime] : undefined;
-  if (external) return external;
   // No provider = the app's own brain.
   if (!agent.provider) return "brain";
   return providers?.find((row) => row.id === agent.provider)?.runner ?? null;

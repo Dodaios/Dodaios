@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 
-import { ViewHeader } from "@/views/ChatsView";
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import { useT } from "@/i18n";
 import { openExternalUrl } from "@/lib/openExternal";
 import {

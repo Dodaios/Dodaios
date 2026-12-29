@@ -38,7 +38,6 @@
     "dodaios/ui/web/frontend/src/components/society/create/ImportTemplatePane.tsx::eslint": 1,
     "dodaios/ui/web/frontend/src/components/society/figures/FigureRig.tsx::eslint": 1,
     "dodaios/ui/web/frontend/src/components/ui/combobox.tsx::eslint": 2,
-    "dodaios/ui/web/frontend/src/lib/deckState.ts::eslint": 1,
     "dodaios/ui/web/frontend/src/views/AssistantProfileView.tsx::eslint": 1,
     "dodaios/ui/web/frontend/src/views/PluginsView.tsx::eslint": 1,
     "dodaios/ui/web/frontend/src/views/computers/AgentReadiness.tsx::eslint": 1,
