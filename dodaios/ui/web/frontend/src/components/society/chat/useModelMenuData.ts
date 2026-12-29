@@ -7,6 +7,7 @@ import { joinProviderOptions } from "@/store/agentChat";
 import { readModelMenuSnapshot, writeModelMenuSnapshot } from "./modelMenuSnapshot";
 import { API_KEY_ACCOUNT, SUBSCRIPTION_ACCOUNT } from "../create/seatChoice";
 import { useSavedHiddenModels } from "@/lib/agentProviderPrefs";
+import { noteOfferedModels } from "@/lib/modelPreferences";
 
 const EMPTY_CONNECTIONS: AgentConnectionRow[] = [];
 const QUERY_POLICY = { staleTime: 60_000, gcTime: 30 * 60_000, refetchOnWindowFocus: false };
@@ -70,7 +71,11 @@ export function useModelMenuData(chatCatalog: AgentChatCatalog | null = null, ch
   }), [liveProviders]);
   const models = useQueries({ queries: liveProviders.map((provider) => ({
     queryKey: ["society", "model-menu", "live", provider.id],
-    queryFn: async (): Promise<CuratedModel[]> => (await fetchProviderModels(provider.id, { strict: true })).map((model) => ({ ...model, label: model.label ?? model.name ?? model.id })),
+    queryFn: async (): Promise<CuratedModel[]> => {
+      const rows = (await fetchProviderModels(provider.id, { strict: true })).map((model) => ({ ...model, label: model.label ?? model.name ?? model.id }));
+      noteOfferedModels(provider.id, "live", rows);
+      return rows;
+    },
     initialData: saved?.live[provider.id], initialDataUpdatedAt: saved?.liveUpdatedAt?.[provider.id] ?? saved?.savedAt,
     enabled: Boolean(availableConnections), ...QUERY_POLICY, staleTime: 10 * 60_000, retry: false, refetchOnMount,
   })), combine });

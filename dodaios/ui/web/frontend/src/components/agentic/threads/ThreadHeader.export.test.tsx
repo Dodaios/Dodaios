@@ -44,7 +44,7 @@ const WHOLE_FILE = expectedMarkdown(STAMPED_MS.map((ms) => formatTimestamp(ms)))
 interface Call { url: string; method: string; body: string }
 
 /** The backend: the stored thread, and the desktop save route. */
-function backend(options: { session?: number; save?: number } = {}): Call[] {
+function backend(options: { session?: number; save?: number; events?: typeof THREAD_EVENTS } = {}): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : "" });
@@ -52,8 +52,18 @@ function backend(options: { session?: number; save?: number } = {}): Call[] {
       const status = options.save ?? 200;
       return { ok: status === 200, status, json: async () => ({ saved_path: SAVED_PATH }) };
     }
+    if (url.startsWith("/api/agentic-ide/git/file-stats")) {
+      return { ok: true, status: 200, json: async () => ({ available: false, files: [] }) };
+    }
+    if (url.startsWith("/api/agentic-ide/git/inspect")) {
+      return { ok: true, status: 200, json: async () => ({ is_repo: false, changes: [], insertions: 0, deletions: 0 }) };
+    }
     const status = options.session ?? 200;
-    return { ok: status === 200, status, json: async () => (status === 200 ? { session: SESSION, events: THREAD_EVENTS } : { detail: "session not found" }) };
+    return {
+      ok: status === 200,
+      status,
+      json: async () => (status === 200 ? { session: SESSION, events: options.events ?? THREAD_EVENTS } : { detail: "session not found" }),
+    };
   }));
   return calls;
 }
@@ -243,5 +253,62 @@ describe("ThreadHeader: Export as Markdown", () => {
     expect(toasts()[0].kind).toBe("error");
     expect(saves(calls)).toHaveLength(1);
     expect(downloads.names).toHaveLength(0);
+  });
+
+  it("redacts secrets, home paths, and emails by default during Markdown export", async () => {
+    const apiKey = ["sk", "proj", "a1b2c3d4e5f6g7h8i9j0k1l2"].join("-");
+    const ghPat = ["ghp", "abcdef1234567890abcdef1234567890"].join("_");
+    const bearer = ["Bearer", "tok_1234567890abcdef"].join(" ");
+    const sensitive = [
+      {
+        seq: 1,
+        ts_ms: STAMPED_MS[0],
+        kind: "user_message" as const,
+        payload: {
+          text: `Check C:\\Users\\alice\\repo, /Users/alice/app, /home/alice/work with ${apiKey} and alice@example.com`,
+        },
+      },
+      { seq: 2, ts_ms: STAMPED_MS[0] + 1_000, kind: "turn_started" as const, payload: { turn_id: "t1" } },
+      {
+        seq: 3,
+        ts_ms: STAMPED_MS[1],
+        kind: "assistant_text" as const,
+        payload: { turn_id: "t1", message_id: "m1", text: `Done using ${ghPat} and ${bearer}.` },
+      },
+    ];
+    const calls = backend({ events: sensitive });
+    open();
+
+    fireEvent.click(exportButton());
+    await waitFor(() => expect(saves(calls)).toHaveLength(1));
+
+    const exported = saves(calls)[0].text;
+    for (const leaked of [apiKey, ghPat, "tok_1234567890abcdef", "alice", "alice@example.com"]) {
+      expect(exported).not.toContain(leaked);
+    }
+    expect(exported).toContain(String.raw`~\repo`);
+    expect(exported).toContain("~/app");
+    expect(exported).toContain("~/work");
+    expect(exported).toContain("[redacted-email]");
+  });
+
+  it("opens the lazy Share run summary dialog from the header button and menu", async () => {
+    backend();
+    open();
+
+    fireEvent.click(screen.getByTestId("thread-header-share-run"));
+    const preview = (await screen.findByTestId("share-run-preview")) as HTMLTextAreaElement;
+    expect(preview.value).toContain("# Reverse a list");
+    expect(preview.value).toContain("Claude Code");
+    expect(preview.value).toContain("Run with Dodaios");
+    expect((screen.getByTestId("share-run-redact-toggle") as HTMLInputElement).checked).toBe(true);
+
+    // Close and reopen via the header's More menu.
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByTestId("share-run-dialog")).toBeNull());
+
+    fireEvent.click(screen.getByTestId("thread-header-more"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Share run summary" }));
+    expect(await screen.findByTestId("share-run-dialog")).toBeTruthy();
   });
 });

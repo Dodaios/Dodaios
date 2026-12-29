@@ -1,5 +1,5 @@
 @echo off
-REM Personal Jarvis — Windows Launcher
+REM Dodaios — Windows Launcher
 REM Startet Jarvis im User-Context (kein Admin nötig)
 
 setlocal

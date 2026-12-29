@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
-import { cloneGitHubRepo, GitApiError, startProject } from "@/lib/gitApi";
-import { ArrowLeft, FolderGit2, FolderPlus, Github, Link2, Check, FolderOpen, Loader2, Pencil, X } from "lucide-react";
+import { cloneGitHubRepo, GitApiError, openPlayground, startProject, type PlaygroundProject } from "@/lib/gitApi";
+import { ArrowLeft, FlaskConical, FolderGit2, FolderPlus, Github, Link2, Check, FolderOpen, Loader2, Pencil, X } from "lucide-react";
 import { fetchFolders } from "@/lib/agenticIdeApi";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
@@ -11,7 +11,7 @@ import { leafName } from "./folderPaths";
 
 interface Props {
   onClose: () => void;
-  onConnect: (path: string, name?: string) => Promise<void>;
+  onConnect: (path: string, name?: string, starterPrompt?: string) => Promise<void>;
 }
 
 const focusRing =
@@ -19,18 +19,20 @@ const focusRing =
 const secondaryButton = `inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 ${focusRing}`;
 const primaryButton = `inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`;
 
-type Source = "new" | "local" | "url" | "github";
+type Source = "new" | "local" | "url" | "github" | "playground";
 
 export function ProjectConnectDialog({ onClose, onConnect }: Props) {
   const t = useT();
   const [source, setSource] = useState<Source | null>(null);
   const [value, setValue] = useState("");
   const [prepared, setPrepared] = useState<string | null>(null);
+  const [preparedPlayground, setPreparedPlayground] = useState<PlaygroundProject | null>(null);
   const sources = [
     { id: "new", icon: FolderGit2, title: t("ide_project_sources.new_project"), hint: t("ide_project_sources.new_hint") },
     { id: "local", icon: FolderPlus, title: t("ide_project_sources.local_folder"), hint: t("ide_project_sources.local_hint") },
     { id: "url", icon: Link2, title: t("ide_project_sources.git_url"), hint: t("ide_project_sources.url_hint") },
     { id: "github", icon: Github, title: t("ide_project_sources.github_repo"), hint: t("ide_project_sources.github_hint") },
+    { id: "playground", icon: FlaskConical, title: t("ide_project_sources.playground_repo"), hint: t("ide_project_sources.playground_hint") },
   ] as const;
   const current = sources.find((item) => item.id === source);
   const [name, setName] = useState("");
@@ -61,6 +63,7 @@ export function ProjectConnectDialog({ onClose, onConnect }: Props) {
     setEditingName(false);
     setCandidate(null);
     setPrepared(null);
+    setPreparedPlayground(null);
     setError(null);
   };
 
@@ -90,8 +93,24 @@ export function ProjectConnectDialog({ onClose, onConnect }: Props) {
     });
   };
 
+  const connectPlayground = () => {
+    void perform(async () => {
+      let playground = preparedPlayground;
+      if (!playground) {
+        try {
+          playground = await openPlayground();
+          setPreparedPlayground(playground);
+        } catch (reason) {
+          if (reason instanceof GitApiError && reason.code === "unavailable") throw reason;
+          throw new Error(t("ide_project_sources.playground_failed"));
+        }
+      }
+      await onConnect(playground.folder, playground.name, playground.starter_prompt);
+    });
+  };
+
   const submit = () => {
-    if (!source || source === "local" || !value.trim()) return;
+    if (!source || source === "local" || source === "playground" || !value.trim()) return;
     void perform(async () => {
       let folder = prepared;
       if (!folder) {
@@ -177,9 +196,18 @@ export function ProjectConnectDialog({ onClose, onConnect }: Props) {
                     <Command.Group heading={t("ide_project_sources.sources")}
                       className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:text-muted-foreground">
                       {sources.map(({ id, title, hint, icon: Icon }) => (
-                        <Command.Item key={id} value={id} keywords={[title, hint]} onSelect={() => setSource(id)}
-                          className="flex min-h-8 cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-sm data-[selected=true]:bg-foreground/10">
-                          <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        <Command.Item key={id} value={id} keywords={[title, hint]} disabled={busy}
+                          onSelect={() => {
+                            if (id === "playground") { connectPlayground(); return; }
+                            setError(null);
+                            setSource(id);
+                          }}
+                          className="flex min-h-8 cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-sm data-[disabled=true]:opacity-50 data-[selected=true]:bg-foreground/10">
+                          {id === "playground" && busy ? (
+                            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+                          ) : (
+                            <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          )}
                           <span className="flex flex-col sm:flex-row sm:items-baseline sm:gap-1.5">
                             <span className="font-medium">{title}</span>
                             <span className="text-xs text-muted-foreground">{hint}</span>
@@ -188,6 +216,7 @@ export function ProjectConnectDialog({ onClose, onConnect }: Props) {
                       ))}
                     </Command.Group>
                   </Command.List>
+                  {error && <p role="alert" className="px-4 pb-3 text-sm text-destructive">{error}</p>}
                   <footer className="hidden flex-wrap gap-3 border-t border-border bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground sm:flex [&_kbd]:rounded [&_kbd]:bg-muted [&_kbd]:px-1 [&_kbd]:py-0.5 [&_kbd]:font-sans [&_kbd]:text-foreground">
                     <span><kbd>↑</kbd> <kbd>↓</kbd> {t("ide_project_sources.navigate")}</span>
                     <span><kbd>Enter</kbd> {t("ide_project_sources.select")}</span>

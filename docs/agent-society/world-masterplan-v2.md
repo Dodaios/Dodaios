@@ -1,5 +1,8 @@
 # World Master Plan v2 — from the first island to a professional game world
 
+> **Status since 2026-11-11: design record.** Named agents are no longer part of the
+> product; see the note at the top of [`MASTERPLAN.md`](MASTERPLAN.md). The island described here is no longer in the tree.
+
 > Art-production workflow amendment (2026-09-08): follow
 > [Game-art production standard](game-art-pipeline.md) for future asset/design work.
 > It governs reference-scene approval and rollout; this document's current runtime

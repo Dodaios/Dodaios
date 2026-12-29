@@ -121,7 +121,7 @@ def hotkey_unavailable_reason() -> str:
     if plat == "linux" and not _has_module("pynput"):
         return (
             "Global shortcuts need the desktop-linux extra: "
-            'pip install "personal-jarvis[desktop-linux]".'
+            'pip install "dodaios[desktop-linux]".'
         )
     return "Global shortcuts are not available on this desktop."
 

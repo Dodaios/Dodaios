@@ -27,6 +27,7 @@ import uuid
 import zipfile
 import zlib
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -48,6 +49,7 @@ EXECUTABLES = {
 _MAC_CPU = {0x01000007: "x86_64", 0x0100000C: "arm64"}
 CHUNK = 1024 * 1024
 MARKER = ".canopy-release.json"
+SEAL = ".verified"
 _HEX = re.compile(r"[0-9a-f]{64}")
 _VERSION = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,63}")
 _DEVICE = re.compile(r"(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\..*)?", re.I)
@@ -509,6 +511,12 @@ class Installer:
             and _digest(path) == item["sha256"]
         )
 
+    def _all_match(self) -> bool:
+        # Hashing releases the interpreter lock. Start with the largest files.
+        names = sorted(self._files, key=lambda name: -self._files[name]["size"])
+        with ThreadPoolExecutor(4, "canopy-verify") as pool:
+            return all(pool.map(lambda name: self._matches(self.root, name), names))
+
     def _links_match(self, root: Path) -> bool:
         for name, target in self._aliases.items():
             path = root / name
@@ -538,19 +546,47 @@ class Installer:
                 return False
         return True
 
+    def _seal(self) -> str:
+        """Describe every installed file by its identity, size and times."""
+        digest = hashlib.sha256(self._data["sha256"].encode("ascii"))
+        for name in sorted(self._files):
+            path = self.root / name
+            _safe_path(path, self.root)
+            info = path.lstat()
+            row = (name, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            digest.update(repr(row).encode("utf-8"))
+        return digest.hexdigest()
+
+    def recognized(self) -> bool:
+        """Tell in milliseconds whether nothing moved since the last full verify().
+
+        A caller that starts the game on this answer still owes it a verify().
+        """
+        try:
+            seal = self.base / SEAL
+            _safe_path(seal)
+            return (
+                self.installed
+                and self._dependencies_clean()
+                and self._links_match(self.root)
+                and seal.read_text(encoding="ascii") == self._seal()
+            )
+        except (OSError, ValueError, InstallError):
+            return False
+
     def verify(self) -> bool:
         try:
             if not self.installed:
                 return False
+            before = self._seal()
             # A foreign library beside the executable can change what starts,
             # even when every expected member still has its original digest.
             self._changed = not (
-                self._dependencies_clean()
-                and self._links_match(self.root)
-                and all(self._matches(self.root, name) for name in self._files)
+                self._dependencies_clean() and self._links_match(self.root) and self._all_match()
             )
             if not self._changed:
                 self._native_image(self.root)
+                (self.base / SEAL).write_text(before, encoding="ascii")
             return not self._changed
         except (OSError, InstallError):
             self._changed = True

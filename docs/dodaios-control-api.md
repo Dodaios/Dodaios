@@ -36,8 +36,8 @@ gets a unique key.
   process is never allowed to perform or claim that repair.
 - **Never exported into `os.environ`** during normal operation (a spawned worker
   would inherit it and leak it via `/proc/<pid>/environ`).
-- **Where the user finds it:** desktop app → **API Keys → Access &
-  Integrations → Control Key** (masked by default, Show/Hide, one-click Copy,
+- **Where the user finds it:** desktop app → **Settings → API Keys**, tab
+  **Agents**, card **Control Key** (masked by default, Show/Hide, one-click Copy,
   Regenerate behind a confirm dialog, or replace it with a user-chosen key —
   min 12 chars, `[A-Za-z0-9._~-]`). The browser lock screen (AuthGate) points
   to this section. Headless: `GET /api/control/api-key` from the loopback
@@ -69,7 +69,7 @@ request is sent; the person's own terminal is unaffected (see
 | PUT | `/api/control/config` | write `{path,value,reason}` — SAFE applies, ASK returns `pending_id` |
 | POST | `/api/control/config/confirm` | apply an ASK-tier `pending_id` |
 | POST | `/api/control/config/reject` | cancel a pending mutation |
-| PUT | `/api/control/language` | convenience: set `reply_language` (auto/de/en/es/pt) |
+| PUT | `/api/control/language` | convenience: set `reply_language` (auto/de/en/es/pt/fr) |
 | GET | `/api/control/providers` | provider + settings snapshot |
 | PUT | `/api/control/providers/{tier}` | switch brain/tts/stt/subagent |
 | GET | `/api/control/secrets` | list secret slots (masked) |
@@ -90,7 +90,7 @@ allowlist:
   forwarded over `/ws`, so the open React UI **switches language live** — no
   reload, every OS. The frontend hydrates it on mount and pushes UI clicks to
   `GET/PUT /api/settings/ui-language`.
-- **`brain.reply_language`** (auto/de/en/es/pt) — what Dodaios SPEAKS/writes back;
+- **`brain.reply_language`** (auto/de/en/es/pt/fr) — what Dodaios SPEAKS/writes back;
   `auto` mirrors the user's input language. SAFE, hot-reloads into the next turn.
 
 The `PUT /api/control/language` verb (and the voice command) set **both** when

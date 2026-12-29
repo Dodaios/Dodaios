@@ -3441,9 +3441,11 @@ class DesktopApp:
         from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
 
         if (host := active_electron_host(self)) is not None:
-            self._window_visible = True
-            self._restore_overlay_for_visible_window()
-            return host.focus_window()
+            res = host.focus_window()
+            if isinstance(res, dict) and res.get("ok"):
+                self._window_visible = True
+                self._restore_overlay_for_visible_window()
+            return res
         if self._window is None:
             # A detached view also keeps the GUI loop alive after main closes.
             # A second launch must reopen main just like the tray's Open action,
@@ -3454,6 +3456,16 @@ class DesktopApp:
                 self._ensure_main_window()
             if self._window is None:
                 return {"ok": False, "reason": "no_window"}
+        if sys.platform == "darwin" and getattr(self._window, "native", None) is not None:
+            from dodaios.ui.macos_app_lifecycle import (  # noqa: PLC0415
+                raise_pywebview_window_macos,
+            )
+
+            raised = raise_pywebview_window_macos(self._window)
+            if raised:
+                self._window_visible = True
+                self._restore_overlay_for_visible_window()
+            return {"ok": raised, "focused": raised}
         needs_restore = window_needs_restore(WINDOW_TITLE)
         to_maximized = window_restores_maximized(WINDOW_TITLE)
         self._window.show()
@@ -4054,10 +4066,7 @@ class DesktopApp:
         """
         from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
 
-        if (host := active_electron_host(self)) is not None:
-            host.focus_window()
-            return
-        if self._window is not None:
+        if active_electron_host(self) is not None or self._window is not None:
             self._safe_window_show()
             return
         from loguru import logger
@@ -4651,6 +4660,17 @@ class DesktopApp:
         except Exception:  # noqa: BLE001, S110 - neither fix is load-bearing
             pass
 
+        # macOS, before start(): clicking the Dock icon brings back a hidden,
+        # minimized, or closed-behind-detached pywebview window. No-op elsewhere.
+        try:
+            from dodaios.ui.macos_app_lifecycle import install_macos_pywebview_dock_reopen
+
+            install_macos_pywebview_dock_reopen(self)
+        except Exception as exc:  # noqa: BLE001  # broad-except: Dock reopen hook is best-effort
+            from loguru import logger as _dock_logger
+
+            _dock_logger.warning("macOS Dock reopen hook unavailable: {}", exc)
+
         # webview.start blocks the main thread. func/args gets called after
         # the first load (pywebview-internal), so evaluate_js hits a
         # DOM-ready context.
@@ -4745,6 +4765,18 @@ class DesktopApp:
             url,
             sys.executable,
         )
+        # On macOS a detached pystray NSStatusItem needs NSApplication.run() on
+        # the main thread; if pywebview never started, stop the tray before
+        # parking so WindowServer does not mark Dodaios unresponsive.
+        if sys.platform == "darwin" and getattr(self, "_tray", None) is not None:
+            try:
+                self._tray.stop()
+            except Exception as tray_exc:  # noqa: BLE001  # broad-except: teardown best-effort before browser fallback
+                _logger.debug(
+                    "Stopping macOS tray before browser-UI fallback failed: {}",
+                    tray_exc,
+                )
+            self._tray = None
         default_remedy = (
             "  - Or install the system GTK 3 + WebKit2GTK packages pywebview "
             "needs and restart\n"
@@ -4866,7 +4898,7 @@ class DesktopApp:
                         # Late shortcut self-heal: the import-time ensure runs
                         # before anything else — if the Start-Menu shortcut got
                         # deleted after that (an uninstall/reinstall race, a
-                        # cleanup tool), Windows search loses "Personal Jarvis"
+                        # cleanup tool), Windows search loses "Dodaios"
                         # for the whole session. Re-ensure once now that the
                         # window is up; idempotent + best-effort off the boot
                         # path (regression: search found no app, 2026-07-09).
@@ -5006,11 +5038,38 @@ class DesktopApp:
         await asyncio.to_thread(self._safe_window_show)
 
     def _safe_window_show(self) -> None:
+        if getattr(self, "_user_requested_quit", False) or getattr(self, "_shutdown_done", False):
+            return
+        from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
+
+        if (host := active_electron_host(self)) is not None:
+            try:
+                res = host.focus_window()
+                if isinstance(res, dict) and res.get("ok"):
+                    self._window_visible = True
+                    self._restore_overlay_for_visible_window()
+            except Exception as exc:  # noqa: BLE001  # broad-except: overlay/tray show must log, never crash
+                from loguru import logger
+
+                logger.opt(exception=exc).warning("Showing the Electron desktop window failed")
+            return
         if self._window is None:
-            if getattr(getattr(self, "_background", None), "keeper", None) is not None:
+            if getattr(self, "_detached_windows", None) or getattr(
+                getattr(self, "_background", None), "keeper", None
+            ) is not None:
                 self._ensure_main_window()
             return
         try:
+            if sys.platform == "darwin" and getattr(self._window, "native", None) is not None:
+                from dodaios.ui.macos_app_lifecycle import (  # noqa: PLC0415
+                    raise_pywebview_window_macos,
+                )
+
+                if raise_pywebview_window_macos(self._window):
+                    self._window_visible = True
+                    self._reload_window_if_stale()
+                    self._restore_overlay_for_visible_window()
+                return
             # pywebview's restore() un-maximizes a visible window too; only a
             # minimized or hidden one needs it.
             needs_restore = window_needs_restore(WINDOW_TITLE)

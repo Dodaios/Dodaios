@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import socket
 import stat
 import subprocess
 import threading
@@ -17,7 +18,8 @@ from dodaios.ui.web.canopy_download import _linked, _require_directory
 
 # Pin the frozen application, its game inventory and every player resource
 # independently of any local files. The frozen station verifies the game.
-CANOPY_ACTIVE_SHA256 = "be647f6d1747e4f03fe588fe1520bf6a1998d3450443a939b18359a654eb4021"
+CANOPY_ACTIVE_SHA256 = "313d5cf52612a73453dc811ce5cdc1362bc6aca15ecc537f961f5b4c9d46660b"
+_JOINTS_SHA256 = "be647f6d1747e4f03fe588fe1520bf6a1998d3450443a939b18359a654eb4021"
 _DESKS_SHA256 = "c020e6843e0a8e419a65240b2b08b453a161076a8c26f8b79e695e75d005494a"
 _VISTA_SHA256 = "dde68a10f94a40a41155c9401f79d39045e0bbedf85de5970d04e541fb0c2e7f"
 _HORIZON_SHA256 = "4f252791aca1d1eae42c2fa8875d99c3fd2249d8037dcd2032291745ebaf9aa2"
@@ -61,6 +63,9 @@ _ALLOWED = {
     "Canopy-Setup.exe",
     "Canopy.zip",
 }
+# Tells the station to load the scene before the window connects to it.
+_ARRIVAL = "CANOPY_ARRIVAL"
+_PORT = 7820
 _LOCK = threading.Lock()
 _process: subprocess.Popen[bytes] | None = None
 
@@ -110,6 +115,7 @@ def _verified_program(root: Path, locks: ExitStack) -> Path:
         files = _FILES
         pins = {
             CANOPY_ACTIVE_SHA256,
+            _JOINTS_SHA256,
             _DESKS_SHA256,
             _VISTA_SHA256,
             _HORIZON_SHA256,
@@ -171,6 +177,7 @@ def _environment(platform: str) -> dict[str, str]:
             **{key: value for key, value in os.environ.items() if key in desktop},
             "PATH": os.defpath,
             "PYINSTALLER_RESET_ENVIRONMENT": "1",
+            _ARRIVAL: "1",
         }
     names = {
         "APPDATA",
@@ -201,14 +208,22 @@ def _environment(platform: str) -> dict[str, str]:
     if system:
         env["PATH"] = str(Path(system) / "System32") + os.pathsep + system
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    env[_ARRIVAL] = "1"
     return env
+
+
+def _answers() -> bool:
+    """A station that outlived the app must not be started a second time."""
+    with socket.socket() as probe:
+        probe.settimeout(0.05)
+        return probe.connect_ex(("127.0.0.1", _PORT)) == 0
 
 
 def start_installed_studio(platform: str) -> None:
     """Start only a verified station. Never execute an installer."""
     global _process
     with _LOCK, ExitStack() as locks:
-        if _process is not None and _process.poll() is None:
+        if (_process is not None and _process.poll() is None) or _answers():
             return
         if platform == "win32":
             local = user_dirs.real_local_app_data()

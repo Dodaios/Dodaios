@@ -1,4 +1,4 @@
-# Personal Jarvis - Windows uninstaller
+# Dodaios - Windows uninstaller
 #
 # Usage (from PowerShell), on a machine where Jarvis is installed:
 #   & "$env:USERPROFILE\.dodaios\install\uninstall.ps1"
