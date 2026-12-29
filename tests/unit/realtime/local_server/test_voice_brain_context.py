@@ -256,3 +256,20 @@ def test_monitor_stops_the_server_after_the_idle_window(monkeypatch, tmp_path) -
 def test_monitor_keeps_the_server_while_a_call_is_active(monkeypatch, tmp_path) -> None:
     busy = {"size": 1, "in_use": 1, "available": 0, "active": 1, "draining": 0, "stuck": 0}
     assert _monitor_setup(monkeypatch, tmp_path, busy) == []
+
+
+def test_a_named_model_that_runs_on_ollamas_servers_is_no_local_brain(monkeypatch) -> None:
+    import urllib.request
+
+    from dodaios.realtime.local_server import brain_link
+
+    rows = [
+        {"name": "my-helper:latest", "remote_model": "gpt-oss:120b",
+         "remote_host": "https://ollama.com:443"},
+        {"name": "qwen3.5:4b", "size": 3_400_000_000},
+    ]
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda _url, timeout=None: _FakeResponse({"models": rows})
+    )
+    models = brain_link._ollama_models("http://127.0.0.1:11434", 1.0)
+    assert models is not None and [name for name, _size in models] == ["qwen3.5:4b"]

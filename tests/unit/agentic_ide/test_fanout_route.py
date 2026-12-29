@@ -15,6 +15,7 @@ half-started is the failure this whole change set exists around.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -24,6 +25,7 @@ from dodaios.agentic_ide import prompt_composer, work_split
 from dodaios.agentic_ide import session as session_mod
 from dodaios.agentic_ide.prompt_composer import ComposedPrompt
 from dodaios.agentic_ide.session import Registry
+from dodaios.core.app_call import from_a_tool
 from tests.fakes.fake_pty_manager import FakePtyManager
 
 
@@ -116,6 +118,27 @@ async def test_the_route_briefs_every_named_terminal(
     assert body["ok"] is True
     assert sorted(d["terminal"] for d in body["delivered"]) == sorted(names)
     assert body["undelivered"] == []
+
+
+@pytest.mark.parametrize("by_agent", [False, True])
+async def test_a_terminal_an_agent_opens_starts_in_the_mode_set_for_that_agent(
+    client: TestClient, registry: Registry, tmp_path: Path, own_settings: Any, by_agent: bool
+) -> None:
+    """Also in a fan-out. One the person opens has the app's default."""
+    own_settings(".claude/settings.json", '{"permissions": {"defaultMode": "acceptEdits"}}')
+    await _live_workspace(registry, tmp_path, 1)
+    assert registry.session is not None
+    caller = TestClient(from_a_tool(client.app)) if by_agent else client
+    for path, body in (
+        ("terminals", {"agent": "claude", "permission_mode": "bypassPermissions"}),
+        ("terminals/batch", {"count": 2, "agent": "claude"}),
+        ("fanout", {"instruction": "look", "spawn": [{"count": 1, "agent": "claude"}]}),
+    ):
+        before = len(registry.session.terminals)
+        assert caller.post(f"/api/agentic-ide/{path}", json=body).status_code == 200
+        opened = {t.permission_mode for t in registry.session.terminals[before:]}
+        picked = body.get("permission_mode", "default")
+        assert opened == {"acceptEdits" if by_agent else picked}, path
 
 
 async def test_the_route_reports_who_was_not_reached(

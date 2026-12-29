@@ -208,6 +208,27 @@ def test_checkpoint_routes_list_and_revert(tmp_path: Path) -> None:
     assert svc.emitted[-1][1]["payload"]["restore_code"] is True
 
 
+def test_routes_name_the_files_a_checkpoint_lacks(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _git(repo, "config", "filter.own.clean", "tr a-z A-Z")
+    (repo / ".git" / "info" / "attributes").write_text("*.key filter=own\n", encoding="utf-8")
+    (repo / "a.key").write_text("text\n", encoding="utf-8")
+    assert capture_turn_checkpoint(repo, "s-1", "t-1") is not None
+    app = FastAPI()
+    app.include_router(checkpoint_router)
+    svc = _FakeAgentChatService({"s-1": _FakeSession(session_id="s-1", cwd=str(repo))})
+    app.state.agent_chat = svc
+    client = TestClient(app)
+    path = "/api/agent-chat/sessions/s-1/checkpoints"
+
+    assert client.get(f"{path}/t-1/diff").json()["left_out"] == ["a.key"]
+    (repo / "a.key").write_text("edit\n", encoding="utf-8")
+    done = client.post(f"{path}/revert", json={"turn_id": "t-1"}).json()
+    assert (done["files_restored"], done["not_restored"]) == ([], ["a.key"])
+    assert svc.emitted[-1][1]["payload"]["not_restored"] == ["a.key"]
+    assert (repo / "a.key").read_text(encoding="utf-8") == "edit\n"
+
+
 def test_get_turn_checkpoint_diff_isolates_each_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

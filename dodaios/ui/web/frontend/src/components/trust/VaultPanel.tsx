@@ -258,6 +258,13 @@ export function VaultPanel() {
                   <div className="min-w-0 flex-1">
                     <p className="m-0 truncate text-sm font-medium text-foreground">{login.label}</p>
                     <p className="m-0 truncate text-xs text-muted-foreground">{login.domain}</p>
+                    {(login.present === false || login.front_page_only) && (
+                      <p className="m-0 text-xs text-destructive" data-testid="vault-login-again">
+                        {login.present === false
+                          ? t("trust.page.vault_login_missing")
+                          : fill(t("trust.page.vault_login_front_page"), { domain: login.domain })}
+                      </p>
+                    )}
                   </div>
                   <Button
                     variant={confirming === id ? "destructive" : "ghost"}

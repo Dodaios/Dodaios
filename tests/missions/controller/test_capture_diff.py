@@ -845,3 +845,28 @@ def test_archive_skips_sandbox_local_uv_cache(
     files_dir = artifacts / "files"
     assert (files_dir / "wiki-audit.md").is_file()
     assert not (files_dir / ".uv-cache-audit").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX links")
+def test_a_link_out_of_the_workspace_is_neither_followed_nor_archived(
+    tmp_path: Path, lean_manager: WorktreeManager, controller: Controller
+) -> None:
+    (tmp_path / "diary.txt").write_text("CANARY outside the mission", encoding="utf-8")
+    workspace = lean_manager.create(mission_slug="m", task_id="a", needs_repo=False)
+    (workspace / "report.txt").symlink_to(tmp_path / "diary.txt")
+    (workspace / "own.txt").write_text("mine", encoding="utf-8")
+    artifacts = controller._archive_task_artifacts(
+        worktree=workspace, mission_dir=tmp_path / "mission_x", task_id="a"
+    )
+    assert artifacts is not None
+    assert [p.name for p in (artifacts / "files").iterdir()] == ["own.txt"]
+
+    workspace.rename(tmp_path / "moved")
+    workspace.symlink_to(lean_manager._repo_root)
+    assert controller._capture_diff(workspace) == ""
+    assert (
+        controller._archive_task_artifacts(
+            worktree=workspace, mission_dir=tmp_path / "mission_y", task_id="a"
+        )
+        is None
+    )

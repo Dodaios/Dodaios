@@ -14,6 +14,7 @@ from typing import Any
 
 from . import git_ops, git_overview, github_pulls, worktree_archive
 from .git_ops import GitError
+from .thread_folders import allowed_thread_folder
 
 READ_OPS = frozenset({"state", "worktrees", "pull_requests"})
 OPS = (
@@ -54,6 +55,7 @@ def _state(folder: str) -> dict[str, Any]:
         "unstaged": info.unstaged,
         "untracked": info.untracked,
         "conflicted": info.conflicted,
+        "not_checked": info.unchecked,
         "lines_added": info.insertions,
         "lines_removed": info.deletions,
         "changes": changes,
@@ -120,8 +122,36 @@ def _pull_requests(folder: str) -> dict[str, Any]:
     }
 
 
+def _require_whole_repository(op: str, folder: str) -> None:
+    """Git writes to the whole repository, also when the workspace is a part of it."""
+    root = None if op in READ_OPS else git_ops.repo_root(folder)
+    if root is None or Path(folder).expanduser().resolve() == Path(root).resolve():
+        return
+    if allowed_thread_folder(root) is None:
+        raise GitError(
+            f"This workspace is only a part of the repository at {root}. Open that folder "
+            "as a workspace first.",
+            code="not_root",
+        )
+
+
+def _new_worktree(folder: str, branch: str, base: str) -> dict[str, Any]:
+    """Only the person starts a repository's own scripts, its setup included."""
+    made = git_ops.prepare(folder, "new_worktree", branch=branch, base=base, run_setup=False)
+    return {
+        **made.to_dict(),
+        "message": made.message
+        or "Created. The repository's own setup scripts, if any, did not run.",
+        "next_step": (
+            "To start agents in it, call workspace-orchestrate open_workspace with this "
+            "folder. Nothing runs there yet."
+        ),
+    }
+
+
 def _perform(op: str, folder: str, args: dict[str, Any], open_folders: list[str]) -> dict[str, Any]:
     """Run one operation on the worker thread. Raises ``GitError`` with its reason."""
+    _require_whole_repository(op, folder)
     if op == "state":
         return _state(folder)
     if op == "worktrees":
@@ -129,17 +159,7 @@ def _perform(op: str, folder: str, args: dict[str, Any], open_folders: list[str]
     if op == "pull_requests":
         return _pull_requests(folder)
     if op == "worktree_create":
-        made = git_ops.prepare(
-            folder, "new_worktree",
-            branch=str(args.get("branch") or ""), base=str(args.get("base") or ""),
-        )
-        return {
-            **made.to_dict(),
-            "next_step": (
-                "To start agents in it, call workspace-orchestrate open_workspace with this "
-                "folder. Nothing runs there yet."
-            ),
-        }
+        return _new_worktree(folder, str(args.get("branch") or ""), str(args.get("base") or ""))
     if op == "worktree_archive":
         entry = worktree_archive.archive(
             folder, str(args.get("worktree") or ""), open_folders=open_folders,

@@ -99,7 +99,11 @@ class CliCatalog:
         except Exception as exc:  # noqa: BLE001
             log.exception("cli-catalog: custom.json unlesbar: %s", exc)
             return {}
-        entries = raw if isinstance(raw, list) else raw.get("entries", [])
+        entries = raw.get("entries", []) if isinstance(raw, dict) else raw
+        if not isinstance(entries, list):
+            # Raising here would take the seed entries and their deny rules along.
+            log.warning("cli-catalog: %s has no list of entries, ignored", self._custom_path)
+            return {}
         return self._parse_entries(entries, source="custom")
 
     def _load_custom_dict(self) -> dict[str, dict[str, Any]]:

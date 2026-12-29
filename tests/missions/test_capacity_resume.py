@@ -12,6 +12,7 @@ import asyncio
 import json
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,8 @@ from dodaios.missions.state_machine import MissionState
 from dodaios.missions.workers.api_agent_worker import ApiAgentWorker
 from dodaios.missions.workers.claude_direct_worker import ClaudeDirectWorker
 from dodaios.missions.workers.codex_direct_worker import CodexDirectWorker
+from dodaios.safety.stop_everything import resume_everything, stop_everything
+from dodaios.safety.stop_hold import StopHolds, set_stop_holds
 from tests.fakes.fake_mission_runtime import FakeMissionWorker, make_controller
 
 
@@ -194,6 +197,26 @@ async def test_concurrent_resumes_run_the_mission_once(
     assert MissionState.APPROVED in results
     assert factory.built_for.count(second.task_id) == 1
     assert factory.built_for.count(first.task_id) == 1
+
+
+async def test_a_mission_ordered_by_a_run_that_asks_still_asks_when_it_resumes(
+    manager: MissionManager, tmp_path: Path
+) -> None:
+    from dodaios.safety.bypass import asks_first, bypass_counts
+
+    seen: list[bool] = []
+    for asks in (False, True):
+        folder, factory = tmp_path / str(asks), SwitchableFactory()
+        with asks_first(asks):
+            k, mission_id, _first, _second = await _park_second_step(manager, folder, factory)
+
+        def _watched(step: Step, factory: SwitchableFactory = factory) -> FakeMissionWorker:
+            seen.append(bypass_counts())  # what the worker's tools are bound with
+            return factory(step)
+
+        k._worker_factory = _watched
+        assert await k.resume_mission(mission_id) == MissionState.APPROVED
+    assert seen == [True, False]
 
 
 async def test_resume_that_hits_the_limit_again_reparks_quietly(
@@ -466,6 +489,114 @@ def test_restore_applies_the_archived_patch(tmp_path: Path) -> None:
     assert (repo / "new.txt").read_text(encoding="utf-8") == "fresh\n"
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_an_archived_step_comes_back_with_its_edits_and_its_last_draft(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git("init", "-q", cwd=repo)
+    (repo / "CODE.txt").write_text("line one\n", encoding="utf-8")
+    (repo / "OLD.png").write_bytes(b"\0one")
+    (repo / "WIN.txt").write_bytes(b"caf\xe9\r\n")  # no UTF-8, and no plain line ends
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "code", cwd=repo)
+    for key, value in (("diff.noprefix", "true"), ("diff.context", "0"), ("color.diff", "always")):
+        _git("config", key, value, cwd=repo)  # as some people have it
+
+    k = _offline_controller(tmp_path)
+    (repo / "CODE.txt").write_text("a long first draft\n" * 9, encoding="utf-8")
+    (repo / "GONE.txt").write_text("only in the first draft\n", encoding="utf-8")
+    (repo / "OLD.png").write_bytes(b"\0two")
+    (repo / "WIN.txt").write_bytes(b"caf\xe9\r\nna\xefve\r\n")
+    (repo / "NEW.png").write_bytes(b"\0new")
+    (repo / "NEW.txt").write_text("a long first draft\n", encoding="utf-8")
+    (repo / "USER.md").write_text("contract\n", encoding="utf-8")  # managed, and last in the diff
+    k._task_iter_diffs["t"] = [(0, k._capture_diff(repo))]  # the largest diff, not the latest
+    (repo / "CODE.txt").write_text("line one\nline two\n", encoding="utf-8")
+    (repo / "GONE.txt").unlink()
+    (repo / "NEW.txt").write_text("final\n", encoding="utf-8")
+    artifacts = k._archive_task_artifacts(
+        worktree=repo, mission_dir=tmp_path / "mission", task_id="t"
+    )
+    _git("reset", "-q", "--hard", "HEAD", cwd=repo)
+    _git("clean", "-fdq", cwd=repo)
+
+    assert k._restore_task_workspace(repo, artifacts) is True
+    assert (repo / "CODE.txt").read_text(encoding="utf-8") == "line one\nline two\n"
+    assert (repo / "NEW.txt").read_text(encoding="utf-8") == "final\n"
+    assert (repo / "OLD.png").read_bytes() == b"\0two"
+    assert (repo / "NEW.png").read_bytes() == b"\0new"
+    assert (repo / "WIN.txt").read_bytes() == b"caf\xe9\r\nna\xefve\r\n"
+    assert not (repo / "USER.md").exists() and not (repo / "GONE.txt").exists()
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_edits_git_refuses_to_restore_stay_in_the_archive(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git("init", "-q", cwd=repo)
+    code = repo / "CODE.txt"
+    code.write_text("before\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "code", cwd=repo)
+    k = _offline_controller(tmp_path)
+    for edit in ("first", "second"):
+        code.write_text(f"{edit} edit\n", encoding="utf-8")
+        artifacts = k._archive_task_artifacts(
+            worktree=repo, mission_dir=tmp_path / "mission", task_id="t"
+        )
+        code.write_text("the project went on\n", encoding="utf-8")
+        assert k._restore_task_workspace(repo, artifacts) is False
+    kept = [path.read_text(encoding="utf-8") for path in sorted(artifacts.glob("not-restored-*"))]
+    assert ["+first edit" in kept[0], "+second edit" in kept[1]] == [True, True]
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_a_step_that_took_everything_back_starts_clean(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git("init", "-q", cwd=repo)
+    _git("commit", "-q", "--allow-empty", "-m", "empty", cwd=repo)
+    k = _offline_controller(tmp_path)
+    (repo / "NEW.txt").write_text("a first draft\n", encoding="utf-8")
+    k._task_iter_diffs["t"] = [(0, k._capture_diff(repo))]
+    (repo / "NEW.txt").unlink()
+    artifacts = k._archive_task_artifacts(
+        worktree=repo, mission_dir=tmp_path / "mission", task_id="t"
+    )
+    assert k._restore_task_workspace(repo, artifacts) is False
+    assert not (repo / "NEW.txt").exists()
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_a_resume_writes_through_no_link(tmp_path: Path) -> None:
+    """The person and the project go on during the pause, and the archive has older text."""
+    repo, own = tmp_path / "repo", tmp_path / "own.txt"
+    repo.mkdir()
+    _git("init", "-q", cwd=repo)
+    code = repo / "CODE.txt"
+    code.write_text("before\n", encoding="utf-8")
+    own.write_text("before\n", encoding="utf-8")
+    _git("add", "CODE.txt", cwd=repo)
+    _git("commit", "-q", "-m", "code", cwd=repo)
+    try:
+        (repo / "OUTSIDE.txt").symlink_to(own)
+        (repo / "INSIDE.txt").symlink_to("CODE.txt")
+    except OSError:
+        pytest.skip("this system makes no links")
+    k = _offline_controller(tmp_path)
+    artifacts = k._archive_task_artifacts(
+        worktree=repo, mission_dir=tmp_path / "mission", task_id="t"
+    )
+    _git("clean", "-fdq", cwd=repo)
+    code.write_text("later\n", encoding="utf-8")
+    _git("commit", "-qam", "later", cwd=repo)
+    own.write_text("later\n", encoding="utf-8")
+
+    assert k._restore_task_workspace(repo, artifacts) is True
+    assert (repo / "OUTSIDE.txt").is_symlink() and (repo / "INSIDE.txt").is_symlink()
+    assert own.read_text(encoding="utf-8") == code.read_text(encoding="utf-8") == "later\n"
+
+
 def test_restore_with_nothing_archived_is_a_clean_start(tmp_path: Path) -> None:
     k = _offline_controller(tmp_path)
     workspace = tmp_path / "ws"
@@ -516,3 +647,100 @@ def test_checkpoint_is_plain_json(tmp_path: Path) -> None:
 
     path = write_checkpoint(tmp_path, {"mission_id": "m", "steps": []})
     assert json.loads(path.read_text(encoding="utf-8"))["mission_id"] == "m"
+
+
+async def test_the_timer_leaves_a_parked_mission_under_the_owners_stop(
+    manager: MissionManager, tmp_path: Path
+) -> None:
+    set_stop_holds(StopHolds(tmp_path / "holds.json"))
+    try:
+        factory = SwitchableFactory()
+        k, mission_id, first, _second = await _park_second_step(manager, tmp_path, factory)
+        await stop_everything()
+
+        assert await k.resume_waiting_missions() == []
+        assert await _state(manager, mission_id) == MissionState.WAITING_CAPACITY
+        assert factory.built_for == [first.task_id], "no worker starts under the stop"
+
+        await resume_everything()
+        # The stop can also come while the timer is taking the mission over.
+        claim = k._claim_resume
+
+        async def _stopped_during_the_claim(mission_id: str) -> Any:
+            taken = await claim(mission_id)
+            await stop_everything()
+            return taken
+
+        k._claim_resume = _stopped_during_the_claim  # type: ignore[method-assign]
+        await k.resume_waiting_missions()
+        assert await _state(manager, mission_id) == MissionState.WAITING_CAPACITY
+        assert not factory.workers[-1].prompts, "built for the probe, but never started"
+
+        k._claim_resume = claim  # type: ignore[method-assign]
+        await resume_everything()
+        assert await k.resume_waiting_missions() == [mission_id]
+        assert await _state(manager, mission_id) == MissionState.APPROVED
+    finally:
+        set_stop_holds(None)
+
+
+@pytest.mark.parametrize("held", [False, True])
+async def test_the_emergency_stop_does_not_leave_a_mission_the_timer_restarts(
+    manager: MissionManager, tmp_path: Path, held: bool
+) -> None:
+    """The tray's emergency stop writes no hold, so a parked mission would come back."""
+    from dodaios.core.bus import EventBus
+    from dodaios.core.events import KillRequested
+    from dodaios.missions.init import _end_missions_on_stop
+
+    working = asyncio.Event()
+
+    class HangingWorker(FakeMissionWorker):
+        async def spawn(self, prompt: str, **kwargs: Any):  # type: ignore[override]
+            working.set()
+            await asyncio.sleep(60)
+            yield
+
+    set_stop_holds(StopHolds(tmp_path / "holds.json"))
+    try:
+        factory, bus = SwitchableFactory(), EventBus()
+        k, mission_id, first, _second = await _park_second_step(manager, tmp_path, factory)
+        _end_missions_on_stop(bus, k)
+        k._worker_factory = lambda step: HangingWorker()
+        run = asyncio.create_task(k.resume_mission(mission_id))
+        await asyncio.wait_for(working.wait(), timeout=10)
+        if held:
+            await stop_everything(bus=bus)
+        else:
+            await bus.publish(KillRequested(source="tray"))
+        await asyncio.wait({run}, timeout=5)
+
+        k._worker_factory = factory
+        assert await k.resume_waiting_missions() == []
+        assert factory.built_for == [first.task_id], "nothing starts by itself"
+        expected = MissionState.WAITING_CAPACITY if held else MissionState.CANCELLED
+        assert await _state(manager, mission_id) == expected
+    finally:
+        set_stop_holds(None)
+
+
+async def test_the_worker_is_chosen_off_the_event_loop(
+    manager: MissionManager, tmp_path: Path
+) -> None:
+    """The factory and the environment ask the CLI for its login; a slow one takes seconds."""
+    threads: set[int] = set()
+
+    def _factory(_step: Step) -> FakeMissionWorker:
+        threads.add(threading.get_ident())
+        return FakeMissionWorker()
+
+    def _env(_path: Path) -> dict[str, str]:
+        threads.add(threading.get_ident())
+        return {}
+
+    k = make_controller(
+        manager, tmp_path, MissionPlan(steps=[Step(slug="a", prompt="b")], n_workers=1), _factory
+    )
+    k._env_builder = _env
+    assert await k.run_mission(await manager.dispatch(prompt="job")) == MissionState.APPROVED
+    assert threads and threading.get_ident() not in threads

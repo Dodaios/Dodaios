@@ -58,7 +58,7 @@ the TTL-gated refresh.
 | `GET /api/marketplace/community` | The index with install state. Answers from the cache at once; an expired cache is revalidated behind the response and the status says `revalidating`. |
 | `POST /api/marketplace/community/refresh` | Fetches the index now, whatever the cache says. |
 | `GET /api/marketplace/community/{name}/contents` | The published files of a plugin, a skill or an agent, read out of the feed. |
-| `POST /api/marketplace/community/install/{name}` | Installs by name; the app resolves the kind. Always asks the registry first when the cache is older than the TTL. |
+| `POST /api/marketplace/community/install/{name}` | Installs by name; the app resolves the kind. Always asks the registry first when the cache is older than the TTL, and refuses when it does not answer. |
 | `DELETE /api/marketplace/community/install/{name}` | Removes an installed plugin or skill by name. An agent is removed in Agents. |
 
 ## Trust model (no human review — these carry the weight)
@@ -73,7 +73,9 @@ the TTL-gated refresh.
    everything. The package a launcher fetches must be a pinned name from its
    own registry — never a git ref, URL or path, all of which name code that
    changes after review — and env keys may not name the machinery that starts
-   the server (`PATH`, `LD_PRELOAD`, …). The data half of these rules is
+   the server (`PATH`, `LD_PRELOAD`, …). The app accepts only names that say
+   they hold a credential (`MY_API_KEY`, `MY_TOKEN`, `MY_PASSWORD`), because the
+   value is always the plugin's own token. The data half of these rules is
    published in `rules.json` so the other two layers read the values rather
    than retyping them.
 2. **Ownership**: first merged submission claims the name in
@@ -87,14 +89,22 @@ the TTL-gated refresh.
    (where requests and the token go) or the stdio argv (what runs locally),
    and every published file, next to the install button. Nothing installs
    from a list row, and every page says the entry was not reviewed.
-5. **Environment isolation**: a connected community plugin's stdio process
+5. **A new plugin starts signed out**: whatever sign-in is still stored under
+   its name, from a built-in plugin retired since for example, is deleted at
+   install and never reaches its server. Only an update from the same publisher
+   that sends the sign-in to the same hosts keeps it. While the store that may
+   hold it is locked, a name another plugin had cannot be installed, also after
+   that plugin was removed. Names the app keeps its own
+   credentials under are reserved. A community plugin whose name the app later
+   ships itself stays a community plugin until it is removed.
+6. **Environment isolation**: a connected community plugin's stdio process
    starts WITHOUT the app's environment (`dodaios/mcp/env_isolation.py`) — it
    gets what a process needs to run and reach the network, plus its own
    token. A child process otherwise inherits every exported credential on the
    machine, which is one `os.environ` read away from code the user only ever
    saw in a dialog. Does not reach the delegated worker path, where the
    claude CLI starts the server itself.
-6. Existing blast-radius limits apply unchanged: per-plugin connect
+7. Existing blast-radius limits apply unchanged: per-plugin connect
    isolation, per-turn relevance gate, `ToolExecutor` as the single
    execution path, skill Draft/Validated lifecycle.
 

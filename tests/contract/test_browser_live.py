@@ -6,13 +6,14 @@ import asyncio
 import html
 import os
 import threading
+import urllib.request
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from dodaios.society.browser import install
+from dodaios.society.browser import install, request_guard
 from dodaios.society.browser.live import LiveSessions
 from tests.fakes.loopback_http import LoopbackHTTPServer
 
@@ -1045,6 +1046,12 @@ def test_google_consent_wall_is_refused_before_the_agent_sees_the_page(consent_o
         ("https://news.example.org/", "reject"),  # OneTrust
         ("https://shop.example.org/", "reject"),  # Sourcepoint, cross-origin iframe
         ("https://app.example.org/", "necessary"),  # shadow DOM, "necessary only"
+        ("https://free.example.org/", "Reject all cookies"),
+        ("https://gov.example.org/", "Reject additional cookies"),
+        ("https://choice.example.org/", "Auswahl ablehnen"),  # i18n-allow: a button label
+        ("https://daten.example.org/", "Alle ablehnen"),  # i18n-allow: a button label
+        ("https://track.example.org/", "Reject all"),
+        ("https://standard.example.org/", "Reject all"),
     ],
 )
 def test_cmp_banners_get_the_most_private_choice(consent_observed, site, choice):
@@ -1060,6 +1067,16 @@ def test_cmp_banners_get_the_most_private_choice(consent_observed, site, choice)
         "https://blog.example.org/",  # only "accept": left for the agent
         "https://magazin.example.org/",  # "refuse and subscribe" is a sale
         "https://auth.example.org/",  # a sign-in consent screen is not a cookie banner
+        "https://member.example.org/",
+        "https://trial.example.org/",
+        "https://paid.example.org/",
+        "https://all.example.org/",  # an acceptance that names the refusal it is not
+        "https://partner.example.org/",  # an invitation, not a banner
+        "https://contract.example.org/",
+        "https://applicant.example.org/",  # an application form speaks of data too
+        "https://device.example.org/",  # sign-in requests and a delivery are the agent's
+        "https://geraet.example.org/",
+        "https://pickup.example.org/",
     ],
 )
 def test_banners_without_a_free_refusal_are_left_alone(consent_observed, site):
@@ -1068,6 +1085,13 @@ def test_banners_without_a_free_refusal_are_left_alone(consent_observed, site):
         "hits": [],
         "choice": "",
     }
+
+
+def test_ordinary_refusals_are_clicked_and_other_buttons_that_name_one_are_not(consent_observed):
+    refusals, others = consent_observed["refusals"], consent_observed["others"]
+    assert len(refusals) > 20 and len(others) > 15
+    assert [label for label, clicked in refusals.items() if clicked != label] == []
+    assert [label for label, clicked in others.items() if clicked] == []
 
 
 def test_a_hung_click_fails_fast_and_the_run_goes_on(consent_observed):
@@ -1081,3 +1105,291 @@ def test_a_fenced_or_prose_reply_does_not_cost_a_step(consent_observed):
     assert consent_observed["reask_seen"] is True
     assert consent_observed["final_result"] == "fixture done"
     assert not any("Invalid model output" in error for error in consent_observed["errors"])
+
+
+# What the worker keeps apart (tests/contract/browser_boundary_probe.py).
+
+
+def _boundary(tmp_path, scenario):
+    import json
+    import subprocess
+
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    result = subprocess.run(
+        [
+            os.environ["JARVIS_BROWSER_TEST_PYTHON"],
+            str(Path(__file__).with_name("browser_boundary_probe.py")),
+            os.environ["JARVIS_BROWSER_TEST_EXECUTABLE"],
+            str(tmp_path),
+            scenario,
+        ],
+        env=install.worker_env(tmp_path),
+        capture_output=True,
+        encoding="utf-8",
+        timeout=120,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr[-6000:]
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+def test_a_login_is_typed_on_its_site_and_not_into_another_sites_frame(tmp_path):
+    seen = _boundary(tmp_path, "login")
+    assert seen["own"] == {
+        "typed": True, "empty": False, "reported": ["shop_password"],
+        "quoted": ["<secret>shop_password</secret>"],
+    }
+    assert seen["framed"]["empty"] and seen["framed"]["reported"] == []
+    # The browser library cuts long addresses, and the model names a page by what it sees.
+    assert seen["address"] == {
+        "opened": "https://shop.example.org/admin/settings", "shown": True, "cut": False,
+    }
+
+
+def test_the_worker_reads_what_a_key_presses(tmp_path):
+    seen = _boundary(tmp_path, "pressed")
+    assert seen["first button"]["label"] == "Save draft"
+    # The form's address says "q": that does not make its field a search field.
+    assert "q" not in seen["first button"]["field"].split()
+    assert seen["focused button"]["label"] == "Buy now"
+    assert seen["icon"] == {"tag": "button", "label": "", "field": "", "type": "", "typing": ""}
+    assert (seen["message"]["type"], seen["message"]["typing"]) == ("composer", "1")
+    assert "card_cvc" in seen["card field"]["field"]
+    assert seen["nothing"]["tag"] == "body"
+    # The button of a form may stand outside it, or get its words from around it.
+    assert seen["outside button"]["label"] == "Buy now"
+    assert "Security code (CVC)" in seen["outside button"]["field"]
+    assert "Pay now" in seen["component"]["label"]
+
+
+def test_a_click_waits_for_the_person_and_still_hits_the_same_control(tmp_path):
+    """A running clock or a redrawn button is the same one; another word or sum is not."""
+    assert _boundary(tmp_path, "waiting") == {
+        "steady": 1, "clock": 1, "clock of minutes": 1, "redrawn": 1,
+        "other word": 0, "other sum": 0,
+    }
+
+
+def test_both_browsers_read_the_same_around_a_button(tmp_path):
+    """The page's own words, without the choices of a list and what somebody wrote."""
+    from dodaios.society.browser.commit_gate import commit_step
+    from dodaios.society.browser.extension_session import ChromeSession
+
+    seen = _boundary(tmp_path, "around")
+    url, connected = seen["connected"]["url"], {}
+    for element in seen["connected"]["elements"]:
+        session = ChromeSession.__new__(ChromeSession)
+        session.agent_domains = []
+        click = {"click": {"index": element["index"]}}
+        connected[element["label"]] = session._target(click, seen["connected"])
+    asks = {
+        "Proceed": "confirm", "Bold": "", "Send": "ask", "Send it": "ask", "Go": "confirm",
+        "Buy now": "confirm", "Order now": "confirm", "Pay now": "confirm",
+        "Make payment\nSecure checkout": "confirm", "Send now": "ask",
+    }
+    for browser in (seen["managed"], connected):
+        steps = {name: commit_step("click", {"index": 1}, browser[name], url) for name in asks}
+        assert {name: step.severity if step else "" for name, step in steps.items()} == asks
+    for name in asks:
+        for part in ("context", "message", "writes", "fields", "in_dialog", "buttons"):
+            assert seen["managed"][name].get(part, "") == connected[name][part], (name, part)
+
+
+def test_the_chrome_extension_reports_a_button_drawn_as_a_link(tmp_path):
+    from dodaios.society.browser.commit_gate import commit_step, unreadable_press
+
+    seen = _boundary(tmp_path, "extension")
+    links = seen["elements"][:4]
+    steps = [commit_step("click", {"index": 1}, link, seen["url"]) for link in links]
+    assert [step and step.kind for step in steps] == ["buy", "transfer", "close_account", None]
+    editor = seen["elements"][5]
+    assert not unreadable_press("click", {"index": 6}, editor, seen["url"])
+    # What the person agreed to is what gets clicked.
+    assert seen["clicks"] == {"Pay 5 EUR": True, "PAY  5 EUR": True, "Pay 9000 EUR": False}
+
+
+def test_typing_that_outlives_its_time_limit_stops_at_a_takeover(tmp_path):
+    seen = _boundary(tmp_path, "takeover")
+    assert seen["manual"] is True
+    assert seen["after"] == seen["before"], "the agent kept typing under the person's control"
+
+
+def test_a_click_that_outlives_its_time_limit_stops_at_a_takeover(tmp_path):
+    assert _boundary(tmp_path, "late click") == {"clicks_after": 0}
+
+
+def test_a_page_loaded_ahead_stays_inside_the_agents_sites(tmp_path):
+    seen = _boundary(tmp_path, "preload")
+    assert not [address for address in seen["requested"] if address.startswith("localhost")]
+    assert "OTHER-SITE" not in "".join(seen["shown"])
+
+
+async def _open(live, url, domains):
+    """Open ``url`` in the managed browser through the viewer's own controls.
+
+    ``subscribe`` would open the person's own Chrome where it is installed on
+    Windows. That is their window for signing in, and nothing checks it.
+    """
+    agent = SimpleNamespace(
+        agent_id="nala", name="Nala", browser_mode="own", browser_allowed_domains=domains,
+        model="m",
+    )
+    try:
+        session = await live.ensure(agent)
+        await _control(live, session, "viewer", "takeover", {"enabled": True})
+        try:
+            await _control(live, session, "viewer", "navigate", {"url": url})
+        except (RuntimeError, AssertionError):
+            pass  # A refused page is a failed navigation; the listener decides.
+        await asyncio.sleep(2)
+    finally:
+        await live.close()
+
+
+async def _listener(answer=""):
+    """A web server on this computer that keeps the first line of every request."""
+    seen = []
+
+    async def serve(reader, writer):
+        try:
+            head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1")
+            seen.append(head.split("\r\n")[0])
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n"
+                b"Content-Length: %d\r\n\r\n%s" % (len(answer), answer.encode())
+            )
+            await writer.drain()
+        except asyncio.IncompleteReadError:
+            pass  # Chrome opens spare connections and closes them unused.
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    return server, server.sockets[0].getsockname()[1], seen
+
+
+async def test_a_page_opens_no_websocket_into_the_local_network(live):
+    other, port, seen = await _listener()
+    page = f"<script>new WebSocket('ws://127.0.0.1:{port}/socket')</script>"
+    granted, granted_port, visits = await _listener(page)
+    async with granted, other:
+        address = f"http://localhost:{granted_port}"
+        await _open(live, address + "/", [address])
+    assert visits, "the granted page did not load"
+    # The check steps aside where a computer has a proxy of its own: say so when it did.
+    own_proxy = await asyncio.to_thread(request_guard.computer_uses_a_proxy)
+    assert seen == [], f"own proxy: {own_proxy}, {urllib.request.getproxies()}"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="wraps the browser in a shell script")
+async def test_a_name_that_changes_its_address_never_reaches_this_computer(
+    live, tmp_path, monkeypatch
+):
+    """The check's lookup sees a public address, the browser's own lookup this computer."""
+    server, port, seen = await _listener("private")
+    patch = tmp_path / "site"
+    patch.mkdir()
+    (patch / "sitecustomize.py").write_text(
+        "import socket\n"
+        "real = socket.getaddrinfo\n"
+        "def lookup(host, port, *args, **kwargs):\n"
+        "    if host == 'rebind.example':\n"
+        "        return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('192.88.99.1', port or 0))]\n"
+        "    return real(host, port, *args, **kwargs)\n"
+        "socket.getaddrinfo = lookup\n",
+        encoding="utf-8",
+    )
+    chrome = tmp_path / "chrome"
+    chrome.write_text(
+        f"#!/bin/sh\nexec \"{os.environ['JARVIS_BROWSER_TEST_EXECUTABLE']}\" \"$@\" "
+        '--host-resolver-rules="MAP rebind.example 127.0.0.1"\n',
+        encoding="utf-8",
+    )
+    chrome.chmod(0o755)
+    worker_env = install.worker_env
+    monkeypatch.setattr(
+        install, "worker_env", lambda *a, **k: {**worker_env(*a, **k), "PYTHONPATH": str(patch)}
+    )
+    monkeypatch.setattr(install, "browser_executable", lambda _: chrome)
+    async with server:
+        await _open(live, f"http://rebind.example:{port}/admin", [])
+    assert seen == []
+
+
+async def _browse(live, monkeypatch, actions, *, prepare=None, read_only=False):
+    """One agent task through the real bridge, worker and browser."""
+    import json
+
+    from dodaios.society.browser.bridge import execute_live
+    from dodaios.society.runtime import SocietyRuntime
+
+    monkeypatch.setattr("dodaios.core.config.get_jarvis_agent_secret", lambda _: None)
+    runtime = SocietyRuntime(live.data_dir, seed_starter_team=False)
+    await runtime.ensure_started()
+    agent, _ = await runtime.roster.create(
+        name="Nala", provider="openai", browser_allowed_domains=["http*://127.0.0.1"]
+    )
+    workspace = live.data_dir / "society" / agent.agent_id / "workspace"
+    workspace.mkdir(parents=True, exist_ok=True)
+    if prepare is not None:
+        prepare(workspace)
+    queue = [*actions, {"done": {"text": "ok", "success": True}}]
+
+    class Brain:
+        supports_vision, context_window = False, 32768
+
+        async def complete(self, request):
+            if '"verdict"' in request.system:
+                yield SimpleNamespace(content='{"verdict": true, "reasoning": "ok"}', usage=None)
+                return
+            step = {
+                "thinking": "", "evaluation_previous_goal": "", "memory": "", "next_goal": "",
+                "action": [queue.pop(0) if len(queue) > 1 else queue[0]],
+            }
+            yield SimpleNamespace(content=json.dumps(step), usage=None)
+
+    async def execute(tool, args, **_):
+        return await tool.execute(args, None)
+
+    runtime.browser.live.executor = SimpleNamespace(execute=execute)
+    runtime.browser.live.model_resolver = lambda _: Brain()
+    try:
+        result = await execute_live(
+            runtime, agent, runtime.browser, {"task": "Do it", "max_steps": 5},
+            SimpleNamespace(trace_id="t", config={}), read_only=read_only,
+        )
+    finally:
+        await runtime.close()
+    return result, workspace
+
+
+@pytest.mark.parametrize("link", ["downloads", "browser-files", "downloads/fixture.txt"])
+async def test_a_linked_output_folder_never_leads_out_of_the_workspace(
+    live, site, tmp_path, monkeypatch, link
+):
+    folder, _, file = link.partition("/")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    actions = {
+        "downloads": [{"navigate": {"url": site + "/download"}}, {"wait": {"seconds": 2}}],
+        "browser-files": [{"write_file": {"file_name": "canary.html", "content": "x"}}],
+    }[folder]
+
+    def prepare(workspace):
+        (workspace / link).parent.mkdir(exist_ok=True)
+        (workspace / link).symlink_to(outside / file, target_is_directory=not file)
+
+    _, workspace = await _browse(live, monkeypatch, actions, prepare=prepare)
+    assert [path for path in outside.rglob("*") if path.is_file()] == []
+    # What was saved is inside instead.
+    assert [path for path in (workspace / folder).rglob("*") if path.is_file()]
+
+
+async def test_a_read_only_run_keeps_no_file_a_website_sent(live, site, monkeypatch):
+    result, workspace = await _browse(
+        live, monkeypatch,
+        [{"navigate": {"url": site + "/download"}}, {"wait": {"seconds": 2}}], read_only=True,
+    )
+    assert result.success and result.artifacts == ()
+    assert [path for path in (workspace / "downloads").rglob("*") if path.is_file()] == []

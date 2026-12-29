@@ -207,7 +207,7 @@ class VoiceChatMirror:
             )
             self._summaries.add(job)
             job.add_done_callback(self._summaries.discard)
-        if handoff is not None:
+        if handoff is not None and event.owner_on_line:
             from dodaios.agent_chat.voice_continuation import continue_after_call
 
             self._track_continuation(

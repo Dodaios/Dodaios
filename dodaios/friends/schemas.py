@@ -1,10 +1,9 @@
 # === F-FRIENDS [F4] · feature/friends-section · ruben-2026-05-01 ===
 """Pydantic schemas for outbound status updates sent to friends.
 
-A :class:`StatusUpdate` is the canonical outbound representation of a
-bus event AFTER :class:`StatusFilter` has removed all disallowed fields.
-The entries in the ``fields`` dict are already filtered — the recipient
-sees only what their profile permits.
+A :class:`StatusUpdate` is the outbound representation of a bus event. Whoever
+builds one has to leave out what the recipient's profile does not permit:
+nothing here filters ``fields``, and nothing in the app sends one yet.
 
 The schema is intentionally minimal: ``event_type`` is a plain string
 (not an enum) so that new bus events can pass through the filter without

@@ -148,6 +148,9 @@ def test_control_api_specifics() -> None:
     assert skill.state == SkillLifecycleState.VALIDATED
     assert fm.category == "meta"
     assert fm.triggers == []
+    # An agent that copies an example names its chat, so its own limits hold.
+    key, chat = "Bearer $JARVIS_KEY", "X-Jarvis-Chat-Session: $JARVIS_CHAT_SESSION"
+    assert skill.body.count(key) == skill.body.count(chat) > 0
 
 
 def test_cli_gcloud_specifics() -> None:

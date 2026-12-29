@@ -66,10 +66,7 @@ Start with read-only discovery rather than copying paths from an old script.
 | `GET /api/control/allowlist` | Control key | Configuration paths that the focused facade may change, with risk and restart metadata |
 | `GET /api/commands` | Global API access boundary | The curated App Command catalog and each command's backing endpoint |
 
-The global boundary accepts a Control key, an app session, or direct loopback
-access while the optional browser lock is off, which is the default. Key-only
-control routes still require the Control key, except for key management used by
-the app.
+The next section explains the global boundary and the key-only routes.
 
 OpenAPI does not currently declare the enforced Bearer scheme, so Swagger has no
 working **Authorize** control for key-only routes. Use it for discovery, not as
@@ -87,14 +84,20 @@ for the desktop and browser interface.
 | Custom client | A secret manager supplies the Control key as the Bearer credential | Keep it out of code, traces, and diagnostics |
 
 The outer security boundary accepts a valid Control key or app session for most
-protected `/api/*` requests. With the browser lock off, it also trusts direct
-loopback access with a loopback Host and no forwarding headers. Unsafe session
+protected `/api/*` requests. With the browser lock off, which is the default, it
+also trusts direct loopback access with a loopback Host and no forwarding headers. Unsafe session
 or open-access requests need a trusted Origin. Non-browser clients should use
 the Control key instead of imitating a browser.
 
 Most `/api/control/*` routes apply a narrower guard and require the Control key
 even on loopback. Key management also accepts an app session or trusted local
-open access so the in-app panel works before the key is copied.
+open access.
+
+Some requests get `403` even with the key. Only the app itself can change your
+vault and saved logins or copy a login to another computer. `/api/memory/vault`
+is closed too; use `memory.search` and `memory.remember` in `/api/v1`. A
+program that an agent started is also refused what is yours alone and, outside
+Bypass permissions, what asks you first.
 
 Open **Settings > API Keys > Agents** and scroll to the **Control Key** card.
 You can reveal, copy, replace, or regenerate the key. A custom
@@ -164,8 +167,7 @@ Generated commands require `--yes` for every `DELETE`, known high-impact paths,
 and operations marked `x-jarvis-dangerous`. Other mutations can run without it.
 The flag passes only the CLI gate, never server validation or safety policy.
 
-The App Command catalog is intentionally smaller than the API. Do not copy its
-generated entries into this page. Read [App Commands](app-command-reference) for
+The App Command catalog is intentionally smaller than the API. Read [App Commands](app-command-reference) for
 cross-surface actions and the [CLI Reference](cli-reference) for target,
 output, safety-flag, and cache details.
 
@@ -215,6 +217,7 @@ status and content type before interpreting the body.
 | `409` | The request conflicts with current runtime state | Read current state, resolve the conflict, then decide whether to retry |
 | `410` | A pending config change expired, was consumed, or is unknown | Create a new pending change and review it again |
 | `422` | Query or body fields failed schema validation | Read the validation details and correct types, required fields, or allowed values |
+| `429` | Too many different wrong keys within a minute | Wait a minute, then use the current key |
 | `500` | Storage or an internal operation failed | Preserve non-secret diagnostics and check local app health before retrying |
 | `503` | Dodaios is warming up or the requested subsystem or host capability is unavailable | Wait briefly for startup, then inspect the feature's readiness |
 
@@ -249,10 +252,6 @@ be interpreted from that route's schema.
 6. Dodaios returns the real route result. If a preferred provider or local
    capability is unavailable, the feature either follows its configured
    fallback path or reports that limitation; the API does not invent success.
-
-The [Architecture Reference](architecture) explains how the web layer reaches
-the lower feature layers without making HTTP transport itself the source of
-business logic.
 
 ## Check That It Works
 

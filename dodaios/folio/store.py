@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.core.redact import redact_secrets
+
 DB_NAME: Final[str] = "folio.db"
 
 PROPOSAL_OPEN: Final[tuple[str, ...]] = ("proposed", "queued", "running", "review")
@@ -1087,7 +1089,14 @@ class FolioStore:
             self._conn.execute(
                 "UPDATE runs SET state = ?, stage = ?, data = ?, note = ?, updated_ms = ?"
                 " WHERE id = ?",
-                (run.state, run.stage, json.dumps(run.data), run.note, run.updated_ms, run.id),
+                (
+                    run.state,
+                    run.stage,
+                    json.dumps(run.data),
+                    redact_secrets(run.note),
+                    run.updated_ms,
+                    run.id,
+                ),
             )
             self._conn.commit()
         return run
@@ -1108,7 +1117,7 @@ class FolioStore:
         with self._lock:
             self._conn.execute(
                 "INSERT INTO journal (run, ts_ms, kind, text) VALUES (?, ?, ?, ?)",
-                (run_id, now_ms(), kind, text.strip()[:1200]),
+                (run_id, now_ms(), kind, redact_secrets(text.strip())[:1200]),
             )
             self._conn.commit()
 

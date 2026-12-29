@@ -130,7 +130,8 @@ class TurnOverride:
     ``allow_force_spawn``
         Whether the deterministic force-spawn heuristic may hand the turn to
         a background worker. A chat that IS the worker in its folder says no;
-        an explicit "spawn an agent for this" still spawns either way.
+        the person's own "spawn an agent for this" still spawns either way, except
+        in a team agent's chat and in Plan mode.
     ``system_extra``
         A per-turn addendum to the system prompt, appended after the
         manager's own ``_system_prompt_extra``. Empty leaves the prompt

@@ -11,7 +11,7 @@
 - Access: Dodaios sells no model access. It starts each CLI's official binary with the plan, API key, or local model you already have, and you sign in to each CLI yourself. Each provider's terms apply.
 - Stays on your computer: chats, memory, docs, decks, sheets, whiteboards, run records, and settings.
 - Leaves your computer: cloud models, remote transcription, and connected CLIs receive the context needed for their part of a request. Optional Google, Slack, and Figma sign-ins use the project's OAuth token service. Fully offline inference works with a downloaded Ollama model and local speech recognition.
-- Permissions: versions up to 7.4.0 start new chats in Bypass permissions, where almost nothing waits for approval. Later versions start them in Ask before acting. Voice and background work use Bypass permissions by default, and coding threads the assistant opens run with full access until you lower it in the thread.
+- Permissions: versions up to 7.4.0 start new chats in Bypass permissions, where almost nothing waits for approval. Later versions start them in Ask before acting. Voice and background work use Bypass permissions by default, and a coding thread the assistant opens runs in the default mode of that coding agent's own settings.
 - Known limits: the Windows installers are not code-signed, so SmartScreen warns on first launch. macOS and Linux have fewer recorded live checks than Windows 11. Recall over long conversations relies on summaries and can miss older wording.
 
 Install on macOS or Linux:

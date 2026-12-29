@@ -46,7 +46,11 @@ Flow:
 
 Transport rule: HTTPS anywhere; plain HTTP only from a private (LAN) or
 loopback address. From a public address over plain HTTP, pairing and every
-phone route answer 403.
+phone route answer 403, also behind a proxy that names its client
+(`X-Forwarded-For`, `X-Real-IP`, `Forwarded`). Such a proxy that serves HTTPS must say
+so with `X-Forwarded-Proto: https` or `Forwarded: proto=https`. A proxy that adds no
+header cannot be told from a phone in the network: put TLS in front of it. An address of
+`100.64.0.0/10` (providers and private VPNs) is no private one here: use HTTPS there.
 
 ### Reaching the computer from the phone
 

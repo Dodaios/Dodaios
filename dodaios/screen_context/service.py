@@ -39,7 +39,6 @@ from uuid import UUID, uuid4
 from dodaios.platform import screen_access
 from dodaios.screen_context import intent as intent_module
 from dodaios.screen_context import redaction, uitext
-from dodaios.screen_context.last_frame import LastFrameMirror, get_last_frame_mirror
 from dodaios.screen_context.models import (
     CaptureTarget,
     Degradation,
@@ -88,6 +87,25 @@ _UI_TEXT_TIMEOUT_S = 2.0
 CaptureStatus = Literal["captured", "clarify", "refused", "not_requested"]
 
 
+class _PrivacyRefusal(CaptureUnavailable):
+    """A protected window stands in the pixels a window look would use."""
+
+
+def _not_captured(verdict: IntentVerdict, exc: CaptureUnavailable) -> CaptureOutcome:
+    log.info("screen_context: capture failed — %s", exc)
+    if isinstance(exc, _PrivacyRefusal):
+        return CaptureOutcome(
+            status="refused", verdict=verdict, reason_kind="policy", message=str(exc)
+        )
+    return CaptureOutcome(
+        status="refused",
+        verdict=verdict,
+        reason_kind="technical",
+        reason_code="capture_backend_unavailable",
+        message=str(exc),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ScreenContextSettings:
     """Everything configurable, resolved once and passed in.
@@ -107,10 +125,6 @@ class ScreenContextSettings:
     max_text_chars: int = 4000
     #: Seconds an unconsumed capture stays in memory.
     ttl_s: float = 120.0
-    #: Seconds the mission deck may show the picture that was just taken. This
-    #: is a separate, user-facing copy (see ``last_frame.py``): one frame, in
-    #: memory only. ``0`` switches that preview off.
-    deck_preview_s: float = 120.0
     #: OCR is a supplement, off unless the user asks for it.
     ocr_enabled: bool = False
     #: ``[computer_use].main_monitor``-style override for the last-resort pick.
@@ -254,17 +268,11 @@ class ScreenContextService:
         permission_probe: Any | None = None,
         permission_gate: Any | None = None,
         clock: Any | None = None,
-        last_frame_mirror: LastFrameMirror | None = None,
     ) -> None:
         self._settings = settings or ScreenContextSettings()
         self._bus = None
         if bus is not None:
             self.bind_bus(bus)
-        # The deck's copy of the last picture. Injected in tests; the shared
-        # process-wide mirror otherwise. It adopts THIS service's budget so a
-        # settings change (or `0` = off) takes effect on the next capture.
-        self._last_frame = last_frame_mirror or get_last_frame_mirror()
-        self._last_frame.set_ttl(self._settings.deck_preview_s)
         # Ports are constructed lazily on first use, never at import or at
         # boot (AP-26): building a cursor backend or an accessibility source
         # costs native library loads that must not sit on the startup path.
@@ -453,6 +461,10 @@ class ScreenContextService:
         physical = [
             m for m in (monitors[1:] if len(monitors) > 1 else monitors) if isinstance(m, dict)
         ]
+        getter = getattr(self.window_probe, "visible_windows", None)
+        if not self._settings.denylist:
+            getter = None
+        before = await asyncio.to_thread(getter) if callable(getter) else None
         # One duplication per monitor, each on its own thread: the press must
         # not wait for the monitors one after another.
         grabbed = await asyncio.gather(
@@ -461,11 +473,11 @@ class ScreenContextService:
         frames = tuple(frame for frame in grabbed if frame is not None)
         if not frames:
             return None
+        # A window that closed or opened during the grab may be in the pixels.
+        after = await asyncio.to_thread(getter) if callable(getter) else None
         visible = None
-        getter = getattr(self.window_probe, "visible_windows", None)
-        if self._settings.denylist and callable(getter):
-            found = await asyncio.to_thread(getter)
-            visible = tuple(found) if found is not None else None
+        if before is not None and after is not None:
+            visible = tuple(dict.fromkeys((*before, *after)))
         log.info(
             "screen_context: froze %d of %d monitor(s) in %.0f ms",
             len(frames),
@@ -743,14 +755,7 @@ class ScreenContextService:
                     gate=self._permission_gate,
                 )
             except CaptureUnavailable as exc:
-                log.info("screen_context: capture failed — %s", exc)
-                return CaptureOutcome(
-                    status="refused",
-                    verdict=verdict,
-                    reason_kind="technical",
-                    reason_code="capture_backend_unavailable",
-                    message=str(exc),
-                )
+                return _not_captured(verdict, exc)
             except screen_access.ScreenCaptureRefused as exc:
                 log.info("screen_context: capture refused — %s", exc.reason or "permission")
                 return CaptureOutcome(
@@ -839,12 +844,6 @@ class ScreenContextService:
                         "image was discarded. Ask again to use the new settings."
                     ),
                 )
-            # Mirror BEFORE the receipt goes out: the deck fetches the picture
-            # the moment ``ScreenCaptureCompleted`` reaches it, and the bus
-            # awaits that WebSocket send — mirroring afterwards let the deck
-            # find no frame (or the previous one) for the capture it was just
-            # told about.
-            self._mirror_for_deck(context, trace_id=event_trace_id)
             await self._publish_completed(context, trace_id=event_trace_id)
             log.info("screen_context: %s", context.describe())
             return CaptureOutcome(
@@ -892,11 +891,13 @@ class ScreenContextService:
         captured, and a blank result there is refused rather than described.
         """
         handle = target.window_handle
-        if handle is None:
-            return await asyncio.to_thread(self.capturer.grab, target.bbox, window_handle=None)
-        blocked = await asyncio.to_thread(self._rect_privacy_error, target.bbox)
+        blocked = await self._window_rect_blocked(target)
         if not blocked:
-            return await asyncio.to_thread(self.capturer.grab, target.bbox, window_handle=None)
+            frame = await asyncio.to_thread(self.capturer.grab, target.bbox, window_handle=None)
+            await self._discard_if_covered(target)
+            return frame
+        if handle is None:
+            raise _PrivacyRefusal(blocked)
         size, rgb = await asyncio.to_thread(
             self.capturer.grab, target.bbox, window_handle=handle
         )
@@ -923,12 +924,10 @@ class ScreenContextService:
         from dodaios.platform.hdr_grab import grab_extended  # noqa: PLC0415
         from dodaios.platform.hdr_image import scrgb_to_srgb8  # noqa: PLC0415
 
-        rect_grab = target.window_handle is None or not await asyncio.to_thread(
-            self._rect_privacy_error, target.bbox
-        )
-        if rect_grab:
+        if not await self._window_rect_blocked(target):
             frame = await asyncio.to_thread(grab_extended, target.bbox)
             if frame is not None:
+                await self._discard_if_covered(target)
                 height, width = frame.pixels.shape[:2]
                 rgb = None
                 if derive_rgb:
@@ -950,6 +949,18 @@ class ScreenContextService:
             point=(left + width // 2, top + height // 2),
         )
         return size, rgb, MasterImage(pixels=None, icc_profile=colour.icc_profile)
+
+    async def _window_rect_blocked(self, target: CaptureTarget) -> str | None:
+        """Why the desktop under a window may not be read; other targets are checked before."""
+        if target.kind is not TargetKind.WINDOW:
+            return None
+        return await asyncio.to_thread(self._rect_privacy_error, target.bbox)
+
+    async def _discard_if_covered(self, target: CaptureTarget) -> None:
+        """A protected popup that opened at the shutter is in the pixels: drop them."""
+        blocked = await self._window_rect_blocked(target)
+        if blocked:
+            raise _PrivacyRefusal(blocked)
 
     def _rect_privacy_error(self, bbox: tuple[int, int, int, int]) -> str | None:
         """Refuse a desktop-rectangle grab a denylisted window could appear in."""
@@ -1073,7 +1084,8 @@ class ScreenContextService:
                 target.window,
                 expected_window_handle=expected_window_handle,
             ):
-                text, text_source, nodes = "", "none", ()
+                # The nodes still say where the photographed window's private fields are.
+                text, text_source = "", "none"
                 degradations.append(
                     Degradation(
                         code=DegradationCode.NO_UI_TEXT,
@@ -1085,14 +1097,22 @@ class ScreenContextService:
                     )
                 )
 
+        if not nodes and uitext.UNCHECKED not in degradations:
+            degradations.append(uitext.UNCHECKED)
+
         # -- image redaction, on the raw frame ------------------------------
         # macOS returns backing pixels for a rect measured in points, so the
         # capture can be 2x the geometry it was asked for. Deriving the scale
         # from the actual image keeps the black boxes on top of what they are
         # meant to cover instead of a quarter of it.
         scale = (raw_size[0] / target.width) if target.width else 1.0
-        regions = redaction.regions_to_redact(
-            nodes, target_bbox=target.bbox, patterns=self._patterns, scale=scale
+        # A browser's tree has thousands of nodes; matching them stays off the loop.
+        regions = await asyncio.to_thread(
+            redaction.regions_to_redact,
+            nodes,
+            target_bbox=target.bbox,
+            patterns=self._patterns,
+            scale=scale,
         )
         image, region_hits = redaction.apply_image_redactions(image, regions)
 
@@ -1141,6 +1161,8 @@ class ScreenContextService:
                 _redacted_master, master, image, (*region_hits, *ocr_region_hits)
             )
         image_bytes, encoded_size = _encode(image)
+        title, title_hits = redaction.scrub_text(target.window.title, self._patterns)
+        target = replace(target, window=replace(target.window, title=title))
 
         return ScreenContext(
             image=image_bytes,
@@ -1153,6 +1175,7 @@ class ScreenContextService:
                 region_hits,
                 ocr_region_hits,
                 text_hits,
+                title_hits,
             ),
             degradations=tuple(degradations),
             captured_at_ns=self._wall_clock(),
@@ -1305,35 +1328,10 @@ class ScreenContextService:
             return count
 
     def close(self) -> int:
-        """Reject in-flight stores and remove every pixel held by this instance.
-
-        The deck's mirror goes with it: a settings change that tightens the
-        privacy rules must not leave the previous picture on the front page.
-        """
+        """Reject in-flight stores and remove every pixel held by this instance."""
         with self._handle_lock:
             self._closed = True
-            self._last_frame.clear()
             return self.discard_all()
-
-    def _mirror_for_deck(self, context: ScreenContext, *, trace_id: UUID) -> None:
-        """Hand the finished, already-redacted picture to the deck's mirror.
-
-        Best effort and outside the capture contract: the handle above is the
-        model's copy and is unaffected. The label is the same scrubbed one the
-        receipt event carries — never a raw window title.
-        """
-        try:
-            self._last_frame.set(
-                context.image,
-                mime=context.mime,
-                width=context.size[0],
-                height=context.size[1],
-                source="screen_context",
-                target_label=_safe_target_label(context.target),
-                trace_id=str(trace_id),
-            )
-        except Exception:  # noqa: BLE001 - a preview must never fail the capture
-            log.warning("screen_context: deck preview mirror failed", exc_info=True)
 
     @property
     def held_count(self) -> int:
@@ -1596,7 +1594,6 @@ def settings_from_config(cfg: Any) -> ScreenContextSettings:
         include_default_patterns=bool(getattr(block, "include_default_patterns", True)),
         max_text_chars=int(getattr(block, "max_text_chars", 4000)),
         ttl_s=float(getattr(block, "ttl_s", 120.0)),
-        deck_preview_s=float(getattr(block, "deck_preview_s", 120.0)),
         ocr_enabled=bool(getattr(block, "ocr_enabled", False)),
         main_monitor=main_monitor,
     )

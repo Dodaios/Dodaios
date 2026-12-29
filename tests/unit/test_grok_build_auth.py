@@ -100,7 +100,7 @@ def test_version_is_probed_again_after_an_update_in_place(monkeypatch, tmp_path)
     monkeypatch.setattr(
         grok_build_auth.subprocess,
         "run",
-        lambda *_a, **_k: SimpleNamespace(stdout=next(answers), stderr=""),
+        lambda *_a, **_k: SimpleNamespace(returncode=0, stdout=next(answers), stderr=""),
     )
     service = GrokBuildAuthService()
     assert service._probe_version(str(binary)) == "grok 1.0.97"

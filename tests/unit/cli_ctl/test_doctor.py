@@ -124,3 +124,24 @@ def test_client_transport_error_carries_base_url() -> None:
         client.request("GET", "/api/tasks")
     assert ei.value.base_url == "http://test"
     assert ei.value.status_code is None
+
+
+def test_credentials_in_the_server_url_are_sent_but_never_shown(monkeypatch, caplog) -> None:
+    import logging
+
+    from dodaios.cli_ctl.client import JarvisClient
+
+    url = "http://fixture-user:fixture-pw@127.0.0.1:9"
+    sent: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers.get("authorization"))
+        return httpx.Response(200, json={})
+
+    caplog.set_level(logging.INFO)
+    client = JarvisClient(url, "jctl_k", transport=httpx.MockTransport(handler))
+    client.request("GET", "/api/tasks")
+    assert sent[0] is not None and sent[0].startswith("Basic ")  # as httpx did from the URL
+    monkeypatch.setenv("JARVISCTL_BASE_URL", url)
+    shown = caplog.text + client.base_url + doctor.unreachable_message(url)
+    assert "127.0.0.1:9" in shown and "fixture" not in shown

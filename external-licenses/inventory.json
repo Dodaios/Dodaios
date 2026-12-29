@@ -93,10 +93,10 @@
     "dodaios/skills/builtin/dodaios-doc-author/references/templates.md": "e10dde0f01d63e8091ca729ff8dbcc8fb9b90734451a2a83c1550004e03144bb",
     "dodaios/skills/builtin/skill-creator/LICENSE.txt": "bc6b3af2f331cbc7fb0da1344efb2cbe5877a31498b4d70dbc7000f3405a1362",
     "dodaios/skills/builtin/skill-creator/references/anthropic-skill-creator.md": "fa49f3c24b189723a9145a08f9807576e2357c19b43999d3677dee46fcbd7236",
-    "dodaios/skills/builtin/skill-creator/references/dodaios-schema.md": "3994f8cea6332b62852b5c9fd61d87e18e18ceff954375024e5b20d20ee69ea6",
+    "dodaios/skills/builtin/skill-creator/references/dodaios-schema.md": "06737258c0045b1a02fbde133bcad8b545f9d50d8291ca1b7c971e1c47127f53",
     "dodaios/skills/builtin/skill-creator/references/platform-notes.md": "e2c93ab9d4549277ca94ad517f4c731d004bcc9661974d78b3a96db68dc42a3b",
     "dodaios/skills/builtin/skill-creator/references/schemas.md": "8e8876180a8989b406a4d3edddf875b04cdfd5805cc8616686d552b11ce4455f",
-    "dodaios/ui/electron_runtime.py": "b237ca296dd318ee933b33b1cc64a336b6e2f7913d3ae9c30a59c29fa1e21435",
+    "dodaios/ui/electron_runtime.py": "7aa2c16c38ba64c004fd3c713500c091e14d410e3266b533fce5ef05935feff4",
     "dodaios/ui/electron_shell/package-lock.json": "fd7425ca0b95eecb4a18ac0231a8fe5577bb5a41a6b8105a25437302c3789f6d",
     "dodaios/ui/electron_shell/package.json": "a014c998a0398c126cc8df38b727d3118e5663fafe3701679c84fd2ef0b3c240",
     "dodaios/ui/pets/builtin/aurelia/acts.png": "629283f52483982809519898725b2e8a33f5320a4caed3fe050f9247a61b2ec2",
@@ -314,7 +314,7 @@
     "dodaios/ui/web/frontend/src/assets/tool-brands/stripe.svg": "130c6d957b8977f5eda2928267b9df531ca038a400a801765d263801bb1bd870",
     "dodaios/voice_engine/models.py": "9aea1fa3cf0ff682602e5bc473df574a5d3ad9c53a96b9d51dfc2171ba8258f1",
     "dodaios/voice_engine/requirements-engine.txt": "fd0416bf699b350dc1dd10a1f71fa95f60e0d89a79ca807369cd0d90568505ad",
-    "external-licenses/config.json": "1a804ddea2344bc11beac8134ddbb5e1b780a1962791d9a6bdf7ecca3d7c4b8f",
+    "external-licenses/config.json": "894edfdfa68cdda1a5b01693bba948b7628eeb54ac193b2d0de12d69d6de5d4d",
     "external-licenses/sources/CC-BY-4.0.txt": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744",
     "external-licenses/sources/CC-BY-NC-SA-4.0.txt": "600ca4e25fe11762b75a97e714707fab48bb778374e92d24c6ca068791661c11",
     "external-licenses/sources/CC0-1.0.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
@@ -338,7 +338,9 @@
     "external-licenses/sources/saxes.txt": "0fac2374380621b22e6b50451057721a9c52935b02d16d106a9f04897f061d0e",
     "external-licenses/sources/strictdom.txt": "2c0cd14e6202a458ca4831c68bbd5c6f22458fb95e9edce3c48a25db8cbb9273",
     "external-licenses/sources/uri.txt": "c03c6bc1445ed4283d9334d648cb8de3baa3c66da1aeb786a33fbe9ef5cda235",
+    "install/requirements-bootstrap.txt": "5f9a7d1662bb98edf0850884ede2020cefe2bc943cedae31ccefd38e6d19b57f",
     "pyproject.toml": "599db64748c92040ac72a3b65c11813bd0f9cbee7c5b09657243f08d8be7438b",
+    "requirements-full.txt": "0f3c413bb2892d4ece1af670b4edbacc00ac026e4e5c22f8642861615a53dabf",
     "requirements.in": "b1a480d1748ba7638e36c02d79d4ec20440884933a9120c0e27d25ee3329097a",
     "requirements.txt": "353c0454f18302f6e32f8c4e1bf6460f9a1ec25c20e074f3be704aadc9944475",
     "scripts/bench/data/dictation_synthetic_1.wav": "2aacf47e71051dc73258646427cd66b6c3537d0c1c1bfce57e3d65be57fbf239",
@@ -346,6 +348,7 @@
     "scripts/bench/data/dictation_synthetic_3.wav": "5fbfba8a4558a20fd9c1bbdb0945700eab5d4a7b16ee7b411b2c0a5ed6721c70",
     "scripts/ci/requirements-build.txt": "24eec00b2fa33f6f85f84ba6fd890a1c7fd3dd240cfaf04bc775e318cb07d41d",
     "scripts/ci/requirements-desktop-uv.txt": "1769ce960a2de68b938b454aea54db18682e6ed437636e4f229e85b40b027d59",
+    "scripts/ci/requirements-playwright.txt": "44bc35ec29f2a89893df02d1f301844e9fc80dd6311d4fd81750dee5e2ccc52d",
     "scripts/figures/sources/kaykit-adventurers.json": "03f8e8644b474fd87413249042aa5f99495d7e5ba3570c78bdc40415264d225a",
     "sdk/LICENSE": "e591401d6bdba6400e2987c275a07a84d1e484fcb4b1556f43e1e7ac4f36cf2d",
     "sdk/examples/hello_tts/pyproject.toml": "5bd51d4917d446197f08dffa6dc4cc24b640191616e9c2805bf32d3a98e9f29b",
@@ -504,7 +507,7 @@
     "unreal/FjordWorks/SourceArt/Terrain/Scans/shrub_02/textures/shrub_02_diff_1k.jpg": "9956eff294034d70516d867e9668428a23d782feb3d4c34061dce5e44bacd5a8",
     "unreal/FjordWorks/SourceArt/Terrain/Scans/shrub_02/textures/shrub_02_nor_gl_1k.jpg": "54c24e433365d5410223b7ebd2b33042b80831f80976e10768114db5ef6911d7",
     "unreal/FjordWorks/SourceArt/Terrain/T_Bathymetry.png": "691394bc9363c86e3bce849b6a678b1568d8f0be196ef212369f08854069da06",
-    "uv.lock": "1c0fc74a21d9c6910bcf6e767f0c58e5da19df099cd3e3fd2063567102540e1f"
+    "uv.lock": "90409ead7e1b627ac2daff6a76c017f6bda4065086e876a3e2d12389e2fa1c98"
   },
   "manual_review": {
     "canopy": "Check the separate native game, engine runtime, embedded browser, monitor fonts and studio assets for each platform before distributing a Canopy release.",
@@ -10063,6 +10066,7 @@
       },
       "license": "PSF-2.0",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "4708045e2d7a6c6bdf8aafa8ed39649eaf926a4543b54560659129e3365953c4",
@@ -10086,6 +10090,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "66d2759d1921838256a05a3f80ad7e724936f083e35be5abb5e16eed6be6dc54",
@@ -10122,6 +10127,7 @@
       },
       "license": "Apache-2.0 AND MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "efc21a454892828368b11c2c780de0ff8bc991f73f6b99c6b66e56205470929b",
@@ -10168,6 +10174,7 @@
       "license": "Apache 2.0",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e",
@@ -10179,6 +10186,7 @@
       },
       "license": "MIT License",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] aiosqlite>=0.21"
@@ -10203,6 +10211,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10226,6 +10235,7 @@
       },
       "license": "MIT License",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10262,6 +10272,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "pyproject.toml [base] anthropic>=0.96"
       ],
@@ -10299,6 +10310,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] anyio>=4.14.2"
@@ -10334,6 +10346,7 @@
       },
       "license": "EPL-2.0 OR GPL-2.0-or-later",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] asyncssh[bcrypt]>=2.24.0"
@@ -10348,6 +10361,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10360,6 +10374,7 @@
       },
       "license": "PSF-2.0",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] audioop-lts; python_version>='3.13'"
@@ -10375,6 +10390,7 @@
       "license": "BSD-3-Clause",
       "risk": "Review FFmpeg and codec build terms separately.",
       "scopes": [
+        "requirements-full.txt",
         "requirements.in",
         "requirements.txt",
         "uv.lock",
@@ -10394,6 +10410,7 @@
       "license": "BSD-3-Clause",
       "risk": "Review FFmpeg and codec build terms separately.",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "pyproject.toml [base] av>=14; sys_platform != 'win32' or platform_machine != 'ARM64'",
         "pyproject.toml [desktop] av>=14; sys_platform != 'win32' or platform_machine != 'ARM64'"
@@ -10418,6 +10435,7 @@
       },
       "license": "MIT License",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10430,6 +10448,7 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10454,6 +10473,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "045684fbd2764eac9cdeb824861d1551d113e8b683d8d26e296898d3dd99a12e",
@@ -10536,6 +10556,7 @@
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10549,6 +10570,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10572,6 +10594,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] charset-normalizer>=3.4"
@@ -10633,6 +10656,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "pyproject.toml [base] click>=8.1"
       ],
@@ -10669,6 +10693,7 @@
       "identified": "MIT",
       "license": "UNKNOWN",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "cbad189de20d202a7d621956b0fc38049e13c9bf7ca2923441eff725cd121aa1",
@@ -10682,6 +10707,7 @@
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10694,6 +10720,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10706,6 +10733,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] comtypes>=1.2; sys_platform == 'win32'"
       ],
@@ -10741,6 +10769,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "pyproject.toml [base] croniter>=6.0"
       ],
@@ -10757,6 +10786,7 @@
       "scopes": [
         "canopy/requirements-qa.txt",
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "dodaios/assets/browser/pyproject.toml [base] cryptography>=50.0.2",
@@ -10771,6 +10801,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "49f96e861b57301f0b76a082109bde2cac8204a6b4fedc870883008271e82251",
@@ -10793,6 +10824,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.in",
         "requirements.txt",
         "uv.lock",
@@ -10808,6 +10840,7 @@
       },
       "license": "MIT License",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [channels] discord.py>=2,<3"
       ],
@@ -10821,6 +10854,7 @@
       "license": "Apache License, Version 2.0",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10833,6 +10867,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10846,6 +10881,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10869,6 +10905,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "2c140e01ac8437758fa23fe5c871397412461f42d421aa20241dc8fe8cfccbc9",
@@ -10892,6 +10929,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "pyproject.toml [base] fastapi>=0.115"
       ],
@@ -10927,6 +10965,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [local-voice] faster-whisper>=1.0; (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or python_version < '3.14')"
       ],
@@ -10952,6 +10991,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] filelock>=4.3.0"
@@ -10966,6 +11006,7 @@
       "license": "Apache 2.0",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -10979,6 +11020,7 @@
       "license": "Apache-2.0",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "0c18a16eab41e82c295618a77502e17b195883241c563b00f0aa5106fc4eaa0d",
@@ -10990,6 +11032,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "02e0b71817df9b2169dc30a16832045764def1191b43dcff5bb85bdee212d2a1",
@@ -11013,6 +11056,7 @@
       },
       "license": "BSD License",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11026,6 +11070,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] gitpython>=3.2.1"
@@ -11039,6 +11084,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] global-hotkeys>=0.1.7; sys_platform == 'win32'"
       ],
@@ -11117,6 +11163,7 @@
       },
       "license": "Apache 2.0",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt"
       ],
       "sha256": "eada68dfd52b3b81191827601e2a0c3fa12540c818534b630ddc5355769c3995",
@@ -11140,6 +11187,7 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "pyproject.toml [base] google-genai>=1.0"
       ],
@@ -11181,6 +11229,18 @@
       "sha256": "49ddacd36af37735fab103846f4ee4d18a492dde72730d1699c0c8ebe30d9f18",
       "url": "https://files.pythonhosted.org/packages/de/30/1f42b88dc587b5899ee50616ad56ee40cafaf225df4fb829f10183c62a5c/greenlet-3.5.5-cp312-cp312-win_amd64.whl"
     },
+    "pypi:greenlet@3.5.6": {
+      "documents": {
+        "greenlet-3.5.6.dist-info/licenses/LICENSE": "59ad4ba5843c9f27d2d5e294db942e7ad2cac7c53370b78df24ddc97af092521",
+        "greenlet-3.5.6.dist-info/licenses/LICENSE.PSF": "e5ff3c23c110e494cd7d736c10fd96d462457bafeca310840db6527298c7d46b"
+      },
+      "license": "MIT AND PSF-2.0",
+      "scopes": [
+        "scripts/ci/requirements-playwright.txt"
+      ],
+      "sha256": "7ac4abb3877c43af320392c664774eef6fa2cc063c79a55fc02d844a3cbe7395",
+      "url": "https://files.pythonhosted.org/packages/c3/71/d79f1791f824f8ff15c2978746640467ae932a2365e0201069f7f272395f/greenlet-3.5.6-cp312-cp312-win_amd64.whl"
+    },
     "pypi:groq@1.0.0": {
       "documents": {
         "groq-1.0.0.dist-info/licenses/LICENSE": "e5a79f7a50ed14c045a13e4e1f60b9328f11b4e4e4543fd282022cd2ded45045"
@@ -11200,6 +11260,7 @@
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11212,6 +11273,7 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "f7b3002f95d1c13e24bcb4537baa8f0eb3838957067c91bb4959bc004a6435f5",
@@ -11247,6 +11309,7 @@
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11270,6 +11333,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11306,6 +11370,7 @@
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] httpx>=0.27"
@@ -11319,6 +11384,7 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "64340de934b9ce37857ef85a82de72f5629e8a270f9119eabb12bf495eb53c22",
@@ -11341,6 +11407,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11365,6 +11432,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11410,6 +11478,7 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11444,6 +11513,7 @@
       },
       "license": "MIT License",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11456,6 +11526,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11468,6 +11539,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11483,6 +11555,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] jedi>=0.19"
@@ -11496,6 +11569,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11509,6 +11583,7 @@
       "license": "BSD License",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] jinja2>=3.1"
@@ -11534,6 +11609,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt"
       ],
       "sha256": "1878349266f8ee36ecb1375cc5ba2f115f35fd9f0a1a4119e725e379126647f7",
@@ -11546,6 +11622,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11559,6 +11636,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] jsonschema>=4.23"
@@ -11572,6 +11650,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "8e9c2422f1217e0bd84489b9ecd361027cc78415828f4fe4f88dd4acd587947b",
@@ -11583,6 +11662,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] keyring>=25.5"
@@ -11607,6 +11687,7 @@
       },
       "license": "MIT License",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] loguru>=0.7"
@@ -11621,6 +11702,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11659,6 +11741,7 @@
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11683,6 +11766,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "pyproject.toml [base] markdown>=3.5"
       ],
@@ -11707,6 +11791,7 @@
       "license": "BSD-3-Clause",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11730,6 +11815,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] mcp>=1.30.0,<2"
@@ -11757,6 +11843,7 @@
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11769,6 +11856,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11782,6 +11870,7 @@
       "license": "GPLv3+",
       "risk": "GPL-3.0-or-later, Al Sweigart. Standard GPL text supplied separately.",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "2c62fb8885062b8e520a3cce0a297c657adcc08c60952eb05bc8256ef6f7f6e7",
@@ -11794,6 +11883,7 @@
       "license": "BSD",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -11806,6 +11896,7 @@
       },
       "license": "MIT License",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] mss>=10.0"
       ],
@@ -11819,6 +11910,7 @@
       "license": "Apache License 2.0",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "7bf6478188f4e47bf5686e8a33da4ae28bf43b1b2528d9ee144d28492bfac60b",
@@ -11878,6 +11970,7 @@
       },
       "license": "LGPL",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] num2words>=0.5.13"
@@ -11895,6 +11988,7 @@
       "license": "BSD License",
       "scopes": [
         "canopy/requirements-win64.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] numpy>=1.26,<2.2; python_version < '3.14' and (sys_platform != 'win32' or platform_machine != 'ARM64')",
@@ -11912,6 +12006,7 @@
       },
       "license": "BSD License",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] numpy>=1.26,<2.2; python_version < '3.14' and (sys_platform != 'win32' or platform_machine != 'ARM64')",
@@ -12018,6 +12113,7 @@
       },
       "license": "MIT License",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] onnxruntime>=1.17,<1.24; sys_platform == 'darwin' and python_version < '3.14' and platform_machine == 'arm64'",
@@ -12033,6 +12129,7 @@
       },
       "license": "MIT License",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] onnxruntime>=1.17,<1.24; sys_platform == 'darwin' and python_version < '3.14' and platform_machine == 'arm64'",
@@ -12099,6 +12196,7 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "pyproject.toml [base] openai>=1.30,<3"
       ],
@@ -12128,6 +12226,7 @@
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] opentelemetry-api>=1.45.1,<1.46"
@@ -12143,6 +12242,8 @@
       },
       "license": "Apache-2.0 OR BSD-2-Clause",
       "scopes": [
+        "install/requirements-bootstrap.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] packaging>=24.0"
@@ -12196,6 +12297,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -12254,6 +12356,7 @@
       "license": "MIT-CMU",
       "scopes": [
         "canopy/requirements-win64.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] pillow>=13.0.0"
@@ -12314,12 +12417,65 @@
       "sha256": "71138adf1f4ca900cdb7d289c21b7494329f2332b6d85f0e1c42108c0384ed3e",
       "url": "https://files.pythonhosted.org/packages/f3/6e/1736e5b4ae2b778ef2f81c47d797de9f891d4d8acb047a24ca37a60294dd/pip-26.2.1-py3-none-any.whl"
     },
+    "pypi:pip@26.3.1": {
+      "documents": {
+        "pip-26.3.1.dist-info/licenses/AUTHORS.txt": "f8998e1ed3151771c2fbc899ccf0e18b0817d425dff4983eb0fede4e48db47e4",
+        "pip-26.3.1.dist-info/licenses/LICENSE.txt": "634300a669d49aeae65b12c6c48c924c51a4cdf3d1ff086dc3456dc8bcaa2104",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/cachecontrol/LICENSE.txt": "86eeee87be2a43f3ff1f56496f451f69243926f025fedbb033666c304c4c161b",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/certifi/LICENSE": "e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/distlib/LICENSE.txt": "808e10c8a6ab8deb149ff9b3fb19f447a808094606d712a9ca57fead3552599d",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/distro/LICENSE": "a8ad31b1c3f40dca5a84119351b8fa8ddc868edd77fad8a8ebf6d8f2d16fa4ae",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/idna/LICENSE.md": "1a9a4f0e3d479a27240ddd59a9137a66ab4a0f9dfdc8ca6188cc0bfd85187f04",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/msgpack/COPYING": "9e98249234446e96ab6cd2ac59cbb2f7bfcb15a8e21a00548e1e14da939b6927",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/packaging/LICENSE": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/packaging/LICENSE.APACHE": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/packaging/LICENSE.BSD": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/pkg_resources/LICENSE": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/platformdirs/LICENSE": "29e0fd62e929850e86eb28c3fdccf0cefdf4fa94879011cffb3d0d4bed6d4db6",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/pygments/LICENSE": "a9d66f1d526df02e29dce73436d34e56e8632f46c275bbdffc70569e882f9f17",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/pyproject_hooks/LICENSE": "1b22b049b5267d6dfc23a67bf4a84d8ec04b9fdfb1a51d360e42b4342c8b4154",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/requests/LICENSE": "81932e77fef4cec306da54caf7d4d221dfd0f6fb6da214c712e36cb95ac47906",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/resolvelib/LICENSE": "f388fd38cad13112c1dc0f669bbe80e7f84541edbafb72f3030d2ca7642c3c9d",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/rich/LICENSE": "deed7c17a4318158190a3ea239cc879a5a50271cebb98ae7025f48fbe58dca15",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/tomli/LICENSE": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/tomli_w/LICENSE": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/truststore/LICENSE": "33be7b7e8fa4fd19b1760e1a8ed8a668bdab852c91b692dd41424bcb725a9fca",
+        "pip-26.3.1.dist-info/licenses/src/pip/_vendor/urllib3/LICENSE.txt": "130e3a64d5fdd5d096a752694634a7d9df284469de86e5732100268041e3d686",
+        "pip/_vendor/cachecontrol/LICENSE.txt": "86eeee87be2a43f3ff1f56496f451f69243926f025fedbb033666c304c4c161b",
+        "pip/_vendor/certifi/LICENSE": "e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7",
+        "pip/_vendor/distlib/LICENSE.txt": "808e10c8a6ab8deb149ff9b3fb19f447a808094606d712a9ca57fead3552599d",
+        "pip/_vendor/distro/LICENSE": "a8ad31b1c3f40dca5a84119351b8fa8ddc868edd77fad8a8ebf6d8f2d16fa4ae",
+        "pip/_vendor/idna/LICENSE.md": "1a9a4f0e3d479a27240ddd59a9137a66ab4a0f9dfdc8ca6188cc0bfd85187f04",
+        "pip/_vendor/msgpack/COPYING": "9e98249234446e96ab6cd2ac59cbb2f7bfcb15a8e21a00548e1e14da939b6927",
+        "pip/_vendor/packaging/LICENSE": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48",
+        "pip/_vendor/packaging/LICENSE.APACHE": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec",
+        "pip/_vendor/packaging/LICENSE.BSD": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5",
+        "pip/_vendor/pkg_resources/LICENSE": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741",
+        "pip/_vendor/platformdirs/LICENSE": "29e0fd62e929850e86eb28c3fdccf0cefdf4fa94879011cffb3d0d4bed6d4db6",
+        "pip/_vendor/pygments/LICENSE": "a9d66f1d526df02e29dce73436d34e56e8632f46c275bbdffc70569e882f9f17",
+        "pip/_vendor/pyproject_hooks/LICENSE": "1b22b049b5267d6dfc23a67bf4a84d8ec04b9fdfb1a51d360e42b4342c8b4154",
+        "pip/_vendor/requests/LICENSE": "81932e77fef4cec306da54caf7d4d221dfd0f6fb6da214c712e36cb95ac47906",
+        "pip/_vendor/resolvelib/LICENSE": "f388fd38cad13112c1dc0f669bbe80e7f84541edbafb72f3030d2ca7642c3c9d",
+        "pip/_vendor/rich/LICENSE": "deed7c17a4318158190a3ea239cc879a5a50271cebb98ae7025f48fbe58dca15",
+        "pip/_vendor/tomli/LICENSE": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe",
+        "pip/_vendor/tomli_w/LICENSE": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe",
+        "pip/_vendor/truststore/LICENSE": "33be7b7e8fa4fd19b1760e1a8ed8a668bdab852c91b692dd41424bcb725a9fca",
+        "pip/_vendor/urllib3/LICENSE.txt": "130e3a64d5fdd5d096a752694634a7d9df284469de86e5732100268041e3d686"
+      },
+      "license": "MIT",
+      "scopes": [
+        "install/requirements-bootstrap.txt"
+      ],
+      "sha256": "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb",
+      "url": "https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/pip-26.3.1-py3-none-any.whl"
+    },
     "pypi:platformdirs@4.10.0": {
       "documents": {
         "platformdirs-4.10.0.dist-info/licenses/LICENSE": "29e0fd62e929850e86eb28c3fdccf0cefdf4fa94879011cffb3d0d4bed6d4db6"
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] platformdirs>=4"
@@ -12339,6 +12495,7 @@
       "scopes": [
         "dodaios/assets/browser/requirements.in",
         "dodaios/assets/browser/requirements.lock",
+        "scripts/ci/requirements-playwright.txt",
         "dodaios/assets/browser/pyproject.toml [base] playwright==1.62.0"
       ],
       "sha256": "92c0d98ed04eb35af557b709875edba415b1f548bdb22ddb5bb3e1e6c835c2f1",
@@ -12407,6 +12564,7 @@
       },
       "license": "MIT License",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -12433,6 +12591,7 @@
       "license": "Apache-2.0",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "be1ddfcbb376e3de5d2e2db1d58d6d67463e6b4f9f040c000de8e300295465fe",
@@ -12467,6 +12626,7 @@
       },
       "license": "3-Clause BSD License",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt"
       ],
       "sha256": "4bc97768d8fe4ad6743c8a19403e314511ed9f6d13205b687e52421c023ac1b9",
@@ -12490,6 +12650,7 @@
       "license": "MIT",
       "risk": "Metadata says MIT. Source and upstream text say BSD. Confirm terms.",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "ccb3751f529c047e2d8a58440d86b205303cf0fe8146f784d1cbcd94f0a28010",
@@ -12502,6 +12663,7 @@
       "license": "BSD-3-Clause",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] psutil>=6.1"
@@ -12515,6 +12677,7 @@
       },
       "license": "ISC License (ISCL)",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] ptyprocess>=0.7; sys_platform != 'win32'"
       ],
@@ -12528,6 +12691,7 @@
       "license": "BSD",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -12541,6 +12705,7 @@
       "license": "BSD-2-Clause",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -12554,6 +12719,7 @@
       },
       "license": "BSD",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] pyautogui>=0.9.54"
       ],
@@ -12567,6 +12733,7 @@
       "identified": "MIT",
       "license": "UNKNOWN",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] pycaw>=20240210; sys_platform == 'win32'"
       ],
@@ -12580,6 +12747,7 @@
       "license": "BSD-3-Clause",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -12592,6 +12760,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -12616,6 +12785,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -12639,6 +12809,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] pydantic>=2.9,<3.0"
@@ -12665,7 +12836,8 @@
       },
       "license": "MIT",
       "scopes": [
-        "dodaios/assets/browser/requirements.lock"
+        "dodaios/assets/browser/requirements.lock",
+        "scripts/ci/requirements-playwright.txt"
       ],
       "sha256": "af2f8fede4171ef667dfded53f96e2ed0d6e6bd7ee3bb46437f77e3b57689228",
       "url": "https://files.pythonhosted.org/packages/a0/c4/b4d4827c93ef43c01f599ef31453ccc1c132b353284fc6c87d535c233129/pyee-13.0.1-py3-none-any.whl"
@@ -12676,6 +12848,7 @@
       },
       "license": "BSD",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "17894355e7d2b305cd832d717708384017c1698a90ce24f6f7fbf0242dd0a688",
@@ -12688,6 +12861,7 @@
       },
       "license": "BSD-2-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -12750,6 +12924,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] pyjwt>=2.14.0"
@@ -12765,6 +12940,7 @@
       "license": "GNU General Public License v3 or later (GPLv3+)",
       "risk": "GPL classifier conflicts with BSD license file. Confirm terms.",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "5de8ec19bca2ca7e6c09d39c817c83f17c75cee80275235f43a9931db699f73b",
@@ -12788,6 +12964,7 @@
       },
       "license": "LGPLv3",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] pynput>=1.7; sys_platform == 'darwin' or sys_platform == 'win32'",
         "pyproject.toml [desktop-linux] pynput>=1.7; sys_platform == 'linux'"
@@ -12813,6 +12990,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop-macos] pyobjc-core>=10,<13; sys_platform == 'darwin'"
       ],
@@ -12837,6 +13015,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop-macos] pyobjc-framework-Accessibility>=10,<13; sys_platform == 'darwin'"
       ],
@@ -12931,6 +13110,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop-macos] pyobjc-framework-ApplicationServices>=10,<13; sys_platform == 'darwin'"
       ],
@@ -13022,6 +13202,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop-macos] pyobjc-framework-AVFoundation>=10,<13; sys_platform == 'darwin'"
       ],
@@ -13182,6 +13363,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "dc6da84f4fc62cc25463bbb85e77a57b8d5ac6caf9a60702daf2edb601332f15",
@@ -13260,6 +13442,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "214ce41d1ac3743377f607326d3ff70494dd6f75b2c575fe9c99d3890c545dee",
@@ -13340,6 +13523,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "fd0e25bc704dd91882bc29d682880c42f712b39bdfe3d3168780d24a9d9eaf26",
@@ -13430,6 +13614,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "02a448675d28005fdb88fb3c585572b02871e9e5d4d08f88334ec937ea5de6e7",
@@ -14297,6 +14482,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop-macos] pyobjc-framework-Quartz>=10,<13; sys_platform == 'darwin'"
       ],
@@ -14376,6 +14562,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop-macos] pyobjc-framework-ScreenCaptureKit>=10,<13; sys_platform == 'darwin'"
       ],
@@ -14446,6 +14633,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "990013baba29d6f985d8950b23701129b2597b3d16f628b785fe97596d8a8de3",
@@ -14670,6 +14858,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "ea08413ad895a7dfea13670e26548bcf5b00154084cdfb5d8f96603320e77cf3",
@@ -14760,6 +14949,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "af5c4ccdf03845adac082823a3b4341b5b2fe62d2d664550afa705b5286a06fc",
@@ -14816,6 +15006,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] pypdf>=7.2.0"
@@ -14830,6 +15021,7 @@
       },
       "license": "BSD",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "299403e9ff44581cb9ba2ffeed69c7aa96a008622ad0c46cb575ca75b5b84273",
@@ -14839,6 +15031,7 @@
       "documents": {},
       "license": "UNKNOWN",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "67adf399debc1d5d14dffc1ab5acacb800da569754fafdc576b2a039485aa775",
@@ -14851,6 +15044,7 @@
       },
       "license": "BSD",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "f65155f6df9b929b67caffbd57c0947c5ae5449d3b580d178074bffb47a09b78",
@@ -14863,6 +15057,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "cf1662710f1b46aa5ff229ee23f367da9e20af4a78e6e365bee973cad0ead4be",
@@ -14874,11 +15069,24 @@
       },
       "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] pyside6-addons>=6.7; sys_platform != 'linux' or platform_machine != 'aarch64'"
       ],
       "sha256": "f449ea4431da20e7b86752cca8d166f93434516fe417f981c27e5f8e1b554407",
       "url": "https://files.pythonhosted.org/packages/fb/c1/08bf6594101b42fc88834009f1dac59a983c5b6805c62c5081f077d09b4a/pyside6_addons-6.11.2-cp310-abi3-win_amd64.whl"
+    },
+    "pypi:pyside6-addons@6.9.3": {
+      "documents": {
+        "pyside6_addons-6.9.3.dist-info/licenses/LicenseRef-Qt-Commercial.txt": "9b1f50aae6267f9d5e0ceb6775ee86450262c25ec7c0573e151fe5d3f18a4700"
+      },
+      "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "scopes": [
+        "requirements-full.txt",
+        "pyproject.toml [desktop] pyside6-addons>=6.7; sys_platform != 'linux' or platform_machine != 'aarch64'"
+      ],
+      "sha256": "0aece2a81ccf16ef9b750b09601b6876aa116bbc700e848ce82df42906f04c5c",
+      "url": "https://files.pythonhosted.org/packages/d7/fb/849599666942ce35e9f250bce1abc7b1248eccdcbe8b3fe697a0f98a1326/pyside6_addons-6.9.3-cp39-abi3-win_amd64.whl"
     },
     "pypi:pyside6-essentials@6.11.2": {
       "documents": {
@@ -14886,11 +15094,24 @@
       },
       "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] pyside6-essentials>=6.7; sys_platform != 'linux' or platform_machine != 'aarch64'"
       ],
       "sha256": "c8a29def77032773a30879f7f24415b5395ad08592d147c170824ef4c735dfc1",
       "url": "https://files.pythonhosted.org/packages/dc/09/d2662684aee4d3f027ff9b1e965f22301bc28ffc5b7f167658508e4475dc/pyside6_essentials-6.11.2-cp310-abi3-win_amd64.whl"
+    },
+    "pypi:pyside6-essentials@6.9.3": {
+      "documents": {
+        "pyside6_essentials-6.9.3.dist-info/licenses/LicenseRef-Qt-Commercial.txt": "9b1f50aae6267f9d5e0ceb6775ee86450262c25ec7c0573e151fe5d3f18a4700"
+      },
+      "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "scopes": [
+        "requirements-full.txt",
+        "pyproject.toml [desktop] pyside6-essentials>=6.7; sys_platform != 'linux' or platform_machine != 'aarch64'"
+      ],
+      "sha256": "21f98077c135864473089e59a6a0bd828e64c6644b3dd7267b102da4a2ee8f21",
+      "url": "https://files.pythonhosted.org/packages/a0/52/b558c79bc32310361a37d1e894c2251a3557daec380be5f6d2a9223e8ef3/pyside6_essentials-6.9.3-cp39-abi3-win_amd64.whl"
     },
     "pypi:pystray@0.19.5": {
       "documents": {
@@ -14899,6 +15120,7 @@
       },
       "license": "LGPLv3",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] pystray>=0.19"
       ],
@@ -14950,6 +15172,7 @@
       "license": "Dual License",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -14974,6 +15197,7 @@
       "license": "BSD-3-Clause",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -14988,6 +15212,7 @@
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15002,6 +15227,7 @@
       },
       "license": "LGPL-3.0-only",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] python-telegram-bot>=22,<23"
@@ -15015,6 +15241,7 @@
       },
       "license": "LGPLv2+",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "c3534038d42e0df2f1392a1b30a15a4ff5fdc2b86cfa94f072bf11b10a164398",
@@ -15027,6 +15254,7 @@
       "license": "GPLv2",
       "risk": "GPLv2 metadata. Some source headers permit later versions. Verify all files.",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "dc4245f3ae4aa5949c1d112ee4723901ade37a96721ba9645f2bfa56e5b383f8",
@@ -15039,6 +15267,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "698dd88edc198819ad63b624a6ebe76208c7b46e4fe13626f65e484f0358d6ba",
@@ -15051,6 +15280,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "243318b7736698066c5f362ec5c2b6434ecf4297c3c8e7caa8abfe6af4cac71b",
@@ -15062,6 +15292,7 @@
       },
       "license": "BSD License",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] pywebview>=5.3"
       ],
@@ -15074,6 +15305,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15101,6 +15333,7 @@
       "license": "PSF",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [desktop] pywin32>=308; sys_platform == 'win32'"
@@ -15114,6 +15347,7 @@
       },
       "license": "BSD 3-clause",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] pywinauto>=0.6.9; sys_platform == 'win32'"
       ],
@@ -15126,6 +15360,7 @@
       },
       "license": "MIT License",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] pywinpty>=2.0; sys_platform == 'win32'"
       ],
@@ -15139,6 +15374,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] pyyaml>=6.0"
@@ -15153,6 +15389,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "72095afe13673e017946cc258b8d5da43314197b741ed2890e563cf384b51aa1",
@@ -15188,6 +15425,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15236,6 +15474,7 @@
       "license": "Apache-2.0",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15261,6 +15500,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] rich>=13.9"
@@ -15286,6 +15526,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt"
       ],
       "sha256": "2c958bf94822e9290a40aaf2a822d4bc5c88099093e3948ad6c571eca9272e5f",
@@ -15308,6 +15549,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "f7c755388d5709d7079152892137b13bcc6b4bdd796c9f0d9b3a1eb5bea715c4",
@@ -15368,6 +15610,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15380,6 +15623,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] Send2Trash>=1.8.3"
@@ -15450,6 +15694,8 @@
       },
       "license": "MIT",
       "scopes": [
+        "install/requirements-bootstrap.txt",
+        "requirements-full.txt",
         "scripts/ci/requirements-build.txt",
         "uv.lock",
         "pyproject.toml [build] setuptools>=84.1.0",
@@ -15466,6 +15712,7 @@
       "license": "ISC License",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15479,6 +15726,7 @@
       "license": "Apache-2.0",
       "risk": "Review eSpeak integration and GPL source obligations.",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "0a6949cf0fd83adb9fbcfdf5c27b8907a57f7b48626db703c7f6037be9b61764",
@@ -15503,6 +15751,7 @@
       "license": "Apache licensed, as found in the LICENSE file",
       "risk": "Review eSpeak integration and GPL source obligations.",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [local-voice] sherpa-onnx>=1.13.3,<2; sys_platform != 'win32' or platform_machine != 'ARM64'"
       ],
@@ -15528,10 +15777,22 @@
       },
       "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "6ab0eba1c904455df621f9a6df3ca2bb896bab8670572d2bc4e37804ae91f19a",
       "url": "https://files.pythonhosted.org/packages/ce/6b/fee1b4814317e4664e318644c9c007676c65a71e5b2b9d3ac4121a94dc0a/shiboken6-6.11.2-cp310-abi3-win_amd64.whl"
+    },
+    "pypi:shiboken6@6.9.3": {
+      "documents": {
+        "shiboken6-6.9.3.dist-info/licenses/LicenseRef-Qt-Commercial.txt": "9b1f50aae6267f9d5e0ceb6775ee86450262c25ec7c0573e151fe5d3f18a4700"
+      },
+      "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "scopes": [
+        "requirements-full.txt"
+      ],
+      "sha256": "f1498176d2d5bcade7d662e1fc5143980fb008b6c78b966289d29a4ae86cd0c6",
+      "url": "https://files.pythonhosted.org/packages/50/be/f6bb3fc89623dd01ac67cd6be357e585ea5081536b275008b6c8d6fa7c28/shiboken6-6.9.3-cp39-abi3-win_amd64.whl"
     },
     "pypi:six@1.17.0": {
       "documents": {
@@ -15540,6 +15801,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15552,6 +15814,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15567,6 +15830,7 @@
       "license": "MIT OR Apache-2.0",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15590,6 +15854,7 @@
       },
       "license": "BSD 3-clause",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] SoundCard>=0.4.6; sys_platform == 'win32' or sys_platform == 'linux'"
       ],
@@ -15602,6 +15867,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] sounddevice>=0.5"
@@ -15676,6 +15942,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15688,6 +15955,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15725,6 +15993,7 @@
       "license": "BSD",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15738,6 +16007,7 @@
       "license": "Apache 2.0",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -15750,6 +16020,7 @@
       },
       "license": "MIT License",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] tkinterdnd2==0.4.2"
       ],
@@ -15762,6 +16033,7 @@
       },
       "license": "Apache Software License",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "c9ea31edff2968b44a88f97d784c2f16dc0729b8b143ed004699ebca91f05c48",
@@ -15807,6 +16079,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "pyproject.toml [base] tomlkit>=0.12"
       ],
@@ -16056,6 +16329,7 @@
       },
       "license": "MPL-2.0 AND MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -16102,6 +16376,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [telephony] twilio>=8.0"
       ],
@@ -16139,6 +16414,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "pyproject.toml [base] typer>=0.12"
       ],
@@ -16176,7 +16452,9 @@
       "license": "PSF-2.0",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-playwright.txt",
         "uv.lock"
       ],
       "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
@@ -16188,6 +16466,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -16213,6 +16492,7 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] tzdata>=2025.2"
@@ -16241,6 +16521,7 @@
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] urllib3>=2.8.0"
@@ -16290,6 +16571,7 @@
       "license": "BSD-3-Clause",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
+        "requirements-full.txt",
         "requirements.txt",
         "pyproject.toml [base] uvicorn>=0.32"
       ],
@@ -16316,6 +16598,7 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] watchdog>=5.0; (sys_platform != 'darwin' or python_version < '3.14') and (sys_platform != 'win32' or platform_machine != 'ARM64')"
@@ -16340,6 +16623,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [local-voice] webrtcvad-wheels>=2.0; python_version < '3.14' and (sys_platform != 'win32' or platform_machine != 'ARM64')"
       ],
@@ -16364,6 +16648,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] websockets>=13"
@@ -16377,6 +16662,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "install/requirements-bootstrap.txt",
         "scripts/ci/requirements-build.txt",
         "pyproject.toml [build] wheel"
       ],
@@ -16389,6 +16675,7 @@
       },
       "license": "GNU General Public License v3 (GPLv3)",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] win10toast-click>=0.1.2; sys_platform == 'win32'"
       ],
@@ -16401,6 +16688,7 @@
       },
       "license": "MIT license",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -16426,6 +16714,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] winrt-runtime>=3.2; sys_platform == 'win32'"
       ],
@@ -16438,6 +16727,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] winrt-Windows.Foundation.Collections>=3.2; sys_platform == 'win32'"
       ],
@@ -16450,6 +16740,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] winrt-Windows.Foundation>=3.2; sys_platform == 'win32'"
       ],
@@ -16462,6 +16753,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock",
         "pyproject.toml [desktop] winrt-Windows.Media.Control>=3.2; sys_platform == 'win32'"
       ],
@@ -16487,6 +16779,7 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "681c758b0490f9e96b78e5fa8e8dc6e648e9185bb6eaebe73183c33ea0c445f3",
@@ -16498,6 +16791,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "requirements-full.txt",
         "requirements.txt",
         "uv.lock"
       ],
@@ -16733,7 +17027,19 @@
         "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
       ]
     },
+    "pypi:pyside6-addons@6.9.3": {
+      "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+      ]
+    },
     "pypi:pyside6-essentials@6.11.2": {
+      "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+      ]
+    },
+    "pypi:pyside6-essentials@6.9.3": {
       "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
       "reasons": [
         "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
@@ -16823,6 +17129,12 @@
       ]
     },
     "pypi:shiboken6@6.11.2": {
+      "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+      ]
+    },
+    "pypi:shiboken6@6.9.3": {
       "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
       "reasons": [
         "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"

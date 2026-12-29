@@ -238,6 +238,13 @@ export const setMemoryScope = (id: string, scope: MemoryScope) =>
     body: JSON.stringify({ scope }),
   });
 
+/** Private: only looked up, never always in mind and never shown to other agents. */
+export const setMemorySensitive = (id: string, sensitive: boolean) =>
+  request<{ ok: boolean }>(`${BASE}/items/${encodeURIComponent(id)}/sensitive`, {
+    method: "PUT",
+    body: JSON.stringify({ sensitive }),
+  });
+
 /** One row of the review list an export of another assistant turns into. */
 export interface ImportCandidate {
   text: string;

@@ -6,6 +6,7 @@ import asyncio
 import io
 import os
 import re
+import socket
 import time
 from pathlib import Path
 
@@ -341,3 +342,34 @@ def test_a_coloured_icon_keeps_its_own_ground() -> None:
     png, _edge = icons.to_png(_picture(32))
     with Image.open(io.BytesIO(png)) as image:
         assert image.convert("RGBA").getpixel((icons.ICON_SIZE // 2, 2)) == (255, 69, 0, 255)
+
+
+@pytest.fixture
+def lookups(monkeypatch, icon_dir) -> list[str]:
+    """Every name the name server is asked for; one page names two local ones."""
+    asked: list[str] = []
+
+    async def resolve(self, host, port, **_kw):
+        asked.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    async def answer(self, request: httpx.Request) -> httpx.Response:
+        names = ("printer.local", "nas.internal", "nas", "localhost", "x.onion")
+        page = "".join(f'<link rel=icon href="https://{name}/i.png">' for name in names)
+        home = str(request.url) == "https://epicgames.com/"
+        return httpx.Response(200 if home else 404, text=page, request=request)
+
+    monkeypatch.setattr(asyncio.base_events.BaseEventLoop, "getaddrinfo", resolve)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+    return asked
+
+
+@pytest.mark.parametrize("host", ["printer.local", "secret.abcdefgh.onion", "peer.alt"])
+def test_a_reserved_name_in_an_answer_is_never_looked_up(lookups, host: str) -> None:
+    assert asyncio.run(icons.icon_for(host)) is None
+    assert lookups == []
+
+
+def test_a_page_cannot_make_the_app_look_up_a_local_name(lookups) -> None:
+    asyncio.run(icons.icon_for("epicgames.com"))
+    assert set(lookups) == {"epicgames.com"}

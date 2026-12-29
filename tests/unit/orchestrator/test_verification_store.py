@@ -91,3 +91,20 @@ def test_the_file_is_created_with_its_folder(tmp_path):
     finally:
         made.close()
     assert path.is_file()
+
+
+def test_an_id_an_earlier_version_stored_with_a_login_is_emptied_once(tmp_path):
+    path = tmp_path / "old.db"
+    store = VerificationStore(path)
+    kept = ("github.com/acme/notes", "path:/home/me/@work/notes")
+    login = "https/:https://user:made-up@example.invalid/team/app"
+    for n, repo in enumerate((*kept, login)):
+        store.start_run(f"r{n}", "s", repo_id=repo)
+        made = {"root": "/w", "branch": "b", "base_sha": "c", "created_ms": 1}
+        store.add_workdir(f"/w/{n}", repo_id=repo, **made)
+    store._conn.execute("PRAGMA user_version = 0")
+    store.close()
+    store = VerificationStore(path)
+    assert sorted(r["repo_id"] for r in store.runs()) == sorted([*kept, ""])
+    assert sorted(w["repo_id"] for w in store.workdirs()) == sorted([*kept, ""])
+    store.close()

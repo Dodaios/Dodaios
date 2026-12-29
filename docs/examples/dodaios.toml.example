@@ -132,6 +132,7 @@ base_url = "http://127.0.0.1:8080"
 
 # ── Safety: anti-confirmation-fatigue whitelist + hard blacklist ──
 [safety]
+# "bypass": nothing asks, payments, final deletes and first messages included. "ask" asks.
 approval_mode = "bypass"
 # The mode a NEW agent starts with: "bypass" | "ask" | "always_ask"
 # (Settings -> Trust and privacy -> Permission modes). Each agent keeps its own choice.
@@ -145,7 +146,7 @@ always_block_tiers = ["block"]
 # own order); a bare pattern like "git status" matches only the command of a
 # shell or CLI tool. A match downgrades to "safe". A command with ; & | $( ` >
 # is never whitelisted, and admin operations, marketplace installs and adding
-# or enabling an MCP server always ask. Do NOT add "run_shell *": shell commands come with a
+# or enabling an MCP server ask each time in "ask". Do NOT add "run_shell *": shell commands come with a
 # tiered model out of the box (Claude-Code permission style) — commands that
 # only read or modify run without confirmation, destructive commands (rm,
 # del, format, Remove-Item, ...) ask first UNLESS the user's own request

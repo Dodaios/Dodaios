@@ -1691,6 +1691,9 @@
           "twilio_account_sid",
           "twilio_auth_token"
         ],
+        "public_keys": [
+          "twilio_account_sid"
+        ],
         "env_vars": [
           "TWILIO_ACCOUNT_SID",
           "TWILIO_AUTH_TOKEN"
@@ -2094,7 +2097,7 @@
     {
       "name": "jarvisctl",
       "display_name": "Dodaios Control CLI",
-      "description": "Control this running Dodaios via its own CLI: switch the brain / sub-agent provider, read or change config, search the wiki, list missions / sessions / outputs, manage skills. Reads run free; destructive / recursive commands (dispatch, restart, delete, outbound, …) are blocked.",
+      "description": "Control this running Dodaios via its own CLI: switch the sub-agent provider, search the wiki, list missions / sessions / outputs, manage skills. Reads run free; destructive commands (dispatch, restart, delete, …) are blocked; main brain, config and credentials stay with the person.",
       "homepage": "https://github.com/Dodaios/Dodaios",
       "binary_name": "dodaiosctl",
       "check_command": [
@@ -2123,6 +2126,7 @@
           "dodaiosctl auth *",
           "dodaiosctl api * secrets*",
           "dodaiosctl api * keys*",
+          "dodaiosctl * *api-key*",
           "dodaiosctl * dispatch*",
           "dodaiosctl * restart*",
           "dodaiosctl * kill*",
@@ -2148,10 +2152,9 @@
       },
       "tool_schema_examples": [
         "dodaiosctl brain status",
-        "dodaiosctl brain switch openai",
         "dodaiosctl brain subagent-switch openai",
         "dodaiosctl --json missions list",
-        "dodaiosctl config get brain.primary",
+        "dodaiosctl config language get",
         "dodaiosctl wiki recall \"insurance policy\""
       ],
       "icon": "terminal",

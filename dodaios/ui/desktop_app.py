@@ -32,6 +32,7 @@ from filelock import FileLock, Timeout
 
 from dodaios.core.config import DATA_DIR, JarvisConfig, load_config
 from dodaios.core.instance import current_instance
+from dodaios.core.peer_owner import LOCAL_USER, listener_verdict
 from dodaios.core.process_utils import drop_inherited_electron_node_mode, ensure_standard_streams
 from dodaios.ui.section_windows import (
     EDITOR_MIN_SIZE,
@@ -681,18 +682,20 @@ def _focus_request_headers(port: int) -> dict[str, str]:
     methods still require a trusted Origin OR a control-key Bearer. pythonw
     sends neither, so the 2026-08-25 desktop launch saw HTTP 403
     ``Untrusted Origin header.`` and treated a live holder as windowless.
+    The key goes to a program of this person's account only.
     """
     headers: dict[str, str] = {}
     try:
         from dodaios.core.control_key import get_control_key
 
-        key = get_control_key()
+        key = get_control_key() if listener_verdict("127.0.0.1", port) in LOCAL_USER else None
     except Exception:  # noqa: BLE001 — a missing key must not block focusing
         key = None
     if key:
         headers["Authorization"] = f"Bearer {key}"
     else:
-        # No key yet (very early boot): a loopback Origin is enough for the
+        # No key yet (very early boot) or not known whose program it is: a
+        # loopback Origin is enough for the
         # CSRF check on open-access, and browsers cannot spoof this from a
         # foreign page. Prefer Bearer whenever the key exists.
         headers["Origin"] = f"http://127.0.0.1:{int(port)}"
@@ -716,6 +719,8 @@ def _focus_existing_instance() -> bool:
         # window-title path, which needs no HTTP at all.
         return False
     port = int(meta["port"])
+    if listener_verdict("127.0.0.1", port) == "other":
+        return False
     url = f"http://127.0.0.1:{port}/api/window/focus"
     try:
         r = httpx.post(url, headers=_focus_request_headers(port), timeout=1.0)
@@ -760,6 +765,11 @@ def focus_existing_instance_robust() -> bool:
 
     if httpx is not None:
         for port in ports:
+            if listener_verdict("127.0.0.1", port) == "other":
+                # Another account's program: its answer says nothing about this
+                # person's window.
+                logger.warning("port {} belongs to a program of another account", port)
+                continue
             try:
                 r = httpx.post(
                     f"http://127.0.0.1:{port}/api/window/focus",

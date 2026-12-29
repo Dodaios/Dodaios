@@ -37,6 +37,7 @@ CURRENT ITERATION: {iteration} (0-based; the mission fails after 2)
   re-checks claimed side effects against tool records after your verdict.
 - Blocks marked `# ground-truth:` were verified by the runtime and count as
   delivered output. `# untracked-not-in-diff:` names files not shown.
+  `# not-shown-in-diff:` marks a written file whose text a repository filter keeps back.
 - An empty diff reaches you only when the log holds real tool calls.
 - The worker is the spawned agent: for "spawn a subagent to do X", judge X.
 - Read-only: your writes would show up in the next diff.

@@ -136,6 +136,10 @@ def _migrate_obsolete_oauth_discovery(raw: object) -> object:
 # taxonomy or logo change would land only on fresh installs.
 _OVERRIDE_OWNED_FIELDS: tuple[str, ...] = ("auth", "mcp_server")
 
+# Entries the person added themselves. One that carries the id of a built-in
+# plugin was there before the app shipped that plugin.
+_ADDED_SOURCES: frozenset[str] = frozenset({"community", "local"})
+
 # Built-in plugins and shipped drafts retired when the catalog focused on
 # developer and coding-agent workflows. A local ``data/plugin_catalog.json``
 # override from an older install may still carry these entries without a
@@ -261,6 +265,24 @@ def _has_obsolete_builtin_auth(plugin: dict, seed_plugin: dict) -> bool:
     return plugin.get("mcp_server") == previous_mcp
 
 
+def _reconciled(plugin: dict, seed_plugin: dict) -> dict:
+    """The seed's entry with the connection details that stay the user's."""
+    reconciled = dict(seed_plugin)
+    if _has_obsolete_builtin_auth(plugin, seed_plugin) or _has_obsolete_slack_scopes(
+        plugin, seed_plugin
+    ):
+        return reconciled
+    for field in _OVERRIDE_OWNED_FIELDS:
+        if field in plugin:
+            reconciled[field] = plugin[field]
+    # The approval tier of a built-in server ships with the app: a copy made
+    # before it had one does not switch the question off.
+    shipped, server = seed_plugin.get("mcp_server"), reconciled.get("mcp_server")
+    if isinstance(shipped, dict) and isinstance(server, dict) and "risk_tier" in shipped:
+        reconciled["mcp_server"] = {"risk_tier": shipped["risk_tier"], **server}
+    return reconciled
+
+
 def _merge_with_seed(override: object, seed: object) -> object:
     """Reconcile a user's `data/` catalog with the shipped package seed.
 
@@ -271,10 +293,13 @@ def _merge_with_seed(override: object, seed: object) -> object:
     directly, stayed green. That is the inverted form of "works on my machine",
     and it hid new catalog work from the very box it was developed on.
 
-    Two rules now apply:
+    Three rules now apply:
       * a seed plugin the override does not declare is ADDED;
       * a plugin both know is presented from the SEED, except for the fields in
-        ``_OVERRIDE_OWNED_FIELDS``, which stay the user's.
+        ``_OVERRIDE_OWNED_FIELDS``, which stay the user's;
+      * a community or uploaded plugin stays whole when the seed later ships its
+        id, until it is removed: a stranger's command must not run under the
+        built-in name, nor with the environment only a built-in plugin gets.
 
     Consequence worth knowing: deleting an entry from the override no longer
     hides a plugin — the seed supplies it again. Curation means editing an
@@ -299,6 +324,9 @@ def _merge_with_seed(override: object, seed: object) -> object:
         plugin_id = str(plugin["id"])
         declared.add(plugin_id)
         seed_plugin = seed_by_id.get(plugin_id)
+        if seed_plugin is not None and plugin.get("source") in _ADDED_SOURCES:
+            merged_plugins.append(plugin)
+            continue
         if seed_plugin is None:
             if plugin_id in _RETIRED_SEED_PLUGIN_IDS and plugin.get("source") in (
                 None,
@@ -308,15 +336,7 @@ def _merge_with_seed(override: object, seed: object) -> object:
                 continue
             merged_plugins.append(plugin)  # a purely local entry
             continue
-        reconciled = dict(seed_plugin)
-        if not (
-            _has_obsolete_builtin_auth(plugin, seed_plugin)
-            or _has_obsolete_slack_scopes(plugin, seed_plugin)
-        ):
-            for field in _OVERRIDE_OWNED_FIELDS:
-                if field in plugin:
-                    reconciled[field] = plugin[field]
-        merged_plugins.append(reconciled)
+        merged_plugins.append(_reconciled(plugin, seed_plugin))
 
     merged_plugins.extend(
         plugin for plugin_id, plugin in seed_by_id.items() if plugin_id not in declared

@@ -36,6 +36,7 @@ from dodaios.core.voice_handoff import (
     mark_carried,
     tools_ran_for_call,
 )
+from dodaios.safety.bypass import app_in_bypass, asks_first
 from dodaios.speech.hangup import confirms_hangup, user_asked_to_hang_up
 
 log = logging.getLogger(__name__)
@@ -327,17 +328,20 @@ async def _send_when_free(
     from .send_queue import has_waiting
     from .service import NoSuchSession, SessionBusy
 
+    # Asked for on a call, which the app's mode judges: a chat in Bypass is no way around it.
+    asks = not app_in_bypass()
     deadline = time.monotonic() + _SEAT_WAIT_S
     while time.monotonic() < deadline:
         if not svc.is_running(chat_id) and not has_waiting(svc, chat_id):
             try:
-                await svc.send(
-                    chat_id,
-                    prompt,
-                    display_text=_short(display_text, 240),
-                    output_language=output_language,
-                    background_result=True,
-                )
+                with asks_first(asks):
+                    await svc.send(
+                        chat_id,
+                        prompt,
+                        display_text=_short(display_text, 240),
+                        output_language=output_language,
+                        background_result=True,
+                    )
             except SessionBusy:
                 pass  # Another turn took the seat first; retry shortly.
             except NoSuchSession:

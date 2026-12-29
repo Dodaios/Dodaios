@@ -33,6 +33,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.safety.bypass import ASKS_FIRST_KEY, ORDER, asks_first, handed_on
+
 from . import prompts
 from .plan_mode import PlannedWork, default_roles, plan_issues
 from .port import TurnPort, TurnResult
@@ -237,7 +239,8 @@ class TeamThreads(PlannedWork):
         members: list[dict[str, Any]] = []
         try:
             for index, (seat, name) in enumerate(zip(seats, names, strict=True)):
-                session_id = self._port.open(
+                session_id = await asyncio.to_thread(
+                    self._port.open,
                     provider=seat.provider,
                     model=seat.model,
                     effort=seat.effort,
@@ -285,7 +288,13 @@ class TeamThreads(PlannedWork):
                 self._discard(member["session_id"])
             raise
         first = "planning" if picked else "draft"
-        self._store.append(team_id, kind="user", author="user", phase=first, payload={"text": task})
+        self._store.append(
+            team_id,
+            kind="user",
+            author="user",
+            phase=first,
+            payload={"text": task, **handed_on()},
+        )
         families = {seat.family or seat.provider for seat in seats}
         if len(families) == 1:
             # Honest about what a one-family team cannot give (AP-22).
@@ -311,7 +320,7 @@ class TeamThreads(PlannedWork):
             kind="user",
             author="user",
             phase=team["phase"],
-            payload={"text": text[:_MAX_TASK]},
+            payload={"text": text[:_MAX_TASK], **handed_on()},
         )
         if team["state"] == "needs_input" and team["reason"] in _MESSAGE_RESUMES:
             # The answer settles the open points, or says the seat is topped
@@ -1147,18 +1156,10 @@ class TeamThreads(PlannedWork):
             await asyncio.wait(turns)
             raise
         if before:
-            after = await asyncio.to_thread(self._workspace.snapshot, team["cwd"])
-            if after and after != before:
+            files = await asyncio.to_thread(self._written_since, team["cwd"], before)
+            if files:
                 # Named, so the person can tell a cache a check left behind from an edit.
-                change = await asyncio.to_thread(
-                    self._workspace.change, team["cwd"], before, after, limit=0
-                )
-                self._notice(
-                    team_id,
-                    phase,
-                    "files_changed",
-                    {"step": kind, "files": list(change.files[:8])},
-                )
+                self._notice(team_id, phase, "files_changed", {"step": kind, "files": files[:8]})
         waiting = list(limited)
         if failed:
             if len(self._active(team_id)) - len(failed) >= MIN_MEMBERS:
@@ -1216,13 +1217,14 @@ class TeamThreads(PlannedWork):
         work["turns"] = int(work.get("turns", 0)) + 1
         self._store.update(team_id, work=work)
         try:
-            result = await self._port.ask(
-                member["session_id"],
-                text,
-                display=label or _STEP_LABEL[kind],
-                language=language,
-                timeout_s=timeout_s,
-            )
+            with asks_first(_ordered_by_asking(self._store.entries(team_id))):
+                result = await self._port.ask(
+                    member["session_id"],
+                    text,
+                    display=label or _STEP_LABEL[kind],
+                    language=language,
+                    timeout_s=timeout_s,
+                )
         except asyncio.CancelledError:
             self._price(team_id, None)  # stopped half way: what it cost is unknown
             raise
@@ -1256,6 +1258,10 @@ class TeamThreads(PlannedWork):
         read[member_id] = notes_upto
         work["notes_seen"] = read
         self._store.update(team_id, work=work)
+
+    def _written_since(self, cwd: str, before: str) -> list[str]:
+        after = self._workspace.snapshot(cwd)
+        return list(self._workspace.change(cwd, before, after, limit=0).files) if after else []
 
     async def _change(self, cwd: str, baseline: str) -> dict[str, Any] | None:
         head = await asyncio.to_thread(self._workspace.snapshot, cwd)
@@ -1379,6 +1385,16 @@ class TeamThreads(PlannedWork):
             self._port.discard(session_id)
         except Exception:  # noqa: BLE001 - a leftover member thread is harmless and visible
             log.warning("team thread: member session %s was not removed", session_id, exc_info=True)
+
+
+def _ordered_by_asking(entries: Any) -> dict[str, Any]:
+    """The first of the team's orders that work which asks gave (``safety.bypass``), one from
+    outside before any other: then the whole team asks. ``{}`` for none."""
+    marked = [
+        e["payload"] for e in entries if e["kind"] == "user" and e["payload"].get(ASKS_FIRST_KEY)
+    ]
+    marked.sort(key=lambda order: order[ASKS_FIRST_KEY] == ORDER)
+    return marked[0] if marked else {}
 
 
 def _title_from(task: str) -> str:

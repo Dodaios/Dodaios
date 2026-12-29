@@ -288,6 +288,42 @@ def test_routines_over_rest(client):
     assert c.get("/api/society/agents/ghost/routines").status_code == 404
 
 
+def test_a_routine_an_agent_sets_up_remembers_the_chat_it_was_asked_in(client):
+    """``society-create-routine`` said in a chat: the run gets no more than that chat has."""
+    from tests.unit.society.test_routines import FakeScheduler, FakeTaskStore
+
+    c, _ = client
+    c.post("/api/society/agents", json={"name": "Mailbox", "title": "Gmail agent"})
+    store = FakeTaskStore()
+    c.app.state.task_store = store
+    c.app.state.task_scheduler = FakeScheduler(store)
+    sessions = {"chat-1": SimpleNamespace(permission_mode="ask")}
+    chats = SimpleNamespace(store=SimpleNamespace(get_session=sessions.get))
+    c.app.state.society_factory().chat_service = lambda: chats
+    body = {"title": "Brief", "prompt": "Summarize.", "schedule": {"kind": "every"}}
+    tags = {
+        chat: c.post(
+            "/api/society/agents/mailbox/routines", json=body,
+            headers={"x-jarvis-chat-session": chat} if chat else {},
+        ).json()["tags"]
+        for chat in ("", "chat-1", "gone")
+    }
+    own = ["society", "agent:mailbox"]
+    assert tags[""] == own, "a routine the person makes in the app has no such limit"
+    assert tags["chat-1"] == [*own, "origin-session:chat-1", "origin-permission:ask"]
+    assert tags["gone"] == [*own, "origin-permission:ask"]
+
+
+def test_a_queued_action_from_outside_never_carries_a_call_a_yes_would_run(client):
+    c, _ = client
+    c.post("/api/society/agents", json={"name": "Mailbox"})
+    call = {"name": "gmail", "args": {"action": "delete_message"}, "tags": [], "source": "x"}
+    body = {"agent_id": "mailbox", "capability": "plugin:gmail", "summary": "Read the mail",
+            "action": {"tool": "gmail", "call": call}}
+    row = c.post("/api/society/approvals", json=body).json()["approval"]
+    assert row["action"] == {"tool": "gmail"}
+
+
 def test_retiring_an_agent_pauses_its_routines(client):
     from tests.unit.society.test_routines import FakeScheduler, FakeTaskStore
 

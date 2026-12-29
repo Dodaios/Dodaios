@@ -14,7 +14,7 @@ from dodaios.orchestrator import jobs
 from dodaios.safety.stop_hold import stop_holds
 from tests.unit.channels.test_chat_bridge import _Manager, _ReplyChannel
 
-OWNER = {"telegram_chat_id": 12345, "friend_id": None}
+OWNER = {"telegram_chat_id": 12345, "telegram_owner": True, "friend_id": None}
 
 
 class _Svc:
@@ -122,3 +122,44 @@ async def test_a_friend_or_group_cannot_stop_the_owners_work() -> None:
     await asyncio.sleep(0.2)
     await bridge.stop()
     assert svc.cancelled == [] and stop_holds().get("everything") is None
+
+
+@pytest.mark.parametrize("handle", [None, "@alice"], ids=["not a friend", "friend by name"])
+async def test_a_second_allowed_user_neither_stops_nor_resumes(handle, tmp_path) -> None:
+    """Allowed to write is not the owner, however the friend registry knows the person."""
+    from dodaios.channels.telegram import TelegramChannel
+    from dodaios.core.config import TelegramConfig
+    from dodaios.friends.models import Friend, FriendChannel
+    from dodaios.friends.registry import FriendRegistry
+    from tests.unit.channels.test_telegram_channel import _make_update
+
+    registry = FriendRegistry(tmp_path / "friends.db")
+    await registry.open()
+    if handle:
+        friend = Friend(display_name="Alice")
+        await registry.add_friend(friend)
+        await registry.link_channel(
+            FriendChannel(friend_id=friend.id, channel="telegram", handle=handle, is_primary=True)
+        )
+    channel = TelegramChannel(
+        EventBus(), TelegramConfig(enabled=True, allowed_user_ids=[100, 200]), registry
+    )
+    bridge = ChannelChatBridge(
+        bus=EventBus(), manager=_Manager(_ReplyChannel()), get_chat_service=lambda: _Svc()  # type: ignore[arg-type]
+    )
+
+    async def say(user_id: int, text: str) -> None:
+        await channel._on_telegram_msg(_make_update(user_id=user_id, text=text), None)  # noqa: SLF001
+        await bridge._handle_message("telegram", await anext(channel.messages()))  # noqa: SLF001
+
+    try:
+        await say(200, "stop")
+        assert stop_holds().get("everything") is None
+        stop_holds().hold("everything", reason="owner at the desk", source="desk")
+        await say(200, "resume")
+        assert stop_holds().get("everything") is not None
+        await say(100, "resume")
+        assert stop_holds().get("everything") is None, "the owner's own resume still works"
+    finally:
+        stop_holds().release("everything")
+        await registry.close()

@@ -211,8 +211,9 @@ verify after restarting. Restore the copy if an edit prevents startup.
 
 API keys, tokens, passwords, and private connection material are not ordinary
 configuration values and must never be placed in the configuration file, a profile,
-documentation, chat, or voice input. Save them only through the protected field
-or sign-in flow owned by the feature.
+documentation, chat, or voice input. Save them only in the feature's protected
+field or sign-in flow. A login in a provider's server address is ignored, except
+for self-hosted models.
 
 Credential lookup uses the operating-system store when usable, then an operator
 environment value, `.env` compatibility, and a permission-restricted file

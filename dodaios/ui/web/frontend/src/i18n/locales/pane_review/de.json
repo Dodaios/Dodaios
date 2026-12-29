@@ -36,7 +36,8 @@
       "added": "Hinzugefügt",
       "untracked": "Neu",
       "deleted": "Gelöscht",
-      "conflicted": "Konflikt"
+      "conflicted": "Konflikt",
+      "unchecked": "Nicht geprüft"
     },
     "committed": "Committet",
     "pending": "Nicht committet",

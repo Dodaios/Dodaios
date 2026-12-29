@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
+import sys
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -214,6 +217,30 @@ def test_remote_tunnel_routes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert res.json()["running"] is False
 
 
+async def test_an_app_action_opens_the_port_the_app_listens_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.app_actions.catalog import live_catalog
+    from dodaios.core import runtime_refs
+    from dodaios.plugins.tool.app_action import RunAppActionTool
+    from dodaios.plugins.tool.app_command import _Runtime
+
+    opened: list[int] = []
+    manager = SimpleNamespace(start=lambda _provider, *, port: opened.append(port) or {})
+    monkeypatch.setattr(remote_tunnel_routes, "get_remote_tunnel_manager", lambda: manager)
+    app = FastAPI()
+    app.include_router(remote_tunnel_routes.router)
+    monkeypatch.setattr(runtime_refs, "get_web_app", lambda: app)
+    monkeypatch.setattr("dodaios.app_actions.catalog._cache", {})
+    [start] = [a.id for a in live_catalog().values() if a.path.endswith("/start")]
+    call = {"action_id": start, "params": {"body": {"provider": "cloudflared"}}}
+    tool = RunAppActionTool(_Runtime(lambda: app, lambda: None))
+    for address, ports in ((None, []), ("http://127.0.0.1:47821", [47821])):
+        monkeypatch.setattr(runtime_refs, "get_api_base_url", lambda address=address: address)
+        result = await tool.execute(call, None)
+        assert (result.success, opened) == (bool(ports), ports), result.error
+
+
 @pytest.mark.parametrize("fails_to_spawn", [True, False])
 def test_tunnel_status_never_echoes_local_process_details(fails_to_spawn: bool) -> None:
     marker = "private-local-diagnostic"
@@ -261,3 +288,145 @@ def test_failed_funnel_stop_is_visible_and_blocks_replacement(monkeypatch):
             manager.start("cloudflared")
         assert manager.status()["provider"] == "tailscale_funnel"
         assert not manager.stop()["running"]
+
+
+class _FakeTailscale:
+    """``tailscale`` with a funnel that outlives every process that asked for it."""
+
+    def __init__(self) -> None:
+        self.public = False
+        self.calls: list[list[str]] = []
+        self.hangs = False
+
+    def __call__(self, cmd: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        args = cmd[1:]
+        self.calls.append(args)
+        out = "{}"
+        if args[:2] == ["funnel", "--bg"]:
+            self.public = True
+            if self.hangs:  # the daemon applied it, the command never came back
+                raise subprocess.TimeoutExpired(cmd, timeout)
+        elif args == ["funnel", "off"]:
+            self.public = False
+        elif args[:2] == ["funnel", "status"] and self.public:
+            out = json.dumps({"AllowFunnel": {"box.example.ts.net:443": True}})
+        elif args[:2] == ["status", "--json"]:
+            out = json.dumps({"Self": {"DNSName": "box.example.ts.net."}})
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+
+def test_the_next_start_shows_a_funnel_the_last_run_left_open(tmp_path) -> None:
+    """The desktop ends in ``os._exit``; a crash or a kill runs no cleanup either."""
+    cli, state = _FakeTailscale(), tmp_path / "computers" / "remote_tunnel.json"
+
+    def app_start() -> RemoteTunnelManager:
+        return RemoteTunnelManager(which=lambda _n: "tailscale", run_cmd=cli, state_path=state)
+
+    app_start().start("tailscale_funnel", port=47821)
+
+    second = app_start()
+    status = second.status()
+    assert (status["running"], status["provider"]) == (True, "tailscale_funnel")
+    assert status["local_port"] == 47821 and "may still be public" in status["error"]
+    assert second.stop()["running"] is False and cli.public is False
+    assert app_start().status()["running"] is False
+
+    app_start().start("tailscale_funnel", port=47821)
+    cli.public = False  # closed by hand in the meantime
+    assert app_start().status()["running"] is False
+
+
+def test_the_next_start_closes_a_cloudflared_the_last_run_left_open(tmp_path) -> None:
+    state = tmp_path / "remote_tunnel.json"
+    script = "import time; print('https://left-1.trycloudflare.com', flush=True); time.sleep(60)"
+    started: list[subprocess.Popen[str]] = []
+
+    def popen(_cmd: list[str]) -> subprocess.Popen[str]:
+        started.append(
+            subprocess.Popen(  # noqa: S603 — this Python as a stand-in for cloudflared
+                [sys.executable, "-c", script], stdout=subprocess.PIPE, text=True
+            )
+        )
+        return started[-1]
+
+    first = RemoteTunnelManager(which=lambda _n: "x", popen=popen, state_path=state)
+    try:
+        assert first.start("cloudflared")["running"]
+        second = RemoteTunnelManager(which=lambda _n: "x", state_path=state)
+        assert second.status()["running"] and second.status()["provider"] == "cloudflared"
+        assert second.stop()["running"] is False
+        assert started[0].wait(timeout=10) is not None
+        assert not state.exists()
+    finally:
+        started[0].kill()
+
+
+def test_a_note_that_cannot_be_written_does_not_lose_the_tunnel(tmp_path, monkeypatch) -> None:
+    class Cloudflared:
+        def __init__(self) -> None:
+            self.pid = os.getpid()
+            self.stdout = io.StringIO("https://full-disk-1.trycloudflare.com\n")
+            self.ended = False
+
+        def poll(self) -> int | None:
+            return 0 if self.ended else None
+
+        def terminate(self) -> None:
+            self.ended = True
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    def full_disk(*_args: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("dodaios.computers.remote_tunnel.os.replace", full_disk)
+    process = Cloudflared()
+    manager = RemoteTunnelManager(
+        which=lambda _n: "x", popen=lambda _cmd: process, state_path=tmp_path / "tunnel.json"
+    )
+    assert manager.start("cloudflared")["running"] is True
+    assert manager.stop()["running"] is False and process.ended
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "[]",
+        "null",
+        "5",
+        '{"provider": "tailscale_funnel", "port": "x"}',
+        '{"provider": "cloudflared", "pid": 1e30, "created": 1}',
+    ],
+)
+def test_a_damaged_note_does_not_break_the_tunnel_switch(tmp_path, note: str) -> None:
+    cli, state = _FakeTailscale(), tmp_path / "remote_tunnel.json"
+    state.write_text(note, encoding="utf-8")
+    manager = RemoteTunnelManager(which=lambda _n: "tailscale", run_cmd=cli, state_path=state)
+    assert manager.status()["running"] is False
+
+    cli.public = True
+    if "cloudflared" not in note:  # still public, whatever the note says
+        state.write_text(note, encoding="utf-8")
+        manager = RemoteTunnelManager(which=lambda _n: "tailscale", run_cmd=cli, state_path=state)
+        assert manager.status()["running"] is True and manager.stop()["running"] is False
+
+
+def test_a_funnel_whose_start_timed_out_is_closed_again(tmp_path) -> None:
+    cli = _FakeTailscale()
+    cli.hangs = True
+    manager = RemoteTunnelManager(which=lambda _n: "tailscale", run_cmd=cli)
+    with pytest.raises(RemoteTunnelError):
+        manager.start("tailscale_funnel", port=47821)
+    assert cli.public is False and manager.status()["running"] is False
+
+
+async def test_a_tunnel_that_cannot_be_closed_does_not_stop_the_shutdown(monkeypatch) -> None:
+    from dodaios.computers import remote_tunnel
+    from dodaios.ui.web.server_parts import lifecycle
+
+    def broken() -> None:
+        raise subprocess.TimeoutExpired("tailscale", 5)
+
+    monkeypatch.setattr(remote_tunnel, "shutdown_remote_tunnel", broken)
+    await lifecycle._close_public_tunnel()

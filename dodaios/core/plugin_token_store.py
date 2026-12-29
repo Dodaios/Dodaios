@@ -31,11 +31,26 @@ import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import wraps
+from pathlib import Path
 from typing import Any, Protocol
 
+from dodaios.core.credential_file import OS_STORE, kept_in, refused_file, unreadable_copy
 from dodaios.core.credential_lock import storage_lock
+from dodaios.core.redact import hold_secret
 
 log = logging.getLogger(__name__)
+
+#: Entries of this store that are not a plugin's: the GitHub sign-in for publishing
+#: and the keys of custom APIs. No plugin may carry one of these names, or it would
+#: be handed what is stored there (:func:`reserved_token_id`).
+PUBLISHER_TOKEN_ID = "marketplace-publisher"  # noqa: S105 - entry name, not a secret
+CUSTOM_API_TOKEN_PREFIX = "custom-api-"  # noqa: S105 - entry name, not a secret
+
+
+def reserved_token_id(plugin_id: str) -> bool:
+    """Whether the store keeps something other than a plugin's sign-in under this id."""
+    return plugin_id == PUBLISHER_TOKEN_ID or plugin_id.startswith(CUSTOM_API_TOKEN_PREFIX)
+
 
 _TOKEN_CACHE_LOCK = threading.Lock()
 _TOKEN_CACHE_GEN: int = 0
@@ -192,12 +207,28 @@ class TokenBackend(Protocol):
     def delete(self, key: str) -> None: ...
 
 
+class UnverifiedDeletion(RuntimeError):
+    """The entry is gone from every store in use, but ``copy``, stuck as it is, may hold it."""
+
+    def __init__(self, copy: Path) -> None:
+        super().__init__(f"deletion could not be verified: {copy} cannot be read or changed")
+        self.copy = copy
+
+
+class StoreRefused(RuntimeError):
+    """``store``, which Dodaios reads, did not let go of the entry."""
+
+    def __init__(self, message: str, store: Path | str) -> None:
+        super().__init__(message)
+        self.store = store
+
+
 class KeyringBackend:
     """Default backend: Windows Credential Manager via `keyring`.
 
     Delegates to the existing `dodaios.core.config` helpers so the keyring
     service name (`personal-jarvis`) and ENV-fallback semantics stay in
-    one place. We deliberately do NOT pass `env_fallback` for plugin
+    one place. We deliberately switch the ENV fallback off for plugin
     tokens — they must be configured through the Marketplace UI, not
     through environment variables (that would bypass the audit + lifecycle).
     """
@@ -207,7 +238,11 @@ class KeyringBackend:
     def get(self, key: str) -> str | None:
         from dodaios.core.config import get_secret
 
-        return get_secret(key, env_fallback=None)
+        return get_secret(key, env_fallback="")
+
+    def strict_reads(self) -> TokenBackend:
+        """The same store, but a read the OS store refuses raises instead of finding nothing."""
+        return _StrictKeyringBackend()
 
     def set(self, key: str, value: str) -> None:
         from dodaios.core.config import set_secret
@@ -223,13 +258,45 @@ class KeyringBackend:
         # not proof that the OS credential was removed. ``delete_secret`` is
         # the authoritative cross-backend verification result.
         if not delete_secret(key):
-            raise RuntimeError(f"keyring delete could not be verified for {key!r}")
+            if copy := unreadable_copy(key):
+                raise UnverifiedDeletion(copy)
+            message = f"keyring delete could not be verified for {key!r}"
+            if store := kept_in(key):
+                raise StoreRefused(message, store)
+            raise RuntimeError(message)
 
     def delete_best_effort(self, key: str) -> None:
         """Delete housekeeping data without masking an already-successful save."""
         from dodaios.core.config import delete_secret
 
         delete_secret(key)
+
+
+class _StrictKeyringBackend(KeyringBackend):
+    """For a deletion, where "could not look" must not pass for "nothing there"."""
+
+    unverified: UnverifiedDeletion | None = None
+
+    def delete(self, key: str) -> None:
+        """Delete the next piece too when only the proof is missing."""
+        try:
+            super().delete(key)
+        except UnverifiedDeletion as exc:  # raised once every piece is gone
+            self.unverified = exc
+
+    def get(self, key: str) -> str | None:
+        from dodaios.core import config
+
+        value = super().get(key)
+        backend = config._PLATFORM_KEYRING_BACKEND
+        if value is None and config._FILE_BACKEND_ACTIVE and backend is not None:
+            # The app fell back to its file store: ask the OS store it left.
+            try:
+                for service in (config.KEYRING_SERVICE, *config.LEGACY_KEYRING_SERVICES):
+                    value = value or config._peek_password(backend, service, key)
+            except Exception as exc:  # broad-except: every backend has errors of its own
+                raise StoreRefused(f"could not look for {key!r}", OS_STORE) from exc
+        return value
 
 
 _CHUNK_SENTINEL = "\x00JCHUNKS\x00"  # primary-key header for a chunked value: sentinel + <count>
@@ -293,10 +360,11 @@ class ChunkedBackend:
     def _bank_key(key: str, bank: int, index: int) -> str:
         return f"{key}__b{bank}_{index}"
 
-    def _clear_bank(self, key: str, bank: int, *, strict: bool) -> bool:
+    def _clear_bank(self, key: str, bank: int, *, strict: bool, count: int = 0) -> int:
+        """Delete ``count`` pieces, by default as many as the extent says; how many, or -1."""
         extent_key = f"{key}__b{bank}_extent"
         try:
-            count = int(self._backend.get(extent_key) or 0)
+            count = count or int(self._backend.get(extent_key) or 0)
             if not 0 <= count <= _LEGACY_TOKEN_SCAN_BUDGET_CHARS:
                 raise RuntimeError("Invalid token storage extent")
             for index in range(count):
@@ -308,12 +376,12 @@ class ChunkedBackend:
                 self._delete_entry(extent_key, strict=strict)
                 if self._backend.get(extent_key) is not None:
                     raise RuntimeError("Token storage cleanup incomplete")
-            return True
+            return count
         except Exception:
             if strict:
                 raise
             # The extent remains durable so a later write/disconnect retries.
-            return False
+            return -1
 
     def _delete_entry(self, key: str, *, strict: bool) -> None:
         if not strict:
@@ -321,7 +389,10 @@ class ChunkedBackend:
             if callable(best_effort):
                 best_effort(key)
                 return
-        self._backend.delete(key)
+        try:
+            self._backend.delete(key)
+        except UnverifiedDeletion as exc:  # no reason to refuse the save that clears it
+            log.debug("%s", exc)
 
     @staticmethod
     def _overflow_key(key: str, index: int) -> str:
@@ -580,12 +651,26 @@ class ChunkedBackend:
 
     @_transaction
     def delete(self, key: str) -> None:
-        for bank in (0, 1):
-            self._clear_bank(key, bank, strict=True)
+        strict_reads = getattr(self._backend, "strict_reads", None)
+        store = ChunkedBackend(strict_reads(), self._chunk_size) if strict_reads else self
+        store._delete(key)
+        if unverified := getattr(store._backend, "unverified", None):
+            raise unverified
+
+    def _delete(self, key: str) -> None:
+        cleared = [self._clear_bank(key, bank, strict=True) for bank in (0, 1)]
         # Snapshot the manifest before touching any pieces. A previous partial
         # delete may already have left gaps, so an active chunked value must use
         # its exact persisted count rather than stop at the first missing index.
         head = self._backend.get(key)
+        if head is not None and head.startswith(_BANK_SENTINEL):
+            try:
+                bank, count = self._bank_manifest(head)
+            except RuntimeError:  # damaged: the extents were all that told what is there
+                log.warning("The token manifest is damaged; deleted by its extents.")
+            else:
+                if cleared[bank] < count:  # the extent entry is lost
+                    self._clear_bank(key, bank, strict=True, count=count)
         persisted_cleanup_extent = self._cleanup_extent(key)
         active_count = 0
         if head is not None and head.startswith(_CHUNK_SENTINEL):
@@ -623,10 +708,26 @@ class InMemoryBackend:
         self._store.pop(key, None)
 
 
+def keyring_holds(plugin_id: str) -> bool:
+    """Whether the OS keyring holds a sign-in while the app reads its file store instead.
+
+    A load takes a locked keyring for an empty one; this raises :class:`StoreRefused`.
+    """
+    return _StrictKeyringBackend().get(_keyring_key(plugin_id)) is not None
+
+
 def _keyring_key(plugin_id: str) -> str:
     if not plugin_id or "/" in plugin_id or " " in plugin_id:
         raise ValueError(f"invalid plugin_id: {plugin_id!r}")
     return f"plugin_{plugin_id}_tokens"
+
+
+def _hold_tokens(plugin_id: str, tokens: Tokens | None) -> None:
+    """Mask the parts of a token blob, which the credential store sees as one value."""
+    slot = _keyring_key(plugin_id)
+    hold_secret(f"{slot}#access", tokens.access if tokens else None)
+    hold_secret(f"{slot}#refresh", tokens.refresh if tokens else None)
+    hold_secret(f"{slot}#client_secret", tokens.extra.get("client_secret") if tokens else None)
 
 
 class TokenStore:
@@ -653,6 +754,7 @@ class TokenStore:
     def save(self, plugin_id: str, tokens: Tokens) -> None:
         try:
             self._backend.set(_keyring_key(plugin_id), tokens.to_json())
+            _hold_tokens(plugin_id, tokens)
         finally:
             if self._uses_default_keyring():
                 _invalidate_token_read_cache()
@@ -677,7 +779,9 @@ class TokenStore:
         if raw is None:
             return None
         try:
-            return Tokens.from_json(raw)
+            tokens = Tokens.from_json(raw)
+            _hold_tokens(plugin_id, tokens)
+            return tokens
         except (ValueError, KeyError) as exc:
             raise RuntimeError(f"corrupted token blob for plugin {plugin_id!r}: {exc}") from exc
 
@@ -688,7 +792,7 @@ class TokenStore:
                 if cache_key in _TOKEN_READ_CACHE:
                     return _TOKEN_READ_CACHE[cache_key]
         result = self._load_uncached(plugin_id)
-        if cache_key is not None:
+        if cache_key is not None and (result is not None or refused_file() is None):
             fresh_key = _shared_keyring_read_key(plugin_id)
             if fresh_key == cache_key:
                 with _TOKEN_CACHE_LOCK:
@@ -702,12 +806,55 @@ class TokenStore:
         try:
             self._backend.delete(key)
             remaining = self._backend.get(key)
+        except UnverifiedDeletion:
+            raise
+        except StoreRefused as exc:
+            raise StoreRefused(_unverified(plugin_id, exc.store), exc.store) from exc
         except Exception as exc:
-            raise RuntimeError(
-                f"token deletion could not be verified for plugin {plugin_id!r}"
-            ) from exc
+            raise RuntimeError(_unverified(plugin_id)) from exc
         finally:
             if self._uses_default_keyring():
                 _invalidate_token_read_cache()
         if remaining is not None:
             raise RuntimeError(f"token deletion failed for plugin {plugin_id!r}")
+        _hold_tokens(plugin_id, None)
+
+
+def _unverified(plugin_id: str, store: Path | str | None = None) -> str:
+    said = f"token deletion could not be verified for plugin {plugin_id!r}"
+    if store is None:
+        return said
+    return f"{said}: it may still be in {store}, which cannot be changed right now"
+
+
+def delete_tokens(store: TokenStore, plugin_id: str) -> tuple[Path | None, str | None]:
+    """Delete them without raising, so that a disconnect finishes whatever a store does.
+
+    Returns the file that may still hold a copy, and why the tokens may still be in use.
+    """
+    try:
+        store.delete(plugin_id)
+    except UnverifiedDeletion as exc:  # logged by delete_secret, named by the caller
+        return exc.copy, None
+    except RuntimeError as exc:
+        log.warning("%s", exc, exc_info=True)
+        # A route answers with it: a sentence of ours, whatever the error said.
+        return None, _unverified(plugin_id, getattr(exc, "store", None))
+    return None, None
+
+
+def roll_back_rejected_grant(
+    store: TokenStore, plugin_id: str, granted: Tokens, previous: Tokens | None
+) -> None:
+    """Undo the save of a grant the provider refused, leaving the prior state.
+
+    Only when the store still holds exactly that grant: a reconnect or
+    disconnect that ran meanwhile wins and is never overwritten.
+    """
+    try:
+        if previous is not None:
+            store.compare_and_save(plugin_id, granted, previous)
+        elif store.load(plugin_id) == granted:
+            store.delete(plugin_id)
+    except Exception as exc:  # broad-except: the rejection is reported either way
+        log.warning("plugin %s rejected-grant rollback failed (%s)", plugin_id, type(exc).__name__)

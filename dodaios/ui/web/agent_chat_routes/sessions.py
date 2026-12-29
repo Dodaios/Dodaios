@@ -20,6 +20,7 @@ from dodaios.agent_chat.permissions import (
 from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
 from dodaios.agent_chat.thread_state import ThreadStates
 from dodaios.agentic_ide import thread_finder
+from dodaios.core.app_call import BY_AGENT
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
     CreateSessionBody,
@@ -377,6 +378,7 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
             cwd=cwd,
             permission_mode=body.permission_mode or "",
             build_mode=body.build_mode,
+            by_agent=BY_AGENT.get(),
             title=body.title,
             surface=body.surface,
             account_id=body.account_id,

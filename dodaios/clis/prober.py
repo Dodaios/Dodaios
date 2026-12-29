@@ -22,6 +22,8 @@ import re
 import shutil
 import time
 from asyncio.subprocess import DEVNULL, PIPE
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Literal
 
 from dodaios.clis.spec import CliSpec, CliStatus, StatusParseStrategy
@@ -158,13 +160,13 @@ def _store_binary_cache(
     _binary_cache[cache_key] = (time.monotonic(), result)
 
 
-def _auth_env_fingerprint(spec: CliSpec) -> str:
+def _auth_env_fingerprint(spec: CliSpec, env: Mapping[str, str]) -> str:
     env_vars = getattr(spec.auth, "env_vars", None) or ()
     if not env_vars:
         return ""
     h = hashlib.sha256()
     for name in env_vars:
-        val = os.environ.get(name)
+        val = env.get(name)
         h.update(f"{name}={'<unset>' if val is None else val}\0".encode("utf-8", "replace"))
     return h.hexdigest()[:16]
 
@@ -231,8 +233,13 @@ async def _stop_probe_process(proc: asyncio.subprocess.Process, name: str) -> No
 
 class CliStatusProber:
     async def probe(
-        self, spec: CliSpec, *, allow_cached_auth_miss: bool = False
+        self,
+        spec: CliSpec,
+        *,
+        allow_cached_auth_miss: bool = False,
+        extra_env: dict[str, str] | None = None,
     ) -> CliStatus:
+        """``extra_env`` reaches the sign-in check only, never the app's own environment."""
         installed, version, binary_path = await self._probe_binary(spec)
         if not installed:
             return CliStatus(
@@ -242,7 +249,9 @@ class CliStatusProber:
                 auth_status="unknown",
             )
         auth_status = await self._probe_auth(
-            spec, allow_cached_miss=allow_cached_auth_miss
+            spec,
+            allow_cached_miss=allow_cached_auth_miss,
+            extra_env=extra_env or {},
         )
         return CliStatus(
             installed=True,
@@ -345,7 +354,7 @@ class CliStatusProber:
             log.debug("probe-binary(%s) failed: %s", spec.name, exc)
             return True, None, path
         text = (out_b or b"").decode("utf-8", errors="replace")
-        if not text:
+        if not text and proc.returncode == 0:  # else it is an error, not a version
             text = (err_b or b"").decode("utf-8", errors="replace")
         version = None
         if spec.version_parse_regex:
@@ -357,7 +366,11 @@ class CliStatusProber:
         return result
 
     async def _probe_auth(
-        self, spec: CliSpec, *, allow_cached_miss: bool = False
+        self,
+        spec: CliSpec,
+        *,
+        allow_cached_miss: bool = False,
+        extra_env: Mapping[str, str] = MappingProxyType({}),
     ) -> Literal["connected", "expired", "not_connected", "unknown"]:
         if spec.auth.type == "none" or not spec.auth.status_command:
             return "connected"
@@ -365,6 +378,7 @@ class CliStatusProber:
         # are exec'able on Windows.
         resolved_exe = resolve_executable(spec.auth.status_command[0])
         status_argv = (resolved_exe, *spec.auth.status_command[1:])
+        env = {**os.environ, **extra_env, "CI": "true"}
         sig = _stat_signature(resolved_exe)
         auth_key: tuple[object, ...] | None = None
         if sig is not None:
@@ -375,7 +389,7 @@ class CliStatusProber:
                 sig[1],
                 tuple(spec.auth.status_command),
                 spec.auth.status_parse,
-                _auth_env_fingerprint(spec),
+                _auth_env_fingerprint(spec, env),
                 id(asyncio.create_subprocess_exec),
             )
             cached = _auth_cache.get(auth_key)
@@ -394,7 +408,7 @@ class CliStatusProber:
                 stdin=DEVNULL,
                 stdout=PIPE,
                 stderr=PIPE,
-                env={**os.environ, "CI": "true"},
+                env=env,
                 creationflags=NO_WINDOW_CREATIONFLAGS,
                 start_new_session=_OWN_GROUP,
             )

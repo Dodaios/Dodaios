@@ -23,7 +23,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.core.git_safe import safe_git_env, safe_git_prefix
+from dodaios.core.git_safe import passive_git
 from dodaios.core.path_safety import contained_path
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.redact import redact_secrets
@@ -66,6 +66,12 @@ _PRIVATE = re.compile(
     r"(?:^|[_.-])(?:secrets?|credentials?|passwords?|api[_-]?keys?)(?:[_.-]|$)"
     r"|(?:^|[_.-])(?:tokens?|mcp|jarvis|auth|cookies?|accounts?)"
     r"(?:[_.-].*)?\.(?:json\w*|ya?ml|toml|txt|ini|cfg|xml|csv|properties)$"
+    # A data file says it in a run-together name too (dbpassword.txt). Source code does not
+    # count: ``password_reset.py`` holds no password.
+    r"|(?:secret(?!ar)|credential|password|passwd|(?:api|private|access)[_-]?key"
+    r"|(?:auth|access)[_-]?token|key[_-]?(?:store|chain|ring)"
+    r"|kube[_-]?config|recovery[_-]?code|settings\.local|(?:^|[_.-])(?:env|vault|wallet)(?=[_.-]))"
+    r".*\.(?:json\w*|ya?ml|toml|txt|ini|cfg|xml|csv|properties)$"
 )
 _PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]{0,32}PRIVATE KEY-----")
 _PRIVATE_LINE = re.compile(
@@ -278,13 +284,10 @@ def run_git(
     """Run fixed read-only queries without index refresh, network, hooks or parent repos."""
     if not (root / ".git").exists() or (root / ".git").is_symlink():
         return -1, ""
-    env = safe_git_env()
-    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
-        env.pop(key, None)
-    env.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
     try:
+        argv, env = passive_git(root, ["--literal-pathspecs", *args])
         completed = subprocess.run(  # noqa: S603 - fixed git argv, read-only queries
-            [*safe_git_prefix(), "--literal-pathspecs", "-C", str(root), *args],
+            argv,
             env=env,
             capture_output=True,
             text=True,

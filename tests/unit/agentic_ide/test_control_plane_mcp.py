@@ -65,6 +65,8 @@ class TestProjectReadAndRunAction:
             unstaged=0,
             untracked=2,
             conflicted=0,
+            unchecked=0,
+            dirty=True,
             is_worktree=True,
         )
         monkeypatch.setattr(control_plane_mcp.git_ops, "inspect", lambda _folder: fake_git)

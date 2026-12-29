@@ -27,7 +27,7 @@ import { QueuedMessages } from "./QueuedMessages";
 import { MAGIC_WORD_RUNNERS, hasMagicWord } from "@/lib/magicWords";
 import { isClearCommand } from "@/lib/threadClear";
 import { composerPlaceholder } from "./composerPlaceholder";
-import { defaultHarness, rememberSeat, rememberedSeat, threadAgents, useDraggedThread, useThreadChat } from "./threadModel";
+import { defaultHarness, rememberPick, rememberedSeat, threadAgents, useDraggedThread, useThreadChat } from "./threadModel";
 import { asDraft } from "./sentDraft";
 import { usePromptRecall } from "./usePromptRecall";
 import { mentionSpans, mentionsToLinks, type ThreadMention } from "./threadMentions";
@@ -276,7 +276,7 @@ function PlanPanel({ timeline, provider, draft }: { timeline: Timeline; provider
   // Build goes to the mode the permission pill shows now; the card's own mode
   // is what it showed when the plan was finished.
   const buildMode = (draft.permissionMode === "plan" ? planReturnMode(draft, provider) : draft.permissionMode) || turn.plan.buildMode;
-  const mode = provider?.permission_modes?.find((row) => row.id === buildMode);
+  const mode = [...(provider?.permission_modes ?? []), ...(provider?.other_modes ?? [])].find((row) => row.id === buildMode);
   const buildHint = mode ? fill(t("ide_threads.build_switches"), { mode: mode.label }) : t("ide_threads.build_starts");
   const decide = async (decision: PlanDecision) => {
     if (sending) return;
@@ -837,7 +837,7 @@ export function ThreadComposer({
   const pick = async (patch: Partial<Pick<ComposerDraft, "provider" | "model" | "effort" | "speed" | "permissionMode">>) => {
     const store = chat.getState();
     await store.setDraft(patch);
-    rememberSeat(chat.getState().draft);
+    rememberPick(chat.getState(), patch);
   };
 
   const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || fileComments.length > 0 || debugContext.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
@@ -953,7 +953,7 @@ export function ThreadComposer({
               onOpen={() => chat.getState().refreshCatalog()}
               onPick={(nextProvider, model) => {
                 if (started && activeSessionId && !working && nextProvider !== draft.provider) {
-                  void chat.getState().switchRunner(nextProvider, model).then(() => rememberSeat(chat.getState().draft));
+                  void chat.getState().switchRunner(nextProvider, model).then(() => rememberPick(chat.getState(), {}));
                 } else {
                   void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model });
                 }

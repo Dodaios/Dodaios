@@ -175,9 +175,13 @@ class Builders:
         finally:
             self._running.discard(record.id)
 
-    async def _build(self, record: BuildRecord) -> None:
+    def _not_paused(self) -> None:
+        """Asked before every step that costs a model call: the pause stops a build at once."""
         if policy.paused(self.ledger):
             raise Waiting("paused")
+
+    async def _build(self, record: BuildRecord) -> None:
+        self._not_paused()
         current = await asyncio.to_thread(self.ledger.get, record.id)
         if current is None or current.state != State.BUILDING:
             return
@@ -219,6 +223,7 @@ class Builders:
             raise Waiting("today's model budget for self-building is spent")
         lessons = await asyncio.to_thread(self.store.lessons, need.signature)
         prompt = decide.build_prompt(need, (record.kind,), lessons=lessons)
+        self._not_paused()
         try:
             with attributed(record.id):
                 text = await brain.ask(
@@ -237,7 +242,7 @@ class Builders:
     async def _set(self, build_id: str, state: State, note: str) -> BuildRecord:
         return await asyncio.to_thread(self.ledger.set_state, build_id, state, note)
 
-    async def _fail(self, record: BuildRecord, reason: str) -> None:
+    async def _fail(self, record: BuildRecord, reason: str, lesson: str = "") -> None:
         current = await asyncio.to_thread(self.ledger.get, record.id)
         if current is None or not current.open:
             return
@@ -245,7 +250,9 @@ class Builders:
             await asyncio.to_thread(
                 self.ledger.attach_proof, record.id, passed=False, judge=judge.JUDGE, detail=reason
             )
-        await asyncio.to_thread(self.store.add_lesson, record.signature, record.kind.value, reason)
+        await asyncio.to_thread(
+            self.store.add_lesson, record.signature, record.kind.value, lesson or reason
+        )
         await self._set(record.id, State.FAILED, reason[:300])
 
     async def _prove(self, record: BuildRecord, proof: judge.Proof) -> bool:
@@ -258,8 +265,7 @@ class Builders:
         current = await asyncio.to_thread(self.ledger.get, record.id)
         if current is None or current.state != State.BUILDING:
             return False  # undone or rejected meanwhile
-        if policy.paused(self.ledger):
-            raise Waiting("paused")
+        self._not_paused()
         await self._set(record.id, State.PROVING, "proving")
         await asyncio.to_thread(
             self.ledger.attach_proof,
@@ -269,7 +275,7 @@ class Builders:
             detail=proof.detail,
         )
         if not proof.passed:
-            await self._fail(record, proof.detail)
+            await self._fail(record, proof.detail, proof.lesson)
             return False
         return await self._may_create(record)
 
@@ -288,6 +294,10 @@ class Builders:
     ) -> None:
         await asyncio.to_thread(self.ledger.attach_artefact, record.id, artefact, undo)
         await asyncio.to_thread(self.store.bind_artefact, key, record.id)
+        if policy.paused(self.ledger):  # pressed while the artefact was being created
+            await self.undo((await asyncio.to_thread(self.ledger.get, record.id)) or record)
+            await self._set(record.id, State.FAILED, "paused while it was being built")
+            return
         try:
             await self._set(record.id, State.TRIAL, "built, proven, live on trial")
         except TransitionError:
@@ -297,6 +307,7 @@ class Builders:
             await self.undo(fresh or record)
 
     async def _shadow(self, record: BuildRecord, system: str, prompt: str) -> str:
+        self._not_paused()
         if not await asyncio.to_thread(self.store.take_daily, "model_calls", DAILY_MODEL_CALLS):
             raise Waiting("today's model budget for self-building is spent")
         try:
@@ -377,7 +388,10 @@ class Builders:
             runs, accepted = await self._execute_skill(record, need, draft)
             execution = judge.skill_execution(runs, accepted=accepted)
             proof = judge.Proof(
-                execution.passed, proof.judge, f"{proof.detail}; {execution.detail}"
+                execution.passed,
+                proof.judge,
+                f"{proof.detail}; {execution.detail}",
+                execution.lesson,
             )
         if not await self._prove(record, proof):
             return
@@ -434,6 +448,7 @@ class Builders:
         runs: list[Any] = []
         accepted: list[tuple[str, ...]] = []
         for turn in replays:
+            self._not_paused()
             if not await asyncio.to_thread(self.store.take_daily, "model_calls", DAILY_MODEL_CALLS):
                 if runs:
                     break
@@ -542,7 +557,7 @@ class Builders:
             raise Waiting("the lead is not in the roster yet")
         provider = await asyncio.to_thread(brain.provider_for_runs, self.env.config())
         if not provider:
-            raise Waiting("no subscription or local model to run the routine on")
+            raise Waiting("no subscription or local model that can ask, to run the routine on")
         from .clock import person_zone_name
 
         schedule = dict(spec.get("schedule") or need.schedule or {})
@@ -598,7 +613,7 @@ class Builders:
             raise Waiting("the society is not running yet")
         provider = await asyncio.to_thread(brain.provider_for_runs, self.env.config())
         if not provider:
-            raise Waiting("no subscription or local model to seat the agent on")
+            raise Waiting("no subscription or local model that can ask, to seat the agent on")
         taken = [a.name for a in await runtime.roster.list(include_archived=False)]
         description = str(spec.get("description") or "")
         shadows = [

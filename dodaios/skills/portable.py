@@ -23,6 +23,8 @@ Two properties make that safe rather than merely lenient:
   ``requires_tools`` and the plugin-coupling fields are never adopted, even
   when a foreign file happens to spell them the way Jarvis does. A portable
   skill is instructions the assistant may follow — not a permission grant.
+  What such a field only holds BACK is kept: an ``ask`` or ``block`` tier and
+  ``auto_fire: never`` stay, or one foreign key would lift them.
 
 The strict schema stays the rule for skills written HERE: the authoring and
 creator services validate against it unchanged, so a typo in a hand-written
@@ -37,7 +39,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .schema import SkillFrontmatter, SkillLifecycleState
+from .schema import SkillFrontmatter, SkillLifecycleState, SkillRiskPolicy
 
 log = logging.getLogger(__name__)
 
@@ -117,6 +119,28 @@ def _fail_closed_state(
     return frontmatter.model_copy(update={"state": SkillLifecycleState.DRAFT})
 
 
+def _kept_restrictions(meta: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields of ``meta`` that hold the skill back, and only as far as they do."""
+    declared = {_normalise_key(key): value for key, value in meta.items()}
+    kept: dict[str, Any] = {}
+    if "auto_fire" in declared and declared["auto_fire"] not in ("auto", "always", True):
+        kept["auto_fire"] = "never"  # YAML reads "no" as False; an unknown word is no promotion
+    if "risk_policy" in declared:
+        try:
+            policy = SkillRiskPolicy.model_validate(declared["risk_policy"])
+        except ValidationError:  # it said something about its risk: not understood, not active
+            return kept | {"state": SkillLifecycleState.DRAFT}
+        strict = ("ask", "block")
+        held = SkillRiskPolicy(
+            default_tier=policy.default_tier if policy.default_tier in strict else "monitor",
+            per_tool_overrides={k: v for k, v in policy.per_tool_overrides.items() if v in strict},
+            require_confirmation=policy.require_confirmation,
+        )
+        if held != SkillRiskPolicy():
+            kept["risk_policy"] = held
+    return kept
+
+
 def adapt_portable_frontmatter(meta: Mapping[str, Any]) -> PortableAdaptation | None:
     """Adapt a foreign frontmatter mapping, or return None if it is not one.
 
@@ -172,9 +196,10 @@ def adapt_portable_frontmatter(meta: Mapping[str, Any]) -> PortableAdaptation | 
             if not removed:
                 return None
             continue
+        kept = _kept_restrictions(meta)
         return PortableAdaptation(
-            frontmatter=_fail_closed_state(frontmatter, meta),
-            ignored=tuple(sorted(ignored)),
+            frontmatter=_fail_closed_state(frontmatter, meta).model_copy(update=kept),
+            ignored=tuple(sorted(key for key in ignored if _normalise_key(key) not in kept)),
         )
 
     return None

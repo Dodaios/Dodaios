@@ -4,7 +4,7 @@ import {inspectPage} from "../../dodaios/assets/chrome-extension/page.mjs";
 import {webcrypto} from "node:crypto";
 
 const store = {}, calls = [], tabs = new Map();
-let nextTab = 40, idleState = "active", onTarget = null;
+let nextTab = 40, idleState = "active", onTarget = null, refusal = null;
 let page = {url: "https://example.com/", identity: "", blocked: false, observation_id: "fresh"};
 const event = () => ({addListener() {}});
 const listeners = {};
@@ -38,6 +38,7 @@ globalThis.chrome = {
         const mode = JSON.parse(args.expression.match(/\}\)\(("[^"]+")/)[1]);
         if (mode === "target") {
           onTarget?.();
+          if (refusal) return {result: {}, exceptionDetails: {exception: {description: `Error: ${refusal}\n    at inspectPage`}}};
           return {result: {value: {x: 10, y: 10, href: "", target: "", editable: true}}};
         }
         return {result: {value: {...page}}};
@@ -108,12 +109,33 @@ test("a dispatched action consumes its observation and cannot be replayed", asyn
   const current = await session();
   page = {url: "https://example.com/", identity: "", blocked: false, observation_id: "fresh"};
   await current.call("observe");
-  const action = {action: {click: {index: 1}}, expected_url: page.url, observation_id: "fresh"};
+  const action = {action: {click: {index: 1}}, expected_url: page.url, observation_id: "fresh",
+    expected_label: "Pay 5 EUR", waited_s: 9};
   await current.call("action", action);
+  // What the person was asked about reaches the page, which compares it (page.mjs).
+  const looks = calls.filter(([op, , args]) => op === "Runtime.evaluate" && args.expression.includes('"expected_label":"Pay 5 EUR"'));
+  assert.equal(looks.length, 2);
   const before = calls.length;
   await assert.rejects(current.call("action", action));
   assert.equal(calls.slice(before).some(([op]) => op.startsWith("Input.")), false);
   await current.call("shutdown");
+});
+
+test("an element that changed before anything was sent is told apart from an uncertain action", async () => {
+  const current = await session();
+  page = {url: "https://example.com/", identity: "", blocked: false, observation_id: "fresh"};
+  const click = () => current.call("action", {action: {click: {index: 1}}, expected_url: page.url, observation_id: "fresh"});
+  const before = calls.length;
+  try {
+    refusal = "Element changed";
+    await current.call("observe");
+    const result = await click();
+    assert.deepEqual([result.ok, result.changed], [false, true]);
+    refusal = "Input target changed"; // After the focus click: something was pressed.
+    await current.call("observe");
+    await assert.rejects(click());
+    assert.equal(calls.slice(before).some(([op]) => op.startsWith("Input.")), false);
+  } finally { refusal = null; await current.call("shutdown"); }
 });
 
 test("an account switch during target lookup stops the click before mousePressed", async () => {
@@ -287,6 +309,74 @@ test("observe works where crypto.randomUUID is unavailable (non-secure about:bla
     assert.notEqual(inspectPage("observe").observation_id, first.observation_id);
   } finally {
     Object.defineProperty(globalThis, "crypto", original);
+    delete globalThis.__jarvisOwnedTab;
+    for (const key of ["document", "location", "getComputedStyle", "NodeFilter", "innerWidth", "innerHeight"]) delete globalThis[key];
+  }
+});
+
+test("observe tells what a control does, and never what was typed into it", () => {
+  const box = {matches: () => false, querySelector: () => null, querySelectorAll: () => []};
+  const dialog = {...box, tagName: "DIALOG", innerText: `${"Our terms. ".repeat(90)} Cancel the plan? ${"Our terms. ".repeat(90)}`};
+  const form = {...box, tagName: "FORM", innerText: "Total 5 EUR"};
+  const element = (tagName, attributes, more) => ({tagName, innerText: "", autocomplete: "", name: "", id: "", type: "", value: "",
+    getAttribute: (name) => attributes[name] ?? null, closest: () => null,
+    getBoundingClientRect: () => ({width: 10, height: 10}), ...more});
+  const elements = [
+    element("BUTTON", {type: "submit"}, {innerText: "Yes", type: "submit", closest: () => dialog}),
+    element("INPUT", {type: "submit"}, {type: "submit", value: "Buy now",
+      closest: (selector) => selector.includes("form") ? form : null}),
+    element("INPUT", {type: "text"}, {type: "text", name: "f4", value: "DE89370400440532013000",
+      labels: [{innerText: "Your IBAN"}], closest: (selector) => selector.includes("form") ? form : null}),
+  ];
+  globalThis.location = new URL("https://shop.example.com/");
+  globalThis.getComputedStyle = () => ({visibility: "visible", display: "block"});
+  globalThis.NodeFilter = {SHOW_TEXT: 4};
+  globalThis.document = {title: "", querySelector: () => null, body: {}, documentElement: {},
+    querySelectorAll: (selector) => selector === "input" ? [] : elements, createTreeWalker: () => ({nextNode: () => null})};
+  try {
+    const {elements: [yes, buy, iban], boxes} = inspectPage("observe");
+    assert.deepEqual([yes.label, boxes[yes.box].in_dialog, yes.type], ["Yes", "1", "submit"]);
+    assert.match(boxes[yes.box].context, /Cancel the plan\?/); // Also in the middle of a long dialog.
+    assert.deepEqual([buy.label, boxes[buy.box].context, boxes[buy.box].in_dialog], ["Buy now", "Total 5 EUR", ""]);
+    assert.deepEqual([iban.field, iban.box], ["f4 Your IBAN", buy.box]);
+    assert.doesNotMatch(JSON.stringify(iban), /DE89/);
+  } finally {
+    delete globalThis.__jarvisOwnedTab;
+    for (const key of ["document", "location", "getComputedStyle", "NodeFilter"]) delete globalThis[key];
+  }
+});
+
+test("a click the person allowed is for what the card said, and a clock may run on meanwhile", () => {
+  const button = {tagName: "BUTTON", type: "submit", innerText: "Pay 5 EUR (4:59)", autocomplete: "", name: "", id: "", value: "",
+    isConnected: true, getAttribute: () => null, querySelector: () => null, querySelectorAll: () => [], matches: () => false,
+    closest: () => null, contains: () => true, getBoundingClientRect: () => ({x: 0, y: 0, width: 10, height: 10})};
+  globalThis.location = new URL("https://shop.example.com/");
+  globalThis.getComputedStyle = () => ({visibility: "visible", display: "block"});
+  globalThis.NodeFilter = {SHOW_TEXT: 4};
+  Object.assign(globalThis, {innerWidth: 100, innerHeight: 100});
+  globalThis.document = {title: "", querySelector: () => null, body: {}, documentElement: {}, elementFromPoint: () => button,
+    querySelectorAll: (selector) => selector === "input" || selector === "*" ? [] : [button], createTreeWalker: () => ({nextNode: () => null})};
+  const look = (said) => {
+    const {observation_id, elements: [{label}]} = inspectPage("observe");
+    return (now, more = {}) => {
+      button.innerText = now;
+      return inspectPage("target", {index: 1, observation_id, expected_url: location.href, expected_identity: "",
+        ...(said ? {expected_label: label, waited_s: 30} : {}), ...more}).x;
+    };
+  };
+  try {
+    assert.equal(look(true)("Pay 5 EUR (4:29)"), 5);
+    button.innerText = "Pay 5 EUR (4:59)";
+    const asked = look(true);
+    assert.throws(() => asked("Pay 50 EUR (4:29)"), /Element changed/);
+    assert.throws(() => asked("Pay 50 EUR (4:29)", {pointed: true}), /Element changed/);
+    // Another look does not make a jump of the clock the time the person took.
+    for (const now of ["Pay 5 EUR (1:01)", "Pay 5 EUR (1:01)"]) assert.throws(() => asked(now), /Element changed/);
+    button.innerText = "Pay 5 EUR (4:59)";
+    const free = look(false);
+    assert.throws(() => free("Pay 50 EUR (4:59)"), /Element changed/);
+    assert.equal(free("Pay 5 EUR now", {pointed: true}), 5);
+  } finally {
     delete globalThis.__jarvisOwnedTab;
     for (const key of ["document", "location", "getComputedStyle", "NodeFilter", "innerWidth", "innerHeight"]) delete globalThis[key];
   }

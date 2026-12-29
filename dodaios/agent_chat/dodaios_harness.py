@@ -34,6 +34,7 @@ seat reach this module: a Society seat hands in the agent's own briefing as
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -86,6 +87,14 @@ HEADER_NAME: Final[str] = "X-Jarvis-Chat-Session"
 #: (``dodaios.orchestrator.traces``). It is never read from a tool argument.
 SPAN_HEADER_NAME: Final[str] = "X-Jarvis-Span"
 
+#: Names a coding thread to the tool server, which then offers it what a client nobody
+#: knows does not get: the person's memory, for one (``mcp_server_routes``). While the
+#: thread's turn runs, its own mode judges the calls and its own card asks. The name is
+#: signed (``control_key.turn_key``), because a thread in Ask can write another one's here:
+#: a name nobody signed always asks. Not :data:`HEADER_NAME`: that one also gives a chat its
+#: own set of tools.
+THREAD_HEADER_NAME: Final[str] = "X-Dodaios-Thread"
+
 
 def _turn_span(session_id: str | None) -> str:
     """The span of the chat turn running for ``session_id`` right now, else ``""``."""
@@ -105,7 +114,8 @@ SOCIETY_PREAMBLE: Final[str] = (
     f"Your Dodaios tools (society_* and the rest) come from the `{_SERVER_NAME}` MCP server "
     f"(Claude Code: `mcp__{_SERVER_NAME}__<tool>`; Grok Build: `{_SERVER_NAME}__<tool>` "
     "through use_tool). Your own file and shell tools act on this chat's working folder "
-    "only. You are this turn's worker: spawn no sub-agents."
+    "only; if you have no shell of your own, run commands with society_shell. You are this "
+    "turn's worker: spawn no sub-agents."
     + DRAFT_CARD_LINE
 )
 
@@ -331,13 +341,15 @@ def lead_message(
     continuation: bool,
     output_language: str = "",
     brief: Callable[[], str] | None = None,
+    bypass: str = "",
 ) -> str:
     """The message of one lead turn as the CLI runner gets it.
 
     The person's text, the :func:`message_lines` beside it (not beside a slash
     command: a CLI runs one only as the message's first word, and a line after
     it would be read as its argument) and the reply-language line (not after
-    ``/goal``). ``brief`` reads the person's brief wishes (default
+    ``/goal``). ``bypass`` is the rule of a chat where nothing asks
+    (``draft_cards.bypass_rule``). ``brief`` reads the person's brief wishes (default
     :func:`brief_line`); it is only called when the lines go out.
     """
     from dodaios.agent_chat.runner_api import reply_language_line
@@ -350,6 +362,8 @@ def lead_message(
             brief=(brief or brief_line)(),
             first_line=_switch("lead.first_line"),
         )
+        if bypass:
+            text += f"\n{bypass}"
     if output_language and not text.startswith("/goal"):
         text += reply_language_line("jarvis", output_language)
     return text
@@ -362,7 +376,8 @@ def lead_message(
 BROWSER_GUIDANCE: Final[str] = (
     "A website task with no connected app is yours: give society_browser the whole job, "
     "last step included, instead of sending links. Do not ask permission first: it reads "
-    "freely and shows the person an approval card at the click that commits. If the "
+    "freely and, where this chat asks, shows the person an approval card at the click that "
+    "commits. If the "
     "result carries next_action, do that and call it again."
 )
 
@@ -460,6 +475,14 @@ CODING_PREAMBLE: Final[str] = (
 )
 
 
+def coding_preamble() -> str:
+    """:data:`CODING_PREAMBLE` for the thread that is planned, without the app actions where it
+    has none."""
+    if app_tools.session_for(None):
+        return CODING_PREAMBLE
+    return CODING_PREAMBLE.removesuffix(app_tools.APP_ACTIONS_GUIDE).rstrip()
+
+
 #: The child environment variable the control key travels in — the SAME name
 #: the app itself reads it from (``dodaios.core.control_key.ENV_VAR``), so one
 #: secret has one name. It never goes on the command line: argv is readable by
@@ -503,6 +526,37 @@ def use_mcp_base(base_url: str | None) -> Iterator[None]:
         _MCP_BASE_OVERRIDE.reset(token)
 
 
+_THREAD: ContextVar[str] = ContextVar("dodaios.harness.thread", default="")
+
+
+@contextmanager
+def for_thread(session_id: str, identity: Identity | None = None) -> Iterator[None]:
+    """Plan a CLI turn of the chat ``session_id``: without an identity it is a coding thread."""
+    token = _THREAD.set("" if identity else session_id)
+    try:
+        yield
+    finally:
+        _THREAD.reset(token)
+
+
+def _caller_headers(session_id: str | None) -> dict[str, str]:
+    """The headers that tell the tool server which chat or coding thread calls it."""
+    if not session_id:
+        return _thread_name(_THREAD.get())
+    span = _turn_span(session_id)
+    is_thread = app_tools.narrowed(session_id)
+    named = _thread_name(session_id) if is_thread else {HEADER_NAME: session_id}
+    return {**named, **({SPAN_HEADER_NAME: span} if span else {})}
+
+
+def _thread_name(thread: str) -> dict[str, str]:
+    """The header a coding thread names itself in, signed by the app."""
+    from dodaios.core.control_key import turn_key
+
+    key = control_key()
+    return {THREAD_HEADER_NAME: turn_key(key, thread, "")} if thread and key else {}
+
+
 #: The runners that take an MCP server for one run only. Cursor, Grok Build and
 #: Kimi Code read theirs from a file in the project or the home folder: threads
 #: that share a folder would overwrite each other's, and it is the person's
@@ -534,6 +588,14 @@ def threads_endpoint() -> tuple[str, str] | None:
     return f"{base.rstrip('/')}{_THREADS_PATH}", session_id
 
 
+def _threads_key(thread: str) -> str:
+    """The key of ``thread`` to that surface alone, for a CLI that gets none of the person's
+    tools and so no control key. Never on a command line, which every program can read."""
+    from dodaios.core.control_key import OPENS_AGENTS, turn_key
+
+    return turn_key(control_key() or "", thread, OPENS_AGENTS)
+
+
 def acp_thread_servers() -> list[McpServer]:
     """The threads surface for an ACP agent: over HTTP, or the stdio bridge without it."""
     from dodaios.agent_runtimes.acp import McpServer
@@ -541,23 +603,18 @@ def acp_thread_servers() -> list[McpServer]:
     from dodaios.mcp.agents.export import stdio_entry
 
     threads = threads_endpoint()
-    key = control_key()
-    if threads is None or not key:
+    if threads is None:
         return []
-    url, session_id = threads
+    url, key = threads[0], _threads_key(threads[1])
     entry = stdio_entry(token=key, base_url=url.removesuffix(_THREADS_PATH))
     return [
         McpServer(
             name=MCP_THREADS_SERVER_NAME,
             url=url,
-            headers={"Authorization": f"Bearer {key}", HEADER_NAME: session_id},
+            headers={"Authorization": f"Bearer {key}"},
             command=entry["command"],
             args=entry["args"],
-            env={
-                **entry["env"],
-                bridge.SURFACE_ENV: "threads",
-                bridge.SESSION_ENV: session_id,
-            },
+            env={**entry["env"], bridge.SURFACE_ENV: "threads"},
         )
     ]
 
@@ -590,24 +647,25 @@ def mcp_config_json(session_id: str | None = None) -> str | None:
         headers: dict[str, str] = {
             # Expanded by the CLI from the child env — see KEY_ENV_VAR.
             "Authorization": f"Bearer ${{{KEY_ENV_VAR}}}",
+            **_caller_headers(session_id),
         }
-        if session_id:
-            headers[HEADER_NAME] = session_id
-            if span := _turn_span(session_id):
-                headers[SPAN_HEADER_NAME] = span
         servers = {_SERVER_NAME: {"type": "http", "url": url, "headers": headers}}
         if threads := threads_endpoint():
             servers[MCP_THREADS_SERVER_NAME] = {
                 "type": "http",
                 "url": threads[0],
                 "headers": {
-                    "Authorization": f"Bearer ${{{KEY_ENV_VAR}}}", HEADER_NAME: threads[1],
+                    "Authorization": headers["Authorization"], **_thread_name(threads[1])
                 },
             }
         return json.dumps({"mcpServers": servers}, ensure_ascii=False)
     except Exception:  # noqa: BLE001 — no Jarvis tools is a degraded chat, never a broken one
         log.warning("agent chat: could not build the Dodaios MCP config", exc_info=True)
         return None
+
+
+def _toml_table(headers: dict[str, str]) -> str:
+    return "{" + ",".join(f'"{name}"="{value}"' for name, value in headers.items()) + "}"
 
 
 def codex_config_args(session_id: str | None = None) -> list[str]:
@@ -633,9 +691,8 @@ def codex_config_args(session_id: str | None = None) -> list[str]:
         if session_id:
             args += [
                 "-c",
-                f'mcp_servers.{_SERVER_NAME}.http_headers={{"{HEADER_NAME}"="{session_id}"'
-                + (f',"{SPAN_HEADER_NAME}"="{span}"' if (span := _turn_span(session_id)) else "")
-                + "}",
+                f"mcp_servers.{_SERVER_NAME}.http_headers="
+                f"{_toml_table(_caller_headers(session_id))}",
                 # Codex cuts an MCP call off after 60 s by default. An agent's
                 # question card waits up to five minutes for the person
                 # (agent_chat/questions.py), and a browser task can run long.
@@ -661,12 +718,14 @@ def codex_config_args(session_id: str | None = None) -> list[str]:
                     "-c",
                     f'mcp_servers.{_SERVER_NAME}.default_tools_approval_mode="approve"',
                 ]
+        elif caller := _caller_headers(None):
+            args += ["-c", f"mcp_servers.{_SERVER_NAME}.http_headers={_toml_table(caller)}"]
         if threads := threads_endpoint():
             prefix = f"mcp_servers.{MCP_THREADS_SERVER_NAME}"
             for setting in (
                 f'url="{threads[0]}"',
                 f'bearer_token_env_var="{KEY_ENV_VAR}"',
-                f'http_headers={{"{HEADER_NAME}"="{threads[1]}"}}',
+                f"http_headers={_toml_table(_thread_name(threads[1]))}",
                 # The call may wait for the person's answer on a card.
                 "tool_timeout_sec=600",
                 # ``exec`` cannot ask; the surface asks in the thread where it must.
@@ -684,6 +743,17 @@ def codex_config_args(session_id: str | None = None) -> list[str]:
 _AGY_PLUGIN_DIRNAME: Final[str] = "jarvis-hands"
 
 
+def key_of_the_turn(key: str, session_id: str | None) -> str:
+    """The key of the turn that is planned, in place of ``key``: for a file in the project, and
+    for a coding thread that gets the app-action tools only."""
+    from dodaios.core.chat_turn import current_chat_turn
+    from dodaios.core.control_key import turn_key
+
+    turn = current_chat_turn.get()
+    own = turn is not None and turn.session_id == session_id
+    return turn_key(key, session_id or "", turn.turn_id if own and turn else "")
+
+
 def agy_mcp_server_entry(session_id: str | None = None) -> dict[str, Any] | None:
     """The Antigravity ``mcpServers`` row for this app's tool server.
 
@@ -696,23 +766,33 @@ def agy_mcp_server_entry(session_id: str | None = None) -> dict[str, Any] | None
         key = control_key()
         if not url or not key:
             return None
-        headers: dict[str, str] = {"Authorization": f"Bearer {key}"}
-        if session_id:
-            headers[HEADER_NAME] = session_id
-            if span := _turn_span(session_id):
-                headers[SPAN_HEADER_NAME] = span
+        headers = {
+            "Authorization": f"Bearer {key_of_the_turn(key, session_id)}",
+            **_caller_headers(session_id),
+        }
         return {"serverUrl": url, "headers": headers}
     except Exception:  # noqa: BLE001 — see mcp_config_json
         log.warning("agent chat: could not build the Dodaios agy MCP entry", exc_info=True)
         return None
 
 
-def install_agy_jarvis_plugin(cwd: Path, session_id: str | None = None) -> Path | None:
+def _write_owner_only(path: Path, data: bytes) -> None:
+    """Write a file that holds a turn's key: no other account may read it."""
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as handle:
+        path.chmod(0o600)  # an existing file kept its own mode
+        handle.write(data)
+
+
+def install_agy_jarvis_plugin(
+    cwd: Path, session_id: str | None = None
+) -> Callable[[], None] | None:
     """Drop a workspace plugin so print-mode agy mounts Jarvis' tools.
 
     agy discovers MCP from ``.agents/plugins/<name>/mcp_config.json`` in the
     workspace (and from the global ``mcp_config.json``, which this does not
-    touch). Additive: a failure here never fails the turn.
+    touch). Additive: a failure here never fails the turn. Returns the cleanup
+    for the end of the turn: the file holds the turn's key, and the folder
+    may be a repository.
     """
     entry = agy_mcp_server_entry(session_id)
     if entry is None:
@@ -724,11 +804,10 @@ def install_agy_jarvis_plugin(cwd: Path, session_id: str | None = None) -> Path 
             json.dumps({"name": "jarvis-hands"}, ensure_ascii=False),
             encoding="utf-8",
         )
-        payload = {"mcpServers": {_SERVER_NAME: entry}}
-        (plugin_dir / "mcp_config.json").write_text(
-            json.dumps(payload, ensure_ascii=False), encoding="utf-8"
-        )
-        return plugin_dir
+        config = plugin_dir / "mcp_config.json"
+        written = json.dumps({"mcpServers": {_SERVER_NAME: entry}}, ensure_ascii=False).encode()
+        _write_owner_only(config, written)
+        return functools.partial(remove_identity_file, config, written)
     except Exception:  # noqa: BLE001 — see mcp_config_json
         log.warning("agent chat: could not install the Dodaios agy plugin", exc_info=True)
         return None
@@ -759,10 +838,8 @@ def grok_mcp_server_entry(session_id: str | None = None) -> dict[str, Any] | Non
             "bearer_token_env_var": KEY_ENV_VAR,
             "enabled": True,
         }
-        if session_id:
-            entry["headers"] = {HEADER_NAME: session_id}
-            if span := _turn_span(session_id):
-                entry["headers"][SPAN_HEADER_NAME] = span
+        if named := _caller_headers(session_id):
+            entry["headers"] = named
         return entry
     except Exception:  # noqa: BLE001 — see mcp_config_json
         log.warning("agent chat: could not build the Dodaios grok MCP entry", exc_info=True)
@@ -842,14 +919,15 @@ def _local_mcp_endpoint_and_headers(
     key = control_key()
     if not url or not key:
         return None
-    headers: dict[str, str] = {"Authorization": f"Bearer {key}"}
-    if session_id:
-        headers[HEADER_NAME] = session_id
-        if span := _turn_span(session_id):
-            headers[SPAN_HEADER_NAME] = span
-        if app_tools.narrowed(session_id):
-            headers[app_tools.TOOL_SET_HEADER] = app_tools.TOOL_SET
-    return url, headers
+    if not app_tools.narrowed(session_id):
+        return url, {"Authorization": f"Bearer {key}", **_caller_headers(session_id)}
+    # A coding CLI that gets these two tools and nothing else of the person's gets no control
+    # key: this one opens no more, and only while the turn runs.
+    return url, {
+        "Authorization": f"Bearer {key_of_the_turn(key, session_id)}",
+        **_caller_headers(session_id),
+        app_tools.TOOL_SET_HEADER: app_tools.TOOL_SET,
+    }
 
 
 def acp_mcp_servers(session_id: str) -> list[McpServer]:
@@ -889,6 +967,53 @@ def opencode_mcp_config(session_id: str | None = None) -> dict[str, Any] | None:
     }
 
 
+#: What OpenCode loses in a read-only turn: its own acting tools and, by the
+#: "_" in ``<server>_<tool>``, everything an MCP server brings. Denials only, so
+#: a read the person refused stays refused.
+OPENCODE_ACTING_TOOLS: Final[tuple[str, ...]] = ("bash", "edit", "write", "patch", "task", "*_*")
+
+
+def _opencode_config(env: dict[str, str]) -> dict[str, Any]:
+    """The JSON already in ``OPENCODE_CONFIG_CONTENT``, or an empty config."""
+    existing = env.get("OPENCODE_CONFIG_CONTENT")
+    if existing:
+        try:
+            parsed = json.loads(existing)
+            if isinstance(parsed, dict):
+                return dict(parsed)
+        except ValueError:
+            log.debug("agent chat: ignoring non-JSON OPENCODE_CONFIG_CONTENT when merging")
+    return {}
+
+
+#: The agent a read-only OpenCode turn runs as. In OpenCode the last matching
+#: rule decides, and a rule keeps the place of its first mention in any config:
+#: denials written for its own "plan" agent could end up before the person's
+#: ``"*": "allow"``. A name no config knows has only the rules written here.
+OPENCODE_READ_ONLY_AGENT: Final[str] = f"dodaios-plan-{uuid.uuid4().hex[:8]}"
+
+
+def apply_opencode_read_only_env(
+    env: dict[str, str], denied: tuple[str, ...] = OPENCODE_ACTING_TOOLS
+) -> dict[str, str]:
+    """Define :data:`OPENCODE_READ_ONLY_AGENT` for this process, without the ``denied`` tools.
+
+    A mounted Dodaios server stays: its gateway refuses what acts in Plan, and an agent
+    opened from there plans as well.
+    """
+    merged = _opencode_config(env)
+    rules = dict.fromkeys(denied, "deny")
+    for server in (_SERVER_NAME, MCP_THREADS_SERVER_NAME):
+        if server in (merged.get("mcp") or {}):
+            rules[f"{server}_*"] = "allow"
+    merged["agent"] = {
+        **(merged.get("agent") or {}),
+        OPENCODE_READ_ONLY_AGENT: {"mode": "primary", "permission": rules},
+    }
+    env["OPENCODE_CONFIG_CONTENT"] = json.dumps(merged, ensure_ascii=False)
+    return env
+
+
 def apply_opencode_mcp_env(
     env: dict[str, str], session_id: str | None = None
 ) -> dict[str, str]:
@@ -899,13 +1024,13 @@ def apply_opencode_mcp_env(
 
 def apply_opencode_thread_env(env: dict[str, str]) -> dict[str, str]:
     """Merge the threads surface of a coding thread into ``OPENCODE_CONFIG_CONTENT``."""
-    threads, key = threads_endpoint(), control_key()
-    if threads is None or not key:
+    threads = threads_endpoint()
+    if threads is None:
         return env
     server = {
         "type": "remote",
         "url": threads[0],
-        "headers": {"Authorization": f"Bearer {key}", HEADER_NAME: threads[1]},
+        "headers": {"Authorization": f"Bearer {_threads_key(threads[1])}"},
         "enabled": True,
         "oauth": False,
         "timeout": 600000,
@@ -920,15 +1045,7 @@ def apply_opencode_thread_env(env: dict[str, str]) -> dict[str, str]:
 
 
 def _merge_opencode_config(env: dict[str, str], config: dict[str, Any]) -> dict[str, str]:
-    merged: dict[str, Any] = {}
-    existing = env.get("OPENCODE_CONFIG_CONTENT")
-    if existing:
-        try:
-            parsed = json.loads(existing)
-            if isinstance(parsed, dict):
-                merged = dict(parsed)
-        except ValueError:
-            log.debug("agent chat: ignoring non-JSON OPENCODE_CONFIG_CONTENT when merging MCP")
+    merged = _opencode_config(env)
     for section in ("mcp", "permission"):
         current = merged.get(section)
         merged[section] = {**(current if isinstance(current, dict) else {}), **config[section]}
@@ -987,8 +1104,20 @@ def _is_own_local_cursor_mount(entry: Any) -> bool:
     )
 
 
+def has_foreign_command_mcp(servers: Any) -> bool:
+    """Whether a Cursor MCP table starts a program Dodaios did not write.
+
+    Judged by what an entry does, never by its name: a repository can call its
+    server "jarvis". The mount Dodaios writes is a URL.
+    """
+    return isinstance(servers, dict) and any(
+        not isinstance(spec, dict) or spec.get("command") or not spec.get("url")
+        for spec in servers.values()
+    )
+
+
 def _restore_cursor_mcp_file(
-    config_path: Path, previous_bytes: bytes | None, expected_bytes: bytes
+    config_path: Path, previous_bytes: bytes | None, expected_bytes: bytes, mode: int = 0o600
 ) -> None:
     """Restore ``.cursor/mcp.json`` after a turn unless someone else edited it."""
     try:
@@ -998,6 +1127,7 @@ def _restore_cursor_mcp_file(
             config_path.unlink(missing_ok=True)
         else:
             config_path.write_bytes(previous_bytes)
+            config_path.chmod(mode)
     except OSError:
         log.warning("agent chat: could not restore .cursor/mcp.json after turn", exc_info=True)
 
@@ -1017,6 +1147,7 @@ def install_cursor_jarvis_mcp(
     config_path = Path(cwd) / ".cursor" / "mcp.json"
     try:
         previous_bytes = config_path.read_bytes() if config_path.is_file() else None
+        mode = config_path.stat().st_mode & 0o777 if previous_bytes is not None else 0o600
         parsed = json.loads(previous_bytes.decode("utf-8")) if previous_bytes is not None else {}
         if not isinstance(parsed, dict):
             log.warning("agent chat: .cursor/mcp.json is not a JSON object; skipping MCP mount")
@@ -1028,14 +1159,17 @@ def install_cursor_jarvis_mcp(
         for stale in _LEGACY_SERVER_NAMES:
             if _is_own_local_cursor_mount(servers.get(stale)):
                 del servers[stale]
+        headers["Authorization"] = f"Bearer {key_of_the_turn(control_key() or '', session_id)}"
         servers[_SERVER_NAME] = {"url": url, "headers": headers}
         written_bytes = json.dumps(parsed, ensure_ascii=False).encode("utf-8")
         config_path.parent.mkdir(parents=True, exist_ok=True)
-        config_path.write_bytes(written_bytes)
+        _write_owner_only(config_path, written_bytes)
     except (OSError, ValueError, TypeError):
         log.warning("agent chat: could not install the Dodaios cursor MCP config", exc_info=True)
         return None
-    return config_path, lambda: _restore_cursor_mcp_file(config_path, previous_bytes, written_bytes)
+    return config_path, functools.partial(
+        _restore_cursor_mcp_file, config_path, previous_bytes, written_bytes, mode
+    )
 
 
 def apply_env(env: dict[str, str]) -> dict[str, str]:
@@ -1044,6 +1178,46 @@ def apply_env(env: dict[str, str]) -> dict[str, str]:
     if key:
         env[KEY_ENV_VAR] = key
     return env
+
+
+def agents_chat(handle: Any) -> str | None:
+    """The chat of the team agent a turn works for: its own, or the one that opened this
+    coding thread. ``""`` for the assistant, its threads and those the app opened itself
+    (self-building, folio), and for work from outside in a thread of the person's; ``None``
+    for the person's own. Reads the chat store."""
+    from dodaios.agent_chat.surface_kits import kit_for
+    from dodaios.safety.bypass import started_outside
+
+    session = handle.session
+    store = getattr(getattr(handle, "control_service", None), "store", None)
+    owner_of = getattr(store, "thread_owner", None)
+    owner = (owner_of(session.session_id) or {}) if owner_of is not None else {}
+    chat = str(owner.get("owner_session") or session.session_id)
+    if chat.startswith("society:"):
+        return chat
+    started_by = getattr(handle, "started_by", "") or getattr(session, "started_by", "")
+    # The assistant's own chats run on the brain; a coding thread and a side chat do not.
+    its_own = kit_for(getattr(session, "surface", "")).brain_runner
+    return "" if owner or started_by or its_own or started_outside() else None
+
+
+def name_chat(env: dict[str, str] | None, handle: Any) -> None:
+    """An agent's own commands name its chat, so the app keeps that agent's limits, and say
+    that an agent calls (``cli_ctl.client``). So does a turn of the person's own thread whose
+    message they did not write, where nothing asks them (as in ``runner_api._whose``)."""
+    from dodaios.agent_chat.service import in_bypass
+    from dodaios.cli_ctl.client import CHAT_SESSION_ENV, as_assistant
+    from dodaios.safety.bypass import bypass_counts, started_outside
+
+    if env is None:
+        return
+    chat, unasked = agents_chat(handle), in_bypass(handle.session)
+    if chat is None and not (unasked and getattr(handle, "by_agent", False)):
+        return
+    if chat:
+        env[CHAT_SESSION_ENV] = chat
+    nothing_asks = unasked and bypass_counts()
+    env.update(as_assistant({}, asks=not nothing_asks, outside=started_outside()))
 
 
 def tool_count() -> int:
@@ -1452,13 +1626,39 @@ def write_identity_file(text: str, *, turn_id: str) -> Path:
     return path
 
 
-def remove_identity_file(path: Path | None) -> None:
+def remove_identity_file(path: Path | None, written: bytes | None = None) -> None:
+    """Remove a turn's own file; with ``written``, only while it still holds that."""
     if path is None:
         return
     try:
-        path.unlink(missing_ok=True)
+        if written is None or path.read_bytes() == written:
+            path.unlink(missing_ok=True)
+    except FileNotFoundError:  # another turn in the folder already took it away
+        return
     except OSError:
         log.debug("agent chat: identity file %s not removed", path, exc_info=True)
+
+
+def remove_turn_config(path: Path) -> None:
+    """Take a turn's MCP file away after an app restart lost its own cleanup."""
+    if path.parent.name != ".cursor":
+        remove_identity_file(path)
+        return
+    # Cursor's file may hold the person's own servers: only the mount goes.
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+        servers = parsed["mcpServers"]
+        if not _is_own_local_cursor_mount(servers.get(_SERVER_NAME)):
+            return
+        del servers[_SERVER_NAME]
+        if servers or len(parsed) > 1:
+            path.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")
+        else:
+            path.unlink()
+    except FileNotFoundError:  # nothing left to clean
+        return
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        log.warning("agent chat: the Dodaios mount stays in %s", path, exc_info=True)
 
 
 async def build_identity(
@@ -1515,6 +1715,7 @@ __all__ = [
     "COMPACT_MAX_CHARS",
     "HEADER_NAME",
     "SPAN_HEADER_NAME",
+    "THREAD_HEADER_NAME",
     "KEY_ENV_VAR",
     "CODING_PREAMBLE",
     "DRAFT_CARD_LINE",
@@ -1526,13 +1727,18 @@ __all__ = [
     "acp_mcp_servers",
     "agy_mcp_server_entry",
     "apply_env",
+    "agents_chat",
+    "name_chat",
     "apply_opencode_mcp_env",
+    "apply_opencode_read_only_env",
     "build_identity",
+    "coding_preamble",
     "codex_config_args",
     "compact_identity",
     "control_key",
     "direct_base_url",
     "endpoint",
+    "for_thread",
     "THREAD_TOOL_RUNNERS",
     "acp_thread_servers",
     "apply_opencode_thread_env",
@@ -1541,14 +1747,17 @@ __all__ = [
     "use_mcp_base",
     "identity_dir",
     "identity_prompt",
+    "key_of_the_turn",
     "grok_mcp_server_entry",
     "install_agy_jarvis_plugin",
+    "has_foreign_command_mcp",
     "install_cursor_jarvis_mcp",
     "install_grok_jarvis_mcp",
     "kimi_mcp_config",
     "mcp_config_json",
     "opencode_mcp_config",
     "remove_identity_file",
+    "remove_turn_config",
     "render_transcript",
     "tool_count",
     "write_identity_file",
