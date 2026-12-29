@@ -1370,7 +1370,9 @@
     "realtime_transport_socket_unreachable": "无法连接订阅传输通道。请重启应用，然后重试。",
     "resize_hint": "拖动以调整侧边栏大小——双击恢复默认",
     "workspace_options": "工作区选项",
-    "open_conversation_failed": "无法打开对话"
+    "open_conversation_failed": "无法打开对话",
+    "status_no_ai": "未连接 AI",
+    "status_unverified": "登录状态未检查"
   },
   "provider_billing": {
     "api": "API，按用量计费",
@@ -1453,7 +1455,12 @@
     "prompt_mode_failed": "无法切换提示词模式。",
     "theme_to_light": "切换到浅色模式",
     "theme_to_dark": "切换到深色模式",
-    "back_to_assistant": "返回 {name}"
+    "back_to_assistant": "返回 {name}",
+    "connect_title": "连接一个 AI 即可开始聊天",
+    "connect_body": "这台电脑上还没有可用的订阅、API 密钥或本地模型。",
+    "connect_action": "连接 AI",
+    "unverified_title": "Dodaios 无法检查 {provider} 是否已登录",
+    "unverified_body": "发送一条消息试试，或连接其他 AI。"
   },
   "assistant_chat": {
     "voice_enter": "语音模式",
