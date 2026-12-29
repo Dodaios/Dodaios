@@ -201,7 +201,6 @@ def prepare(
         "provider": session.provider,
         "source_account": session.account_id,
         "model": session.model,
-        "runtime": session.runtime,
         "environment": environment,
         "seq": seq,
         "source": source,

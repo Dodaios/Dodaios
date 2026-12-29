@@ -985,19 +985,7 @@ def test_a_new_process_closes_turns_a_restart_left_open(tmp_path: Path) -> None:
     assert store.open_turns() == []
 
 
-def test_opening_a_runtime_agents_chat_warms_its_runtime(tmp_path: Path, monkeypatch):
-    """POST /warm starts a Hermes/OpenClaw agent's process ahead of the message;
-    every other chat answers with a no-op."""
-    from dodaios.agent_chat import runner_acp
-
-    warmed: list[str] = []
-
-    async def fake_warm(session, store=None) -> bool:
-        assert store is not None  # the turn slot re-reads the conversation id
-        warmed.append(session.session_id)
-        return True
-
-    monkeypatch.setattr(runner_acp, "warm_session", fake_warm)
+def test_warming_a_chat_without_a_local_model_is_a_no_op(tmp_path: Path):
     app = _app(tmp_path)
     with TestClient(app) as client:
         svc = app.state.agent_chat_factory()
@@ -1005,14 +993,7 @@ def test_opening_a_runtime_agents_chat_warms_its_runtime(tmp_path: Path, monkeyp
         plain = svc.store.create_session(
             provider="fakeprov", model="m", effort="", cwd=str(tmp_path)
         )
-        agent = svc.store.create_session(
-            provider="ollama", model="m", effort="", cwd=str(tmp_path),
-            session_id="society:hermit", surface="society", runtime="hermes",
-        )
         assert client.post(f"/api/agent-chat/sessions/{plain.session_id}/warm").json() == {
             "warming": False, "session_id": plain.session_id,
         }
-        answer = client.post(f"/api/agent-chat/sessions/{agent.session_id}/warm").json()
-        assert answer["warming"] is True
         assert client.post("/api/agent-chat/sessions/nope/warm").status_code == 404
-    assert warmed == ["society:hermit"]

@@ -1113,7 +1113,7 @@ async def oauth_callback(code: str = "", state: str = "", error: str = "") -> HT
 # ----------------------------------------------------------------------
 
 
-@router.delete("/plugins/{plugin_id}")
+@router.delete("/plugins/{plugin_id}", summary="Disconnect a plugin from its account")
 async def disconnect(plugin_id: str, request: Request) -> dict[str, Any]:
     catalog = load_catalog()
     spec = catalog.by_id(plugin_id)

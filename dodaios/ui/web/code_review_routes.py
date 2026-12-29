@@ -249,7 +249,12 @@ class Decision(BaseModel):
     thread: str = Field("", max_length=200, pattern=r"^[A-Za-z0-9_=-]*$")
 
 
-@router.post("/submit")
+@router.post(
+    "/submit",
+    summary="Merge, close, approve or comment on a pull request",
+    # It speaks and merges in the person's name.
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 def submit(request: Request, token: Token, body: Decision) -> dict:
     from dodaios.ui.web.agentic_ide_git_routes import forget_status_answers
 

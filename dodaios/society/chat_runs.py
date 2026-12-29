@@ -2,7 +2,7 @@
 
 Every turn of a society chat (``society:<agent>``, its conversations and its
 routine runs) ends with one ``turn_finished`` in the agent chat service,
-whatever runtime ran it: Jarvis' own brain, a CLI seat, Hermes or OpenClaw.
+whatever runtime ran it: Jarvis' own brain, or a CLI seat.
 This ledger listens for that event and remembers the turn in the society
 store (``society_agent_turns``), so ``SocietyStore.agent_stats`` counts it.
 

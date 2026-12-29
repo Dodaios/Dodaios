@@ -8,7 +8,7 @@ order: 4
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-29
 phase: "-"
 audience: end-user
 tags: [desktop-app, navigation, chats, agents, tools, settings, help]
@@ -34,7 +34,7 @@ The sidebar has four parts, from top to bottom:
    **Plugins**. **New chat** starts a chat with a coding agent; **Search** finds
    coding chats by title and message.
 3. Your coding chats: **Pinned** while you have pinned one, and **Projects** with
-   their chats. A spinner or ring marks a chat that is working, and a dot marks one
+   their chats and chat groups. A spinner or ring marks a chat that is working, and a dot marks one
    with something new.
 4. Your name, which opens **Settings**, and the update icon beside it.
 
@@ -72,7 +72,7 @@ Keyboard shortcuts**.
 | Red dot on your name | A configured provider is failing | Open **Settings > API Keys**, then test or replace it |
 | Amber dot on your name | A plugin needs reconnection, or local models need attention | Open **Plugins** and its notice, or **Settings > API Keys** |
 | Red dot in the provider list | That provider is configured but not working | Read the error on its page and run its test |
-| **Coding mode ON/OFF** in the top bar | A workspace may or may not shape all replies | Select it to return to the **Agentic IDE** |
+| **Coding mode ON** in the top bar | Your assistant answers inside an open workspace | Select it to go to that workspace |
 
 Permission, input-isolation, and voice-warming notices describe host or device
 conditions. Follow the action shown in the notice.
@@ -94,21 +94,24 @@ conditions. Follow the action shown in the notice.
 | **CLIs** and **CLI Test Hub** | Quick switcher | Manage command-line tools and run capability checks. |
 | **Marketplace** | Quick switcher | Install community plugins and skills. |
 | **Board** | Quick switcher | See a local summary of activity and tool use. |
+| **Ideas & Implementation** | Quick switcher | Decide on work your assistant proposes in your projects; see [Ideas & Implementation](ideas-and-implementation). |
+| **Learning book**, **Built for you**, **Self-improvement** | Quick switcher | Read what your assistant learned or changed by itself, and undo it; see [Self-Improvement](self-improvement). |
+| **Designs** | Quick switcher | Change the colours and the background of the app; see [Designs](designs). |
+| **Factory** | Quick switcher | See coding chats as a 3D scene, an early preview; see [Factory](factory). |
 | **Feedback** | Quick switcher | Send a problem report or suggestion. |
 
 Scheduled work is not a page of its own. Your assistant's routines are in its
 panel under **Activity**; see [Tasks and Reminders](tasks-and-reminders).
 
-## Keep an Agentic IDE Workspace Alive
+## Coding Agents Keep Working
 
-The Agentic IDE asks for a folder and terminal layout. After its first visit it
-is **sticky**: navigating elsewhere hides rather than closes it. Returning
-restores its panes without another setup flow. Navigation is not a stop control;
-stop or close work inside the IDE.
+Opening another page does not stop coding chats or terminals, and neither does
+closing the app window. They run in the background and show what they did when you come
+back. Stop an agent in its own chat or pane.
 
 **Coding mode ON** makes replies from the conversation, voice, and other areas use the
-active workspace. **OFF** can coexist with running terminals. The badge only
-navigates; change the mode inside the IDE. Read [Agentic IDE](agentic-ide).
+active workspace. Ask your assistant to turn it on or off. Read
+[Agentic IDE](agentic-ide) and [Terminal Grid](terminal-grid).
 
 ## How It Fits Together
 
@@ -142,8 +145,8 @@ These checks do not send a provider request or change a setting.
 | **Voice starting** remains for a long time | The local service is connected, but voice did not finish warming | Keep using text; open Settings for device status, then restart if it never becomes ready. |
 | **Offline** | The window lost its local backend connection | Wait briefly, then quit and reopen the app. |
 | A feature is missing from the sidebar | Most pages open from the quick switcher or **Settings** | Press **Ctrl+Space** (**Option+Space** on a Mac) and type its name. |
-| Replies unexpectedly focus on code | Focused coding mode is still on | Select the coding-mode badge, review the workspace, and turn the mode off there. |
-| An IDE terminal is still running after leaving the page | Sticky navigation hid the workspace instead of closing it | Return to Agentic IDE and stop or close the pane deliberately. |
+| Replies unexpectedly focus on code | Focused coding mode is still on | Ask your assistant to turn coding mode off. |
+| A terminal is still running after you left the page | Leaving a page does not stop an agent | Return to the grid and close the pane. |
 | Docs or another area stays empty | Its view did not finish loading or the backend is unavailable | Switch once, wait briefly, then quit and reopen the app if multiple areas remain empty. |
 
 ## Next Steps

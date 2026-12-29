@@ -10,7 +10,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from dodaios.agent_chat.app_service import service_from_state
 from dodaios.agent_chat.events import make_event
@@ -161,7 +161,12 @@ class Selection(BaseModel, extra="forbid"):
 
 
 class ApplySelection(Selection):
-    token: str = Field(pattern=r"^[a-f0-9]{64}$")
+    # Not called a token: the app-action catalog leaves out whatever carries one.
+    preview_id: str = Field(
+        pattern=r"^[a-f0-9]{64}$",
+        validation_alias=AliasChoices("preview_id", "token"),
+        description="The token the preview returned for the same selection.",
+    )
 
 
 @contextmanager
@@ -230,7 +235,7 @@ def apply_changes(
 
     with _changes(request, session_id, turn_id, body.source, writing=True) as book:
         review = plan(book, body.selected, body.decisions, body.state)
-        return {"action": review.apply(book, body.token)}
+        return {"action": review.apply(book, body.preview_id)}
 
 
 @router.get(

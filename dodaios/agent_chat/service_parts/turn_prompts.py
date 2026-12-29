@@ -250,11 +250,16 @@ class TurnPromptsMixin(_HostBase):
         try:
             from dodaios.agent_chat import lead_turn_contract
             from dodaios.agent_chat.runner_brain import brain_manager
+            from dodaios.agentic_ide.chat_threads import is_thread, session_of
             from dodaios.society.roster import LEAD_AGENT_ID
 
             row = await asyncio.to_thread(self.store.thread_owner, session_id)
+            writer = str(author.get("agent_id") or "")
             asked_in = [str(row["owner_session"]) if row else ""]
-            if not asked_in[0] or str(author.get("agent_id") or "") != LEAD_AGENT_ID:
+            if is_thread(writer):
+                # A coding thread that opened this one: the person wrote to it.
+                asked_in = [session_of(writer)]
+            if not asked_in[0] or writer != LEAD_AGENT_ID:
                 # An agent the person never wrote to works for the lead's person.
                 asked_in.append(await asyncio.to_thread(self.store.lead_session_id) or "")
             pin = getattr(brain_manager(), "reply_language", "auto")

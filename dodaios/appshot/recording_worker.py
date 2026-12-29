@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 import time
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from dodaios.appshot.hdr_recording import HdrCapture
+    from dodaios.appshot.recording_microphone import RecordingMicrophone
 
 
 def emit(phase: str, **values: object) -> None:
@@ -62,6 +64,7 @@ def run(
     app.setQuitOnLastWindowClosed(False)
     labels = LABELS.get(language, LABELS["en"])
     preferences = RecordingOptions.model_validate(options or {})
+    microphone_source: dict | None = None
 
     class ParentPipe(QObject):
         stop = Signal(bool)
@@ -177,6 +180,15 @@ def run(
             self.fps = effective_fps(preferences.fps, None)
             self.refresh_hz: float | None = None
             self.monitor_name = ""
+            #: ``off``, or the last seen :meth:`RecordingMicrophone.state`.
+            self.microphone_state = "off"
+            self.microphone: RecordingMicrophone | None = None
+            if microphone_source is not None:
+                from dodaios.appshot.recording_microphone import RecordingMicrophone
+
+                # Loads the audio library during the selection. Opens no device yet.
+                self.microphone_state = "starting"
+                self.microphone = RecordingMicrophone(**microphone_source)
             self.timer = QTimer(self)
             self.timer.setTimerType(Qt.TimerType.PreciseTimer)
             self.timer.timeout.connect(self.tick)
@@ -285,7 +297,7 @@ def run(
             self.started = time.perf_counter()
             self.encoder = VideoEncoder(
                 self.output, options=preferences, fps=self.fps, epoch=self.started,
-                hdr=self.hdr is not None,
+                hdr=self.hdr is not None, microphone=self.microphone,
             )
             self.encoder.start()
             if self.hdr is not None:
@@ -365,20 +377,27 @@ def run(
 
         def report(self, elapsed: float) -> None:
             assert self.encoder is not None
-            if self.encoder.ready.is_set() and not self.reported:
+            microphone = self.microphone.state() if self.microphone else self.microphone_state
+            changed = microphone != self.microphone_state
+            self.microphone_state = microphone
+            if self.encoder.ready.is_set() and (changed or not self.reported):
                 self.reported = True
                 first = self.encoder.first_frame_at
                 emit("recording", width=self.encoder.size[0], height=self.encoder.size[1],
                      first_frame_ms=round((first - self.selected_at) * 1000, 1) if first else None,
                      confirmed_ms=round((time.perf_counter() - self.selected_at) * 1000, 1),
                      fps=self.fps, bitrate_mbps=preferences.bitrate_mbps,
-                     system_audio=preferences.system_audio, display_name=self.monitor_name,
-                     refresh_hz=self.refresh_hz)
+                     system_audio=preferences.system_audio, microphone=microphone,
+                     display_name=self.monitor_name, refresh_hz=self.refresh_hz)
             if self.reported:
                 seconds = int(elapsed)
-                self.label.setText(f"Recording · {seconds // 60:02d}:{seconds % 60:02d}")
+                sound = labels.get(f"microphone_{microphone}", "")
+                self.label.setText(f"Recording · {seconds // 60:02d}:{seconds % 60:02d}"
+                                   + (f"\n{sound}" if sound else ""))
                 if self.hud is not None:
                     self.hud.update_elapsed(elapsed)
+                    self.hud.update_microphone(
+                        microphone, self.microphone.level if self.microphone else 0.0)
 
         def fail(self, message: str) -> None:
             self.error = message
@@ -399,6 +418,8 @@ def run(
             self.label.setText(labels["saving"])
             self.stop_button.setEnabled(False)
             if self.encoder is None:
+                if self.microphone is not None:
+                    self.microphone.cancel()
                 self.finish()
                 return
             assert self.started is not None
@@ -428,6 +449,9 @@ def run(
                     fps=self.fps,
                     bitrate_mbps=preferences.bitrate_mbps,
                     system_audio=preferences.system_audio,
+                    # Stopped before the first sound arrived: there is none in the file.
+                    microphone="unavailable" if self.microphone_state == "starting"
+                    else self.microphone_state,
                     display_name=self.monitor_name,
                     refresh_hz=self.refresh_hz,
                     dropped_frames=self.encoder.dropped_frames,
@@ -437,6 +461,10 @@ def run(
                 emit("cancelled")
             if self.hud is not None:
                 self.hud.close()
+            if self.encoder and self.microphone and self.microphone.held:
+                # A driver that does not let go would keep listening in standby,
+                # and could hold up an ordinary exit too.
+                os._exit(0)
             if error or closing or not standby:
                 app.quit()
                 return
@@ -444,7 +472,7 @@ def run(
             # standby. Never reuse an encoder, its audio device or a timer.
             self.hide()
             self.poster.image = None
-            self.last_image = self.encoder = self.hdr = None
+            self.last_image = self.encoder = self.hdr = self.microphone = None
             self.preview = self.picker = self.hud = None
             self.destroyed.connect(retired)
             self.deleteLater()
@@ -513,7 +541,7 @@ def run(
             app.quit()
 
     def begin(command=None) -> None:
-        nonlocal session, output, labels, preferences
+        nonlocal session, output, labels, preferences, microphone_source
         if session is not None or closing:
             return
         if command is not None:
@@ -530,6 +558,7 @@ def run(
                 emit("error", message="The recording settings are invalid.")
                 stop()
                 return
+            microphone_source = command.get("microphone")
         session = Session()
         try:
             if sys.platform == "darwin":

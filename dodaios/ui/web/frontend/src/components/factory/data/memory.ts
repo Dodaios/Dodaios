@@ -1,4 +1,4 @@
-import type { Carrier } from "../line/choreo";
+import type { Carrier } from "./carrier";
 import type { ViewMode } from "../world/player";
 
 /**

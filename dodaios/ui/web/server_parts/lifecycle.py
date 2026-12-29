@@ -513,10 +513,6 @@ class LifecycleMixin(_HostBase):
         lazy_routes = getattr(self, "_lazy_route_manager", None)
         with lazy_routes.import_lock if lazy_routes is not None else contextlib.nullcontext():
             try:
-                if getattr(self.app.state, "missions_ws_manager", None) is None:
-                    from dodaios.ui.web.missions_ws_routes import ConnectionManager
-
-                    self.app.state.missions_ws_manager = ConnectionManager()
                 import dodaios.missions.init  # noqa: F401
                 import dodaios.sessions.init  # noqa: F401
                 import dodaios.tasks.runner  # noqa: F401

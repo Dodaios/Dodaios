@@ -922,6 +922,19 @@ def mode_file_name(platform: Platform) -> str | None:
     return None if spec is None else spec.name
 
 
+def default_mode_settings(platform: str) -> dict[str, Any]:
+    """The mode settings the active account's CLI starts in, by dotted key.
+
+    Empty for a CLI without such a file and when nothing is set there.
+    """
+    spec = _MODE_FILES.get(platform)
+    if spec is None:
+        return {}
+    data = _read_settings(active_account(platform).config_dir / spec.name, spec.fmt)
+    found = {".".join(key): _setting_at(data, key) for key in spec.keys}
+    return {key: value for key, value in found.items() if value is not _MISSING}
+
+
 def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
     """Carry the user's default operating mode into a redirected config home.
 
@@ -1449,6 +1462,7 @@ __all__ = [
     "builtin_id",
     "config_dir_for",
     "create_account",
+    "default_mode_settings",
     "delete_account",
     "describe",
     "ensure_config_dir",

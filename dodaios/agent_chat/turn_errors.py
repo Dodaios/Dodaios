@@ -18,10 +18,6 @@ import os
 import re
 from typing import Final
 
-#: What the card says while a runtime migrates its own database.
-RUNTIME_UPDATING: Final = "The agent runtime is updating its data. Try again in a moment."
-#: What the card says while a runtime has not finished starting the agent.
-STILL_STARTING: Final = "The agent is still starting up. Try again in a moment."
 #: What a turn cut off by an app restart says.
 APP_RESTARTED: Final = "The app restarted while this turn was running. Send it again."
 #: What the card says when another process still holds the conversation's writer lock.
@@ -37,8 +33,6 @@ MISSING_WORKDIR: Final = (
 
 #: The display name of each runner the person never sees by its id.
 _RUNNER_LABELS: Final[dict[str, str]] = {
-    "hermes-cli": "Hermes",
-    "openclaw-cli": "OpenClaw",
     "claude-cli": "Claude Code",
     "codex-cli": "Codex",
     "agy-cli": "Antigravity",
@@ -57,8 +51,6 @@ _RUNNER_LABELS: Final[dict[str, str]] = {
 #: Providers that run on this computer when the provider spec cannot be read.
 _LOCAL_FALLBACK: Final = frozenset({"ollama", "local-openai", "lmstudio", "llama-cpp", "llama_cpp"})
 
-_SCHEMA_MIGRATION = re.compile(r"schema version.*doctor --fix", re.IGNORECASE | re.DOTALL)
-_STARTUP_INSPECTION = re.compile(r"has not completed startup inspection", re.IGNORECASE)
 _ACTIVE_WRITER = re.compile(r"thread-store conflict|already has an active writer", re.IGNORECASE)
 _STALL = re.compile(
     r"^(?P<runner>[\w.-]+) stopped responding \(nothing for (?P<minutes>\d+) minutes?\)"
@@ -129,7 +121,7 @@ _DETAILS_MAX_CHARS: Final = 2000
 
 
 def runner_label(runner: str) -> str:
-    """The name the person knows a runner by ("openclaw-cli" -> "OpenClaw")."""
+    """The name the person knows a runner by ("devin-cli" -> "Devin")."""
     if runner in _RUNNER_LABELS:
         return _RUNNER_LABELS[runner]
     base = runner.removesuffix("-cli")
@@ -217,15 +209,6 @@ def looks_raw(text: str) -> bool:
     return len(lines) > 3 or len(text) > 600
 
 
-def gateway_unavailable_reason(text: str) -> str:
-    """The reason for a runtime's known UNAVAILABLE reply ("" = not one of them)."""
-    if _SCHEMA_MIGRATION.search(text):
-        return RUNTIME_UPDATING
-    if _STARTUP_INSPECTION.search(text):
-        return STILL_STARTING
-    return ""
-
-
 def _known_meaning(text: str) -> str:
     """A short reason for a dump that names a spent allowance or a full window ("" = none).
 
@@ -247,10 +230,6 @@ def _known_meaning(text: str) -> str:
 
 def _direct_reason(text: str) -> str:
     """Short reason for a known runtime error that needs no raw-dump check."""
-    if _SCHEMA_MIGRATION.search(text):
-        return RUNTIME_UPDATING
-    if _STARTUP_INSPECTION.search(text):
-        return STILL_STARTING
     if _ACTIVE_WRITER.search(text):
         return ACTIVE_WRITER
     return ""
@@ -287,7 +266,7 @@ def readable_turn_error(
         return APP_RESTARTED, None
     if looks_raw(text):
         return f"{label} stopped with an error. Try again.", redact(text) or None
-    # "openclaw-cli exited with code 1." names the runtime as the person knows it.
+    # "devin-cli exited with code 1." names the runtime as the person knows it.
     head, sep, rest = text.partition(" ")
     if sep and head in _RUNNER_LABELS and head.endswith("-cli"):
         return f"{_RUNNER_LABELS[head]} {rest}", None

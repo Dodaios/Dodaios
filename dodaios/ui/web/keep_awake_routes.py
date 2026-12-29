@@ -33,7 +33,7 @@ def get_keep_awake(request: Request) -> dict[str, object]:
     return mgr.status().to_dict()
 
 
-@router.put("/keep-awake")
+@router.put("/keep-awake", summary="Keep the computer awake while the app works")
 def put_keep_awake(body: KeepAwakeBody, request: Request) -> dict[str, object]:
     from dodaios.core.power_awake import keep_awake_manager
 

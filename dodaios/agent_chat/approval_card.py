@@ -3,7 +3,7 @@
 Every approval source ends in ``AgentChatService._ask``: the ToolExecutor
 bridge (brain runner and the MCP gateway), the API loop's folder tools, Claude
 Code's stdin control protocol and ACP ``session/request_permission`` from
-Hermes or OpenClaw. This module turns the call that asks ``(name, args,
+Devin. This module turns the call that asks ``(name, args,
 summary)`` into the fields the card reads. Nothing here decides anything: the
 decision set (allow / allow_always / deny / cancel / expired) and every policy
 stay where they are.
@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import Any, Final
 from urllib.parse import urlparse
 
-from dodaios.core.mcp_names import own_cli_tool, split_cli_tool_name
+from dodaios.core.mcp_names import OPEN_AGENTS_TOOL, own_cli_tool, split_cli_tool_name
 from dodaios.core.redact import redact_secrets
 
 log = logging.getLogger(__name__)
@@ -213,6 +213,26 @@ def _describe(
     if trust.findings:
         fields["checks"] = [f.to_dict() for f in trust.findings]
     return fields
+
+
+def opened_agents(name: str, args: Any) -> str:
+    """Who a call would open and for what ("Gemini: Tests for the parser"), else ``""``.
+
+    The person approves an agent and its task, not the name of a tool.
+    """
+    agents = args.get("agents") if isinstance(args, dict) else None
+    if not name.endswith(OPEN_AGENTS_TOOL) or not isinstance(agents, list):
+        return ""
+    rows = []
+    for entry in agents:
+        if not isinstance(entry, dict):
+            continue
+        said = {key: " ".join(str(value or "").split()) for key, value in entry.items()}
+        task = (said.get("title") or said.get("prompt") or "")[:120]
+        who = " ".join(filter(None, (said.get("agent"), said.get("model"), said.get("effort"))))
+        where = f" ({said['folder']})" if said.get("folder") else ""
+        rows.append((f"{who}: {task}" if who else task) + where)
+    return "; ".join(rows)
 
 
 def _creates_files(args: dict[str, Any], cwd: str) -> bool:

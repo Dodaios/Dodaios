@@ -601,7 +601,7 @@ class RestoreMixin(_HostBase):
         superseded = self._hold_unanswered_approvals(session_id, turn_id, handle.history)
         left_open = _s._questions_left_open(turn_id, handle.history)
         resume_kwargs: dict[str, Any] = {}
-        if as_jarvis:
+        if as_jarvis or kit.app_actions:
             resume_kwargs["bridge"] = self._bridge_for(bus)
             resume_kwargs["always_allowed"] = self.always_allowed(session_id)
         self._launch_resumed_turn(

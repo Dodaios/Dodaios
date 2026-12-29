@@ -206,7 +206,7 @@
       "decide_body": "Eine Änderung kommt nur hinein, wenn sie sich an Aufgaben bewährt, an denen er nie geübt hat.",
       "check_title": "Weiter prüfen",
       "check_body": "Spätere Lernrunden prüfen jede Änderung erneut an anderen Aufgaben und nehmen zurück, was nicht mehr hilft.",
-      "limits": "Eine Lernrunde läuft, wenn du {minutes} Minuten nicht am Computer warst, höchstens einmal in {hours} Stunden und zu jeder Tageszeit. Sie läuft auch, während das Fenster der App geschlossen ist, solange in den Einstellungen \"Agenten nach dem Schließen weiterlaufen lassen\" an ist.",
+      "limits": "Eine Lernrunde läuft, wenn du {minutes} Minuten nicht am Computer warst, höchstens einmal in {hours} Stunden und zu jeder Tageszeit. Sie läuft auch nach dem Schließen des App-Fensters, bis du auf dieser Seite \"Anhalten\" wählst.",
       "models": "Zum Bauen der Testaufgaben fragt er ein Modell nur, solange den Messungen noch Aufgaben fehlen: bis genug zum Entscheiden da sind oder nichts Neues mehr übrig ist, woraus er sie bauen kann.",
       "measure_no_model": "Das Messen selbst fragt kein Modell.",
       "measure_first_move": "Den ersten Schritt und die Aufträge misst er, indem er frühere Anfragen über das eigene Abo des Assistenten noch einmal durchspielt, bis die Vergleiche der Lernrunde fertig sind.",
