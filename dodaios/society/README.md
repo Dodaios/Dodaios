@@ -2,7 +2,9 @@
 
 The substrate of the agent society (`docs/agent-society/MASTERPLAN.md` §3,
 `docs/agent-society/agent-definition.md`). M1 (substrate) and the M2 backend
-(canonical chats, approvals, routines) are built. User-started shared meetings
+(canonical chats, approvals, routines) are built. Since 2026-11-11 named agents
+are no longer part of the product: `retirement.py` archives every agent except
+the lead at each start, and the Agents page cannot be opened. User-started shared meetings
 run one bounded round through the existing agent chats; reading a transcript
 or reopening the app never resumes paid discussion.
 
@@ -32,11 +34,12 @@ or reopening the app never resumes paid discussion.
 | `quests.py` | the Quest Board: a job the person posts becomes ONE `ASSIGN` to the agent deterministic routing picks (focus overlap, name/title, description words); nobody fits → the foundry forges the seed teammate for the quest's capability, else the one generalist `Runner`; the lifecycle is read back off the trace (CLAIM → running, RESULT → done/failed, VETO → failed) and pushed as `SocietyQuestChanged` |
 | `team_lead.py` | team leads (`docs/agent-society/team-leads.md`): one member manages a team toward the person's goals; a goal becomes tasks, each task ONE `ASSIGN` on its own trace, and the engine reads the lifecycle off the board, knocks again on a busy member, wakes the lead with every result and pauses a goal at its turn budget, on the kill switch and after a restart; pushed as `SocietyTeamChanged` |
 | `team_tools.py` | the lead's tools, offered only while an agent leads a team: `society_team_assign`, `society_team_board`, `society_team_report` |
-| `seeds.py` | the starter team (Scout + Archivist) and proposals from connected capabilities |
+| `seeds.py` | the starter team (Scout + Archivist, no longer seeded: `runtime.py` ignores `seed_starter_team`) and proposals from connected capabilities |
+| `retirement.py` | archives every agent except the lead at start and switches its routines off |
 | `chat_binding.py` | roster row → canonical `agent_chat` session; delivers board envelopes as framed turns |
 | `runtime.py` | the lazily built singleton wiring all of it; `current_runtime()` for the surface |
 
-REST: `dodaios/ui/web/society_routes.py` (`/api/society/…`, dynamic CLI `jarvis api society …`).
+REST: `dodaios/ui/web/society_routes.py` (`/api/society/…`, dynamic CLI `dodaios api society …`).
 Contract test: `tests/contract/test_society_substrate.py`. Unit tests: `tests/unit/society/`.
 
 Rules that bind everything here (see AGENTS.md):

@@ -101,3 +101,28 @@ it("records the finished tour and never throws on failure", async () => {
   });
   expect(calls).toContain("/api/onboarding/tour-complete");
 });
+
+it("complete() posts restart_required=false by default and true when requested", async () => {
+  const posts: Array<{ url: string; body: unknown }> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : undefined });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(STATE) });
+    }),
+  );
+  const { result } = renderHook(() => useOnboarding());
+  await waitFor(() => expect(result.current.state).not.toBeNull());
+
+  await act(async () => {
+    await result.current.complete();
+    await result.current.complete({ restartRequired: true });
+  });
+
+  expect(posts).toEqual([
+    { url: "/api/onboarding/complete", body: { restart_required: false } },
+    { url: "/api/onboarding/complete", body: { restart_required: true } },
+  ]);
+});

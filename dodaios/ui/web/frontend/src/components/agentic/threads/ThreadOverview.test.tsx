@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents, type TimelineItem } from "@/components/agentchat/reduce";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
@@ -13,6 +13,11 @@ const mocks = vi.hoisted(() => ({
   loadPaneChanges: vi.fn(),
   openLink: vi.fn(),
   fetchGitOverview: vi.fn(),
+  fetchDevServers: vi.fn(),
+}));
+vi.mock("@/lib/devServersApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/devServersApi")>()),
+  fetchDevServers: mocks.fetchDevServers,
 }));
 vi.mock("../useSessionGitHub", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../useSessionGitHub")>()),
@@ -108,6 +113,7 @@ beforeEach(() => {
     github: { available: false, reason: "", code: "", repo: "", suggested_repo: "", source: "", repo_url: "", fetched_at: 0 },
   });
   mocks.openLink.mockReset().mockResolvedValue(undefined);
+  mocks.fetchDevServers.mockReset().mockResolvedValue({ available: true, local: true, servers: [] });
   onHide.mockReset();
   onNavigate.mockReset();
   useIdeSidePanelStore.setState({ open: false });
@@ -126,6 +132,25 @@ describe("ThreadOverview", () => {
     expect(screen.getByTestId("thread-overview-changes").textContent).toContain("+15 -4");
     expect(screen.getByTestId("thread-overview-files").textContent).toContain("repo");
     expect(screen.getByTestId("thread-overview-branch").textContent).toBe("feat/login");
+  });
+
+  it("lists the folder's running web servers, opens one, and does not repeat it among the links", async () => {
+    const answers = ["The shop runs at `http://localhost:5173/`, its API docs at http://localhost:5173/docs"];
+    const { rerender } = show(working({ answers }));
+    await waitFor(() => expect(mocks.fetchDevServers).toHaveBeenCalledWith("s1", expect.anything()));
+    expect(screen.queryByTestId("thread-overview-servers")).toBeNull();
+    expect(screen.getAllByTestId("thread-overview-link")).toHaveLength(2);
+
+    mocks.fetchDevServers.mockResolvedValue({
+      available: true, local: true,
+      servers: [{ id: "7:1:5173", port: 5173, url: "http://localhost:5173", name: "vite", since_ms: Date.now() }],
+    });
+    rerender(<ThreadOverview sessionId="s1" updatedMs={3} folder="/repo" workspaceId={null} items={working({ answers })} running={false}
+      floating={false} maxHeight={600} onHide={onHide} onNavigate={onNavigate} />);
+    fireEvent.click(within(await screen.findByTestId("thread-overview-servers")).getByText("localhost:5173"));
+    expect(mocks.openLink).toHaveBeenCalledWith("http://localhost:5173");
+    expect(onNavigate).toHaveBeenCalled();
+    expect(screen.getAllByTestId("thread-overview-link").map((link) => link.textContent)).toEqual([expect.stringContaining("/docs")]);
   });
 
   it("shows no count before the folder was read, and none it could not read", async () => {

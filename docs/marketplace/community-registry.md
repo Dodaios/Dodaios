@@ -43,7 +43,7 @@ submit form ──► PR (one submissions/<name>.json) ──► CI checks ─�
 | Publishing window | `frontend/src/components/marketplace/PublishStudio.tsx` |
 | Community list inside Plugins + consent dialog | `frontend/src/views/PluginsCommunity.tsx` |
 | Community skills in the Skill Finder pool | `dodaios/skills/finder.py` |
-| Source URL override / kill switch | `jarvis.toml` → `[marketplace].community_index_url` (empty = off) |
+| Source URL override / kill switch | `dodaios.toml` → `[marketplace].community_index_url` (empty = off) |
 
 An installed community plugin is a normal catalog entry with
 `source: "community"` plus publisher/version provenance — it rides the

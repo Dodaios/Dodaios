@@ -118,20 +118,21 @@ def post_ack_wake_word() -> dict:
     return {"ok": True}
 
 
-def _schedule_fresh_restart(request: Request) -> bool:
-    """Restart the app in a fresh process right after onboarding completes.
+class CompleteBody(BaseModel):
+    restart_required: bool = False
 
-    The first launch happens straight out of the installer: the process the
-    user just walked through onboarding has been running since BEFORE the
-    language, wake word, and providers were configured. A relauncher restart
-    (``DesktopApp.request_restart()`` — the same detached helper the
-    self-update uses) re-initializes every subsystem from the now-complete
-    config, so the assistant never lingers half-warm. The completion marker
-    is persisted before this is called, so the fresh instance reads
-    completed=true and can never re-open the gate. Headless hosts have no
-    window — ``request_restart`` reports False and onboarding simply
-    completes in place. Best-effort: a restart failure never fails the
-    completion request.
+
+def _schedule_fresh_restart(request: Request) -> bool:
+    """Restart the app in a fresh process when onboarding changed a restart-requiring setting.
+
+    Only called when the client reports ``restart_required=True`` (for example,
+    after enabling wake-word activation or changing the UI language during
+    setup). A relauncher restart (``DesktopApp.request_restart()`` — the same
+    detached helper self-update uses) re-initializes subsystems from the updated
+    config. The completion marker is persisted before this is called, so the
+    fresh instance reads completed=true and can never re-open the gate. Headless
+    hosts have no window — ``request_restart`` reports False and onboarding
+    completes in place. Best-effort: a restart failure never fails the request.
     """
     desktop = getattr(request.app.state, "desktop_app", None)
     fn = getattr(desktop, "request_restart", None)
@@ -146,17 +147,18 @@ def _schedule_fresh_restart(request: Request) -> bool:
 
 
 @router.post("/complete")
-def post_complete(request: Request) -> dict:
+def post_complete(request: Request, body: CompleteBody | None = None) -> dict:
     require_interactive_desktop_action(
         request, action="restart", require_origin=True
     )
+    restart_required = bool(body.restart_required) if body is not None else False
     # Sync routes run in a thread pool: serialize the check and transition so
     # simultaneous clicks cannot each schedule a restart.
     with _COMPLETE_LOCK:
         if st.is_onboarding_complete(_path()):
             return {"ok": True, "restarting": False}
         st.mark_onboarding_complete(_path())
-        restarting = _schedule_fresh_restart(request)
+        restarting = _schedule_fresh_restart(request) if restart_required else False
     return {"ok": True, "restarting": restarting}
 
 
