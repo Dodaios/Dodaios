@@ -416,7 +416,7 @@ because the only mesh involved passed the gate months ago.
    T-pose-shaped reference image generated first via route D's image route) → `stylize`
    (`voxel` or low-poly) → `convert` with a face limit ≤ 1 200 → `rig` v1.0 (biped, Mixamo-style
    bone names) → `retarget` for `idle`, `walk`, `run` presets → GLB download. All async, all
-   polled; a `scripts/figures/tripo_fetch.py` helper wraps it with the key from keyring (never a
+   polled; a `scripts/figures/tripo_fetch.py` helper (planned in §13, F7; not in the tree) wraps it with the key from keyring (never a
    `.env`, AP-12).
 3. `build_figures.py --custom <file>`: the same normalization as step 2–6 of §7 (Mixamo bone map
    → §4.3 names, root motion stripped, origin to feet, height from the recipe, sheet baked down to

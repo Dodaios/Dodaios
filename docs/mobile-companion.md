@@ -28,7 +28,9 @@ routes, the Control API or a WebSocket.
 
 Flow:
 
-1. **Settings → Phone → Show pairing code.** The desktop mints a ten-character
+1. **Phone → Show pairing code.** The Phone page opens inside Settings, but the
+   Settings menu has no entry for it: open the quick switcher (Ctrl+Space, on a
+   Mac Option+Space) and type "Phone". The desktop mints a ten-character
    code (`POST /api/mobile/pair/code`, desktop credentials only). It lives five
    minutes in memory and works once. Twenty wrong guesses drop every open code.
 2. The code is shown as a QR that carries `http://<lan-ip>:<port>/m/#pair=CODE`.
@@ -37,7 +39,7 @@ Flow:
    answers once with the device token. Only the token's SHA-256 digest is
    stored (`<data dir>/mobile/devices.json`); the phone keeps the token in its
    browser storage.
-4. **Settings → Phone → Paired phones** lists every device (name, paired,
+4. **Phone → Paired phones** lists every device (name, paired,
    last seen, notifications on/off). **Remove** revokes it: the next call from
    that phone answers 401 and its push subscription is deleted. The phone can
    also unpair itself from its menu.
@@ -68,8 +70,8 @@ app is served from; on HTTPS it also installs and receives pushes.
 | HTTPS (tunnel, reverse proxy, paired server) | yes | yes | yes |
 
 Service workers and the Push API need a secure context, so over plain LAN HTTP
-the page is just a page. The app says this on its pairing screen and in
-Settings; nothing pretends otherwise.
+the page is just a page. The app says this on its pairing screen and on the
+Phone page; nothing pretends otherwise.
 
 ## The phone app
 
@@ -126,7 +128,7 @@ way Telegram is built:
 
 - off by default (`<data dir>/mobile/whatsapp.json` `enabled`, or
   `DODAIOS_WHATSAPP_ENABLED=1`); a disabled channel starts silently so the
-  channel manager stays green; the Settings switch writes the flag and takes
+  channel manager stays green; the switch on the Phone page writes the flag and takes
   effect on the next start;
 - exactly one sender is answered: the owner. The first private message sent
   within the ten-minute pairing window after the channel comes up claims the
@@ -148,7 +150,7 @@ official Cloud API needs a business phone number (excluded), and the
 browser-automation route runs a hidden browser on the person's machine (ruled
 out for this product). So the adapter is complete and tested against a fake
 transport, and `enabled=true` starts it in a "waiting for the bridge" state
-that Settings reports honestly. A bridge candidate must: run locally, expose
+that the Phone page reports honestly. A bridge candidate must: run locally, expose
 the contract above, keep the session on disk the person controls, and show the
 linking QR itself. When one is chosen, nothing in this adapter needs to change.
 
@@ -165,4 +167,4 @@ linking QR itself. When one is chosen, nothing in this adapter needs to change.
   the handler.
 - `dodaios/channels/whatsapp.py` — the owner-only channel and bridge contract.
 - `frontend/m/index.html`, `frontend/public/m/*`, `frontend/src/mobile/*` — the
-  phone app; `frontend/src/views/PhoneView.tsx` — Settings → Phone.
+  phone app; `frontend/src/views/PhoneView.tsx` — the Phone page.

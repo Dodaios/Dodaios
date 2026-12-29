@@ -252,8 +252,9 @@ build with no agent write for `IDLE_SETTLE_MS` (90 s) ends anyway.
   an agent's create in the last 30 s. It never takes focus and never opens
   twice for one node. It never replaces a window the person opened. If the
   person closes it, it stays closed for the rest of that turn. A second node
-  from the same turn swaps in. Settings > Behavior > "Open nodes as they are
-  built" turns it off (`lib/nodeAutoOpen.ts`).
+  from the same turn swaps in. The switch "Open nodes as they are built" is no
+  longer shown in Settings; a window that was switched off before keeps that
+  choice (`ui.nodeAutoOpen.v1` in localStorage, `lib/nodeAutoOpen.ts`).
 
 ## Agents write in steps
 
@@ -280,9 +281,10 @@ model that cannot call tools: it answers that it has no tool for it. Play the
 agent yourself instead: call the Dev app's own `node` tool over MCP, the way
 a coding agent does.
 
-1. Load the pull request in the Dev app: `python scripts/dev_preview.py <PR>`
-   (docs/dev-preview.md). If another agent's preview is loaded and its pull
-   request is still open, wait until it merges.
+1. Load the pull request in the shared Dev app:
+   `python scripts/dev_preview.py --legacy-desktop --desktop <PR>`, only when
+   the user asked for a Dev window (docs/dev-preview.md). If another agent's
+   preview is loaded and its pull request is still open, wait until it merges.
 2. Find the endpoints. The Dev app uses every default port plus 100:
    - MCP tools: `http://127.0.0.1:47921/api/control/mcp/`
    - the lead chat's session id: `GET http://127.0.0.1:47921/api/agent-chat/lead`

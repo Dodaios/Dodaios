@@ -5,7 +5,7 @@ import { Check, Copy, ExternalLink, Loader2 } from "lucide-react";
 import { Panel, SoftButton } from "@/components/extensions/primitives";
 import { fill, translate } from "@/i18n";
 import { robustCopy } from "@/lib/clipboard";
-import { openExternalUrl } from "@/lib/openExternal";
+import { openExternalTabNow } from "@/lib/openExternalTab";
 import {
   connectSlackChannel,
   disconnectSlackChannel,
@@ -134,7 +134,7 @@ export function SlackChatCard() {
                       {translate("slack_chat.step_create_hint")}
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <SoftButton primary onClick={() => void openExternalUrl(data.create_app_url)}>
+                      <SoftButton primary onClick={() => void openExternalTabNow(data.create_app_url)}>
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden />
                         {fill(translate("slack_chat.create_app"), { assistant })}
                       </SoftButton>
@@ -257,7 +257,7 @@ function ConnectedState({
           <p className="text-sm text-muted-foreground" data-testid="slack-chat-owner">{owner}</p>
         </div>
         {data.dm_url && data.running && (
-          <SoftButton primary className="shrink-0" onClick={() => void openExternalUrl(data.dm_url)}>
+          <SoftButton primary className="shrink-0" onClick={() => void openExternalTabNow(data.dm_url)}>
             <ExternalLink className="h-3.5 w-3.5" aria-hidden />
             {translate("slack_chat.open_dm")}
           </SoftButton>

@@ -103,15 +103,16 @@ export function SectionWalk({ onDone }: { onDone: () => void }) {
     else setIndex((i) => Math.min(stops.length - 1, i + 1));
   }, [last, done, setIndex, stops.length]);
 
-  // Arrow keys move through the walk.
+  // Arrow keys move through the walk; Escape exits cleanly.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "ArrowRight") next();
       else if (event.key === "ArrowLeft") setIndex((i) => Math.max(0, i - 1));
+      else if (event.key === "Escape") done();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [next, setIndex]);
+  }, [next, done, setIndex]);
 
   if (!ready) return null;
 

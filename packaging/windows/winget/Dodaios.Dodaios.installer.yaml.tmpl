@@ -1,0 +1,30 @@
+# Created by scripts/ci/render_winget_manifest.py
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+
+PackageIdentifier: {{PACKAGE_IDENTIFIER}}
+PackageVersion: {{VERSION}}
+Platform:
+- Windows.Desktop
+MinimumOSVersion: {{MINIMUM_OS_VERSION}}
+InstallerType: inno
+Scope: {{SCOPE}}
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+Commands:
+- {{CLI_COMMAND}}
+ProductCode: '{{PRODUCT_CODE}}'
+{{RELEASE_DATE_LINE}}Installers:
+- Architecture: x64
+  InstallerUrl: {{INSTALLER_URL}}
+  InstallerSha256: {{INSTALLER_SHA256}}
+  AppsAndFeaturesEntries:
+  - DisplayName: {{PACKAGE_NAME}}
+    Publisher: {{PUBLISHER}}
+    DisplayVersion: '{{VERSION}}'
+    ProductCode: '{{PRODUCT_CODE}}'
+    InstallerType: inno
+ManifestType: installer
+ManifestVersion: 1.12.0
