@@ -150,6 +150,7 @@ describe("normalizeOverview", () => {
     expect(data.runs[0]).toMatchObject({
       state: "building",
       stage: "worktree",
+      level: 1,
       journal: [],
       changed: [],
       critic: { verdict: "", findings: [] },

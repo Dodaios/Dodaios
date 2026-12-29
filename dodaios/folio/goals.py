@@ -56,14 +56,16 @@ What a goal is measured with (:data:`METRICS`, :func:`measure`) is fixed in
 this module. A goal only names a metric; nothing it holds can change how the
 metric is counted.
 
-Where the rows come from: which goals the record asks for, and the project's
-level, are read from the page of the record Folio reads for its lists (the
-newest ``record.RUNS_READ`` runs and ``record.PROPOSALS_READ`` proposals), as
-the overview reads them. Everything a goal holds or is judged by is read from
-``folio.db`` itself, however far back it lies, and never from that page: the
-baseline and the ids behind it when it opens (:func:`_held`), its window
-(:func:`window`), what its baseline counted (:func:`_before`) and the runs
-around the window (:func:`.autopsy.around`).
+Where the rows come from: ``folio.db`` itself, however far back they lie, and
+never the page of the record Folio reads for its lists (the newest
+``record.RUNS_READ`` runs and ``record.PROPOSALS_READ`` proposals). The
+project's level (:func:`.capability.last_runs`) and which goals the record asks
+for (:func:`_wanted`) are decided from the last rows each rule looks at, and a
+goal opens holding exactly those rows: its baseline, the ids behind its trigger
+and its guardrail's baseline (:func:`_looked`). Its prediction counts every row
+of what it counts that had ended when it opened (:func:`_predicted`). Then its
+window (:func:`window`), what its baseline counted (:func:`_before`) and the
+runs around the window (:func:`.autopsy.around`).
 
 What a goal changes: nothing by itself. It is a measurement Folio commits to
 before the runs happen; what it learns from goes into the lessons and into the
@@ -77,7 +79,7 @@ from dataclasses import replace
 from typing import Any, Final
 
 from . import autopsy, capability, record
-from .store import FolioStore, Goal, Proposal, Run, end_key
+from .store import FolioStore, Goal, Run
 
 MAX_OPEN: Final[int] = 2
 SOURCE_LOOK: Final[int] = 4
@@ -122,24 +124,8 @@ LOOK: Final[dict[str, int]] = {
 }
 
 
-def _level_runs(runs: list[Run], level: int) -> list[Run]:
-    """The runs at ``level`` that count for the level, the newest first."""
-    at = [r for r in runs if r.state in capability.COUNTED and r.level == level]
-    return sorted(at, key=end_key, reverse=True)
-
-
 def _level(subject: str) -> int:
     return int(subject) if subject.isdigit() else 1
-
-
-def _history(kind: str, subject: str, runs: list[Run], proposals: list[Proposal]) -> list[Any]:
-    """Everything a goal of this kind counts in a page of the record, the newest first: runs,
-    or proposals."""
-    if kind == "source":
-        return list(record.decided(proposals, subject))
-    if kind == "level":
-        return _level_runs(runs, _level(subject))
-    return list(record.settled(runs))
 
 
 def _read(metric: str, items: Sequence[Any]) -> float:
@@ -217,15 +203,13 @@ def guard(goal: Goal, window: Sequence[Any]) -> list[dict[str, Any]]:
     return readings
 
 
-def predict(
-    kind: str, subject: str, metric: str, span: int, runs: list[Run], proposals: list[Proposal]
-) -> dict[str, Any]:
-    """What the record so far says the metric will be over the next ``span``. Counts only.
+def predict(metric: str, span: int, found: Sequence[Any]) -> dict[str, Any]:
+    """What the record so far (``found``: everything a goal counts that had ended) says the
+    metric will be over the next ``span``. Counts only.
 
     A count is the share so far applied to the window, rounded to a whole run or proposal;
     a median is expected to stay what it was.
     """
-    found = _history(kind, subject, runs, proposals)
     counted, value = len(found), _read(metric, found)
     said: dict[str, Any] = {
         "value": None,
@@ -287,19 +271,9 @@ def lesson(goal: Goal, result: dict[str, Any], finding: autopsy.Finding | None =
 
 
 def _bet(
-    project: str,
-    kind: str,
-    subject: str,
-    *,
-    metric: str,
-    target: int,
-    span: int,
-    unit: str,
-    runs: list[Run],
-    proposals: list[Proposal],
+    project: str, kind: str, subject: str, *, metric: str, target: int, span: int, unit: str
 ) -> Goal:
-    """A goal the record asks for, with its prediction; what it holds of ``folio.db`` is
-    read when it opens (:func:`_held`)."""
+    """A goal of this kind, before its rule has looked at the record."""
     return Goal(
         id="",
         project=project,
@@ -310,19 +284,22 @@ def _bet(
         span=span,
         unit=unit,
         trigger={"kind": TRIGGERS[kind]},
-        prediction=predict(kind, subject, metric, span, runs, proposals),
     )
 
 
-def _held(store: FolioStore, goal: Goal) -> Goal:
-    """What a goal holds of the record from the moment it opens (``goal.after_ms``), read
-    from ``folio.db`` however far back it lies: its baseline over the last of what it counts
-    that the rule that asks for it looks at (:data:`LOOK`), the ids behind its trigger
-    (those, or for a source the ones among them that were declined or discarded), and its
-    guardrail's baseline over the last ``span``. Blocking."""
-    look = LOOK[goal.kind]
-    last = _rows(store, goal, until_ms=goal.after_ms, limit=max(look, goal.span))
-    looked, rail, spanned = last[:look], GUARDS[goal.kind], last[: goal.span]
+def _last(store: FolioStore, goal: Goal, until_ms: int) -> list[Any]:
+    """The last of what a goal of this kind counts that had ended by ``until_ms``, the newest
+    first: as many as its rule looks at (:data:`LOOK`) and its guardrail's baseline counts
+    (``span``), read from ``folio.db``. Blocking."""
+    return _rows(store, goal, until_ms=until_ms, limit=max(LOOK[goal.kind], goal.span))
+
+
+def _looked(goal: Goal, last: Sequence[Any]) -> Goal:
+    """What a goal holds from the moment it opens of the rows the rule that asks for it
+    looked at (``last``, the newest first): its baseline over the first :data:`LOOK`, the
+    ids behind its trigger (those, or for a source the ones among them that were declined or
+    discarded), and its guardrail's baseline over the first ``span``."""
+    looked, rail, spanned = last[: LOOK[goal.kind]], GUARDS[goal.kind], last[: goal.span]
     behind = [p for p in looked if p.state in record.UNWANTED] if goal.kind == "source" else looked
     ids = [str(item.id) for item in behind]
     goal.baseline = {"counted": len(looked), "value": _read(goal.metric, looked)}
@@ -337,58 +314,60 @@ def _held(store: FolioStore, goal: Goal) -> Goal:
     return goal
 
 
-def _wanted(project: str, runs: list[Run], proposals: list[Proposal]) -> list[Goal]:
-    """The goals a page of the record asks for right now, in the order they are opened."""
+def _wanted(store: FolioStore, project: str, levels: list[Run], until_ms: int) -> list[Goal]:
+    """The goals the record asks for right now, in the order they are opened, each holding
+    the rows its rule looked at (:func:`_looked`): the level's from ``levels``
+    (:func:`.capability.last_runs`), the others' read from ``folio.db`` up to ``until_ms``
+    (:func:`_last`). Blocking."""
     wanted: list[Goal] = []
-    level_now = int(capability.level(runs)["now"])
+    level_now = int(capability.level(levels)["now"])
     if level_now < capability.TOP:
-        wanted.append(
-            _bet(
-                project,
-                "level",
-                str(level_now),
-                metric="clean_runs",
-                target=capability.NEED_CLEAN,
-                span=capability.WINDOW,
-                unit="runs",
-                runs=runs,
-                proposals=proposals,
-            )
+        goal = _bet(
+            project,
+            "level",
+            str(level_now),
+            metric="clean_runs",
+            target=capability.NEED_CLEAN,
+            span=capability.WINDOW,
+            unit="runs",
         )
+        wanted.append(_looked(goal, [run for run in levels if run.level == level_now]))
     for source in record.OWN_SOURCES:
-        looked = record.decided(proposals, source)[:SOURCE_LOOK]
-        unwanted = [p for p in looked if p.state in record.UNWANTED]
+        goal = _bet(
+            project,
+            "source",
+            source,
+            metric="bad_proposals",
+            target=SOURCE_TARGET,
+            span=SOURCE_SPAN,
+            unit="proposals",
+        )
+        last = _last(store, goal, until_ms)
+        unwanted = [p for p in last[:SOURCE_LOOK] if p.state in record.UNWANTED]
         if len(unwanted) >= SOURCE_OPEN_AT:
-            wanted.append(
-                _bet(
-                    project,
-                    "source",
-                    source,
-                    metric="bad_proposals",
-                    target=SOURCE_TARGET,
-                    span=SOURCE_SPAN,
-                    unit="proposals",
-                    runs=runs,
-                    proposals=proposals,
-                )
-            )
-    ended = record.settled(runs)[:NUDGES_LOOK]
+            wanted.append(_looked(goal, last))
+    goal = _bet(
+        project,
+        "nudges",
+        "",
+        metric="median_nudges",
+        target=NUDGES_TARGET,
+        span=NUDGES_SPAN,
+        unit="runs",
+    )
+    last = _last(store, goal, until_ms)
+    ended = last[:NUDGES_LOOK]
     middle = record.median([record.nudges_of(r) for r in ended])
     if len(ended) >= NUDGES_LOOK and middle > NUDGES_OPEN_ABOVE:
-        wanted.append(
-            _bet(
-                project,
-                "nudges",
-                "",
-                metric="median_nudges",
-                target=NUDGES_TARGET,
-                span=NUDGES_SPAN,
-                unit="runs",
-                runs=runs,
-                proposals=proposals,
-            )
-        )
+        wanted.append(_looked(goal, last))
     return wanted
+
+
+def _predicted(store: FolioStore, goal: Goal) -> dict[str, Any]:
+    """The goal's prediction (:func:`predict`) from every row of what it counts that had
+    ended when it opened (``goal.after_ms``), read from ``folio.db``: every counted run at
+    its level, every decided proposal of its source, or every settled run. Blocking."""
+    return predict(goal.metric, goal.span, _rows(store, goal, until_ms=goal.after_ms))
 
 
 def _key(goal: Goal) -> tuple[str, str]:
@@ -401,9 +380,14 @@ def _end(goal: Goal, window: Sequence[Any]) -> dict[str, Any]:
     return {**measure(goal, window), "guardrails": guard(goal, window)}
 
 
-def _newest(runs: list[Run], proposals: list[Proposal], now: int) -> int:
-    """The newest moment the record knows: only what ends after it counts for a new goal."""
-    return max([now, *(r.updated_ms for r in runs), *(p.updated_ms for p in proposals)])
+def _newest(store: FolioStore, project: str, now: int) -> int:
+    """The newest moment ``folio.db`` knows of the project: only what ends after it counts
+    for a new goal. Blocking."""
+    runs, proposals = (
+        store.runs(project=project, limit=1),
+        store.proposals(project=project, limit=1),
+    )
+    return max([now, *(row.updated_ms for row in runs), *(row.updated_ms for row in proposals)])
 
 
 def _counted_from(store: FolioStore, goal: Goal) -> Goal:
@@ -452,8 +436,6 @@ def _judge(
     goal: Goal,
     seen: Sequence[Any],
     result: dict[str, Any],
-    runs: list[Run],
-    proposals: list[Proposal],
     now: int,
     *,
     waiting: list[Waiting] | None = None,
@@ -480,7 +462,7 @@ def _judge(
             waiting.append((goal, result, _ran(store, goal, seen)))
             return False
         finding = autopsy.not_examined("no_reviewer")
-    settle_missed(store, goal, finding, runs, proposals, now, result=result)
+    settle_missed(store, goal, finding, now, result=result)
     return True
 
 
@@ -488,33 +470,32 @@ def settle_missed(
     store: FolioStore,
     goal: Goal,
     finding: autopsy.Finding,
-    runs: list[Run],
-    proposals: list[Proposal],
     now: int,
     *,
-    result: dict[str, Any] | None = None,
+    result: dict[str, Any],
 ) -> Goal | None:
-    """End a missed goal with its cause, and do what the cause decides.
+    """End a missed goal with its cause and ``result`` (the numbers it ends with), and do
+    what the cause decides.
 
     The reason is ``{"code": "target_missed", "cause", ...}`` with the evidence
     (:meth:`.autopsy.Finding.reason`). Chance and the surroundings leave no lesson; every
     other cause leaves :func:`lesson`. ``wrong_goal`` also holds ``until_ms``: until then no
     goal of that kind and subject opens (:func:`.autopsy.resting`). ``execution`` opens a
     follow-up goal with this one as its parent, which is returned: the same bet again,
-    counted from the next runs, predicted from ``runs`` and ``proposals`` (the page, as a
-    new goal is). It keeps this goal's baseline and guardrails, so a miss of it is judged
-    against what this goal started from, never against the window missed here.
+    counted from the next runs and predicted from ``folio.db`` as a new goal is
+    (:func:`_predicted`). It keeps this goal's baseline and guardrails, so a miss of it is
+    judged against what this goal started from, never against the window missed here.
+    Blocking.
     """
     if goal.state != "open":
         return None  # this goal ended already, maybe by this very call: nothing follows twice
-    numbers = result if result is not None else _end(goal, window(store, goal))
     reason: dict[str, Any] = {"code": "target_missed", **finding.reason()}
     if finding.cause == "wrong_goal":
         reason["until_ms"] = now + autopsy.GOAL_REST_MS
-    taught = lesson(goal, numbers, finding) if finding.cause not in autopsy.UNTAUGHT else ""
+    taught = lesson(goal, result, finding) if finding.cause not in autopsy.UNTAUGHT else ""
     if taught:
         reason["lesson"] = taught  # the goal names the lesson it left
-    if store.settle_goal(goal, "missed", numbers, now, reason=reason).state != "missed":
+    if store.settle_goal(goal, "missed", result, now, reason=reason).state != "missed":
         return None  # it had ended already in the store: nothing follows twice
     if taught:
         store.add_lesson(goal.project, taught)
@@ -524,7 +505,7 @@ def settle_missed(
     follow = replace(
         goal,
         id="",
-        after_ms=_newest(runs, proposals, now),
+        after_ms=_newest(store, goal.project, now),
         state="open",
         result={},
         opened_ms=now,
@@ -534,10 +515,10 @@ def settle_missed(
             "runs": ids if goal.unit == "runs" else [],
             "proposals": ids if goal.unit == "proposals" else [],
         },
-        prediction=predict(goal.kind, goal.subject, goal.metric, goal.span, runs, proposals),
         parents=[{"kind": "goal", "id": goal.id}],
         reason={},
     )
+    follow.prediction = _predicted(store, follow)
     return store.open_goal(follow)
 
 
@@ -566,7 +547,8 @@ def _open_wanted(
         goal.after_ms, goal.opened_ms = after, now
         old, left = (left, []) if goal.kind == "level" else ([], left)
         goal.parents = [{"kind": "goal", "id": gone.id} for gone in old]
-        opened = store.open_goal(_held(store, goal))
+        goal.prediction = _predicted(store, goal)
+        opened = store.open_goal(goal)
         for gone in old:
             why = {"code": "level_fell", "by": opened.id}
             store.settle_goal(gone, "superseded", gone.result, now, reason=why)
@@ -580,25 +562,20 @@ def _open_wanted(
 
 
 def review(
-    store: FolioStore,
-    project: str,
-    runs: list[Run],
-    proposals: list[Proposal],
-    now: int,
-    *,
-    waiting: list[Waiting] | None = None,
+    store: FolioStore, project: str, now: int, *, waiting: list[Waiting] | None = None
 ) -> bool:
-    """End the goals that are decided, then open what the record asks for.
-
-    ``runs`` and ``proposals``: the page of the record Folio reads for its lists. The
-    project's level and the goals the record asks for are read from it; each goal is judged
-    by its own rows, read from ``folio.db`` (:func:`window`, :func:`diagnose`), and opens
-    with them (:func:`_held`). ``waiting``: a reviewer will be asked about a missed goal the
-    counts cannot explain, so it stays open until then and is added to the list. True when
-    a goal ended or was opened.
+    """End the goals that are decided, then open what the record asks for, all of it read
+    from ``folio.db``: the project's level (:func:`.capability.last_runs`), each goal's own
+    rows (:func:`window`, :func:`diagnose`), and the rows each rule that asks for a goal
+    looks at, which the goal then holds (:func:`_wanted`). ``waiting``: a reviewer will be
+    asked about a missed goal the counts cannot explain, so it stays open until then and is
+    added to the list. True when a goal ended or was opened. Blocking.
     """
     changed = False
-    level_now = int(capability.level(runs)["now"])
+    # Only what ends after this moment counts for a new goal, never what led to it.
+    newest = _newest(store, project, now)
+    levels = capability.last_runs(store, project, until_ms=newest)
+    level_now = int(capability.level(levels)["now"])
     still_open: list[Goal] = []
     replaced: list[Goal] = []
     for goal in store.goals(project, states=("open",)):
@@ -614,26 +591,17 @@ def review(
         elif not full:
             still_open.append(goal)
         else:
-            ended = _judge(store, goal, seen, result, runs, proposals, now, waiting=waiting)
+            ended = _judge(store, goal, seen, result, now, waiting=waiting)
             if not ended:
                 still_open.append(goal)  # it waits for its reviewer
             changed = changed or ended
-    # Only what ends after this moment counts for a new goal, never what led to it.
-    newest = _newest(runs, proposals, now)
     rested = autopsy.resting(store, project, now)
-    asked = _wanted(project, runs, proposals)
+    asked = _wanted(store, project, levels, newest)
     wanted = [goal for goal in asked if (goal.kind, goal.subject) not in rested]
     return _open_wanted(store, wanted, still_open, replaced, newest, now) or changed
 
 
-def give_up(
-    store: FolioStore,
-    project: str,
-    runs: list[Run],
-    proposals: list[Proposal],
-    code: str,
-    now: int,
-) -> bool:
+def give_up(store: FolioStore, project: str, code: str, now: int) -> bool:
     """End every open goal of a project whose windows can no longer be filled.
 
     ``code`` says why (``project_off``, ``project_gone``). Each goal keeps the numbers it
@@ -646,7 +614,7 @@ def give_up(
         ended = _end(goal, seen)
         if ended["counted"] >= goal.span:
             # Measured to the end while it waited for its reviewer: judged, not given up.
-            _judge(store, goal, seen, ended, runs, proposals, now)
+            _judge(store, goal, seen, ended, now)
             continue
         store.settle_goal(goal, "given_up", ended, now, reason={"code": code})
     return bool(found)

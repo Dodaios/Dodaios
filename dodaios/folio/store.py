@@ -359,8 +359,9 @@ class Run:
     note: str = ""
     started_ms: int = 0
     updated_ms: int = 0
-    #: The level of its work: its proposal's when the run opened, the one place it is read
-    #: from (``capability.level``, :meth:`FolioStore.runs_ended`).
+    #: The level of its work: its proposal's when the run opened (:meth:`FolioStore.open_run`),
+    #: never moved since. The one fact everything that files a run by level reads: the
+    #: project's level, the goals, the record's cells and the page.
     level: int = 1
 
 

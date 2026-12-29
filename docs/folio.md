@@ -356,9 +356,18 @@ level once 3 of its last 5 settled runs at that level were merged as built and
 at most 1 of them failed or was closed. A run the person changed before
 merging is not "as built". A declined run is not counted at all. A run is at
 the level its proposal had when the run opened, recorded on the run
-(`runs.level`), so a run that failed before anything else was written about it,
-or whose proposal lies past the 800 the page reads, is counted at its level all
-the same. The page shows the counts, never a bare percentage.
+(`runs.level`) and never moved: a critic's answer that changes the proposal's
+level afterwards changes the proposal, not the run. Everything that files a run
+by level reads that one fact: the project's level, the goals, the record's
+kinds of work and the page (`GET /api/folio` gives each run its `level`). So a
+run that failed before anything else was written about it, or whose proposal
+lies past the 800 the page reads, is counted at its level all the same. The
+level is decided from `folio.db` itself, from the last 5 counted runs of each
+level however far back they lie (`capability.last_runs`, read by level and end
+time over an index), never from the page the overview lists. The page shows it
+with the counts it was decided from, never a bare percentage: of the last 5
+runs of each level up to the project's, how many were merged and how many
+merged unchanged.
 
 ## What Folio learns from its own work
 
@@ -369,7 +378,8 @@ is not an end (its proposal is offered again) and is never counted.
 ### The record (`record.py`)
 
 A **cell** is one kind of work in one project: the source, the kind and the
-level of a proposal. Per cell the record counts the runs that came to an end:
+level of a proposal; a run is in the cell of its proposal's source and kind at
+the level it opened at. Per cell the record counts the runs that came to an end:
 merged unchanged ("clean"), merged after the person changed it, closed or
 rejected, failed, declined, and the median number of follow-up orders.
 
@@ -491,7 +501,7 @@ ended (two triggers on the `goals` table).
 | Field | Holds |
 | --- | --- |
 | `trigger` | Why the goal was opened: `{"kind", "runs", "proposals"}`. `kind` is the observation (`below_top_level`, `unwanted_proposals`, `many_follow_ups`, or `missed_in_execution` for a goal opened again after one was missed in execution); `runs` and `proposals` are the ids behind it: the runs the rule looked at, the proposals that were declined or discarded, or the missed goal's window. |
-| `prediction` | What Folio expects the goal's metric to be over its window: `{"value", "span", "so_far", "too_few", "needed"}`, read as "expects `value` of `span`; so far here `so_far.value` of `so_far.counted`" ("expects 3 of 5; so far here 4 of 9"). It comes from counts only, no model: the share in the record so far applied to the window and rounded to a whole run or proposal; for the median of follow-up orders, the median so far. The record is every counted run at that level, every decided proposal of that source, or every settled run of the project. With fewer than 3 (`needed`) in the record, `value` is `null` and `too_few` is true: too few to say. |
+| `prediction` | What Folio expects the goal's metric to be over its window: `{"value", "span", "so_far", "too_few", "needed"}`, read as "expects `value` of `span`; so far here `so_far.value` of `so_far.counted`" ("expects 3 of 5; so far here 4 of 9"). It comes from counts only, no model: the share in the record so far applied to the window and rounded to a whole run or proposal; for the median of follow-up orders, the median so far. The record is every counted run at that level, every decided proposal of that source, or every settled run of the project that had ended when the goal opened, read from `folio.db` however far back it lies. With fewer than 3 (`needed`) in the record, `value` is `null` and `too_few` is true: too few to say. |
 | `guardrails` | Metrics that must not get worse while the goal is open: `[{"metric", "baseline"}]`, the baseline counted over the last `span` runs or proposals before the goal. A follow-up goal keeps the guardrails of the goal it follows. |
 | `parents` | The goals or lessons the goal came from: `[{"kind": "goal" or "lesson", "id"}]`. A goal that replaced another one names it, and a follow-up goal names the goal that was missed in execution. |
 
@@ -539,13 +549,16 @@ different reaction:
 
 **First by counts, without a model** (`by: "counts"`):
 
-1. `surroundings` when at least half of the window's runs ended in a broken
-   stretch: between two runs that got through the judge (merged or closed), a
-   run that ended after the goal opened was held because its coding CLI kept
-   failing, or failed after turns that ended in errors of the coding CLI. A run
-   that broke before the goal opened, among the runs its baseline counted, did
-   nothing to its window and breaks no stretch. A usage limit is not a broken
-   stretch. `counts.hit` is "x of n" window runs; `runs` names the broken ones.
+1. `surroundings` when at least half of the window's items (its runs, or a
+   source goal's proposals) ended in a broken stretch: between two runs that
+   got through the judge (merged or closed), a run that ended after the goal
+   opened was held because its coding CLI kept failing, or failed after turns
+   that ended in errors of the coding CLI. A proposal discarded or declined
+   without a run is in no stretch, so a source goal whose window is mostly such
+   proposals was not missed because the surroundings broke. A run that broke
+   before the goal opened, among the runs its baseline counted, did nothing to
+   its window and breaks no stretch. A usage limit is not a broken stretch.
+   `counts.hit` is "x of n" window items; `runs` names the broken runs.
    Checked first: what broken surroundings did to a window says nothing about
    the goal.
 2. `chance` when the window is within what the baseline's spread explains: at
@@ -617,9 +630,13 @@ changes. Which coding CLI a provider runs on (`resolve_runner` in the chat
 service) is read once, when the run starts and records its seat: it is the
 same answer that decides which CLI runs and what it bills.
 
-`Folio.autopsies` reads nothing itself: the record was read by `Folio.learn`,
-which left each waiting goal with its case. With no goal waiting a pass costs
-nothing more.
+`Folio.learn` leaves each waiting goal with its case, once, however often the
+project is learned before `Folio.autopsies` runs (a discard learns it again):
+the goal is reviewed once. With no goal waiting, `Folio.autopsies` reads
+nothing and a pass costs nothing more. Ending a waiting goal reads nothing of
+the page Folio lists either: only an execution's follow-up reads anything, from
+`folio.db`, what a new goal reads when it opens (the newest moment the record
+knows, its prediction, and the missed window's ids for its trigger).
 
 `GET /api/folio` carries the cause and everything above in the goal's
 `reason`; the page does not show it yet.
@@ -638,27 +655,34 @@ What a goal is measured with is fixed in `goals.py` (`METRICS`, `measure`,
 `guard`). A goal names a metric and nothing more; no field of a goal changes
 how the metric is counted.
 
-Which goals the record asks for, and the project's level, are read from the
-page Folio reads for its lists, its newest 400 runs and 800 proposals
-(`record.RUNS_READ`, `PROPOSALS_READ`), and so is a goal's prediction.
-Everything a goal is judged by is read from `folio.db` itself, never from that
-page and never from the page with rows added to it. When it opens: its
-baseline, the ids behind its trigger and its guardrail's baseline, the last
-runs or proposals of its level or source before it opened, however far back
-they lie. Then its window (the first `span` of what it counts that ended after
-it opened), and once the window is full and short of its target, what its
-baseline counted and the runs around its window that can end or break a
-stretch, from the last run that got through the judge before the window's
-first run to the first one after its last. Each is read by end time
-(`FolioStore.runs_ended` and `proposals_ended`: a project, states, a level or
-a source, ended after or up to a moment, the oldest or the newest first, a
-limit) over an index, bounded by what the rule counts: the window's span, the
-baseline's size, the runs between those two that got through the judge. So
-however far back they lie a goal's numbers, the page's progress and the cause
-of a miss stay the same, and a read costs what the rule counts, never the
-whole record. Rows are read in one order everywhere, in every read of the
-store as in Python: by the moment they ended, then by their id among those
-that ended in the same millisecond (`store.end_key`).
+Every decision about Folio's own work is read from `folio.db` itself, never
+from the page Folio reads for its lists (its newest 400 runs and 800
+proposals, `record.RUNS_READ` and `PROPOSALS_READ`), which only the overview's
+lists read. The project's level comes from the last 5 counted runs of each
+level; which goal the record asks for from the last runs or proposals each
+rule looks at (the last 5 of the level, the last 4 decided proposals of each
+source, the last 5 settled runs), all of them up to the moment a new goal
+would count from. A goal that opens holds exactly the rows its rule looked at:
+its baseline, the ids behind its trigger and its guardrail's baseline. Its
+prediction counts every row of what it counts up to that moment; that is the
+one read whose cost grows with the record (about 10 ms for every 1,000 runs,
+in a worker thread), and it is made only when a goal opens. Then its window
+(the first `span` of what it counts that ended after it opened), and once the
+window is full and short of its target, what its baseline counted and the runs
+around its window that can end or break a stretch, from the last run that got
+through the judge before the window's first run to the first one after its
+last. Each is read by end time (`FolioStore.runs_ended` and `proposals_ended`:
+a project, states, a level or a source, ended after or up to a moment, the
+oldest or the newest first, a limit) over an index, bounded by what the rule
+counts: the window's span, the baseline's size, the runs between those two
+that got through the judge. So however far back they lie the project's level,
+which goal opens, a goal's numbers, the page's progress and the cause of a
+miss stay the same, and every read but the prediction costs what the rule
+counts, never the whole record. A number the page shows about a decision (the
+level, a goal's progress, its prediction) comes from the same read as the
+decision. Rows are read in one order everywhere, in every read of the store as
+in Python: by the moment they ended, then by their id among those that ended
+in the same millisecond (`store.end_key`).
 
 `GET /api/folio` carries every goal with these fields next to the ones it had
 (`trigger`, `prediction`, `parents`, `reason`, and `guardrails` as

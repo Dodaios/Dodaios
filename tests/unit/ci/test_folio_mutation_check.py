@@ -50,6 +50,23 @@ def test_planting_changes_only_the_copy(tmp_path: Path) -> None:
     assert not list(copy.rglob("__pycache__"))
 
 
+def test_a_mutant_killed_by_a_name_its_text_lacks_was_never_planted(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A kill whose failure is the planted text's own NameError, ImportError or SyntaxError
+    tested no rule: the mutant never ran, and the gate fails on it."""
+    mutant = check.MUTANTS[0]
+    crash = "    def window(...)\nE       NameError: name '_window' is not defined\n"
+    assert check.NOT_PLANTED.search(crash)
+    assert check.NOT_PLANTED.search("E   ModuleNotFoundError: No module named 'x'")
+    assert not check.NOT_PLANTED.search("E       assert 2 == 3\nE        +  where NameError\n")
+    broken = check.Outcome(mutant.name, check.KILLED, 1.0, "a::b", "NameError", crash, True)
+    assert check._report([broken], [mutant]) is False
+    assert "| NOT PLANTED |" in capsys.readouterr().out
+    killed = check.Outcome(mutant.name, check.KILLED, 1.0, "a::b", "assert 2 == 3", "", False)
+    assert check._report([killed], [mutant]) is True
+
+
 def test_a_mutant_that_no_longer_applies_is_refused(tmp_path: Path) -> None:
     gone = check.Mutant("gone", "goals", "goals.py", "no such text here", "x", ("t::t",), "-")
     with pytest.raises(ValueError, match="occurs 0 times"):

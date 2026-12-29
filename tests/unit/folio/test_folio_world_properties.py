@@ -12,16 +12,18 @@ and ``dodaios.folio.review``; the records go straight to
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from dodaios.folio import capability, goals, record
-from dodaios.folio.store import Proposal, Run
+from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 from tests.folio_world import claims, oracles, worlds
 from tests.folio_world.driver import Outage, Plan, Trace, World
 from tests.folio_world.truth import NATURES, CellSpec
+from tests.unit.folio.test_folio_learning import keep
 
 #: Derandomized (the same draws every run), no example database, no per-example deadline
 #: (a world takes a tenth of a second or more), and few enough worlds to stay in seconds.
@@ -190,12 +192,22 @@ def histories(draw: st.DrawFn) -> tuple[list[Run], dict[str, Proposal]]:
     return runs, proposals
 
 
+def _stored(history: tuple[list[Run], dict[str, Proposal]]) -> FolioStore:
+    """``folio.db`` holding a generated record."""
+    store = FolioStore(Path(":memory:"))
+    runs, proposals = history
+    keep(store, runs, list(proposals.values()))
+    return store
+
+
 @RECORDS
 @given(histories())
 def test_the_level_over_any_record(history: tuple[list[Run], dict[str, Proposal]]) -> None:
     runs, proposals = history
     levels = {run.id: proposals[run.proposal].level for run in runs}
     assert capability.level(runs)["now"] == oracles.level(runs, levels)
+    decided_from = capability.last_runs(_stored(history), "p")
+    assert capability.level(decided_from)["now"] == oracles.level(runs, levels)
 
 
 @RECORDS
@@ -203,8 +215,19 @@ def test_the_level_over_any_record(history: tuple[list[Run], dict[str, Proposal]
 def test_a_prediction_over_any_record(
     history: tuple[list[Run], dict[str, Proposal]], metric: str, span: int
 ) -> None:
-    runs, proposals = history
-    said = goals.predict("nudges", "", metric, span, runs, list(proposals.values()))
+    runs, _ = history
+    goal = Goal(
+        id="",
+        project="p",
+        kind="nudges",
+        subject="",
+        metric=metric,
+        target=1,
+        span=span,
+        unit="runs",
+        after_ms=len(runs),  # every run of the record had ended
+    )
+    said = goals._predicted(_stored(history), goal)
     ended = [run for run in runs if run.state in oracles.RUN_ENDS]
     value = oracles.metric(metric, ended)
     assert said["so_far"] == {"counted": len(ended), "value": value}

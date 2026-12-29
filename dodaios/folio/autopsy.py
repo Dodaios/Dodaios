@@ -10,13 +10,15 @@ A goal can be missed for five reasons, and each asks for a different reaction:
 
 First by counts, without a model (:func:`by_counts`):
 
-1. ``surroundings`` when at least half of the window's runs ended in a broken
-   stretch: between two runs that got through the judge (merged or closed), a
-   run that ended after the goal opened was held because its coding CLI kept
-   failing, or failed after turns that ended in errors of the coding CLI
-   (:func:`broke`). A run that broke before the goal opened did nothing to its
-   window. Checked first: what broken surroundings did to the window says
-   nothing about the goal.
+1. ``surroundings`` when at least half of the window's items (its runs, or a
+   source goal's proposals) ended in a broken stretch: between two runs that got
+   through the judge (merged or closed), a run that ended after the goal opened
+   was held because its coding CLI kept failing, or failed after turns that
+   ended in errors of the coding CLI (:func:`broke`). A proposal that was
+   discarded or declined without a run is in no stretch, so a window mostly of
+   them was not missed because the surroundings broke. A run that broke before
+   the goal opened did nothing to its window. Checked first: what broken
+   surroundings did to the window says nothing about the goal.
 2. ``chance`` when the window's result is within what the baseline's spread
    explains: at the baseline's rate (the share of the runs or proposals before
    the goal that went its way; for a follow-up, before the goal it follows,
@@ -135,7 +137,8 @@ class Finding:
     cause: str
     by: str = ""
     #: For ``chance``: ``{"window", "before"}`` as ``{"value", "of"}`` (runs or proposals that
-    #: went the goal's way) and ``too_few``; for ``surroundings``: ``{"hit": {"value", "of"}}``.
+    #: went the goal's way) and ``too_few``; for ``surroundings``: ``{"hit": {"value", "of"}}``,
+    #: "x of n" window items (runs, or a source goal's proposals) in a broken stretch.
     counts: dict[str, Any] = field(default_factory=dict)
     #: The runs that show the cause: the broken ones, or the ones the reviewer quoted.
     runs: tuple[str, ...] = ()
@@ -222,7 +225,8 @@ def around(store: FolioStore, goal: Goal, window: Sequence[Run]) -> list[Run]:
 
 
 def surroundings(window: Sequence[Any], runs: Sequence[Run], since: int) -> Finding | None:
-    """``surroundings`` when at least half the window ended in a broken stretch.
+    """``surroundings`` when at least half the window's items (its runs, or a source goal's
+    proposals, of which only those with a run can be in a stretch) ended in a broken stretch.
 
     Only a run that broke after the goal opened (``since``, the goal's ``after_ms``) breaks a
     stretch: one that ended before, among the runs the goal's baseline counted, did nothing

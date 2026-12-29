@@ -160,6 +160,8 @@ export interface FolioRun {
   agent_id: string;
   /** How often the assistant had to push the agent on. */
   nudges: number;
+  /** The level it opened at, where the record counts it, whatever its proposal says since. */
+  level: FolioLevel;
   /**
    * The review facts and the journal: what the detail of work in hand or in
    * review shows. A settled run is an entry of the history and comes without
@@ -648,6 +650,7 @@ function normalizeRun(raw: Partial<FolioRun>): FolioRun {
     provider: text(raw.provider),
     agent_id: text(raw.agent_id),
     nudges: count(raw.nudges),
+    level: oneOf(raw.level, LEVELS, 1),
     tests: text(raw.tests),
     head: text(raw.head),
     changed: list<unknown>(raw.changed).map(text).filter(Boolean),

@@ -79,11 +79,20 @@ def proposal(
 
 
 def ended(
-    ident: str, of: str, state: str, at: int, *, corrected: bool = False, nudges: int = 0
+    ident: str,
+    of: str,
+    state: str,
+    at: int,
+    *,
+    corrected: bool = False,
+    nudges: int = 0,
+    level: int = 1,
 ) -> Run:
-    """A settled run of proposal ``of`` that ended at ``at``."""
+    """A settled run of proposal ``of`` that ended at ``at``, opened at ``level``."""
     data = {"corrected": corrected, "nudges": nudges}
-    return Run(id=ident, proposal=of, project="k", state=state, data=data, updated_ms=at)
+    return Run(
+        id=ident, proposal=of, project="k", state=state, data=data, updated_ms=at, level=level
+    )
 
 
 def history(of: str, states: str, *, start: int = 1) -> list[Run]:
@@ -131,9 +140,9 @@ def keep(store: FolioStore, runs: Sequence[Run] = (), proposals: Sequence[Propos
 def reviewed(
     store: FolioStore, runs: list[Run], proposals: list[Proposal], now: int, **kwargs: Any
 ) -> bool:
-    """``goals.review`` over a page of the record that ``folio.db`` holds too (:func:`keep`)."""
+    """``goals.review`` once ``folio.db`` holds ``runs`` and ``proposals`` (:func:`keep`)."""
     keep(store, runs, proposals)
-    return goals.review(store, "k", runs, proposals, now, **kwargs)
+    return goals.review(store, "k", now, **kwargs)
 
 
 # ------------------------------------------------------------------ open notes are comments
@@ -300,9 +309,9 @@ def test_the_record_counts_how_the_runs_of_each_kind_of_work_ended() -> None:
         proposal("dropped", source="idea", kind="feature", level=2, state="discarded", at=5),
     ]
     runs = history("fix", "cxrfd") + [
-        ended("idea-1", "idea", "declined", 20, nudges=4),
-        ended("idea-2", "idea", "merged", 21, nudges=1),
-        ended("held", "idea", "stopped", 22, nudges=9),
+        ended("idea-1", "idea", "declined", 20, nudges=4, level=2),
+        ended("idea-2", "idea", "merged", 21, nudges=1, level=2),
+        ended("held", "idea", "stopped", 22, nudges=9, level=2),
         ended("gone", "nobody", "merged", 23),
     ]
     runs[0].data["nudges"], runs[1].data["nudges"], runs[2].data["nudges"] = 3, 1, 2
@@ -784,7 +793,9 @@ def test_never_more_than_two_goals_are_open(tmp_path: Path) -> None:
         proposal("i2", source="idea", state="declined", at=50),
     ]
     pushed = [ended(f"h{n}", "p", "failed", 60 + n, nudges=5) for n in range(5)]
-    assert len(goals._wanted("k", pushed, proposals)) == 4
+    keep(store, pushed, proposals)
+    levels = capability.last_runs(store, "k")
+    assert len(goals._wanted(store, "k", levels, 100)) == 4
     reviewed(store, pushed, proposals, 100)
     reviewed(store, pushed, proposals, 200)
     opened = sorted((g.kind, g.subject) for g in _open(store))

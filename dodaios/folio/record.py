@@ -4,11 +4,13 @@ Everything here is read from ``folio.db`` and counted again each time; nothing
 is estimated.
 
 * A **cell** is one kind of work in one project: the ``(source, kind, level)``
-  of a proposal. Per cell the record counts how its runs ended (merged as
-  built, merged after the person changed it, closed or rejected, failed,
-  declined) and the median number of follow-up orders they needed. Its last
-  :data:`LAST_RUNS` settled runs are also named one by one (id, outcome and
-  when it ended), so the page can name each and open its entry of the history.
+  of a proposal; a run is in the cell of its proposal's source and kind at the
+  level it opened at (:attr:`.store.Run.level`). Per cell the record counts how
+  its runs ended (merged as built, merged after the person changed it, closed or
+  rejected, failed, declined) and the median number of follow-up orders they
+  needed. Its last :data:`LAST_RUNS` settled runs are also named one by one (id,
+  outcome and when it ended), so the page can name each and open its entry of
+  the history.
 * **Learning progress** of a cell compares how many of its last
   :data:`PROGRESS_SPAN` settled runs merged as built with the
   :data:`PROGRESS_SPAN` before. With fewer runs than both spans the answer is
@@ -162,12 +164,13 @@ class Cell:
 
 
 def cells(runs: list[Run], proposals: dict[str, Proposal]) -> dict[CellKey, Cell]:
-    """Every kind of work that has a settled run in this project."""
+    """Every kind of work that has a settled run in this project: each run at the level it
+    opened at, as the level counts it."""
     ended: dict[CellKey, list[Run]] = {}
     for run in settled(runs):
         proposal = proposals.get(run.proposal)
         if proposal is not None:
-            ended.setdefault(cell_of(proposal), []).append(run)
+            ended.setdefault((proposal.source, proposal.kind, run.level), []).append(run)
     return {
         key: Cell(
             source=key[0],

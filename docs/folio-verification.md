@@ -28,6 +28,7 @@ byte for byte.
 | `tests/unit/folio/test_folio_world_baselines.py` | The bar a choice rule must clear, and the witness that it can be cleared. |
 | `tests/unit/folio/test_folio_world_properties.py` | The invariants of `folio.md` over generated worlds and records (Hypothesis). |
 | `tests/unit/folio/test_folio_world_harness.py` | The harness itself: determinism, the seal, the truth, the facts cache. |
+| `tests/unit/folio/test_folio_autopsy.py` | Why a goal was missed (#2348): the causes the counts name, a scripted reviewer and listed seats, what each cause decides, and records past the page `Folio` reads for its lists. It judges the mutants of area `autopsy`. |
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
 
 ```bash
@@ -41,8 +42,9 @@ The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/folio_world/`, the harness tests, the capability map's tests,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
-page carries) or the check itself changed since the merge base (`origin/main`
-without `--base`), and skips otherwise.
+page carries), `tests/unit/folio/test_folio_autopsy.py` (it judges the mutants
+of why a goal was missed) or the check itself changed since the merge base
+(`origin/main` without `--base`), and skips otherwise.
 
 ## The world
 
@@ -236,8 +238,11 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   seats the test lists, and records past the page `Folio` reads for its lists).
   The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
-  pytest's "tests failed" counts as killed. A mutant that survives, or breaks
-  the run another way, fails the gate.
+  pytest's "tests failed" counts as killed, and only when the failure is the
+  rule's: a failure that is a `NameError`, an `ImportError` or a `SyntaxError`
+  means the planted text does not run (it names something the code no longer
+  has), so the mutant was never planted. A mutant that survives, was never
+  planted, or breaks the run another way, fails the gate.
 
 Run it alone with `--always --only <name>`. A mutant that survives is a
 finding: either the harness does not check that rule (add a claim, or a

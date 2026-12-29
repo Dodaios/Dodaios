@@ -122,9 +122,9 @@ class Folio:
         self._research_project = ""
         self._research_wait = ""
         self._team_checked: dict[str, int] = {}
-        #: The missed goals the last :meth:`learn` left for their reviewer, each with the
-        #: numbers it ends with and its case (:meth:`autopsies`).
-        self._waiting: list[tuple[Goal, dict[str, Any], autopsy.Case]] = []
+        #: The missed goals the last :meth:`learn` left for their reviewer, by goal id, each
+        #: with the numbers it ends with and its case (:meth:`autopsies`).
+        self._waiting: dict[str, tuple[Goal, dict[str, Any], autopsy.Case]] = {}
         #: ``(folder, last moved, title)`` of the coding threads the app knows.
         self._chat_threads = chat_threads
         self._publish = publish
@@ -236,7 +236,8 @@ class Folio:
         return runs, self.store.proposals(project=project, limit=record.PROPOSALS_READ)
 
     def _level(self, project: str) -> dict[str, Any]:
-        return capability.level(self._facts(project)[0])
+        """Blocking: the project's level, read from ``folio.db`` as the goals read it."""
+        return capability.level(capability.last_runs(self.store, project))
 
     @staticmethod
     def needs_seal(
@@ -260,22 +261,25 @@ class Folio:
 
     def _learn(self, project: Project, stamp: int) -> bool:
         """Blocking: bring one project's rests and goals up to date. True when one changed."""
-        runs, proposals = self._facts(project.key)
+        proposals = self.store.proposals(project=project.key, limit=record.PROPOSALS_READ)
         rested = record.sync_rests(self.store, project.key, proposals, stamp)
         # With a reviewer, a miss the counts cannot explain waits for it (:meth:`autopsies`).
         waiting: list[goals.Waiting] | None = [] if self.deps.examine is not None else None
-        changed = goals.review(self.store, project.key, runs, proposals, stamp, waiting=waiting)
-        self._waiting += [
-            (goal, result, autopsy.case(self.store, goal, result, window))
-            for goal, result, window in waiting or ()
-        ]
+        changed = goals.review(self.store, project.key, stamp, waiting=waiting)
+        for goal, result, window in waiting or ():
+            if goal.id not in self._waiting:  # reviewed once, however often it was learned
+                self._waiting[goal.id] = (
+                    goal,
+                    result,
+                    autopsy.case(self.store, goal, result, window),
+                )
         return changed or rested
 
     def learn(self) -> bool:
         """Blocking: count what the settled runs say, for every project Folio looks after."""
         stamp = now_ms()
         changed = False
-        self._waiting = []
+        self._waiting = {}
         for project in self.store.projects(include_gone=True):
             if project.gone or project.choice == "off":
                 changed = self._give_up(project, stamp) or changed
@@ -287,8 +291,7 @@ class Folio:
 
     def _settle_missed(self, goal: Goal, result: dict[str, Any], finding: autopsy.Finding) -> bool:
         """Blocking: end a missed goal with the cause its autopsy found. True when it ended."""
-        runs, proposals = self._facts(goal.project)
-        goals.settle_missed(self.store, goal, finding, runs, proposals, now_ms(), result=result)
+        goals.settle_missed(self.store, goal, finding, now_ms(), result=result)
         return goal.state == "missed"
 
     async def autopsies(self) -> bool:
@@ -296,10 +299,11 @@ class Folio:
         could not explain it, gets one model call on a seat that built none of its runs
         (:mod:`.autopsy`). The goal ends with the cause only when the reviewer's quotes are in
         what Folio recorded, else as not examined. Nothing is read when no goal waits: the
-        record was read by :meth:`learn`. True when a goal ended."""
-        waiting, self._waiting = self._waiting, []
+        record was read by :meth:`learn`, which left each goal with its case; ending one
+        reads only what a follow-up needs, from ``folio.db``. True when a goal ended."""
+        waiting, self._waiting = self._waiting, {}
         ended = False
-        for goal, result, found in waiting:
+        for goal, result, found in waiting.values():
             finding = await autopsy.examine(found, self.deps.examine)
             ended = await asyncio.to_thread(self._settle_missed, goal, result, finding) or ended
         if ended:
@@ -311,9 +315,8 @@ class Folio:
         open goals end as given up. True when one did."""
         if not self.store.goals(project.key, states=("open",), limit=1):
             return False
-        runs, proposals = self._facts(project.key)
         code = "project_gone" if project.gone else "project_off"
-        return goals.give_up(self.store, project.key, runs, proposals, code, stamp)
+        return goals.give_up(self.store, project.key, code, stamp)
 
     # ------------------------------------------------------------ projects
 
@@ -658,7 +661,7 @@ class Folio:
             return []
         runs, proposals = self._facts(project.key)
         by_id = {p.id: p for p in proposals}
-        level_now = int(capability.level(runs)["now"])
+        level_now = int(self._level(project.key)["now"])
         rested = record.resting(store, project.key, stamp)
         cells = record.cells(runs, by_id)
         return [
@@ -888,6 +891,9 @@ class Folio:
             # The coding CLI's id ("codex", "claude-code"), so the page can draw its mark.
             "agent_id": str(data.get("provider") or ""),
             "nudges": int(data.get("nudges") or 0),
+            # The level it opened at: where the record and the level count it, whatever its
+            # proposal says since.
+            "level": run.level,
             "summary": str(data.get("summary") or ""),
             "started_ms": run.started_ms,
             "updated_ms": run.updated_ms,
@@ -940,7 +946,7 @@ class Folio:
         # them, however far back in the history it lies, by the title of its work.
         named = {entry["id"] for cell in known["cells"] for entry in cell["last"]}
         return {
-            "level": int(capability.level(runs)["now"]),
+            "level": int(self._level(project.key)["now"]),
             "rested": frozenset(rests),
             "record": {"project": project.key, **known},
             "goals": goals.page(self.store, project.key),
