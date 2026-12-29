@@ -187,10 +187,29 @@ def fork_session(
     cwd: str | None = None,
     title: str = "",
     up_to_turn_id: str = "",
+    by_agent: bool = False,
 ) -> AgentChatSession:
-    """A new thread carrying ``source``'s picks and transcript through the selected answer."""
+    """A new thread carrying ``source``'s picks and transcript through the selected answer.
+
+    ``by_agent``: an agent makes it, so it is a new agent in that coding agent's own default mode
+    (``agent_own_mode``). Blocking: off the event loop."""
     from dodaios.agent_chat.events import now_ms
 
+    access = {"permission_mode": source.permission_mode, "build_mode": source.build_mode}
+    picked = source.permission_picked
+    if by_agent:
+        from dodaios.agent_chat.permissions import PLAN_MODES
+        from dodaios.agent_chat.service import mode_ladder
+        from dodaios.agent_own_mode import thread_access
+
+        opened, picked = thread_access(
+            mode_ladder(source), plan=source.permission_mode in PLAN_MODES,
+            account_id=source.account_id, computer_id=source.computer_id,
+        ), ""
+        access = {
+            "permission_mode": opened.permission_mode, "build_mode": opened.build_mode,
+            "own_mode": opened.own_mode,
+        }
     selected, is_latest = select_fork_events(
         svc.store.list_events(source.session_id), up_to_turn_id=up_to_turn_id
     )
@@ -200,9 +219,8 @@ def fork_session(
         effort=source.effort,
         speed="",
         cwd=cwd or source.cwd,
-        permission_mode=source.permission_mode,
         # A fork of a thread in Plan builds where its source would.
-        build_mode=source.build_mode,
+        **access,
         title=(title or source.title) if is_latest else "",
         surface=source.surface,
         account_id=source.account_id,
@@ -210,6 +228,7 @@ def fork_session(
         cloud_repo=source.cloud_repo,
         cloud_branch=source.cloud_branch,
         forked_from=source.session_id,
+        permission_ladder=source.permission_ladder,
     )
     svc.store.groups.join_group_of(source.session_id, copy.session_id)
     _copy_selected_events(svc, selected, copy.session_id, fork=True)
@@ -219,6 +238,7 @@ def fork_session(
         # opened by the person now and belongs at the top of its project.
         "last_message_ms": now_ms(),
         "started_by": "",
+        "permission_picked": picked,
     }
     updated = svc.store.update_session(copy.session_id, **updates)
     return updated or copy
@@ -272,9 +292,11 @@ def handover_session(
     speed: str = "",
     permission_mode: str = "",
     build_mode: str = "",
+    permission_picked: str = "",
     cwd: str | None = None,
     title: str = "",
     computer_id: str = "",
+    by_agent: bool = False,
 ) -> AgentChatSession:
     """Create a new coding thread on ``(provider, model)`` carrying ``source``'s history.
 
@@ -299,7 +321,9 @@ def handover_session(
         build_mode=build_mode,
         title=title or source.title,
         surface=source.surface,
+        by_agent=by_agent,
     )
     svc.store.groups.join_group_of(source.session_id, copy.session_id)
     _copy_whole_turns(svc, source.session_id, copy.session_id)
-    return svc.store.get_session(copy.session_id) or copy
+    updated = svc.store.update_session(copy.session_id, permission_picked=permission_picked)
+    return updated or copy

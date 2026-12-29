@@ -13,6 +13,7 @@ calls it freely before e-mailing or calling by name).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -128,3 +129,11 @@ async def test_store_unavailable_degrades_gracefully() -> None:
     )
     assert result.success is False
     assert result.error
+
+
+async def test_a_number_or_address_that_is_looked_up_stays_out_of_the_log(caplog) -> None:
+    tool = _tool(SimpleNamespace(find_by_alias=lambda _name: None))
+    with caplog.at_level("DEBUG"):
+        await tool.execute({"name": "+49 151 2345678"}, None)
+        await tool.execute({"name": "tom@private.example"}, None)
+    assert "2345678" not in caplog.text and "private.example" not in caplog.text

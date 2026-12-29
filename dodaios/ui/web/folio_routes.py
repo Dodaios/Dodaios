@@ -27,8 +27,9 @@
 
 What raises how far Folio may go by itself is the person's alone: the choice
 of projects, the mode, a seal and an approval need the person at the app's
-window (``control_auth.person_at_window``). An agent with the control key can
-read the page, add an idea and ask for changes; it cannot approve its own work.
+window (``control_auth.person_at_window``, which also says what it cannot tell
+apart). An agent that presents the control key can read the page, add an idea and
+ask for changes; it cannot approve its own work.
 A charter is the person's word about a project: its lines are written,
 confirmed and discarded at the window only. An agent can read it and ask for a
 draft, which is in force for nothing. Whether a piece of work was worth it is the
@@ -72,6 +73,11 @@ class IdeaBody(BaseModel):
 
 class NoteBody(BaseModel):
     note: str = ""
+
+
+class ApproveBody(BaseModel):
+    #: The commit the page showed.
+    head: str = Field(default="", max_length=64)
 
 
 class ChangesBody(BaseModel):
@@ -184,10 +190,10 @@ async def discard(
 
 
 @router.post("/runs/{run_id}/approve")
-async def approve(request: Request, run_id: str) -> dict[str, Any]:
+async def approve(request: Request, run_id: str, body: ApproveBody | None = None) -> dict[str, Any]:
     _person(request)
     try:
-        note = await _folio(request).approve(run_id)
+        note = await _folio(request).approve(run_id, body.head if body else "")
     except BuildError as exc:
         raise _refused(exc) from exc
     return {"ok": True, "note": note}

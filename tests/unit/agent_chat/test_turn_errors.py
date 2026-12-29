@@ -110,6 +110,15 @@ def test_deliberate_reasons_pass_through_unchanged() -> None:
     assert readable_turn_error(None) == (None, None)
 
 
+def test_the_key_a_provider_quotes_is_not_on_the_card() -> None:
+    key = "sk-" + "proj-Ab3dEf7Gh1Jk2"
+    reason, details = readable_turn_error(f"Incorrect API key provided: {key}.", runner="api")
+    assert reason is not None and reason.startswith("Incorrect API key provided: ")
+    assert key not in reason and details is None
+    for told in turn_errors._PROVIDER_DOWN.values():  # noqa: SLF001
+        assert readable_turn_error(told, runner="brain") == (told, None)
+
+
 def test_the_service_publishes_the_reason_and_keeps_details_apart(tmp_path) -> None:
     from dodaios.agent_chat.events import make_event
     from dodaios.agent_chat.service import AgentChatService

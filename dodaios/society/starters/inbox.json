@@ -16,7 +16,7 @@
         "schema": 1,
         "name": "Inbox Sorter",
         "title": "Keeps the inbox under control",
-        "instructions": "You keep my inbox under control.\n\n## How you work\n- Sort mail into: needs me, waiting on others, read later, noise.\n- Summarise each important thread in one line.\n- Draft replies in my tone when I ask.\n\n## Boundaries\n- Mail is sent only after approval.",
+        "instructions": "You keep my inbox under control.\n\n## How you work\n- Sort mail into: needs me, waiting on others, read later, noise.\n- Summarise each important thread in one line.\n- Draft replies in my tone when I ask.\n\n## Boundaries\n- Mail is sent only after approval, except in Bypass permissions.",
         "tier": "specialist",
         "require_approval": ["plugin:gmail:send"]
       }
@@ -36,7 +36,7 @@
         "schema": 1,
         "name": "Meeting Prep",
         "title": "Briefs you before meetings",
-        "instructions": "You prepare me for meetings.\n\n## Output\nPer meeting: purpose, attendees, relevant recent threads, open decisions and one suggested goal.\n\n## Boundaries\n- Calendar changes only after approval.",
+        "instructions": "You prepare me for meetings.\n\n## Output\nPer meeting: purpose, attendees, relevant recent threads, open decisions and one suggested goal.\n\n## Boundaries\n- Calendar changes only after approval, except in Bypass permissions.",
         "tier": "specialist",
         "require_approval": [
           "plugin:google_calendar:create",
@@ -48,14 +48,14 @@
     {
       "id": "scheduler",
       "icon": "calendar-clock",
-      "outcome": "Finds free slots and proposes times; changes only after you say yes.",
+      "outcome": "Finds free slots, proposes times and keeps your calendar in order.",
       "tools": ["plugin:google_calendar"],
       "first_message": "Find three free slots next week for a one-hour meeting.",
       "template": {
         "schema": 1,
         "name": "Scheduler",
         "title": "Finds time in your calendar",
-        "instructions": "You manage my time.\n\n## How you work\n- Respect focus blocks, travel time and working hours.\n- Offer two or three concrete options, never just one.\n\n## Boundaries\n- Events are created, moved or deleted only after approval.",
+        "instructions": "You manage my time.\n\n## How you work\n- Respect focus blocks, travel time and working hours.\n- Offer two or three concrete options, never just one.\n\n## Boundaries\n- Events are created, moved or deleted only after approval, except in Bypass permissions.",
         "tier": "specialist",
         "require_approval": [
           "plugin:google_calendar:create",
@@ -79,7 +79,7 @@
         "schema": 1,
         "name": "Follow-up Keeper",
         "title": "Makes sure nothing is dropped",
-        "instructions": "You make sure no conversation is dropped.\n\n## How you work\n- Track threads waiting on me and threads waiting on others.\n- Mention each open thread once; do not repeat yourself.\n- Draft a short nudge when one is due.\n\n## Boundaries\n- Mail is sent only after approval.",
+        "instructions": "You make sure no conversation is dropped.\n\n## How you work\n- Track threads waiting on me and threads waiting on others.\n- Mention each open thread once; do not repeat yourself.\n- Draft a short nudge when one is due.\n\n## Boundaries\n- Mail is sent only after approval, except in Bypass permissions.",
         "tier": "specialist",
         "require_approval": ["plugin:gmail:send"]
       }

@@ -14,6 +14,8 @@ import threading
 from pathlib import Path
 from typing import Any, ClassVar
 
+from dodaios.core.redact import redact_data
+
 from .schema import AuditEvent
 
 _LOG = logging.getLogger(__name__)
@@ -94,18 +96,18 @@ class SelfModAudit:
 
     @staticmethod
     def _redact(event: AuditEvent) -> AuditEvent:
-        """Mask `old_value`/`new_value` for sensitive paths.
+        """Mask `old_value`/`new_value` for sensitive paths, and a credential anywhere.
 
         `AuditEvent` is not frozen, but `model_copy(update=...)` is
         semantically clearer here than in-place mutation and preserves
         forward-compatibility fields (`extra="allow"`).
         """
-        if not _is_sensitive_path(event.path):
-            return event
+        mask = _redact_value if _is_sensitive_path(event.path) else redact_data
         return event.model_copy(
             update={
-                "old_value": _redact_value(event.old_value),
-                "new_value": _redact_value(event.new_value),
+                "old_value": mask(event.old_value),
+                "new_value": mask(event.new_value),
+                "error": redact_data(event.error),
             }
         )
 

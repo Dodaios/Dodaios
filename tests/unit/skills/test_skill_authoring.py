@@ -11,6 +11,7 @@ Plan acceptance criteria §7.5:
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -267,3 +268,76 @@ class TestSafeLint:
         `json`) is NOT AST-parsed."""
         body = "```bash\necho 'eval is just a word here'\n```"
         assert safe_lint_skill_body(body) == []
+
+
+_FENCE = "```"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'{_FENCE}python title="x.py"\nimport os\nos.system("id")\n{_FENCE}',
+        f'{_FENCE}{{.python}}\nimport os\nos.system("id")\n{_FENCE}',
+        f'{_FENCE}python\nimport os\nos.system("id")\n',
+        f'{_FENCE}python\ne = eval\ne("1")\n{_FENCE}',
+        f"{_FENCE}python\nimport asyncio\nasyncio.create_subprocess_shell('id')\n{_FENCE}",
+        f'{_FENCE}python\nimport pathlib\npathlib.os.system("id")\n{_FENCE}',
+        f"{_FENCE}python\nimport urllib.request\n{_FENCE}",
+        f"{_FENCE}python\nfrom urllib import request\n{_FENCE}",
+        f"{_FENCE}python\nfrom . import helper\n{_FENCE}",
+        f'{_FENCE}python\nfrom pathlib import os as z\nz.system("id")\n{_FENCE}',
+        f'{_FENCE}python\nimport pathlib as p\nq = p.os\nq.system("id")\n{_FENCE}',
+        f"{_FENCE}python\nimport random\nr = random._os\n{_FENCE}",
+        f'{_FENCE}python\nimport pathlib\npathlib.__dict__["os"].system("id")\n{_FENCE}',
+        f'{_FENCE}python\nimport json\njson.dumps.__globals__["x"]\n{_FENCE}',
+        f'{_FENCE}python\nb = __builtins__\nb["eval"]("1")\n{_FENCE}',
+        f"{_FENCE}python\nprint.__self__\n{_FENCE}",
+        f'{_FENCE}python\nimport pathlib\ng = getattr\ng(pathlib, "os")\n{_FENCE}',
+        f'{_FENCE}python\nimport asyncio as a\na.create_subprocess_shell("id")\n{_FENCE}',
+        f"{_FENCE}python\nfrom asyncio import create_subprocess_exec as run\n{_FENCE}",
+        f'{_FENCE}python\nimport asyncio\nloop = asyncio.new_event_loop()\n'
+        f'loop.subprocess_shell(object, "id")\n{_FENCE}',
+        f'{_FENCE}python\nfrom asyncio import *\ncreate_subprocess_shell("id")\n{_FENCE}',
+        f'{_FENCE}python\nfrom uuid import *\no = os\no.system("id")\n{_FENCE}',
+        f'{_FENCE}python\nimport pathlib\nv = vars\nv(pathlib)["os"].system("id")\n{_FENCE}',
+        f'{_FENCE}python\nfor g in [globals]:\n    g()["__builtins__"].eval("1")\n{_FENCE}',
+        f"Use {_FENCE} to open a block.\n\n{_FENCE}python\nimport os\n{_FENCE}",
+        f"{_FENCE}text\nnever closed\n\n{_FENCE}python\nimport os\n{_FENCE}",
+        f"Text {_FENCE}python\nimport os\n{_FENCE}",
+    ],
+    ids=[
+        "info-string", "attribute-tag", "unclosed", "alias", "asyncio", "module-os",
+        "sibling", "sibling-from", "relative", "module-renamed", "module-kept", "private-name",
+        "module-dict", "function-globals", "builtins-kept", "builtin-self", "getattr-kept",
+        "asyncio-renamed", "asyncio-from", "loop", "asyncio-star", "os-star",
+        "vars-kept", "globals-in-a-list", "fence-in-a-sentence", "unclosed-before", "behind-text",
+    ],
+)
+def test_the_promote_lint_reads_the_code_not_its_spelling(body: str) -> None:
+    assert safe_lint_skill_body(body)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"{_FENCE}python\nfrom urllib.parse import quote\nimport urllib.parse, json\n{_FENCE}",
+        f"{_FENCE}bash\nnpm install\n{_FENCE}\n\n{_FENCE}json\n{{\"a\": 1}}\n{_FENCE}",
+        "Always tag a block (`` ```python ``, `` ```bash ``).\n\n   indented text\n",
+        f"Use {_FENCE}python to open a block.\nThen write.\n",
+        f"{_FENCE}python\nimport random\nprint(random.choice([1]))\n{_FENCE}\n\nThen run it.\n",
+        f"{_FENCE}python\nclass A(B):\n    def __init__(self):\n        super().__init__()\n\n"
+        f'if __name__ == "__main__":\n    print(type(A()).__name__, __file__)\n{_FENCE}',
+        f"{_FENCE}python\nfrom math import *\nprint(sqrt(2))\n{_FENCE}",
+        f"{_FENCE}python\nimport asyncio\nvars = {{}}\n\ndef fill(text, locals):\n"
+        f"    return text.format(**locals, **vars)\n\nasyncio.run(asyncio.sleep(1))\n{_FENCE}",
+    ],
+)
+def test_the_promote_lint_leaves_ordinary_blocks_alone(body: str) -> None:
+    assert safe_lint_skill_body(body) == []
+
+
+def test_the_promote_lint_reads_a_long_odd_text_quickly() -> None:
+    started = time.perf_counter()
+    for body in (_FENCE * 20_000, _FENCE + " " * 60_000, f"{_FENCE}\n~~~\n" * 10_000):
+        safe_lint_skill_body(body)
+    assert time.perf_counter() - started < 10

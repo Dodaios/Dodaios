@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -50,12 +50,17 @@ def browser_startup_failed(request_id: str) -> bool:
         return True
 
 
-def retain_work(jobs: tuple[asyncio.Task, ...], ledger: Any) -> None:
-    """Already-started tools may finish after speech closes; retain their receipts."""
+def retain_work(jobs: Callable[[], Iterable[asyncio.Future]], ledger: Any) -> None:
+    """Already-started tools may finish after speech closes; retain their receipts.
+
+    ``jobs`` is read again each time: a job that waits no longer for a slow tool
+    leaves the tool itself running.
+    """
 
     async def finish() -> None:
         try:
-            await asyncio.gather(*jobs, return_exceptions=True)
+            while running := [job for job in jobs() if not job.done()]:
+                await asyncio.gather(*running, return_exceptions=True)
         finally:
             await asyncio.to_thread(ledger.close)
 

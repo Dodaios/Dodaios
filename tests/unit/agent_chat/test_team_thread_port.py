@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from dodaios.agent_chat.service import SessionBusy
+from dodaios.agent_chat import service as chat_service
+from dodaios.agent_chat.service import AgentChatService, SessionBusy
+from dodaios.agent_chat.store import AgentChatStore
 from dodaios.agent_chat.team import port as team_port
 from dodaios.agent_chat.team.port import ChatTurns
+from dodaios.core.app_call import BY_AGENT
 
 
 class ScriptedStore:
@@ -206,3 +210,22 @@ async def test_stopping_the_coordinator_stops_the_members_turn() -> None:
         await asking
 
     assert chat.cancelled == [("s1", "t1")]
+
+
+@pytest.mark.parametrize("by_agent", [False, True])
+def test_a_team_an_agent_starts_runs_in_each_coding_agents_own_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, own_settings: Any, by_agent: bool
+) -> None:
+    """One the person starts in the app gets the mode a new thread of theirs gets."""
+    monkeypatch.setattr(chat_service, "_claude_cli_installed", lambda: True)
+    own_settings(".claude/settings.json", '{"permissions": {"defaultMode": "acceptEdits"}}')
+    service = AgentChatService(AgentChatStore(":memory:"))
+    token = BY_AGENT.set(by_agent)
+    try:
+        sid = ChatTurns(service).open(
+            provider="claude-api", model="", effort="", cwd=str(tmp_path), title="Member"
+        )
+    finally:
+        BY_AGENT.reset(token)
+    mode = service.store.get_session(sid).permission_mode
+    assert mode == ("acceptEdits" if by_agent else "default")

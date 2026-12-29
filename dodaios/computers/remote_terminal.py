@@ -140,6 +140,10 @@ class SshPtyPool:
             self._session = opened
             return opened
 
+    def connected(self) -> bool:
+        """Whether a command can run there now, without a new connection."""
+        return self._session is not None and not self._session.conn.is_closed()
+
     async def host(self) -> remote_os.RemoteHost:
         """Which shell the computer speaks (asked again while Git Bash is missing)."""
         if self._host is None or (self._host.windows and not self._host.bash):

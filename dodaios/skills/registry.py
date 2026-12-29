@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -127,6 +128,35 @@ def _rewrite_state_in_frontmatter(text: str, new_state: str) -> str:
         edited = base.rstrip() + f"{newline}state: {new_state}{newline}"
     return mark + text[:start] + edited + text[end:]
 
+
+def as_draft(text: str) -> str:
+    return _rewrite_state_in_frontmatter(text, SkillLifecycleState.DRAFT.value)
+
+
+def was_on(path: Path) -> bool:
+    """Whether an unreadable skill was no draft before it broke, as far as its text says.
+
+    A draft keeps its ``state: draft`` line (:func:`as_draft`), however somebody else
+    spells it; a text without a frontmatter says nothing, so it waits to be switched on.
+    """
+    from .loader import frontmatter_span
+
+    text = path.read_text(encoding="utf-8-sig", errors="replace") if path.is_file() else ""
+    span = frontmatter_span(text)
+    draft = r"(?i)\bstate\W*:[^:]*\bdraft\b"
+    return span is not None and not re.search(draft, text[span[0] : span[1]])
+
+
+def lint_skill_text(text: str) -> list[str]:
+    """What the safety lint finds in the body of a whole ``SKILL.md`` text."""
+    from .authoring.draft_writer import safe_lint_skill_body
+    from .loader import frontmatter_span
+
+    text = text.removeprefix("\ufeff")
+    span = frontmatter_span(text)
+    return list(safe_lint_skill_body(text if span is None else text[span[2] :]))
+
+
 log = logging.getLogger(__name__)
 
 #: Namespace prefixes a speaker or a model naturally drops ("the gmail skill").
@@ -184,6 +214,13 @@ class SkillRegistry:
         reference to anything.
         """
         return self._generation
+
+    def put(self, skill: Skill, name: str | None = None) -> None:
+        """Replace one entry between two reloads; what is derived from the registry
+        (``generation``) follows, so a skill switched off stops matching at once."""
+        with self._thread_lock:
+            self._skills[name or skill.name] = skill
+            self._generation += 1
 
     def get(self, name: str) -> Skill:
         if name not in self._skills:
@@ -323,7 +360,8 @@ class SkillRegistry:
         Phases:
         1. Fetch the skill from drafts.
         2. Security lint of the skill body (no eval/exec/system,
-           import allowlist).
+           import allowlist): it finds these under their names and common
+           aliases, not behind every reflection. It is no sandbox.
         3. Rewrite SKILL.md with `state: active` in the frontmatter.
         4. Reload sync.
         5. Audit entry `skill_promoted`.
@@ -332,10 +370,7 @@ class SkillRegistry:
         if the skill isn't a DRAFT, `UnsafeSkillError` if the lint
         finds forbidden calls.
         """
-        from dodaios.skills.authoring.draft_writer import (
-            UnsafeSkillError,
-            safe_lint_skill_body,
-        )
+        from dodaios.skills.authoring.draft_writer import UnsafeSkillError
 
         # Plan-§7.5: the user CLI calls with a slug (= path.parent.name); SkillRegistry
         # indexes internally by `skill.name`. Fallback lookup via slug.
@@ -353,7 +388,10 @@ class SkillRegistry:
                 f"(currently: {skill.state.value})"
             )
 
-        findings = safe_lint_skill_body(skill.body)
+        # The text on disk is what gets activated, so it is what is linted: it may
+        # have changed since the last reload.
+        text = skill.path.read_text(encoding="utf-8")
+        findings = lint_skill_text(text)
         if findings:
             self._record_audit_event(
                 error="skill_promote_blocked_unsafe",
@@ -365,7 +403,6 @@ class SkillRegistry:
             )
 
         # Re-write SKILL.md with state=active (Plan-§AD-8: explicit user activation)
-        text = skill.path.read_text(encoding="utf-8")
         new_text = _rewrite_state_in_frontmatter(text, "active")
         skill.path.write_text(new_text, encoding="utf-8")
 

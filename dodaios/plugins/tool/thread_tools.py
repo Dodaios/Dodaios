@@ -44,7 +44,10 @@ class FollowThreadTool:
             "thread_key": {"type": "string", "description": "The event's thread_key."},
             "scope": {
                 "type": "string",
-                "description": "The event's scope (repo, mailbox, chat). Deliveries stay in it.",
+                "description": (
+                    "The event's scope (repo, mailbox, chat). Always pass it when the event "
+                    "has one: deliveries then stay in it, and otherwise the thread_key decides."
+                ),
             },
             "action": {"type": "string", "enum": list(_ACTIONS), "description": "Default follow."},
         },
@@ -110,8 +113,10 @@ class HandbackEventTool:
         service = wiring.get_service()
         if service is None:
             return ToolResult(False, "", "The event intake is not running.")
-        outcome = await service.handback(
-            event_id, str(args.get("reason") or ""), str(args.get("job_id") or "").strip(),
+        claimed = str(args.get("job_id") or "").strip()
+        job_id = wiring.receiving_job(service, event_id, claimed, jobs.owner_of(ctx)[0])
+        outcome = job_id and await service.handback(
+            event_id, str(args.get("reason") or ""), job_id,
             unsubscribe=args.get("unsubscribe") is True,
         )
         if outcome != "handed_back":

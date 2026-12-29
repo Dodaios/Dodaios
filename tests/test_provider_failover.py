@@ -58,6 +58,7 @@ class _FakeSession:
     permission_mode: str = "auto"
     build_mode: str = ""
     pending_handover: str = ""
+    own_mode: str = ""
 
 
 @pytest.fixture(autouse=True)

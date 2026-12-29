@@ -148,7 +148,8 @@ async def test_not_installed_and_attach_mode(rt, tmp_path, fake_runner):
     attached = await rt.roster.update("scout", {"browser_mode": "attach"})
     jobs = _jobs(tmp_path, fake_runner)
     status = jobs.status_for(attached)
-    assert status["mode"] == "attach" and status["cdp_url"]
+    # The debugging address of the person's Chrome stays on the server.
+    assert status["mode"] == "attach" and "127.0.0.1" not in str(status)
     from tests.fakes.fake_browser_profiles import LoginLive
 
     jobs.live = LoginLive()
@@ -204,12 +205,13 @@ async def test_tool_gates(rt, tmp_path, fake_runner):
     queued = await tool.execute({"task": "send the report to the team"}, CTX)
     assert queued.success is False and queued.output["reason"] == "approval_required"
     assert len(await rt.approvals.pending()) == 1
-    # Bypass still honors an explicit require-approval rule.
+    # A require-approval rule wins over a standing yes.
     await rt.roster.update(
         "scout",
         {
-            "approval_mode": "bypass",
-            "approval_rules": {"require_approval": ["core:browser:act"], "always_allow": []},
+            "approval_rules": {
+                "require_approval": ["core:browser:act"], "always_allow": ["core:browser"]
+            },
         },
     )
     forced = await tool.execute({"task": "send the report to the team"}, CTX)
@@ -218,7 +220,11 @@ async def test_tool_gates(rt, tmp_path, fake_runner):
     # Bypass under a lower inherited ceiling denies instead of escalating.
     await rt.roster.update(
         "scout",
-        {"permission_ceiling": "monitor", "approval_rules": {"require_approval": []}},
+        {
+            "approval_mode": "bypass",
+            "permission_ceiling": "monitor",
+            "approval_rules": {"require_approval": []},
+        },
     )
     denied = await tool.execute({"task": "send the report to the team"}, CTX)
     assert denied.success is False and denied.output["reason"] == "blocked_by_policy"

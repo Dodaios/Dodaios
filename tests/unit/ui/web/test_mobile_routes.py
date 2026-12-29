@@ -253,6 +253,11 @@ def test_status_and_whatsapp_switch(harness, monkeypatch) -> None:
     turned_on = harness.desktop.put("/api/mobile/whatsapp", json={"enabled": True}).json()
     assert turned_on["enabled"] is True
     assert whatsapp.load_whatsapp_config(harness.tmp / "whatsapp.json").enabled is True
+    # An unreadable file may name the owner: the switch does not save over it.
+    damaged = '{"owner_jid": "owner@s.whats'
+    (harness.tmp / "whatsapp.json").write_text(damaged, encoding="utf-8")
+    assert harness.desktop.put("/api/mobile/whatsapp", json={"enabled": True}).status_code == 409
+    assert (harness.tmp / "whatsapp.json").read_text(encoding="utf-8") == damaged
 
 
 def test_loopback_only_bind_offers_no_lan_links(harness, monkeypatch) -> None:

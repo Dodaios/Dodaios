@@ -548,7 +548,7 @@
    "install_hint": "npm i -g opencode-ai",
    "credential_path_hint": "~/.local/share/opencode/auth.json",
    "brain_switchable": false,
-   "credential_help": "Writes Agentic IDE task briefs and background text through your own OpenCode install — no key stored in Dodaios. OpenCode uses the providers you signed in to with 'opencode auth login', or its free models. Runs read-only. Too slow to start for spoken replies, so it is not offered as a voice brain.",
+   "credential_help": "Writes Agentic IDE task briefs and background text through your own OpenCode install — no key stored in Dodaios. OpenCode uses the providers you signed in to with 'opencode auth login', or its free models. A model billed by API key is not used for this. Runs read-only. Too slow to start for spoken replies, so it is not offered as a voice brain.",
    "signup_url": "https://opencode.ai",
    "alt_credential": null,
    "recommended": false,

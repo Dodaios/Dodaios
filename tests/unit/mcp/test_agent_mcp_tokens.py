@@ -8,7 +8,6 @@ offered the tools it may not call.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -26,7 +25,9 @@ def test_a_token_is_returned_once_and_stored_only_as_a_hash(store: tk.TokenStore
 
     assert secret.startswith("jarvis_mcp_")
     assert token.token_id in secret
-    assert secret not in json.dumps(json.loads(store.path.read_text(encoding="utf-8")))
+    # jarvis_mcp_<id>_<secret>: the file must not even hold the last part.
+    secret_part = secret.split("_", 3)[3]
+    assert secret_part and secret_part not in store.path.read_text(encoding="utf-8")
     # The public view is what a UI or a log may show.
     public = token.to_public()
     assert "secret_hash" not in public
@@ -86,6 +87,60 @@ def test_a_corrupt_file_does_not_lock_anyone_out(tmp_path: Path) -> None:
     # And it can still be written to — the owner re-pairs and moves on.
     _token, secret = store.issue(name="Fresh")
     assert store.verify(secret) is not None
+
+
+def test_a_revocation_from_another_process_holds_and_stays(tmp_path: Path) -> None:
+    path = tmp_path / "mcp_tokens.json"
+    running_app = tk.TokenStore(path)
+    token, secret = running_app.issue(name="Old laptop", scope="full")
+    assert running_app.verify(secret) is not None
+
+    tk.TokenStore(path).revoke(token.token_id)
+    running_app.get(token.token_id).last_used_ms -= 61_000  # the next use stamps the file
+
+    assert running_app.verify(secret) is None
+    assert tk.TokenStore(path).verify(secret) is None, "the stamp erased the revocation"
+
+
+def test_a_revoke_that_could_not_be_saved_can_be_repeated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "mcp_tokens.json"
+    store = tk.TokenStore(path)
+    token, secret = store.issue(name="Old laptop")
+
+    def in_use(self: Path, target: Path) -> Path:
+        raise PermissionError("file in use")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "replace", in_use)
+        with pytest.raises(PermissionError):
+            store.revoke(token.token_id)
+    assert [p.name for p in tmp_path.iterdir()] == [path.name], "no copy is left behind"
+
+    store.revoke(token.token_id)
+    assert tk.TokenStore(path).verify(secret) is None
+
+
+def test_the_token_file_is_private_from_its_first_byte(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("POSIX file modes")
+    path = tmp_path / "mcp_tokens.json"
+    _token, secret = tk.TokenStore(path).issue(name="Laptop")
+    modes: list[int] = []
+    # Only records, so what is left is the mode the file was created with.
+    monkeypatch.setattr(tk, "_restrict", lambda p: modes.append(stat.S_IMODE(p.stat().st_mode)))
+    old = os.umask(0o022)
+    try:
+        assert tk.TokenStore(path).verify(secret) is not None  # stamps the last use
+    finally:
+        os.umask(old)
+    assert modes and set(modes) == {0o600}
 
 
 def test_issue_refuses_a_nameless_or_unknown_scope(store: tk.TokenStore) -> None:

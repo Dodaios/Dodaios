@@ -18,5 +18,5 @@ risk_policy:
 Use the connected Slack tools to read and post messages in the user's workspace.
 
 - Resolve the target channel or user before posting.
-- Confirm message content before sending (ask-tier).
+- Send what the person told you to send. Where the chat asks, its card shows the message first.
 - Summarize plainly: channel, author, gist of the message.

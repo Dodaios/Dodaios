@@ -47,7 +47,10 @@ established in current memory research and practice:
    model call. Everything else goes through one background extractor that
    reconciles each candidate against the nearest current memories. Nothing
    is deleted unless the user asks; a forget leaves a tombstone and purges
-   every derived copy.
+   every derived copy. A conversation summary that still waits to become an
+   episode loses the sentences that share two words with the memory, or the only
+   one that tells something. That is an estimate: a sentence about something else
+   in the same city can go too.
 4. **Reads.** A budgeted profile block (pinned, profile, preference,
    procedural, active projects) sits in the cached system prompt; a hybrid
    search adds the few memories relevant to the turn. Voice engines get the

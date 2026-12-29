@@ -22,6 +22,8 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.core.redact import redact_secrets
+
 from .records import (
     OPEN_STATES,
     BuildRecord,
@@ -301,6 +303,7 @@ class BuildLedger:
         return record
 
     def set_state(self, build_id: str, state: State, note: str = "") -> BuildRecord:
+        note = redact_secrets(note)
         state = State(state)
         ts = now_ms()
         with self._lock:
@@ -396,7 +399,7 @@ class BuildLedger:
     def _log(self, build_id: str, src: str, dst: str, note: str, ts: int) -> None:
         self._conn.execute(
             "INSERT INTO history (build_id, ts_ms, src, dst, note) VALUES (?, ?, ?, ?, ?)",
-            (build_id, ts, src, dst, note.strip()[:500]),
+            (build_id, ts, src, dst, redact_secrets(note.strip())[:500]),
         )
 
     def _emit(self, record: BuildRecord) -> None:

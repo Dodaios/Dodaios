@@ -83,6 +83,14 @@ describe("trust and privacy locale parity", () => {
     expect(Object.keys(chunk).every((k) => k.startsWith("trust.page.") || k.startsWith("privacy."))).toBe(true);
   });
 
+  it("says where the limits do not hold and leaves out which mode a new chat starts in", () => {
+    for (const [lang, block] of Object.entries(CHUNK)) {
+      const text = chunkBlock(block)["trust.page.limits_intro"];
+      expect(text, lang).toContain("Bypass");
+      expect(text, lang).not.toMatch(/new chat|neuer Chat|chat nuevo|chat novo|新聊天/); // i18n-allow
+    }
+  });
+
   for (const lang of ["de", "es", "pt", "zh"]) {
     it(`${lang} carries the same keys and placeholders as en`, () => {
       const theirs = { ...mainBlock(MAIN[lang]), ...chunkBlock(CHUNK[lang]) };

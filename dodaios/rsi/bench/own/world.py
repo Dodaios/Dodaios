@@ -3,12 +3,14 @@
 A run must not touch the live memory, and both runs of a pair must see the same
 memory. So each night starts by copying the vault file into the kernel's own
 folder (SQLite's online backup: safe while the app writes) and opening that
-copy with a clock that stands at the moment of the copy.
+copy with a clock that stands at the moment of the copy. The copy goes with the
+night.
 """
 
 from __future__ import annotations
 
 import contextlib
+import logging
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +20,8 @@ from dodaios.memory.vault.store import MemoryVault
 from dodaios.rsi.bench.recall import RecallWorld
 
 __all__ = ["LIVE_WORLD", "SNAPSHOT_NAME", "LiveWorld", "take_snapshot"]
+
+log = logging.getLogger(__name__)
 
 #: Name of the world own tasks run in (``Task.payload["world"]``).
 LIVE_WORLD: Final = "live"
@@ -86,3 +90,10 @@ class LiveWorld:
         if self._vault is not None:
             self._vault.close()
             self._vault = None
+        # Nobody reads the copy between two rounds, and a memory the person forgets
+        # meanwhile would stay in it.
+        for copy in self._folder.glob(f"{SNAPSHOT_NAME}*"):  # and its journal
+            try:
+                copy.unlink(missing_ok=True)
+            except OSError as exc:  # open elsewhere: the next round or start tries again
+                log.warning("%s was not deleted (%s)", copy.name, type(exc).__name__)

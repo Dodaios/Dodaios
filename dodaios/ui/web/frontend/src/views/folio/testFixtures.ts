@@ -315,6 +315,7 @@ function runs(now: number): FolioRun[] {
     agent_id: "codex",
     nudges: 0,
     tests: "",
+    head: "",
     changed: [] as string[],
     summary: "",
     critic: { verdict: "" as const, findings: [] as string[] },

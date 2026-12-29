@@ -122,6 +122,14 @@ _QUESTION_SCHEMA: Final[dict[str, Any]] = {
 }
 
 
+def _asks_for_secret(spec: QuestionSpec) -> bool:
+    """Whether the card, its question or one of its answers, asks for a secret's value."""
+    parts = [spec.recommendation_reason, *(f"{o.label}. {o.description}" for o in spec.options)]
+    return asks_for_secret(spec.question, value_only=True, typed=not spec.options) or any(
+        asks_for_secret(part, value_only=True) for part in parts
+    )
+
+
 class AskUserTool:
     """Ask the person a short series of questions with prepared answers."""
 
@@ -223,7 +231,7 @@ class AskUserTool:
         except ValueError as exc:
             # Bad questions go back to the agent as the tool error to fix.
             return ToolResult(success=False, output=None, error=f"invalid questions: {exc}")
-        if any(asks_for_secret(spec.question, value_only=True) for spec in specs):
+        if any(_asks_for_secret(spec) for spec in specs):
             # A typed answer would carry the secret into the chat and the model.
             return ToolResult(
                 success=False,

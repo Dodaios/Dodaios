@@ -26,6 +26,7 @@ from dodaios.live.hangup_control import (
     handle_live_transcript_event,
     handle_live_voice_hangup,
     should_preserve_language_for_hangup,
+    stop_computer_use_on_hangup,
 )
 from dodaios.live.identity import _identity
 from dodaios.live.media import handle_device_report
@@ -34,7 +35,7 @@ from dodaios.live.playback_marker import PlaybackMarker
 from dodaios.live.state import LiveLedger, TranscriptFragment
 from dodaios.live.tasks import BackgroundTask, report_prompt
 from dodaios.live.timing import ReplyTiming, StartupTimings
-from dodaios.live.tools import LiveTools, take_images
+from dodaios.live.tools import ANSWER_SILENCE_S, LiveTools, take_images
 from dodaios.realtime.audio import StreamingPcm16Resampler
 from dodaios.realtime.protocol import PHONE_SURFACE
 
@@ -138,6 +139,15 @@ class LiveVoiceSession:
         # What the model has to know about the phone call it is in (who is on
         # the line, why it was placed). Joins the instructions; empty elsewhere.
         self._call_brief = str(call_brief or "").strip()
+        # Whether the person talking is the owner. A phone line proves nobody,
+        # so a phone session holds no tool, note or approval of the owner's
+        # until its bridge says who is on it (``PhoneCall.start``).
+        self.owner_on_line = surface != PHONE_SURFACE
+        # The phone bridge asks a question of the app's own: it alone reads the
+        # answer, and nothing of the model is heard until it has one.
+        self.bridge_reads_answers = False
+        # How that bridge asks for a tool's approval (``LiveTools.ask_approval``).
+        self.ask_approval: Any = None
         self._connection: Any = None
         self._opening_task: asyncio.Task | None = None
         self._pump_task: asyncio.Task | None = None
@@ -270,6 +280,16 @@ class LiveVoiceSession:
             tools.on_task_released = self._on_task_released
             tools.on_task_finished = self._on_task_finished
             tools.wire_epoch = lambda: self._wire_epoch
+            tools.owner_on_line = self.owner_on_line
+            tools.ask_approval = self.ask_approval
+            tools.hears_assistant = True
+            tools.answer_silence_s = lambda: self.answer_silence_s
+            self._transcript.on_assistant = tools.note_assistant_speech
+
+    @property
+    def answer_silence_s(self) -> float:
+        """How long nothing more may follow an answer before it is all of it."""
+        return ANSWER_SILENCE_S
 
     @property
     def surface(self) -> str:
@@ -346,6 +366,7 @@ class LiveVoiceSession:
             and not self._speaking
             and not self.playback_active
             and not self._has_pending_work()
+            and not self.bridge_reads_answers
             and self._report_state not in {"sent", "started"}
         )
 
@@ -581,6 +602,8 @@ class LiveVoiceSession:
         current = phase or self.phase
         if self._closing and current != "idle":
             return
+        if not self._shares_desktop_voice:
+            return  # those surfaces show the desk's call, not a phone call
         if current == self._indicator_phase:
             return
         previous, self._indicator_phase = self._indicator_phase, current
@@ -605,6 +628,8 @@ class LiveVoiceSession:
     async def _note_speaking(self) -> None:
         if self._closing:
             return
+        if isinstance(self._tools, LiveTools):
+            self._tools.note_assistant_speech()
         first = not self._speaking
         self._speaking = True
         self._thinking = False
@@ -615,6 +640,8 @@ class LiveVoiceSession:
     async def _note_turn_end(self) -> None:
         if self._closing:
             return
+        if isinstance(self._tools, LiveTools):
+            self._tools.note_assistant_turn_end()
         ended_speech = self._speaking
         self._speaking = False
         self._thinking = self._has_pending_work()
@@ -2066,6 +2093,7 @@ class LiveVoiceSession:
         if self._ended:
             return
         self._ended = True
+        stop_computer_use_on_hangup(self, reason)
         self._stop_watching_input_mute()
         self._clear_media_levels()
         from dodaios.live.runtime import unregister
@@ -2140,7 +2168,7 @@ class LiveVoiceSession:
             if self._jobs or self._background_work:
                 from dodaios.live.runtime import retain_work
 
-                retain_work((*self._jobs, *self._background_work), self._ledger)
+                retain_work(lambda: (*self._jobs, *self._background_work), self._ledger)
             else:
                 await asyncio.to_thread(self._ledger.close)
         await emit_live_hangup_teardown(self, reason, require_connection=True)

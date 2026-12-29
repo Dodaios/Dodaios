@@ -59,7 +59,8 @@ function FallbackBrowserTab() {
   const liveBundleId = "live:fallback-browser";
   const input = useRef<HTMLInputElement>(null);
   const stage = useRef<HTMLDivElement>(null);
-  const localPage = localPreviewUrl(url);
+  // The app's frame policy can name no IPv6 address (`_APP_PAGE_CSP`, surface_security.py).
+  const localPage = localPreviewUrl(url)?.replace("//[::1]", "//localhost") ?? null;
   const local = localPage !== null;
   const visible = useOnScreen(stage);
   const active = useContext(SidePanelOnScreen);

@@ -136,3 +136,47 @@ def test_a_foreign_origin_is_still_refused_with_a_valid_token(guarded) -> None:
     )
 
     assert answer.status_code == 403
+
+
+def test_the_key_of_a_turn_opens_its_tools_while_it_runs_and_nothing_else(
+    guarded, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It lies in the project folder, where an agent may commit it."""
+    from dodaios.agent_chat import tool_context
+    from dodaios.core import control_key
+    from dodaios.core.protocols import ChatTurn, current_chat_turn
+
+    client, _store = guarded
+    monkeypatch.setattr(control_key, "get_control_key", lambda: "made-up-control-key")
+    key = control_key.turn_key("made-up-control-key", "sess-1", "t1")
+
+    def status(path: str = "/api/control/mcp/", session: str = "sess-1", bearer: str = key) -> int:
+        headers = {
+            **_MCP_HEADERS,
+            "Authorization": f"Bearer {bearer}",
+            "X-Jarvis-Chat-Session": session,
+        }
+        return client.post(path, headers=headers, json=_INIT).status_code
+
+    def running(turn_id: str) -> Any:
+        token = current_chat_turn.set(ChatTurn("sess-1", turn_id, "hi", True, "", span_id=turn_id))
+        try:
+            return tool_context.register_turn("sess-1")
+        finally:
+            current_chat_turn.reset(token)
+
+    assert status() == 401, "no turn runs yet"
+    context = running("t1")
+    try:
+        assert status() == 200
+        assert status(session="sess-2") == 401
+        assert status(bearer=key[:-1] + ("0" if key[-1] != "0" else "1")) in (401, 403)
+        for path in ("/api/control/mcp/agents", "/api/settings/danger"):
+            assert status(path) in (401, 403), path
+    finally:
+        tool_context.unregister_turn("sess-1", context)
+    later = running("t2")
+    try:
+        assert status() == 401, "the chat runs another turn now"
+    finally:
+        tool_context.unregister_turn("sess-1", later)

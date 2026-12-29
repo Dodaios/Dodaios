@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from typing import Any
 
 import pytest
@@ -383,3 +384,35 @@ async def test_service_owner_stop_blocks_preparation() -> None:
     await rig.preparer.drain()
     assert (await rig.service.view())["log"][0]["outcome"] == "held_by_owner"
     assert rig.fakes.model_calls == []
+
+
+@pytest.mark.parametrize(("repo", "url", "tried"), [
+    ("acme/mine", "https://api.github.com/repos/acme/mine/pulls/15", 1),
+    ("acme/web3", "https://api.github.com/repos/acme/web3/pulls/15", 0),  # not #315
+    ("a1/app", "https://api.github.com/repos/a1/app/pulls/15", 0),  # not #115
+    ("acme/web3", "https://api.github.com/repos/acme/mine/pulls/15", 0),  # another repo's
+    ("acme/app", "", 0),  # no URL: the thread key is the notification's own id
+])
+async def test_only_the_named_pull_request_is_tried(
+    monkeypatch: pytest.MonkeyPatch, repo: str, url: str, tried: int
+) -> None:
+    """The owner opened acme/mine#15 and, in any repo, #115, #315 and #123456."""
+    from dodaios.lead_triggers import wiring
+    from dodaios.lead_triggers.producers.github import _event
+
+    def gh(argv: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+        if argv[1] == "api":
+            return subprocess.CompletedProcess(argv, 0, "owner\n", "")
+        number, where = argv[3], argv[5]
+        mine = number in ("115", "315", "123456") or (number, where) == ("15", "acme/mine")
+        return subprocess.CompletedProcess(argv, 0, "owner\n" if mine else "mallory\n", "")
+
+    monkeypatch.setattr(subprocess, "run", gh)
+    note = {"id": "123456", "updated_at": "x", "reason": "review_requested",
+            "repository": {"full_name": repo},
+            "subject": {"type": "PullRequest", "title": "CI checks failed", "url": url}}
+    rig = Rig()
+    await rig.enable("ci_failure")
+    rig.preparer._deps.owns_pr = wiring._owns_pr
+    await rig.preparer.run(_event(note, 0.0), "ci_failure")
+    assert rig.fakes.repro_calls == tried

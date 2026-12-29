@@ -51,7 +51,7 @@ def sdk_failure(action: str, exc: BaseException) -> TelephonyProvisionError:
 
     Only the exception type and the classified status are logged: the SDK
     message embeds Twilio's response body, which never reaches logs or the UI
-    (AP-34).
+    (AP-34). Raise it ``from None``, or a logged traceback prints that body.
     """
     from dodaios.brain.provider_test import classify_provider_error
 
@@ -101,7 +101,7 @@ def verify_credentials(account_sid: str, auth_token: str) -> dict[str, str]:
     try:
         account = client.api.accounts(account_sid).fetch()
     except Exception as exc:  # noqa: BLE001 - twilio raises a wide tree
-        raise sdk_failure("Twilio credential check failed", exc) from exc
+        raise sdk_failure("Twilio credential check failed", exc) from None
     return {
         "account_status": getattr(account, "status", "") or "",
         "friendly_name": getattr(account, "friendly_name", "") or "",
@@ -124,7 +124,7 @@ def list_available_numbers(
             kwargs["area_code"] = area_code
         results = client.available_phone_numbers(country).local.list(**kwargs)
     except Exception as exc:  # noqa: BLE001
-        raise sdk_failure("Number search failed", exc) from exc
+        raise sdk_failure("Number search failed", exc) from None
     return [
         AvailableNumber(
             phone_number=getattr(n, "phone_number", "") or "",
@@ -153,7 +153,7 @@ def buy_number(
             voice_method="POST",
         )
     except Exception as exc:  # noqa: BLE001
-        raise sdk_failure("Number purchase failed", exc) from exc
+        raise sdk_failure("Number purchase failed", exc) from None
     return OwnedNumber(
         sid=getattr(bought, "sid", "") or "",
         phone_number=getattr(bought, "phone_number", "") or phone_number,
@@ -179,7 +179,7 @@ def set_voice_webhook(
     except TelephonyProvisionError:
         raise
     except Exception as exc:  # noqa: BLE001
-        raise sdk_failure("Webhook update failed", exc) from exc
+        raise sdk_failure("Webhook update failed", exc) from None
     return OwnedNumber(
         sid=getattr(updated, "sid", "") or "",
         phone_number=getattr(updated, "phone_number", "") or phone_number,
@@ -194,7 +194,7 @@ def inspect_number(account_sid: str, auth_token: str, *, phone_number: str) -> O
     try:
         owned = client.incoming_phone_numbers.list(phone_number=phone_number, limit=1)
     except Exception as exc:  # noqa: BLE001
-        raise sdk_failure("Number inspect failed", exc) from exc
+        raise sdk_failure("Number inspect failed", exc) from None
     if not owned:
         return None
     n = owned[0]

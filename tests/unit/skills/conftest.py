@@ -16,4 +16,14 @@ defines classes/functions).
 """
 from __future__ import annotations
 
+import pytest
+
 import dodaios.core.config  # noqa: F401  (import-for-side-effect: warm the cycle)
+
+
+@pytest.fixture(autouse=True)
+def _no_app_of_an_earlier_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No app runs here; one an earlier test started would want its self-change check."""
+    from dodaios.core import runtime_refs
+
+    monkeypatch.setattr(runtime_refs, "_WEB_APP", [])

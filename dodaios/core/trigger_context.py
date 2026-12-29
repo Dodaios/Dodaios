@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Final
 
 current_trigger_path: ContextVar[tuple[str, ...]] = ContextVar("current_trigger_path", default=())
 
@@ -13,6 +14,23 @@ current_trigger_path: ContextVar[tuple[str, ...]] = ContextVar("current_trigger_
 current_started_by_user: ContextVar[bool] = ContextVar("current_started_by_user", default=False)
 
 
+#: True while work runs that an event from outside started (a webhook, somebody else's
+#: message): what its own events start in turn was not started by the person either.
+current_from_outside: ContextVar[bool] = ContextVar("current_from_outside", default=False)
+
+#: True while a run asks because a chat of the person's that asks set it up: what its own
+#: events start asks too, but as the person's work, not as work from outside.
+current_run_asks: ContextVar[bool] = ContextVar("current_run_asks", default=False)
+
+#: Key of a trigger's fields (``TaskRunner.run``) and first name of a stored lineage: the
+#: same, where the context is gone.
+FROM_OUTSIDE: Final[str] = "__from_outside"
+#: The same for what work that asks (``safety.bypass``) starts next.
+AFTER_ASKING: Final[str] = "__after_asking"
+#: The stored lineage of what the person handed in themselves. An empty one came from outside.
+BY_HAND: Final[str] = "__by_hand"
+
+
 @contextmanager
 def started_by_user() -> Iterator[None]:
     """Mark the work started inside this block as started by the person."""
@@ -21,6 +39,16 @@ def started_by_user() -> Iterator[None]:
         yield
     finally:
         current_started_by_user.reset(token)
+
+
+@contextmanager
+def from_outside(active: bool = True) -> Iterator[None]:
+    """Mark the work started inside this block as started from outside when ``active``."""
+    token = current_from_outside.set(current_from_outside.get() or active)
+    try:
+        yield
+    finally:
+        current_from_outside.reset(token)
 
 
 class CapacityDeferred(RuntimeError):

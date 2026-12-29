@@ -34,6 +34,9 @@ SETUP_KIND = "setup_step"
 #: computer is one git checkout, and two git commands in it collide.
 _LOCKS: dict[tuple[str, str], asyncio.Lock] = {}
 
+#: The files each thread was last told stay on this computer.
+_left_behind: dict[str, tuple[str, ...]] = {}
+
 
 def _lock(computer_id: str, folder: Path) -> asyncio.Lock:
     return _LOCKS.setdefault((computer_id, str(folder)), asyncio.Lock())
@@ -91,7 +94,9 @@ async def send_folder(handle: Any, computer_id: str, folder: Path) -> Any:
             left = await remote.pull_unreturned(pool, folder, name, thread_id=thread_id)
             if left is not None and left.message:
                 await _emit_notice(handle, left.message)
-            return await remote.push_code(pool, folder, progress=progress, thread_id=thread_id)
+            placement = await remote.push_code(
+                pool, folder, progress=progress, thread_id=thread_id
+            )
         except remote.MoveError:
             raise
         except Exception as exc:  # noqa: BLE001 - never reset a copy after a failed read
@@ -99,6 +104,12 @@ async def send_folder(handle: Any, computer_id: str, folder: Path) -> Any:
             raise remote.MoveError(
                 f"Could not sync with {name}. Check the connection and retry."
             ) from exc
+    # Said once, and again when other files stay behind: a turn is sent many times.
+    if placement.left_behind != _left_behind.get(thread_id or str(folder), ()):
+        _left_behind[thread_id or str(folder)] = placement.left_behind
+        if placement.left_behind:
+            await _emit_notice(handle, remote.left_behind_note(placement.left_behind))
+    return placement
 
 
 @dataclass(frozen=True)

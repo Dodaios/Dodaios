@@ -1,11 +1,13 @@
 """The code on a watched desk, from calls and small local working copies."""
 
+import json
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+from station.observation import _step_rows
 from station.workbench import (
     MASK,
     ROWS,
@@ -124,6 +126,34 @@ class SheetTests(unittest.TestCase):
         self.assertTrue(sheet["partial"])
         wide = written("a.py", "create", "\n".join("word " * 40 for _ in range(60)))
         self.assertLessEqual(len(text(wide)), 2400)
+
+
+PRIVATE_DATA = ("passwords.txt", "password.md", "apikey.txt", "api_keys2.json", "credentials2.json",
+        "authToken.txt", "id_rsa.txt")
+PRIVATE_SOURCE = ("secrets.py", "credentials.ts", "passwords.py", "secrets.sh")
+
+
+class PrivateNameTests(unittest.TestCase):
+    def test_a_private_name_is_never_a_readable_file(self):
+        for name in PRIVATE_DATA + PRIVATE_SOURCE:
+            with self.subTest(name=name):
+                self.assertEqual(file_name(f"src/{name}"), "")
+
+    def test_ordinary_names_stay_readable(self):
+        for name in ("login.py", "auth.ts", "keyboard.py", "tokenizer.py", "README.md"):
+            with self.subTest(name=name):
+                self.assertEqual(file_name(f"src/{name}"), name)
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_opening_one_puts_nothing_on_the_desk(self):
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run(["git", "init", "-q", folder], check=True)
+            for name in PRIVATE_DATA + PRIVATE_SOURCE:
+                Path(folder, name).write_text("ADMIN_PIN = 4711\n", encoding="utf-8")
+                step = (1, "open", "done", 0, None)
+                rows = _step_rows(Workbench(), folder, step, json.dumps({"file_path": name}))
+                with self.subTest(name=name):
+                    self.assertNotIn("4711", json.dumps(rows))
 
 
 @unittest.skipUnless(shutil.which("git"), "Needs Git")

@@ -884,6 +884,27 @@ describe("runner switched divider", () => {
     expect(pill.getAttribute("role")).toBe("note");
     expect(pill.textContent).toBe("Switched from codex-cli · gpt-5-codex to agy-cli · gemini-3-pro");
   });
+
+  it("says that the new agent gives more access than was picked", () => {
+    const raised: NoticeItem = {
+      type: "notice", id: "n-raised", kind: "access_raised", text: "backend sentence",
+      agentName: "", agentId: "", status: "", tsMs: 11, resolved: "", data: {},
+    };
+    render(<ThreadTimeline items={[raised]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByRole("alert").textContent).toContain("no access mode like the one you picked");
+  });
+
+  it("names the mode a thread runs in when its agent does not start in its default one", () => {
+    const lowered: NoticeItem = {
+      type: "notice", id: "n-lowered", kind: "access_lowered", text: "backend sentence",
+      agentName: "", agentId: "", status: "", tsMs: 11, resolved: "",
+      data: { refused: "Auto", mode: "Ask before edits" },
+    };
+    render(<ThreadTimeline items={[lowered]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByTestId("thread-access-lowered").textContent).toBe(
+      "This agent's default mode is Auto, but it does not start in it here. The thread runs in Ask before edits.",
+    );
+  });
 });
 
 describe("turn checkpoint diff viewer", () => {

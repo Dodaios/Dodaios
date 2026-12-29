@@ -181,7 +181,7 @@ def _jarvis_tools(_cfg: Any, _brain: Any, session: Any) -> dict[str, Tool]:
     from dodaios.society.credential_tool import lead_credential_tools
     from dodaios.society.login_tool import lead_login_tools
 
-    stance = "plan" if getattr(session, "permission_mode", "") == "plan" else "ask"
+    stance = str(getattr(session, "permission_mode", "") or "ask")
     tools = folder_tools(Path(getattr(session, "cwd", "") or _chat_workspace()), stance=stance)
     tools.update(lead_browser_tools(session))
     tools.update(lead_takeover_tools(session))

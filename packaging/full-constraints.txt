@@ -1,0 +1,11 @@
+# Versions of the [full] profile that still ship a wheel for every supported system
+# (glibc 2.28, macOS 13, Intel Macs). A newer wheel for a newer system says nothing to a
+# universal lockfile: it would pin that version for everybody. Read by the command that
+# writes requirements-full.txt (scripts/ci/check_portable_install_matrix.py).
+pyside6-essentials<6.10; sys_platform == 'linux' and python_version < '3.14'
+pyside6-addons<6.10; sys_platform == 'linux' and python_version < '3.14'
+shiboken6<6.10; sys_platform == 'linux' and python_version < '3.14'
+pyside6-essentials<6.12; sys_platform == 'darwin'
+pyside6-addons<6.12; sys_platform == 'darwin'
+shiboken6<6.12; sys_platform == 'darwin'
+onnxruntime<1.24; sys_platform == 'darwin' and platform_machine == 'x86_64'

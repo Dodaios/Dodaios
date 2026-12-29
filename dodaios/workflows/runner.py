@@ -22,20 +22,35 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import re
+import shlex
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Protocol
+from uuid import uuid4
 
+from dodaios.control.cancel import CancelScope, CancelToken, get_kill_switch
 from dodaios.core.bus import EventBus
 from dodaios.core.events import (
+    ActionApprovalRequired,
+    ActionApproved,
     AnnouncementRequested,
     WorkflowCompleted,
     WorkflowStarted,
     WorkflowStepCompleted,
     WorkflowStepStarted,
 )
+from dodaios.core.inline_programs import reads_as_code
+from dodaios.core.process_tree import kill_session
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.core.trigger_context import current_started_by_user, current_trigger_path
+from dodaios.safety.approval_surface import APPROVAL_SURFACE_KEY, INTERACTIVE
+from dodaios.safety.bypass import asks_first, bypass_counts
+from dodaios.safety.reversibility import autonomy_origin, origin_refs, unattended_origin
+from dodaios.safety.shell_git import passive_call
+from dodaios.safety.stop_hold import refs_from_context, stop_holds
 from dodaios.voice.action_phrases import (
     action_phrase,
     extract_speakable_reason,
@@ -61,6 +76,23 @@ _SPOKEN_REASON_MAX = 160
 #: so once. One hour: a permanently broken routine becomes an hourly reminder,
 #: never a per-run metronome.
 FAILURE_REANNOUNCE_S = 3600.0
+
+
+#: Whether an agent wrote the workflow that runs here, and not the person.
+_an_agents: ContextVar[bool] = ContextVar("dodaios.workflows.an_agents", default=False)
+
+
+def _agents_env(line: str, cwd: str) -> dict[str, str]:
+    """The environment of a shell step an agent wrote."""
+    from dodaios.core.config import load_config
+    from dodaios.safety.tool_executor import shell_env
+
+    in_bypass = bypass_counts() and load_config().safety.approval_mode == "bypass"
+    return shell_env(os.environ, line, cwd, in_bypass=in_bypass)
+
+
+class StoppedByOwner(RuntimeError):
+    """The owner stopped the work: the run ends here and nothing is announced."""
 
 
 class FailureAnnouncer:
@@ -166,6 +198,20 @@ class BrainToolSurface:
 # ----------------------------------------------------------------------
 
 
+#: The runner the app wired its tools to: a yes can come long after the run that asked.
+_live: WorkflowRunner | None = None
+
+
+async def run_approved_step(name: str, args: dict[str, Any]) -> str:
+    """Make one call a cron or event run had to leave waiting; what came of it, in words."""
+    if _live is None:
+        raise RuntimeError("the workflow runner is not running")
+    result = await _live._run_approved(name, args)
+    if not result.success:
+        raise RuntimeError(result.error or "the tool call failed")
+    return str(result.output or "")[:_PREVIEW_MAX]
+
+
 class WorkflowRunner:
     """Executor for WorkflowDefs — one instance per app, many parallel runs."""
 
@@ -200,8 +246,10 @@ class WorkflowRunner:
         self._harness = hm
 
     def attach_tools(self, registry: Any, executor: _ToolExecutorLike) -> None:
+        global _live  # noqa: PLW0603 - one app, one workflow runner
         self._tools = registry
         self._executor = executor
+        _live = self
 
     # ------------------------------------------------------------------
     # Public API
@@ -224,8 +272,12 @@ class WorkflowRunner:
         *,
         trigger_reason: str = "manual",
         input_data: dict[str, Any] | None = None,
+        from_outside: bool = True,
     ) -> str:
         """Starts a workflow run fire-and-forget. Returns the run ID.
+
+        ``from_outside``: whether the event behind an ``event`` run came from outside. An
+        event of the app itself starts the person's own work, as their schedule does.
 
         The actual run runs as an ``asyncio.create_task`` — the caller
         (REST route, cron scheduler) can continue immediately and track
@@ -234,8 +286,6 @@ class WorkflowRunner:
         wf = await self._store.get_def(workflow_id)
         if wf is None:
             raise KeyError(f"Workflow {workflow_id} not found")
-        from dodaios.core.protocols import current_trigger_path
-
         marker = "workflow:" + workflow_id
         path = current_trigger_path.get()
         if marker in path or len(path) >= 16:
@@ -245,12 +295,27 @@ class WorkflowRunner:
             trigger=trigger_reason,
             input_data=input_data,
         )
+        from dodaios.society.routine_runner import TRIGGER_TAG, set_up_by_asking
+
         token = current_trigger_path.set(path + (marker,))
-        try:
-            asyncio.create_task(
-                self._run_workflow(wf, run_id, trigger_reason, input_data or {}),
-                name=f"workflow-{wf.name}-{run_id[:8]}",
+        origin: contextlib.AbstractContextManager[None] = contextlib.nullcontext()
+        # The second: the work of an event from outside set it up.
+        outside = (
+            trigger_reason not in ("manual", "cron") and from_outside
+        ) or TRIGGER_TAG in wf.tags
+        if (outside or trigger_reason != "manual") and not current_started_by_user.get():
+            # The task below copies the context, so every step, a brain turn
+            # included, is judged as work that runs without the owner.
+            origin = autonomy_origin(
+                "trigger" if outside else "routine",
+                **{**origin_refs(), "workflow_id": workflow_id},
             )
+        try:
+            with origin, asks_first(set_up_by_asking(wf.tags)):
+                asyncio.create_task(
+                    self._run_workflow(wf, run_id, trigger_reason, input_data or {}),
+                    name=f"workflow-{wf.name}-{run_id[:8]}",
+                )
         finally:
             current_trigger_path.reset(token)
         return run_id
@@ -265,6 +330,18 @@ class WorkflowRunner:
         run_id: str,
         trigger_reason: str,
         input_data: dict[str, Any],
+    ) -> None:
+        _an_agents.set(wf.created_by == "brain")  # each run is a task of its own
+        async with CancelScope(get_kill_switch(), holder="workflow") as stop:
+            await self._run_steps(wf, run_id, trigger_reason, input_data, stop)
+
+    async def _run_steps(
+        self,
+        wf: WorkflowDef,
+        run_id: str,
+        trigger_reason: str,
+        input_data: dict[str, Any],
+        stop: CancelToken,
     ) -> None:
         start = time.perf_counter()
         await self._store.update_run_state(run_id, "running")
@@ -288,6 +365,7 @@ class WorkflowRunner:
         failed_step_index = 0
         failed_step_label = ""
         failed_reason = ""
+        stopped = False
 
         for idx, step in enumerate(wf.steps, start=1):
             label = step_display_label(step)
@@ -304,8 +382,9 @@ class WorkflowRunner:
 
             step_start = time.perf_counter()
             try:
-                output = await self._execute_step(step, step_outputs, input_data)
+                output = await self._step_unless_stopped(step, step_outputs, input_data, stop)
             except Exception as exc:  # noqa: BLE001
+                stopped = isinstance(exc, StoppedByOwner)
                 duration_ms = int((time.perf_counter() - step_start) * 1000)
                 error_text = f"{type(exc).__name__}: {exc}"
                 await self._store.finish_step(
@@ -357,7 +436,7 @@ class WorkflowRunner:
             )
 
         duration_ms = int((time.perf_counter() - start) * 1000)
-        final_state = "completed" if success else "failed"
+        final_state = "completed" if success else "cancelled" if stopped else "failed"
         await self._store.update_run_state(run_id, final_state, error=error_msg)
         await self._store.set_last_run(str(wf.id), time.time_ns(), final_state)
         await self._bus.publish(
@@ -377,7 +456,7 @@ class WorkflowRunner:
         # why first.
         if success:
             self._failures.clear(str(wf.id))
-        else:
+        elif not stopped:
             await self._announce_failure(
                 wf,
                 failed_step_index,
@@ -444,6 +523,33 @@ class WorkflowRunner:
     # Step dispatch
     # ------------------------------------------------------------------
 
+    async def _step_unless_stopped(
+        self,
+        step: Any,
+        step_outputs: dict[str, str],
+        input_data: dict[str, Any],
+        stop: CancelToken,
+    ) -> str:
+        """Run one step, unless the owner's stop keeps it from starting or ends it.
+
+        A stop hold covers what runs without the owner. The emergency stop, which
+        "stop everything" fires too, also ends a run the owner started.
+        """
+        held = unattended_origin(None) and stop_holds().blocking(**refs_from_context(origin_refs()))
+        if held or stop.is_cancelled():
+            raise StoppedByOwner("Stopped by the owner")
+        work = asyncio.ensure_future(self._execute_step(step, step_outputs, input_data))
+        stopping = asyncio.ensure_future(stop.wait_until_cancelled())
+        try:
+            await asyncio.wait({work, stopping}, return_when=asyncio.FIRST_COMPLETED)
+            if not work.done():
+                raise StoppedByOwner("Stopped by the owner")
+            return work.result()
+        finally:
+            work.cancel()
+            stopping.cancel()
+            await asyncio.gather(work, stopping, return_exceptions=True)
+
     async def _execute_step(
         self,
         step: Any,
@@ -488,8 +594,14 @@ class WorkflowRunner:
     ) -> str:
         if self._harness is None:
             raise RuntimeError("No HarnessManager available")
+        from dodaios.brain.local_action_gate import HARNESS_NAME
         from dodaios.core.protocols import HarnessTask
 
+        if not step.allow_computer_use and step.harness == HARNESS_NAME:
+            raise RuntimeError(
+                "This step operates the desktop but allow_computer_use is false. "
+                "Set it to true in the workflow to allow that."
+            )
         prompt = _expand_template(step.prompt, outputs, input_data)
         task = HarnessTask(
             prompt=prompt,
@@ -540,27 +652,14 @@ class WorkflowRunner:
         outputs: dict[str, str],
         input_data: dict[str, Any],
     ) -> str:
-        if self._tools is None or self._executor is None:
-            raise RuntimeError("Tool registry/executor not available")
-        tool = None
-        try:
-            if step.tool_name in self._tools:
-                tool = self._tools[step.tool_name]
-        except TypeError:
-            pass
-        if tool is None:
-            getter = getattr(self._tools, "get", None)
-            if callable(getter):
-                tool = getter(step.tool_name)
-        if tool is None:
-            raise KeyError(f"Tool '{step.tool_name}' not in registry")
-
         expanded_args: dict[str, Any] = {}
         for k, v in (step.args or {}).items():
             if isinstance(v, str):
                 expanded_args[k] = _expand_template(v, outputs, input_data)
             else:
                 expanded_args[k] = v
+        tool = self._tool(step.tool_name)
+        assert self._executor is not None  # ``_tool`` refuses without one
 
         result = await self._executor.execute(
             tool,
@@ -569,7 +668,11 @@ class WorkflowRunner:
         )
         success = bool(getattr(result, "success", False))
         if not success:
+            from dodaios.safety.tool_executor import APPROVAL_UNAVAILABLE_PREFIX
+
             err = getattr(result, "error", None) or "tool call failed"
+            if str(err).startswith(APPROVAL_UNAVAILABLE_PREFIX) and unattended_origin(None):
+                err = f"{err}. {await self._leave_for_the_owner(step.tool_name, expanded_args)}"
             raise RuntimeError(err)
         payload = getattr(result, "output", None)
         if payload is None:
@@ -577,6 +680,57 @@ class WorkflowRunner:
         if isinstance(payload, (dict, list)):
             return json.dumps(payload, ensure_ascii=False)
         return str(payload)
+
+    def _tool(self, name: str) -> Any:
+        if self._tools is None or self._executor is None:
+            raise RuntimeError("Tool registry/executor not available")
+        tool = None
+        try:
+            if name in self._tools:
+                tool = self._tools[name]
+        except TypeError:
+            pass
+        if tool is None:
+            getter = getattr(self._tools, "get", None)
+            if callable(getter):
+                tool = getter(name)
+        if tool is None:
+            raise KeyError(f"Tool '{name}' not in registry")
+        return tool
+
+    async def _run_approved(self, name: str, args: dict[str, Any]) -> Any:
+        """The call of an earlier step, once, on the owner's yes to exactly this call."""
+        tool, trace = self._tool(name), uuid4()
+        assert self._executor is not None  # ``_tool`` refuses without one
+
+        async def yes(event: ActionApprovalRequired) -> None:
+            if event.trace_id == trace:
+                await self._bus.publish(
+                    ActionApproved(trace_id=trace, tool_name=event.tool_name, approved_by="user")
+                )
+
+        self._bus.subscribe(ActionApprovalRequired, yes)
+        try:
+            return await self._executor.execute(
+                tool, args, user_utterance=f"<workflow:{name}>", trace_id=trace,
+                config_snapshot={APPROVAL_SURFACE_KEY: INTERACTIVE},
+            )
+        finally:
+            self._bus.unsubscribe(ActionApprovalRequired, yes)
+
+    async def _leave_for_the_owner(self, tool_name: str, args: dict[str, Any]) -> str:
+        """Put a call of a run nobody watches into the approval queue: a yes runs it once."""
+        from dodaios.society.parked_calls import park
+        from dodaios.society.roster import LEAD_AGENT_ID
+        from dodaios.society.runtime import current_runtime
+
+        runtime = current_runtime()
+        lead = await runtime.roster.get(LEAD_AGENT_ID) if runtime is not None else None
+        if lead is None:
+            return "Nobody could be asked: the approval queue is not running."
+        source = current_trigger_path.get()[-1:]
+        await park(runtime, lead, tool_name, args, session_id="".join(source))
+        return "It waits in the approval queue; if you approve it, Dodaios runs this call."
 
     async def _run_shell_cmd(
         self,
@@ -589,34 +743,43 @@ class WorkflowRunner:
         Design note: we shell-split with ``shlex.split`` and use
         ``create_subprocess_exec`` (``shell=False``). That means pipes/
         redirects (``|``, ``>``) don't work out of the box — anyone who
-        needs them uses ``cmd=powershell -c "..."`` or splits into
-        two shell_cmd steps with a template variable.
+        needs them splits into two shell_cmd steps with a template variable,
+        or runs a script file that takes the value as an argument.
+
+        The command is split BEFORE its placeholders are filled, so a value
+        stays one argument whatever spaces, quotes or option words it holds. A
+        value may neither name the program nor land in the text of a script.
+
+        A plain git reading starts nothing the folder's own config names.
         """
-        import shlex
-
         cmd_expanded = _expand_template(step.command, outputs, input_data)
-        try:
-            # posix=False so Windows paths with backslashes aren't
-            # interpreted as escape sequences. Downside: quotes stay
-            # part of the token — we strip them by hand, so
-            # '"C:\\Program Files\\app.exe"' becomes 'C:\\Program Files\\app.exe'.
-            argv = shlex.split(cmd_expanded, posix=False)
-        except ValueError as exc:
-            raise RuntimeError(f"Shell command parsing failed: {exc}") from exc
-        argv = [
-            a[1:-1] if len(a) >= 2 and a[0] == a[-1] and a[0] in ('"', "'") else a for a in argv
-        ]
-        if not argv:
-            raise RuntimeError("Empty shell command")
-
+        argv = _shell_argv(step.command, outputs, input_data)
         cwd = step.cwd or None
+        from dodaios.safety.tool_executor import refused_command
+
+        line = shlex.join(argv)
+        unfilled = _TEMPLATE_RE.sub("x", step.command) if cmd_expanded != step.command else line
+        by_agent = _an_agents.get()
+        refusal = await asyncio.to_thread(
+            refused_command, line, cwd or "", unfilled=unfilled, persons=not by_agent
+        )
+        if refusal:
+            raise RuntimeError(f"Refused: {refusal}")
+        env, note = None, ""
+        git_call = await asyncio.to_thread(passive_call, argv, cwd or ".")
+        if git_call:
+            argv, env, note = git_call
+        elif by_agent:
+            env = await asyncio.to_thread(_agents_env, line, cwd or "")
 
         proc = await asyncio.create_subprocess_exec(
             *argv,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=cwd,
+            env=env,
             creationflags=NO_WINDOW_CREATIONFLAGS,
+            start_new_session=True,
         )
         try:
             stdout_b, stderr_b = await asyncio.wait_for(
@@ -624,11 +787,15 @@ class WorkflowRunner:
                 timeout=step.timeout_s,
             )
         except TimeoutError as exc:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
+            # What a script left open when it ended, a browser for example, stays.
+            if proc.returncode is None:
+                kill_session(proc)
             raise RuntimeError(
                 f"Shell command timed out after {step.timeout_s}s: {cmd_expanded[:80]}"
             ) from exc
+        except asyncio.CancelledError:  # the owner stopped the run
+            kill_session(proc)
+            raise
 
         stdout = (stdout_b or b"").decode("utf-8", errors="replace")
         stderr = (stderr_b or b"").decode("utf-8", errors="replace")
@@ -640,7 +807,7 @@ class WorkflowRunner:
         output = stdout.strip()
         if len(output) > cap:
             output = output[:cap] + "…"
-        return output
+        return f"{output}\n{note}".strip() if note else output
 
     async def _run_telegram_send(
         self,
@@ -684,9 +851,6 @@ class WorkflowRunner:
 
         import httpx
 
-        from dodaios.core.redact import redact_logger
-
-        redact_logger("httpx")  # its request log line would carry the token in the URL
         url = f"https://api.telegram.org/bot{token}/sendMessage"
         payload: dict[str, Any] = {
             "chat_id": chat_id,
@@ -708,7 +872,11 @@ class WorkflowRunner:
             # reachable from this one as its context.
             raise RuntimeError(f"Telegram request failed: {failure}")
 
-        if r.status_code >= 400:
+        try:
+            sent = r.status_code == 200 and r.json().get("ok") is True
+        except (ValueError, AttributeError):  # a proxy or sign-in page, not Telegram
+            sent = False
+        if not sent:
             raise RuntimeError(_telegram_failure(r))
         return f"sent to chat_id={chat_id} ({len(text)} characters)"
 
@@ -778,6 +946,15 @@ def _telegram_failure(response: Any) -> str:
 
 
 _TEMPLATE_RE = re.compile(r"\{\{\s*([^}]+?)\s*\}\}")
+_MARK_RE = re.compile("\0(\\d+)\0")
+#: A word in quotes, or one with quotes further in: ``--format="%h %s"``.
+_QUOTED_WORD = re.compile(
+    r"""(?<!\S)(?:(["']).*?\1|(?P<start>[^\s"']+)(?P<quote>["'])(?P<rest>.*?)(?P=quote))(?!\S)""",
+    re.DOTALL,
+)
+
+#: What cmd.exe interprets in the arguments of a batch file, quoted or not.
+_CMD_META = frozenset('&|<>^%!()"\r\n')
 
 
 def _expand_template(
@@ -806,6 +983,51 @@ def _expand_template(
     return _TEMPLATE_RE.sub(repl, s)
 
 
+def _shell_argv(command: str, outputs: dict[str, str], input_data: dict[str, Any]) -> list[str]:
+    """The argument list of a shell_cmd step, its placeholders filled in after the split."""
+    values: list[str] = []
+
+    def mark(placeholder: re.Match[str]) -> str:
+        value = _expand_template(placeholder.group(), outputs, input_data)
+        if value == placeholder.group():  # not ours: ``docker ps --format {{.Names}}``
+            return value
+        values.append(value)
+        return f"\0{len(values) - 1}\0"  # without spaces, for the split
+
+    marked = _TEMPLATE_RE.sub(mark, command)
+    if marked.startswith("git "):  # its options are written as for a shell: one word each
+        marked = _QUOTED_WORD.sub(
+            lambda m: f"{m['quote']}{m['start']}{m['rest']}{m['quote']}" if m["start"] else m[0],
+            marked,
+        )
+    try:
+        # posix=False so Windows paths with backslashes aren't
+        # interpreted as escape sequences. Downside: quotes stay
+        # part of the token — we strip them by hand, so
+        # '"C:\\Program Files\\app.exe"' becomes 'C:\\Program Files\\app.exe'.
+        split = shlex.split(marked, posix=False)
+    except ValueError as exc:
+        raise RuntimeError(f"Shell command parsing failed: {exc}") from exc
+    words = [a[1:-1] if len(a) >= 2 and a[0] == a[-1] and a[0] in ('"', "'") else a for a in split]
+    if not words:
+        raise RuntimeError("Empty shell command")
+
+    argv: list[str] = []
+    for index, word in enumerate(words):
+        value = _MARK_RE.sub(lambda m: values[int(m.group(1))], word)
+        filled = "\0" in word
+        if filled and (index == 0 or reads_as_code(words, index, value)):
+            raise RuntimeError(
+                "A {{...}} value cannot name the program or stand inside a script given on "
+                "the command line. Pass it as an argument of its own to a script file"
+            )
+        if filled and words[0].lower().endswith((".cmd", ".bat")) and set(value) & _CMD_META:
+            raise RuntimeError("A value for a Windows batch file holds a character cmd.exe runs")
+        if value or word != split[index]:  # an empty value goes away unless it is quoted
+            argv.append(value)
+    return argv
+
+
 async def _run_isolated_or_call(brain: Any, step: Any, prompt: str) -> str:
     """One brain turn for a ``brain_prompt`` step.
 
@@ -819,10 +1041,13 @@ async def _run_isolated_or_call(brain: Any, step: Any, prompt: str) -> str:
     """
     run_task = getattr(brain, "run_task", None)
     if callable(run_task):
+        # The template filled in something from outside (a mail, a diff, an event).
+        filled_in = {"own_words": step.prompt} if prompt != step.prompt else {}
         result = await run_task(
             prompt=prompt,
             allowed_tools=tuple(getattr(step, "tools", ()) or ()),
             model_tier=getattr(step, "model_tier", "auto") or "auto",
+            **filled_in,
         )
         return str(result or "")
     return await _maybe_await_brain(brain, prompt)

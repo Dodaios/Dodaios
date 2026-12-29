@@ -283,6 +283,16 @@ def test_secret_pattern_rejected() -> None:
     assert any("credential" in e["error"] for e in errors)
 
 
+@pytest.mark.parametrize("key", ["ghp_" + "A1b2C3d4" * 4, "AKIA" + "IOSFODNN7EXAMPLE"])
+def test_a_key_typed_as_a_name_is_refused(key: str) -> None:
+    """The registry id is the lower-cased name, which hides the key from the patterns."""
+    bundled = [_bundled_skill(key), _bundled_skill("other")]
+    for draft in (_plugin_draft(name=key), _plugin_draft(skills=bundled)):
+        value, errors = publish.validate_draft(draft)
+        assert value is None
+        assert any("credential" in e["error"] for e in errors)
+
+
 # --- skill_md is judged by the same rule the install path uses -------------
 #
 # community_install.install_community_skill calls

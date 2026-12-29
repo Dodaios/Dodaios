@@ -194,16 +194,36 @@ def stt_runs_on_device() -> bool:
     return provider_runs_on_device(provider)
 
 
+def recognition_stays_here() -> bool:
+    """Whether dictations are read on this computer alone.
+
+    Either an on-device recognizer is chosen, or no hosted one has a key, so
+    the on-device engines read whatever the settings name
+    (``recognizers.resolve_recognizers``). Fails closed like the choice itself.
+    """
+    if stt_runs_on_device():
+        return True
+    from dodaios.core import config as _cfg
+    from dodaios.plugins.stt import hosted_stt_ready
+
+    try:
+        configured = str(getattr(_cfg.load_config().stt, "provider", "") or "").strip()
+        return not hosted_stt_ready(configured)
+    except Exception:  # noqa: BLE001  # broad-except: fails closed, see above
+        log.warning("dictation polish could not tell who reads; staying local", exc_info=True)
+        return True
+
+
 def polish_chain_fingerprint(cfg: Any) -> tuple[Any, ...]:
     """A cheap value that changes whenever :func:`resolve_polish_chain` could."""
     from dodaios.core import config as _cfg
+    from dodaios.plugins.stt import stt_secret_slots
 
     pin = str(getattr(cfg, "polish_provider", "auto") or "auto").strip().lower()
-    revisions = tuple(
-        _cfg.secret_revision(slot)
-        for family in POLISH_FAMILIES
-        for slot in family.secret_candidates
-    )
+    slots = [slot for family in POLISH_FAMILIES for slot in family.secret_candidates]
+    # A speech key decides whether dictations are read here (recognition_stays_here).
+    slots += stt_secret_slots()
+    revisions = tuple(_cfg.secret_revision(slot) for slot in slots)
     identity: tuple[int, int] | None = None
     try:
         info = _cfg.resolve_config_path().stat()
@@ -216,10 +236,25 @@ def polish_chain_fingerprint(cfg: Any) -> tuple[Any, ...]:
     return (pin, revisions, identity)
 
 
+def _chain_on_this_computer(pinned: PolishFamily | None) -> tuple[PolishFamily, ...]:
+    """The families that may see a text read here, unless a cloud one was picked."""
+    if stt_runs_on_device():
+        local = tuple(f for f in POLISH_FAMILIES if f.runs_on_device)
+        log.debug(
+            "the configured recognizer transcribes on this machine, so the "
+            "polish chain stays on it too: %s.",
+            ", ".join(f.id for f in local) or "<no on-device family>",
+        )
+        return local
+    # Read here for want of a speech key, not by choice: the raw text stays
+    # raw, and no local model is dialled that nobody picked.
+    return (pinned,) if pinned is not None and pinned.runs_on_device else ()
+
+
 def resolve_polish_chain(cfg: Any) -> tuple[PolishFamily, ...]:
     """Key-aware, family-crossing provider order (AP-22); empty means raw text (AP-23).
 
-    An on-device recognizer keeps the chain on-device (a usable cloud pin
+    Recognition on this computer keeps the chain on-device (a usable cloud pin
     overrides). Otherwise the pin moves to the front and keyed families follow;
     an unknown pin is ignored. Keyless local families enter only by pin or under
     the on-device rule.
@@ -231,20 +266,14 @@ def resolve_polish_chain(cfg: Any) -> tuple[PolishFamily, ...]:
             "polish provider pin %r is not a known family; using the auto order.", pin
         )
 
-    if stt_runs_on_device():
+    if recognition_stays_here():
         opted_in = (
             pinned is not None
             and not pinned.runs_on_device
             and family_has_key(pinned)
         )
         if not opted_in:
-            local = tuple(f for f in POLISH_FAMILIES if f.runs_on_device)
-            log.debug(
-                "the configured recognizer transcribes on this machine, so the "
-                "polish chain stays on it too: %s.",
-                ", ".join(f.id for f in local) or "<no on-device family>",
-            )
-            return local
+            return _chain_on_this_computer(pinned)
 
     chain: list[PolishFamily] = []
     if pinned is not None and family_has_key(pinned):
@@ -285,12 +314,14 @@ class _SharedHttpClient:
     """One keep-alive ``httpx.AsyncClient`` for every OpenAI-compatible family.
 
     Avoids a TCP+TLS handshake per dictation; rebound when the running event
-    loop changes (a client must not be reused across loops).
+    loop changes (a client must not be reused across loops). ``trust_env`` off
+    also ignores a configured HTTP proxy.
     """
 
-    __slots__ = ("_client", "_loop")
+    __slots__ = ("_client", "_loop", "_trust_env")
 
-    def __init__(self) -> None:
+    def __init__(self, *, trust_env: bool = True) -> None:
+        self._trust_env = trust_env
         self._client: Any | None = None
         self._loop: Any | None = None
 
@@ -302,7 +333,7 @@ class _SharedHttpClient:
         loop = asyncio.get_running_loop()
         client = self._client
         if client is None or self._loop is not loop or client.is_closed:
-            client = httpx.AsyncClient()
+            client = httpx.AsyncClient(trust_env=self._trust_env)
             self._client = client
             self._loop = loop
         return client
@@ -319,11 +350,14 @@ class _SharedHttpClient:
 
 
 _HTTP = _SharedHttpClient()
+#: Text for a model on this machine never takes the detour over a proxy.
+_LOCAL_HTTP = _SharedHttpClient(trust_env=False)
 
 
 async def aclose_shared_client() -> None:
     """Release the pooled HTTP client. Safe to call repeatedly."""
     await _HTTP.aclose()
+    await _LOCAL_HTTP.aclose()
 
 
 class OpenAIChatPolishClient:
@@ -382,7 +416,7 @@ class OpenAIChatPolishClient:
         headers = {"Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
-        client = _HTTP.get()
+        client = (_LOCAL_HTTP if self._family.runs_on_device else _HTTP).get()
 
         for attempt in (0, 1):
             try:
@@ -601,6 +635,7 @@ __all__ = [
     "polish_chain_fingerprint",
     "reset_credential_cache",
     "reset_reachability_cache",
+    "recognition_stays_here",
     "resolve_model",
     "resolve_polish_chain",
     "stt_runs_on_device",

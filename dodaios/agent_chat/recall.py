@@ -335,12 +335,18 @@ class Recall:
         self._s = sources
         #: The conversation a bare ``ev:<seq>`` belongs to.
         self._session = session or sources.lead_session
+        #: The team agent that reads: only its own chats, threads and jobs. ``None``: not read yet.
+        self._agent_id: str | None = None
 
     # ---------------------------------------------------------------- public
 
     async def recall(self, raw_id: str, *, more: int = 0) -> dict[str, Any]:
         kind, session, key = parse_id(raw_id, default_session=self._session)
         try:
+            if self._agent_id is None:
+                self._agent_id = await asyncio.to_thread(self._reader)
+            if self._agent_id and not await asyncio.to_thread(self._is_own, kind, session or key):
+                return self._unknown(raw_id, "that is not from your own chats or work")
             if kind == "ev":
                 card = await asyncio.to_thread(self._event, session, int(key), more)
             elif kind == "turn":
@@ -361,6 +367,39 @@ class Recall:
             log.warning("recall: %s could not be read", raw_id, exc_info=True)
             return self._unknown(raw_id, "its source could not be read right now")
         return card or self._unknown(raw_id, "nothing with that id exists (any more)")
+
+    def _reader(self) -> str:
+        """The team agent this conversation works for, also as a coding thread it opened."""
+        from dodaios.society.roster import LEAD_AGENT_ID
+        from dodaios.society.surface import agent_id_of
+
+        agent = agent_id_of(self._session) or ""
+        if not agent and self._s.store is not None:
+            agent = str((self._s.store.thread_owner(self._session) or {}).get("owner_agent") or "")
+        return "" if agent == LEAD_AGENT_ID else agent
+
+    def _is_own(self, kind: str, key: str) -> bool:
+        """Whether the object belongs to the team agent that reads."""
+        if kind in ("ev", "thread"):
+            return self._own_chat(key)
+        if kind in ("job", "artifact") and self._s.ledger is not None:
+            jobs = (
+                [self._s.ledger.get(key.removeprefix("job:"))] if kind == "job"
+                else self._s.ledger.find(ref=f"artifact:{key}", limit=3)
+            )
+            return any(
+                job is not None
+                and (job.target == self._agent_id or self._own_chat(job.owner_session))
+                for job in jobs[:1]
+            )
+        return kind in ("turn", "agent", "")
+
+    def _own_chat(self, session_id: str) -> bool:
+        from dodaios.society.surface import agent_id_of
+
+        owner = self._s.store.thread_owner(session_id) if self._s.store is not None else None
+        chats = [session_id, str((owner or {}).get("owner_session") or "")]
+        return self._agent_id in map(agent_id_of, chats)
 
     @staticmethod
     def _unknown(raw_id: str, why: str) -> dict[str, Any]:

@@ -22,7 +22,10 @@ class GrokVoiceTTS:
 
     def __init__(
         self, default_voice: str = "leo", language: str = "auto", speed: float = 1.0,
+        api_key: str | None = None,
     ) -> None:
+        # An injected key (the call's own, see ``build_realtime_surface_tts``) wins.
+        self._api_key = api_key
         self._default_voice = default_voice
         self._language = language
         self._speed = min(1.5, max(0.7, speed))
@@ -35,7 +38,9 @@ class GrokVoiceTTS:
     ) -> AsyncIterator[AudioChunk]:
         if not text.strip():
             return
-        key = await asyncio.to_thread(config.get_secret_any, _TTS_SECRET_CANDIDATES[self.name])
+        key = self._api_key or await asyncio.to_thread(
+            config.get_secret_any, _TTS_SECRET_CANDIDATES[self.name]
+        )
         if not key:
             raise RuntimeError("No API key for Grok Voice. Check the voice provider in Settings.")
         self.last_voice = voice if voice in _GROK_VOICES else self._default_voice

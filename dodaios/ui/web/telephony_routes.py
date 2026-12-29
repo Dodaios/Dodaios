@@ -774,14 +774,34 @@ def _call_config(state: Any) -> Any:
         return None
 
 
+#: From the accept to a valid ``start``, whatever else arrives in between.
+_HANDSHAKE_S = 10.0
+
+
+def _is_twilio_frame(data: Any) -> bool:
+    """Whether a frame nests objects the way Twilio does; anyone can send one."""
+    if not isinstance(data, dict):
+        return False
+    start = data.get("start", {})
+    parts = [start, data.get("media", {}), data.get("mark") or {}]
+    if isinstance(start, dict):
+        parts.append(start.get("customParameters") or {})
+    return all(isinstance(part, dict) for part in parts)
+
+
 async def _receive_media_frame(
-    ws: WebSocket, *, authenticated: bool, call_sid: str
+    ws: WebSocket, *, authenticated: bool, call_sid: str, deadline: float
 ) -> dict[str, Any] | None:
-    """Receive one JSON frame; enforce a 10s handshake timeout before ``start``."""
+    """Receive one JSON frame; before ``start`` only until the handshake's ``deadline``."""
     try:
         if not authenticated:
-            return await asyncio.wait_for(ws.receive_json(), timeout=10.0)
-        return await ws.receive_json()
+            left = deadline - asyncio.get_running_loop().time()
+            data = await asyncio.wait_for(ws.receive_json(), timeout=left)
+        else:
+            data = await ws.receive_json()
+        if not _is_twilio_frame(data):
+            raise ValueError("not a Twilio frame")
+        return data
     except TimeoutError:
         log.warning("telephony: media socket timed out awaiting start frame")
         await ws.close(code=1008, reason="handshake timeout")
@@ -789,7 +809,7 @@ async def _receive_media_frame(
     except WebSocketDisconnect:
         return None
     except ValueError:
-        log.warning("telephony: media socket received non-JSON frame")
+        log.warning("telephony: media socket received a malformed frame")
         await ws.close(code=1008, reason="invalid json")
         return None
     except RuntimeError:
@@ -797,18 +817,29 @@ async def _receive_media_frame(
         return None
 
 
-@router.websocket("/media")
-async def media_socket(ws: WebSocket) -> None:
-    """Twilio Media Streams socket: bridge the call to a realtime session."""
-    await ws.accept()
-
-    app = ws.scope.get("app")
-    state = app.state if app is not None else None
+def _media_manager(state: Any) -> TelephonyManager:
     mgr: TelephonyManager | None = getattr(state, "telephony_manager", None)
     if mgr is None:
         mgr = TelephonyManager()
         if state is not None:
             state.telephony_manager = mgr
+    return mgr
+
+
+@router.websocket("/media")
+async def media_socket(ws: WebSocket) -> None:
+    """Twilio Media Streams socket: bridge the call to a realtime session."""
+    await ws.accept()
+    deadline = asyncio.get_running_loop().time() + _HANDSHAKE_S
+
+    app = ws.scope.get("app")
+    state = app.state if app is not None else None
+    mgr = _media_manager(state)
+    if not mgr.expects_call() and not getattr(state, "telephony_skip_signature", False):
+        # Anyone can open this socket. Without an announced call (always so while
+        # telephony is off) no ``start`` on it can be valid.
+        await ws.close(code=1008, reason="no call expected")
+        return
 
     bus = getattr(state, "bus", None)
     cfg = _call_config(state)
@@ -829,7 +860,9 @@ async def media_socket(ws: WebSocket) -> None:
 
     try:
         while True:
-            data = await _receive_media_frame(ws, authenticated=call is not None, call_sid=call_sid)
+            data = await _receive_media_frame(
+                ws, authenticated=call is not None, call_sid=call_sid, deadline=deadline
+            )
             if data is None:
                 break
             event = data.get("event")
@@ -845,7 +878,7 @@ async def media_socket(ws: WebSocket) -> None:
                 start = data.get("start", {})
                 stream_sid = start.get("streamSid", "") or data.get("streamSid", "")
                 custom = start.get("customParameters", {}) or {}
-                requested_call_sid = custom.get("call_sid", "") or start.get("callSid", "")
+                requested_call_sid = str(custom.get("call_sid", "") or start.get("callSid", ""))
                 secret = custom.get("secret", "")
                 language = custom.get("language", "") or (
                     getattr(twilio, "language_code", "de-DE") if twilio else "de-DE"
@@ -1022,12 +1055,13 @@ def _build_call(
             )
         if cfg is None:
             return None
+        from dodaios.core.events import PHONE_SESSION_PREFIX
         from dodaios.realtime.factory import PHONE_SURFACE, build_realtime_session
 
         return build_realtime_session(
             cfg=cfg,
             bus=bus,
-            session_id=f"phone-{call_sid}",
+            session_id=f"{PHONE_SESSION_PREFIX}{call_sid}",
             send_binary=send_binary,
             send_json=send_json,
             surface=PHONE_SURFACE,

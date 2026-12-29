@@ -26,7 +26,6 @@ Pitfalls handled:
 
 from __future__ import annotations
 
-import ipaddress
 import logging
 import time
 from collections.abc import Mapping
@@ -37,6 +36,7 @@ from urllib.parse import quote_plus, urlencode, urlsplit, urlunsplit
 import httpx
 
 from dodaios.core.branding import OFFICIAL_REPO_URL, PRODUCT_NAME
+from dodaios.core.http_guard import host_address, names_public_host, no_inward_async
 from dodaios.marketplace.auth import base as auth_base
 from dodaios.marketplace.auth.base import (
     ERROR_DENIED,
@@ -172,12 +172,8 @@ def _well_known_candidates(issuer: str) -> list[str]:
 def _is_loopback_url(url: str) -> bool:
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:  # hostname rather than IP literal
-        return False
+    ip = host_address(host)
+    return ip.is_loopback if ip is not None else host == "localhost"
 
 
 def _validate_oauth_url(url: object, *, label: str, allow_loopback_http: bool) -> str:
@@ -190,16 +186,8 @@ def _validate_oauth_url(url: object, *, label: str, allow_loopback_http: bool) -
     if not host or parts.username is not None or parts.password is not None:
         raise RuntimeError(f"OAuth {label} has an invalid host")
     if parts.scheme == "https":
-        if not allow_loopback_http:
-            try:
-                ip = ipaddress.ip_address(host)
-                if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-                    ip = ip.ipv4_mapped
-                if not ip.is_global or ip.is_multicast:
-                    raise RuntimeError(f"OAuth {label} points to a non-public address")
-            except ValueError:
-                if host == "localhost":
-                    raise RuntimeError(f"OAuth {label} points to localhost") from None
+        if not allow_loopback_http and not names_public_host(host):
+            raise RuntimeError(f"OAuth {label} points to a non-public address")
         return cleaned
     if parts.scheme == "http" and allow_loopback_http and _is_loopback_url(cleaned):
         return cleaned
@@ -234,6 +222,13 @@ class HostedMcpDcrHandler:
         self.plugin_id = config.plugin_id
         self._config = config
         self._pending: dict[str, _PendingFlow] = {}
+
+    def _client(self) -> httpx.AsyncClient:
+        """The client for every request to an address the discovery document named."""
+        client = httpx.AsyncClient(timeout=httpx.Timeout(self._config.timeout_seconds))
+        if isinstance(getattr(client, "_transport", None), httpx.AsyncHTTPTransport):
+            client.event_hooks = no_inward_async(self._config.discovery_url)["event_hooks"]
+        return client
 
     # ------------------------------------------------------------------
     # Discovery — cached per discovery_url (24h TTL) for real HTTP
@@ -385,7 +380,6 @@ class HostedMcpDcrHandler:
     async def start(self, plugin_spec: object) -> AuthSession:
         """Discovery + DCR + build authorize URL. Returns the URL the UI
         opens in the browser."""
-        timeout = httpx.Timeout(self._config.timeout_seconds)
         # Hosted callback (public route) when configured for a headless VPS,
         # else the loopback server (desktop). DCR registers whatever
         # redirect_uri this yields, so both modes work transparently.
@@ -402,7 +396,7 @@ class HostedMcpDcrHandler:
 
         allow_local = _is_loopback_url(self._config.discovery_url)
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with self._client() as client:
                 meta = await self._discover(client)
                 authorization_endpoint = _validate_oauth_url(
                     meta.get("authorization_endpoint"),
@@ -609,8 +603,7 @@ class HostedMcpDcrHandler:
         auth = apply_client_auth(
             body, pending.client_id, pending.client_secret, pending.token_endpoint_auth_method
         )
-        timeout = httpx.Timeout(pending.config.timeout_seconds)
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with self._client() as client:
             r = await client.post(
                 pending.token_endpoint,
                 data=body,
@@ -687,8 +680,7 @@ class HostedMcpDcrHandler:
                 "refresh: no stored client_id — reconnect required to heal this connection"
             )
         allow_local = _is_loopback_url(self._config.discovery_url)
-        timeout = httpx.Timeout(self._config.timeout_seconds)
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with self._client() as client:
             if not token_endpoint:
                 # Legacy token without a stored endpoint — rediscover it.
                 meta = await self._discover(client)

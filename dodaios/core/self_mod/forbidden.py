@@ -26,7 +26,8 @@ path (not a wildcard) to ``FORBIDDEN_PATTERNS``.
 """
 from __future__ import annotations
 
-from fnmatch import fnmatch
+import re
+from fnmatch import fnmatchcase
 
 FORBIDDEN_PATTERNS: tuple[str, ...] = (
     # --- Secrets / privileged sections (Plan-§AP-9) ---
@@ -58,6 +59,7 @@ FORBIDDEN_PATTERNS: tuple[str, ...] = (
     "live.*",
     "memory.*",
     "jarvis_agents.*",
+    "sub_agents.*",  # its earlier name, which an old jarvis.toml still loads
     "board.*",
     "background.*",
     "autostart.*",
@@ -73,6 +75,7 @@ FORBIDDEN_PATTERNS: tuple[str, ...] = (
     "ui.require_browser_login",
     "ui.admin_api_port",
     "ui.preferred_opener",
+    "screen_context.*",  # whether the screen may be looked at, and what is masked in it
     "tts.service_account_path",
     "brain.frontier_auto_apply",
     "brain.voice_confirm",
@@ -81,25 +84,39 @@ FORBIDDEN_PATTERNS: tuple[str, ...] = (
     "ack_brain.*",
     "jarvisx.save_dir",
     "latency.log_path",
+    # Whatever ends in one of these, however the words are joined (``_plain``)
     "*_api_key",
     "*_token",
     "*_secret",
     "*_password",
     "*_password_hash",
     "*_credential",
+    "*_credentials",
+    "*_authorization",
 )
 
 
+def _plain(name: str) -> str:
+    """One spelling for ``apiKey``, ``API-Key`` and ``api_key``."""
+    return re.sub(r"[^\w.*]|_", "", name).lower()
+
+
+_PLAIN_PATTERNS = tuple(_plain(pattern) for pattern in FORBIDDEN_PATTERNS)
+
+
 def is_forbidden(path: str) -> bool:
-    """True if ``path`` belongs to a protected / self-lockout section."""
-    normalized = path.strip().strip(".")
-    if not normalized:
+    """True if ``path`` belongs to a protected / self-lockout section.
+
+    In every spelling of its names, and with everything below a protected one.
+    """
+    parts = _plain(path).strip(".").split(".")
+    if parts == [""]:
         return True
-    for pattern in FORBIDDEN_PATTERNS:
-        if fnmatch(normalized, pattern):
-            return True
-        if pattern.endswith(".*") and normalized == pattern[:-2]:
-            return True
+    for depth in range(1, len(parts) + 1):
+        name = ".".join(parts[:depth])
+        for pattern in _PLAIN_PATTERNS:
+            if fnmatchcase(name, pattern) or name == pattern.removesuffix(".*"):
+                return True
     return False
 
 

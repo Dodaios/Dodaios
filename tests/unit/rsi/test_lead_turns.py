@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -347,3 +348,39 @@ def test_a_file_from_a_newer_app_is_left_alone(db_path: Path) -> None:
         assert found.forget_session("lead-1") == 0 and found.prune() == 0
     finally:
         found.close()
+
+
+def _readable(path: Path, word: bytes) -> int:
+    """How many zlib streams in the file and its journal still hold ``word``."""
+    found = 0
+    for file in path.parent.glob(path.name + "*"):
+        raw = file.read_bytes()
+        at = raw.find(b"\x78\x9c")
+        while at >= 0:
+            inflate, text = zlib.decompressobj(), b""
+            try:
+                for i in range(at, min(at + 3000, len(raw)), 32):
+                    text += inflate.decompress(raw[i : i + 32])
+            except zlib.error:
+                pass  # not a stream, or its end: what came out so far counts
+            found += word in text
+            at = raw.find(b"\x78\x9c", at + 1)
+    return found
+
+
+@pytest.mark.parametrize("why", ["chat deleted", "too old", "file full"])
+def test_a_deleted_turn_cannot_be_read_from_the_file_or_its_journal(
+    tmp_path: Path, why: str
+) -> None:
+    path = tmp_path / lead_turns.DB_NAME
+    store = LeadTurnStore(path)
+    now = lead_turns._now()  # noqa: SLF001
+    then = now - 91 * _DAY_MS if why == "too old" else now
+    store.append(_turn(ts_ms=then, text="CANARY words"), now_ms=then)
+    assert _readable(path, b"CANARY") == 1
+    if why == "chat deleted":
+        assert store.forget_session("lead-1") == 1
+    else:
+        assert store.prune(max_bytes=1 if why == "file full" else lead_turns.MAX_BYTES) == 1
+    assert _readable(path, b"CANARY") == 0
+    store.close()

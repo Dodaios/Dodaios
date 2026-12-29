@@ -126,7 +126,6 @@ class AppSetupMixin(_HostBase):
         from ..marketplace_routes import router as marketplace_router
         from ..mcp_routes import router as mcp_router
         from ..mission_billing_routes import router as mission_billing_router
-        from ..missions_auth import router as missions_auth_router
         from ..missions_routes import router as missions_router
         from ..mobile_routes import router as mobile_router
         from ..nodes_routes import router as nodes_router
@@ -177,8 +176,9 @@ class AppSetupMixin(_HostBase):
         # the Control API; mounted raw because the transport streams.
         from dodaios.ui.web.mcp_server_routes import build_mcp_asgi_app
 
-        # ONE mount, two surfaces, dispatched inside on the rest of the path:
-        # "" is Jarvis' own tools, "/agents" is the agent ecosystem. A second
+        # ONE mount, every surface, dispatched inside on the rest of the path:
+        # "" is Jarvis' own tools, "/agents" the agent ecosystem, "/threads" the
+        # one tool of a coding thread. A second
         # Starlette mount on the longer path would never match a request
         # without a trailing slash — see mcp_server_routes._surface_for.
         app.mount("/api/control/mcp", build_mcp_asgi_app())
@@ -381,7 +381,6 @@ class AppSetupMixin(_HostBase):
         # sets this once it succeeds.
         app.state.session_store = None
         # Phase-6 mission stack — token issuance is behind SurfaceSecurity.
-        app.include_router(missions_auth_router)
         app.include_router(missions_router)
         # Paid-API fallback switch for missions (Settings; never voice/agents).
         app.include_router(mission_billing_router)

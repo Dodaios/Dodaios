@@ -86,11 +86,13 @@ export function AuditLog() {
     <section data-testid="trust-audit" className="max-w-5xl">
       <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{t("trust.page.audit_intro")}</p>
       <p
-        className={page.chain.ok ? "mt-2 text-xs text-muted-foreground" : "mt-2 text-xs text-destructive"}
+        className={page.chain.ok || page.chain.unsealed ? "mt-2 text-xs text-muted-foreground" : "mt-2 text-xs text-destructive"}
         data-testid="audit-chain"
       >
         {page.chain.ok
           ? fill(t("trust.page.audit_chain_ok"), { count: String(page.chain.rows) })
+          : page.chain.unsealed
+          ? fill(t("trust.page.audit_chain_unsealed"), { entries: page.chain.unsealed.map(([from, to]) => (from === to ? from : `${from}–${to}`)).join(", ") })
           : fill(t("trust.page.audit_chain_broken"), { seq: String(page.chain.broken_at ?? "") })}
       </p>
       <div className="mt-4 flex flex-wrap items-end gap-3">

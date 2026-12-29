@@ -30,7 +30,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from dodaios.screen_context.models import WindowFacts
 
@@ -315,7 +315,8 @@ class PlatformWindowProbe:
             from dodaios.platform import window_state as ws  # noqa: PLC0415
 
             with _input_space():
-                windows = ws.list_windows()
+                # A password manager's panel floats above the normal windows.
+                windows = [*ws.list_windows(), *_floating_macos_windows(ws)]
                 if not windows:
                     return None
                 facts: list[WindowFacts] = []
@@ -338,6 +339,38 @@ class PlatformWindowProbe:
         except Exception:  # noqa: BLE001 - privacy verification fails closed above
             log.warning("visible-window privacy probe failed", exc_info=True)
             return None
+
+
+#: The layers of the macOS menu bar and its icons, and the tallest menu bar.
+_MENU_BAR_LAYERS = (24, 25)
+_MENU_BAR_HEIGHT = 44
+
+
+def _floating_macos_windows(ws: Any) -> list[Any]:
+    """What macOS shows above its normal windows (panels, popups).
+
+    ``list_windows`` is for finding and focusing a window and leaves them out;
+    Windows and Linux list theirs with the others. An app's icon in the menu bar
+    shows nothing of the app.
+    """
+    if ws.detect_platform() != "darwin":
+        return []
+    found: list[Any] = []
+    for entry in ws._quartz_window_list(on_screen_only=True):  # noqa: SLF001 - same seam
+        try:
+            shown = float(entry.get("kCGWindowAlpha", 1) or 0) > 0
+            layer = int(entry.get("kCGWindowLayer", 0) or 0)
+            height = float((entry.get("kCGWindowBounds") or {}).get("Height", 0) or 0)
+            in_menu_bar = layer in _MENU_BAR_LAYERS and 0 < height <= _MENU_BAR_HEIGHT
+            if not shown or layer <= 0 or in_menu_bar:
+                continue
+            handle = int(entry.get("kCGWindowNumber", 0) or 0) or None
+        except (TypeError, ValueError):  # An entry without readable numbers is no window.
+            continue
+        title = ws._macos_window_title(entry).strip()  # noqa: SLF001
+        pid = ws._macos_window_pid(entry) or None  # noqa: SLF001
+        found.append(ws.WindowInfo(title=title, handle=handle, pid=pid))
+    return found
 
 
 def _app_name_for_pid(pid: int) -> str:
@@ -539,7 +572,9 @@ class AccessibilityTextReader:
                 self._source = make_ui_tree_source()
             if type(self._source).__name__ == "NullUITreeSource":
                 return None
-            return await self._source.observe(window_title_filter=window_title_filter)  # type: ignore[attr-defined]
+            return await self._source.observe(  # type: ignore[attr-defined]
+                window_title_filter=window_title_filter, with_raw=True
+            )
         except Exception:  # noqa: BLE001 — UIA/AX/AT-SPI raise a wide variety
             log.debug("accessibility text read failed", exc_info=True)
             return None

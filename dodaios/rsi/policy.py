@@ -216,6 +216,14 @@ class PolicyStore:
                 )
             self._conn.commit()
 
+    def pin(self, cell: str) -> None:
+        """Give ``cell`` the active policy it runs under as its own, so it follows no other."""
+        from .bind import active_policy
+
+        target = target_for(cell, ACTIVE)
+        if self.read(target) is None:
+            self.write(target, active_policy(self, cell).to_text())
+
     # ------------------------------------------------------------- reading
 
     def policy(self, cell: str, slot: str = ACTIVE) -> Policy | None:

@@ -285,6 +285,10 @@ async def get_asset(request: Request, slug: str, asset_path: str) -> FileRespons
     if doc is None:
         raise HTTPException(status_code=404, detail=f"Doc '{slug}' not found")
 
+    # Refused before anything looks the name up: a rooted name or ``\\host\share``
+    # would make Windows contact that host with the person's login.
+    if asset_path.startswith("/") or any(c in asset_path for c in "\\:\0"):
+        raise HTTPException(status_code=400, detail="path traversal not allowed")
     base = doc.path.parent.resolve()
     target = (base / asset_path).resolve()
     try:

@@ -72,6 +72,9 @@ class _Registry:
     def get(self, name: str) -> object:
         raise KeyError(name)
 
+    def put(self, skill: object, name: str) -> None:
+        self._skills[name] = skill
+
 
 def _request(registry: _Registry) -> SimpleNamespace:
     return SimpleNamespace(

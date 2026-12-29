@@ -5,7 +5,7 @@ from __future__ import annotations
 import typer
 
 from dodaios.cli_ctl import config, render
-from dodaios.cli_ctl.client import ApiError
+from dodaios.cli_ctl.client import ApiError, split_credentials
 
 app = typer.Typer(no_args_is_help=True, help="Authenticate against a Dodaios server.")
 
@@ -52,8 +52,10 @@ def login(
     if not _probe(url, key):
         render.error("control key rejected or server unreachable; not saved.")
         raise typer.Exit(code=1)
-    config.save_login(url, key)
-    typer.echo(f"Logged in to {url}.")
+    if not config.save_login(url, key):
+        render.error("the credential store did not take the control key; not saved.")
+        raise typer.Exit(code=1)
+    typer.echo(f"Logged in to {split_credentials(url)[0]}.")
 
 
 @app.command()

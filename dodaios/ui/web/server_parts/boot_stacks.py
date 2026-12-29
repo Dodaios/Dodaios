@@ -185,6 +185,7 @@ class BootStacksMixin(_HostBase):
             speech_bus=self.bus,
             # Defaults from jarvis.toml [phase6.*] (all overridable via cfg later)
             safety_enabled=True,
+            extra_blocked_globs=tuple(self.cfg.phase6.safety.extra_blocked_globs),
             # User mandate 2026-05-31 ("no budget at all", frontier-quality-
             # over-cost): the per-mission/daily cost cap is DISABLED so a long,
             # high-quality Opus mission is never aborted mid-work for cost. The
@@ -471,12 +472,15 @@ class BootStacksMixin(_HostBase):
         except (TypeError, ValueError):
             retention_days = 30
 
+        db_path = self._resolve_sessions_db_path()
         if not enabled:
             logger.info("Voice-session recorder disabled via [sessions].enabled=false")
+            bootstrap_sessions(
+                bus=self.bus, db_path=db_path, enabled=False, retention_days=retention_days
+            )
             self._attach_voice_chat_mirror(None)
             return
 
-        db_path = self._resolve_sessions_db_path()
         db_path.parent.mkdir(parents=True, exist_ok=True)
 
         result = bootstrap_sessions(
@@ -590,6 +594,9 @@ class BootStacksMixin(_HostBase):
         except Exception as exc:  # noqa: BLE001 — a phone push problem never breaks boot
             logger.debug("Mobile push notifier init failed: {}", exc)
         self.app.state.channel_chat_bridge = bridge
+        from dodaios.marketplace.channel_runtime import apply_waiting_changes
+
+        await apply_waiting_changes(app_state)
 
         # A channel that a background retry starts later (no network yet at
         # login) gets its chat-bridge consumer through the manager's late-start
@@ -682,8 +689,8 @@ class BootStacksMixin(_HostBase):
         agent = await runtime.roster.get(agent_id)
         return agent is not None and str(agent.state) == "archived"
 
-    async def _guard_society_routine_action(self, tags: tuple[str, ...]) -> None:
-        from dodaios.society.routine_runner import guard_owned_routine
+    async def _guard_society_routine_action(self, tags: tuple[str, ...]) -> str:
+        from dodaios.society.routine_runner import owned_action_mode
         from dodaios.society.runtime import current_runtime
 
         runtime = current_runtime()
@@ -691,7 +698,7 @@ class BootStacksMixin(_HostBase):
             runtime = self._build_society_runtime()
             self.app.state.society = runtime
             await runtime.ensure_started()
-        await guard_owned_routine(runtime, tags)
+        return await owned_action_mode(runtime, tags)
 
     async def _run_society_routine(
         self, task_id: str, tags: tuple[str, ...], prompt: str, cancel: Any

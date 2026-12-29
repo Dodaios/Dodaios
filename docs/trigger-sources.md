@@ -36,7 +36,10 @@ Chat proposals use `schedule.kind: "source"` with the same nested source object.
 `GET /api/tasks/triggers/catalog` lists groups and installed capabilities; the
 agent's read-only `society_routines` tool also exposes the source JSON schema.
 
-Manual/form submission uses `POST /api/tasks/{id}/invoke` with `{"payload":{}}`.
+Manual/form submission uses `POST /api/tasks/{id}/invoke` with `{"payload":{}}`. What
+the person hands in there, in the app or through the assistant in Bypass, runs as their own
+work. A program that only has the app's key writes its own text, so its run asks in Bypass too
+([routines.md](routines.md#what-a-run-does-without-asking)).
 Chat uses the action tool `society_invoke_routine`; Agent MCP uses `routine_invoke`
 and `routine_status`. Each entry point refuses routines configured for another
 mode. A form validates required fields, primitive types and enumerated choices.
@@ -96,7 +99,8 @@ The normal base install does not require a running broker.
 A workflow source names `upstream_kind: "task" | "workflow"`, `upstream_id` and
 `when: "succeeded" | "failed" | "activated"`. The upstream must exist. Static
 routine cycles are rejected at configuration time; trusted runtime ancestry also
-blocks cycles across native workflows and limits chains to 16 resources.
+blocks cycles across native workflows and routines that wait for an event, and limits
+chains to 16 resources.
 External payload fields cannot replace that ancestry.
 
 The downstream receives status, ids, an output preview (up to 16 KiB), an explicit

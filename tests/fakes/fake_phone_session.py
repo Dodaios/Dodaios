@@ -2,7 +2,7 @@
 
 It has the surface a :class:`~dodaios.telephony.call.PhoneCall` uses on every
 realtime session class: ``handle_control`` / ``handle_audio_frame`` / ``end`` /
-``speak_line`` / ``failed``, and it talks back through the same
+``speak_line`` / ``app_speech`` / ``failed``, and it talks back through the same
 ``send_binary`` / ``send_json`` callbacks a real session gets. A test plays
 the provider's side with :meth:`answer` and :meth:`emit`.
 
@@ -12,6 +12,8 @@ No network, provider, key or audio device is involved.
 from __future__ import annotations
 
 from typing import Any
+
+from dodaios.core.protocols import AudioChunk
 
 
 class FakePhoneSession:
@@ -26,6 +28,7 @@ class FakePhoneSession:
         output_sample_rate: int = 24_000,
         start_error: BaseException | None = None,
         lines_accepted_after: int = 0,
+        has_app_voice: bool = True,
     ) -> None:
         self._send_binary = send_binary
         self._send_json = send_json
@@ -34,6 +37,13 @@ class FakePhoneSession:
         self.start_error = start_error
         # How many speak_line offers are refused (model busy) before one is taken.
         self.lines_accepted_after = lines_accepted_after
+        # Whether the app can say a line itself (``app_speech``).
+        self.has_app_voice = has_app_voice
+        self.owner_on_line = True
+        self.bridge_reads_answers = False
+        self.ready_for_report = True
+        self.answer_silence_s = 0.02
+        self.approval_answers: list[tuple[str, str | None, str]] = []
         self.controls: list[dict[str, Any]] = []
         self.audio_in: list[bytes] = []
         self.line_offers: list[tuple[str, str]] = []
@@ -65,6 +75,18 @@ class FakePhoneSession:
             return False
         self.spoken.append((kind, text))
         return True
+
+    async def app_speech(self, text: str, *, language: str = "") -> Any:
+        """100 ms of sound for a line the app says itself."""
+        if not self.has_app_voice:
+            raise RuntimeError("no voice for a fixed line")
+        self.spoken.append(("call_decision", text))
+        yield AudioChunk(pcm=b"\x00\x10" * 2_400, sample_rate=24_000, timestamp_ns=0)
+
+    async def answer_approval(
+        self, approval_id: str, answer: str | None, words: str, *, hung_up: bool = False,
+    ) -> None:
+        self.approval_answers.append((approval_id, answer, words))
 
     async def end(self, *, reason: str = "") -> None:
         if self.ended_with is not None:

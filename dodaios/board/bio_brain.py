@@ -88,49 +88,10 @@ def resolve_bio_brain(config: JarvisConfig, *, bus: EventBus | None = None) -> B
 def _subscription_brain(
     config: JarvisConfig, policy: background_policy.BackgroundProviders,
 ) -> Any | None:
-    """The first policy-allowed subscription that takes the bio's contract.
-
-    Same shape as ``resolve_subscription_brain`` — card order, a CLI with a
-    real system channel first, ``structured_prompts`` required — but it walks
-    EVERY subscription the policy allows. That resolver stops at its first
-    connected candidate, which the policy may still refuse (a card with an
-    API-key slot whose login is not confirmed), and a second subscription
-    that could have written the bio would never be asked.
-    """
-    try:
-        candidates = [
-            name for name in brain_resolver._subscription_candidates(config)
-            if policy.permits(name)
-        ]
-    except Exception:  # noqa: BLE001 - a card problem means no subscription, not a crash
-        log.info("bio brain: subscription candidates unavailable", exc_info=True)
-        return None
-    candidates.sort(key=lambda name: not brain_resolver._native_system_channel(name))
-
-    for provider in candidates:
-        kwargs: dict[str, Any] = {
-            "structured_prompts": True,
-            "cli_timeout_s": BIO_TIMEOUT_S,
-        }
-        model = brain_resolver._deep_model_for(config, provider)
-        if model:
-            kwargs["model"] = model
-        try:
-            brain = brain_resolver._get_registry().instantiate(provider, **kwargs)
-        except TypeError:
-            # No structured mode means the bio contract would be replaced by a
-            # conversational wrapper; skip rather than write a chat answer.
-            log.info("bio brain: %s cannot forward a system contract, skipped", provider)
-            continue
-        except Exception as exc:  # noqa: BLE001 - an unusable candidate is skipped
-            log.info(
-                "bio brain: subscription %s not instantiable (%s)",
-                provider, type(exc).__name__,
-            )
-            continue
-        log.info("bio brain: subscription %s", provider)
-        return brain
-    return None
+    """The first policy-allowed subscription that takes the bio's contract."""
+    return brain_resolver.resolve_subscription_brain(
+        config, cli_timeout_s=BIO_TIMEOUT_S, usable=policy.permits
+    )
 
 
 def _brain_provider_ids() -> list[str]:

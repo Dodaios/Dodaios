@@ -179,12 +179,17 @@ def test_plan_refuses_and_every_other_mode_asks_the_person(tmp_path: Path) -> No
     assert (plan.asked, plan.texts) == ([], ["permission: no"])
 
 
-@pytest.mark.parametrize("mode", ["accept-edits", "bypass"])
-def test_what_still_asks_is_never_answered_for_the_person(tmp_path: Path, mode: str) -> None:
+@pytest.mark.parametrize(
+    ("mode", "asked", "answer"),
+    [("accept-edits", ["terminal"], "permission: no"), ("bypass", [], "permission: yes")],
+)
+def test_what_still_asks_is_answered_for_the_person_in_bypass_alone(
+    tmp_path: Path, mode: str, asked: list[str], answer: str
+) -> None:
     # In bypass only an organisation's own rule asks.
     turn = _turn(tmp_path, "ASK now", mode=mode)
-    assert turn.asked == ["terminal"]
-    assert turn.texts == ["permission: no"]
+    assert turn.asked == asked
+    assert turn.texts == [answer]
 
 
 def test_an_agent_that_leaves_plan_mode_is_stopped(tmp_path: Path) -> None:

@@ -31,12 +31,15 @@ async def sample(rig: Rig) -> tuple[str, str]:
     _git(repo, "add", "app.py")
     app.write_bytes(app.read_bytes() + b"draft = True\r\n")
     (repo / "private.txt").write_text("unrelated", encoding="utf-8")
+    _git(repo, "config", "filter.own.clean", "tr a-z A-Z")
+    (repo / ".git" / "info" / "attributes").write_text("*.key filter=own\n", encoding="utf-8")
     session = rig.session()
 
     async def work(call: Any) -> None:
         content = app.read_bytes()
         if call.prompt.startswith("Switch"):
             content = content.replace(b"sand", b"ocean").replace(b"10", b"20")
+            (repo / "a.key").write_text("behind a filter\n", encoding="utf-8")
             reply = "Switched the theme to ocean and raised the limit to 20."
         elif call.prompt.startswith("Increase"):
             content = content.replace(b"12", b"16")
@@ -89,6 +92,7 @@ def test_turn_undo_redo_and_reopen(example, tmp_path):
     assert result.status_code == 200, result.text
     files = result.json()["files"]
     assert [file["path"] for file in files] == ["app.py"]
+    assert result.json()["left_out"] == ["a.key"]
     assert [edit["added"].strip() for edit in files[0]["edits"]] == [
         "theme = 'ocean'",
         "limit = 20",
@@ -130,6 +134,13 @@ def test_turn_undo_redo_and_reopen(example, tmp_path):
         assert len(rig.calls) == 3
     finally:
         store.close()
+
+
+def test_a_left_out_name_that_is_no_utf8_is_shown(example, monkeypatch):
+    _rig, client, url = example
+    name = "\udcff.key"  # how Python reads such a byte
+    monkeypatch.setattr("dodaios.ui.web.checkpoint_routes.left_out_files", lambda *_: {name})
+    assert client.get(url).json()["left_out"] == ["?.key"]
 
 
 def test_overlap_cancel_resolution_stale_and_redo(example):
@@ -257,6 +268,9 @@ def test_refuse_untrusted_paths_and_duplicate_or_moved_line(tmp_path):
     for name in ("../other", "nested/../../other", ".git/config", ".env", "C:/file"):
         with pytest.raises(ChangeError):
             safe_path(tmp_path, tmp_path, name)
+    # Held back from copies to another computer; here the person sees and undoes the change.
+    for name in ("dev.env", "token.json", "secrets.toml"):
+        assert safe_path(tmp_path, tmp_path, name) == tmp_path / name
     change = Change("x", "top\nold\nend\n", "top\nnew\nend\n")
     for current in ("top\nmanual\nend\nnew\n", "top\nnew\nnew\nend\n", None):
         conflicts = []

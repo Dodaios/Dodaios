@@ -334,6 +334,20 @@ async def test_resource_loading(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_file_the_loader_listed_can_be_read(tmp_path: Path) -> None:
+    """The loader lists files relative to their kind folder, the call names that folder."""
+    from dodaios.skills.loader import parse_skill
+
+    root = tmp_path / "demo_skill"
+    (root / "references").mkdir(parents=True)
+    (root / "SKILL.md").write_text("---\nname: demo_skill\n---\nbody", encoding="utf-8")
+    (root / "references" / "guide.md").write_text("guide content", encoding="utf-8")
+    result = RunSkillTool()._read_resource(parse_skill(root / "SKILL.md"), "references/guide.md")
+    assert result.success is True
+    assert "guide content" in result.output["resource_content"]
+
+
+@pytest.mark.asyncio
 async def test_resource_path_traversal_rejected(tmp_path: Path) -> None:
     root = tmp_path / "demo_skill"
     root.mkdir(parents=True)
