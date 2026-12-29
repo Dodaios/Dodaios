@@ -9031,6 +9031,31 @@
     }
   },
   "ide_side_panel": {
+    "cad": {
+      "hint": "创建或编辑三维模型",
+      "version": "版本",
+      "sample": "示例 · 法兰",
+      "model": "模型",
+      "simulation": "模拟",
+      "make": "制造",
+      "reset": "重置视图",
+      "loading": "正在生成模型…",
+      "timeout": "计算超时，请简化模型。",
+      "failed": "计算失败，请检查 Partdown 源码。",
+      "retry": "重置参数",
+      "intro": "在对话中输入 $3d 和描述，或直接编辑此示例。",
+      "gauge": "厚度",
+      "bore": "孔径",
+      "bolts": "螺栓孔数",
+      "drop": "跌落测试",
+      "rigid": "将整个装配体视为刚体，使用简化碰撞形状。",
+      "steel": "仅为估算 · 钢材，固定于 −X，向 −Z 加载。",
+      "load": "力（牛顿）",
+      "stress": "估算应力",
+      "export": "导出 STL",
+      "apply": "应用源码",
+      "graphics": "无法使用 WebGL 2，请使用支持硬件加速的浏览器。"
+    },
     "changes_review": {
       "scope": "比较",
       "latest": "最近一轮",
@@ -9295,6 +9320,7 @@
       "needs_restart": "请重启一次应用以使用聊天：它是在运行期间更新的。"
     },
     "tabs": {
+      "cad": "3D",
       "browser": "浏览器",
       "git": "Git",
       "skills": "技能",

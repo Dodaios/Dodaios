@@ -838,7 +838,7 @@ https://polyhaven.com/a/boulder_01
 https://polyhaven.com/license
 surfaces.json records the individual sources and SHA-256 digests.
 
-Package records SHA256 f61ec8201d156166b2138e1d72573390479185161c1def067f49b1e1a7da203c
+Package records SHA256 75d9480cc93e5fc0c58f3b01f43089dad91b732ae5366c0ac14c3bdb23758775
 ======== SHA256 0028aa4763a8a0b09ca4c68d585263474cf9aaa6ec69ffbef3a31a9eccdd3b91
 pypi:oauthlib@3.3.1
 --------
@@ -70435,6 +70435,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ======== SHA256 aea2d9588e9871353fce3495b3f8e970efe350c0ddb30a116274cf61050d8ce3
 npm:@dimforge/rapier3d-compat@0.12.0
+npm:@dimforge/rapier3d-compat@0.21.0
 --------
 Apache License
                            Version 2.0, January 2004

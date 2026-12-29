@@ -1,3 +1,4 @@
+import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatEvent, AgentChatProvider, AgentChatSession } from "@/lib/agentChatApi";
@@ -89,6 +90,26 @@ afterEach(() => {
 });
 
 describe("ThreadComposer", () => {
+  it("offers $3d without a runner skill catalog, opens locally and sends a design request once", async () => {
+    const { box, write, clickSend, send } = mount();
+    write("$");
+    const item = await screen.findByTestId("composer-typeahead-item");
+    fireEvent.mouseDown(item);
+    fireEvent.click(item);
+    expect(box.value.trim()).toBe("$3d");
+    expect(useIdeSidePanelStore.getState().active).toBe("3d");
+    expect(send).not.toHaveBeenCalled();
+    write("$3d");
+    clickSend();
+    expect(send).not.toHaveBeenCalled();
+    write("$3d Design a clamp");
+    clickSend();
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0][0]).toMatch(/^Design a clamp[\s\S]*partdown 2/);
+    expect(useIdeSidePanelStore.getState().tabs.filter(id => id === "3d")).toHaveLength(1);
+    useIdeSidePanelStore.getState().closeTab("3d");
+  });
+
   it.each(["separate", "together"])("keeps both same-name image drops through send (%s)", async (mode) => {
     const { box, clickSend, send } = mount({ existing: false });
     const shots = ["plan", "boat"].map((id) => ({

@@ -9031,6 +9031,31 @@
     }
   },
   "ide_side_panel": {
+    "cad": {
+      "hint": "Crear o editar un modelo 3D",
+      "version": "Versión",
+      "sample": "Ejemplo · Brida",
+      "model": "Modelo",
+      "simulation": "Simulación",
+      "make": "Fabricación",
+      "reset": "Restablecer vista",
+      "loading": "Creando modelo…",
+      "timeout": "Tiempo agotado. Simplifica el diseño.",
+      "failed": "No se pudo calcular el modelo. Revisa el código Partdown.",
+      "retry": "Restablecer parámetros",
+      "intro": "Envía $3d con una descripción en el chat o edita este ejemplo.",
+      "gauge": "Espesor",
+      "bore": "Diámetro interior",
+      "bolts": "Orificios",
+      "drop": "Prueba de caída",
+      "rigid": "Conjunto rígido con colisiones simplificadas.",
+      "steel": "Estimación para acero · Fijación en −X y carga hacia −Z.",
+      "load": "Fuerza en newtons",
+      "stress": "Estimar tensión",
+      "export": "Exportar STL",
+      "apply": "Aplicar código",
+      "graphics": "WebGL 2 no está disponible. Usa un navegador con aceleración de hardware."
+    },
     "changes_review": {
       "scope": "Comparar",
       "latest": "Última respuesta",
@@ -9295,6 +9320,7 @@
       "needs_restart": "Reinicia la app una vez para usar el chat: se actualizó mientras estaba en ejecución."
     },
     "tabs": {
+      "cad": "3D",
       "browser": "Navegador",
       "git": "Git",
       "skills": "Skills",

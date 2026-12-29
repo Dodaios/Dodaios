@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
-import { Activity, Bot, Bug, CreditCard, FileCode2, FileDiff, Files, FolderTree, GitBranch, GitPullRequest, Globe, MessageSquare, Search, type LucideIcon } from "lucide-react";
+import { Activity, Box, Bot, Bug, CreditCard, FileCode2, FileDiff, Files, FolderTree, GitBranch, GitPullRequest, Globe, MessageSquare, Search, type LucideIcon } from "lucide-react";
 import { useIdeSidePanelStore, type SidePanelTabId } from "@/store/ideSidePanel";
 import { usePullRequestPanelStore } from "@/store/idePullRequest";
 import { useT } from "@/i18n";
@@ -37,6 +37,7 @@ export function panelModule<P extends object = object>(read: () => Promise<{ def
 // Every side-panel surface loads lazily in its own chunk so opening one tab
 // (or keeping the panel closed) never parses Explorer icons, Browser canvas,
 // Skills markdown editor, Git overview, Search, SideChat, or charts upfront.
+const CadTab = panelModule(() => import("./cad/CadTab"));
 const BrowserTab = panelModule(async () => ({
   default: (await import("./browser/BrowserTab")).BrowserTab,
 }));
@@ -263,6 +264,14 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     ),
     // Keep the long-lived Monaco instance and model cache alive across tab switches so reopening is < 1 ms.
     keepAlive: true,
+  },
+  {
+    id: "3d",
+    labelKey: "ide_side_panel.tabs.cad",
+    shortcut: "M",
+    icon: Box,
+    preload: CadTab.preload,
+    render: () => <Suspense fallback={<PanelLoading />}><CadTab /></Suspense>,
   },
   {
     id: "pull-request",
