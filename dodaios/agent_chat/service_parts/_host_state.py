@@ -180,6 +180,9 @@ class AgentChatHostState:
     def running_session_ids(self) -> list[str]:
         raise NotImplementedError
 
+    def running_turn_id(self, session_id: str) -> str:
+        raise NotImplementedError
+
     async def send(
         self,
         session_id: str,

@@ -602,27 +602,3 @@ def _append_learned_rule_to_text(
     existing_lines.append(formatted)
     new_block = "\n" + "\n".join(existing_lines) + "\n"
     return normalized[:block_start] + new_block + normalized[end_idx:], True
-
-
-def append_learned_rule(
-    workspace_dir: Path | str,
-    rule: str,
-    *,
-    source: str | None = None,
-) -> bool:
-    """Append a deduplicated learned rule between the learned markers in ``Dodaios.md``.
-
-    Returns ``True`` when a new rule was added, or ``False`` if ``rule`` is
-    empty or an equivalent rule already exists.
-    """
-    cleaned = " ".join((rule or "").strip().split()).lstrip("-* ").strip()
-    if not cleaned:
-        return False
-
-    doc_path = ensure_dodaios_doc(workspace_dir)
-    text = doc_path.read_text(encoding="utf-8")
-    updated, added = _append_learned_rule_to_text(text, cleaned, source=source)
-    if not added:
-        return False
-    _atomic_write_text(doc_path, updated)
-    return True

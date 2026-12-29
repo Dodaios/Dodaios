@@ -79,10 +79,6 @@ Runner = Literal[
     # A CLI the user added themselves (``dodaios.workspace.custom_clis``) that
     # declares a headless command; one generic runner serves all of them.
     "custom-cli",
-    # Society agent runtimes (``service.EXTERNAL_RUNTIME_RUNNERS``): picked by
-    # the agent's runtime, never by a provider row.
-    "hermes-cli",
-    "openclaw-cli",
 ]
 
 
@@ -615,7 +611,7 @@ def offers(surface: str, provider_id: str) -> bool:
 #: ``API_KEY_ACCOUNT`` runs on the provider's saved API key.
 API_KEY_ACCOUNT: Final[str] = "api-key"
 #: ``SUBSCRIPTION_ACCOUNT`` runs on the subscription login even when an API key
-#: is saved too (Hermes / OpenClaw: only through the official Claude CLI).
+#: is saved too, through the official Claude CLI.
 SUBSCRIPTION_ACCOUNT: Final[str] = "subscription"
 #: Both reserved values: never the id of a real login.
 ACCESS_ACCOUNTS: Final[frozenset[str]] = frozenset({API_KEY_ACCOUNT, SUBSCRIPTION_ACCOUNT})

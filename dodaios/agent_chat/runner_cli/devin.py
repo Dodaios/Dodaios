@@ -2,7 +2,7 @@
 
 ``devin -p`` prints only the final text. ``devin acp`` streams the answer, the
 tool calls and the permission requests, so the turn runs through the same
-:class:`~dodaios.agent_runtimes.acp.AcpTurn` as Hermes and OpenClaw.
+:class:`~dodaios.agent_runtimes.acp.AcpTurn` as Antigravity.
 
 Measured on 2026.4.29 and 3000.15.14: a session starts in ``accept-edits``
 whatever was picked, and it opens without a login. So the turn sets the mode
@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from dodaios import __version__, devin_auth
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import app_tools, dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.permissions import normalize_permission
 from dodaios.agent_chat.runner_cli.base import (
@@ -26,7 +26,7 @@ from dodaios.agent_chat.runner_cli.base import (
     _behind_shim,
     _identity_message,
 )
-from dodaios.agent_runtimes.acp import AcpTurn, McpServer
+from dodaios.agent_runtimes.acp import AcpTurn
 
 
 def devin_argv_prefix() -> list[str]:
@@ -34,21 +34,6 @@ def devin_argv_prefix() -> list[str]:
     if not binary:
         raise CliUnavailable("Devin (devin) is not installed or not on PATH.")
     return _behind_shim(binary, "devin")
-
-
-def _dodaios_tools(identity: dodaios_harness.Identity | None) -> list[McpServer]:
-    """Dodaios' own tools for a turn that runs as Dodaios; a plain thread gets none."""
-    url, key = dodaios_harness.endpoint(), dodaios_harness.control_key()
-    if identity is None or not url or not key:
-        return []
-    from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
-
-    headers = {
-        # Travels inside the ACP frame on stdin, never on argv.
-        "Authorization": f"Bearer {key}",
-        dodaios_harness.HEADER_NAME: identity.session_id,
-    }
-    return [McpServer(name=MCP_TOOLS_SERVER_NAME, url=url, headers=headers)]
 
 
 def plan_devin(
@@ -87,7 +72,10 @@ def plan_devin(
         # Bypass is Devin's own mode. What still asks there is an
         # organisation's rule, and that stays a question for the person.
         auto_deny=mode == "plan",
-        mcp_servers=_dodaios_tools(identity),
+        mcp_servers=[
+            *dodaios_harness.acp_mcp_servers(app_tools.session_for(identity)),
+            *dodaios_harness.acp_thread_servers(),
+        ],
         supported_mcp_only=True,
         idle_limit=False,
         sign_in_hint=devin_auth.NOT_SIGNED_IN,

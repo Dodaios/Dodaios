@@ -49,13 +49,13 @@ function openDialog() {
   act(() => { void useCreateAgentDialog.getState().request().catch(() => undefined); });
 }
 
-test.each(["jarvis", "hermes", "openclaw"])("%s creates Ollama agents from the tool-capable local catalog", async (runtime) => {
+test("creates Ollama agents from the tool-capable local catalog", async () => {
   const row: AgentChatProvider = { ...fallback, id: "ollama", label: "Ollama", family: "ollama",
     runner: "brain", cli_installed: null, keyless: true, models_source: "live", hidden_models: [],
     default_model: "text-only", curated_models: [] };
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.includes("/catalog")) return new Response(JSON.stringify(catalog(row)));
-    if (url.includes("/agent-runtimes")) return new Response(JSON.stringify({ runtimes: [], supported_providers: ["ollama"] }));
+    if (url.includes("/model-access")) return new Response(JSON.stringify({ access: {} }));
     if (url.includes("/status")) return new Response(JSON.stringify({ mapping: [{ jarvis: "ollama", key_set: false }] }));
     if (url === "/api/providers/ollama/models") return new Response(JSON.stringify({ models: [
       { id: "text-only", label: "Text only", tools: false },
@@ -72,11 +72,10 @@ test.each(["jarvis", "hermes", "openclaw"])("%s creates Ollama agents from the t
   expect(screen.queryByRole("option", { name: "Text only" })).toBeNull();
   expect(screen.getByRole("option", { name: "Imported tools" })).toBeTruthy();
   fireEvent.click(screen.getByRole("option", { name: "Imported tools" }));
-  if (runtime !== "jarvis") fireEvent.click(screen.getByRole("radio", { name: runtime === "hermes" ? "Hermes" : "OpenClaw" }));
   expect(screen.getByTestId("create-agent-model").textContent).toContain("Imported tools");
   fireEvent.click(screen.getByTestId("create-agent-submit"));
   await waitFor(() => expect(createAgent).toHaveBeenCalledWith(expect.objectContaining({
-    runtime, provider: "ollama", model: "llamacpp:96f38c742e",
+    provider: "ollama", model: "llamacpp:96f38c742e",
   })));
 });
 
@@ -88,7 +87,7 @@ test("opening replaces a fresh cached GPT-5.2 fallback with the enabled live sub
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     requests.push(url);
     if (url.includes("/catalog")) { await pending; return new Response(JSON.stringify(catalog(current))); }
-    if (url.includes("/agent-runtimes")) return new Response(JSON.stringify({ runtimes: [], supported_providers: [] }));
+    if (url.includes("/model-access")) return new Response(JSON.stringify({ access: {} }));
     if (url.includes("/status")) return new Response(JSON.stringify({ mapping: connections }));
     if (url.endsWith("/providers")) return new Response(JSON.stringify({ providers }));
     throw new Error(`Unexpected request: ${url}`);
@@ -114,7 +113,7 @@ test("a failed refresh is visible and the refresh button recovers the current ca
   client.setQueryData(["agent-chat", "catalog", "society"], catalog(fallback));
   client.setQueryData(["agent-chat", "connections"], connections);
   client.setQueryData(["society", "providers"], providers);
-  client.setQueryData(["agent-runtimes"], { runtimes: [], supported_providers: [] });
+  client.setQueryData(["society", "model-access"], {});
   let fail = true;
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.includes("/catalog")) return new Response(JSON.stringify(fail ? {} : catalog(current)), { status: fail ? 503 : 200 });
@@ -143,7 +142,7 @@ test.each([
       if (account === "second") await pending;
       return new Response(JSON.stringify(catalog(account ? { ...row, curated_models: [{ id: `${account}-only`, label: `${account} only` }] } : row)));
     }
-    if (url.includes("/agent-runtimes")) return new Response(JSON.stringify({ runtimes: [], supported_providers: [] }));
+    if (url.includes("/model-access")) return new Response(JSON.stringify({ access: {} }));
     if (url.includes("/status")) return new Response(JSON.stringify({ mapping: [{ jarvis: id, key_set: true }] }));
     if (url.endsWith("/providers")) return new Response(JSON.stringify({ providers: [{ ...providers[0], id, family, runner, accounts }] }));
     throw new Error(`Unexpected request: ${url}`);
@@ -167,7 +166,7 @@ test.each(["claude-api", "gemini", "grok", "openrouter", "nvidia"])("%s distingu
   let phase: "error" | "empty" | "ready" = "error";
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.includes("/catalog")) return new Response(JSON.stringify(catalog(row)));
-    if (url.includes("/agent-runtimes")) return new Response(JSON.stringify({ runtimes: [], supported_providers: [] }));
+    if (url.includes("/model-access")) return new Response(JSON.stringify({ access: {} }));
     if (url.includes("/status")) return new Response(JSON.stringify({ mapping: [{ jarvis: id, key_set: true, api_key_set: true }] }));
     if (url.endsWith("/providers")) return new Response(JSON.stringify({ providers: [{ ...providers[0], id, subscription: false, accounts: [] }] }));
     if (url.endsWith("/models")) return new Response(JSON.stringify({ models: phase === "ready" ? [{ id: "live-model", label: "Live model" }] : [] }), { status: phase === "error" ? 401 : 200 });

@@ -1,6 +1,6 @@
 export type TeamEvent = "update" | "check" | "resumed";
 
-/** The frame the team engine puts on a lead's managing turn (dodaios/society/team_lead.py `_frame`). */
+/** The frame of a team lead's managing turn. Teams are gone; stored chats still hold it. */
 const TEAM_FRAME = /^\[team (update|goal check|goal resumed) for team /;
 const TEAM_EVENTS: Record<string, TeamEvent> = { update: "update", "goal check": "check", "goal resumed": "resumed" };
 

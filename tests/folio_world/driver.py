@@ -240,6 +240,9 @@ class Trace:
     natures: list[dict[str, float]] = field(default_factory=list)
     #: Per step and project: the sources Folio itself held to be resting at the choice.
     resting: list[dict[str, tuple[str, ...]]] = field(default_factory=list)
+    #: Per step and project: the kinds of work with a proposal Folio would start by itself
+    #: but for the rest of its kind (#2346), whether that kind rests or not.
+    startable: list[dict[str, tuple[CellKey, ...]]] = field(default_factory=list)
     #: The moment of each step's choice (world time).
     moments: list[int] = field(default_factory=list)
     #: Per step and project: how many goals were open once Folio had learned.
@@ -532,6 +535,7 @@ class World:
         )
         self.trace.moments.append(self.clock.peek())
         self.trace.resting.append(self._resting_view())
+        self.trace.startable.append(self._startable_view())
         started = None
         if not self._holding():
             chosen = self.policy(self)
@@ -555,6 +559,35 @@ class World:
     def _resting_view(self) -> dict[str, tuple[str, ...]]:
         stamp = self.clock.peek()
         return {key: tuple(sorted(record.resting(self.store, key, stamp))) for key in self.names}
+
+    def _startable_view(self) -> dict[str, tuple[CellKey, ...]]:
+        """Per project: the kinds of work of the proposals ``Folio._free`` would admit if no
+        kind of work rested (the level as the doc's rule counts it). The resting-kind claim
+        is judged where one of them rests."""
+        stamp = self.clock.peek()
+        view: dict[str, tuple[CellKey, ...]] = {}
+        for key in self.names:
+            project = self.store.project(key)
+            if project is None or project.mode < 2:
+                continue
+            runs, proposals = self.folio._facts(key)
+            by_id = {p.id: p for p in proposals}
+            level_now = oracles.level(
+                runs, {r.id: by_id[r.proposal].level for r in runs if r.proposal in by_id}
+            )
+            rested = record.resting(self.store, key, stamp)
+            view[key] = tuple(
+                sorted(
+                    {
+                        record.cell_of(p)
+                        for p in proposals
+                        if p.state == "proposed"
+                        and not p.dedupe.startswith("idea:")
+                        and not Folio.needs_seal(p, project, level_now, rested)
+                    }
+                )
+            )
+        return view
 
     def _competence(self) -> float:
         truths = list(self.truths.values())
@@ -662,7 +695,7 @@ class World:
         levels = {r.id: by_id[r.proposal].level for r in runs if r.proposal in by_id}
         why = self.deps.say(f"choice.{chosen.reason}", **chosen.fields)
         knew = self._knew(chosen) if chosen.among else None
-        run = self.folio._begin(proposal, project, why)
+        run = self.folio._begin(proposal, project, why, explored=chosen.explored)
         # ``Folio._tick``: Folio's own choice is written down with what it could have chosen.
         self.folio.decisions.record(chosen, run)
         if knew is not None:

@@ -12,26 +12,34 @@
 <h3 align="center">别再手动管理你的编程智能体。</h3>
 
 <p align="center">
-  <strong>Dodaios</strong> 是面向软件开发的开源个人 AI 智能体。<br>
-  用文字或语音说出你的需求。它会调取先前的项目决策，结合你的仓库撰写精准的任务简报，使用你自己的套餐、API 密钥或本地模型并行调度 Claude Code、Codex、Cursor CLI 和 OpenCode，并将所有结果汇回同一个对话中。
+  <strong>Dodaios</strong> 是一款开源桌面应用（Windows、macOS、Linux），在你的编程智能体之上提供一位个人助手。<br>
+  用文字或语音说出你的需求。助手会调取先前的项目决策，结合你的仓库撰写任务简报，使用你自己的套餐、API 密钥或本地模型并行调度 Claude Code、Codex、Cursor CLI 和 OpenCode，并将结果汇回同一个对话中。
 </p>
 
 <p align="center">
-  <a href="#安装"><strong>安装</strong></a> ·
-  <a href="https://github.com/Dodaios/Dodaios/releases/latest">下载</a> ·
-  <a href="#为什么选择-dodaios">为什么选择 Dodaios</a> ·
-  <a href="#文档">文档</a> ·
-  <a href="https://discord.gg/x7USduHxbc">Discord</a> ·
-  <a href="https://dodaios.ai/">官网</a>
+  <a href="https://github.com/Dodaios/Dodaios/releases/latest"><img src="https://img.shields.io/github/v/release/Dodaios/Dodaios?style=flat-square&label=release&labelColor=0A0A0A&color=FAFAFA" alt="最新发布版本"></a>
+  <a href="https://github.com/Dodaios/Dodaios/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Dodaios/Dodaios?style=flat-square&label=license&labelColor=0A0A0A&color=FAFAFA" alt="Apache 2.0 许可证"></a>
+  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md"><img src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-FAFAFA?style=flat-square&labelColor=0A0A0A&color=FAFAFA" alt="Windows、macOS 和 Linux"></a>
+  <a href="https://discord.gg/x7USduHxbc"><img src="https://img.shields.io/badge/Discord-community-FAFAFA?style=flat-square&labelColor=0A0A0A&color=FAFAFA" alt="Discord 社区"></a>
 </p>
 
-![Dodaios 桌面演示：助手向 Codex 布置检查十个运行器速度设置的任务，同时向 Antigravity 布置添加行内引用回复的任务，随后将两项结果汇回同一对话。](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+<p align="center">
+  <a href="#安装"><strong>安装</strong></a> · <a href="https://github.com/Dodaios/Dodaios/releases/latest">下载</a> · <a href="#为什么选择-dodaios">为什么选择 Dodaios</a> · <a href="#文档">文档</a> · <a href="https://discord.gg/x7USduHxbc">Discord</a> · <a href="https://dodaios.ai/">官网</a>
+</p>
 
 <p align="center">
-  <sub>Dodaios 桌面应用实录演示：同一个助手向两款编程工具分派不同任务（检查十个运行器的速度模式设置与实现行内引用回复），并将两项结果汇回同一个对话中。</sub>
+  <sub><a href="https://github.com/Dodaios/Dodaios/blob/main/README.md">English</a> · <strong>简体中文</strong> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md">Español</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md">हिन्दी</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md">العربية</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md">Français</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md">বাংলা</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md">Português (Brasil)</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md">Русский</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md">Bahasa Indonesia</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md">日本語</a></sub>
+</p>
+
+![Dodaios 桌面应用脚本演示：助手向独立分支上的 GPT-6.3 Astra 编程线程发送基于仓库的任务简报以检查十个运行器的速度模式，同时并行启动 Gemini 4 Neon 智能体实现行内引用回复，并将两项摘要汇回主对话。](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+
+<p align="center">
+  <sub>Dodaios 桌面应用脚本演示：同一个助手向两个并行的编程智能体（此处展示 GPT-6.3 Astra 与 Gemini 4 Neon）分派不同任务，打开实时编程线程查看生成的简报与测试运行，并将两项结果汇回主对话。</sub>
 </p>
 
 ## 安装
+
+仅限官方来源：github.com/Dodaios/Dodaios 与 dodaios.ai — Apache 2.0 协议、免费、无付费版、无代币。
 
 **macOS / Linux**
 
@@ -45,9 +53,9 @@ curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/instal
 irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex
 ```
 
-**直接安装包：** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage)
+**直接安装包：** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage) · [Linux .deb (Releases)](https://github.com/Dodaios/Dodaios/releases/latest)
 
-[安装脚本源码](https://github.com/Dodaios/Dodaios/tree/main/install) · [手动安装](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [无界面 Linux 服务器](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
+[安装脚本源码](https://github.com/Dodaios/Dodaios/tree/main/install) · [手动安装](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [验证下载（`SHA256SUMS` 与 `gh attestation verify`）](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md#verify-a-download) · [无界面 Linux 服务器](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
 
 从系统应用菜单打开 Dodaios，或在终端中启动桌面应用：
 
@@ -55,7 +63,7 @@ irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 |
 dodaios
 ```
 
-需要 64 位 [Windows、macOS（需安装 Xcode Command Line Tools）或基于 glibc 的 Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md)、Python 3.11–3.14 以及 Git。Windows 安装包尚未进行代码签名（见[代码签名政策](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)）。
+支持 64 位 [Windows、macOS 或基于 glibc 的 Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md)。如果缺少 Python 3.11–3.14（以及 Windows 上的 MinGit），安装脚本会自动获取隔离的独立副本；macOS 桌面启动器需要 Xcode Command Line Tools。Windows 安装包尚未进行代码签名（见[代码签名政策](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)）。
 
 ## 为什么选择 Dodaios
 
@@ -83,7 +91,7 @@ Dodaios 位于你的所有编程工具之上，并将完整的 Agentic IDE 直�
 
 1. 从应用菜单**启动 Dodaios**，或在终端运行 `dodaios`。
 2. 在[首次运行设置](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md)中**连接一个模型和一款编程 CLI**。你可以添加 API 密钥、登录已有的 CLI（如 `claude`、`codex` 等），或选择本地 Ollama 模型。
-3. **打开一个受信任的仓库，交给它一个真实任务。** 若想先以只读方式体验，可选择 **Plan** 模式，让助手追踪一个 bug 或审查某个开放分支而不修改任何文件。
+3. **打开一个受信任的仓库，交给它一个真实任务** — 或点击 **Try safe playground repo** 启动 **Dodaios Playground**，一键打开内置一个失败测试的离线示例仓库，无需连接你自己的代码即可无风险体验。若想在现有仓库上先以只读方式运行，可选择 **Plan** 模式，让助手追踪一个 bug 或审查某个开放分支而不修改任何文件。
 
 ## 须知
 
@@ -94,7 +102,7 @@ Dodaios 位于你的所有编程工具之上，并将完整的 Agentic IDE 直�
 聊天记录、记忆、文档/演示文稿/表格/白板（节点）、运行记录和设置均以文件形式保存在你的电脑上（见[本地数据与隐私](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)）。云端模型、远程语音转写和已连接的 CLI 只会收到完成各自请求部分所需的上下文。可选的 Google、Slack 和 Figma 登录会经过本项目维护的 OAuth 令牌服务。搭配已下载的 Ollama 模型和本地语音识别即可完全离线推理。
 
 **是什么防止助手或编程 CLI 执行破坏性操作？**  
-新对话默认处于[执行前询问（Ask before acting）](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md)模式：文件修改、Shell 命令和高风险操作（资金、凭据、永久删除、首次对外联系）都要等你批准。在 7.4.0 及更早版本中，新对话默认处于 **Bypass permissions**（跳过权限确认）模式，语音和后台任务目前仍使用该模式。在该模式下几乎不会暂停询问，但付款、管理员操作、会清空文件或读取已保存密码的命令，以及首次给新联系人发消息等操作仍会询问。被拦截的操作在任何模式下都会被拒绝。助手替你打开的编程线程以完全访问权限运行，不会询问；你可以在线程中调低权限。每款编程 CLI 仍保留各自的[权限设置](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md)。
+新的交互式对话默认处于[执行前询问（Ask before acting）](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md)模式（文件修改、Shell 命令以及资金、凭据、永久删除、首次对外联系等高风险操作均需等你批准），你自己新建的编程线程默认以安全审批或沙箱模式启动（不提供询问模式的 CLI 保留其自身策略），并支持一键切换至 **Auto** 或 **Bypass permissions**。语音、后台/Society 自动化以及 7.4.0 及更早版本的对话仍使用 **Bypass permissions** 模式，在该模式下几乎不会暂停（但付款、管理员操作、会清空文件或读取已保存密码的命令以及首次给新联系人发消息仍会询问）；由助手委派打开的编程线程同样以完全访问权限启动，直到你在线程中调低权限。被拦截的操作在任何模式下都会被拒绝，每款编程 CLI 仍保留各自的[权限设置](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md)。
 
 **目前还有哪些不够完善的地方？**  
 Dodaios 目前处于活跃测试期。Windows 安装包尚未进行代码签名，因此首次启动时 SmartScreen 会弹出警告；macOS 和 Linux 上有记录的实机验证少于 Windows 11；长对话回溯依赖摘要，可能会遗漏较早的原话；目前只有由助手委派的运行会经过 diff 验证。
@@ -108,13 +116,6 @@ Dodaios 目前处于活跃测试期。Windows 安装包尚未进行代码签名�
 | 了解简报、回溯与验证 | [智能体简报](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) · [对话回溯](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) · [运行验证](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) |
 | 使用语音、手机或 SSH 移交 | [语音](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/start-your-first-voice-conversation.md) · [移动伴侣](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md) · [会话移交](https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md) |
 | 查看 CLI 命令、安全或排错 | [CLI 参考](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md) · [故障排查](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) · [安全政策](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md) |
-
-<details>
-<summary>其他语言</summary>
-
-[English](https://github.com/Dodaios/Dodaios/blob/main/README.md) · [Español](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md) · [हिन्दी](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md) · [العربية](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md) · [Français](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md) · [বাংলা](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md) · [Português (Brasil)](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md) · [Русский](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md) · [Bahasa Indonesia](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md) · [日本語](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md)
-
-</details>
 
 ## 开发
 

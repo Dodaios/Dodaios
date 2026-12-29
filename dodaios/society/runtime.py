@@ -55,7 +55,6 @@ from .roster import (
 from .scheduler import DeliverHook, SocietyScheduler
 from .seat_preflight import preflight_seat
 from .store import SocietyStore
-from .world_feed import WorldFeed
 
 log = logging.getLogger(__name__)
 
@@ -217,9 +216,6 @@ class SocietyRuntime:
         self.roster = Roster(self.store)
         self.roster.default_approval_mode = self.default_approval_mode
         self.rooms = Rooms(self.store)
-        from .meetings import Meetings
-
-        self.meetings = Meetings(self)
         self.approvals = Approvals(self.store)
         self.browser = BrowserJobs(self._data_dir)
         self.scheduler = SocietyScheduler(
@@ -254,13 +250,6 @@ class SocietyRuntime:
         self._answered_inline: dict[str, None] = {}
         #: The Quest Board: the person's jobs, routed to one taker, read back off the board.
         self.quests = Quests(self)
-        from .team_lead import TeamLeads
-
-        #: Team leads: a member that manages its team toward the person's goals.
-        self.team_leads = TeamLeads(self, publish=event_publish)
-        #: Speech on the board, projected onto the island: two agents talking
-        #: turn to each other, two agents apart call across the map.
-        self.world_feed = WorldFeed(self, publish=event_publish)
         #: Roster rows the society surface read for a turn - the sync tool
         #: filter reads them here (the briefing fills the cache first).
         self._agent_cache: dict[str, AgentRecord] = {}
@@ -275,7 +264,6 @@ class SocietyRuntime:
         self._retirement_task: asyncio.Task[None] | None = None
         # Runs for the whole session, so it is not one of ``_watchers``
         # (finite background work that callers may wait for).
-        self._runtime_updates_task: asyncio.Task[None] | None = None
         self._skill_routines_task: asyncio.Task[None] | None = None
         self._project_review_task: asyncio.Task[None] | None = None
         self._standing_heal_task: asyncio.Task[None] | None = None
@@ -354,7 +342,6 @@ class SocietyRuntime:
             self.bridge.attach(bus)
         self.checkpoints.attach()
         self.quests.attach()
-        self.world_feed.attach()
         await self.seed_lead()
         self._require_open_owner()
         # Warm the roster snapshot so the lead card (lead_card.py) — a
@@ -372,8 +359,6 @@ class SocietyRuntime:
         from .boot_sweep import sweep_interrupted_runs
 
         await sweep_interrupted_runs(self)
-        # After the roster: the lead prompts read names off its snapshot.
-        await self.team_leads.start()
         self._require_open_owner()
         self._started = True
         self._delivery_task = asyncio.create_task(self._deliver_pending())
@@ -403,20 +388,8 @@ class SocietyRuntime:
         from dodaios.rituals.prepare import run_clock as run_ritual_clock
 
         self._ritual_clock_task = asyncio.create_task(run_ritual_clock())
-        self._runtime_updates_task = asyncio.create_task(self._keep_agent_runtimes_current())
         log.info("society runtime started (%s)", self.store.path)
         return self
-
-    async def _keep_agent_runtimes_current(self) -> None:
-        """Daily Hermes / OpenClaw updates for the runtimes agents use
-        (``agent_runtimes.manager.keep_current``; first round after 10 min)."""
-        from dodaios.agent_runtimes import manager
-
-        async def in_use() -> set[str]:
-            agents = await self.roster.list()
-            return {str(agent.runtime) for agent in agents} - {"", "jarvis"}
-
-        await manager.keep_current(in_use)
 
     async def _delivery_failed(self, env: SocietyEnvelope) -> None:
         """Project a terminal scheduler veto onto an already-visible chat receipt."""
@@ -664,8 +637,6 @@ class SocietyRuntime:
             cleanup.push_async_callback(self.store.close)
             cleanup.push_async_callback(asyncio.to_thread, self.conversations.close)
             for release in (
-                self.world_feed.detach,
-                self.team_leads.detach,
                 self.quests.detach,
                 self.checkpoints.detach,
                 self.bridge.detach,
@@ -673,7 +644,6 @@ class SocietyRuntime:
             ):
                 cleanup.callback(release)
             cleanup.push_async_callback(self.browser.close)
-            cleanup.push_async_callback(self.meetings.close)
             for attribute in ("_delivery_unsubscribe", "_lead_incoming_unsubscribe"):
                 unsubscribe = getattr(self, attribute)
                 if unsubscribe is not None:
@@ -684,10 +654,6 @@ class SocietyRuntime:
             from dodaios.orchestrator.watchdog.live import stop_current as stop_watchdog
 
             cleanup.callback(stop_watchdog)
-            # Hermes / OpenClaw agents: their Gateways must not outlive the app.
-            from dodaios.agent_runtimes import stop_all as stop_agent_runtimes
-
-            cleanup.push_async_callback(stop_agent_runtimes)
 
             tasks: set[asyncio.Task[Any]] = set(self._watchers)
             for task in (
@@ -695,7 +661,6 @@ class SocietyRuntime:
                 self._context_start_task,
                 self._delivery_task,
                 self._retirement_task,
-                self._runtime_updates_task,
                 self._skill_routines_task,
                 self._project_review_task,
                 self._standing_heal_task,
@@ -718,8 +683,6 @@ class SocietyRuntime:
                     self._context_start_task = None
                 if self._delivery_task is not None and self._delivery_task.done():
                     self._delivery_task = None
-                if self._runtime_updates_task is not None and self._runtime_updates_task.done():
-                    self._runtime_updates_task = None
                 if self._project_review_task is not None and self._project_review_task.done():
                     self._project_review_task = None
                 if self._skill_routines_task is not None and self._skill_routines_task.done():
@@ -750,24 +713,6 @@ class SocietyRuntime:
             "ok",
             "completed",
         }
-        if completion.turn.direct_user:
-            from .surface import agent_id_of
-
-            owner = agent_id_of(session.session_id)
-            if owner and self.team_leads.group_led_by(owner) is not None:
-                # The person's own turn in a team lead's chat: a goal the lead
-                # acted on in it is followed up like a managing turn.
-                final = next(
-                    (
-                        str(e.get("payload", {}).get("text") or "")
-                        for e in reversed(events)
-                        if e.get("kind") == "assistant_text"
-                    ),
-                    "",
-                )
-                self.background(
-                    self.team_leads.person_turn_ended(owner, ok=finished, final=final)
-                )
         if not finished:
             return
         names = {
@@ -785,15 +730,6 @@ class SocietyRuntime:
             # These turns already have a successful durable-write receipt.
             # Reviewing them again wastes a model call and can
             # duplicate a standing instruction as a conflicting memory.
-            return
-        if self.meetings.is_contributing(session.session_id):
-            # A meeting contribution is a read-only reply in a shared round,
-            # often a silent pass; reviewing each one would add a model call
-            # per member to every message the person sends.
-            return
-        if self.team_leads.is_managing(session.session_id):
-            # A lead's managing turn hands out and checks work; a review after
-            # each one would add a model call to every step of every goal.
             return
         window_key = ""
         if completion.turn.direct_user:
@@ -1080,15 +1016,6 @@ class SocietyRuntime:
             if reply_policy(env) != "always":
                 raise RuntimeError("this reply policy requires an available agent chat service")
             return await self._dispatch_mission(target, env)
-        from .team_lead import TRACE_PREFIX as TEAM_TRACE_PREFIX
-
-        if (
-            self.team_leads.group_led_by(target.agent_id) is not None
-            and not env.trace_id.startswith(TEAM_TRACE_PREFIX)
-        ):
-            # Work handed to a team lead is a goal for its team: the lead
-            # plans, assigns and answers this assignment with its report.
-            return await self.team_leads.accept_assignment(target, env)
         return await self._dispatch_chat(target, env)
 
     def _drill_seconds(self, key: str) -> float:
@@ -1154,7 +1081,7 @@ class SocietyRuntime:
             incoming_context.reset(token)
         hold = self._drill_seconds("slow_start_s")
         if hold:
-            # A drill the person switched on (docs/agent-society/team-leads.md):
+            # A drill the person switched on:
             # the turn is running, and this start now takes long enough for the
             # board to give up on it, exactly as a slow start does.
             log.warning("society drill: holding the start of %s for %.0f s", target.name, hold)
@@ -1473,7 +1400,6 @@ class SocietyRuntime:
         await self.store.set_kill_switch(True)
         building_paused = _pause_self_build()
         halted = await self.scheduler.halt_all()
-        goals_paused = await self.team_leads.halt()
         await self._cancel_active_society_chats()
         await self.browser.close()
         settled = 0
@@ -1494,7 +1420,6 @@ class SocietyRuntime:
             "runs_halted": halted,
             "rooms_settled": settled,
             "missions_cancelled": killed,
-            "team_goals_paused": goals_paused,
             "self_build_paused": building_paused,
         }
 

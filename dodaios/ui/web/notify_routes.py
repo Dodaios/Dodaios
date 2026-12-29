@@ -78,8 +78,9 @@ def get_settings() -> dict[str, Any]:
     return load_settings().to_dict()
 
 
-@router.put("/settings")
+@router.put("/settings", summary="Change notifications: turn them on or off, set quiet hours")
 def put_settings(body: SettingsPatch) -> dict[str, Any]:
+    """Quiet hours are a do-not-disturb time every day."""
     patch = body.model_dump(exclude_none=True)
     quiet = patch.get("quiet_hours") or {}
     for key in ("start", "end"):
@@ -88,7 +89,7 @@ def put_settings(body: SettingsPatch) -> dict[str, Any]:
     return save_settings(patch).to_dict()
 
 
-@router.post("/test")
+@router.post("/test", summary="Send a test notification")
 async def test_notification(request: Request) -> dict[str, Any]:
     from dodaios.notify.notifier import current_notifier
 
@@ -144,7 +145,7 @@ def list_reminders(days: int = Query(default=14, ge=1, le=365)) -> dict[str, Any
     return {"items": reminders.list_due(_vault(), days=days)}
 
 
-@router.post("/reminders", status_code=201)
+@router.post("/reminders", summary="Create a reminder", status_code=201)
 def create_reminder(body: NewReminder) -> dict[str, Any]:
     vault = _vault()
     now = _now(body.timezone)
@@ -165,14 +166,18 @@ def create_reminder(body: NewReminder) -> dict[str, Any]:
     return {**row, "has_time": has_time, "existing": result.action == "existing"}
 
 
-@router.post("/reminders/capture", status_code=201)
+@router.post(
+    "/reminders/capture",
+    summary="Turn a text with several things to do into reminders",
+    status_code=201,
+)
 def capture(body: Dump) -> dict[str, Any]:
     vault = _vault()
     rows = reminders.capture_dump(vault, body.text, now=_now(body.timezone), evidence=body.text)
     return {"items": rows}
 
 
-@router.post("/reminders/{memory_id}/done")
+@router.post("/reminders/{memory_id}/done", summary="Mark a reminder as done")
 def done(memory_id: str) -> dict[str, Any]:
     vault = _vault()
     if reminders.mark_done(vault, memory_id):
@@ -184,7 +189,7 @@ def done(memory_id: str) -> dict[str, Any]:
     raise HTTPException(status_code=404, detail="no reminder with that id")
 
 
-@router.post("/reminders/{memory_id}/snooze")
+@router.post("/reminders/{memory_id}/snooze", summary="Snooze a reminder until later")
 def snooze(memory_id: str, body: Snooze) -> dict[str, Any]:
     vault = _vault()
     now = _now(body.timezone)

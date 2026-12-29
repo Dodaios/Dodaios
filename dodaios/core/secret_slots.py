@@ -30,7 +30,7 @@ KNOWN_SECRET_KEYS: frozenset[str] = frozenset(
     {
         # dodaios.core.control_key.KEYRING_SLOT
         "jarvis_control_api_key",
-        # dodaios.admin.client.ADMIN_HMAC_KEY
+        # Saved by the removed admin helper; listed so uninstall still deletes it.
         "jarvis_admin_hmac",
         # dodaios.channels.telegram, dodaios.marketplace.telegram_connect
         "telegram_bot_token",

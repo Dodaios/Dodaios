@@ -592,6 +592,14 @@ class UiViewInvalidated(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class UiCommand(Event):
+    """Show or arrange something in the open windows (``ui/web/ui_command_routes.py``);
+    ``kind`` is open or layout."""
+    kind: str = ""
+    args: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
 class AgenticIdePromptSent(Event):
     """A prompt was typed into one pane by Jarvis; ``submitted`` is true, false or null (unseen)."""
     session_id: str = ""
@@ -1008,29 +1016,6 @@ class TaskFailed(Event):
 class TaskInterrupted(Event):
     """Found on app startup: the task was in state 'running' (cleaned up on startup, ADR-0003)."""
     task_id: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class AdminOperationRequested(Event):
-    op_id: str = ""                     # UUID des Requests
-    op_type: str = ""                   # "install_winget" | ...
-    destructive: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class AdminOperationCompleted(Event):
-    op_id: str = ""
-    op_type: str = ""
-    success: bool = False
-    duration_ms: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class AdminOperationRejected(Event):
-    """The destructive prompt was declined, HMAC validation failed, or the op is not allowlisted."""
-    op_id: str = ""
-    op_type: str = ""
-    reason: str = ""                    # "user_declined" | "hmac_invalid" | "not_whitelisted" | ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -1556,57 +1541,6 @@ class SocietyQuestChanged(Event):
     previous: str = ""
     agent_id: str = ""
     title: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class SocietyTeamChanged(Event):
-    """A team's lead, goals or tasks changed; the team board re-reads."""
-
-    group_id: str = ""
-    goal_id: str = ""
-    state: str = ""
-    reason: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class SocietyMessageSent(Event):
-    """One agent spoke to another or into a room; ``text`` is a preview, never the body.
-
-    The board trace rides as ``society_trace`` because the WS sanitizer lifts ``trace_id`` out.
-    """
-
-    event_id: str = ""
-    seq: int = 0
-    msg_type: str = ""
-    from_agent: str = ""
-    #: "" means the line went into a room rather than to one teammate.
-    to_agent: str = ""
-    #: "" means a direct message.
-    room_id: str = ""
-    #: Named for the builtin it would otherwise shadow (``round``).
-    room_round: int = 0
-    society_trace: str = ""
-    text: str = ""
-    text_chars: int = 0
-    truncated: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class SocietyRoomChanged(Event):
-    """A bounded group discussion opened or settled (``dodaios/society/rooms.py``)."""
-
-    room_id: str = ""
-    phase: str = ""
-    opened_by: str = ""
-    members: tuple[str, ...] = ()
-    topic: str = ""
-    reason: str = ""
-    rounds: int = 0
-    messages: int = 0
-    max_rounds: int = 0
-    max_messages: int = 0
-    society_trace: str = ""
-
 
 
 @dataclass(frozen=True, slots=True)

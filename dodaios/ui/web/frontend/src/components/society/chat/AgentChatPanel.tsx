@@ -298,8 +298,7 @@ function SpecialistChat({ agent, roster, composerExtras }: AgentChatPanelProps) 
   useLayoutEffect(() => {
     if (!sessionId) return;
     openSession(sessionId);
-    // An agent on Hermes or OpenClaw starts its runtime while its chat is
-    // read, not after the first message is sent.
+    // A local model loads while its chat is read, not after the first message.
     warmAgentChatSession(sessionId);
   }, [sessionId, openSession]);
 
@@ -981,24 +980,12 @@ export function NoticeLine({ item }: { item: NoticeItem }) {
         .replace("{1}", String(item.data.to_label ?? ""))}
     </p>;
   }
-  if (item.kind === "runtime_setup") {
-    const runtime = String(item.data.runtime ?? "");
-    return <p className="py-1 text-center text-[12px] text-muted-foreground" data-testid="runtime-setup-notice">
-      {runtime ? t("society.runtime.setting_up_chat").replace("{0}", t(`society.runtime.${runtime}`)) : item.text}
-    </p>;
-  }
   if (item.kind === "stop_reason") {
-    // A runtime turn that ended early: the answer above stands, but is cut off.
+    // An ACP turn that ended early: the answer above stands, but is cut off.
     const reason = String(item.data.stop_reason ?? "");
     const known = ["max_tokens", "max_turn_requests", "cancelled"].includes(reason);
     return <p role="note" className="py-1 text-xs italic text-muted-foreground" data-testid="stop-reason-notice">
       {known ? t(`society.chat.stop_reason_${reason}`) : item.text}
-    </p>;
-  }
-  if (item.kind === "routine_runtime_fallback") {
-    const runtime = String(item.data.runtime ?? "");
-    return <p className="py-1 text-center text-[12px] text-muted-foreground" data-testid="routine-runtime-fallback">
-      {runtime ? t("society.runtime.routine_fallback").replace(/\{0\}/g, t(`society.runtime.${runtime}`)) : item.text}
     </p>;
   }
   if (item.kind === "routine_run") {

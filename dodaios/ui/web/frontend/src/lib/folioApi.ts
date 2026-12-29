@@ -224,9 +224,10 @@ export interface FolioCellRun {
 
 /**
  * What the backend says about a cell beyond its counts: it is losing ground
- * (its recent runs went worse than the ones before, under the backend's rule)
- * or it rests (Folio starts none of this work by itself for a while). Empty
- * until the backend reports one; the page never works either out itself.
+ * (it was mastered before one of its last five runs and is not now, under the
+ * backend's rule) or it rests (Folio starts none of this work by itself for a
+ * while). Empty until the backend reports one; the page never works either out
+ * itself.
  */
 export type CellStanding = "" | "losing" | "resting";
 

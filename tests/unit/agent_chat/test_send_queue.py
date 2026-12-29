@@ -200,8 +200,8 @@ async def test_a_message_that_fails_to_start_is_reported_and_the_next_runs():
 
 
 async def test_a_message_behind_a_long_running_turn_still_runs():
-    # A Hermes agent's first turn may set its runtime up for many minutes; the
-    # message behind it waits for that turn, not for a fixed idle timer.
+    # A turn may run for many minutes; the message behind it waits for that
+    # turn, not for a fixed idle timer.
     chat = BusyChat()
     chat.busy.add("society:scout")
     queue_id = (await send_or_queue(chat, "society:scout", "after the setup"))[1]

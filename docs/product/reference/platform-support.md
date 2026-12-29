@@ -8,7 +8,7 @@ order: 6
 diataxis: reference
 status: active
 owner: maintainers
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-29
 phase: "-"
 audience: end-user
 tags: [platforms, windows, macos, linux, headless, requirements, compatibility]
@@ -54,8 +54,9 @@ live macOS desktop sign-off exists. Older releases are unverified.
 
 Each release also offers ready-made desktop downloads: a setup program for
 64-bit Windows (x64), disk images for Apple Silicon and Intel Macs, and an
-AppImage and a Debian package for x86-64 Linux. Other computers use the
-one-line installer.
+AppImage and a Debian package for x86-64 Linux. The two Linux downloads have no
+app window of their own and open Dodaios in your default browser. Other computers
+use the one-line installer.
 
 The one-line installer chooses **Full** on a desktop. Linux switches to
 **Headless** when neither X11 nor Wayland is present; `--headless` selects it
@@ -78,9 +79,11 @@ physical input control. It starts the web server unless launch is disabled.
 | Browser voice | Browser-dependent | Browser-dependent | Browser-dependent | Supported; remote mic needs HTTPS |
 | Wake word and local speech | Capability-dependent | Capability-dependent | Capability-dependent | Use browser voice or a channel |
 | Global voice shortcuts | Supported | Permission-dependent | X11 with a compatible backend; Full does not install it | Unavailable |
-| Login autostart | Scheduled task or Startup shortcut | LaunchAgent | XDG autostart | Unavailable |
+| Login autostart | Scheduled task or Startup shortcut | LaunchAgent | XDG autostart | Not set up for you; run the server as a system service |
 | Dodaios Bar and voice orb | Supported | Supported through a companion | Best effort | No on-screen surface |
 | Computer Use | Supported | Permission-dependent | X11 and capability-dependent | Unavailable |
+| Appshots and screen looks | Supported | Permission-dependent | X11 | Unavailable |
+| Screen recording with your microphone | Supported | Permission-dependent; no system audio | X11; on Wayland the desktop asks for the source | Unavailable |
 | In-app notices | Supported | Supported | Supported | Browser only; no native notification promise |
 
 **Capability-dependent** means a missing dependency, device, display, or
@@ -183,8 +186,8 @@ log, or refusal that names the missing capability.
 
 ## Known Platform Limits
 
-These are the open differences recorded by the current platform audit. They
-are not implied future support.
+These open differences from the platform audit are the ones you are most likely to
+notice. They are not implied future support.
 
 | ID | Current limit | What you see |
 |---|---|---|
@@ -194,17 +197,20 @@ are not implied future support.
 | P-10 | macOS cannot reap a mission worker after the orchestrator itself receives an uncatchable kill | Normal cancel and shutdown paths clean up; this narrow crash case can leave a worker for the operating system to adopt |
 | P-14 | Native macOS and Linux Computer Use depends on optional desktop packages | Missing packages remove named-element access; screenshot and pixel actions remain only when capture and input are available |
 | P-15 | Linux has no native saved-file drag source | **Show in folder** and **Open** work, but the saved-file notice is not a drag handle |
+| P-38 | The Linux AppImage and Debian package have no native window | Dodaios opens in your default browser; the one-line installer can add the app window |
 | P-24 | Global shortcuts on Linux X11 need the opt-in `desktop-linux` extra; Wayland offers none | The shortcut stays off and the app names the cause; dictation still works from the Bar, the Voice page, and the CLI |
 | P-25 | Some windows refuse pasted text: elevated Windows apps, macOS password fields, and everything on Wayland | Dictated text stays on the clipboard and the app says why |
 
 ## Verification Status
 
-Recorded evidence includes Windows desktop checks from 2026-05-30 and a
-headless `python:3.11-slim` Linux base-install and import check from 2026-06-20.
-It has no dated live macOS or Linux GUI sign-off for hotkeys, accessibility
-trees, overlays, or elevation. Implemented and tested code paths do not prove
-live desktop behavior. The dated checks also do not prove a later release
-candidate.
+The automated tests passed on Windows, macOS, and Linux together on 2026-12-28,
+with fresh installs on macOS and Linux. They run on hosted machines, so they do not
+exercise a physical microphone, speaker, or desktop session.
+
+Live desktop checks are recorded for Windows. Single features, such as screen
+recording with a microphone, were also tried on Linux with X11. There is no dated
+live macOS or Linux GUI sign-off for hotkeys, accessibility trees, overlays, or
+elevation. A dated check does not prove a later release.
 
 ## How It Fits Together
 
