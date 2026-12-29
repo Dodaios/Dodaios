@@ -823,6 +823,9 @@ describe("a run in review", () => {
     fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
     const run = within(openRow("review:r-units")).getByTestId("folio-run-review");
     expect(within(run).queryByTestId("folio-approve")).toBeNull();
+    const buttons = within(run).getAllByRole("button").map((button) => button.textContent ?? "");
+    expect(buttons.filter((text) => text.startsWith("Approve"))).toEqual([]);
+    expect(within(run).queryByText("Ready to merge into the local branch.")).toBeNull();
     expect(within(run).getByTestId("folio-never-merged").textContent).toBe("A prototype is never merged.");
     expect(within(run).getByTestId("folio-changes-open")).toBeTruthy();
     expect(within(run).getByTestId("folio-reject-open")).toBeTruthy();
@@ -842,6 +845,7 @@ describe("a run in review", () => {
       const run = within(openRow("review:r-units")).getByTestId("folio-run-review");
       expect(within(run).getByTestId("folio-never-merged").textContent).toBe("Ein Prototyp wird nie gemergt."); // i18n-allow: the German catalog under test
       expect(run.textContent).not.toContain("bet_prototype_never_merges");
+      expect(run.textContent).not.toContain(translate("folio.review.approve_local"));
     } finally {
       setUiLanguage("en");
     }

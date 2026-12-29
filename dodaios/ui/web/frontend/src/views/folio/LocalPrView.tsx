@@ -257,6 +257,7 @@ export function LocalPrView({
   }, [files, filter]);
 
   const decision = useReviewDecision(run, actions);
+  const merges = !neverMerged(proposal);
   const objects = run.critic.verdict === "object";
 
   const toggleViewed = (path: string) => {
@@ -314,7 +315,7 @@ export function LocalPrView({
             </div>
           </div>
 
-          <ReviewActionButtons decision={decision} local merges={!neverMerged(proposal)} trailing={<ThreadLink run={run} />} />
+          <ReviewActionButtons decision={decision} local merges={merges} trailing={<ThreadLink run={run} />} />
         </div>
 
         <ReviewActionPanels decision={decision} local boxed />
@@ -446,12 +447,14 @@ export function LocalPrView({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 bg-secondary/30 px-4 py-3">
-                  <p className="text-body text-foreground-secondary">{t("folio.local_pr.ready_to_merge")}</p>
-                  <Button type="button" size="sm" disabled={decision.busy} onClick={decision.approve}>
-                    {t("folio.review.approve_local")}
-                  </Button>
-                </div>
+                {merges && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 bg-secondary/30 px-4 py-3">
+                    <p className="text-body text-foreground-secondary">{t("folio.local_pr.ready_to_merge")}</p>
+                    <Button type="button" size="sm" disabled={decision.busy} onClick={decision.approve}>
+                      {t("folio.review.approve_local")}
+                    </Button>
+                  </div>
+                )}
               </div>
             </section>
           </div>
