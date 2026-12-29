@@ -338,30 +338,54 @@ def _words(text: str) -> frozenset[str]:
 #: a space (:func:`_ends` tells whether it does), the same marks as Chinese and Japanese
 #: write them, or a line break.
 _SENTENCE_END = re.compile(r"[.!?]\s+|[\u3002\uff01\uff1f]|\n")
-#: The word just before a stop, letters only, with the stops inside it ("e.g", "z.B"):
-#: read in the last :data:`_WORD_WINDOW` characters, so a stop costs the same however
-#: long the text before it.
+#: The word just before a stop, letters only, with stops between single letters ("e.g",
+#: "z.B", "a.m", "U.S"), and no stop just before it ("main.c" and "notes.md" end in no
+#: such word): read in the last :data:`_WORD_WINDOW` characters, so a stop costs the
+#: same however long the text before it.
 _LAST_WORD = re.compile(r"(?:^|[^\w.])((?:[^\W\d_]\.)*[^\W\d_]+)$")
+#: A number just before a word, read in the same window: the word is its unit ("3 a.m").
+_AFTER_A_NUMBER = re.compile(r"\d\s?$")
 #: A number just before a stop and the word before it, a space between them, read in the
 #: same window: not the end of "1,000", "1.000" or "A4".
 _RANK = re.compile(r"(?<!\w)([^\W\d_]+)\s+\d+$")
 #: A day of a month (1 to 31) just before a stop, and the same with its stop just before
-#: a word: not the end of "1,15", "1.000" or "v2".
+#: a word: not the end of "1,15", "1.000", "2027", "45" or "v2".
 _DAY = r"(?<![\w.,])(?:0?[1-9]|[12]\d|3[01])"
 _DAY_END = re.compile(_DAY + r"$")
 _DAY_AND_STOP = re.compile(_DAY + r"\.\s+$")
-#: The word just after a stop, read in the same window.
+#: The word just after a stop, read in the same window, and what joins a word to more
+#: ("A4", "In-App"): then it is not that word alone.
 _NEXT_WORD = re.compile(r"[^\W\d_]+")
-#: Holds the longest abbreviation with the character before it, and a word of
-#: :data:`_RANK_WORDS` with a number of up to six digits.
+_JOINED = re.compile(r"[\d_-]")
+#: Holds the longest word of :data:`_NEEDS_A_WORD` with the character before it (seven),
+#: a unit with the number and the space before it ("3 a.m", five), and a word of
+#: :data:`_RANK_WORDS` with a space and a number of up to six digits ("jeden 100000",
+#: twelve).
 _WORD_WINDOW: Final[int] = 12
-#: Words after which a stop never ends a sentence, as people write them in the
-#: languages of :data:`_FUNCTION_WORDS`: each needs a word after it ("bzw. Termine",
-#: "Mr. Smith"). Words that often end one ("etc.", "usw.") are not among them.
-_ABBREVIATIONS: Final[frozenset[str]] = frozenset(
-    "approx cf dr esp incl mr mrs ms vs".split()
-    + "bspw bzw ca evtl ggf inkl nr sog vgl zzgl".split()  # i18n-allow: input vocabulary
-    + "aprox ej sr sra srta ex".split()  # i18n-allow: input vocabulary
+#: Titles before a name, as the languages of :data:`_FUNCTION_WORDS` write them: a stop
+#: after one never ends a sentence ("Let Prof. Smith export", "Recordar al Sr. García").
+#: Only as a title is written, a capital and then small letters: "500 ms." and "1 hr."
+#: end one, as "MS." does.
+_TITLES: Final[frozenset[str]] = frozenset(
+    "dr dra fr hr hrn mr mrs ms mx prof profa sr sra srta st".split()
+)
+#: Abbreviations that always have a word after them, in those languages: a stop after
+#: one never ends a sentence ("Aufgaben bzw. Termine", "ca. 5 Minuten", "p. ej. a PDF"),
+#: in any form but capitals ("CA." ends one). Words that often end one ("etc.", "usw.")
+#: are not among them.
+_NEEDS_A_WORD: Final[frozenset[str]] = frozenset(
+    "approx cf e.g esp i.e incl vs".split()
+    + "bspw bzw ca d.h evtl ggf inkl nr sog vgl z.b zzgl".split()  # i18n-allow: input vocabulary
+    + "aprox ej p.ej ex p.ex".split()  # i18n-allow: input vocabulary
+)
+#: Function words as a sentence starts with one, written with a capital: those of
+#: :data:`_FUNCTION_WORDS` but the German forms of address, which are written so anywhere
+#: ("Sie", "Ihr", "Ihre"), and those of two letters, too short for :func:`_words`.
+_STARTERS: Final[frozenset[str]] = (_FUNCTION_WORDS - {"sie", "ihr", "ihre"}) | frozenset(
+    "an as at be by do he if in is it my no of on or so to up we".split()
+    + "am da du er es im ob um wo zu".split()  # i18n-allow: input vocabulary
+    + "al de el en la lo me mi se si su tu un ya".split()  # i18n-allow: input vocabulary
+    + "ao da do em eu na os um".split()  # i18n-allow: input vocabulary
 )
 #: The short forms of months in those languages, but those that are words a sentence
 #: ends with ("may", "set", "out", "ago", "mai"). A stop after one ends no sentence
@@ -371,7 +395,7 @@ _MONTH_SHORT: Final[frozenset[str]] = frozenset(
     "jan feb mar apr jun jul aug sep sept oct nov dec".split()
     + "mär mrz okt dez ene abr dic fev".split()  # i18n-allow: input vocabulary
 )
-#: The months as German writes them after a day and its stop ("1. März", "15. Dez."),
+#: The months as German writes them after a day and its stop ("1. Mai", "15. Dez."),
 #: in full and short.
 _MONTHS: Final[frozenset[str]] = frozenset(
     (  # i18n-allow: input vocabulary
@@ -381,7 +405,7 @@ _MONTHS: Final[frozenset[str]] = frozenset(
     ).split()
 )
 #: The German words before a number that ranks the word after it ("jeden 1. Montag",
-#: "am 3. Tag", "zum 2. Mal", "die 100. Kundin"): the articles, the prepositions joined
+#: "am 3. Tag", "zum 2. Mal", "jeden 100. Kunden"): the articles, the prepositions joined
 #: with one, and "jede". English never writes a rank so, and a number after any other
 #: word ends its sentence ("to 50.", "um 8.", "bis 10.").
 _RANK_WORDS: Final[frozenset[str]] = frozenset(
@@ -391,13 +415,21 @@ _RANK_WORDS: Final[frozenset[str]] = frozenset(
 
 
 def _ends(text: str, mark: re.Match[str], start: int) -> bool:
-    """Whether ``mark`` ends the sentence that begins at ``start``. A stop before a
-    space does unless the next word starts with a small letter ("e.g. the team lead",
-    "etc. from the trash"), the word before it is an abbreviation: one letter ("z. B.
-    Notizen"), letters with stops between them ("z.B. Notizen"), one of
-    :data:`_ABBREVIATIONS` or a month's short form beside a number (:func:`_dates`),
-    or the number before it dates or ranks the word after it (:func:`_counts`). A line
-    break always ends one."""
+    """Whether ``mark`` ends the sentence that begins at ``start``.
+
+    A line break and the marks of Chinese and Japanese always do. A stop, question or
+    exclamation mark before a space does unless the next word starts with a small letter
+    ("e.g. the team lead", "etc. from the trash"). For a full stop the word before it
+    decides, read in :data:`_WORD_WINDOW` characters, and for some the word after it:
+
+    - a word that never ends a sentence (:func:`_needs_a_word`): a title before a name
+      ("Mr.", "Prof.", "Fr."), or an abbreviation that always has a word after it
+      ("e.g.", "bzw.", "ca."): the sentence goes on;
+    - a word that may end one, and what follows tells: the short form of a month
+      (:func:`_dates`), one letter or letters with stops between them (:func:`_initial`),
+      a number (:func:`_counts`);
+    - any other word, a unit ("500 ms."), an acronym ("CA.") or "etc." among them, ends
+      it."""
     found = mark.group()
     if found[0] not in ".!?" or "\n" in found:
         return True
@@ -411,9 +443,44 @@ def _ends(text: str, mark: re.Match[str], start: int) -> bool:
     if word is None:  # a number, a bracket or a quote before the stop
         return not _counts(text, mark, start)
     letters = word.group(1)
+    if _needs_a_word(letters):
+        return False
     if letters.lower() in _MONTH_SHORT:
         return not _dates(text, mark, start, stop - len(letters))
-    return not ("." in letters or len(letters) == 1 or letters.lower() in _ABBREVIATIONS)
+    if "." in letters or len(letters) == 1:
+        return not _initial(text, mark, window[: word.start(1)])
+    return True
+
+
+def _needs_a_word(letters: str) -> bool:
+    """Whether a stop after ``letters`` never ends a sentence: a title as titles are
+    written, a capital and then small letters (:data:`_TITLES`), or an abbreviation of
+    :data:`_NEEDS_A_WORD` not written in capitals."""
+    lower = letters.lower()
+    if lower in _TITLES:
+        return letters[0].isupper() and not letters.isupper()
+    return lower in _NEEDS_A_WORD and not letters.replace(".", "").isupper()
+
+
+def _initial(text: str, mark: re.Match[str], before: str) -> bool:
+    """Whether a stop after one letter or letters with stops between them, the stop of
+    ``mark``, closes an initial or the short form of the words after it ("J. Smith",
+    "U.S. Office", "z. B. Notizen"): the sentence goes on. It ends after a number, where
+    the letters are its unit ("at 3 a.m. Export"; ``before`` is what the window holds
+    before them), and before a word that starts a sentence (:func:`_starts`: "Plan B.
+    Then")."""
+    return not _AFTER_A_NUMBER.search(before) and not _starts(text, mark.end())
+
+
+def _starts(text: str, at: int) -> bool:
+    """Whether the word at ``at`` starts a sentence: one of :data:`_STARTERS` written with
+    a capital, as those languages write a function word only at the start of a sentence
+    ("Then", "The", "Dann", "Die"). Not when a digit, a hyphen or ``_`` joins it to more
+    ("In-App", "A4")."""
+    word = _NEXT_WORD.match(text, at, at + _WORD_WINDOW)
+    if word is None or not word.group().istitle():
+        return False
+    return word.group().lower() in _STARTERS and not _JOINED.match(text, word.end())
 
 
 def _dates(text: str, mark: re.Match[str], start: int, month: int) -> bool:
@@ -429,10 +496,10 @@ def _dates(text: str, mark: re.Match[str], start: int, month: int) -> bool:
 def _counts(text: str, mark: re.Match[str], start: int) -> bool:
     """Whether the stop of ``mark`` closes a number that dates or ranks the word after
     it, as German writes them: a day before a month, whatever comes before the day ("Am
-    Freitag, 1. März", "seit 1. Januar"), or a number after one of :data:`_RANK_WORDS`
+    Freitag, 1. Mai", "seit 1. Januar"), or a number after one of :data:`_RANK_WORDS`
     of its sentence before a word that can name a job ("jeden 1. Montag", "am 3. Tag").
     A list's "1. Export" has no word before its number, and "to 50. Users", "um 8.
-    Teams", "in version 2. Share" and "am 1. Und" end there."""
+    Teams", "in version 2. Share", "am 1. Und" and "of 10. (Users" end there."""
     stop = mark.start()
     following = _NEXT_WORD.match(text, mark.end(), mark.end() + _WORD_WINDOW)
     if following is None:

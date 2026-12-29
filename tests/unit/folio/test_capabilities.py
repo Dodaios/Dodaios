@@ -7,6 +7,7 @@ A scripted answer stands in for the model; no model is asked.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -814,6 +815,87 @@ def test_a_route_the_file_does_not_declare_is_refused(store: FolioStore, project
     assert kept.state == "current" and kept.evidence[0]["oid"] == tree.oid("cmd/server/main.go")
 
 
+def test_a_command_its_readme_still_shows_stays_while_a_translation_shows_it_too(
+    store: FolioStore, tmp_path: Path
+) -> None:
+    """A translation that repeats a command of the README it is made from took the
+    command away from it: read with the translation, the README declared nothing, so its
+    entry went stale, the whole tree did not list it, and the person could not cite it
+    from both files."""
+    folder = tmp_path / "tool"
+    first = commit(
+        folder,
+        {"README.md": "# Tool\n\n```sh\n$ tool sync\n```\n", "README.de.md": "# Werkzeug\n"},
+    )
+    cmap = CapabilityMap(store)
+    sync = {"kind": "command", "path": "README.md", "text": "tool sync"}
+    cmap.add("tool", "sync the notes", "sync", [sync], Tree(folder, first))
+    guide = {"kind": "doc", "path": "README.de.md", "text": "Werkzeug"}
+    cmap.add("tool", "read the guide in German", "docs", [guide], Tree(folder, first))
+
+    second = commit(
+        folder,
+        {
+            "README.md": "# Tool\n\nIntro.\n\n```sh\n$ tool sync\n```\n",
+            "README.de.md": "# Werkzeug\n\n```sh\n$ tool sync\n```\n",
+        },
+    )
+    tree = Tree(folder, second)
+    assert cmap.recheck("tool", tree) == 0
+    assert jobs_of(cmap, "tool") == {
+        "sync the notes": "current",
+        "read the guide in German": "current",
+    }
+    both = reachable.declared_in(tree, ["README.md", "README.de.md"])
+    assert {"command|README.md|tool sync", "command|README.de.md|tool sync"} <= both
+    collected = {s.key for s in reachable.collect(tree)}
+    assert {"command|README.md|tool sync", "command|README.de.md|tool sync"} <= collected
+    offered = [s for s in reachable.shortlist(reachable.collect(tree)) if s.kind == "command"]
+    assert [(s.path, s.text) for s in offered] == [("README.md", "tool sync")]  # put once
+    cited = cmap.add("tool", "sync", "sync", [sync, {**sync, "path": "README.de.md"}], tree)
+    assert [i["path"] for i in cited.evidence] == ["README.md", "README.de.md"]
+
+
+def submodule_repo(tmp_path: Path, files: dict[str, str]) -> Path:
+    """A repository with ``files`` whose path ``vendored`` is a submodule of a local one."""
+    library = tmp_path / "library"
+    commit(library, {"lib.txt": "a library\n"})
+    folder = tmp_path / "with-submodule"
+    commit(folder, files)
+    git(folder, "-c", "protocol.file.allow=always", "submodule", "add", str(library), "vendored")
+    git(folder, "commit", "-m", "vendor the library")
+    return folder
+
+
+def test_a_submodule_is_no_evidence(store: FolioStore, tmp_path: Path) -> None:
+    """git lists a submodule as the commit it points at: its files are not the tree's,
+    and its path is no file of the revision. It was taken as one."""
+    folder = submodule_repo(tmp_path, {"README.md": "# Main\n"})
+    tree = Tree(folder, git(folder, "rev-parse", "HEAD"))
+    assert not tree.has("vendored") and tree.oid("vendored") == ""
+    assert tree.has(".gitmodules") and tree.has("README.md")
+    cmap = CapabilityMap(store)
+    with pytest.raises(Refused, match="no such file at revision .*: vendored"):
+        cmap.add("main", "use the vendored library", "library", ["vendored"], tree)
+    assert reachable.declared_in(tree, ["vendored"]) == frozenset()
+
+
+def test_a_file_a_submodule_took_the_place_of_is_gone(store: FolioStore, tmp_path: Path) -> None:
+    """Evidence is a file of the revision: a path a submodule took over is gone."""
+    folder = tmp_path / "main"
+    first = commit(folder, {"README.md": "# Main\n", "vendored": "a file for now\n"})
+    cmap = CapabilityMap(store)
+    cmap.add("main", "use the vendored library", "library", ["vendored"], Tree(folder, first))
+    library = tmp_path / "library"
+    commit(library, {"lib.txt": "a library\n"})
+    git(folder, "rm", "-q", "vendored")
+    git(folder, "-c", "protocol.file.allow=always", "submodule", "add", str(library), "vendored")
+    git(folder, "commit", "-m", "vendor the library")
+    assert cmap.recheck("main", Tree(folder, git(folder, "rev-parse", "HEAD"))) == 1
+    (entry,) = cmap.entries("main")
+    assert entry.state == "stale" and entry.evidence[0]["gone"] is True
+
+
 # ------------------------------------------------------------ when git or a file fails
 
 
@@ -1574,6 +1656,207 @@ def test_a_job_with_a_date_in_it_finds_its_entry(store: FolioStore, tmp_path: Pa
     ):
         found = cmap.nearest("de", text)
         assert found and found[0].entry.job == job and found[0].score > 0.4, (text, found)
+
+
+#: A title before a name never ends a sentence, in each language Folio speaks.
+EN_TITLE = "Let Prof. Smith export notes to a file."
+DE_TITLE = "Erinnere Fr. Schmidt an die Zahlung der Rechnung."  # i18n-allow: input vocabulary
+ES_TITLE = "Recordar al Sr. García el pago de la factura."  # i18n-allow: input vocabulary
+PT_TITLE = "Lembrar a Sra. Silva do pagamento."  # i18n-allow: input vocabulary
+#: The German forms of address are written with a capital anywhere: no sentence starts.
+DE_ADDRESS = "Exportieren Sie z. B. Ihre Notizen."  # i18n-allow: input vocabulary
+#: A word joined to more by a hyphen is not the function word it starts with.
+DE_JOINED = "Notizen z. B. In-App-Käufe zeigen."  # i18n-allow: input vocabulary
+#: A rank of five and of six digits after a rank word of five letters: "jeden 100000"
+#: takes the whole window of twelve characters.
+DE_RANK_FIVE = "Belohne jeden 10000. Kunden mit einem Gutschein."  # i18n-allow: input vocabulary
+DE_RANK_SIX = "Belohne jeden 100000. Kunden mit einem Gutschein."  # i18n-allow: input vocabulary
+
+
+@pytest.mark.parametrize(
+    ("text", "sentence"),
+    [
+        # a title before a name never ends a sentence, nor does an abbreviation that
+        # always has a word after it
+        *((f"{one} Then share them.", one) for one in (EN_TITLE, DE_TITLE, ES_TITLE, PT_TITLE)),
+        (
+            "Ask Dr. Jones and Ms. Lee to review the notes. Then share them.",
+            "Ask Dr. Jones and Ms. Lee to review the notes.",
+        ),
+        ("Wait ca. 5 minutes, then retry. Share the log.", "Wait ca. 5 minutes, then retry."),
+        ("Ca. 5 Minuten warten. Dann teilen.", "Ca. 5 Minuten warten."),  # i18n-allow
+        ("Read the notes, e.g. The Times. Then share.", "Read the notes, e.g. The Times."),
+        # ... only as they are written: a unit in small letters, an acronym in capitals
+        (
+            "Show a warning when a sync takes longer than 500 ms. Export the notes to a file.",
+            "Show a warning when a sync takes longer than 500 ms.",
+        ),
+        ("Back up the vault after 1 hr. Then share the log.", "Back up the vault after 1 hr."),
+        (
+            "Trust a custom root CA. Then sync notes between devices.",
+            "Trust a custom root CA.",
+        ),
+        ("Sync every note in MS. Export them.", "Sync every note in MS."),
+        # letters with stops after a number are its unit or its time
+        (
+            "Back up the vault every night at 3 a.m. Then share the log with the team.",
+            "Back up the vault every night at 3 a.m.",
+        ),
+        (
+            "Back up the vault every night at 3 a.m. Export the log.",
+            "Back up the vault every night at 3 a.m.",
+        ),
+        (
+            "Enviar el informe a las 8 a.m. Luego compartirlo.",  # i18n-allow: input vocabulary
+            "Enviar el informe a las 8 a.m.",  # i18n-allow: input vocabulary
+        ),
+        # one letter or letters with stops before a function word with a capital
+        ("Plan B. Then export notes to a file.", "Plan B."),
+        ("Open an office in the U.S. Then hire people.", "Open an office in the U.S."),
+        ("Use option A. In the next step, export notes.", "Use option A."),
+        ("Use option A. It exports the notes.", "Use option A."),
+        # ... and before any other word: an initial, an abbreviation of the words after it
+        ("Ask J. R. Smith to export notes. Then share them.", "Ask J. R. Smith to export notes."),
+        ("Listen to the U.S. AM stations. Then share.", "Listen to the U.S. AM stations."),
+        (f"{DE_ADDRESS} Dann teilen.", DE_ADDRESS),  # i18n-allow: input vocabulary
+        (f"{DE_JOINED} Dann teilen.", DE_JOINED),  # i18n-allow: input vocabulary
+        # an exclamation or a question mark ends a sentence after one letter too
+        ("Share a board with team A! Export it as a PDF later.", "Share a board with team A!"),
+        ("Is there a plan B? Export notes to a file.", "Is there a plan B?"),
+        # a number before a bracket or a quote ends its sentence
+        (
+            "Export notes in batches of 10. (Users can then share each batch with the team.)",
+            "Export notes in batches of 10.",
+        ),
+        ('Limit each board to 50. "Archive" the rest.', "Limit each board to 50."),
+        # a day is a number of its own from 1 to 31: not the end of 2027, 45 or v2
+        ("Export the notes of 2027. August reviews them.", "Export the notes of 2027."),
+        ("Limit each board to 45. August reviews them.", "Limit each board to 45."),
+        ("Export notes in v2. März bringt mehr.", "Export notes in v2."),  # i18n-allow
+        # a file name is no abbreviation: no stop just before the letters, single ones
+        ("Compile main.c. Export the binary.", "Compile main.c."),
+        ("Compile main.c. Then share the notes with the team.", "Compile main.c."),
+        ("Save the notes as notes.md. Export the rest.", "Save the notes as notes.md."),
+        # a rank word of five letters with a number of five and of six digits
+        *((f"{one} Dann teilen.", one) for one in (DE_RANK_FIVE, DE_RANK_SIX)),  # i18n-allow
+    ],
+)
+def test_a_stop_is_read_by_the_word_before_it_and_what_follows(text: str, sentence: str) -> None:
+    """A title or an abbreviation that always has a word after it never ends a sentence;
+    one letter, letters with stops, a month's short form and a number may, and what
+    follows tells; any other word ends one. Read by one list of abbreviations, "Let Prof."
+    was a sentence and named no job, and "500 ms.", "root CA." and "3 a.m." ran on into
+    the next sentence and the entries it mentions."""
+    assert capabilities._job_sentence(text) == sentence
+
+
+@pytest.mark.parametrize(
+    ("text", "sentence"),
+    [
+        # one letter or letters with stops before a word with a capital that is no
+        # function word: an initial, as far as the reader can tell
+        ("Plan B. Export notes to a file.", "Plan B. Export notes to a file."),
+        (
+            "Open an office in the U.S. Export the notes.",
+            "Open an office in the U.S. Export the notes.",
+        ),
+        # ... and before a name that starts with a function word: a sentence starts
+        ("Ask J. De Souza to export notes.", "Ask J."),
+        # a title at the end of a sentence: a street, a suffix, a day
+        ("Ship to 5 Main St. Then send an invoice.", "Ship to 5 Main St. Then send an invoice."),
+        (
+            "Export the notes of John Smith Sr. Then share them.",
+            "Export the notes of John Smith Sr. Then share them.",
+        ),
+        ("Einen Termin am Fr. Dann teilen.", "Einen Termin am Fr. Dann teilen."),  # i18n-allow
+        # a number up to 31 before a German month, a rank past the window
+        (
+            "Limit each board to 20. August reviews them.",
+            "Limit each board to 20. August reviews them.",
+        ),
+        (
+            "Belohne jeden 1000000. Kunden mit einem Gutschein.",  # i18n-allow: input vocabulary
+            "Belohne jeden 1000000.",
+        ),
+    ],
+)
+def test_the_readings_that_stay_wrong_are_the_documented_ones(text: str, sentence: str) -> None:
+    """docs/folio.md lists what the sentence reader still reads wrong; a change to one of
+    these readings is a decision, made in the docs too."""
+    assert capabilities._job_sentence(text) == sentence
+
+
+def test_a_job_with_a_title_a_unit_or_an_acronym_in_it_finds_its_entry(
+    store: FolioStore, tmp_path: Path
+) -> None:
+    """Cut at "Prof." and "Fr.", a job named no entry; run on past "500 ms.", "root CA."
+    and "3 a.m.", it took in the jobs the next sentence mentions."""
+    tree = Tree(tmp_path / "t", commit(tmp_path / "t", {"README.md": "# Notes\n"}))
+    cmap = CapabilityMap(store)
+    extra = [
+        ("trust a custom certificate", "security"),
+        ("warn when a sync is slow", "sync"),
+        ("back up the vault every night", "backup"),
+    ]
+    for job, area in [*NOTES, *extra]:
+        cmap.add("notes", job, area, ["README.md"], tree)
+    for text, job in (
+        (EN_TITLE, "export notes to a file"),
+        ("Trust a custom root CA. Then sync notes between devices.", extra[0][0]),
+        (
+            "Show a warning when a sync takes longer than 500 ms. Export the notes to a file.",
+            extra[1][0],
+        ),
+        (
+            "Back up the vault every night at 3 a.m. Then share the log with the team.",
+            extra[2][0],
+        ),
+    ):
+        found = cmap.nearest("notes", text)
+        assert found and found[0].entry.job == job, (text, found)
+    for job, area in [*GERMAN, ("An eine Zahlung erinnern", "Zahlungen")]:  # i18n-allow
+        cmap.add("de", job, area, ["README.md"], tree)
+    found = cmap.nearest("de", DE_TITLE)
+    assert found and found[0].entry.job == "An eine Zahlung erinnern", found  # i18n-allow
+
+
+#: Pieces that, repeated, are one sentence however long: every stop in them is read by
+#: one rule of a stop and ends nothing.
+ONE_SENTENCE = [
+    "Mr. Smith ",  # a title
+    "Aufgaben bzw. Termine ",  # i18n-allow: an abbreviation that has a word after it
+    "U.S. Office ",  # letters with stops between them
+    "z. B. Notizen ",  # one letter, twice
+    "jeden 1. Montag ",  # i18n-allow: a rank
+    "seit 1. Mai ",  # i18n-allow: a day before a month
+    "15. Dez. Belege ",  # i18n-allow: a month's short form after a day and its stop
+    "Jan. 1 ",  # a month's short form before a number
+]
+
+
+def _least_seconds(text: str, tries: int) -> float:
+    best = float("inf")
+    for _ in range(tries):
+        start = time.perf_counter()
+        capabilities._job_sentence(text)
+        best = min(best, time.perf_counter() - start)
+    return best
+
+
+@pytest.mark.parametrize("piece", ONE_SENTENCE)
+def test_a_stop_costs_the_same_however_long_the_sentence_before_it(piece: str) -> None:
+    """Each stop reads the words next to it in a window of twelve characters, never the
+    sentence before it: four times the text takes four times as long, not sixteen. Read
+    from the start of its sentence, a stop of a text of 80 KB took 15 to 45 seconds."""
+    small, large = piece * 2_000, piece * 8_000
+    assert next(capabilities._sentences(large)) == large  # one sentence: every stop read
+    base = _least_seconds(small, 5)
+    ratio = float("inf")
+    for _ in range(3):  # a slow moment of the machine is not the code's
+        ratio = min(ratio, _least_seconds(large, 1) / base)
+        if ratio < 8:
+            break
+    assert ratio < 8, (piece, ratio)
 
 
 @pytest.mark.parametrize("size", [10, 40])

@@ -207,12 +207,15 @@ class Tree:
 
     def has(self, path: str) -> bool:
         """Whether ``path`` is a file of this revision (tests and all)."""
-        return path in self._list()
+        return bool(self.oid(path))
 
     def oid(self, path: str) -> str:
-        """The object id of ``path`` at this revision, ``""`` when it is not there. Equal
-        ids mean equal bytes: what a file declared, it still declares."""
-        return self._list().get(path, ("", ""))[1]
+        """The object id of the file ``path`` at this revision, ``""`` when it is not a
+        file of it: not there, or a submodule (git lists the commit it points at, whose
+        files are not this tree's). Equal ids mean equal bytes: what a file declared, it
+        still declares."""
+        kind, oid = self._list().get(path, ("", ""))
+        return oid if kind == "blob" else ""
 
     def readable(self, path: str) -> bool:
         """Whether ``path`` is a file of the view small enough to be read
@@ -404,12 +407,21 @@ _SHELLS: Final[frozenset[str]] = frozenset(
 _PROMPT = re.compile(r"^(\$|>|PS>|%)\s+")
 
 
+def _readme_order(path: str) -> tuple[int, bool, str]:
+    """The shallowest README first, and of one folder the README a translation is made
+    from (``README.md`` before ``README.de.md``)."""
+    named = _README.match(path.rsplit("/", 1)[-1])
+    return path.count("/"), bool(named and named.group(1)), path
+
+
 def readme_commands(tree: Tree) -> list[Surface]:
-    """The commands a README shows in its shell blocks, or after a prompt in an unnamed block."""
+    """The commands a README shows in its shell blocks, or after a prompt in an unnamed
+    block. Every README declares the commands it shows, a translation those it repeats
+    too: what is put to a model shows each once (:func:`shortlist`)."""
     found: list[Surface] = []
-    shown: set[str] = set()  # a translated README repeats the commands of the first
     texts = tree.texts(tree.named(_README))
-    for path in sorted(texts, key=lambda p: (p.count("/"), p)):
+    for path in sorted(texts, key=_readme_order):
+        shown: set[str] = set()
         block = ""  # "" outside a block, else "shell", "prompt" (unnamed) or "other"
         for line in texts[path].splitlines():
             if _FENCE.match(line):
@@ -748,10 +760,17 @@ def declared_in(tree: Tree, paths: Iterable[str]) -> frozenset[str]:
 
 
 def shortlist(surfaces: Iterable[Surface]) -> list[Surface]:
-    """At most :data:`KIND_LIMIT` surfaces of each kind: what is put to a model."""
+    """At most :data:`KIND_LIMIT` surfaces of each kind: what is put to a model. A
+    command several READMEs show (a translation repeats those of the README it is made
+    from) is put to it once, from the first of them, and counts once."""
     taken: dict[str, int] = {}
     kept: list[Surface] = []
+    shown: set[str] = set()
     for surface in surfaces:
+        if surface.kind == "command" and _README.match(surface.path.rsplit("/", 1)[-1]):
+            if surface.text in shown:
+                continue
+            shown.add(surface.text)
         if taken.get(surface.kind, 0) < KIND_LIMIT:
             taken[surface.kind] = taken.get(surface.kind, 0) + 1
             kept.append(surface)

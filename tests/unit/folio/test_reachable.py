@@ -68,13 +68,32 @@ def test_readme_commands_come_from_shell_blocks_and_prompts(tmp_path: Path) -> N
         {
             "README.md": readme,
             "docs/other.md": "```sh\nhidden\n```\n",
-            # a translation repeats the commands; each is listed once, at the first README
+            # a translation repeats the commands of the README it is made from
             "docs/README.fr.md": "```sh\ntool init\ntool traduire\n```\n",
+            "docs/README.md": "```sh\ntool init\n```\n",
         },
     )
     found = reachable.readme_commands(tree)
-    assert [(s.path, s.text) for s in found][-1] == ("docs/README.fr.md", "tool traduire")
-    assert texts(found)[:-1] == ["tool init", "tool sync --all", "tool status"]
+    assert [(s.path, s.text) for s in found] == [
+        ("README.md", "tool init"),
+        ("README.md", "tool sync --all"),
+        ("README.md", "tool status"),
+        # of one folder, the README a translation is made from first
+        ("docs/README.md", "tool init"),
+        ("docs/README.fr.md", "tool init"),
+        ("docs/README.fr.md", "tool traduire"),
+    ]
+    # Every README declares what it shows; a model is shown each command once, from the
+    # first README that shows it, and it counts once toward the limit of its kind.
+    offered = reachable.shortlist(found)
+    assert [(s.path, s.text) for s in offered] == [
+        ("README.md", "tool init"),
+        ("README.md", "tool sync --all"),
+        ("README.md", "tool status"),
+        ("docs/README.fr.md", "tool traduire"),
+    ]
+    many = [Surface("command", f"part{n:03d}/README.md", "tool init") for n in range(200)]
+    assert len(reachable.shortlist([*many, Surface("command", "Makefile", "make x")])) == 2
 
 
 def test_manifests_declare_commands_and_a_broken_one_declares_none(tmp_path: Path) -> None:
@@ -742,6 +761,25 @@ def test_a_file_too_large_to_read_declares_nothing_and_costs_nothing(tmp_path: P
     assert tree.has("notes.md") and not tree.readable("notes.md") and tree.readable("guide.md")
     assert not tree.readable("big.md")
     assert reachable.declared_in(tree, ["notes.md", "package.json"]) == frozenset()
+
+
+def test_a_readme_is_binary_as_git_grep_tells_one(tmp_path: Path) -> None:
+    """``git grep -I`` calls a file binary by a NUL in its first 8,000 bytes, and reads
+    its headings otherwise. A README read whole for its commands is told so too: with a
+    NUL past that, the commands and the heading of one file are both there."""
+    shown = "# Tool\n\n```sh\n$ tool sync\n```\n"
+    pad = "x" * reachable._BINARY_PROBE
+    tree = tree_of(
+        tmp_path,
+        {
+            "README.md": shown + pad + "\0\n",
+            "docs/README.md": shown.replace("Tool", "Docs") + "\0" + pad + "\n",
+        },
+    )
+    assert [(s.kind, s.path, s.text) for s in reachable.collect(tree)] == [
+        ("command", "README.md", "tool sync"),
+        ("doc", "README.md", "Tool"),
+    ]
 
 
 def test_a_file_in_which_too_many_lines_match_declares_nothing(

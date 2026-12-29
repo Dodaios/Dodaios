@@ -517,7 +517,8 @@ It is built in steps, so no call reads a whole repository:
    size, never every file of the tree: git reads a blob to tell its size, and
    fetches one a partial clone lacks. The collectors are small and generic: Markdown
    headings down to the third level (not changelogs, licences or decision
-   records); the shell blocks of a README; the scripts
+   records); the shell blocks of a README (a binary file, a NUL in its first
+   8,000 bytes as `git grep -I` tells one, shows none); the scripts
    of `package.json` and `pyproject.toml`, `make` and `just` targets;
    sub-commands and routes found by one simple pattern per language (Python,
    JavaScript and TypeScript, Go, Ruby, Java and Kotlin, PHP, Rust, C#); the
@@ -525,6 +526,10 @@ It is built in steps, so no call reads a whole repository:
    files by the folder they lie in. Tests, dependencies and build output are
    left out. A repository in a language no pattern knows yields a shorter
    list, never an error. At most 120 surfaces of each kind are put to a model.
+   Every README declares the commands it shows; a command that several show (a
+   translation repeats those of the README it is made from) is put to a model
+   once, from the shallowest README, of one folder the one without a language
+   in its name (`README.md` before `README.de.md`), and counts once.
    What a survey holds is bounded whatever the repository commits: a file
    larger than 512 KiB is not read, nor one in which more than 4,000 lines
    match what a collector looks for, and a read of the whole tree keeps at most
@@ -546,18 +551,21 @@ It is built in steps, so no call reads a whole repository:
    waiting. The charter (below) keeps its turn in the same slot, after either.
 3. **Python keeps only what points at evidence.** A job must name surfaces of
    its own round by number; every evidence path must be a file of the
-   revision, and every route, command, setting or heading must be declared in
-   its file there. An entry with missing evidence is refused. An answer that
+   revision (a submodule is not: its files are not the tree's), and every
+   route, command, setting or heading must be declared in its file there. An entry with missing evidence is refused. An answer that
    cannot be read is asked again, and after 3 unreadable answers that batch of
    surfaces is left out.
 
 Each surface is put to a model once. **At a new revision** Python collects
-again and checks every entry. An evidence item is gone when its file is gone.
+again and checks every entry. An evidence item is gone when its file is gone,
+or is no longer a file (a submodule took its path).
 A route, command, setting or heading is still there while its file is byte for
 byte the one it was last seen in (git's object id); a file that changed is
 read again on its own, whatever the collectors leave out of the whole tree
 (they read at most 40 READMEs, manifests or settings files, the shallowest
-first), and the item is gone when the file no longer declares it. An item
+first), and the item is gone when the file no longer declares it: what other
+files declare, a translation of a README that repeats its commands among
+them, changes nothing. An item
 found gone keeps the id of the last file that held it, so it is read again at
 every later revision while its file exists, until it is back. The map as it
 first shipped gave such an item the id of the file that dropped it and read it
@@ -604,24 +612,60 @@ step.
 names, current and stale ones, the closest first, at most 5 unless asked
 otherwise, each with its state and a score from 0 to 1. It compares a job with
 jobs: of the text it reads the first sentence or line that holds a word, cut to
-160 characters as a job is. A stop ends a sentence unless the next word starts
-with a small letter ("e.g. the team lead"), the word before it is an
-abbreviation: one letter ("z. B."), letters with stops between them ("i.e.",
-"z.B."), one of a few words that always need one after them ("bzw.", "Mr.",
-"vs.", "inkl.", "approx.") or the short form of a month beside a number ("Jan.
-1", "Okt. 2027", "15. Dez. Belege"; "with Jan. Export" ends), or the number
-before it dates or ranks the word after it, as German writes them: a day (1 to
-31) before a German month, whatever comes before the day ("Am Freitag, 1.
-März", "seit 1. Januar"), or a number after an article, a preposition joined
-with one or a form of "jede" of its sentence ("jeden 1. Montag", "am 3. Tag",
-"jeden 1000. Kunden") before a word that can name a job ("am 1. Und" ends).
-English never writes a rank so: a number at the end of a sentence ends it after
-any other word ("to 50. Users", "at 3. Send", "um 8. Teams", "bis 10."). A
-list's "1. Export" has no word before its number, and "socket AM4." no number
-of its own; a line break always ends one. Two readings stay wrong, rare enough
-to keep the rules short: a sentence that ends in one letter ("Plan B. Export
-notes.") and one that ends in a number up to 31 before a sentence that starts
-with a German month ("to 20. August reviews them.") run on into the next one.
+160 characters as a job is. Where a sentence ends is read in one pass, and
+each stop costs the same however long the text before it: only the word just
+before a stop and the word just after it are read, within 12 characters. A
+line break and the full stop, question and exclamation marks of Chinese and
+Japanese always end a sentence. A stop, a question or an exclamation mark
+before a space ends it unless the next word starts with a small letter ("e.g.
+the team lead", "etc. from the trash"). For a full stop the word before it
+decides, in one of three kinds, and for the second kind the word after it too:
+
+- **Words that never end a sentence**: titles before a name, as a title is
+  written, a capital and then small letters ("Mr.", "Mrs.", "Ms.", "Dr.",
+  "Prof.", "St.", "Fr.", "Hr.", "Sr.", "Sra.": "Let Prof. Smith export",
+  "Erinnere Fr. Schmidt"), and abbreviations that always have a word after <!-- i18n-allow -->
+  them, in any form but capitals ("e.g.", "i.e.", "vs.", "approx.", "bzw.",
+  "z.B.", "ca.", "inkl.", "vgl.", "p. ej.", "p. ex."). So "500 ms.", "1 hr."
+  and "root CA." end a sentence, as any word does.
+- **Words that may end one, and what follows tells**: the short form of a
+  month ends no sentence beside a number ("Jan. 1", "Okt. 2027", "15. Dez.
+  Belege"; "with Jan. Export" ends). One letter or letters with stops between
+  them are an initial or the short form of the words after them ("J. R.
+  Smith", "U.S. Office", "z. B. Notizen") and end no sentence, but after a
+  number, where they are its unit or its time ("at 3 a.m. Export", "a las 8
+  a.m. Luego"), and before a word that starts a sentence: a function word
+  written with a capital ("Plan B. Then", "in the U.S. In 2020"), as English,
+  German, Spanish and Portuguese write one only there. The German forms of
+  address ("Sie", "Ihre") are written with a capital anywhere and start
+  nothing ("Exportieren Sie z. B. Ihre Notizen"), and a word joined to more by <!-- i18n-allow -->
+  a hyphen or a digit is not that word ("z. B. In-App-Käufe", "A4"). A <!-- i18n-allow -->
+  number ends a sentence unless it dates or ranks the word after it, as German
+  writes them: a day (1 to 31) before a German month, whatever comes before
+  the day ("Am Freitag, 1. Mai", "seit 1. Januar"), or a number after an
+  article, a preposition joined with one or a form of "jede" of its sentence,
+  the two within those 12 characters ("jeden 1. Montag", "am 3. Tag", "jeden
+  100000. Kunden"), before a word that can name a job ("am 1. Und" ends). English never writes
+  a rank so: a number at the end of a sentence ends it after any other word
+  ("to 50. Users", "at 3. Send", "um 8. Teams", "bis 10.", "of 10. (Users"),
+  and "2027", "45", "1,15" or "v2" are no day. A list's "1. Export" has no
+  word before its number, and "socket AM4." no number of its own.
+- **Every other word ends it**: a unit, an acronym, "etc." and "usw.", or a
+  file name ("main.c.", "notes.md.").
+
+Some readings stay wrong, rare enough to keep the rules short (each is pinned
+by a test, so a change to it is a decision):
+
+- one letter or letters with stops between them at the end of a sentence
+  before a word with a capital that is no function word run on ("Plan B.
+  Export notes.", "an office in the U.S. Export"), and one before a name that
+  starts with a function word ends ("J. De Souza");
+- a title at the end of a sentence runs on: a street, a suffix or a day
+  written so ("Main St. Then", "John Smith Sr. Then", "am Fr. Dann");
+- a number up to 31 before a sentence that starts with a German month runs on
+  ("to 20. August reviews them."), and a rank whose word and number take more
+  than 12 characters ends its sentence ("jeden 1000000. Kunden").
+
 Callers pass what names the job first, a
 proposal's title or a candidate's job sentence; the rest of a page is not
 read. A page about one job mentions many others on its way ("share it with the
