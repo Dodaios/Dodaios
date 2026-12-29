@@ -83,7 +83,7 @@ export function GoalDetail({ goal, locale, worth = "", children }: { goal: Folio
         ])}
         title={said.title}
       >
-        <p className="flex items-center gap-2 text-body font-medium text-foreground" data-testid="folio-goal-state">
+        <p className="flex items-start gap-2 text-body font-medium text-foreground" data-testid="folio-goal-state">
           {goalIcon(goal)}
           {/* The state and its answers are one text, which wraps as one: never two columns. */}
           <span className="min-w-0">
