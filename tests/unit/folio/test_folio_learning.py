@@ -1298,6 +1298,11 @@ def _random_pool(luck: random.Random, now: int) -> list[Any]:
     return pool
 
 
+#: The plural a count of one would get in the learning lines' old wording, per locale ("its
+#: last 1 runs"): the lines name the runs first and give the count as "x of n".
+_ONE_RUNS = {"en": " 1 runs", "de": " 1 Läufe", "es": " 1 ejecuciones", "pt": " 1 execuções"}
+
+
 def test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start() -> None:
     """#2346: "the first journal line of a run still says why it was chosen", and every
     sentence must be true of the proposals it compares with, whatever the record holds:
@@ -1333,13 +1338,15 @@ def test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start(
         )
         if reason not in ("only", "new", "losing", "due"):
             assert "right now" in english, reason
-        if reason in choice.LEARNING_REASONS:  # 2 or 3 runs compare 1 run with 1
-            assert " 1 runs" not in english, reason
         for lang in SUPPORTED_LOCALES:
             text = t(
                 f"folio.choice.{reason}", lang, n=1, clean=1, days=12, recent=1, before=0, runs=2
             )
             assert "{" not in text and (lang == "en" or text != english), (lang, reason)
+            if reason in choice.LEARNING_REASONS:  # 2 or 3 runs compare 1 run with 1
+                assert _ONE_RUNS[lang] not in text, (lang, reason)
+        if reason == "due":  # none finished for 12 days, not 12 days ago
+            assert "terminou há" not in t("folio.choice.due", "pt", n=5, clean=4, days=12)
 
 
 def test_one_declined_run_among_merges_leaves_a_kind_of_work_learning() -> None:

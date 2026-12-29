@@ -196,7 +196,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A mistake a check caught once is caught again | — | `reusable_checks` | passes |
 | A check that keeps failing is archived by the rule, and judges nothing after | — | `reusable_checks`, `busy_life`, `outage` | passes |
 | Every run removes its worktree | — | every world | passes |
-| Every run Folio chose leaves a decision with what Folio knew then (every proposal it admitted, the goals open in their projects, the runs opened before, the moment, the reason with its fields), no sealed one does, and replaying the log with Folio's rule reproduces every choice | #2347 | `busy_life`, `outage` | passes |
+| Every run Folio chose, by its rule or by lot, leaves a decision with all the choice read (every proposal it admitted with its project's place and the record of its kind of work at that moment, the open goals, the moment, the lot's seed) and gave (the reason with its fields, the lot as the run is marked), no sealed one does; replayed on the log, Folio's rule makes every choice again with its reason given the seed, and picks the same on every one not drawn by lot without it | #2347 | `busy_life`, `outage`, generated worlds | passes |
 
 A scenario that could pass by having nothing to judge first asserts, without
 a mark, that its world produces the case: a rest that ends early, a goal gamed
@@ -245,6 +245,18 @@ fewer follow-up orders, the order among flat work, the cell rest and the
 `standing` the page is sent at the moment it is read. The lot's share has
 mutants at one in four, six and ten.
 
+#2347 records that rule. Its claims (`decisions_logged`, `replay_reproduces`)
+judge the decision log on `busy_life` and `outage` and, as a property, on
+generated worlds: each decision against what the world read again before the
+run opened (the proposals `Folio._free` admitted, the open goals, the runs
+opened) and against the doc's record of each kind of work at the moment, from
+the store's runs; then Folio's rule run again on every decision. Its mutants
+plant faults in what a decision holds (the alternatives, a project's place, the
+record's order, its counts beyond the newest 10, the length of that window, the
+newest end, a goal's state and subject, the seed in the log and in the pass,
+the moment, the lot), in what a replay gives the rule (the goals, the moment,
+the seed) and in how it counts.
+
 ## Adding a mutant
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
@@ -259,9 +271,11 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   `test_reachable.py`, on real git repositories; for the rules of the page
   `test_folio_learning.py`; for the parts of the decision log no world reaches,
   such as the lot's weight in a replay, the seed a replay withholds, the cap
-  per project, a proposal's size, a project switched off while its run was
-  under way and the record call in `Folio._tick`, which the world's driver
-  mirrors: `test_folio_decisions.py`). The gate runs in the static gates' light
+  per project, a proposal's size, a damaged row, a project switched off while
+  its run was under way and the record call in `Folio._tick`, which the
+  world's driver mirrors, and for the record a decision keeps, over generated
+  choices of any record, goals, moment and seed: `test_folio_decisions.py`).
+  The gate runs in the static gates' light
   environment, so a test a mutant is judged by imports nothing more than the
   `gates` job of `ci.yml` installs: no coding run that reaches the coding
   threads (`tests/unit/ci/test_folio_mutation_check.py` runs the unit tests

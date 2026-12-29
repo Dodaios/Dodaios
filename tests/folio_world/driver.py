@@ -169,11 +169,12 @@ class Knew:
     """What Folio knew when it chose a run by itself, read again before the run opened:
     what the run's decision must hold (#2347)."""
 
-    #: The proposals ``Folio._free`` admitted at the moment of the choice, in its order.
-    offered: tuple[str, ...]
+    #: The proposals ``Folio._free`` admitted at the moment of the choice, in its order,
+    #: each with its project's place.
+    offered: tuple[tuple[str, int], ...]
     #: The goals open then in the projects of those proposals.
     goals: frozenset[str]
-    #: How many runs the world had opened before this one.
+    #: How many runs the world had opened before this one: what the lot is seeded with.
     opened: int
     #: The fields of the reason, as the choice gave them.
     fields: dict[str, Any]
@@ -753,7 +754,7 @@ class World:
         ]
         keys = {candidate.project.key for candidate in admitted}
         return Knew(
-            offered=tuple(candidate.proposal.id for candidate in admitted),
+            offered=tuple((candidate.proposal.id, candidate.place) for candidate in admitted),
             goals=frozenset(
                 goal.id for key in keys for goal in self.store.goals(key, states=("open",))
             ),

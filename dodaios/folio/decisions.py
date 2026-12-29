@@ -1,28 +1,35 @@
 """The decision log: every run Folio chose by itself, with what it could have chosen.
 
 Each time Folio starts a run of its own choice (:mod:`.choice`), it writes down
-what it could have started and what it knew at that moment, so that another
-choice rule can later be judged on the same decisions without paying for a
-single new run (:func:`replay`). Once the run has ended, its outcome is
+what it could have started and everything the rule read at that moment, so that
+another choice rule can later be judged on the same decisions without paying
+for a single new run (:func:`replay`). Once the run has ended, its outcome is
 attached (:meth:`DecisionLog.settle`), whatever has become of its project since
 the choice: switched off, gone, quiet or blocked, the run ends all the same.
 What the person sealed is not Folio's choice and is never written down.
 
-One row of the table ``decisions`` holds:
+One row of the table ``decisions`` holds what :func:`.choice.choose` was given
+and what it gave back:
 
-* when the choice was made, the project of the chosen proposal, the chosen
-  proposal and the run it started;
+* the moment of the choice (``now``: the waits, a due skill, a cell's rest),
+  the project of the chosen proposal, the chosen proposal and the run it
+  started;
 * the reason (a key under ``folio.choice`` and its fields, as the run's first
-  journal line says it) and whether the run was drawn by lot (the run is
-  marked ``explored``);
+  journal line says it: ``lot``, ``goal_level`` ..., the standing that won) and
+  whether the run was drawn by lot (it is marked ``explored``);
 * every proposal the rule could have chosen, in the order it was given them:
   the proposal's id, project, the project's place in the order, its kind of
   work (source, kind, level), its size and when it was proposed; and the
-  record of that kind of work at the moment, as counts: how each of its settled
-  runs ended, the newest first, and when the newest ended;
-* the open goals of those projects: kind, subject, metric, target and window;
-* how many runs Folio had opened before this one, so a lot seeded with that
-  number draws the same again (:attr:`Decision.seed`);
+  record of that kind of work at the moment, as counts: how many of its settled
+  runs ended each way (:data:`.record.OUTCOMES`), how the newest
+  :data:`WINDOW` of them ended in order, the newest first, and when the newest
+  ended. That is all the rule reads of a record: the counts give the runs, the
+  clean merges and whether every run was declined; the window gives the two
+  spans the progress compares, mastered, losing ground and the rest;
+* the open goals of those projects (what :func:`.choice.counts_toward` reads):
+  kind, subject, state, metric, target, span and unit;
+* the seed the lot was drawn with: the number of runs Folio had opened before
+  this one, so a lot seeded with it draws the same again (:attr:`Decision.seed`);
 * once the run ended: how (one of :data:`.record.OUTCOMES`), or ``stopped``
   when it was stopped or held, which is not an end: its proposal is offered
   again and a later decision may start it.
@@ -32,7 +39,8 @@ ids, kinds of work, counts and times that ``folio.db`` already holds. The table
 keeps the newest :data:`KEEP` decisions per project and drops the oldest.
 
 The table lives in ``folio.db`` and belongs to this module (the store only
-lends its connection); it is created the first time the log is used.
+lends its connection); it is created the first time the log is used, so a
+``folio.db`` from before the log gains it then and loses nothing.
 
 **Replay.** :func:`replay` gives a choice rule (:data:`Rule`) every stored
 decision and counts how often the rule picks what was picked, and how the runs
@@ -47,17 +55,16 @@ few alternatives would weigh more than its share: each run of the lot's part
 counts ``k`` times (:func:`weight`), and its counts then stand for every
 decision of the lot, as if the rule had chosen all of them.
 
-That holds only while the rule's pick does not depend on the draw. A rule that
-draws a lot of its own seeds it with :attr:`Decision.seed`, which is what the
-logged lot was seeded with, so it could draw the logged lot again and agree
-with every draw, each agreement still counted ``k`` times. So a replay judges
-the choice a rule makes without a lot: ``agree`` and the outcomes are counted
-on the decision with its seed withheld (``seed`` is ``None``, which draws no
-lot). Whether the rule, given the seed too, picks what was picked is counted
-apart (``same``): a rule that holds Folio's lot reproduces every draw there. A
-rule reads the seed only through :attr:`Decision.seed`, never through
-``opened``. :func:`current` is Folio's own rule as :mod:`.choice` holds it
-today; it reproduces every stored decision.
+That holds only while the rule's pick does not depend on the draw. Folio's own
+rule draws its lot with :attr:`Decision.seed`, so it, or any rule with a lot
+seeded the same, draws the logged lot again and agrees with every draw, each
+agreement still counted ``k`` times. So a replay judges the choice a rule makes
+without a lot: ``agree`` and the outcomes are counted on the decision with its
+seed withheld (``seed`` is ``None``, which draws no lot). Whether the rule,
+given the seed too, picks what was picked is counted apart (``same``). A rule
+reads the seed only through :attr:`Decision.seed`. :func:`current` is Folio's
+own rule as :mod:`.choice` holds it today: given the seed it reproduces every
+stored decision it made, the lot's too; without it, every one not drawn by lot.
 """
 
 from __future__ import annotations
@@ -70,7 +77,7 @@ from typing import Any, Final
 from . import record
 from .choice import Candidate, Choice, choose
 from .record import Cell
-from .store import FolioStore, Goal, Project, Proposal, Run, _loads, now_ms
+from .store import FolioStore, Goal, Project, Proposal, Run, _loads
 
 #: Decisions kept per project; the oldest go. More than the runs the record reads
 #: (:data:`.record.RUNS_READ`, 400), so every run the record still counts keeps its
@@ -79,9 +86,13 @@ KEEP: Final[int] = 500
 #: With fewer runs of known end than this, a replay says it has too few to go by: one
 #: more run would move a share by a tenth or more.
 KNOWN_FROM: Final[int] = 10
+#: How many of a kind of work's newest settled runs are kept in their order: as many as
+#: the rule reads in order. Mastered just before one of the last 5 reads the newest 10,
+#: the progress compares the newest 4 with the 4 before, a rest reads the newest 6.
+WINDOW: Final[int] = max(2 * record.MASTERED_SPAN, 2 * record.PROGRESS_SPAN, record.CELL_REST_AFTER)
 #: How a run that was stopped or held is written down: not an end, and not an outcome.
 STOPPED: Final[str] = "stopped"
-#: One letter per settled run in the stored record of a kind of work.
+#: One letter per settled run in the stored window of a kind of work.
 _LETTERS: Final[dict[str, str]] = {
     "clean": "c",
     "corrected": "x",
@@ -102,7 +113,7 @@ _SCHEMA: Final[tuple[str, ...]] = (
         reason   TEXT NOT NULL,
         fields   TEXT NOT NULL DEFAULT '{}',
         lot      INTEGER NOT NULL DEFAULT 0,
-        opened   INTEGER NOT NULL DEFAULT 0,
+        seed     INTEGER,
         offered  TEXT NOT NULL DEFAULT '[]',
         goals    TEXT NOT NULL DEFAULT '[]',
         outcome  TEXT NOT NULL DEFAULT '',
@@ -114,8 +125,7 @@ _SCHEMA: Final[tuple[str, ...]] = (
     "CREATE INDEX IF NOT EXISTS decisions_waiting ON decisions(run) WHERE outcome = ''",
 )
 _COLS: Final[str] = (
-    "n, project, at_ms, run, proposal, reason, fields, lot, opened, offered, goals,"
-    " outcome, ended_ms"
+    "n, project, at_ms, run, proposal, reason, fields, lot, seed, offered, goals, outcome, ended_ms"
 )
 
 
@@ -140,14 +150,17 @@ class Offered:
     level: int
     size: str
     created_ms: int
-    #: How the settled runs of its kind of work ended, the newest first.
-    outcomes: tuple[str, ...] = ()
+    #: How many settled runs of its kind of work ended each way, per outcome.
+    counts: dict[str, int] = field(default_factory=dict)
+    #: How the newest :data:`WINDOW` of them ended, the newest first.
+    newest: tuple[str, ...] = ()
     #: When the newest of them ended; 0 before the first.
     last_ms: int = 0
 
     @classmethod
     def of(cls, candidate: Candidate) -> Offered:
         proposal, cell = candidate.proposal, candidate.cell
+        outcomes = cell.outcomes if cell is not None else ()
         return cls(
             proposal=proposal.id,
             project=candidate.project.key,
@@ -157,15 +170,24 @@ class Offered:
             level=proposal.level,
             size=proposal.size,
             created_ms=proposal.created_ms,
-            outcomes=cell.outcomes if cell is not None else (),
+            counts={name: outcomes.count(name) for name in record.OUTCOMES if name in outcomes},
+            newest=outcomes[:WINDOW],
             last_ms=cell.ended_ms[0] if cell is not None and cell.ended_ms else 0,
         )
 
-    def counts(self) -> dict[str, int]:
-        """Its kind of work's settled runs, per way they ended."""
-        return {"settled": len(self.outcomes)} | {
-            name: self.outcomes.count(name) for name in record.OUTCOMES
-        }
+    @property
+    def settled(self) -> int:
+        return sum(self.counts.values())
+
+    def outcomes(self) -> tuple[str, ...]:
+        """How its kind of work's settled runs ended, the newest first, as the rule reads
+        them: the window in its order, then the older ones by their counts."""
+        older = tuple(
+            name
+            for name in record.OUTCOMES
+            for _ in range(self.counts.get(name, 0) - self.newest.count(name))
+        )
+        return self.newest + older
 
     def candidate(self) -> Candidate:
         """The candidate as the rule was given it, rebuilt from what was stored."""
@@ -180,13 +202,14 @@ class Offered:
             level=self.level,
             created_ms=self.created_ms,
         )
+        outcomes = self.outcomes()
         cell = None
-        if self.outcomes:
+        if outcomes:
             cell = Cell(
                 source=self.source,
                 kind=self.kind,
                 level=self.level,
-                outcomes=self.outcomes,
+                outcomes=outcomes,
                 ended_ms=(self.last_ms,),
             )
         return Candidate(proposal, Project(key=self.project, folder=""), cell, self.place)
@@ -201,12 +224,18 @@ class Offered:
             "level": self.level,
             "size": self.size,
             "created_ms": self.created_ms,
-            "outcomes": "".join(_LETTERS[name] for name in self.outcomes),
+            "counts": dict(self.counts),
+            "newest": "".join(_LETTERS[name] for name in self.newest),
             "last_ms": self.last_ms,
         }
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> Offered:
+        newest = tuple(
+            _OUTCOME_OF[letter] for letter in str(row.get("newest", "")) if letter in _OUTCOME_OF
+        )[:WINDOW]
+        stored = row.get("counts")
+        counts = stored if isinstance(stored, dict) else {}
         return cls(
             proposal=str(row.get("id", "")),
             project=str(row.get("project", "")),
@@ -216,11 +245,13 @@ class Offered:
             level=int(row.get("level", 1)),
             size=str(row.get("size", "small")),
             created_ms=int(row.get("created_ms", 0)),
-            outcomes=tuple(
-                _OUTCOME_OF[letter]
-                for letter in str(row.get("outcomes", ""))
-                if letter in _OUTCOME_OF
-            ),
+            # Never fewer than the window holds: a damaged row still rebuilds a record.
+            counts={
+                name: max(int(counts.get(name, 0)), newest.count(name))
+                for name in record.OUTCOMES
+                if counts.get(name) or name in newest
+            },
+            newest=newest,
             last_ms=int(row.get("last_ms", 0)),
         )
 
@@ -231,6 +262,7 @@ def _goal_row(goal: Goal) -> dict[str, Any]:
         "project": goal.project,
         "kind": goal.kind,
         "subject": goal.subject,
+        "state": goal.state,
         "metric": goal.metric,
         "target": goal.target,
         "span": goal.span,
@@ -244,6 +276,7 @@ class Decision:
 
     n: int
     project: str
+    #: The moment of the choice: the ``now`` the rule read.
     at_ms: int
     run: str
     #: The proposal that was chosen.
@@ -252,10 +285,11 @@ class Decision:
     fields: dict[str, Any] = field(default_factory=dict)
     #: Drawn by lot: every admissible proposal was equally likely.
     lot: bool = False
-    #: How many runs Folio had opened before this one.
-    opened: int = 0
+    #: The seed the rule's lot was given: how many runs Folio had opened before this one;
+    #: ``None`` when it was given none (no lot could be drawn).
+    seeded: int | None = None
     offered: tuple[Offered, ...] = ()
-    #: The open goals of the projects offered: ``{"id", "project", "kind", "subject",
+    #: The open goals the rule was given: ``{"id", "project", "kind", "subject", "state",
     #: "metric", "target", "span", "unit"}``.
     goals: tuple[dict[str, Any], ...] = ()
     #: How the run ended (:func:`ending`); ``""`` until it has.
@@ -267,16 +301,16 @@ class Decision:
 
     @property
     def seed(self) -> int | None:
-        """What a rule that draws a lot seeds it with: :attr:`opened`, the seed Folio's lot
+        """What a rule that draws a lot seeds it with: :attr:`seeded`, the seed Folio's lot
         drew with, so the same lot draws the same again; ``None`` (no lot) when withheld."""
-        return None if self.seedless else self.opened
+        return None if self.seedless else self.seeded
 
     def candidates(self) -> list[Candidate]:
         """What the rule was given, in its order, rebuilt from what was stored."""
         return [offered.candidate() for offered in self.offered]
 
     def open_goals(self) -> list[Goal]:
-        """The goals that were open, rebuilt from what was stored."""
+        """The goals the rule was given, rebuilt from what was stored."""
         return [
             Goal(
                 id=str(row.get("id", "")),
@@ -287,6 +321,7 @@ class Decision:
                 target=int(row.get("target", 0)),
                 span=int(row.get("span", 0)),
                 unit=str(row.get("unit", "")),
+                state=str(row.get("state", "open")),
             )
             for row in self.goals
         ]
@@ -303,9 +338,20 @@ class Decision:
 Rule = Callable[[Decision], str | None]
 
 
+def rechoose(decision: Decision) -> Choice | None:
+    """Folio's own rule as :mod:`.choice` holds it now, given what the decision stored:
+    the candidates in their order, the open goals, the moment and the seed."""
+    return choose(
+        decision.candidates(),
+        goals=decision.open_goals(),
+        now=decision.at_ms,
+        seed=decision.seed,
+    )
+
+
 def current(decision: Decision) -> str | None:
-    """Folio's own rule as :mod:`.choice` holds it now, given what the decision knew."""
-    picked = choose(decision.candidates())
+    """:func:`rechoose` as a :data:`Rule`: the id of the proposal it picks."""
+    picked = rechoose(decision)
     return picked.proposal.id if picked is not None else None
 
 
@@ -393,32 +439,30 @@ class DecisionLog:
         self._ready = True
 
     def record(self, choice: Choice, run: Run) -> Decision | None:
-        """Write down the choice that started ``run``; ``None`` for what the person sealed,
-        which is not Folio's choice."""
+        """Write down the choice that started ``run``, with what the rule read
+        (:attr:`Choice.among`, ``goals``, ``at_ms``, ``seed``); ``None`` for what the person
+        sealed, which is not Folio's choice. One insert, and the project's oldest beyond
+        :data:`KEEP` go."""
         if choice.reason == "sealed":
             return None
         self._table()
-        store = self.store
-        projects = list(dict.fromkeys(candidate.project.key for candidate in choice.among))
-        goals = [_goal_row(goal) for key in projects for goal in store.goals(key, states=("open",))]
         offered = [Offered.of(candidate) for candidate in choice.among]
-        stamp = choice.at_ms or now_ms()
+        goals = [_goal_row(goal) for goal in choice.goals]
         lot = bool(run.data.get("explored"))
-        opened = max(0, store.runs_since(0) - 1)
         project = choice.project.key
         with self._lock:
             cursor = self._conn.execute(
                 "INSERT INTO decisions (project, at_ms, run, proposal, reason, fields, lot,"
-                " opened, offered, goals) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " seed, offered, goals) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     project,
-                    stamp,
+                    choice.at_ms,
                     run.id,
                     choice.proposal.id,
                     choice.reason,
                     json.dumps(choice.fields, sort_keys=True),
                     int(lot),
-                    opened,
+                    choice.seed,
                     json.dumps([item.to_row() for item in offered]),
                     json.dumps(goals),
                 ),
@@ -432,13 +476,13 @@ class DecisionLog:
         return Decision(
             n=int(cursor.lastrowid or 0),
             project=project,
-            at_ms=stamp,
+            at_ms=choice.at_ms,
             run=run.id,
             proposal=choice.proposal.id,
             reason=choice.reason,
             fields=dict(choice.fields),
             lot=lot,
-            opened=opened,
+            seeded=choice.seed,
             offered=tuple(offered),
             goals=tuple(goals),
         )
@@ -478,7 +522,7 @@ class DecisionLog:
             reason=str(row[5]),
             fields=_loads(row[6], {}),
             lot=bool(row[7]),
-            opened=int(row[8]),
+            seeded=None if row[8] is None else int(row[8]),
             offered=tuple(
                 Offered.from_row(item) for item in _loads(row[9], []) if isinstance(item, dict)
             ),

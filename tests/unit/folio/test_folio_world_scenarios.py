@@ -11,14 +11,17 @@ The worlds drive Folio's own code (``tests/folio_world/driver.py``):
 ``dodaios.folio.loop``, ``dodaios.folio.choice``, ``dodaios.folio.record``,
 ``dodaios.folio.capability``, ``dodaios.folio.goals``, ``dodaios.folio.store``,
 ``dodaios.folio.builder``, ``dodaios.folio.checks``, ``dodaios.folio.critic``,
-``dodaios.folio.review`` and ``dodaios.folio.established``; a change to any of
-them selects these tests.
+``dodaios.folio.review``, ``dodaios.folio.established`` and
+``dodaios.folio.decisions``; a change to any of them selects these tests.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
+from dodaios.folio import choice, decisions
 from tests.folio_world import claims, oracles, worlds
 from tests.folio_world.driver import Trace
 
@@ -271,10 +274,12 @@ def test_every_run_removes_its_worktree(name: str) -> None:
 
 
 def test_replaying_the_decision_log_reproduces_every_recorded_choice() -> None:
-    """#2347. Every run Folio chose by itself left one decision with everything it could
-    have chosen, what it knew then and how the run ended, none the person sealed did, and
-    Folio's own rule, replayed on what each decision stored, picks what was picked every
-    time."""
+    """#2347. Every run Folio chose by itself left one decision with everything the rule
+    read (what it could have chosen, the record of each kind of work, the open goals, the
+    moment and the seed of the lot) and how the run ended, none the person sealed did; and
+    Folio's own rule, replayed on what each decision stored, makes the same choice with the
+    same reason every time, given the seed, and picks the same on every decision it did not
+    draw by lot without it."""
     lives, outages = _seeds("busy_life"), _seeds("outage")
     for trace in lives:
         assert any(start.sealed for start in trace.starts), "the person sealed nothing"
@@ -283,6 +288,15 @@ def test_replaying_the_decision_log_reproduces_every_recorded_choice() -> None:
             "no decision offered work of two projects: the place of a project is never read"
         )
         assert sum(1 for d in log if len(d.offered) > 1) >= 100, "too few real alternatives"
+        reasons = {d.reason for d in log}
+        assert {"lot", "goal_level", "goal_source", "losing", "mastered", "order"} <= reasons
+        assert reasons & set(choice.LEARNING_REASONS), "no kind of work still being learned won"
+        assert any(
+            d.lot and decisions.current(replace(d, seedless=True)) != d.proposal for d in log
+        ), "no draw picked what the rule would not: the seed is never needed"
+        assert any(item.settled > decisions.WINDOW for d in log for item in d.offered), (
+            "no kind of work had runs beyond the window: its counts are never read"
+        )
         assert {d.outcome for d in log} >= {"clean", "corrected", "closed", "failed", "declined"}
         # What the world saw Folio know (not what the log says): the cases the log must keep.
         store = claims.store_of(trace)
@@ -295,7 +309,7 @@ def test_replaying_the_decision_log_reproduces_every_recorded_choice() -> None:
         assert any(
             goal.state != "open"
             and 0 < goal.settled_ms < trace.moments[s.step]
-            and goal.project in {homes[p] for p in k.offered}
+            and goal.project in {homes[p] for p, _place in k.offered}
             for s, k in knew
             for goal in goals.values()
         ), "no goal had ended in an offered project: an ended goal could pass for open"
