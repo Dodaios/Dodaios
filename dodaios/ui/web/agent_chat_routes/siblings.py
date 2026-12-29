@@ -158,6 +158,7 @@ async def start_sibling(session_id: str, body: SiblingBody, request: Request) ->
             surface="agent",
             account_id=source.account_id if provider == source.provider else "",
         )
+        await asyncio.to_thread(svc.store.groups.join_group_of, session_id, sibling.session_id)
         sent = await post_message(sibling.session_id, body, request)
     except Exception:  # broad-except: whatever it was goes on up; no agent has seen the thread
         if sibling is not None:

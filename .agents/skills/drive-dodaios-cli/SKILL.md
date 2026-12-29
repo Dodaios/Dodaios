@@ -19,6 +19,10 @@ description: >-
   (`ssh -L 47821:127.0.0.1:47821 <host>`).
 - **Discover:** `dodaios --help`, `dodaios <group> --help`. Every REST route is
   also reachable as `dodaios api <tag> <op>`.
+- **To change the app for the person** (chats, groups, theme, settings), prefer
+  `dodaios actions find <keywords>`, then `dodaios actions run <id> --params -`
+  with JSON on stdin: it follows the person's own permissions. In a coding
+  thread, `this_chat` stands for your chat's id; outside one, add `--yes`.
 - **Read with `--json`** placed before the group (`dodaios --json missions list`)
   and parse that, not the table.
 - **`--dry-run`** prints the exact request and sends nothing.

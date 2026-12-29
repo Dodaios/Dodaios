@@ -54,7 +54,7 @@ const FIRST_SCREEN: readonly RegExp[] = [
   // other read at two at a time for as long as they came.
   /^\/api\/agentic-ide\/(?!git\/)/,
   /^\/api\/team-threads$/,
-  /^\/api\/agent-chat\/(lead|voice-chat|catalog|sessions|attention)(\/focus)?$/,
+  /^\/api\/agent-chat\/(lead|voice-chat|catalog|sessions|thread-groups|attention)(\/focus)?$/,
   /^\/api\/agent-chat\/sessions\/[^/]+$/,
 ];
 

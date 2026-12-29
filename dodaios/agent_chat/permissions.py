@@ -408,6 +408,28 @@ def default_permission(runner: str) -> str:
     return _LADDERS.get(runner, _LADDERS["api"])[1]
 
 
+def configured_default(runner: str, platform: str) -> str:
+    """The mode a new session of this CLI starts in for this person.
+
+    The CLI's own settings file decides (Claude Code ``permissions.defaultMode``,
+    Codex ``sandbox_mode`` with ``approval_policy``); without one, or for a CLI
+    that has no such file, the ladder's default. Reads a file: call it off the
+    event loop.
+    """
+    from dodaios.agent_accounts import default_mode_settings
+
+    settings = default_mode_settings(platform)
+    if runner == "claude-cli" and (mode := settings.get("permissions.defaultMode")):
+        return normalize_permission(runner, str(mode))
+    if runner == "codex-cli":
+        sandbox = settings.get("sandbox_mode")
+        if sandbox == "read-only":
+            return "plan"
+        if sandbox == "danger-full-access" and settings.get("approval_policy") == "never":
+            return "full-access"
+    return default_permission(runner)
+
+
 def permission_ids(runner: str) -> tuple[str, ...]:
     return tuple(m.id for m in permission_modes(runner))
 
@@ -523,6 +545,7 @@ __all__ = [
     "PLAN_MODES",
     "PermissionMode",
     "allows_more",
+    "configured_default",
     "default_permission",
     "is_permission_mode",
     "ladder_key",

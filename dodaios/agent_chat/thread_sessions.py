@@ -212,6 +212,7 @@ def fork_session(
         cloud_branch=source.cloud_branch,
         forked_from=source.session_id,
     )
+    svc.store.groups.join_group_of(source.session_id, copy.session_id)
     _copy_selected_events(svc, selected, copy.session_id, fork=True)
     updates: dict[str, Any] = {
         # Copying historical events rewinds last_message_ms and can inherit
@@ -300,5 +301,6 @@ def handover_session(
         title=title or source.title,
         surface=source.surface,
     )
+    svc.store.groups.join_group_of(source.session_id, copy.session_id)
     _copy_whole_turns(svc, source.session_id, copy.session_id)
     return svc.store.get_session(copy.session_id) or copy

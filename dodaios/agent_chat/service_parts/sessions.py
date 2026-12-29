@@ -270,6 +270,11 @@ class SessionsMixin(_HostBase):
         run = self._running.get(session_id)
         return bool(run and (run.task is None or not run.task.done()))
 
+    def running_turn_id(self, session_id: str) -> str:
+        """The id of the chat's running turn; ``""`` when it is idle or still preparing."""
+        run = self._running.get(session_id)
+        return run.turn_id if run and (run.task is None or not run.task.done()) else ""
+
     def reports_running(self, session_id: str) -> bool:
         """``running`` as the UI reads it: false from the turn's ``turn_finished`` on.
 

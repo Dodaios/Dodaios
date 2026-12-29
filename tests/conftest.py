@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
 import os
 import shlex
 import shutil
+import sqlite3
 import sys
 import tempfile
 from pathlib import Path
@@ -67,6 +69,31 @@ _REPO_DRIFT_BASELINE = _REPO_ROOT / "scripts" / "config-soll.json"  # i18n-allow
 if _REPO_DRIFT_BASELINE.is_file():
     shutil.copyfile(_REPO_DRIFT_BASELINE, _TEST_DRIFT_BASELINE)
 os.environ["JARVIS_DRIFT_BASELINE_FILE"] = str(_TEST_DRIFT_BASELINE)
+
+# Nothing a test writes has to survive a power cut. SQLite and git flush every
+# commit to the disk, which costs Windows 20-30 ms each time: a test that opens
+# the society databases flushes 32 times and spent a second on it. git also
+# starts a maintenance process after each commit. A store that sets its own
+# level still gets it, and so does a repository.
+_sqlite_connect = sqlite3.connect
+
+
+def _connect_without_flushing(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+    conn = _sqlite_connect(*args, **kwargs)
+    # A locked or broken file: the test's own first statement reports that.
+    with contextlib.suppress(sqlite3.Error):
+        sqlite3.Connection.execute(conn, "PRAGMA synchronous=OFF")
+    return conn
+
+
+sqlite3.connect = _connect_without_flushing
+os.environ.update(
+    GIT_CONFIG_COUNT="2",
+    GIT_CONFIG_KEY_0="core.fsync",
+    GIT_CONFIG_VALUE_0="none",
+    GIT_CONFIG_KEY_1="maintenance.auto",
+    GIT_CONFIG_VALUE_1="false",
+)
 
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
@@ -723,17 +750,28 @@ def _seat_health_in_memory():
     seat_health.set_seat_health(seat_health.SeatHealth(None))
 
 
+#: The real waits a fake pane always runs to their end, and what a test gets instead.
+_PANE_WAITS = {
+    "COLD_START_SETTLE_S": 0.0,
+    "COLD_START_HOLD_MAX_S": 0.0,
+    "_FIRST_PROMPT_COMPOSER_WAIT_S": 0.05,
+    "_ARRIVAL_POLL_S": 0.01,
+    "_ARRIVAL_WINDOW_S": 0.05,
+    "_LATE_ARRIVAL_WINDOW_S": 0.05,
+    "_SUBMIT_POLL_S": 0.01,
+}
+
+
 @pytest.fixture(autouse=True)
 def _short_pane_delivery_waits(monkeypatch):  # noqa: ANN001
-    """Fake panes never paint a composer, so the real first-prompt and
-    late-arrival windows (tens of seconds) would only slow every send test.
-    Tests that exercise those windows set their own values."""
-    import sys
-
+    """Fake panes never paint a composer, so every wait for one (a cold-start
+    slot, the first prompt, its arrival) would only slow the test down: seven
+    attached panes slept 45 s. Tests that exercise those waits set their own
+    values."""
     session = sys.modules.get("dodaios.agentic_ide.session")
     if session is not None:
-        monkeypatch.setattr(session, "_FIRST_PROMPT_COMPOSER_WAIT_S", 0.05, raising=False)
-        monkeypatch.setattr(session, "_LATE_ARRIVAL_WINDOW_S", 0.05, raising=False)
+        for name, seconds in _PANE_WAITS.items():
+            monkeypatch.setattr(session, name, seconds)
 
 
 @pytest.fixture(autouse=True)

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness, model_lists
+from dodaios.agent_chat import app_tools, dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import CatalogCache, catalog_key
 from dodaios.agent_chat.effort import (
@@ -226,7 +226,7 @@ def plan_codex(
     argv += ["--skip-git-repo-check"]
     # Jarvis' own tools over streamable-HTTP MCP, mounted for this run only —
     # the person's ~/.codex/config.toml is never touched.
-    argv += dodaios_harness.codex_config_args(identity.session_id if identity else None)
+    argv += dodaios_harness.codex_config_args(app_tools.session_for(identity))
     if identity is not None:
         argv += codex_identity_args()
     # The TUI's presets, spelled out for ``exec`` (codex 0.149): Read only /
