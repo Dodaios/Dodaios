@@ -520,7 +520,12 @@ async def get_lead_triggers() -> dict[str, Any]:
     return await _r._trigger_view()
 
 
-@router.put("/lead/triggers", summary="Set the accept mode, source rules and policies")
+@router.put(
+    "/lead/triggers",
+    summary="Set the accept mode, source rules and policies",
+    # The accept mode decides what the assistant does without being asked.
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 async def put_lead_triggers(body: dict[str, Any]) -> dict[str, Any]:
     from dodaios.lead_triggers import TriggerSettings
 

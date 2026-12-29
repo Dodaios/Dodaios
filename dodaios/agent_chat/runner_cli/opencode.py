@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness, model_lists
+from dodaios.agent_chat import app_tools, dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import catalog_key
 from dodaios.agent_chat.events import make_event
@@ -163,9 +163,9 @@ def plan_opencode(
     else:
         argv += ["--", _argv_prompt(argv, prompt)]
     env = _rc._registry_env("opencode", _rc._account_env("opencode"))
-    if identity is not None and not _REMOTE_PLANNING.get():
+    if (chat := app_tools.session_for(identity)) and not _REMOTE_PLANNING.get():
         env = dodaios_harness.apply_env(env)
-        env = dodaios_harness.apply_opencode_mcp_env(env, identity.session_id)
+        env = dodaios_harness.apply_opencode_mcp_env(env, chat)
     env = dodaios_harness.apply_opencode_thread_env(env)
     return CliPlan(argv, env, None, "opencode", resume)
 

@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import { Copy, Folder, FolderOpen, Globe, Loader2, Pencil, Pin, PinOff, Play, SquareCode, SquarePen, SquareTerminal, Trash2 } from "lucide-react";
+import { Copy, Folder, FolderOpen, Globe, Layers, Loader2, Pencil, Pin, PinOff, Play, SquareCode, SquarePen, SquareTerminal, Trash2 } from "lucide-react";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import type { ProjectLaunchers } from "@/lib/chatLibraryApi";
@@ -20,6 +20,8 @@ import { TeamThreadIcon } from "./ThreadStartIcons";
 export interface ProjectMenuActions {
   newThread: (project: IdeProject) => void;
   newTeam: (project: IdeProject) => void;
+  /** Names a new, empty chat group in the project's list. */
+  newGroup: (project: IdeProject) => void;
   /** A workspace of terminals in the project: it then stands under "Terminals". */
   newWorkspace: (project: IdeProject) => void;
   openIn: (project: IdeProject, target: string, label: string) => void | Promise<void>;
@@ -133,6 +135,8 @@ export function ProjectMenu({ anchor, point, project, threads, busy, actions, on
             onSelect={run(() => actions.newThread(project))} />
           <ThreadMenuItem icon={<TeamThreadIcon className="h-3.5 w-3.5" />} label={t("team_threads.new")}
             onSelect={run(() => actions.newTeam(project))} />
+          <ThreadMenuItem icon={<Layers className="h-3.5 w-3.5" strokeWidth={1.75} />} label={t("ide_threads.groups.new")}
+            onSelect={run(() => actions.newGroup(project))} />
           <ThreadMenuItem icon={<SquareTerminal className="h-3.5 w-3.5" strokeWidth={1.75} />} label={t("ide_projects.new_terminal_workspace")}
             onSelect={run(() => actions.newWorkspace(project))} />
           {scripts && scripts.actions.length > 0 && (
