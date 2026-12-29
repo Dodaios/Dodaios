@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectConnectDialog } from "./ProjectConnectDialog";
 
-const git = vi.hoisted(() => ({ startProject: vi.fn(), cloneGitHubRepo: vi.fn() }));
+const git = vi.hoisted(() => ({ startProject: vi.fn(), cloneGitHubRepo: vi.fn(), openPlayground: vi.fn() }));
 vi.mock("@/lib/gitApi", async (original) => ({ ...await original<typeof import("@/lib/gitApi")>(), ...git }));
 
 const api = vi.hoisted(() => ({
@@ -50,13 +50,13 @@ describe("ProjectConnectDialog", () => {
     render(<ProjectConnectDialog onClose={vi.fn()} onConnect={vi.fn()} />);
     const search = screen.getByRole("combobox");
     expect(document.activeElement).toBe(search);
-    expect(screen.getAllByRole("option")).toHaveLength(4);
+    expect(screen.getAllByRole("option")).toHaveLength(5);
     fireEvent.change(search, { target: { value: "GitHub" } });
     await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
     fireEvent.keyDown(search, { key: "Enter" });
     const input = await screen.findByRole("textbox", { name: "GitHub repository" });
     fireEvent.keyDown(input, { key: "Backspace" });
-    expect(screen.getAllByRole("option")).toHaveLength(4);
+    expect(screen.getAllByRole("option")).toHaveLength(5);
   });
 
   it.each([
@@ -203,5 +203,35 @@ describe("ProjectConnectDialog", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
     await waitFor(() => expect(onConnect).toHaveBeenCalledWith("/code/notes", undefined));
+  });
+
+  it("opens the safe playground repo in one click and retries connect without re-preparing", async () => {
+    const starter = "Find why `test_pricing.py` fails, fix the bug in `pricing.py`, re-run `python -m unittest`, and summarize the diff.";
+    git.openPlayground.mockResolvedValue({
+      folder: "/data/playground",
+      name: "Dodaios Playground",
+      starter_prompt: starter,
+    });
+    const onConnect = vi.fn().mockRejectedValueOnce(new Error("Retry connect")).mockResolvedValue(undefined);
+    render(<ProjectConnectDialog onClose={vi.fn()} onConnect={onConnect} />);
+    fireEvent.click(screen.getByText("Playground repo (safe demo)"));
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Retry connect");
+    expect(git.openPlayground).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText("Playground repo (safe demo)"));
+    await waitFor(() => expect(onConnect).toHaveBeenCalledTimes(2));
+    expect(onConnect).toHaveBeenCalledWith("/data/playground", "Dodaios Playground", starter);
+    expect(git.openPlayground).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an error alert when preparing the playground repository fails", async () => {
+    git.openPlayground.mockRejectedValue(new Error("Git is not installed."));
+    const onConnect = vi.fn();
+    render(<ProjectConnectDialog onClose={vi.fn()} onConnect={onConnect} />);
+    fireEvent.click(screen.getByText("Playground repo (safe demo)"));
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      "Could not prepare the playground repository. Check that Git is installed and try again.",
+    );
+    expect(onConnect).not.toHaveBeenCalled();
   });
 });

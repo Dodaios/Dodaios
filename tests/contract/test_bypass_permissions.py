@@ -31,30 +31,67 @@ def test_example_config_and_fresh_config_share_the_bypass_default():
 @pytest.mark.parametrize(
     ("runner", "mode"),
     [
-        ("claude-cli", "bypassPermissions"), ("glm-cli", "bypassPermissions"),
-        ("codex-cli", "full-access"), ("agy-cli", "skip-permissions"),
-        ("grok-cli", "bypassPermissions"), ("opencode-cli", "auto"),
-        ("kimi-cli", "auto"), ("dsh-cli", "auto"), ("cursor-cli", "auto"),
-        ("devin-cli", "bypass"), ("api", "auto"), ("jarvis", "bypass"), ("society", "bypass"),
+        ("claude-cli", "default"), ("glm-cli", "default"),
+        ("codex-cli", "auto"), ("agy-cli", "accept-edits"),
+        ("grok-cli", "default"), ("opencode-cli", "default"),
+        ("kimi-cli", "auto"), ("dsh-cli", "auto"), ("custom-cli", "auto"),
+        ("cursor-cli", "ask"), ("devin-cli", "accept-edits"),
+        ("api", "ask"), ("jarvis", "ask"), ("society", "bypass"),
     ],
 )
-def test_every_chat_runner_defaults_to_autonomous_execution(runner, mode):
+def test_every_chat_runner_defaults_to_safe_mode(runner, mode):
     assert default_permission(runner) == mode
 
 
+_BYPASS_FLAGS = frozenset({
+    "bypassPermissions",
+    "--dangerously-bypass-approvals-and-sandbox",
+    "--dangerously-skip-permissions",
+    "--force",
+    "--auto",
+    "dangerous",
+})
+
+
 @pytest.mark.parametrize(
-    ("agent", "flag"),
+    ("agent", "expected_mode", "expected_args"),
     [
-        ("claude", "bypassPermissions"), ("codex", "--dangerously-bypass-approvals-and-sandbox"),
-        ("antigravity", "--dangerously-skip-permissions"), ("grok-build", "bypassPermissions"),
-        ("glm", "bypassPermissions"),
-        ("opencode", "--auto"), ("kimi", "--auto"), ("cursor", "--force"),
-        ("devin", "dangerous"),
+        ("claude", "default", ("--permission-mode", "default")),
+        ("codex", "auto", ("--sandbox", "workspace-write")),
+        ("antigravity", "accept-edits", ("--mode", "accept-edits")),
+        ("grok-build", "default", ("--permission-mode", "default")),
+        ("glm", "default", ("--permission-mode", "default")),
+        ("cursor", "ask", ("--mode", "ask")),
+        ("opencode", "", ()),
+        ("kimi", "", ()),
+        ("devin", "", ()),
     ],
 )
-def test_native_pane_launches_apply_the_default_without_a_ui_pick(agent, flag):
-    assert launch_picks.default_permission(agent)
-    assert flag in launch_picks.launch_argv(agent)
+def test_native_pane_launches_apply_safe_defaults_without_a_ui_pick(
+    agent, expected_mode, expected_args
+):
+    assert launch_picks.default_permission(agent) == expected_mode
+    argv = launch_picks.launch_argv(agent)
+    assert argv == expected_args
+    assert not (_BYPASS_FLAGS & set(argv))
+
+
+@pytest.mark.parametrize(
+    ("agent", "mode", "flag"),
+    [
+        ("claude", "bypassPermissions", "bypassPermissions"),
+        ("codex", "full-access", "--dangerously-bypass-approvals-and-sandbox"),
+        ("antigravity", "skip-permissions", "--dangerously-skip-permissions"),
+        ("grok-build", "bypassPermissions", "bypassPermissions"),
+        ("glm", "bypassPermissions", "bypassPermissions"),
+        ("opencode", "auto", "--auto"),
+        ("kimi", "auto", "--auto"),
+        ("cursor", "auto", "--force"),
+        ("devin", "bypass", "dangerous"),
+    ],
+)
+def test_native_pane_launches_honor_explicit_bypass_selection(agent, mode, flag):
+    assert flag in launch_picks.launch_argv(agent, permission_mode=mode)
 
 
 @pytest.mark.parametrize("creation", ["manual", "delegated", "template"])

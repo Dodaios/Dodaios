@@ -122,6 +122,8 @@ def test_unrelated_python_change_leaves_the_updater_lane_off():
         "tests/unit/ci/test_macos_desktop_permission_step.py",
         "tests/unit/ui/web/test_permissions_routes.py",
         "tests/unit/trigger/test_quartz_backend.py",
+        "dodaios/plugins/wake/macos_output.py",
+        "tests/unit/plugins/wake/test_macos_output.py",
         # The windows spelling of a path must classify the same way.
         "dodaios\\core\\macos_privacy_strings.py",
     ],
@@ -149,12 +151,16 @@ def test_unrelated_paths_leave_the_macos_lane_off(path):
 
 def test_the_macos_lane_gate_names_the_new_paths_it_adds_to_the_prefix_tables():
     """Guard the data, not just the outcome: a refactor must not drop an entry."""
-    assert {"packaging/dodaios.spec", "dodaios/core/macos_privacy_strings.py"} <= classify_changes._MACOS_FILES
+    assert {
+        "packaging/dodaios.spec",
+        "dodaios/core/macos_privacy_strings.py",
+    } <= classify_changes._MACOS_FILES
     assert "dodaios/ui/web/permissions_routes.py" in classify_changes._MACOS_FILES
     assert {
         "dodaios/plugins/tool/screen_snapshot.py",
         "dodaios/plugins/tool/type_text.py",
         "dodaios/plugins/tool/verify_localhost.py",
+        "dodaios/plugins/wake/macos_output.py",
         "dodaios/speech/diagnose.py",
         "dodaios/ui/web/screen_context_routes.py",
         "dodaios/cli_ctl/commands/permissions.py",
@@ -166,8 +172,12 @@ def test_the_macos_lane_gate_names_the_new_paths_it_adds_to_the_prefix_tables():
         "dodaios/screen_context/",
         "dodaios/dictation/",
         "dodaios/appshot/",
+        "tests/unit/plugins/wake/test_macos_output.py",
     } <= set(
         classify_changes._MACOS_PREFIXES
+    )
+    assert "tests/unit/plugins/wake/test_macos_output.py" in select_tests.mac_focus(
+        ["tests/unit/plugins/wake/test_macos_output.py", "tests/unit/other/test_x.py"]
     )
 
 

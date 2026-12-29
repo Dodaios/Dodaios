@@ -41,7 +41,7 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, TypeAlias
+from typing import Any, BinaryIO, TypeAlias
 
 from loguru import logger
 
@@ -377,6 +377,64 @@ def dereference(reference: str) -> str:
     return value.strip().replace("\\", "/")
 
 
+def bring_along(folder: str | Path, attachments: list[dict[str, Any]]) -> None:
+    """Give a worktree the attached files that lie in the checkout they were attached in.
+
+    A new thread's files are attached while its composer still points at the
+    project's folder; its worktree is made when the message is sent, without
+    them. ``POST /attachments`` notes that folder with each file, and only there
+    is it looked for: another checkout can hold another file of the same name.
+    Both folders have to be connected and of one repository. Raises
+    :class:`DropError` when a file cannot be copied. Blocking (git and disk).
+    """
+    from dodaios.agent_chat.handoff_workspace import same_repository
+    from dodaios.agentic_ide.thread_folders import allowed_thread_folder
+
+    here = allowed_thread_folder(folder)
+    for item in attachments:
+        path = Path(dereference(str(item.get("reference") or "")))
+        source = str(item.get("folder") or "")
+        if here is None or not source or not path.parts or path.is_absolute() or ".." in path.parts:
+            continue
+        there = allowed_thread_folder(source)
+        if there is None or there == here or (here / path).exists() or not (there / path).is_file():
+            continue
+        if same_repository(str(here), str(there)):
+            _copy_inside(there, here, path)
+
+
+def _copy_inside(there: Path, here: Path, path: Path) -> None:
+    """Copy ``there / path`` to ``here / path``; no link leads the read or the write outside."""
+    target = here / path
+    if not target.resolve().is_relative_to(here):
+        raise DropError(f"{path.name} would land outside the thread's folder.")
+    try:
+        if path.as_posix().startswith(f"{DROP_DIRNAME}/"):
+            drop_dir(here)  # hides itself from git
+        with (there / path).open("rb") as opened:
+            # Asked of the open file: the name could lead elsewhere a moment later.
+            real = (there / path).resolve()
+            if not real.is_relative_to(there) or not os.path.samestat(
+                os.fstat(opened.fileno()), real.stat()
+            ):
+                raise DropError(f"{path.name} lies outside the folder it was attached in.")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _ensure_room(target.parent, os.fstat(opened.fileno()).st_size)
+            try:
+                copy = target.open("xb")
+            except FileExistsError:
+                logger.debug("Agentic IDE: {} appeared in the worktree meanwhile", path.name)
+                return
+            try:
+                with copy:
+                    shutil.copyfileobj(opened, copy, _COPY_CHUNK)
+            except OSError:
+                target.unlink(missing_ok=True)  # half a file is worse than none
+                raise
+    except OSError as exc:
+        raise DropError(f"Could not copy {path.name} into the new worktree: {exc}") from exc
+
+
 def within_workspace(path: str, workspace: str | Path) -> str | None:
     """``path`` as a workspace-relative posix path, or ``None`` if it is outside.
 
@@ -398,6 +456,7 @@ def within_workspace(path: str, workspace: str | Path) -> str | None:
 __all__ = [
     "DROP_DIRNAME",
     "KEEP_SECONDS",
+    "bring_along",
     "DISK_RESERVE_BYTES",
     "MIN_DISK_RESERVE_BYTES",
     "MAX_ANALYSIS_BYTES",

@@ -874,9 +874,6 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
       <ComposerTypeahead
         anchorRef={cardRef}
         open={typeahead.open && !commands.open}
-        // A coding thread's list is the CLI's own, flat like the CLI shows it;
-        // the assistant's and the agents' lists keep their headings.
-        grouped={surface === "jarvis" || surface === "society"}
         trigger={typeahead.token?.trigger ?? null}
         items={typeahead.items}
         loading={typeahead.loading}

@@ -8,7 +8,7 @@ order: 4
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [safety, approvals, risk-tiers, permissions, computer-use, automation]
@@ -34,39 +34,63 @@ assign a different level to a read action than to a write action.
 |---|---|---|
 | **Safe** | The call runs without asking first; captured action records identify it as safe | Safe means low-friction, not private, reversible, or guaranteed to succeed |
 | **Monitor** | The call runs without asking first; captured action records identify it for review | Monitor is an audit level, not a preview or pause |
-| **Ask** | The exact call pauses until an approval path answers; no answer normally becomes a denial after about 60 seconds | Review the destination and arguments before approving |
+| **Ask** | The exact call pauses until you answer, unless the permission mode in use lets it run; no answer becomes a denial after 10 minutes on a chat card and after about 60 seconds elsewhere | Review the destination and arguments before approving |
 | **Block** | The call is refused before the tool runs | Approval cannot override a block |
 
-Dodaios checks the proposed tool and arguments in this order: deny rule, allow
-rule, then the tool's own level. It then runs, pauses, or blocks the call.
+Dodaios checks the proposed tool and arguments in this order: deny rule and
+dark-web addresses, allow rule, then the tool's own level. It then runs,
+pauses, or blocks the call.
 
 A matching deny rule always wins. A matching allow rule is standing authority:
 it changes the matching call to **safe**, even when the tool would normally
-ask. It also skips the voice plausibility check. Keep allow patterns narrow;
-a broad wildcard can silently remove confirmation from many different
-arguments. The current app has no dedicated screen for reviewing these
-advanced allow and deny rules.
+ask. It never covers moving money, passwords and keys, deleting for good, a
+first message to someone new, or a command that erases a disk or your home
+folder. Keep allow patterns narrow; a broad wildcard can silently remove
+confirmation from many different arguments. The app has no screen for these
+advanced allow and deny patterns; rules you create with **Always allow** on an
+approval card are listed under **Settings > Trust and privacy > Without
+asking**, each with **Revoke**.
 
 For voice requests, Dodaios also checks whether the transcript and wake timing
-look plausible. Uncertainty is logged for monitored calls. Ask-level calls
-still require confirmation. This check does not turn a monitored action into
-an approval prompt.
+look plausible. Uncertainty is only logged; it never adds an approval prompt.
 
 ## Bypass Permissions in a Chat
 
 A chat's permission pill sets how much the assistant may do without asking.
-**Bypass permissions** (on a coding agent: its top rung, such as Claude Code's
-Bypass permissions or Codex's Full access) means nothing asks: every tool call
-runs, including a first email to a new recipient, a payment, a credential, a
-delete with no undo, and an agent's own "always ask" rules. Only a **block**
-still stops a call, and the outbound check still refuses an email that carries
-something that looks like a secret.
+A new chat starts in **Ask before acting**; up to version 7.4.0 it started in
+**Bypass permissions**, and an existing chat keeps its mode. Bypass runs tool calls
+without a card, including deleting for good and messages to people you have
+written to before. In the assistant's chat a few actions still ask even then:
 
-In **Ask before acting**, **Auto-accept edits** and **Always ask**, a
-consequential call shows an approval card in the chat: the app's logo, the
-action in plain words ("Send this email?"), exactly what will be sent or run,
-and Allow once, Always allow and Deny. Money, credentials, deleting for good
-and the first message to someone always ask in these modes.
+- moving money, typing payment details, closing an account, or granting an app
+  access to an account;
+- reading stored passwords or keys with a command, and commands that erase a
+  disk or your home folder;
+- the first message to someone new;
+- admin operations, marketplace installs, and adding or enabling an MCP server.
+
+A **block** always stops a call, and the outbound check still refuses an email
+that seems to carry a secret. On a coding agent the top
+rung, such as Claude Code's Bypass permissions or Codex's Full access, is that
+tool's own mode: its built-in edits and commands run without asking. Coding
+threads your assistant opens start there; you can lower it in the thread.
+
+In **Ask before acting** and **Auto-accept edits**, a consequential call shows
+an approval card in the chat: the app's logo, the action in plain words ("Send
+this email?"), exactly what will be sent or run, and **Allow once**, **Always
+allow** and **Deny**. Money, credentials, deleting for good and the first
+message to someone always ask in these modes. **Plan** reads and plans but
+changes nothing.
+
+### Set the Default for Other Work
+
+Voice, scheduled work, and missions have no permission pill. Open
+**Settings > Trust and privacy > Without asking** and choose the mode for
+**App actions** under **Permission modes**: **Bypass**, the default, or
+**Ask**. Here, money, credentials, deleting for good, and a first message to
+someone need a clear yes even in Bypass, unless you asked for exactly that
+action by name. Admin operations always do. **Confirm reversible changes too**
+adds mail, calendar, and Drive changes in **Ask**.
 
 ## Review an Approval
 
@@ -88,10 +112,9 @@ confident decision. Deny the call when the preview is incomplete or unclear.
 
 ### Voice Calls
 
-For an ask-level conversational action, Dodaios asks a short yes-or-no question
-instead of waiting silently for the desktop UI. A clear **yes** runs the
-stored action once. A clear **no** drops it. Give a clear no or close the call
-when you change your mind.
+When a voice action needs your approval, Dodaios asks a short yes-or-no
+question instead of waiting silently for the desktop UI. A clear **yes** runs
+the stored action once. A clear **no** drops it.
 
 A call has no visible countdown for a pending action. It keeps the action until
 you clearly answer or close the call; changing the subject is not a reliable
@@ -104,21 +127,19 @@ A connected tool used by a Dodaios-Agent remains owned by the supervisor. The
 worker receives a short-lived grant for selected tools, not the saved
 credential or a reusable approval. Recursive mission tools, Skill execution,
 secret and configuration tools, host shells, and live desktop controls are not
-included in that grant. An ask-level call can pause with the tool name, worker,
-risk level, reason, a redacted argument preview, and an expiry time. The
-detailed approval panel requires a second click before **Approve and run**;
-**Deny** is immediate.
+included in that grant. A call that needs a person can pause with the tool
+name, worker, risk level, reason, a redacted argument preview, and an expiry
+time.
 
-In the app and spoken updates, the worker name follows your configured wake
-word, such as **Nova-Agent**. With no configured name, the fallback is
+In the app and spoken updates, the worker name follows your assistant's name,
+such as **Nova-Agent**. With no configured name, the fallback is
 **Assistant-Agent**. This page uses **Dodaios-Agent** for the internal system.
 
 > [!warning]
-> The detailed Missions view and its **Approvals** tab exist in the current
-> frontend, but the main desktop navigation does not expose that view. A global
-> toast can report a pending mission call, but the toast has no decision button.
-> Use the supported CLI path below or let the request expire. Do not broaden an
-> allow rule just to make the mission continue.
+> The app has no screen for deciding a paused mission call. A toast can report
+> one, but it has no decision button. Use the CLI commands below or let the
+> request expire. Do not broaden an allow rule just to make the mission
+> continue.
 
 Replace the uppercase placeholders with the identifiers shown by the toast or
 the first command:
@@ -132,13 +153,9 @@ dodaios missions approve-tool MISSION_ID TRACE_ID --yes
 The list command shows only live requests. A decision removes that request; a
 wrong mission, unknown trace, or expired request is rejected as not found. The
 approve command requires `--yes` because the CLI marks it as dangerous. These
-commands use the same mission approval API as the hidden panel and resume only
-the matching call. A direct API client does not add the CLI's `--yes` gate, so
-it must apply its own deliberate confirmation before calling the approve route.
-
-Standard text chat also has no general foreground approval panel today. An
-ask-level action started there can wait and then be denied. Use voice for a
-supported yes-or-no flow, or take the action yourself after reviewing it.
+commands use the mission approval API and resume only the matching call. A
+direct API client does not add the CLI's `--yes` gate, so it must apply its own
+deliberate confirmation before calling the approve route.
 
 ## Know What Approval Does Not Cover
 
@@ -164,13 +181,17 @@ Automation changes when you can be present to answer.
 
 ### Tasks
 
-When you create an agent task, a plugin grant set to **Write** or **Full** is
-pre-authorization for that plugin during the task's own run. Matching ask-level
-calls can be approved automatically without waking you. A **Read** grant does
-not provide that standing approval. Treat Write and Full as durable authority
-and review the prompt, schedule, and grants together before creating the task.
-The current task view cannot edit an existing grant; cancel and recreate the
-task when you need narrower access.
+A routine of your assistant runs in its own chat with that assistant's current
+instructions and permission mode. Creating a routine never adds a permission.
+
+A task created through the CLI or the API can carry plugin grants. A grant set
+to `write` or `full` is pre-authorization for that plugin during the task's own
+run: matching ask-level calls are approved automatically without waking you. A
+`read` grant does not provide that standing approval, and no grant covers
+money, credentials, deleting for good, or a first message to someone. Treat
+write and full as durable authority and review the prompt, schedule, and grants
+together before creating the task. To narrow a grant, cancel the task and
+create it again.
 
 Cancelling a task prevents later scheduled work, but it is a soft cancel. It
 does not reliably interrupt a Computer Use loop that is already controlling
@@ -210,11 +231,13 @@ checks provide additional boundaries. Login, password, two-factor, CAPTCHA,
 and operating-system elevation screens require human handoff rather than secret
 entry by Dodaios. You should still watch the run and avoid sensitive screens.
 
-To stop a running mission from **Outputs**, hold the stop control until its
-ring completes. For a live voice or Computer Use turn, use the app's hang-up
-control. If desktop control continues or the UI is unresponsive, close Dodaios.
-Stopping prevents later steps; it cannot reverse a click, message, command, or
-upload that already completed.
+To stop a running mission, open it under **Nodes** and keep **Hold to abort**
+pressed until its ring completes. For a live voice or Computer Use turn, use
+the app's hang-up control. If you talk to Dodaios through a connected chat
+channel such as Telegram, a message that says only `stop` halts all work, and
+`resume` lets it continue. If desktop control continues or the UI is
+unresponsive, close Dodaios. Stopping prevents later steps; it cannot reverse
+a click, message, command, or upload that already completed.
 
 ## How It Fits Together
 
@@ -232,10 +255,10 @@ A successful action normally passes several independent boundaries:
    the exact call runs, waits, or stops.
 5. **Execution:** the computer or remote service accepts the request and may
    apply its own prompts, limits, charges, and policies.
-6. **Review:** captured action events and results can appear in Sessions, the
-   Run Inspector, a task timeline, or mission history. These views show what
-   their active recorder received; they are not a complete, immutable audit log
-   and they cannot undo an action.
+6. **Review:** every tool action appears under **Settings > Trust and
+   privacy > Activity log** with who started it, how it was approved, and how
+   it ended. The log is read-only and can be exported as CSV or JSON; it cannot
+   undo an action.
 
 This is why a fully connected email account can still produce a denied send,
 and why an approved desktop action can still fail when the operating system
@@ -246,8 +269,8 @@ blocks input.
 Use harmless checks rather than creating a real side effect:
 
 1. Start a normal voice session and ask your assistant to perform a simple web search.
-   Open **Run Inspector** and check that the captured tool call has a low risk
-   level and a result.
+   Open **Settings > Trust and privacy > Activity log** and check that the call
+   is listed with **Automatic (by risk level)** and **Done**.
 2. Ask Computer Use to open a calculator. Expect it to run as monitored work,
    not to request approval for every step. Watch the desktop and use hang-up or
    the stop control if it leaves the requested task.
@@ -255,24 +278,19 @@ Use harmless checks rather than creating a real side effect:
    question and answer **no**. Confirm that no message, call, or other external
    effect occurred. Do not create a real send or purchase merely to test this
    page.
-4. If you maintain a scheduled task, expand its card and inspect the saved
-   **Spec**. Confirm that every Write or Full grant is intentional and that
-   read-only tasks use Read. Cancel and recreate the task if a grant is too
+4. If you maintain a scheduled task, inspect it with `dodaios tasks get
+   TASK_ID`. Confirm that every `write` or `full` grant is intentional and that
+   read-only tasks use `read`. Cancel and recreate the task if a grant is too
    broad.
-
-The Run Inspector may show a risk level, who approved a call, its duration,
-and its outcome when those events were captured. Some automatic and spoken
-decisions do not currently produce a separate approval row, so a blank
-approval field is not proof that no standing rule applied.
 
 ## Troubleshooting
 
 | What you see | What it usually means | What to do |
 |---|---|---|
-| An action ran without asking | It was safe or monitor, a standing allow rule matched, or the connection inherited the monitor default | Review the Run Inspector, external account scopes, and any advanced allow rules |
-| Text chat waits and then reports a denial | The call was ask-level, but text chat has no general approval control | Retry through voice when appropriate, or perform the action yourself |
-| A mission toast says approval is needed, but no Approvals screen is visible | The detailed Missions view is not reachable from the current main navigation | Use `dodaios missions tool-approvals MISSION_ID`, then deny it or approve the exact trace with `--yes`; otherwise let it expire |
-| A task sent or posted without asking | Its Write or Full plugin grant pre-authorized matching work | Cancel the task, then recreate it with Read or no plugin grant |
+| An action ran without asking | The chat or **App actions** is on Bypass, the call was safe or monitor, or a standing allow rule matched | Check the **Activity log** and the rules under **Settings > Trust and privacy**, then choose a stricter mode |
+| An approval card shows **Expired** | Nobody answered in time, and nothing ran | Ask again, then answer the new card |
+| A mission toast says approval is needed, but no approval screen is visible | The app has no screen for mission approvals | Use `dodaios missions tool-approvals MISSION_ID`, then deny it or approve the exact trace with `--yes`; otherwise let it expire |
+| A task sent or posted without asking | Its `write` or `full` plugin grant pre-authorized matching work | Cancel the task, then recreate it with `read` or no plugin grant |
 | Computer Use starts immediately | Its outer tool and most desktop steps are monitored or safe | Watch the run; use hang-up or stop when it leaves the requested scope |
 | Approval expired before you decided | The paused call reached its decision timeout | Recheck the target and start a fresh request; never approve a stale description from memory |
 | Approval succeeded, but the action failed | A permission, credential, account scope, network, service limit, or target state blocked execution | Fix the failing boundary; approval is not a success guarantee |

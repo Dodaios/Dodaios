@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
-# Personal Jarvis - DEV INSTANCE launcher (macOS + Linux). Parity twin of run-dev.bat.
+# Dodaios - DEV INSTANCE launcher (macOS + Linux). Parity twin of run-dev.bat.
 #
 # Starts a SECOND desktop app beside the regular one, from this same checkout:
-# "Personal Jarvis Dev" - own data dir (data-dev/), own ports (+100), DEV-badged
+# "Dodaios Dev" - own data dir (data-dev/), own ports (+100), DEV-badged
 # icon, no wake word / global hotkeys / chat channels / autostart (those stay
 # with the regular app). Restart it as often as you like; the regular app and
 # the coding sessions inside it are never touched.

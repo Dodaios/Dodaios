@@ -1,5 +1,10 @@
 # Dodaios Board — Federation Protocol v1
 
+> **Not in use.** The reference backend (`board-backend/`) left this repository in
+> December 2026 (#2445), and the app no longer has the pairing and feed routes. No
+> current Dodaios speaks this protocol; the page is the record of the wire format.
+> `tools/board_pentest.py` and `board-backend/tests/`, named below, are gone too.
+
 > Wire-format specification for alternative backend implementations.
 > If you rewrite the backend in Go, Rust, or Elixir and want to federate
 > with existing Dodaios Boards, this is your RFC.

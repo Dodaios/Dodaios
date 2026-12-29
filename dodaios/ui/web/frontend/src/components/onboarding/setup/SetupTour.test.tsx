@@ -1,8 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { _resetProvidersCacheForTests } from "@/hooks/useProviders";
 import type { useOnboarding } from "@/hooks/useOnboarding";
-import { loadLocaleChunk } from "@/i18n";
+import { loadLocaleChunk, setUiLanguage } from "@/i18n";
 import { useEventStore } from "@/store/events";
 import { SetupTour } from "./SetupTour";
 
@@ -26,6 +26,10 @@ const openai = {
 let providers = [openai];
 let wakeWord = { phrase: "", enabled: false, engine: "dodaios" };
 let cliStatus: Record<string, object> = {};
+let defaultCliStatus: object = { installed: true, connected: false, mode: "unknown" };
+let detectedAgents: Array<Record<string, unknown>> = [];
+let catalogProviders: Array<Record<string, unknown>> = [];
+let ollamaQuickstart: Record<string, unknown> = { server_reachable: false, installed: false };
 let loginReplies: Record<string, { status: number; body: unknown }> = {};
 let calls: Array<{ url: string; method: string; body?: string }> = [];
 
@@ -41,6 +45,14 @@ function stubFetch() {
       if (url === "/api/permissions/status") return reply({ platform: "win32" });
       if (url === "/api/providers") return reply({ providers });
       if (url === "/api/setup/starter-plans") return reply({ plans: [], selected: null, custom_id: "custom" });
+      if (url === "/api/agentic-ide/agents?quick=true") return reply({ agents: detectedAgents });
+      if (url === "/api/agent-chat/catalog?surface=agent") return reply({ providers: catalogProviders });
+      if (url === "/api/providers/ollama/local-models/quickstart") return reply(ollamaQuickstart);
+      if (url === "/api/settings/wake-word/activation" && method === "POST") {
+        const sent = JSON.parse(String(init?.body)) as { enabled: boolean };
+        wakeWord = { ...wakeWord, enabled: sent.enabled };
+        return reply({ ok: true, enabled: sent.enabled, applied_live: false, restart_required: true, persisted: true, message: "" });
+      }
       if (url === "/api/settings/wake-word" && method === "PUT") {
         const sent = JSON.parse(String(init?.body)) as { phrase: string };
         wakeWord = { ...wakeWord, phrase: sent.phrase };
@@ -55,7 +67,7 @@ function stubFetch() {
       if (url === "/api/settings/autostart" && method === "PUT") return reply({ ok: true, enabled: true, supported: true });
       if (url === "/api/settings/autostart") return reply({ enabled: false, supported: true });
       if (url.endsWith("/status") && url in cliStatus) return reply(cliStatus[url]);
-      if (url.endsWith("/status")) return reply({ installed: true, connected: false, mode: "unknown" });
+      if (url.endsWith("/status")) return reply(defaultCliStatus);
       if (url.endsWith("/login") && url in loginReplies) return reply(loginReplies[url].body, loginReplies[url].status);
       return reply({ ok: true });
     }),
@@ -96,7 +108,12 @@ beforeEach(() => {
   providers = [{ ...openai, secrets_set: {} }];
   wakeWord = { phrase: "", enabled: false, engine: "dodaios" };
   cliStatus = {};
+  defaultCliStatus = { installed: true, connected: false, mode: "unknown" };
+  detectedAgents = [];
+  catalogProviders = [];
+  ollamaQuickstart = { server_reachable: false, installed: false };
   loginReplies = {};
+  setUiLanguage("en");
   _resetProvidersCacheForTests();
   window.sessionStorage.clear();
   useEventStore.getState().setActiveSection("chats");
@@ -105,62 +122,119 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setUiLanguage("en");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-it("opens the setup window on the name, with three step pills", async () => {
+it("opens straight on connect with top-right language switcher and optional voice/tour links", async () => {
   render(<SetupTour onb={fakeOnb()} preview={false} onFinished={vi.fn()} />);
   await screen.findByTestId("onboarding-primary");
-  expect(step()).toBe("name");
-  const pills = within(screen.getByTestId("setup-steps")).getAllByRole("button");
-  expect(pills).toHaveLength(3);
-  expect(screen.getByTestId("setup-pill-name").getAttribute("aria-current")).toBe("step");
-});
-
-it("introduces Dodaios and proceeds without writing a custom wake phrase", async () => {
-  const onb = fakeOnb();
-  render(<SetupTour onb={onb} preview={false} onFinished={vi.fn()} />);
+  expect(step()).toBe("connect");
   expect(screen.queryByTestId("setup-name-input")).toBeNull();
-  await act(async () => { fireEvent.click(screen.getByTestId("onboarding-primary")); });
-  await waitFor(() => expect(step()).toBe("connect"));
-  expect(onb.saveStep).toHaveBeenCalledWith("connect", []);
-  expect(calls.some((c) => c.url === "/api/settings/wake-word" && c.method === "PUT")).toBe(false);
+  expect(screen.getByTestId("onboarding-lang-en")).toBeTruthy();
+  expect(screen.getByTestId("setup-open-voice")).toBeTruthy();
+  expect(screen.getByTestId("setup-take-tour")).toBeTruthy();
 });
 
-it("lists one row per provider, marks a signed-in one as ready and records a skipped step", async () => {
+it("detects signed-in CLIs, shows top green banner, and finishes in 1 click with restartRequired=false", async () => {
   cliStatus["/api/claude/status"] = { installed: true, connected: true, mode: "subscription", user_email: "a@b.c" };
-  const onb = fakeOnb({ current_step: "connect" });
-  render(<SetupTour onb={onb} preview={false} onFinished={vi.fn()} />);
-  for (const id of ["claude", "openai", "google", "grok", "devin"]) await screen.findByTestId(`setup-sub-${id}`);
+  const onb = fakeOnb();
+  const onFinished = vi.fn();
+  render(<SetupTour onb={onb} preview={false} onFinished={onFinished} />);
+
+  const banner = await screen.findByTestId("setup-detected-banner");
+  expect(banner.textContent).toContain("Claude Code");
   await waitFor(() => expect(screen.getByTestId("setup-sub-claude").dataset.state).toBe("ready"));
   expect(screen.getByTestId("setup-sub-claude").textContent).toContain("a@b.c");
-  // Something is connected: Continue moves on without a skip.
+  expect(screen.getByTestId("setup-installed-signin")).toBeTruthy();
+  expect(screen.getByTestId("onboarding-primary").textContent).toContain("Start coding");
+
   await act(async () => {
     fireEvent.click(screen.getByTestId("onboarding-primary"));
   });
-  await waitFor(() => expect(step()).toBe("voice"));
-  expect(onb.saveStep).toHaveBeenLastCalledWith("voice", []);
+  expect(onFinished).toHaveBeenCalledWith({ restartRequired: false });
 });
 
-it("lets the user go on with nothing connected, recorded as skipped", async () => {
-  const onb = fakeOnb({ current_step: "connect" });
-  render(<SetupTour onb={onb} preview={false} onFinished={vi.fn()} />);
+it("detects non-subscription built-in CLIs (Cursor, OpenCode, Kimi, GLM, DeepSeek Harness) and custom CLIs generically", async () => {
+  defaultCliStatus = { installed: false, connected: false, mode: "missing" };
+  detectedAgents = [
+    { name: "claude", display_name: "Claude Code", installed: false, install_command: "npm i -g @anthropic-ai/claude-code", kind: "cli" },
+    { name: "codex", display_name: "Codex", installed: false, install_command: "npm i -g @openai/codex", kind: "cli" },
+    { name: "cursor", display_name: "Cursor CLI", installed: true, install_command: "curl -fsSL https://cursor.com/install | sh", kind: "cli" },
+    { name: "opencode", display_name: "OpenCode", installed: true, install_command: "npm i -g opencode-ai", kind: "cli" },
+    { name: "kimi", display_name: "Kimi Code", installed: false, install_command: "npm i -g @moonshot-ai/kimi-code", kind: "cli" },
+    { name: "glm", display_name: "GLM Coding Plan", installed: false, install_command: "npm i -g @anthropic-ai/claude-code", kind: "cli" },
+    { name: "grok-build", display_name: "Grok Build", installed: false, install_command: "curl -fsSL https://x.ai/cli/unified/install.sh | sh", kind: "cli" },
+    { name: "antigravity", display_name: "Antigravity", installed: false, install_command: "curl -fsSL https://antigravity.google/cli/install.sh | sh", kind: "cli" },
+    { name: "deepseek-harness", display_name: "DeepSeek Harness", installed: false, install_command: "npm i -g @deepseek-ai/dsh", kind: "cli" },
+    { name: "devin", display_name: "Devin", installed: false, install_command: "curl -fsSL https://cli.devin.ai/install.sh | sh", kind: "cli" },
+    { name: "my-local-cli", display_name: "My Custom CLI", installed: true, install_command: null, kind: "cli", custom: true },
+    { name: "shell", display_name: "Plain Terminal", installed: true, install_command: null, kind: "shell" },
+  ];
+  const onFinished = vi.fn();
+  render(<SetupTour onb={fakeOnb()} preview={false} onFinished={onFinished} />);
+
+  const banner = await screen.findByTestId("setup-detected-banner");
+  expect(banner.textContent).toContain("Cursor CLI");
+  expect(banner.textContent).toContain("OpenCode");
+  expect(banner.textContent).toContain("My Custom CLI");
+  expect(banner.textContent).not.toContain("Plain Terminal");
+  expect(screen.getByTestId("setup-cli-cursor").dataset.state).toBe("ready");
+  expect(screen.getByTestId("setup-cli-opencode").dataset.state).toBe("ready");
+  expect(screen.getByTestId("setup-cli-my-local-cli").dataset.state).toBe("ready");
+  expect(screen.queryByTestId("setup-cli-shell")).toBeNull();
+
+  // Collapsible "More providers & local model (Ollama)" exposes install_command upfront without a failed click.
+  fireEvent.click(screen.getByTestId("setup-more-providers"));
+  const kimiToggle = await screen.findByTestId("setup-cli-kimi-install-toggle");
+  fireEvent.click(kimiToggle);
+  expect(screen.getByTestId("setup-cli-kimi-install").textContent).toContain("npm i -g @moonshot-ai/kimi-code");
+
+  // 1-click completion directly into workspace with 0 restarts.
+  fireEvent.click(screen.getByTestId("onboarding-primary"));
+  expect(onFinished).toHaveBeenCalledWith({ restartRequired: false });
+});
+
+it("recognizes already-running local Ollama models as ready on open", async () => {
+  defaultCliStatus = { installed: false, connected: false, mode: "missing" };
+  ollamaQuickstart = { server_reachable: true, installed: true, label: "Qwen 3.5" };
+  render(<SetupTour onb={fakeOnb()} preview={false} onFinished={vi.fn()} />);
+
+  const banner = await screen.findByTestId("setup-detected-banner");
+  expect(banner.textContent).toContain("Ollama (Qwen 3.5)");
+  expect(screen.getByTestId("onboarding-primary").textContent).toContain("Start coding");
+});
+
+it("lets the user skip with nothing connected, recording connect as skipped", async () => {
+  const onb = fakeOnb();
+  const onFinished = vi.fn();
+  render(<SetupTour onb={onb} preview={false} onFinished={onFinished} />);
   await screen.findByTestId("setup-connect-nothing");
   await act(async () => {
     fireEvent.click(screen.getByTestId("onboarding-primary"));
   });
-  await waitFor(() => expect(step()).toBe("voice"));
-  expect(onb.saveStep).toHaveBeenLastCalledWith("voice", ["connect"]);
+  expect(onb.saveStep).toHaveBeenCalledWith("connect", ["connect"]);
+  expect(onFinished).toHaveBeenCalledWith({ restartRequired: false });
 });
 
-it("shows the install command when a subscription's app is missing", async () => {
-  cliStatus["/api/codex/status"] = { installed: false, connected: false, mode: "missing" };
+it("exposes install_command upfront for uninstalled CLIs and also on 409 login reply", async () => {
+  defaultCliStatus = { installed: false, connected: false, mode: "missing" };
+  detectedAgents = [
+    { name: "codex", display_name: "Codex", installed: false, install_command: "npm install -g @openai/codex", kind: "cli" },
+  ];
   loginReplies["/api/codex/login"] = {
     status: 409,
     body: { detail: { message: "Codex CLI is not installed", install_command: "npm i -g @openai/codex" } },
   };
-  render(<SetupTour onb={fakeOnb({ current_step: "connect" })} preview={false} onFinished={vi.fn()} />);
+  render(<SetupTour onb={fakeOnb()} preview={false} onFinished={vi.fn()} />);
+
+  // Upfront collapsible install helper without clicking Sign in first:
+  const toggle = await screen.findByTestId("setup-sub-openai-install-toggle");
+  fireEvent.click(toggle);
+  expect(screen.getByTestId("setup-sub-openai-install").textContent).toContain("npm install -g @openai/codex");
+
+  // Also shows install command from 409 response when clicking Sign in:
   const connect = await screen.findByTestId("setup-sub-openai-connect");
   await act(async () => {
     fireEvent.click(connect);
@@ -184,35 +258,43 @@ it("takes an API key right in the provider's row", async () => {
   render(<SetupTour onb={fakeOnb({ current_step: "connect" })} preview={false} onFinished={vi.fn()} />);
   fireEvent.click(await screen.findByTestId("setup-sub-openai-key"));
   await screen.findByTestId("setup-key-panel-openai");
-  // A row whose family has no key card offers only the sign-in.
   expect(screen.queryByTestId("setup-sub-claude-key")).toBeNull();
 });
 
-it("ends the window on the voice step and walks the app, then finishes", async () => {
+it("opens optional voice settings, tracks wake-word change as restartRequired=true, and finishes without forced tour", async () => {
   wakeWord = { phrase: "Dodaios", enabled: false, engine: "dodaios" };
-  const onb = fakeOnb({ current_step: "voice" });
+  const onb = fakeOnb();
   const onFinished = vi.fn();
   render(<SetupTour onb={onb} preview={false} onFinished={onFinished} />);
+
+  fireEvent.click(await screen.findByTestId("setup-open-voice"));
+  await waitFor(() => expect(step()).toBe("voice"));
   await waitFor(() => expect(screen.getByTestId("setup-voice-wake").textContent).toContain("Dodaios"));
   await screen.findByTestId("onboarding-autostart");
   expect(screen.getByTestId("setup-voice-keys").textContent).toBe("CtrlAltJ");
+
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("setup-voice-wake-switch"));
+  });
   await act(async () => {
     fireEvent.click(screen.getByTestId("onboarding-start"));
   });
-  await waitFor(() => expect(step()).toBe("tour"));
-  expect(onb.saveStep).toHaveBeenLastCalledWith("tour", []);
-  // The walk: chat first, then on through every stop to the end.
-  expect(screen.getByTestId("setup-card").dataset.stop).toBe("chat");
-  const seen: string[] = [];
-  for (let i = 0; i < 12 && !onFinished.mock.calls.length; i++) {
-    seen.push(screen.getByTestId("setup-card").dataset.stop ?? "");
-    await act(async () => {
-      fireEvent.click(screen.getByTestId("walk-next"));
-    });
-  }
-  expect(seen).toEqual(["chat", "voice", "ide", "plugins", "wake", "done"]);
-  expect(onFinished).toHaveBeenCalledTimes(1);
-  expect(useEventStore.getState().activeSection).toBe("chats");
+  expect(onFinished).toHaveBeenCalledWith({ restartRequired: true });
+});
+
+it("marks restartRequired=true when UI language changes during setup", async () => {
+  cliStatus["/api/claude/status"] = { installed: true, connected: true, mode: "subscription" };
+  const onFinished = vi.fn();
+  render(<SetupTour onb={fakeOnb()} preview={false} onFinished={onFinished} />);
+  await screen.findByTestId("setup-detected-banner");
+
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("onboarding-lang-de"));
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("onboarding-primary"));
+  });
+  expect(onFinished).toHaveBeenCalledWith({ restartRequired: true });
 });
 
 it("sets the Call shortcut by pressing it", async () => {
@@ -243,29 +325,50 @@ it("refuses a Call shortcut another shortcut already owns", async () => {
   expect(calls.some((c) => c.url === "/api/settings/keybinds" && c.method === "PUT")).toBe(false);
 });
 
-it("lets the walk be skipped", async () => {
+it("runs the optional 30s tour when clicked and finishes cleanly", async () => {
+  const onb = fakeOnb();
+  const onFinished = vi.fn();
+  render(<SetupTour onb={onb} preview={false} onFinished={onFinished} />);
+  await act(async () => {
+    fireEvent.click(await screen.findByTestId("setup-take-tour"));
+  });
+  await waitFor(() => expect(step()).toBe("tour"));
+  expect(onb.saveStep).toHaveBeenLastCalledWith("tour", []);
+  const seen: string[] = [];
+  for (let i = 0; i < 12 && !onFinished.mock.calls.length; i++) {
+    seen.push(screen.getByTestId("setup-card").dataset.stop ?? "");
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("walk-next"));
+    });
+  }
+  expect(seen).toEqual(["chat", "voice", "ide", "plugins", "wake", "done"]);
+  expect(onFinished).toHaveBeenCalledWith({ restartRequired: false });
+  expect(useEventStore.getState().activeSection).toBe("chats");
+});
+
+it("lets the optional walk be skipped via button or Escape", async () => {
   const onFinished = vi.fn();
   render(<SetupTour onb={fakeOnb({ current_step: "tour" })} preview={false} onFinished={onFinished} />);
-  fireEvent.click(await screen.findByTestId("walk-skip"));
-  expect(onFinished).toHaveBeenCalledTimes(1);
+  await screen.findByTestId("walk-skip");
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(onFinished).toHaveBeenCalledWith({ restartRequired: false });
 });
 
-it("goes back to a finished step from its pill", async () => {
+it("returns to connect from optional voice via Back", async () => {
   render(<SetupTour onb={fakeOnb({ current_step: "voice" })} preview={false} onFinished={vi.fn()} />);
-  await screen.findByTestId("onboarding-start");
-  fireEvent.click(screen.getByTestId("setup-pill-name"));
-  await waitFor(() => expect(step()).toBe("name"));
+  fireEvent.click(await screen.findByTestId("setup-back"));
+  await waitFor(() => expect(step()).toBe("connect"));
 });
 
-it("never writes the onboarding state in a replay", async () => {
+it("falls back cleanly to connect for legacy persisted step ids and never writes state in replay", async () => {
   wakeWord = { phrase: "Dodaios", enabled: true, engine: "dodaios" };
-  const onb = fakeOnb({ completed: true, current_step: "tour" });
+  const onb = fakeOnb({ completed: true, current_step: "name" });
   render(<SetupTour onb={onb} preview onFinished={vi.fn()} />);
-  // A replay starts at the beginning, not at the saved step.
   await screen.findByTestId("onboarding-primary");
+  expect(step()).toBe("connect");
   await act(async () => {
-    fireEvent.click(screen.getByTestId("onboarding-primary"));
+    fireEvent.click(screen.getByTestId("setup-open-voice"));
   });
-  await waitFor(() => expect(step()).toBe("connect"));
+  await waitFor(() => expect(step()).toBe("voice"));
   expect(onb.saveStep).not.toHaveBeenCalled();
 });

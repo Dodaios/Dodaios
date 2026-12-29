@@ -26,8 +26,9 @@ recorded in the dictation history (`dodaios/trigger/backends/solo_hold.py`).
 
 ## Size
 
-"Bar size" in Settings (`[ui] bar_size_scale`, 50 to 200 %) scales the whole
-bar. The default is 100 %, the design size above; it was 135 % for the earlier,
+`[ui] bar_size_scale` in the config file (0.5 to 2.0) scales the whole bar;
+Settings has no page for it at the moment. The default is 1.0 (100 %), the design
+size above; it was 135 % for the earlier,
 larger bar, which made the small pill too big.
 
 On Windows and Linux (X11) the bar is sized for the monitor it is on, from that

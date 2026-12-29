@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_TIMELINE, type Timeline } from "@/components/agentchat/reduce";
 import { clearSentPreviews, pendingPreviewFor } from "@/components/agentchat/sentPreviews";
 import { forgetHeldFiles } from "@/components/agentchat/useChatAttachments";
+import { resetTypeaheadCache } from "@/components/agentchat/useComposerTypeahead";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { DodaiosComposer } from "./DodaiosComposer";
@@ -376,5 +377,96 @@ describe("DodaiosComposer", () => {
     const effortBtn = screen.getByTestId("dodaios-composer-effort");
     expect(controls.contains(effortBtn)).toBe(true);
     expect(effortBtn.parentElement?.className).toContain("min-w-0");
+  });
+});
+
+describe("DodaiosComposer @ list", () => {
+  const GMAIL = {
+    id: "plugin:gmail", label: "Gmail", description: "Read and send mail", category: "plugins", group: "plugins",
+    brand: "gmail", available: true, tool_names: [], skill: "",
+  };
+
+  beforeEach(() => {
+    resetTypeaheadCache();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.includes("/api/agent-chat/typeahead")
+        ? { trigger: "@", truncated: false, items: [{ value: "Mailbox", label: "Mailbox", hint: "", kind: "agent", group: "teammates" }] }
+        : url.includes("/api/agent-chat/tools") ? { items: [GMAIL], mode: "browse", total: 1 } : {};
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    useAgentChatStore.setState({
+      catalog: {
+        providers: [{
+          id: "openai", label: "OpenAI", family: "openai", runner: "brain", keyless: false, models_source: "curated",
+          curated_models: [], default_model: "", typeahead: ["/", "@"],
+        }],
+      } as never,
+      draft: { ...useAgentChatStore.getState().draft, provider: "openai", model: "", permissionMode: "ask", cwd: "" },
+    });
+  });
+
+  function type(text: string) {
+    const box = screen.getByTestId("dodaios-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: text } });
+    return box;
+  }
+  const rows = () => screen.queryAllByTestId("composer-typeahead-item");
+
+  it("lists agents, node types and connected plugins, and sends the plugin picked with Enter", async () => {
+    renderComposer();
+    const box = type("read @");
+    await waitFor(() => expect(rows()).toHaveLength(8));
+    expect(rows()[0].textContent).toContain("@Mailbox");
+    expect(rows()[7].textContent).toContain("Gmail");
+
+    type("read @gma");
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(box.value).toBe("read @gmail ");
+    const send = vi.mocked(useAgentChatStore.getState().send);
+    expect(send).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(send).toHaveBeenCalledWith("read @gmail", [], ["plugin:gmail"], undefined, undefined, undefined);
+  });
+
+  it("drops a picked plugin whose tag was deleted again", async () => {
+    renderComposer();
+    const box = type("@gma");
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(rows()[1]);
+    expect(box.value).toBe("@gmail ");
+    type("hello");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(useAgentChatStore.getState().send).toHaveBeenCalledWith("hello", []);
+  });
+
+  it("sets a node type's chip, sends it as the first line and restores it when sending fails", async () => {
+    const send = vi.fn().mockResolvedValue("failed");
+    useAgentChatStore.setState({ send });
+    renderComposer();
+    const box = type("@slid");
+    await waitFor(() => expect(rows().some((row) => row.textContent?.startsWith("Dodaios Slides"))).toBe(true));
+    fireEvent.click(rows().find((row) => row.textContent?.startsWith("Dodaios Slides"))!);
+    expect(screen.getByTestId("node-request-chip").textContent).toBe("Dodaios Slides");
+    expect(box.value).toBe("");
+
+    type("our roadmap");
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+    expect(send).toHaveBeenCalledWith("[node: slides]\nour roadmap", []);
+    expect(box.value).toBe("our roadmap");
+    expect(screen.getByTestId("node-request-chip")).toBeTruthy();
+
+    type("");
+    fireEvent.keyDown(box, { key: "Backspace" });
+    expect(screen.queryByTestId("node-request-chip")).toBeNull();
+  });
+
+  it("offers no list for a slash, which this box sends as text", () => {
+    renderComposer();
+    type("/");
+    expect(screen.queryByTestId("composer-typeahead")).toBeNull();
   });
 });
