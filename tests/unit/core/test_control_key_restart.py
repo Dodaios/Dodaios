@@ -19,6 +19,10 @@ _KEYRING = '''
 import json, os
 from keyring.backend import KeyringBackend
 from keyring.errors import PasswordDeleteError, PasswordSetError
+from dodaios.core import keychain_bundle
+
+# On a Mac the app would go past this store to the keychain of whoever runs the test.
+keychain_bundle._SECURITY_BIN = ""
 
 class DiskKeyring(KeyringBackend):
     """An OS store that outlives the process and can refuse writes."""
