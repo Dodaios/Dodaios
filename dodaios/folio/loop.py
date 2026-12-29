@@ -122,6 +122,9 @@ class Folio:
         self._research_project = ""
         self._research_wait = ""
         self._team_checked: dict[str, int] = {}
+        #: The missed goals the last :meth:`learn` left for their reviewer, each with the
+        #: numbers it ends with and its case (:meth:`autopsies`).
+        self._waiting: list[tuple[Goal, dict[str, Any], autopsy.Case]] = []
         #: ``(folder, last moved, title)`` of the coding threads the app knows.
         self._chat_threads = chat_threads
         self._publish = publish
@@ -228,6 +231,11 @@ class Folio:
         runs = self.store.runs(project=project, limit=record.RUNS_READ)
         return runs, self.store.proposals(project=project, limit=record.PROPOSALS_READ)
 
+    def _counted(self, project: str) -> tuple[list[Run], list[Proposal]]:
+        """:meth:`_facts` with every row the project's open goals are judged by, however far
+        back it lies (``goals.counted``)."""
+        return goals.counted(self.store, project, *self._facts(project))
+
     def _level(self, project: str) -> dict[str, Any]:
         runs, proposals = self._facts(project)
         return capability.level(runs, {p.id: p for p in proposals})
@@ -256,14 +264,22 @@ class Folio:
         """Blocking: bring one project's rests and goals up to date. True when one changed."""
         runs, proposals = self._facts(project.key)
         rested = record.sync_rests(self.store, project.key, proposals, stamp)
+        runs, proposals = goals.counted(self.store, project.key, runs, proposals)
         # With a reviewer, a miss the counts cannot explain waits for it (:meth:`autopsies`).
-        defer = self.deps.examine is not None
-        return goals.review(self.store, project.key, runs, proposals, stamp, defer=defer) or rested
+        waiting: list[goals.Waiting] | None = [] if self.deps.examine is not None else None
+        changed = goals.review(self.store, project.key, runs, proposals, stamp, waiting=waiting)
+        titles = {p.id: p.title for p in proposals}
+        self._waiting += [
+            (goal, result, autopsy.case(self.store, goal, result, window, titles))
+            for goal, result, window in waiting or ()
+        ]
+        return changed or rested
 
     def learn(self) -> bool:
         """Blocking: count what the settled runs say, for every project Folio looks after."""
         stamp = now_ms()
         changed = False
+        self._waiting = []
         for project in self.store.projects(include_gone=True):
             if project.gone or project.choice == "off":
                 changed = self._give_up(project, stamp) or changed
@@ -273,37 +289,23 @@ class Folio:
             self.changed()
         return changed
 
-    def _due(self, project: str) -> list[tuple[Goal, dict[str, Any], autopsy.Case]]:
-        """Blocking: the missed goals of a project that wait for their reviewer, each with the
-        numbers it ends with and its case."""
-        runs, proposals = self._facts(project)
-        titles = {p.id: p.title for p in proposals}
-        return [
-            (goal, result, autopsy.case(self.store, goal, result, window, titles))
-            for goal, result, window in goals.due(self.store, project, runs, proposals)
-        ]
-
-    def _settle_missed(self, goal: Goal, result: dict[str, Any], finding: autopsy.Finding) -> None:
-        """Blocking: end a missed goal with the cause its autopsy found."""
-        runs, proposals = self._facts(goal.project)
+    def _settle_missed(self, goal: Goal, result: dict[str, Any], finding: autopsy.Finding) -> bool:
+        """Blocking: end a missed goal with the cause its autopsy found. True when it ended."""
+        runs, proposals = self._counted(goal.project)
         goals.settle_missed(self.store, goal, finding, runs, proposals, now_ms(), result=result)
+        return goal.state == "missed"
 
     async def autopsies(self) -> bool:
-        """Each missed goal the counts could not explain gets its reviewer: one model call on a
-        seat that built none of its runs (:mod:`.autopsy`). The goal ends with the cause only
-        when the reviewer's quotes are in what Folio stored, else as not examined. True when
-        a goal ended."""
-        reviewer = self.deps.examine
-        if reviewer is None:
-            return False
+        """Each missed goal the last :meth:`learn` left for its reviewer, because the counts
+        could not explain it, gets one model call on a seat that built none of its runs
+        (:mod:`.autopsy`). The goal ends with the cause only when the reviewer's quotes are in
+        what Folio recorded, else as not examined. Nothing is read when no goal waits: the
+        record was read by :meth:`learn`. True when a goal ended."""
+        waiting, self._waiting = self._waiting, []
         ended = False
-        for project in await asyncio.to_thread(self.store.projects):
-            if not project.enabled or project.blocked:
-                continue
-            for goal, result, found in await asyncio.to_thread(self._due, project.key):
-                finding = await autopsy.examine(found, reviewer)
-                await asyncio.to_thread(self._settle_missed, goal, result, finding)
-                ended = True
+        for goal, result, found in waiting:
+            finding = await autopsy.examine(found, self.deps.examine)
+            ended = await asyncio.to_thread(self._settle_missed, goal, result, finding) or ended
         if ended:
             self.changed()
         return ended
@@ -313,7 +315,7 @@ class Folio:
         open goals end as given up. True when one did."""
         if not self.store.goals(project.key, states=("open",), limit=1):
             return False
-        runs, proposals = self._facts(project.key)
+        runs, proposals = self._counted(project.key)
         code = "project_gone" if project.gone else "project_off"
         return goals.give_up(self.store, project.key, runs, proposals, code, stamp)
 
@@ -942,7 +944,9 @@ class Folio:
             "level": int(capability.level(runs, by_id)["now"]),
             "rested": frozenset(rests),
             "record": {"project": project.key, **known},
-            "goals": goals.page(self.store, project.key, runs, proposals),
+            "goals": goals.page(
+                self.store, project.key, *goals.counted(self.store, project.key, runs, proposals)
+            ),
             "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
         }
 

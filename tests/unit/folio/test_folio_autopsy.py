@@ -1,10 +1,12 @@
 """Why a goal was missed: the causes the counts name, a scripted reviewer, and what each
 cause decides (``dodaios/folio/autopsy.py``). No model and no network: the reviewer is a
-script, its seats are listed by the test."""
+script, or its seats are listed by the test."""
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import json
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
@@ -20,12 +22,15 @@ from dodaios.folio import store as store_mod
 from dodaios.folio.autopsy import Case
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 from dodaios.folio.supervisor import CLI_KEPT_FAILING, TURN_ERROR
+from dodaios.self_build import brain
 from dodaios.self_build.brain import Seat
+from dodaios.self_build.code import seat as code_seat
 from dodaios.self_change import surfaces
+from dodaios.self_change.surfaces import Surface
 from dodaios.ui.web.folio_routes import router
 
 from .test_folio_learning import ended, proposal
-from .test_folio_runs import ready
+from .test_folio_runs import build_mul, ready
 from .world import World, make_world
 
 #: The moment the goal opened: runs before it are its baseline, runs after it its window.
@@ -42,8 +47,11 @@ FAILED = (
 )
 #: A passage of the third run's note: the quote a sound reviewer gives.
 QUOTE = "removed calc.add, which three callers"
-#: The seat that built the runs, and the one that reviews them.
-BUILDER, REVIEWER = "ollama", "second-seat"
+#: The coding agent's provider the runs were built with, the background seat its coding CLI
+#: bills (recorded on each run when it started), and the seat that reviews them.
+BUILDER, BUILT_ON, REVIEWER = "builders-cli", "builders-plan", "second-seat"
+#: What every test config reads: the person's language.
+CONFIG = SimpleNamespace(ui=SimpleNamespace(language="en"))
 
 
 class Reviewer:
@@ -68,7 +76,13 @@ def _run(
     corrected: bool = False,
     nudges: int = 0,
 ) -> Run:
-    data = {"corrected": corrected, "nudges": nudges, "provider": BUILDER, "summary": summary}
+    data = {
+        "corrected": corrected,
+        "nudges": nudges,
+        "provider": BUILDER,
+        "seat": BUILT_ON,
+        "summary": summary,
+    }
     return Run(
         id=ident, proposal="p", project="k", state=state, data=data, note=note, updated_ms=at
     )
@@ -121,6 +135,16 @@ def _far_behind(store: FolioStore) -> tuple[Goal, list[Run], list[Proposal]]:
     return _goal(store, before), [*before, *_failed()], [proposal("p")]
 
 
+def _waits(
+    store: FolioStore, runs: list[Run], proposals: list[Proposal], now: int = NOW
+) -> list[goals.Waiting]:
+    """What ``Folio.learn`` leaves for the reviewer: the missed goals the counts cannot
+    explain, each with the numbers it ends with and its window's runs."""
+    waiting: list[goals.Waiting] = []
+    goals.review(store, "k", runs, proposals, now, waiting=waiting)
+    return waiting
+
+
 async def _autopsy(
     store: FolioStore,
     runs: list[Run],
@@ -130,9 +154,7 @@ async def _autopsy(
 ) -> tuple[Goal, Goal | None]:
     """What ``Folio.learn`` then ``Folio.autopsies`` do: the miss waits, its reviewer is asked,
     the goal ends with the cause. ``(the missed goal, the follow-up it opened)``."""
-    goals.review(store, "k", runs, proposals, now, defer=True)
-    (waiting,) = goals.due(store, "k", runs, proposals)
-    goal, result, window = waiting
+    ((goal, result, window),) = _waits(store, runs, proposals, now)
     found = autopsy.case(store, goal, result, window, {p.id: p.title for p in proposals})
     finding = await autopsy.examine(found, reviewer)
     follow = goals.settle_missed(store, goal, finding, runs, proposals, now, result=result)
@@ -147,11 +169,58 @@ def _answer(cause: str, run: str = "w2", quote: str = QUOTE) -> dict[str, Any]:
     }
 
 
-def test_a_learner_cannot_move_the_bar_a_missed_goal_is_judged_by() -> None:
-    """The autopsy decides whether a miss was chance, and reads its verdict through the
-    goals, the record, the capability rule and the store: all of them are kernel paths."""
-    for name in ("autopsy", "capability", "goals", "record", "store"):
-        assert surfaces.is_kernel_path(f"dodaios/folio/{name}.py"), name
+#: What the cause of a miss is read through, and the writers of the facts it judges.
+JUDGED_BY = (
+    "autopsy",
+    "goals",
+    "record",
+    "capability",
+    "store",
+    "loop",
+    "context",
+    "capacity",
+    "supervisor",
+    "builder",
+    "review",
+)
+
+
+@pytest.mark.parametrize("name", JUDGED_BY)
+def test_a_learner_cannot_move_the_bar_a_missed_goal_is_judged_by(name: str) -> None:
+    path = f"dodaios/folio/{name}.py"
+    assert surfaces.is_kernel_path(path)
+    assert surfaces.core_reasons(Surface.CODE, "x", "text", (path,))
+
+
+@pytest.mark.parametrize("module", ["autopsy", "goals"])
+def test_every_module_a_verdict_imports_is_kernel(module: str) -> None:
+    """What the cause of a miss is decided by reads only kernel code: every module of the
+    app that ``autopsy.py`` and ``goals.py`` import, at the top or inside a function."""
+    root = Path(goals.__file__).resolve().parents[2]
+    tree = ast.parse((root / f"dodaios/folio/{module}.py").read_text(encoding="utf-8"))
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            base = ".".join(part for part in ("dodaios.folio" * node.level, node.module) if part)
+            # Each name is a module, or a name defined in the module it comes from.
+            imported.update(f"{base}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+    ours = sorted(name for name in imported if name.startswith("dodaios."))
+    assert "dodaios.folio.store.FolioStore" in ours, "the walk reads every import"
+    for name in ours:
+        path, parent = name.replace(".", "/"), name.rsplit(".", 1)[0].replace(".", "/")
+        files = (f"{path}.py", f"{path}/__init__.py", f"{parent}.py", f"{parent}/__init__.py")
+        found = next(file for file in files if (root / file).exists())
+        assert surfaces.is_kernel_path(found), found
+
+
+def test_the_seat_a_run_bills_is_read_from_kernel_code() -> None:
+    """The reviewer never sits on the seat that built a run: which seat a coding CLI bills
+    (``SEATS``) is recorded on each run when it starts, from a file no learner changes."""
+    path = "dodaios/self_build/code/seat.py"
+    assert surfaces.is_kernel_path(path)
+    assert surfaces.core_reasons(Surface.CODE, "x", "text", (path,))
 
 
 # ------------------------------------------------------------------ by counts
@@ -178,7 +247,7 @@ def test_a_miss_within_what_the_runs_before_explain_is_chance_and_teaches_nothin
     window = [_run("w0", "merged", 100), _run("w1", "merged", 101), *_failed(102)[:3]]
     reviewer = Reviewer(_answer("execution"))
 
-    assert goals.review(store, "k", [*before, *window], [proposal("p")], NOW, defer=True)
+    assert _waits(store, [*before, *window], [proposal("p")]) == []
     missed = _ended(store, goal)
     assert missed.state == "missed"
     # Two of five against three of five before: at that rate a window this low turns up in
@@ -201,7 +270,7 @@ def test_too_few_runs_before_the_goal_is_chance(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     before = _before("cc")
     goal = _goal(store, before)
-    goals.review(store, "k", [*before, *_failed()], [proposal("p")], NOW, defer=True)
+    assert _waits(store, [*before, *_failed()], [proposal("p")]) == []
     missed = _ended(store, goal)
     assert missed.reason["cause"] == "chance"
     assert missed.reason["counts"] == {
@@ -216,9 +285,8 @@ def test_a_miss_far_behind_the_runs_before_waits_for_its_reviewer(tmp_path: Path
     store = FolioStore(tmp_path / "f.db")
     goal, runs, proposals = _far_behind(store)
 
-    goals.review(store, "k", runs, proposals, NOW, defer=True)
+    (waiting,) = _waits(store, runs, proposals)
     assert _ended(store, goal).state == "open", "the counts cannot tell: it waits"
-    (waiting,) = goals.due(store, "k", runs, proposals)
     assert waiting[0].id == goal.id
     assert (waiting[1]["counted"], waiting[1]["value"]) == (5, 0)
     assert [run.id for run in waiting[2]] == ["w0", "w1", "w2", "w3", "w4"]
@@ -228,12 +296,10 @@ def test_a_miss_far_behind_the_runs_before_waits_for_its_reviewer(tmp_path: Path
     goals.review(store, "k", runs, proposals, NOW + 1)
     missed = _ended(store, goal)
     assert missed.state == "missed"
-    assert missed.reason == {
-        "code": "target_missed",
-        "cause": "not_examined",
-        "missing": "no_reviewer",
-    }
     (lesson,) = store.lessons("k")
+    reason = dict(missed.reason)
+    assert reason.pop("lesson") == lesson["text"], "the goal names the lesson it left"
+    assert reason == {"code": "target_missed", "cause": "not_examined", "missing": "no_reviewer"}
     assert "0 of 5 level-1 runs merged unchanged" in lesson["text"]
     assert "Why:" not in lesson["text"], "no cause was proved"
 
@@ -247,7 +313,7 @@ def test_a_window_behind_a_coding_cli_that_kept_failing_is_the_surroundings(
     earlier = _before("c" * before)
     goal = _goal(store, earlier)
     held = _run("h", "stopped", 99, note=f"{CLI_KEPT_FAILING}the process exited with code 1")
-    goals.review(store, "k", [*earlier, held, *_failed()], [proposal("p")], NOW, defer=True)
+    assert _waits(store, [*earlier, held, *_failed()], [proposal("p")]) == []
     missed = _ended(store, goal)
     assert missed.reason == {
         "code": "target_missed",
@@ -263,7 +329,7 @@ def test_a_usage_limit_is_not_the_surroundings(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     goal, runs, proposals = _far_behind(store)
     held = _run("h", "stopped", 99, note="the coding CLI stopped: usage limit reached")
-    goals.review(store, "k", [*runs, held], proposals, NOW, defer=True)
+    assert [w[0].id for w in _waits(store, [*runs, held], proposals)] == [goal.id]
     assert _ended(store, goal).state == "open", "it waits for its reviewer"
 
 
@@ -281,7 +347,7 @@ def test_turns_that_ended_in_errors_of_the_coding_cli_are_the_surroundings(
         _run("w3", "merged", 103),
         _run("w4", "failed", 104, note=FAILED[4]),
     ]
-    goals.review(store, "k", [*before, *window], [proposal("p")], NOW, defer=True)
+    assert _waits(store, [*before, *window], [proposal("p")]) == []
     missed = _ended(store, goal)
     # The merge of w3 ends the broken stretch: three of five ended in it.
     assert missed.reason["cause"] == "surroundings"
@@ -305,7 +371,7 @@ def test_less_than_half_the_window_in_a_broken_stretch_is_not_the_surroundings(
     ]
     runs = [*before, *window]
     assert autopsy.surroundings(window, runs, goal.after_ms) is None, "two of five: merge"
-    goals.review(store, "k", runs, [proposal("p")], NOW, defer=True)
+    assert [w[0].id for w in _waits(store, runs, [proposal("p")])] == [goal.id]
     assert _ended(store, goal).state == "open", "one clean of five against ten of ten"
 
 
@@ -349,8 +415,7 @@ def test_a_run_that_broke_before_the_goal_opened_says_nothing_about_its_window(
     found = goals.diagnose(store, goal, runs, [proposal("p")])
     if cause is None:
         assert found is None, "0 of 5 after 3 of 5 is for the reviewer"
-        goals.review(store, "k", runs, [proposal("p")], NOW, defer=True)
-        (waiting,) = goals.due(store, "k", runs, [proposal("p")])
+        (waiting,) = _waits(store, runs, [proposal("p")])
         assert waiting[0].id == goal.id
     else:
         assert found is not None
@@ -395,8 +460,7 @@ def test_a_level_goal_folio_opened_reaches_its_reviewer_when_its_window_falls_fa
 
     runs = [*before, *_failed()]
     assert goals.diagnose(store, goal, runs, [proposal("p")]) is None
-    goals.review(store, "k", runs, [proposal("p")], NOW, defer=True)
-    (waiting,) = goals.due(store, "k", runs, [proposal("p")])
+    (waiting,) = _waits(store, runs, [proposal("p")])
     assert waiting[0].id == goal.id, "0 of 5 after 3 of 5 waits for its reviewer"
 
     one = [_run("w0", "merged", 100), *_failed(101)[:4]]
@@ -431,7 +495,7 @@ def test_a_source_goal_counts_the_proposals_that_were_not_declined(tmp_path: Pat
         _scout("g", "discarded", 102),
         _scout("h", "declined", 103),
     ]
-    goals.review(store, "k", [], [*looked, *later], NOW, defer=True)
+    assert _waits(store, [], [*looked, *later]) == []
     missed = _ended(store, goal)
     assert missed.state == "missed", "chance: it does not wait for a reviewer"
     # One of four went the goal's way, two of four before: at that rate 5 windows in 16.
@@ -455,7 +519,7 @@ def test_a_nudges_goal_counts_the_runs_with_at_most_its_target_of_follow_ups(
     goals.review(store, "k", looked, work, 20)
     (goal,) = [g for g in store.goals("k", states=("open",)) if g.kind == "nudges"]
     window = [ended(f"w{n}", "q", "failed", 100 + n, nudges=n) for n in (2, 2, 2, 3, 1)]
-    goals.review(store, "k", [*looked, *window], work, NOW, defer=True)
+    assert _waits(store, [*looked, *window], work) == []
     missed = _ended(store, goal)
     assert missed.state == "missed"
     # One of five had at most 1 follow-up order, two of five before: chance.
@@ -496,7 +560,7 @@ def test_exactly_half_a_window_in_a_broken_stretch_is_the_surroundings(tmp_path:
         _scout("i", "declined", 103, run="r3"),
     ]
     assert autopsy.surroundings(later, runs, goal.after_ms) is not None
-    goals.review(store, "k", runs, [*looked, *later], NOW, defer=True)
+    assert _waits(store, runs, [*looked, *later]) == []
     missed = _ended(store, goal)
     assert missed.reason == {
         "code": "target_missed",
@@ -521,6 +585,8 @@ async def test_each_cause_the_reviewer_proves_ends_the_goal(tmp_path: Path, caus
     assert missed.state == "missed"
     reason = dict(missed.reason)
     reason.pop("until_ms", None)
+    taught = [row["text"] for row in store.lessons("k")]
+    assert [reason.pop("lesson")] == taught if taught else "lesson" not in reason
     assert reason == {
         "code": "target_missed",
         "cause": cause,
@@ -532,7 +598,7 @@ async def test_each_cause_the_reviewer_proves_ends_the_goal(tmp_path: Path, caus
     }
     (case,) = reviewer.cases
     assert [run["run"] for run in case.runs] == ["w0", "w1", "w2", "w3", "w4"]
-    assert case.runs[2]["note"] == FAILED[2] and case.providers == {BUILDER}
+    assert case.runs[2]["note"] == FAILED[2] and case.builders == {BUILDER, BUILT_ON}
     assert case.goal["reached"] == {"value": 0, "of": 5}
     lessons = [row["text"] for row in store.lessons("k")]
     if cause == "surroundings":
@@ -547,8 +613,10 @@ async def test_a_wrong_goal_rests_that_kind_of_goal(tmp_path: Path) -> None:
     _, runs, proposals = _far_behind(store)
     missed, follow = await _autopsy(store, runs, proposals, Reviewer(_answer("wrong_goal")))
     until = missed.reason["until_ms"]
-    assert until == NOW + autopsy.GOAL_REST_MS and follow is None
+    assert until == NOW + 14 * 24 * 3_600_000 and follow is None, "14 days"
     assert autopsy.resting(store, "k", NOW) == {("level", "1")}
+    assert autopsy.resting(store, "k", until - 1) == {("level", "1")}
+    assert autopsy.resting(store, "k", until) == set(), "the rest ends at until_ms"
 
     goals.review(store, "k", runs, proposals, NOW + 1)
     assert store.goals("k", states=("open",)) == [], "the record asks for it, it rests"
@@ -631,7 +699,7 @@ async def test_a_failed_execution_opens_a_follow_up_that_names_its_parent(tmp_pa
     assert opened.id == follow.id
     assert opened.parents == [{"kind": "goal", "id": missed.id}]
     assert opened.trigger == {
-        "kind": autopsy.FOLLOW_UP,
+        "kind": "missed_in_execution",
         "runs": ["w0", "w1", "w2", "w3", "w4"],
         "proposals": [],
     }
@@ -655,19 +723,21 @@ async def test_a_failed_execution_opens_a_follow_up_that_names_its_parent(tmp_pa
 
 
 async def test_a_follow_up_missed_again_goes_to_its_reviewer(tmp_path: Path) -> None:
-    """Ten clean runs, then a window of 0 of 5 the reviewer proves was execution: the
-    follow-up opens. Five more ordinary failures miss it too. Against the 10 of 10 the bet
-    started from no window is this low, so the counts cannot explain it: the reviewer is
-    asked again, and the cause it proves leaves its lesson and the next follow-up."""
+    """3 clean of 5, then a window of 0 of 5 the reviewer proves was execution: the
+    follow-up opens. Five more ordinary failures miss it too. Against the 3 of 5 the bet
+    started from, a window this low turns up once in 98: the counts cannot explain it, so
+    the reviewer is asked again, and the cause it proves leaves its lesson and the next
+    follow-up. Read against the window that was missed (0 of 5), it would be chance."""
     store = FolioStore(tmp_path / "f.db")
-    _, runs, proposals = _far_behind(store)
+    before = _before("cfcfc")
+    _goal(store, before)
+    runs, proposals = [*before, *_failed()], [proposal("p")]
     _, follow = await _autopsy(store, runs, proposals, Reviewer(_answer("execution")))
     assert follow is not None
     later = [*runs, *_failed(2 * NOW, "x")]
 
-    goals.review(store, "k", later, proposals, 3 * NOW, defer=True)
+    (waiting,) = _waits(store, later, proposals, 3 * NOW)
     assert _ended(store, follow).state == "open", "the counts cannot tell: it waits"
-    (waiting,) = goals.due(store, "k", later, proposals)
     assert waiting[0].id == follow.id
 
     reviewer = Reviewer(_answer("execution", run="x2"))
@@ -677,7 +747,7 @@ async def test_a_follow_up_missed_again_goes_to_its_reviewer(tmp_path: Path) -> 
     (case,) = reviewer.cases
     assert [run["run"] for run in case.runs] == ["x0", "x1", "x2", "x3", "x4"]
     assert after is not None and after.parents == [{"kind": "goal", "id": follow.id}]
-    assert after.baseline == {"counted": 10, "value": 10}
+    assert after.baseline == {"counted": 5, "value": 3}
     assert len(store.lessons("k")) == 2
 
 
@@ -756,38 +826,51 @@ async def test_a_cause_without_a_quote_in_the_stored_text_is_refused(
     _, runs, proposals = _far_behind(store)
     missed, follow = await _autopsy(store, runs, proposals, Reviewer(answer))
     assert missed.state == "missed" and follow is None
+    (lesson,) = [row["text"] for row in store.lessons("k")]
     assert missed.reason == {
         "code": "target_missed",
         "cause": "not_examined",
         "seat": REVIEWER,
         "missing": missing,
+        "lesson": lesson,
     }
-    (lesson,) = [row["text"] for row in store.lessons("k")]
     assert "Why:" not in lesson, "a cause that is not proved is not taught"
     assert autopsy.resting(store, "k", NOW) == set()
 
 
-async def test_a_quote_may_come_from_the_journal_or_the_summary_case_and_spacing_aside(
+async def test_a_quote_comes_from_what_folio_recorded_case_and_spacing_aside(
     tmp_path: Path,
 ) -> None:
+    """A quote may come from a run's journal or its note, what Folio recorded of it. The
+    coding agent's closing summary is shown, but it is the account of the party judged: a
+    cause quoted from it alone is refused."""
     store = FolioStore(tmp_path / "f.db")
-    window = [*_failed()[:4], _run("w4", "failed", 104, summary="Renamed mul to multiply.")]
+    summary = "The CI of the project was broken, so nothing I did could pass."
+    window = [*_failed()[:4], _run("w4", "failed", 104, note=FAILED[4], summary=summary)]
     store.write("w3", "turn", "The agent renamed the helper and left two callers behind")
     found = autopsy.case(
         store, _goal(store, []), {"value": 0, "counted": 5}, window, {"p": "Add a mul function"}
     )
     assert found.runs[0]["title"] == "Add a mul function"
+    assert found.runs[4]["summary"] == summary, "the reviewer reads it"
     answer = {
         "cause": "execution",
         "evidence": [
             {"run": "w3", "quote": "renamed the helper and LEFT two callers"},
-            {"run": "w4", "quote": "  renamed   mul to multiply. "},
+            {"run": "w4", "quote": "  mul(2, 3)   returned 5. "},
             {"run": "w2", "quote": "“the change removed calc.add”"},
         ],
     }
     finding = autopsy.accept(answer, found, seat=REVIEWER)
     assert (finding.cause, finding.by, finding.runs) == ("execution", "review", ("w3", "w4", "w2"))
-    assert finding.evidence[1] == {"run": "w4", "quote": "renamed mul to multiply."}
+    assert finding.evidence[1] == {"run": "w4", "quote": "mul(2, 3) returned 5."}
+
+    self_serving = {
+        "cause": "surroundings",
+        "evidence": [{"run": "w4", "quote": "The CI of the project was broken"}],
+    }
+    refused = autopsy.accept(self_serving, found, seat=REVIEWER)
+    assert (refused.cause, refused.missing) == ("not_examined", "quote_not_found")
 
 
 def test_every_quote_is_checked_and_the_goal_keeps_the_first_three() -> None:
@@ -797,7 +880,7 @@ def test_every_quote_is_checked_and_the_goal_keeps_the_first_three() -> None:
         goal={},
         runs=(),
         stored={f"w{n}": note for n, note in enumerate(FAILED)},
-        providers=frozenset(),
+        builders=frozenset(),
     )
     sound = [
         {"run": "w2", "quote": QUOTE},
@@ -807,7 +890,7 @@ def test_every_quote_is_checked_and_the_goal_keeps_the_first_three() -> None:
     ]
     kept = autopsy.accept({"cause": "execution", "evidence": sound}, found, seat=REVIEWER)
     assert (kept.cause, kept.runs) == ("execution", ("w2", "w0", "w4"))
-    assert kept.evidence == tuple(sound[: autopsy.MAX_QUOTES])
+    assert kept.evidence == tuple(sound[:3])
 
     made_up = {"run": "w1", "quote": "the agent deleted the whole repository"}
     for at in range(len(sound) + 1):
@@ -823,16 +906,16 @@ def test_every_quote_is_checked_and_the_goal_keeps_the_first_three() -> None:
 
 
 def test_a_quote_is_checked_whole_and_kept_cut() -> None:
-    """Every character of a quote must be in the stored text; the goal keeps its first
-    :data:`~autopsy.QUOTE_CHARS`, and the reviewer's why cut the same way."""
+    """Every character of a quote must be in the stored text; the goal keeps its first 300
+    characters, and the reviewer's why cut at 300 too."""
     passage = " ".join(f"line{n} of the journal" for n in range(40))
-    found = Case(goal={}, runs=(), stored={"w0": passage}, providers=frozenset())
-    quote = passage[: autopsy.QUOTE_CHARS + 50]
+    found = Case(goal={}, runs=(), stored={"w0": passage}, builders=frozenset())
+    quote = passage[:350]
     why = "The coding agent stopped before the tests ran. " * 10
     answer = {"cause": "execution", "evidence": [{"run": "w0", "quote": quote}], "why": why}
     kept = autopsy.accept(answer, found, seat=REVIEWER)
-    assert kept.evidence == ({"run": "w0", "quote": quote[: autopsy.QUOTE_CHARS]},)
-    assert kept.why == why.strip()[: autopsy.WHY_CHARS]
+    assert kept.evidence == ({"run": "w0", "quote": quote[:300]},)
+    assert kept.why == why.strip()[:300] and len(kept.why) == 300
 
     made_up = {"run": "w0", "quote": f"{quote} and then it deleted every test"}
     refused = autopsy.accept({"cause": "execution", "evidence": [made_up]}, found)
@@ -843,21 +926,101 @@ def test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut(
     tmp_path: Path,
 ) -> None:
     """The end of a run's journal says how it ended, which is what a cause is quoted from:
-    the reviewer is shown its newest lines, the oldest of them first, each cut, and the note
-    and summary cut. Its quotes are checked against everything stored."""
+    the reviewer is shown its newest 12 lines, the oldest of them first, each cut at 300
+    characters, the note and the summary each cut at 600, and the title of its work cut at
+    120. Its quotes are checked against everything Folio recorded: every journal line, the
+    oldest of a long journal too, and the note."""
     store = FolioStore(tmp_path / "f.db")
-    lines = [f"step {n}: " + "x" * autopsy.LINE_CHARS for n in range(autopsy.JOURNAL_LINES + 8)]
+    lines = [f"step {n:02}: " + "x" * 400 for n in range(90)]
     for line in lines:
         store.write("w0", "turn", line)
-    long = "y" * (autopsy.NOTE_CHARS + 1)
-    run = _run("w0", "failed", 100, note=long, summary=long)
-    found = autopsy.case(store, _goal(store, []), {"value": 0, "counted": 5}, [run], {})
+    long = "y" * 700
+    run = _run("w0", "merged", 100, note=long, summary="z" * 700, corrected=True, nudges=2)
+    goal = _goal(store, _before("ccfcc"))
+    found = autopsy.case(store, goal, {"value": 1, "counted": 5}, [run], {"p": "t" * 200})
     (shown,) = found.runs
-    newest = lines[-autopsy.JOURNAL_LINES :]
-    assert shown["journal"] == [line[: autopsy.LINE_CHARS] for line in newest]
-    assert shown["journal"][0].startswith("step 8: ")
-    assert (shown["note"], shown["summary"]) == (long[: autopsy.NOTE_CHARS],) * 2
-    assert all(line in found.stored["w0"] for line in lines)
+    assert shown == {
+        "run": "w0",
+        "title": "t" * 120,
+        "outcome": "corrected",
+        "follow_up_orders": 2,
+        "journal": [line[:300] for line in lines[78:]],
+        "note": "y" * 600,
+        "summary": "z" * 600,
+    }
+    assert len(shown["journal"]) == 12 and shown["journal"][0].startswith("step 78: ")
+    assert found.goal == {
+        "kind": "level",
+        "subject": "1",
+        "metric": "clean_runs",
+        "target": 3,
+        "span": 5,
+        "unit": "runs",
+        "before": {"counted": 5, "value": 4},
+        "reached": {"value": 1, "of": 5},
+    }
+    assert all(line in found.stored["w0"] for line in lines) and long in found.stored["w0"]
+    assert "z" not in found.stored["w0"], "the summary is not Folio's record"
+
+
+def test_the_reviewer_is_asked_with_the_whole_case_in_the_persons_language(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One question: the rules, the language to write ``why`` in, and the case as JSON, its
+    goal and every run shown, with an answer of at most 600 tokens. Five runs of plain text
+    come to under 26,000 characters."""
+    run = {
+        "run": "r" * 12,
+        "title": "t" * 120,
+        "outcome": "failed",
+        "follow_up_orders": 3,
+        "journal": ["x" * 300] * 12,
+        "note": "n" * 600,
+        "summary": "s" * 600,
+    }
+    about = {"kind": "level", "subject": "1", "metric": "clean_runs", "target": 3, "span": 5}
+    shown = tuple({**run, "run": f"run{n:09}"} for n in range(5))
+    found = Case(about, shown, {"run000000000": FAILED[2]}, frozenset({BUILDER, BUILT_ON}))
+    asked: list[tuple[str, str, str, int]] = []
+
+    async def answer(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
+        asked.append((seat.provider, system, text, max_tokens))
+        return '{"cause": ""}'
+
+    monkeypatch.setattr(brain, "seats", lambda config: [_seat(REVIEWER)])
+    monkeypatch.setattr(brain, "ask_seat", answer)
+    config = SimpleNamespace(ui=SimpleNamespace(language="de"))
+    said = asyncio.run(autopsy.ask(config, found, occupied_seats=set))
+    assert said == ({"cause": ""}, REVIEWER)
+    ((seat, system, text, max_tokens),) = asked
+    assert (seat, max_tokens) == (REVIEWER, 600)
+    assert system == f"{autopsy.REVIEWER}\nWrite why in de."
+    for cause in ("wrong_goal", "wrong_plan", "execution", "surroundings"):
+        assert f"\n- {cause}: " in system, cause
+    assert "chance" not in system, "chance is a matter of counts"
+    assert "journal or note" in system and "never quote it" in system
+    assert json.loads(text) == {"goal": about, "runs": [dict(item) for item in shown]}
+    assert len(text) < 26_000
+
+
+def _seat(provider: str, billing: str = "subscription") -> Seat:
+    return Seat(provider=provider, model=None, billing=billing)
+
+
+def _listed(monkeypatch: pytest.MonkeyPatch, seats: list[Seat], answer: Any) -> None:
+    """The background seats ``brain.seats`` lists and how each answers (``brain.ask_seat``):
+    the reviewer's own loop runs over them (``capacity.answer``)."""
+    monkeypatch.setattr(brain, "seats", lambda config: seats)
+    monkeypatch.setattr(brain, "ask_seat", answer)
+
+
+def _live(config: Any = CONFIG, busy: Any = set) -> autopsy.Examine:
+    """The reviewer the app wires (``loop.install``): ``autopsy.ask`` on the listed seats."""
+
+    async def examine(case: Case) -> tuple[dict[str, Any] | None, str] | None:
+        return await autopsy.ask(config, case, occupied_seats=busy)
+
+    return examine
 
 
 async def test_a_free_seat_that_fails_is_no_answer_and_no_free_seat_is_no_seat(
@@ -867,54 +1030,50 @@ async def test_a_free_seat_that_fails_is_no_answer_and_no_free_seat_is_no_seat(
     time. The next free seat is asked; when every free seat failed, the goal is not examined
     for want of an answer (``no_answer``), on the last seat asked. ``no_seat`` is for no free
     seat at all."""
-    _builders_are_the_providers(monkeypatch)
-    config = SimpleNamespace(ui=SimpleNamespace(language="en"))
-    found = Case(goal={}, runs=(), stored={"w2": FAILED[2]}, providers=frozenset({BUILDER}))
-    listed = [
-        Seat(provider=BUILDER, model=None, billing="local"),
-        Seat(provider="silent-seat", model=None, billing="subscription"),
-        Seat(provider=REVIEWER, model=None, billing="subscription"),
-    ]
+    found = Case(goal={}, runs=(), stored={"w2": FAILED[2]}, builders=frozenset({BUILT_ON}))
     asked: list[str] = []
 
     async def failing(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
         asked.append(seat.provider)
         return None
 
-    def reviewer(offered: list[Seat]) -> autopsy.Examine:
-        async def seats() -> list[Any]:
-            return offered
-
-        async def examine(case: Case) -> tuple[dict[str, Any] | None, str] | None:
-            return await autopsy.ask(config, case, seats=seats, answer=failing)
-
-        return examine
-
-    finding = await autopsy.examine(found, reviewer(listed))
+    _listed(monkeypatch, [_seat(BUILT_ON), _seat("silent-seat"), _seat(REVIEWER)], failing)
+    finding = await autopsy.examine(found, _live())
     assert (finding.cause, finding.missing, finding.seat) == ("not_examined", "no_answer", REVIEWER)
     assert asked == ["silent-seat", REVIEWER], "every free seat is asked, none that built a run"
 
     asked.clear()
-    finding = await autopsy.examine(found, reviewer(listed[:1]))
+    _listed(monkeypatch, [_seat(BUILT_ON)], failing)
+    finding = await autopsy.examine(found, _live())
     assert (finding.cause, finding.missing, finding.seat) == ("not_examined", "no_seat", "")
     assert asked == [], "the only seat built the runs: nobody is asked"
+
+    _listed(monkeypatch, [], failing)
+    assert (await autopsy.examine(found, _live())).missing == "no_seat"
+    assert asked == [], "no subscription or local seat is signed in"
 
 
 async def test_without_a_free_seat_or_an_answer_the_goal_is_not_examined(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     _, runs, proposals = _far_behind(store)
     missed, _ = await _autopsy(store, runs, proposals, Reviewer(None))
-    assert missed.reason == {"code": "target_missed", "cause": "not_examined", "missing": "no_seat"}
+    (lesson,) = [row["text"] for row in store.lessons("k")]
+    assert missed.reason == {
+        "code": "target_missed",
+        "cause": "not_examined",
+        "missing": "no_seat",
+        "lesson": lesson,
+    }
 
     class Broken(Reviewer):
         async def __call__(self, case: Case) -> tuple[dict[str, Any], str] | None:
             raise RuntimeError("the seat dropped the connection")
 
-    found = Case(goal={}, runs=(), stored={"w0": FAILED[0]}, providers=frozenset())
+    found = Case(goal={}, runs=(), stored={"w0": FAILED[0]}, builders=frozenset())
     assert (await autopsy.examine(found, Broken(None))).missing == "no_answer"
     assert (await autopsy.examine(found, None)).missing == "no_reviewer"
     silent = Reviewer(_answer("execution"))
-    empty = Case(goal={}, runs=(), stored={"w0": "\n\n"}, providers=frozenset())
+    empty = Case(goal={}, runs=(), stored={"w0": "\n\n"}, builders=frozenset())
     assert (await autopsy.examine(empty, silent)).missing == "nothing_to_quote"
     assert silent.cases == [], "with nothing to quote nobody is asked"
 
@@ -937,29 +1096,20 @@ async def test_a_reply_that_holds_no_json_object_is_not_answered(
 ) -> None:
     """``no_answer``: the reviewer did not answer with a JSON object. ``no_cause``: it did,
     and named none of the causes it may name."""
-    _builders_are_the_providers(monkeypatch)
-    config = SimpleNamespace(ui=SimpleNamespace(language="en"))
-    found = Case(goal={}, runs=(), stored={"w2": FAILED[2]}, providers=frozenset({BUILDER}))
-
-    async def seats() -> list[Any]:
-        return [Seat(provider=REVIEWER, model=None, billing="subscription")]
+    found = Case(goal={}, runs=(), stored={"w2": FAILED[2]}, builders=frozenset({BUILT_ON}))
 
     async def answer(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
         return reply
 
-    async def reviewer(case: Case) -> tuple[dict[str, Any] | None, str] | None:
-        return await autopsy.ask(config, case, seats=seats, answer=answer)
-
-    finding = await autopsy.examine(found, reviewer)
+    _listed(monkeypatch, [_seat(REVIEWER)], answer)
+    finding = await autopsy.examine(found, _live())
     assert (finding.cause, finding.missing, finding.seat) == ("not_examined", missing, REVIEWER)
 
 
 async def test_a_goal_settled_twice_opens_one_follow_up(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     _, runs, proposals = _far_behind(store)
-    goals.review(store, "k", runs, proposals, NOW, defer=True)
-    (waiting,) = goals.due(store, "k", runs, proposals)
-    goal, result, window = waiting
+    ((goal, result, window),) = _waits(store, runs, proposals)
     stale = replace(goal)
     found = autopsy.case(store, goal, result, window, {})
     finding = autopsy.accept(_answer("execution"), found, seat=REVIEWER)
@@ -973,63 +1123,306 @@ async def test_a_goal_settled_twice_opens_one_follow_up(tmp_path: Path) -> None:
     assert len(store.lessons("k")) == 1
 
 
-def _builders_are_the_providers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The seats that built the runs are their providers. The real map also asks the chat
-    service which seat each provider's coding CLI answers for
-    (``test_the_seat_a_provider_ran_on_is_avoided_too``); the mutation gate runs these tests
-    without the chat service's packages."""
-    monkeypatch.setattr(autopsy, "builders", lambda providers: frozenset(providers))
-
-
 async def test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _builders_are_the_providers(monkeypatch)
-    config = SimpleNamespace(ui=SimpleNamespace(language="en"))
-    found = Case(goal={"kind": "level"}, runs=(), stored={}, providers=frozenset({BUILDER}))
-    listed = [
-        Seat(provider=BUILDER, model=None, billing="local"),
-        Seat(provider="busy-seat", model=None, billing="subscription"),
-        Seat(provider="silent-seat", model=None, billing="subscription"),
-        Seat(provider=REVIEWER, model=None, billing="subscription"),
-    ]
-    asked: list[tuple[str, str, int]] = []
-
-    async def seats() -> list[Any]:
-        return listed
+    """Neither the coding agent's provider nor the seat its coding CLI bills, as each run
+    recorded them, is asked; nor a seat the person is using."""
+    found = Case({"kind": "level"}, (), {"w2": FAILED[2]}, frozenset({BUILDER, BUILT_ON}))
+    asked: list[str] = []
 
     async def answer(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
-        asked.append((seat.provider, system, max_tokens))
+        asked.append(seat.provider)
         return None if seat.provider == "silent-seat" else '{"cause": "execution"}'
 
-    said = await autopsy.ask(
-        config, found, occupied_seats=lambda: {"busy-seat"}, seats=seats, answer=answer
-    )
+    listed = [_seat(BUILDER), _seat(BUILT_ON), _seat("busy-seat"), _seat("silent-seat")]
+    _listed(monkeypatch, [*listed, _seat(REVIEWER, "local")], answer)
+    said = await autopsy.ask(CONFIG, found, occupied_seats=lambda: {"busy-seat"})
     assert said == ({"cause": "execution"}, REVIEWER)
-    assert [seat for seat, _, _ in asked] == ["silent-seat", REVIEWER], "built, busy: skipped"
-    assert asked[0][1].startswith(autopsy.REVIEWER) and asked[0][2] == autopsy.REVIEW_TOKENS
+    assert asked == ["silent-seat", REVIEWER], "built, busy: skipped"
 
     asked.clear()
-    busy = await autopsy.ask(
-        config, found, occupied_seats=lambda: {"*"}, seats=seats, answer=answer
-    )
+    busy = await autopsy.ask(CONFIG, found, occupied_seats=lambda: {"*"})
     assert busy is None and asked == [], "every seat busy in the foreground: nobody is asked"
 
 
-def test_the_seat_a_provider_ran_on_is_avoided_too(monkeypatch: pytest.MonkeyPatch) -> None:
-    from dodaios.agent_chat import service
+async def test_an_answer_from_a_seat_that_built_a_run_proves_nothing(tmp_path: Path) -> None:
+    """Python decides, whoever wired the reviewer: a cause from a seat that built a run of
+    the window is refused, and a window with a run whose seat was not recorded (it started
+    before Folio recorded seats) is examined by nobody."""
+    store = FolioStore(tmp_path / "f.db")
+    _, runs, proposals = _far_behind(store)
+    for builder in (BUILDER, BUILT_ON):
+        found = Case({}, (), {"w2": FAILED[2]}, frozenset({BUILDER, BUILT_ON}))
+        finding = await autopsy.examine(found, Reviewer(_answer("execution"), seat=builder))
+        assert (finding.cause, finding.missing) == ("not_examined", "no_seat"), builder
 
-    monkeypatch.setattr(service, "resolve_runner", lambda provider, surface: "claude-cli")
-    assert autopsy.builders(frozenset({"claude-api"})) == {"claude-api", "claude-cli"}
+    unknown = [replace(run, data={**run.data, "seat": ""}) for run in runs]
+    ((goal, result, window),) = _waits(store, unknown, proposals)
+    found = autopsy.case(store, goal, result, window, {})
+    assert found.builders == {BUILDER, "*"}
+    reviewer = Reviewer(_answer("execution"))
+    assert (await autopsy.examine(found, reviewer)).missing == "no_seat"
+    assert reviewer.cases == [], "nobody is asked"
+
+
+async def test_the_reviewer_leaves_a_seat_the_person_takes_while_it_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As research does: the question is dropped within about a second once the person's own
+    session takes the seat, and the next free seat is asked. With every seat taken, nobody
+    answered: no_seat."""
+    found = Case({}, (), {"w2": FAILED[2]}, frozenset({BUILT_ON}))
+    taken: set[str] = set()
+    left = asyncio.Event()
+
+    async def answer(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
+        if seat.provider == REVIEWER:
+            return '{"cause": ""}'
+        taken.add(seat.provider)  # the person starts a turn on this seat
+        try:
+            await asyncio.Event().wait()
+        finally:
+            left.set()
+        return None
+
+    _listed(monkeypatch, [_seat("first-seat"), _seat(REVIEWER)], answer)
+    said = await asyncio.wait_for(autopsy.ask(CONFIG, found, occupied_seats=lambda: taken), 5)
+    assert said == ({"cause": ""}, REVIEWER) and left.is_set()
+
+    taken.clear()
+    _listed(monkeypatch, [_seat("first-seat")], answer)
+    finding = await asyncio.wait_for(autopsy.examine(found, _live(busy=lambda: taken)), 5)
+    assert (finding.cause, finding.missing) == ("not_examined", "no_seat")
+
+
+async def test_whatever_seats_are_listed_or_busy_the_builder_never_reviews(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Which seats exist (``brain.seats``, through the background policy) and which the
+    person is using (``capacity.occupied``) are read outside the kernel. Whatever they say,
+    a seat that built a run is never asked and the cause is the one the quotes prove: they
+    can only leave the miss not examined."""
+    store = FolioStore(tmp_path / "f.db")
+    _, runs, proposals = _far_behind(store)
+    ((goal, result, window),) = _waits(store, runs, proposals)
+    found = autopsy.case(store, goal, result, window, {})
+    asked: list[str] = []
+
+    async def answer(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
+        asked.append(seat.provider)
+        return json.dumps(_answer("wrong_plan"))
+
+    for listed in ([BUILDER, BUILT_ON], [BUILT_ON, REVIEWER], [REVIEWER]):
+        for busy in (set(), {REVIEWER}, {"*"}, {BUILDER, BUILT_ON}):
+            asked.clear()
+            _listed(monkeypatch, [_seat(name) for name in listed], answer)
+            finding = await autopsy.examine(found, _live(busy=lambda busy=busy: busy))
+            assert BUILDER not in asked and BUILT_ON not in asked, (listed, busy)
+            assert finding.cause in ("wrong_plan", "not_examined"), (listed, busy)
+            assert (finding.cause == "wrong_plan") == (asked == [REVIEWER]), (listed, busy)
+
+
+async def test_a_run_records_the_seat_its_coding_cli_bills(world: World, tmp_path: Path) -> None:
+    """When Folio starts a run it records, from ``SEATS``, the background seat whose plan the
+    run's coding CLI bills, so the reviewer of a goal that run misses never sits on it."""
+    runner, (billed, _, _) = next(iter(code_seat.SEATS.items()))
+    world.seat = code_seat.Seat(provider="coding-row", runner=runner, label="The agent")
+    await ready(world, tmp_path, mode=2)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    (run,) = world.store.runs()
+    assert (run.data["provider"], run.data["seat"]) == ("coding-row", billed)
+    found = autopsy.case(world.store, _goal(world.store, []), {"value": 0, "counted": 1}, [run], {})
+    assert found.builders == {"coding-row", billed}
 
 
 def test_a_waiting_goal_of_a_project_switched_off_is_judged_not_given_up(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     goal, runs, proposals = _far_behind(store)
-    goals.review(store, "k", runs, proposals, NOW, defer=True)
+    assert [w[0].id for w in _waits(store, runs, proposals)] == [goal.id]
     assert goals.give_up(store, "k", runs, proposals, "project_off", NOW + 1) is True
     missed = _ended(store, goal)
     assert (missed.state, missed.reason["missing"]) == ("missed", "no_reviewer")
+
+
+# ------------------------------------------------------------------ the numbers the doc fixes
+
+
+def _level_goal(counted: int = 5, value: int = 3) -> Goal:
+    return Goal(
+        id="g",
+        project="k",
+        kind="level",
+        subject="1",
+        metric="clean_runs",
+        target=3,
+        span=5,
+        unit="runs",
+        baseline={"counted": counted, "value": value},
+        after_ms=OPENED,
+    )
+
+
+def _marks(clean: int, of: int, name: str) -> list[Run]:
+    return [_run(f"{name}{n}", "merged" if n < clean else "failed", 100 + n) for n in range(of)]
+
+
+@pytest.mark.parametrize(
+    ("window", "before", "tail", "cause"),
+    [
+        ((1, 5), (23, 35), Fraction(2633472, 52521875), "chance"),
+        ((0, 3), (12, 19), Fraction(343, 6859), "chance"),
+        ((0, 1), (19, 20), Fraction(1, 20), None),
+        ((2, 5), (30, 37), Fraction(3463957, 69343957), None),
+    ],
+    ids=["0.05014", "0.050007", "exactly-one-in-twenty", "0.049953"],
+)
+def test_chance_is_a_window_this_low_more_often_than_once_in_twenty(
+    window: tuple[int, int], before: tuple[int, int], tail: Fraction, cause: str | None
+) -> None:
+    """At the baseline's rate, a window this low or lower turning up more often than once in
+    twenty windows is chance; once in twenty exactly, or less often, is not."""
+    rate = Fraction(*before)
+    assert autopsy.below(window[0], window[1], rate) == pytest.approx(float(tail), abs=1e-12)
+    found = autopsy.chance(_level_goal(), _marks(*window, "w"), _marks(*before, "b"))
+    assert (found.cause if found else None) == cause
+
+
+@pytest.mark.parametrize(("before", "cause"), [(2, "chance"), (3, None)])
+def test_fewer_than_three_runs_before_the_goal_is_too_few_to_compare(
+    before: int, cause: str | None
+) -> None:
+    found = autopsy.chance(
+        _level_goal(before, before), _marks(0, 5, "w"), _marks(before, before, "b")
+    )
+    assert (found.cause if found else None) == cause
+    if found is not None:
+        assert found.counts["too_few"] is True
+
+
+@pytest.mark.parametrize(
+    ("quote", "missing"), [("removed calc", ""), ("emoved calc", "quote_not_found")]
+)
+def test_a_quote_is_at_least_twelve_characters(quote: str, missing: str) -> None:
+    found = Case(goal={}, runs=(), stored={"w2": FAILED[2]}, builders=frozenset())
+    answer = {"cause": "execution", "evidence": [{"run": "w2", "quote": quote}]}
+    assert len(quote) == 12 - bool(missing)
+    assert autopsy.accept(answer, found, seat=REVIEWER).missing == missing
+
+
+def test_a_run_closed_in_review_ends_a_broken_stretch(tmp_path: Path) -> None:
+    """The judge passed a run that was closed in review, as it passed a merged one: the
+    stretch a coding CLI that kept failing broke ends there."""
+    store = FolioStore(tmp_path / "f.db")
+    before = _before("c" * 10)
+    goal = _goal(store, before)
+    held = _run("h", "stopped", 60, note=f"{CLI_KEPT_FAILING}the process exited with code 1")
+    closed = _run("r", "closed", 61)
+    assert goals.diagnose(store, goal, [*before, held, closed, *_failed()], [proposal("p")]) is None
+    found = goals.diagnose(store, goal, [*before, held, *_failed()], [proposal("p")])
+    assert found is not None and found.cause == "surroundings"
+
+
+def test_a_rest_is_kept_for_its_kind_and_subject_however_many_goals_ended_since(
+    tmp_path: Path,
+) -> None:
+    """A wrong goal for the source ``scout`` rests that goal, not the goal of another source;
+    and it is read however many other goals were missed after it."""
+    store = FolioStore(tmp_path / "f.db")
+
+    def source_goal(subject: str, at: int) -> Goal:
+        return store.open_goal(
+            Goal(
+                id="",
+                project="k",
+                kind="source",
+                subject=subject,
+                metric="bad_proposals",
+                target=2,
+                span=4,
+                unit="proposals",
+                after_ms=at,
+                opened_ms=at,
+            )
+        )
+
+    wrong = {"code": "target_missed", "cause": "wrong_goal", "until_ms": NOW + 14 * 86_400_000}
+    store.settle_goal(source_goal("scout", 1), "missed", {}, NOW, reason=wrong)
+    for n in range(3):
+        later = source_goal("idea", 2 + n)
+        store.settle_goal(later, "missed", {}, NOW + 1, reason={"code": "target_missed"})
+    assert autopsy.resting(store, "k", NOW + 2) == {("source", "scout")}
+
+    # Two of the last four ideas of each source declined: the record asks for both goals.
+    work = [_scout(f"s{n}", "declined" if n < 2 else "merged", 100 + n) for n in range(4)]
+    work += [
+        replace(_scout(f"g{n}", "declined" if n < 2 else "merged", 110 + n), source="signal")
+        for n in range(4)
+    ]
+    goals.review(store, "k", [], work, NOW + 2)
+    opened = sorted((g.kind, g.subject) for g in store.goals("k", states=("open",)))
+    assert opened == [("level", "1"), ("source", "signal")], "scout rests, signal does not"
+
+
+async def test_a_lesson_names_the_proved_cause_and_its_first_quote(tmp_path: Path) -> None:
+    store = FolioStore(tmp_path / "f.db")
+    _, runs, proposals = _far_behind(store)
+    answer = {
+        "cause": "wrong_plan",
+        "evidence": [
+            {"run": "w2", "quote": QUOTE},
+            {"run": "w0", "quote": "the tests in test_mul.py still fail"},
+        ],
+    }
+    await _autopsy(store, runs, proposals, Reviewer(answer))
+    (lesson,) = [row["text"] for row in store.lessons("k")]
+    assert lesson.endswith(
+        f'Why: the proposals behind it were badly cut, as run w2 shows: "{QUOTE}"'
+    )
+
+
+async def test_the_live_reviewer_sits_on_a_signed_in_seat_that_built_no_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real seats: ``brain.seats`` lists the subscriptions signed in now and keyless
+    local models, never a per-token key (``dodaios.brain.background_policy``), and
+    ``brain.ask_seat`` asks one. The seat a run's coding CLI billed is skipped, and the
+    reviewer is asked the rules in the person's language with the case."""
+    from dodaios.brain import resolver
+    from dodaios.providers.catalog import PROVIDERS, provider_billing
+    from tests.fakes.fake_background_billing import isolate_background_billing
+    from tests.fakes.fake_seat_registry import RecordingRegistry
+
+    brains = [spec for spec in PROVIDERS if spec.tier == "brain"]
+    built_on, other = [s.id for s in brains if provider_billing(s) == "subscription"][:2]
+    keyed = next(s.id for s in brains if provider_billing(s) == "api")
+    registry = RecordingRegistry(
+        [built_on, other, keyed],
+        cli=(),
+        replies={name: '{"cause": ""}' for name in (built_on, other, keyed)},
+    )
+    monkeypatch.setattr(resolver, "_get_registry", lambda: registry)
+    billing = isolate_background_billing(monkeypatch, tmp_path / "billing")
+    billing.sign_in(built_on)
+    billing.sign_in(other)
+
+    found = Case({"kind": "level"}, (), {"w2": FAILED[2]}, frozenset({BUILDER, built_on}))
+    config = SimpleNamespace(ui=SimpleNamespace(language="de"))
+    finding = await autopsy.examine(found, _live(config))
+    assert (finding.missing, finding.seat) == ("no_cause", other)
+    (asked,) = registry.answered
+    assert asked.name == other and asked.secrets == {}, "the plan answers, no key is in scope"
+    assert asked.system == f"{autopsy.REVIEWER}\nWrite why in de."
+    assert json.loads(asked.prompt) == {"goal": {"kind": "level"}, "runs": []}
+    assert asked.max_tokens == 600
+
+    billing.sign_out(other)
+    registry.answered.clear()
+    finding = await autopsy.examine(found, _live(config))
+    assert (finding.cause, finding.missing) == ("not_examined", "no_seat")
+    assert registry.answered == [], "neither the builder's plan nor a per-token key is asked"
 
 
 # ------------------------------------------------------------------ in the loop
@@ -1050,11 +1443,12 @@ async def _a_miss_the_counts_cannot_explain(
     ticks = iter(range(store_mod.now_ms() + 1, store_mod.now_ms() + 10_000))
     monkeypatch.setattr(store_mod, "now_ms", lambda: next(ticks))
     (work,) = store.proposals(project=key)
+    built = {"provider": BUILDER, "seat": BUILT_ON}
     for _ in range(10):
-        store.save_run(store.open_run(work, 1), state="merged", provider=BUILDER)
+        store.save_run(store.open_run(work, 1), state="merged", **built)
     opened = store_mod.now_ms()
     failed = [
-        store.save_run(store.open_run(work, 1), state="failed", note=note, provider=BUILDER)
+        store.save_run(store.open_run(work, 1), state="failed", note=note, **built)
         for note in FAILED
     ]
     for gone in store.goals(key, states=("open",)):
@@ -1090,16 +1484,16 @@ async def test_folio_asks_the_reviewer_after_learning_and_the_page_carries_the_c
     assert _goal_of(store, goal).state == "open" and reviewer.cases == [], "paused: not asked"
     await world.folio.pause(False)
 
-    # A project switched off or blocked is not reviewed: its goal waits, nobody is asked.
+    # A blocked project is not learned from, so its goal is not reviewed: it waits.
     listed = store.projects
-    for change in ({"choice": "off"}, {"blocked": "the folder is not a git repository"}):
 
-        def changed(change: dict[str, Any] = change, **kw: Any) -> list[Any]:
-            return [replace(project, **change) for project in listed(**kw)]
+    def blocked(**kw: Any) -> list[Any]:
+        return [replace(p, blocked="the folder is not a git repository") for p in listed(**kw)]
 
-        monkeypatch.setattr(store, "projects", changed)
-        assert await world.folio.autopsies() is False
-        assert reviewer.cases == [] and _goal_of(store, goal).state == "open", change
+    monkeypatch.setattr(store, "projects", blocked)
+    world.folio.learn()
+    assert await world.folio.autopsies() is False
+    assert reviewer.cases == [] and _goal_of(store, goal).state == "open"
     monkeypatch.setattr(store, "projects", listed)
 
     world.folio.learn()
@@ -1113,7 +1507,10 @@ async def test_folio_asks_the_reviewer_after_learning_and_the_page_carries_the_c
     assert missed.reason["evidence"] == [{"run": failed[2].id, "quote": QUOTE}]
     (case,) = reviewer.cases
     assert [run["run"] for run in case.runs] == [run.id for run in failed]
-    assert case.providers == {BUILDER}
+    assert case.builders == {BUILDER, BUILT_ON}
+    assert await world.folio.autopsies() is False, "each waiting goal is reviewed once"
+    assert len(reviewer.cases) == 1
+    world.folio.learn()
     assert await world.folio.autopsies() is False, "nothing waits any more"
     assert told == [True], "nothing ended: the page is not told"
 
@@ -1126,7 +1523,7 @@ async def test_folio_asks_the_reviewer_after_learning_and_the_page_carries_the_c
     assert shown[goal.id]["reason"]["evidence"] == [{"run": failed[2].id, "quote": QUOTE}]
     (follow,) = [g for g in page["goals"] if g["state"] == "open"]
     assert follow["parents"] == [{"kind": "goal", "id": goal.id}]
-    assert follow["trigger"]["kind"] == autopsy.FOLLOW_UP
+    assert follow["trigger"]["kind"] == "missed_in_execution"
 
 
 async def test_a_pass_that_is_not_paused_asks_the_reviewer(
@@ -1146,7 +1543,7 @@ async def test_a_pass_that_is_not_paused_asks_the_reviewer(
         [run.id for run in failed]
     ]
     opened = world.store.goals(goal.project, states=("open",))
-    assert [g.parents for g in opened if g.trigger.get("kind") == autopsy.FOLLOW_UP] == [
+    assert [g.parents for g in opened if g.trigger.get("kind") == "missed_in_execution"] == [
         [{"kind": "goal", "id": goal.id}]
     ]
     await world.folio.tick()
@@ -1174,7 +1571,7 @@ def test_the_app_asks_a_reviewer_on_the_configured_seats(
     folio = loop.install(tmp_path, lambda: config)
     examine = folio.deps.examine
     assert examine is not None, "the live app asks a reviewer"
-    found = Case(goal={}, runs=(), stored={"w0": FAILED[0]}, providers=frozenset({BUILDER}))
+    found = Case(goal={}, runs=(), stored={"w0": FAILED[0]}, builders=frozenset({BUILT_ON}))
     finding = asyncio.run(autopsy.examine(found, examine))
     assert (finding.missing, finding.seat) == ("no_cause", REVIEWER)
     assert asked == [(config, found, set())]
@@ -1183,3 +1580,191 @@ def test_the_app_asks_a_reviewer_on_the_configured_seats(
 def _goal_of(store: FolioStore, goal: Goal) -> Goal:
     (found,) = [g for g in store.goals(goal.project) if g.id == goal.id]
     return found
+
+
+# ------------------------------------------------------------------ past the page the record reads
+
+
+class _Clock:
+    """``store.now_ms`` set by the test: when each row ended."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.at = 0
+        monkeypatch.setattr(store_mod, "now_ms", lambda: self.at)
+
+
+def _offer(store: FolioStore, clock: _Clock, at: int, ident: str, **fields: Any) -> Proposal:
+    clock.at = at
+    state = fields.pop("state", "proposed")
+    made = Proposal(ident, "k", "scout", "fix", f"Work {ident}", "Do it.")
+    added = store.add_proposal(replace(made, dedupe=ident, **fields))
+    assert added is not None
+    if state != "proposed":
+        store.update_proposal(ident, state=state)
+    found = store.proposal(ident)
+    assert found is not None
+    return found
+
+
+def _ran(
+    store: FolioStore, clock: _Clock, at: int, of: Proposal, state: str, note: str = ""
+) -> Run:
+    clock.at = at
+    run = store.open_run(of, 1)
+    return store.save_run(run, state=state, note=note, provider=BUILDER, seat=BUILT_ON)
+
+
+def _capped(store: FolioStore) -> tuple[list[Run], list[Proposal]]:
+    """The page ``Folio._facts`` reads: the 400 newest runs and the 800 newest proposals."""
+    return store.runs(project="k", limit=400), store.proposals(project="k", limit=800)
+
+
+def test_what_ended_is_read_by_level_or_source_and_end_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store's read of what ended, in the order it ended: after a moment (not at it),
+    up to a moment (at it too), the oldest or the newest first, at a level (the level of the
+    run's proposal, else the one the run kept) or of a source."""
+    store, clock = FolioStore(tmp_path / "f.db"), _Clock(monkeypatch)
+    one, two = _offer(store, clock, 1, "p"), _offer(store, clock, 2, "q", level=2)
+    runs = [_ran(store, clock, 10 + n, (one, two)[n % 2], "failed") for n in range(6)]
+    kept = _ran(store, clock, 20, two, "merged")
+    store.save_run(kept, level=1)
+    gone = store.open_run(replace(two, id="gone"), 1)
+    clock.at = 21
+    store.save_run(gone, state="merged", level=2)
+    level_one = store.runs_ended("k", states=("failed", "merged"), level=1)
+    assert [r.id for r in level_one] == [runs[4].id, runs[2].id, runs[0].id]
+    level_two = store.runs_ended("k", states=("failed", "merged"), level=2, oldest_first=True)
+    assert [r.id for r in level_two] == [runs[1].id, runs[3].id, runs[5].id, kept.id, gone.id]
+    between = store.runs_ended("k", states=("failed",), after_ms=11, until_ms=14)
+    assert [r.id for r in between] == [runs[4].id, runs[3].id, runs[2].id]
+    first = store.runs_ended("k", states=("failed",), oldest_first=True, limit=2)
+    assert [r.id for r in first] == [runs[0].id, runs[1].id]
+    assert store.runs_ended("k", states=("closed",)) == []
+
+    for n in range(3):
+        _offer(store, clock, 30 + n, f"s{n}", source="signal", state="declined")
+    _offer(store, clock, 40, "i0", source="idea", state="declined")
+    signal = store.proposals_ended("k", states=("declined",), source="signal", after_ms=30)
+    assert [p.id for p in signal] == ["s2", "s1"]
+
+
+@pytest.mark.parametrize("past", ["window", "before", "stretch", "proposals"])
+def test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, past: str
+) -> None:
+    """More than 400 runs and 800 proposals ended after what a goal is judged by: its window,
+    the runs its baseline counted, a run that broke its window's stretch, or the proposals
+    of a source goal's window. The page of the newest rows no longer holds them; the goal's
+    window, its numbers and the cause of its miss are read from ``folio.db`` all the same."""
+    store, clock = FolioStore(tmp_path / "f.db"), _Clock(monkeypatch)
+    work = _offer(store, clock, 1, "p")
+    other = _offer(store, clock, 2, "q", level=2)
+    if past == "proposals":
+        for n in range(4):
+            _offer(store, clock, 10 + n, f"b{n}", source="signal", state="merged")
+        window_at = 100
+        for n in range(4):
+            _offer(store, clock, window_at + n, f"w{n}", source="signal", state="declined")
+        goal = store.open_goal(
+            Goal(
+                id="",
+                project="k",
+                kind="source",
+                subject="signal",
+                metric="bad_proposals",
+                target=2,
+                span=4,
+                unit="proposals",
+                baseline={"counted": 4, "value": 0},
+                after_ms=OPENED,
+                opened_ms=OPENED,
+            )
+        )
+    else:
+        for n in range(10):
+            _ran(store, clock, 10 + n, work, "merged")
+        goal = store.open_goal(replace(_level_goal(10, 10), id="", opened_ms=OPENED))
+        if past == "stretch":
+            _ran(store, clock, 55, work, "stopped", f"{CLI_KEPT_FAILING}exit code 1")
+        # Runs that do not count for the goal and get nothing through the judge.
+        start = 200 if past == "window" else 60
+        for n in range(450):
+            _ran(store, clock, start + n, other, "declined")
+        window_at = 100 if past == "window" else 600
+        for n in range(5):
+            _ran(store, clock, window_at + n, work, "failed", FAILED[n])
+    for n in range(850):
+        _offer(store, clock, 2_000 + n, f"x{n}", source="idea", level=2)
+
+    exact = goals.counted(store, "k", *_capped(store))
+    assert goals.measure(goal, *exact)["counted"] == goal.span
+    cause = "surroundings" if past == "stretch" else None
+    found = goals.diagnose(store, goal, *exact)
+    assert (found.cause if found else None) == cause, "read from folio.db"
+
+    capped = _capped(store)
+    capped_found = goals.diagnose(store, goal, *capped)
+    capped_window = goals.measure(goal, *capped)["counted"]
+    assert capped_window < goal.span or (capped_found.cause if capped_found else None) != cause
+
+    clock.at = 5_000
+    waiting = _waits(store, *exact, now=5_000)
+    if cause is None:
+        assert [w[0].id for w in waiting] == [goal.id], "it waits for its reviewer"
+    else:
+        assert waiting == [] and _ended(store, goal).reason["cause"] == cause
+
+
+async def test_folio_learns_from_the_rows_a_goal_is_judged_by(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The baseline of a waiting goal lies behind 450 newer runs, past the page ``Folio``
+    reads for its lists: ``learn`` still reads it, so the miss waits for its reviewer
+    instead of ending as chance with too few runs before it."""
+    key = await ready(world, tmp_path, mode=1)
+    store = world.store
+    clock = _Clock(monkeypatch)
+    clock.at = store_mod.time.time_ns() // 1_000_000
+    (work,) = store.proposals(project=key)
+    for gone in store.goals(key, states=("open",)):
+        store.settle_goal(gone, "given_up", {}, clock.at, reason={"code": "test"})
+    start = clock.at
+    for n in range(10):
+        _ran(store, clock, start + n, work, "merged")
+    goal = store.open_goal(
+        replace(_level_goal(10, 10), id="", project=key, after_ms=start + 20, opened_ms=start + 20)
+    )
+    clock.at = start + 30
+    above = store.add_proposal(replace(work, id="", dedupe="above", title="Above", level=2))
+    assert above is not None
+    for n in range(450):
+        _ran(store, clock, start + 40 + n, above, "declined")
+    failed = [_ran(store, clock, start + 600 + n, work, "failed", FAILED[n]) for n in range(5)]
+    world.deps.examine = Reviewer(_answer("execution", run=failed[2].id))
+
+    clock.at = start + 1_000
+    world.folio.learn()
+    assert _goal_of(store, goal).state == "open", "not chance: 0 of 5 against 10 of 10"
+    assert await world.folio.autopsies() is True
+    assert _goal_of(store, goal).reason["cause"] == "execution"
+
+
+async def test_a_pass_with_no_goal_waiting_reads_nothing_more(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cost follows change: ``learn`` read the record and left nothing for the reviewer, so
+    ``autopsies`` reads nothing and asks nobody."""
+    await ready(world, tmp_path, mode=1)
+    reviewer = Reviewer(_answer("execution"))
+    world.deps.examine = reviewer
+    world.folio.learn()
+
+    def no_read(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("read the record again")
+
+    for name in ("runs", "proposals", "projects", "goals", "journal", "runs_ended"):
+        monkeypatch.setattr(world.store, name, no_read)
+    assert await world.folio.autopsies() is False
+    assert reviewer.cases == []

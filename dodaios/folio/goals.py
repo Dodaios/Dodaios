@@ -224,7 +224,6 @@ CAUSE_WORDS: Final[dict[str, str]] = {
     "wrong_goal": "the target was not worth reaching or could not be reached",
     "wrong_plan": "the proposals behind it were badly cut",
     "execution": "the coding agent failed work that was sound",
-    "surroundings": "the project, its CI or the coding CLI changed",
 }
 
 
@@ -252,8 +251,7 @@ def lesson(goal: Goal, result: dict[str, Any], finding: autopsy.Finding | None =
         )
     if finding is None or finding.by != "review" or not finding.evidence:
         return said
-    first = finding.evidence[0]
-    why = CAUSE_WORDS.get(finding.cause, finding.cause)
+    first, why = finding.evidence[0], CAUSE_WORDS[finding.cause]
     return f'{said} Why: {why}, as run {first["run"]} shows: "{first["quote"]}"'
 
 
@@ -381,17 +379,78 @@ def _newest(runs: list[Run], proposals: list[Proposal], now: int) -> int:
     return max([now, *(r.updated_ms for r in runs), *(p.updated_ms for p in proposals)])
 
 
-def _before(store: FolioStore, goal: Goal, runs: list[Run], proposals: list[Proposal]) -> list[Any]:
-    """What the goal's baseline counted: the runs or proposals that had ended when it
-    opened, the newest first. A follow-up keeps the baseline of the goal it follows
-    (:func:`settle_missed`), so it reads that goal's, never the window that was missed."""
+def _counted_from(store: FolioStore, goal: Goal) -> Goal:
+    """The goal whose baseline ``goal`` keeps: itself, or for a follow-up the goal it follows
+    (:func:`settle_missed`), back to the first, never the window that was missed."""
     if goal.trigger.get("kind") == autopsy.FOLLOW_UP and goal.parents:
         followed = store.goals(goal.project, ids=(str(goal.parents[0].get("id") or ""),))
         if followed:
-            return _before(store, followed[0], runs, proposals)
-    found = _history(goal.kind, goal.subject, runs, proposals)
-    earlier = [item for item in found if item.updated_ms <= goal.after_ms]
-    return earlier[: int(goal.baseline.get("counted") or 0)]
+            return _counted_from(store, followed[0])
+    return goal
+
+
+def _before(store: FolioStore, goal: Goal, runs: list[Run], proposals: list[Proposal]) -> list[Any]:
+    """What the goal's baseline counted: the runs or proposals that had ended when it
+    opened (for a follow-up, when the goal it follows opened), the newest first."""
+    base = _counted_from(store, goal)
+    found = _history(base.kind, base.subject, runs, proposals)
+    earlier = [item for item in found if item.updated_ms <= base.after_ms]
+    return earlier[: int(base.baseline.get("counted") or 0)]
+
+
+def _rows(store: FolioStore, goal: Goal, **within: Any) -> list[Any]:
+    """What :func:`_history` counts for a goal, read exactly from ``folio.db`` ``within`` a
+    time and a limit (:meth:`.FolioStore.runs_ended`)."""
+    if goal.kind == "source":
+        return store.proposals_ended(
+            goal.project, states=record.DECIDED, source=goal.subject, **within
+        )
+    if goal.kind == "level":
+        return store.runs_ended(
+            goal.project, states=capability.COUNTED, level=_level(goal.subject), **within
+        )
+    return store.runs_ended(goal.project, states=record.SETTLED, **within)
+
+
+def _union(page: list[Any], more: list[Any]) -> list[Any]:
+    if not more:
+        return page
+    by_id = {item.id: item for item in [*page, *more]}
+    return sorted(by_id.values(), key=lambda item: item.updated_ms, reverse=True)
+
+
+def counted(
+    store: FolioStore, project: str, runs: list[Run], proposals: list[Proposal]
+) -> tuple[list[Run], list[Proposal]]:
+    """``runs`` and ``proposals``, a page of the record, with every row the open goals of
+    ``project`` are judged by, read exactly from ``folio.db``: each goal's window (the first
+    ``span`` of what it counts that ended after it opened) and, once a window is full and
+    short of its target, what its baseline counted (:func:`_before`) and the runs around the
+    window (:func:`.autopsy.around`), with the runs and proposals these belong to. However
+    much of the record the page leaves out, a goal's numbers and the cause of its miss stay
+    the same. Blocking."""
+    more_runs: list[Run] = []
+    more_proposals: list[Proposal] = []
+    for goal in store.goals(project, states=("open",)):
+        window = _rows(store, goal, after_ms=goal.after_ms, oldest_first=True, limit=goal.span)
+        rows = list(window)
+        judged = len(window) >= goal.span and not met(goal, _read(goal.metric, window))
+        if judged:
+            base = _counted_from(store, goal)
+            rows += _rows(
+                store, base, until_ms=base.after_ms, limit=int(base.baseline.get("counted") or 0)
+            )
+        found = [row for row in rows if isinstance(row, Run)]
+        offered = [row for row in rows if isinstance(row, Proposal)]
+        ran = {proposal.run for proposal in offered if proposal.run}
+        found += store.runs(project=project, ids=ran, limit=len(ran)) if ran else []
+        asked = {run.proposal for run in found}
+        offered += store.proposals(project=project, ids=asked, limit=len(asked)) if asked else []
+        if judged:
+            found += autopsy.around(store, goal, autopsy.runs_of(window, found))
+        more_runs += found
+        more_proposals += offered
+    return _union(runs, more_runs), _union(proposals, more_proposals)
 
 
 def diagnose(
@@ -402,13 +461,9 @@ def diagnose(
     return autopsy.by_counts(goal, window, _before(store, goal, runs, proposals), runs)
 
 
-def window_runs(goal: Goal, runs: list[Run], proposals: list[Proposal]) -> list[Run]:
-    """The runs of the goal's window: the window itself, or the runs of its proposals."""
-    window = _window(goal, runs, proposals)
-    if goal.unit == "runs":
-        return list(window)
-    by_id = {run.id: run for run in runs}
-    return [by_id[item.run] for item in window if item.run in by_id]
+#: A missed goal that waits for its reviewer: the goal, the numbers it ends with and the runs
+#: of its window.
+Waiting = tuple[Goal, dict[str, Any], list[Run]]
 
 
 def _judge(
@@ -419,13 +474,14 @@ def _judge(
     proposals: list[Proposal],
     now: int,
     *,
-    defer: bool = False,
-) -> tuple[bool, Goal | None]:
+    waiting: list[Waiting] | None = None,
+) -> bool:
     """End a goal whose window is full: by its target first, then by its guardrails.
 
-    ``(ended, follow-up)``. A missed goal the counts cannot explain stays open while
-    ``defer``: its reviewer is asked first (``Folio.autopsies``); without one it ends as not
-    examined. ``follow-up``: the goal its cause opened in its place.
+    A missed goal the counts cannot explain stays open when ``waiting`` is given, and is
+    added to it: its reviewer is asked first (``Folio.autopsies``); without one it ends as
+    not examined. Its counts never name execution, so nothing opens in its place here.
+    True when the goal ended.
     """
     fell = [rail["metric"] for rail in result["guardrails"] if rail["fell"]]
     if met(goal, result["value"]):
@@ -434,13 +490,15 @@ def _judge(
         if fell:
             state, reason = "met_at_a_cost", {"code": "guardrail_fell", "guardrails": fell}
         store.settle_goal(goal, state, result, now, reason=reason)
-        return True, None
+        return True
     finding = diagnose(store, goal, runs, proposals)
     if finding is None:
-        if defer:
-            return False, None
+        if waiting is not None:
+            waiting.append((goal, result, autopsy.runs_of(_window(goal, runs, proposals), runs)))
+            return False
         finding = autopsy.not_examined("no_reviewer")
-    return True, settle_missed(store, goal, finding, runs, proposals, now, result=result)
+    settle_missed(store, goal, finding, runs, proposals, now, result=result)
+    return True
 
 
 def settle_missed(
@@ -469,10 +527,13 @@ def settle_missed(
     reason: dict[str, Any] = {"code": "target_missed", **finding.reason()}
     if finding.cause == "wrong_goal":
         reason["until_ms"] = now + autopsy.GOAL_REST_MS
+    taught = lesson(goal, numbers, finding) if finding.cause not in autopsy.UNTAUGHT else ""
+    if taught:
+        reason["lesson"] = taught  # the goal names the lesson it left
     if store.settle_goal(goal, "missed", numbers, now, reason=reason).state != "missed":
         return None  # it had ended already in the store: nothing follows twice
-    if finding.cause not in autopsy.UNTAUGHT:
-        store.add_lesson(goal.project, lesson(goal, numbers, finding))
+    if taught:
+        store.add_lesson(goal.project, taught)
     if finding.cause != "execution":
         return None
     ids = [str(item.id) for item in _window(goal, runs, proposals)]
@@ -494,21 +555,6 @@ def settle_missed(
         reason={},
     )
     return store.open_goal(follow)
-
-
-def due(
-    store: FolioStore, project: str, runs: list[Run], proposals: list[Proposal]
-) -> list[tuple[Goal, dict[str, Any], list[Run]]]:
-    """The open goals that missed their target and that the counts cannot explain: each waits
-    for its reviewer. With the numbers it ends with and the runs of its window."""
-    found: list[tuple[Goal, dict[str, Any], list[Run]]] = []
-    for goal in store.goals(project, states=("open",)):
-        result = _end(goal, runs, proposals)
-        if result["counted"] < goal.span or met(goal, result["value"]):
-            continue
-        if diagnose(store, goal, runs, proposals) is None:
-            found.append((goal, result, window_runs(goal, runs, proposals)))
-    return found
 
 
 def _open_wanted(
@@ -556,12 +602,12 @@ def review(
     proposals: list[Proposal],
     now: int,
     *,
-    defer: bool = False,
+    waiting: list[Waiting] | None = None,
 ) -> bool:
     """End the goals that are decided, then open what the record asks for.
 
-    ``defer``: a reviewer will be asked about a missed goal the counts cannot explain
-    (:func:`due`), so it stays open until then. True when a goal ended or was opened.
+    ``waiting``: a reviewer will be asked about a missed goal the counts cannot explain, so
+    it stays open until then and is added to the list. True when a goal ended or was opened.
     """
     changed = False
     level_now = int(capability.level(runs, {p.id: p for p in proposals})["now"])
@@ -579,11 +625,9 @@ def review(
         elif not full:
             still_open.append(goal)
         else:
-            ended, follow = _judge(store, goal, result, runs, proposals, now, defer=defer)
+            ended = _judge(store, goal, result, runs, proposals, now, waiting=waiting)
             if not ended:
                 still_open.append(goal)  # it waits for its reviewer
-            elif follow is not None:
-                still_open.append(follow)  # its cause opened this one in its place
             changed = changed or ended
     # Only what ends after this moment counts for a new goal, never what led to it.
     newest = _newest(runs, proposals, now)

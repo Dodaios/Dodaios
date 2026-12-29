@@ -40,6 +40,7 @@ from loguru import logger
 
 from dodaios.self_build.code import builder as code_builder
 from dodaios.self_build.code import commands, gitcmd
+from dodaios.self_build.code.seat import SEATS
 
 from . import checks, critic, established
 from .context import BRANCH_PREFIX, META_HOLD_UNTIL, BuildError, Declined, Deps, Held
@@ -328,6 +329,9 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
         base=base,
         worktree=planned,
         provider=str(chosen.provider),
+        # The background seat whose plan its coding CLI bills: never the reviewer of a goal
+        # this run misses (``autopsy.Case.builders``).
+        seat=SEATS.get(str(getattr(chosen, "runner", "")), ("",))[0],
         agent=str(getattr(chosen, "label", "") or chosen.provider),
         drop_env=list(getattr(chosen, "drop_env", ()) or ()),
         level=proposal.level,

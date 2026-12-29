@@ -232,8 +232,9 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
   `test_reachable.py`, on real git repositories; for the reviewer of a missed
-  goal, area `autopsy`: `test_folio_autopsy.py`, with a scripted reviewer). The
-  check runs them, with
+  goal, area `autopsy`: `test_folio_autopsy.py`, with a scripted reviewer or
+  seats the test lists, and records past the page `Folio` reads for its lists).
+  The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.

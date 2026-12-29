@@ -464,7 +464,7 @@ written again.
 | --- | --- | --- | --- |
 | `met` | the window is full, the target was reached and no guardrail fell | `target_met` | no |
 | `met_at_a_cost` | the window is full and the target was reached, but a guardrail fell | `guardrail_fell`, with `guardrails`: the metrics that fell | no |
-| `missed` | the window is full and the target was not reached | `target_missed`, with `cause` and what shows it (below) | unless the cause is `chance` or `surroundings` |
+| `missed` | the window is full and the target was not reached | `target_missed`, with `cause` and what shows it (below), and `lesson`: the text of the lesson it left | unless the cause is `chance` or `surroundings` |
 | `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), the source is no longer one Folio answers for (`source_off`), or the project fell below the level the goal counts while the goal for the level it is at now rests after a wrong goal (`level_fell`, without `by`: nothing took its place) | as named | no |
 | `superseded` | another goal replaced it: the project fell below the level the goal counts, so the goal for the level it is at now took its place | `level_fell`, with `by`: the id of the new goal | no |
 
@@ -478,8 +478,8 @@ different reaction:
 
 | `cause` | Means | What follows |
 | --- | --- | --- |
-| `wrong_goal` | the target was not worth reaching, or this work could not reach it | that kind of goal (`kind`, `subject`) rests in the project for 14 days (`reason.until_ms`): the record may ask for it, it is not opened (a level goal above a resting level then ends as given up, so at most 2 stay open); and a lesson |
-| `wrong_plan` | the proposals were badly cut | a lesson that names the cause and quotes the run, which the idea step reads with the project's lessons |
+| `wrong_goal` | the target was not worth reaching, or this work could not reach it | that kind of goal for that subject (`kind`, `subject`) rests in the project for 14 days, until `reason.until_ms` (every goal missed in those 14 days is read, however many): the record may ask for it, it is not opened (a level goal above a resting level then ends as given up, so at most 2 stay open); and a lesson |
+| `wrong_plan` | the proposals were badly cut | a lesson that names the cause and the reviewer's first quote, which the idea step reads with the project's lessons |
 | `execution` | the coding agent failed work that was sound | a follow-up goal: the same bet again, with the missed goal's target, baseline and guardrails, `parents` naming the missed goal, `trigger.kind` `missed_in_execution`, counted from the next runs; it takes the missed goal's place among the 2 open; and a lesson |
 | `surroundings` | the project, its CI or the coding CLI changed or broke | nothing: no lesson |
 | `chance` | the window is within what the runs before the goal explain | nothing: no lesson |
@@ -510,30 +510,64 @@ different reaction:
    few to compare.
 
 **Otherwise a reviewer** (`by: "review"`). The goal stays open, in its place
-among the 2, until the next pass asks one small model call (600 tokens) on a
-signed-in subscription or a local model, as research asks
-(`dodaios/brain/background_policy.py`), on a seat that built none of the
-window's runs (nor the seat its coding CLI answers for) and that the person is
-not using. It is shown each run's outcome, its newest 12 journal lines (the
-oldest of them first, each cut at 300 characters), its note and its closing
-summary (each cut at 600), and names one of the four causes other than chance
-with quotes: `{"run", "quote"}`. Python keeps the cause only when every quote,
-at least 12 characters, is in the text Folio stored for that run (journal,
-note, summary; case, spacing and surrounding quote marks aside), the evidence
-rule of the learning notebook: every quote the reviewer gives is checked, and
-one that is not there refuses the cause. The goal keeps `cause`, `evidence` (the
-first 3 quotes, each checked whole and kept to 300 characters), `runs`, `why`
-(300 characters) and the `seat` that answered.
+among the 2: `Folio.learn` leaves it with its case, and right after, in the
+same pass unless Folio is paused, `Folio.autopsies` asks one small model call
+(600 tokens) on a signed-in subscription or a local model, as research asks
+(`dodaios/brain/background_policy.py`). The seat is one that built none of the
+window's runs: neither the coding agent's provider nor the background seat its
+coding CLI bills, which each run records when it starts (`provider` and
+`seat`, the latter from `SEATS` in `dodaios/self_build/code/seat.py`, a kernel
+path like all of `dodaios/folio/`). Nor is it a seat the person is using: a
+seat the person starts a turn on while it answers is left within about a
+second and the next one is asked, as research leaves it (`capacity.answer`).
 
-Without a free seat (`no_seat`), without an answer that is a JSON object or
-when every free seat asked failed, could not be built or ran out of time
-(`no_answer`, with the last seat asked), with a cause
-the reviewer may not name (`no_cause`), without a quote (`no_quote`), with a
-quote of a run outside the window (`run_not_in_window`) or not in the stored
-text (`quote_not_found`), or with a window that holds nothing to quote
-(`nothing_to_quote`), the cause is `not_examined`. A Folio that asks no model
-(a test, the command line) ends such a goal at once with `no_reviewer`, and so
-does a project switched off or gone while its goal waited.
+The reviewer is shown, for each run, the title of its work (cut at 120
+characters), its outcome and its follow-up orders, its newest 12 journal lines
+(the oldest of them first, each cut at 300), its note and the coding agent's
+closing summary (each cut at 600); five runs of plain text come to under
+26,000 characters. It names one of the four causes other than chance with
+quotes: `{"run", "quote"}`. Python keeps the cause only when every quote, at
+least 12 characters, is in what Folio recorded of that run, every line of its
+journal and its note (case, spacing and surrounding quote marks aside), the
+evidence rule of the learning notebook: every quote the reviewer gives is
+checked, and one that is not there refuses the cause. The closing summary is
+the coding agent's own account of the work being judged, so it is read but
+never evidence: a cause quoted from it alone is refused. Python also refuses
+an answer from a seat that built a run of the window. The goal keeps `cause`,
+`evidence` (the first 3 quotes, each checked whole and kept to 300
+characters), `runs`, `why` (300 characters, written in the language the person
+reads the app in; the lesson stays in English and quotes the run instead) and
+the `seat` that answered.
+
+Without a free seat (`no_seat`: none is signed in, the person is using every
+one, the only ones built a run, the seat that answered built one, or a run of
+the window started before Folio recorded seats, so nobody is asked), without an
+answer that is a JSON object or when every free seat asked failed, could not
+be built or ran out of time (`no_answer`, with the last seat asked), with a
+cause the reviewer may not name (`no_cause`), without a quote (`no_quote`),
+with a quote of a run outside the window (`run_not_in_window`) or not in what
+Folio recorded (`quote_not_found`), or with a window that holds nothing to
+quote (`nothing_to_quote`), the cause is `not_examined`. A Folio that asks no
+model (a test, the command line) ends such a goal at once with `no_reviewer`,
+and so does a project switched off or gone while its goal waited. A blocked
+project is not learned from, so its waiting goal is not reviewed either: it
+stays open while the project is blocked.
+
+Two things the reviewer's choice reads lie outside the kernel: which seats
+exist (`brain.seats` follows `dodaios/brain/background_policy.py`) and which
+the person is using (`capacity.occupied` asks the chat service). Both can only
+take seats away from the reviewer or offer it one. The seats that built the
+window's runs come from what the runs recorded and are passed over in kernel
+code before any seat is asked, an answer from one is refused, and the cause is
+the one Python accepts from the quotes. So whatever those two say, a miss ends
+not examined at worst; its builder never reviews it and its cause never
+changes. Which coding CLI a provider runs on (`resolve_runner` in the chat
+service) is read once, when the run starts and records its seat: it is the
+same answer that decides which CLI runs and what it bills.
+
+`Folio.autopsies` reads nothing itself: the record was read by `Folio.learn`,
+which left each waiting goal with its case. With no goal waiting a pass costs
+nothing more.
 
 `GET /api/folio` carries the cause and everything above in the goal's
 `reason`; the page does not show it yet.
@@ -551,6 +585,17 @@ what chance looks like, and such a miss leaves no lesson.
 What a goal is measured with is fixed in `goals.py` (`METRICS`, `measure`,
 `guard`). A goal names a metric and nothing more; no field of a goal changes
 how the metric is counted.
+
+A goal is judged by its own rows, read exactly from `folio.db`
+(`goals.counted`): its window (the first `span` of what it counts that ended
+after it opened), and once the window is full and short of its target, what
+its baseline counted and the runs around its window, with the runs and
+proposals these belong to. They are read by end time
+(`FolioStore.runs_ended` and `proposals_ended`: a project, a level or a source,
+ended after or up to a moment, the oldest or the newest first, a limit), never
+from the page of the newest 400 runs and 800 proposals the overview lists, so
+however far back they lie a goal's numbers, the page's progress and the cause
+of a miss stay the same.
 
 `GET /api/folio` carries every goal with these fields next to the ones it had
 (`trigger`, `prediction`, `parents`, `reason`, and `guardrails` as

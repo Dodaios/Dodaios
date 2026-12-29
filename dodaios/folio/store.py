@@ -27,7 +27,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS proposals (
     UNIQUE (project, dedupe)
 );
 CREATE INDEX IF NOT EXISTS proposals_state ON proposals(project, state);
+CREATE INDEX IF NOT EXISTS proposals_ended ON proposals(project, updated_ms);
 CREATE TABLE IF NOT EXISTS runs (
     id         TEXT PRIMARY KEY,
     proposal   TEXT NOT NULL,
@@ -91,6 +92,7 @@ CREATE TABLE IF NOT EXISTS runs (
     updated_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS runs_state ON runs(state);
+CREATE INDEX IF NOT EXISTS runs_ended ON runs(project, updated_ms);
 CREATE TABLE IF NOT EXISTS journal (
     id    INTEGER PRIMARY KEY AUTOINCREMENT,
     run   TEXT NOT NULL,
@@ -313,8 +315,8 @@ class Run:
     state: str = "building"
     stage: str = "worktree"
     #: Everything a step needs to carry on or to undo: branch, worktree, base,
-    #: base_sha, head, session_id, provider, pr, tests, changed, summary, critic,
-    #: nudges, answers, released, ci_fixes.
+    #: base_sha, head, session_id, provider, seat (the background seat its coding CLI
+    #: bills), pr, tests, changed, summary, critic, nudges, answers, released, ci_fixes.
     data: dict[str, Any] = field(default_factory=dict)
     note: str = ""
     started_ms: int = 0
@@ -806,8 +808,10 @@ class FolioStore:
         *,
         project: str = "",
         states: tuple[str, ...] | list[str] | None = None,
+        ids: Collection[str] = (),
         limit: int = 200,
     ) -> list[Proposal]:
+        """Proposals, the last changed first; only those named in ``ids`` when it names any."""
         where: list[str] = []
         args: list[Any] = []
         if project:
@@ -816,6 +820,9 @@ class FolioStore:
         if states:
             where.append(f"state IN ({', '.join('?' for _ in states)})")
             args.extend(states)
+        if ids:
+            where.append(f"id IN ({', '.join('?' for _ in ids)})")
+            args.extend(ids)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
@@ -911,8 +918,10 @@ class FolioStore:
         *,
         project: str = "",
         states: tuple[str, ...] | list[str] | None = None,
+        ids: Collection[str] = (),
         limit: int = 100,
     ) -> list[Run]:
+        """Runs, the last changed first; only those named in ``ids`` when it names any."""
         where: list[str] = []
         args: list[Any] = []
         if project:
@@ -921,6 +930,9 @@ class FolioStore:
         if states:
             where.append(f"state IN ({', '.join('?' for _ in states)})")
             args.extend(states)
+        if ids:
+            where.append(f"id IN ({', '.join('?' for _ in ids)})")
+            args.extend(ids)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
@@ -928,6 +940,99 @@ class FolioStore:
                 (*args, int(limit)),
             ).fetchall()
         return [self._run(r) for r in rows]
+
+    # ------------------------------------------------------------ what ended, in order
+
+    def _ended(
+        self,
+        cols: str,
+        table: str,
+        project: str,
+        states: Collection[str],
+        where: list[str],
+        args: list[Any],
+        after_ms: int | None,
+        until_ms: int | None,
+        oldest_first: bool,
+        limit: int | None,
+    ) -> list[Any]:
+        where = ["project = ?", f"state IN ({', '.join('?' for _ in states)})", *where]
+        args = [project, *states, *args]
+        if after_ms is not None:
+            where.append("updated_ms > ?")
+            args.append(after_ms)
+        if until_ms is not None:
+            where.append("updated_ms <= ?")
+            args.append(until_ms)
+        order = "ASC" if oldest_first else "DESC"
+        with self._lock:
+            return self._conn.execute(
+                f"SELECT {cols} FROM {table} WHERE {' AND '.join(where)}"  # noqa: S608 - fixed columns and tables, bound values
+                f" ORDER BY updated_ms {order}, rowid {order} LIMIT ?",
+                (*args, -1 if limit is None else int(limit)),
+            ).fetchall()
+
+    def runs_ended(
+        self,
+        project: str,
+        *,
+        states: Collection[str],
+        level: int | None = None,
+        after_ms: int | None = None,
+        until_ms: int | None = None,
+        oldest_first: bool = False,
+        limit: int | None = None,
+    ) -> list[Run]:
+        """The runs of ``project`` that ended in one of ``states``, in the order they ended
+        (``updated_ms``): the newest first, or the oldest with ``oldest_first``. Only those
+        that ended after ``after_ms`` and at or before ``until_ms`` when given, and at
+        ``level`` when given (the level of the run's proposal, else the one the run kept);
+        at most ``limit``, every one with ``None``. Read from the table itself, never from a
+        page of it: what a goal is judged by is read here (``goals.counted``)."""
+        where: list[str] = []
+        args: list[Any] = []
+        if level is not None:
+            where.append(
+                "COALESCE((SELECT p.level FROM proposals p WHERE p.id = runs.proposal),"
+                " NULLIF(CAST(json_extract(data, '$.level') AS INTEGER), 0), 1) = ?"
+            )
+            args.append(level)
+        rows = self._ended(
+            _RUN_COLS, "runs", project, states, where, args, after_ms, until_ms, oldest_first, limit
+        )
+        return [self._run(r) for r in rows]
+
+    def proposals_ended(
+        self,
+        project: str,
+        *,
+        states: Collection[str],
+        source: str | None = None,
+        after_ms: int | None = None,
+        until_ms: int | None = None,
+        oldest_first: bool = False,
+        limit: int | None = None,
+    ) -> list[Proposal]:
+        """:meth:`runs_ended` for proposals: those of ``project`` in one of ``states``, of
+        ``source`` when given, in the order they were last changed (``updated_ms``)."""
+        where: list[str] = []
+        args: list[Any] = []
+        if source is not None:
+            where.append("source = ?")
+            args.append(source)
+        rows = self._ended(
+            _PROPOSAL_COLS,
+            "proposals",
+            project,
+            states,
+            where,
+            args,
+            after_ms,
+            until_ms,
+            oldest_first,
+            limit,
+        )
+        return [self._proposal(r) for r in rows]
 
     def save_run(
         self,
@@ -976,11 +1081,12 @@ class FolioStore:
             )
             self._conn.commit()
 
-    def journal(self, run_id: str, limit: int = 80) -> list[dict[str, Any]]:
+    def journal(self, run_id: str, limit: int | None = 80) -> list[dict[str, Any]]:
+        """A run's newest journal lines, the oldest of them first; every one with ``None``."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT ts_ms, kind, text FROM journal WHERE run = ? ORDER BY id DESC LIMIT ?",
-                (run_id, int(limit)),
+                (run_id, -1 if limit is None else int(limit)),
             ).fetchall()
         return [{"ts_ms": int(r[0]), "kind": str(r[1]), "text": str(r[2])} for r in reversed(rows)]
 
@@ -1145,9 +1251,11 @@ class FolioStore:
         *,
         states: tuple[str, ...] = (),
         ids: tuple[str, ...] = (),
-        limit: int = 200,
+        settled_after: int = 0,
+        limit: int | None = 200,
     ) -> list[Goal]:
-        """Goals, the newest first; only those named in ``ids`` when it names any."""
+        """Goals, the newest first; only those named in ``ids`` when it names any, only those
+        that ended after ``settled_after`` when it is set. ``limit=None``: every one."""
         where: list[str] = []
         args: list[Any] = []
         if project:
@@ -1159,12 +1267,15 @@ class FolioStore:
         if ids:
             where.append(f"id IN ({', '.join('?' for _ in ids)})")
             args.extend(ids)
+        if settled_after:
+            where.append("settled_ms > ?")
+            args.append(settled_after)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
                 f"SELECT {_GOAL_COLS} FROM goals{clause}"  # noqa: S608 - fixed columns, bound values
                 " ORDER BY opened_ms DESC, rowid DESC LIMIT ?",
-                (*args, int(limit)),
+                (*args, -1 if limit is None else int(limit)),
             ).fetchall()
         return [self._goal(r) for r in rows]
 

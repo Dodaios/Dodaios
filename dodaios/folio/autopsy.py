@@ -28,14 +28,18 @@ First by counts, without a model (:func:`by_counts`):
 Otherwise one small model call (:func:`ask`) on a signed-in subscription or a
 local model (``dodaios.self_build.brain.seats``, which follows
 ``dodaios.brain.background_policy``), on a seat that built none of the window's
-runs. The reviewer names a cause and quotes, for it, the id of a run in the
-window and a passage of that run's journal, note or closing summary. Python
-accepts the cause only when every quote is in the text Folio stored for that
-run (:func:`accept`; the evidence rule of ``dodaios/memory/learning/review.py``:
-an exact quote of at least :data:`MIN_QUOTE_CHARS` characters). Chance is never
-the reviewer's to name: it is a matter of counts, not of a quote. Without a free
-seat, without an answer or without a valid quote the cause is ``not_examined``,
-and the goal's reason says why (``missing``).
+runs (:attr:`Case.builders`, recorded on each run when it started) and that the
+person is not using (:func:`.capacity.answer`). The reviewer names a cause and
+quotes, for it, the id of a run in the window and a passage of that run's
+journal or note: what Folio recorded, never the coding agent's own closing
+summary, which it is shown but which proves nothing about the agent's work.
+Python accepts the cause only when every quote is in that text (:func:`accept`;
+the evidence rule of ``dodaios/memory/learning/review.py``: an exact quote of at
+least :data:`MIN_QUOTE_CHARS` characters) and the seat that answered built none
+of the runs (:func:`examine`). Chance is never the reviewer's to name: it is a
+matter of counts, not of a quote. Without a free seat, without an answer or
+without a valid quote the cause is ``not_examined``, and the goal's reason says
+why (``missing``).
 
 What the cause decides (``goals.settle_missed``): ``chance`` and
 ``surroundings`` leave no lesson (:data:`UNTAUGHT`); every other cause leaves
@@ -60,17 +64,20 @@ from typing import Any, Final
 
 from loguru import logger
 
-from . import capability, record
+from . import capability, capacity, record
 from .store import FolioStore, Goal, Run
 from .supervisor import CLI_KEPT_FAILING, TURN_ERROR
 
-#: Every cause a missed goal can be given, and the one it gets when nobody could tell.
-CAUSES: Final[tuple[str, ...]] = ("wrong_goal", "wrong_plan", "execution", "surroundings", "chance")
+#: The cause a missed goal gets when nobody could tell.
 NOT_EXAMINED: Final[str] = "not_examined"
 #: The causes a reviewer may name: chance is a matter of counts, never of a quote.
 REVIEWED: Final[tuple[str, ...]] = ("wrong_goal", "wrong_plan", "execution", "surroundings")
 #: The causes that leave no lesson: they say nothing about the work.
 UNTAUGHT: Final[frozenset[str]] = frozenset({"chance", "surroundings"})
+#: What a broken stretch is read from: every run that ended, the held ones among them.
+ENDED: Final[frozenset[str]] = record.SETTLED | {"stopped"}
+#: A run the judge passed (merged, or closed in review) ends a broken stretch.
+GOT_THROUGH: Final[frozenset[str]] = frozenset({"merged", "closed"})
 #: At the baseline's rate, a window this low turns up at most once in twenty windows; more
 #: often than that, the miss is within the baseline's spread and put down to chance.
 CHANCE_LEVEL: Final[float] = 0.05
@@ -81,6 +88,9 @@ BEFORE_NEEDED: Final[int] = 3
 GOAL_REST_MS: Final[int] = record.REST_MS
 #: The trigger of a goal opened again after one was missed in execution.
 FOLLOW_UP: Final[str] = "missed_in_execution"
+#: Among the seats that built a window's runs: a run whose seat was not recorded (it started
+#: before Folio recorded seats), so any seat may have built it.
+UNKNOWN_SEAT: Final[str] = "*"
 #: Shortest quote accepted as evidence (``MIN_EVIDENCE_CHARS`` of the learning notebook).
 MIN_QUOTE_CHARS: Final[int] = 12
 #: A quote is kept at this length, and the goal keeps at most this many of them; every quote
@@ -89,24 +99,15 @@ QUOTE_CHARS: Final[int] = 300
 MAX_QUOTES: Final[int] = 3
 #: The reviewer's sentence on why, as the goal keeps it.
 WHY_CHARS: Final[int] = 300
-#: What the reviewer is shown of each run: the newest journal lines, each cut, and the note
-#: and closing summary, cut. Five runs stay under about 25,000 characters.
+#: What the reviewer is shown of each run: the title of its work, the newest journal lines,
+#: each cut, and the note and the coding agent's closing summary, cut. Five runs of plain
+#: text come to under 26,000 characters.
+TITLE_CHARS: Final[int] = 120
 JOURNAL_LINES: Final[int] = 12
 LINE_CHARS: Final[int] = 300
 NOTE_CHARS: Final[int] = 600
 #: The answer is one short JSON object.
 REVIEW_TOKENS: Final[int] = 600
-#: Why a missed goal was not examined, as ``reason.missing`` says it.
-MISSING: Final[tuple[str, ...]] = (
-    "no_reviewer",  # this Folio asks no model (a test, the CLI)
-    "no_seat",  # no subscription or local seat that built none of the runs was free
-    "nothing_to_quote",  # the window holds no run with a journal or a note
-    "no_answer",  # the reviewer did not answer with a JSON object, or every free seat failed
-    "no_cause",  # the reviewer named none of the causes it may name
-    "no_quote",  # the cause came without a quote
-    "run_not_in_window",  # a quote names a run outside the goal's window
-    "quote_not_found",  # a quote is not in the text Folio stored for its run
-)
 
 REVIEWER: Final[str] = """An automated coding loop set itself a goal and missed it. Find why, from
 the runs of the goal's window. Name one cause:
@@ -115,8 +116,9 @@ the runs of the goal's window. Name one cause:
 - execution: the work asked for was sound and the coding agent failed it;
 - surroundings: the project, its CI or the coding CLI changed or broke while the runs ran.
 For that cause, quote at least one run of the window: its id, and a passage of at least a few
-words copied exactly from that run's journal, note or summary. A cause without such a quote is
-not accepted. Answer with one JSON object and nothing else:
+words copied exactly from that run's journal or note. The summary is the coding agent's own
+account of its work: read it, never quote it. A cause without such a quote is not accepted.
+Answer with one JSON object and nothing else:
 {"cause": "<one of the four>", "evidence": [{"run": "<run id>", "quote": "<exact passage>"}],
 "why": "<one sentence>"}
 When the runs do not show a cause, answer {"cause": ""}.
@@ -139,7 +141,10 @@ class Finding:
     why: str = ""
     #: The seat that reviewed it.
     seat: str = ""
-    #: For ``not_examined``: one of :data:`MISSING`.
+    #: For ``not_examined``, why: ``no_reviewer`` (this Folio asks no model), ``no_seat`` (no
+    #: seat that built none of the runs was free, or the one that answered built one),
+    #: ``nothing_to_quote``, ``no_answer`` (no JSON object, or every free seat failed),
+    #: ``no_cause``, ``no_quote``, ``run_not_in_window`` or ``quote_not_found``.
     missing: str = ""
 
     def reason(self) -> dict[str, Any]:
@@ -174,13 +179,9 @@ def broke(run: Run) -> bool:
     return run.state == "failed" and TURN_ERROR in run.note
 
 
-def _got_through(run: Run) -> bool:
-    """The judge passed its change: it was merged, or closed in review."""
-    return run.state in ("merged", "closed")
-
-
-def _runs_of(window: Sequence[Any], by_id: dict[str, Run]) -> list[Run]:
+def runs_of(window: Sequence[Any], runs: Sequence[Run]) -> list[Run]:
     """The runs of a window: itself, or the runs of a window of proposals."""
+    by_id = {run.id: run for run in runs}
     found: list[Run] = []
     for item in window:
         if isinstance(item, Run):
@@ -190,31 +191,37 @@ def _runs_of(window: Sequence[Any], by_id: dict[str, Run]) -> list[Run]:
     return found
 
 
+def around(store: FolioStore, goal: Goal, window: Sequence[Run]) -> list[Run]:
+    """The runs a broken stretch over ``window`` (the runs of the goal's window) is read
+    from, exactly from ``folio.db``: every run that ended after the goal opened, up to the
+    first one after the window's last run that got through the judge, where any stretch the
+    window is in ends. Blocking."""
+    last = max((run.updated_ms for run in window), default=goal.after_ms)
+    through = store.runs_ended(
+        goal.project, states=GOT_THROUGH, after_ms=last, oldest_first=True, limit=1
+    )
+    until = through[0].updated_ms if through else None
+    return store.runs_ended(goal.project, states=ENDED, after_ms=goal.after_ms, until_ms=until)
+
+
 def surroundings(window: Sequence[Any], runs: Sequence[Run], since: int) -> Finding | None:
     """``surroundings`` when at least half the window ended in a broken stretch.
 
     Only a run that broke after the goal opened (``since``, the goal's ``after_ms``) breaks a
     stretch: one that ended before, among the runs the goal's baseline counted, did nothing
     to its window."""
-    ended = sorted(
-        (r for r in runs if r.state in record.SETTLED or r.state == "stopped"),
-        key=lambda r: (r.updated_ms, r.id),
-    )
+    ended = sorted((r for r in runs if r.state in ENDED), key=lambda r: (r.updated_ms, r.id))
     stretch_of: dict[str, int] = {}
     broken: dict[int, list[str]] = {}
     stretch = 0
     for run in ended:
-        if _got_through(run):
+        if run.state in GOT_THROUGH:
             stretch += 1
             continue
         stretch_of[run.id] = stretch
         if broke(run) and run.updated_ms > since:
             broken.setdefault(stretch, []).append(run.id)
-    hit = [
-        run
-        for run in _runs_of(window, {r.id: r for r in runs})
-        if stretch_of.get(run.id, -1) in broken
-    ]
+    hit = [run for run in runs_of(window, runs) if stretch_of.get(run.id, -1) in broken]
     if not hit or 2 * len(hit) < len(window):
         return None
     shown = sorted({rid for run in hit for rid in broken[stretch_of[run.id]]})
@@ -285,10 +292,12 @@ class Case:
 
     goal: dict[str, Any]
     runs: tuple[dict[str, Any], ...]
-    #: Run id -> every line Folio stored for it: its journal, its note, its closing summary.
+    #: Run id -> what Folio recorded of it, every line: its journal and its note.
     stored: dict[str, str]
-    #: The seats that built the runs (each run's ``provider``).
-    providers: frozenset[str]
+    #: The seats that built the runs, as each run recorded them when it started: its
+    #: ``provider`` and the background ``seat`` its coding CLI bills; :data:`UNKNOWN_SEAT`
+    #: for a run with a provider and no recorded seat.
+    builders: frozenset[str]
 
 
 #: Asks a reviewer about a case: ``(its answer, the seat that gave it)``, or ``None`` when no
@@ -307,18 +316,18 @@ def case(
     """The case of a missed goal: what it asked and reached, and its window's runs. Blocking."""
     shown: list[dict[str, Any]] = []
     stored: dict[str, str] = {}
-    providers: set[str] = set()
+    builders: set[str] = set()
     for run in window:
-        lines = [str(entry["text"]) for entry in store.journal(run.id)]
+        lines = [str(entry["text"]) for entry in store.journal(run.id, limit=None)]
         summary = str(run.data.get("summary") or "")
-        stored[run.id] = "\n".join([*lines, run.note, summary])
-        provider = str(run.data.get("provider") or "")
+        stored[run.id] = "\n".join([*lines, run.note])
+        provider, seat = str(run.data.get("provider") or ""), str(run.data.get("seat") or "")
         if provider:
-            providers.add(provider)
+            builders.update({provider, seat or UNKNOWN_SEAT})
         shown.append(
             {
                 "run": run.id,
-                "title": titles.get(run.proposal, ""),
+                "title": titles.get(run.proposal, "")[:TITLE_CHARS],
                 "outcome": record.outcome(run) if run.state in record.SETTLED else run.state,
                 "follow_up_orders": record.nudges_of(run),
                 "journal": [line[:LINE_CHARS] for line in lines[-JOURNAL_LINES:]],
@@ -336,7 +345,7 @@ def case(
         "before": goal.baseline,
         "reached": {"value": result.get("value"), "of": result.get("counted")},
     }
-    return Case(about, tuple(shown), stored, frozenset(providers))
+    return Case(about, tuple(shown), stored, frozenset(builders))
 
 
 def prompt(found: Case) -> str:
@@ -401,12 +410,15 @@ def accept(answer: Any, found: Case, *, seat: str = "") -> Finding:
 
 
 async def examine(found: Case, reviewer: Examine | None) -> Finding:
-    """The cause of a missed goal the counts could not explain: the reviewer's, if its
-    evidence holds (:func:`accept`), else ``not_examined``."""
+    """The cause of a missed goal the counts could not explain: the reviewer's, if it sits on
+    a seat that built none of the runs and its evidence holds (:func:`accept`), else
+    ``not_examined``. Nobody is asked when a run's seat is not known."""
     if reviewer is None:
         return not_examined("no_reviewer")
     if not any(text.strip() for text in found.stored.values()):
         return not_examined("nothing_to_quote")
+    if UNKNOWN_SEAT in found.builders:
+        return not_examined("no_seat")
     try:
         said = await reviewer(found)
     except asyncio.CancelledError:
@@ -417,78 +429,46 @@ async def examine(found: Case, reviewer: Examine | None) -> Finding:
     if said is None:
         return not_examined("no_seat")
     answer, seat = said
+    if seat in found.builders:
+        return not_examined("no_seat")
     return accept(answer, found, seat=seat)
 
 
-def builders(providers: frozenset[str]) -> frozenset[str]:
-    """The seats that built the runs: each run's provider and the background seat its
-    coding CLI answers for (``self_build.code.seat.SEATS``). Blocking."""
-    from dodaios.agent_chat.service import resolve_runner
-    from dodaios.self_build.code.seat import SEATS
-
-    found = set(providers)
-    for provider in providers:
-        try:
-            runner = resolve_runner(provider, surface="agent")
-        except Exception as exc:  # noqa: BLE001  # broad-except: an unknown row maps to no other seat; its own id is still avoided
-            logger.debug("folio: no runner for {} ({})", provider, type(exc).__name__)
-            continue
-        if runner in SEATS:
-            found.add(SEATS[runner][0])
-    return frozenset(found)
-
-
-Seats = Callable[[], Awaitable[list[Any]]]
-Answer = Callable[..., Awaitable[str | None]]
-
-
 async def ask(
-    config: Any,
-    found: Case,
-    *,
-    occupied_seats: Callable[[], set[str]] | None = None,
-    seats: Seats | None = None,
-    answer: Answer | None = None,
+    config: Any, found: Case, *, occupied_seats: Callable[[], set[str]]
 ) -> tuple[dict[str, Any] | None, str] | None:
     """One model call on a subscription or local seat that built none of the window's runs
-    and is not busy in the foreground: ``(its answer, the seat)``. A free seat that fails,
-    cannot be built or runs out of time (``brain.ask_seat`` gives nothing) passes the
-    question to the next free seat; when every free seat failed, the answer is ``None`` with
-    the last seat asked (:func:`examine` then says ``no_answer``). ``None`` only when no seat
-    was free (``no_seat``). The answer is also ``None`` when the reply held no JSON object
-    (:func:`parse`). ``seats`` and ``answer`` are ``brain.seats`` and ``brain.ask_seat``."""
-    from dodaios.self_build import brain
-
+    and that the person is not using, left within about a second when the person takes it,
+    as research leaves it (:func:`.capacity.answer`): ``(its answer, the seat)``. A free seat
+    that fails, cannot be built or runs out of time passes the question to the next one;
+    when every free seat failed, the answer is ``None`` with the last seat asked
+    (:func:`examine` then says ``no_answer``). ``None`` when no seat was free (``no_seat``).
+    The answer is also ``None`` when the reply held no JSON object (:func:`parse`)."""
     from .words import lang_of
 
-    listed = await seats() if seats is not None else await asyncio.to_thread(brain.seats, config)
-    avoid = await asyncio.to_thread(builders, found.providers)
-    call = answer if answer is not None else brain.ask_seat
-    system = f"{REVIEWER}\nWrite why in {lang_of(config)}."
-    text = prompt(found)
-    failed = ""
-    for seat in listed:
-        provider = str(seat.provider)
-        if provider in avoid:
-            continue
-        busy = occupied_seats() if occupied_seats is not None else set()
-        if "*" in busy or provider in busy:
-            continue
-        reply = await call(seat, system, text, max_tokens=REVIEW_TOKENS)
-        if reply:
-            return parse(reply), provider
-        failed = provider
-    return (None, failed) if failed else None
+    reply, seat, _ = await capacity.answer(
+        config,
+        f"{REVIEWER}\nWrite why in {lang_of(config)}.",
+        prompt(found),
+        occupied_seats=occupied_seats,
+        max_tokens=REVIEW_TOKENS,
+        avoid=found.builders,
+    )
+    if reply:
+        return parse(reply), seat
+    return (None, seat) if seat else None
 
 
 # ------------------------------------------------------------------ what the cause decides
 
 
 def resting(store: FolioStore, project: str, now: int) -> set[tuple[str, str]]:
-    """The kinds and subjects of goal a ``wrong_goal`` rests in ``project`` right now."""
-    found: set[tuple[str, str]] = set()
-    for goal in store.goals(project, states=("missed",), limit=60):
-        said = goal.reason
-        if said.get("cause") == "wrong_goal" and int(said.get("until_ms") or 0) > now:
-            found.add((goal.kind, goal.subject))
-    return found
+    """The kinds and subjects of goal a ``wrong_goal`` rests in ``project`` right now: one
+    missed less than :data:`GOAL_REST_MS` ago (its ``reason.until_ms`` is later than now).
+    Every goal missed since then is read, however many there are."""
+    since = now - GOAL_REST_MS
+    return {
+        (goal.kind, goal.subject)
+        for goal in store.goals(project, states=("missed",), settled_after=since, limit=None)
+        if goal.reason.get("cause") == "wrong_goal"
+    }
