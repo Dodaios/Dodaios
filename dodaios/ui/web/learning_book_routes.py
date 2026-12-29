@@ -132,13 +132,14 @@ def _vault_row(memory: Any, now: str, ended_at: str) -> dict[str, Any]:
     }
 
 
-def _vault_memories(vault: Any) -> list[dict[str, Any]]:
-    """The vault's learned memories that its newest audit rows name, each version once.
+def _vault_rows(
+    vault: Any, ids: list[str], ended_at: dict[str, str], *, limit: int | None = None
+) -> list[dict[str, Any]]:
+    """The learned memories of ``ids`` in that order, ``limit`` at most.
 
     Copies the vault imported from another store were not learned and are left
     out, as on the profile.
     """
-    ids, ended_at = _audited(vault)
     now = vault.now()
     out: list[dict[str, Any]] = []
     for memory_id in ids:
@@ -146,9 +147,15 @@ def _vault_memories(vault: Any) -> list[dict[str, Any]]:
         if memory is None or memory.origin == "imported":
             continue  # forgotten since, or copied in from another store
         out.append(_vault_row(memory, now, ended_at.get(memory_id, "")))
-        if len(out) >= _MEMORY_ROWS:
+        if limit is not None and len(out) >= limit:
             break
     return out
+
+
+def _vault_memories(vault: Any) -> list[dict[str, Any]]:
+    """The learned memories the vault's newest audit rows name, :data:`_MEMORY_ROWS` at most."""
+    ids, ended_at = _audited(vault)
+    return _vault_rows(vault, ids, ended_at, limit=_MEMORY_ROWS)
 
 
 def _memory(request: Request) -> Reader | None:
@@ -162,8 +169,13 @@ def _memory(request: Request) -> Reader | None:
     if folder is None and vault is None:
         return None  # neither the notebooks nor the vault exist in this session
 
+    def by_id(ids: list[str]) -> list[dict[str, Any]]:
+        # A note the registry keeps, older than the audit window. Without its audit
+        # row it is dated by the end the vault gave it: when it was taken back or replaced.
+        return loops.vault_memories(_vault_rows(vault, ids, {}))
+
     def read() -> LoopRead:
-        return loops.memory(
+        found = loops.memory(
             {
                 "running": notebook_module.active() is not None,
                 # The Memory page's "Pause learning": a review then writes nothing.
@@ -172,6 +184,9 @@ def _memory(request: Request) -> Reader | None:
                 "ledger": _ledger_changes(folder),
             }
         )
+        if vault is not None:
+            found.lookup = by_id
+        return found
 
     return read
 

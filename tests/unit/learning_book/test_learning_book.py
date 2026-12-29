@@ -919,11 +919,12 @@ def test_the_same_words_in_two_notebooks_are_two_entries() -> None:
             ),
         }
 
+    # The ledger stamps whole seconds: one review adds the words to two notebooks at one time.
     lines = [  # newest first, as the ledger is read
         line("06T08:00:00", "user", "remove"),
         line("05T08:00:00", "soul", "add"),
         line("04T08:00:00", "user", "add"),
-        line("03T08:00:00", "memory", "add"),
+        line("04T08:00:00", "memory", "add"),
     ]
     rows = loops.memory({"running": True, "ledger": lines}).entries
     found = {row["facts"]["target"]: row for row in rows}
@@ -934,6 +935,7 @@ def test_the_same_words_in_two_notebooks_are_two_entries() -> None:
         "archived",
         loops._stamp_ms("2027-01-06T08:00:00+00:00"),
     )
+    # Three entries, three ids: the page keeps one row per id.
     assert len({row["id"] for row in rows}) == 3
 
 
@@ -1045,6 +1047,107 @@ def test_a_note_ended_in_the_memory_before_the_registrys_sync_offers_no_take_bac
     assert note["actions"]["take_back"] is None
 
 
+def _beyond_the_window(
+    asked: list[list[str]], *, holds: bool = True, fails: bool = False, **note: Any
+) -> Any:
+    """The memory read without the how-to m1, which lies past its window; the vault
+    still holds it (unless ``holds`` is False: forgotten) and reads it by its id."""
+    held = {**memory_answer()["memories"][1], **note}
+
+    def read() -> LoopRead:
+        answer = memory_answer()
+        answer["memories"].pop(1)
+        found = loops.memory(answer)
+
+        def lookup(refs: list[str]) -> list[dict[str, Any]]:
+            asked.append(refs)
+            if fails:
+                raise OSError("database disk image is malformed")
+            return loops.vault_memories([held] if holds else [])
+
+        found.lookup = lookup
+        return found
+
+    return read
+
+
+def test_a_note_older_than_the_memorys_read_is_read_by_its_id_and_listed_once() -> None:
+    """The memory reads only its newest rows, and a how-to stays in effect for months.
+    What the registry keeps about it is never dropped: the memory reads the note by
+    its id, and the book lists it once, as the memory's, as if it were in the window."""
+    whole = build(readers(), since_ms=0, now_ms=NOW)
+    asked: list[list[str]] = []
+    beyond = {**readers(), loops.MEMORY: _beyond_the_window(asked)}
+    found = build(beyond, since_ms=0, now_ms=NOW)
+    # Only the note another loop keeps something about, and only because it was missing.
+    assert asked == [["m1"]]
+    assert found == whole
+    note = by_id(found)["memory:m1"]
+    assert note["actions"]["take_back"]["path"] == "/api/self-improvement/changes/c-note/undo"
+    assert by_id(build(beyond, loop="memory", now_ms=NOW))["memory:m1"] == note
+
+    # Listed by the memory's own read: nothing is read twice.
+    asked.clear()
+    listed = readers()
+    listed[loops.MEMORY] = lambda: _with_lookup(loops.memory(memory_answer()), asked)
+    assert build(listed, now_ms=NOW)["learned"]["total"] == whole["learned"]["total"]
+    assert asked == []
+
+    # Forgotten in the memory: not listed, and not listed from the registry either.
+    gone = build({**readers(), loops.MEMORY: _beyond_the_window([], holds=False)}, now_ms=NOW)
+    assert "memory:m1" not in by_id(gone)
+    assert not [row for row in by_id(gone).values() if row["kind"] == "note"]
+
+    # A read by id that fails is a memory that could not be read, named as such.
+    failed = build({**readers(), loops.MEMORY: _beyond_the_window([], fails=True)}, now_ms=NOW)
+    assert failed["unreadable"] == [loops.MEMORY]
+    assert not [row for row in by_id(failed).values() if row["loop"] == loops.MEMORY]
+    assert any(row["loop"] == loops.SELF_IMPROVEMENT for row in by_id(failed).values())
+
+
+def _with_lookup(read: LoopRead, asked: list[list[str]]) -> LoopRead:
+    def lookup(refs: list[str]) -> list[dict[str, Any]]:
+        asked.append(refs)
+        return []
+
+    read.lookup = lookup
+    return read
+
+
+def test_a_note_the_registry_only_saw_end_is_not_read_by_its_id() -> None:
+    """The registry's sync closing the entry of a note gone from the memory kept
+    nothing about it: past the memory's window it is like any other memory there."""
+    asked: list[list[str]] = []
+    improvement = self_improvement_answer()
+    row = improvement["overview"]["stack"].pop(1)
+    row.update(state="reverted", taken_back_ms=NOW - DAY, taken_back_by="memory-learner")
+    improvement["taken_back"].append(row)
+    found = build(
+        {
+            **readers(),
+            loops.MEMORY: _beyond_the_window(asked),
+            loops.SELF_IMPROVEMENT: lambda: loops.self_improvement(improvement),
+        },
+        now_ms=NOW,
+    )
+    assert asked == [] and "memory:m1" not in by_id(found)
+    # Taken back by the person there: read by its id, and it says so.
+    row["taken_back_by"] = "owner"
+    ended = {"current": False, "ended_at": "2027-01-13T08:00:00+00:00"}
+    found = build(
+        {
+            **readers(),
+            loops.MEMORY: _beyond_the_window(asked, **ended),
+            loops.SELF_IMPROVEMENT: lambda: loops.self_improvement(improvement),
+        },
+        now_ms=NOW,
+    )
+    note = by_id(found)["memory:m1"]
+    assert asked == [["m1"]]
+    assert (note["state"], note["ended_by"]) == ("taken_back", "person")
+    assert note["ended_ms"] == loops._stamp_ms(ended["ended_at"])
+
+
 def test_the_lists_read_newest_first_by_the_time_each_row_shows() -> None:
     """A row shows when it began, or when it ended if that came later, and the
     lists are ordered and paged by that time, so they read newest first."""
@@ -1109,6 +1212,31 @@ def test_the_lists_read_newest_first_by_the_time_each_row_shows() -> None:
     first = build(only, track="changed", limit=1, now_ms=NOW)["changed"]
     assert [row["id"] for row in first["entries"]] == ["self_build:b-old", "self_build:b-twin"]
     assert first["next_before_ms"] == NOW - DAY
+
+
+def test_an_entry_that_ended_before_it_was_learned_reads_at_when_it_was_learned() -> None:
+    """The vault can learn a fact together with an end already past ("worked at Acme
+    until 2020"). Its row shows when it was learned, and it is ordered, paged and
+    counted since the last look by that time, never by the earlier end."""
+    answer = {**memory_answer(), "ledger": []}
+    acme = {
+        "id": "m-acme",
+        "text": "Worked at Acme until 2020.",
+        "target": "user",
+        "recorded_at": "2027-01-12T08:00:00+00:00",
+        "current": False,
+        "ended_at": "2020-01-01T00:00:00+00:00",
+    }
+    answer["memories"].append(acme)
+    only = {**dict.fromkeys(LOOPS), loops.MEMORY: lambda: loops.memory(answer)}
+    learned = loops._stamp_ms(acme["recorded_at"])
+    first = build(only, track="learned", limit=1, since_ms=learned - 1, now_ms=NOW)
+    (row,) = first["learned"]["entries"]
+    assert (row["id"], row["state"]) == ("memory:m-acme", "archived")
+    assert row["ended_ms"] == loops._stamp_ms(acme["ended_at"]) < row["at_ms"]
+    assert news_ms(row) == learned
+    assert first["learned"]["next_before_ms"] == learned
+    assert first["since"]["learned"] == 1
 
 
 def test_an_entry_in_effect_has_not_ended_whatever_its_loop_passes() -> None:

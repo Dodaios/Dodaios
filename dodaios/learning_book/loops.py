@@ -162,26 +162,22 @@ def _notebook_versions(lines: Any) -> list[dict[str, Any]]:
     return versions
 
 
-def memory(found: Mapping[str, Any]) -> LoopRead:
-    """What reviewed conversations left: the memory vault's memories and the notebooks' entries.
+def vault_memories(rows: Any) -> list[dict[str, Any]]:
+    """The vault's memories as entries: one per row of ``learning_book_routes._vault_row``.
 
-    ``found`` holds ``running`` (the learning loop runs), ``paused`` (the vault's
-    "Pause learning"; ``None`` without a vault), ``memories`` (one row per version
-    of a vault memory with its state, ``learning_book_routes._vault_memories``)
-    and ``ledger`` (the learning ledger's raw lines, newest first). Each memory
-    or entry is listed once, in effect while it is current, archived from when
-    it was ended or replaced.
+    Each version of a memory is one row with its state, so it is listed once, in
+    effect while the vault holds it current, archived from when it ended.
     """
-    out = _memory_head(found)
     section = SECTIONS[MEMORY]
-    for row in _rows(found.get("memories")):
+    out: list[dict[str, Any]] = []
+    for row in _rows(rows):
         ref, words = text(row.get("id")), text(row.get("text"))
         if not ref or not words:
             continue
         target = text(row.get("target")) or "memory"
         current = bool(row.get("current"))
         note = text(row.get("note"))
-        out.entries.append(
+        out.append(
             entry(
                 loop=MEMORY,
                 section=section,
@@ -204,6 +200,22 @@ def memory(found: Mapping[str, Any]) -> LoopRead:
                 },
             )
         )
+    return out
+
+
+def memory(found: Mapping[str, Any]) -> LoopRead:
+    """What reviewed conversations left: the memory vault's memories and the notebooks' entries.
+
+    ``found`` holds ``running`` (the learning loop runs), ``paused`` (the vault's
+    "Pause learning"; ``None`` without a vault), ``memories`` (one row per version
+    of a vault memory with its state, ``learning_book_routes._vault_memories``)
+    and ``ledger`` (the learning ledger's raw lines, newest first). Each memory
+    or entry is listed once, in effect while it is current, archived from when
+    it was ended or replaced.
+    """
+    out = _memory_head(found)
+    section = SECTIONS[MEMORY]
+    out.entries.extend(vault_memories(found.get("memories")))
     for version in _notebook_versions(found.get("ledger")):
         target, ended_ms = version["target"], version["ended_ms"]
         notebook, entry_id = version["key"]

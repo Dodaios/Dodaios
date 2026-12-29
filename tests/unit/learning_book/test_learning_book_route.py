@@ -449,6 +449,30 @@ def test_a_memory_learned_long_ago_and_ended_now_is_listed_and_counted_as_new(
     vault.close()
 
 
+def test_a_memory_learned_with_an_end_already_past_reads_at_when_it_was_learned(
+    world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The learner keeps the end a conversation gives a fact (``memory.vault.reconcile``):
+    learned today, true until 2020. The book learned it today: newest first, and
+    new since the last look."""
+    now = ["2026-03-01T08:00:00+00:00"]
+    vault = MemoryVault(tmp_path / "clocked.db", clock=lambda: now[0])
+    monkeypatch.setattr(vault_runtime, "active", lambda: vault)
+    vault.remember("Lives in Hamburg.", "profile", origin="inferred")
+    now[0] = "2026-03-05T08:00:00+00:00"
+    vault.remember(
+        "Worked at Acme.", "profile", origin="inferred", valid_to="2020-01-01T00:00:00+00:00"
+    )
+    look = int(datetime(2026, 3, 3, tzinfo=UTC).timestamp() * 1000)
+    body = book(world.http, loop="memory", since_ms=look)
+    learned = body["learned"]["entries"]
+    assert [r["what"] for r in learned] == ["Worked at Acme.", "Lives in Hamburg."]
+    assert learned[0]["state"] == "archived"
+    assert learned[0]["ended_ms"] == int(datetime(2020, 1, 1, tzinfo=UTC).timestamp() * 1000)
+    assert body["since"]["learned"] == 1
+    vault.close()
+
+
 def test_a_memory_copied_in_from_another_store_is_not_listed(world) -> None:
     """The calendar's and an import's copies were not learned (as on the profile)."""
     vault = world.vault
@@ -685,6 +709,68 @@ def test_a_how_to_taken_back_twice_is_named_by_the_last_time(world) -> None:
     assert taken["ended_ms"] == int(datetime.fromisoformat(ended["at"]).timestamp() * 1000)
 
 
+def everything(http: TestClient) -> list[dict[str, Any]]:
+    """Every entry of both tracks, paged back in time as "Show earlier entries" does."""
+    found: list[dict[str, Any]] = []
+    for track in ("learned", "changed"):
+        before = None
+        for _ in range(10):  # a cursor that never moves on fails, never hangs
+            params: dict[str, Any] = {"track": track, "limit": 100}
+            if before is not None:
+                params["before_ms"] = before
+            page = book(http, **params)[track]
+            found += page["entries"]
+            before = page["next_before_ms"]
+            if before is None:
+                break
+        else:
+            pytest.fail("paging never ended")
+    return found
+
+
+def test_a_how_to_older_than_the_vaults_read_window_is_still_the_memorys_note(world) -> None:
+    """A how-to stays in effect for months while newer memories, pins and labels fill
+    the vault's audit log. What Self-improvement keeps about it is never dropped: the
+    memory reads the note by its id, and it is listed once, under Learned, with its
+    Take back, and counted with the memory's entries. Taken back, it says by whom."""
+    vault, registry = world.vault, world.box.registry
+    note = _how_to(vault, registry)
+    change = registry.store.by_ref(f"lesson:{note.id}")
+    other = vault.remember("Something else.", "profile", origin="inferred").memory
+
+    def push_out_of_the_window() -> None:
+        for i in range(learning_book_routes._VAULT_AUDIT_ROWS):
+            vault.pin(other.id, pinned=i % 2 == 0)
+
+    push_out_of_the_window()
+    for i in range(learning_book_routes._MEMORY_ROWS + 5):
+        vault.remember(f"Fact number {i}.", "profile", origin="inferred")
+    assert note.id not in {r["id"] for r in learning_book_routes._vault_memories(vault)}
+
+    body = book(world.http)
+    listed = everything(world.http)
+    (row,) = [r for r in listed if r["what"] == HOW_TO or r["kind"] == "note"]
+    assert (row["id"], row["track"], row["state"]) == (f"memory:{note.id}", "learned", "in_effect")
+    assert row["actions"]["take_back"]["path"] == f"/api/self-improvement/changes/{change.id}/undo"
+    assert all(r["source"]["ref"] != change.id for r in listed)
+    memory = next(h for h in body["loops"] if h["loop"] == "memory")
+    assert memory["entries"] == learning_book_routes._MEMORY_ROWS + 1
+    assert body["unreadable"] == []
+
+    assert call(world.http, row["actions"]["take_back"]).status_code == 200
+    push_out_of_the_window()  # the row that ended it falls out of the window as well
+    (taken,) = [r for r in everything(world.http) if r["id"] == row["id"]]
+    assert (taken["state"], taken["ended_by"]) == ("taken_back", "person")
+    (ended,) = (
+        r for r in vault.audit_log() if r["action"] == "invalidate" and r["memory_id"] == note.id
+    )
+    assert taken["ended_ms"] == int(datetime.fromisoformat(ended["at"]).timestamp() * 1000)
+
+    # Forgotten: erased from the memory, so from the book, and not listed from the registry.
+    assert vault.forget(note.id) == 1
+    assert not [r for r in everything(world.http) if r["what"] == HOW_TO or r["kind"] == "note"]
+
+
 def test_a_build_that_never_went_live_is_not_listed(world) -> None:
     ledger = world.builds.ledger
     old = ledger.open_case(Kind.SKILL, "old", "Old proposal an earlier version left", case="x")
@@ -709,6 +795,13 @@ def test_the_same_words_in_two_notebooks_stay_two_entries(
     one leaves the other in effect, and the book says so."""
     from dodaios.memory.learning.notebook import JarvisNotebook
 
+    # The ledger stamps whole seconds: one review writes both adds in the same one.
+    stamp = notebook.time.strftime
+    monkeypatch.setattr(
+        notebook.time,
+        "strftime",
+        lambda fmt, *at: stamp(fmt, *at) if at else "2026-03-01T08:00:00+0000",
+    )
     notes = JarvisNotebook(tmp_path / "society", budgets={"user": 600, "memory": 600})
     words = "Works on the Dodaios project."
     notes.apply(target="memory", operation="add", text=words, evidence="a")
@@ -724,6 +817,8 @@ def test_the_same_words_in_two_notebooks_stay_two_entries(
         if r["what"] == words
     }
     assert sorted(found) == ["memory", "user"]
+    # Two entries of one time, two ids: the page keeps one row per id.
+    assert found["memory"]["id"] != found["user"]["id"]
     assert found["memory"]["state"] == "in_effect" and found["memory"]["ended_ms"] is None
     assert found["user"]["state"] == "archived" and found["user"]["ended_ms"] is not None
 

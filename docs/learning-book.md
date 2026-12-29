@@ -100,6 +100,15 @@ is erased from the memory and is not listed. With Self-improvement unreadable
 the note is still listed, without its Undo; with the memory unreadable it is
 missing with the memory's other entries.
 
+A how-to stays in effect for months, long after newer memories have pushed it
+out of the memory's read window (see "Limits"). What the registry keeps about it
+is never dropped with it: the book asks the memory for the note by its id
+(`LoopRead.lookup`, `book._look_up`), and it is listed and counted as if it were
+in the window. So is one the person or the gate took back. A note the registry's
+sync only saw end keeps nothing there and is not looked up. Read this way, a
+note is dated by the end the vault gave it, which taking it back or replacing it
+sets to that moment.
+
 ## The page
 
 One calm column, top to bottom:
@@ -188,9 +197,10 @@ case file in "Built for you"; the other entries open their loop's page.
   file and the one it last rotated into; the profile shows 12), the vault's
   memories named by the newest 1,000 rows of its audit log (200 at most; a row
   that writes a memory names it, and so does the row that ends or replaces it,
-  so a memory learned long ago and ended lately is there), 200 builds, 200
-  lessons, and the 200 changes taken back most recently (by the time they were
-  taken back, not when they were made).
+  so a memory learned long ago and ended lately is there; a how-to the registry
+  keeps is read by its id wherever it lies), 200 builds, 200 lessons, and the
+  200 changes taken back most recently (by the time they were taken back, not
+  when they were made).
 - A notebook entry's state is the one its ledger lines leave it in: an add
   opens it under its notebook and its words' id (`society.notebook.identity`),
   a replace or a remove of that id in that notebook ends it. The id is the same
@@ -199,7 +209,9 @@ case file in "Built for you"; the other entries open their loop's page.
   alone and dated there.
 - A vault memory that ended is dated by the vault's record of the end (the
   `invalidate` or `supersede` row), not by the date the fact stopped being true:
-  that is when the book changed.
+  that is when the book changed. A fact learned with an end already past
+  ("worked at Acme until 2020") ended before it was learned: its row shows, and
+  is ordered by, when it was learned.
 - An entry of Self-improvement or of the memory opens the loop's page, not the
   single entry: those pages have no way to be opened on one item.
 
@@ -209,13 +221,15 @@ case file in "Built for you"; the other entries open their loop's page.
 faked, each unreadable in turn, paging, rows from another version, a notebook
 entry folded from its ledger, the same words in two notebooks, endings counted
 since the last look, the lists ordered and paged by the time each row shows, a
-how-to listed once and who ended it),
+how-to listed once and who ended it, a note read by its id when the memory's
+read did not reach it, an entry that ended before it was learned),
 `test_learning_book_route.py` (the route over real stores; "Take back", "Lock"
 and the loops' buttons, the memory's pause included, through the loops' own
 routes; memories the vault ended, replaced, imported or purged by a tombstone;
 the vault's read window and its 200 memories; quotes shortened as the profile
 shortens them; a how-to taken back from the book, ended or forgotten on the
-Memory page, and taken back twice; the real notebook with the same words in two
-notebooks; changes taken back by the person and by the gate; builds that never
-went live),
+Memory page, taken back twice, and older than the vault's read window; a fact
+learned with an end already past; the real notebook with the same words in two
+notebooks, stamped in one second, as two ids; changes taken back by the person
+and by the gate; builds that never went live),
 `views/LearningBookView.test.tsx` and `i18n/learning-book-i18n-parity.test.ts`.

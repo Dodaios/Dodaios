@@ -48,6 +48,35 @@ def _read(name: str, reader: Reader | None) -> LoopRead | None:
         return None
 
 
+def _look_up(found: dict[str, LoopRead | None], lent: Mapping[str, dict[str, Any]]) -> None:
+    """Add the entries another loop lends to that their own loop's read did not reach.
+
+    A loop reads only so far back (the memory, the newest rows of the vault's
+    audit log), while a note it holds can stay in effect for months: what the
+    self-change registry keeps about that note must not be dropped with it. The
+    entry's own loop reads it by its id, so it is still listed once, as that
+    loop's. One the loop no longer holds (forgotten) stays out. A loop whose
+    look-up fails could not be read.
+    """
+    listed = {row["id"] for read in found.values() if read for row in read.entries}
+    wanted: dict[str, list[str]] = {}
+    for key, value in lent.items():
+        name, _, ref = key.partition(":")
+        if value and key not in listed and ref:
+            wanted.setdefault(name, []).append(ref)
+    for name, refs in wanted.items():
+        read = found.get(name)
+        if read is None or read.lookup is None:
+            continue
+        try:
+            more = read.lookup(refs)
+        except Exception:  # noqa: BLE001  # broad-except: one loop's fault must not hide the other three
+            log.warning("learning book: the %s loop could not be read by id", name, exc_info=True)
+            found[name] = None
+            continue
+        read.entries.extend(more)
+
+
 def _page(rows: list[dict[str, Any]], before_ms: int | None, limit: int) -> dict[str, Any]:
     """One page of a track, newest first by :func:`news_ms`.
 
@@ -141,6 +170,7 @@ def build(
     # What a loop keeps about another loop's entry is read before any filter,
     # so an entry is the same under every pill.
     lent = {key: value for read in found.values() if read for key, value in read.lends.items()}
+    _look_up(found, lent)
     heads = [_head(name, found[name]) for name in LOOPS]
     rows: dict[str, list[dict[str, Any]]] = {name: [] for name in TRACKS}
     for name in LOOPS:

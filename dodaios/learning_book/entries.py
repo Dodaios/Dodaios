@@ -22,6 +22,7 @@ the person's language, as the loops' own pages do.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -66,6 +67,11 @@ class LoopRead:
     #: the note once, as the memory's, with what only the registry has
     #: (:func:`lend`).
     lends: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Reads this loop's entries by the ids it knows them by (``source.ref``),
+    #: wherever they lie in time: the book asks for an entry another loop lends
+    #: to that this read did not reach, so what that loop keeps is never
+    #: dropped by this loop's read window. ``None`` where a loop cannot.
+    lookup: Callable[[list[str]], list[dict[str, Any]]] | None = None
 
 
 def as_int(value: Any) -> int:
