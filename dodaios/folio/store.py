@@ -1140,9 +1140,14 @@ class FolioStore:
         )
 
     def goals(
-        self, project: str = "", *, states: tuple[str, ...] = (), limit: int = 200
+        self,
+        project: str = "",
+        *,
+        states: tuple[str, ...] = (),
+        ids: tuple[str, ...] = (),
+        limit: int = 200,
     ) -> list[Goal]:
-        """Goals, the newest first."""
+        """Goals, the newest first; only those named in ``ids`` when it names any."""
         where: list[str] = []
         args: list[Any] = []
         if project:
@@ -1151,6 +1156,9 @@ class FolioStore:
         if states:
             where.append(f"state IN ({', '.join('?' for _ in states)})")
             args.extend(states)
+        if ids:
+            where.append(f"id IN ({', '.join('?' for _ in ids)})")
+            args.extend(ids)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(

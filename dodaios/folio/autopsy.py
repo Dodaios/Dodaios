@@ -19,8 +19,9 @@ First by counts, without a model (:func:`by_counts`):
    nothing about the goal.
 2. ``chance`` when the window's result is within what the baseline's spread
    explains: at the baseline's rate (the share of the runs or proposals before
-   the goal that went its way), a window of its size falls this low or lower
-   more often than :data:`CHANCE_LEVEL` (the lower tail of the binomial
+   the goal that went its way; for a follow-up, before the goal it follows,
+   never the window that was missed), a window of its size falls this low or
+   lower more often than :data:`CHANCE_LEVEL` (the lower tail of the binomial
    distribution, :func:`below`), or the runs before the goal were fewer than
    :data:`BEFORE_NEEDED`. The counts are kept as "x of n".
 

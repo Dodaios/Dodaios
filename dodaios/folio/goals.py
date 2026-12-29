@@ -64,6 +64,7 @@ choice of the next run (:mod:`.choice`).
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any, Final
 
 from . import autopsy, capability, record
@@ -380,18 +381,25 @@ def _newest(runs: list[Run], proposals: list[Proposal], now: int) -> int:
     return max([now, *(r.updated_ms for r in runs), *(p.updated_ms for p in proposals)])
 
 
-def _before(goal: Goal, runs: list[Run], proposals: list[Proposal]) -> list[Any]:
+def _before(store: FolioStore, goal: Goal, runs: list[Run], proposals: list[Proposal]) -> list[Any]:
     """What the goal's baseline counted: the runs or proposals that had ended when it
-    opened, the newest first."""
+    opened, the newest first. A follow-up keeps the baseline of the goal it follows
+    (:func:`settle_missed`), so it reads that goal's, never the window that was missed."""
+    if goal.trigger.get("kind") == autopsy.FOLLOW_UP and goal.parents:
+        followed = store.goals(goal.project, ids=(str(goal.parents[0].get("id") or ""),))
+        if followed:
+            return _before(store, followed[0], runs, proposals)
     found = _history(goal.kind, goal.subject, runs, proposals)
     earlier = [item for item in found if item.updated_ms <= goal.after_ms]
     return earlier[: int(goal.baseline.get("counted") or 0)]
 
 
-def diagnose(goal: Goal, runs: list[Run], proposals: list[Proposal]) -> autopsy.Finding | None:
+def diagnose(
+    store: FolioStore, goal: Goal, runs: list[Run], proposals: list[Proposal]
+) -> autopsy.Finding | None:
     """The cause the counts name for a missed goal (:func:`.autopsy.by_counts`), or ``None``."""
     window = _window(goal, runs, proposals)
-    return autopsy.by_counts(goal, window, _before(goal, runs, proposals), runs)
+    return autopsy.by_counts(goal, window, _before(store, goal, runs, proposals), runs)
 
 
 def window_runs(goal: Goal, runs: list[Run], proposals: list[Proposal]) -> list[Run]:
@@ -427,7 +435,7 @@ def _judge(
             state, reason = "met_at_a_cost", {"code": "guardrail_fell", "guardrails": fell}
         store.settle_goal(goal, state, result, now, reason=reason)
         return True, None
-    finding = diagnose(goal, runs, proposals)
+    finding = diagnose(store, goal, runs, proposals)
     if finding is None:
         if defer:
             return False, None
@@ -451,7 +459,9 @@ def settle_missed(
     (:meth:`.autopsy.Finding.reason`). Chance and the surroundings leave no lesson; every
     other cause leaves :func:`lesson`. ``wrong_goal`` also holds ``until_ms``: until then no
     goal of that kind and subject opens (:func:`.autopsy.resting`). ``execution`` opens a
-    follow-up goal with this one as its parent, which is returned.
+    follow-up goal with this one as its parent, which is returned: the same bet again,
+    counted from the next runs. It keeps this goal's baseline and guardrails, so a miss of
+    it is judged against what this goal started from, never against the window missed here.
     """
     if goal.state != "open":
         return None  # this goal ended already, maybe by this very call: nothing follows twice
@@ -463,26 +473,27 @@ def settle_missed(
         return None  # it had ended already in the store: nothing follows twice
     if finding.cause not in autopsy.UNTAUGHT:
         store.add_lesson(goal.project, lesson(goal, numbers, finding))
-    if finding.cause == "execution" and goal.kind in GUARDS:
-        window = _window(goal, runs, proposals)
-        follow = _bet(
-            goal.project,
-            goal.kind,
-            goal.subject,
-            metric=goal.metric,
-            target=goal.target,
-            span=goal.span,
-            unit=goal.unit,
-            looked=window,
-            behind=window,
-            runs=runs,
-            proposals=proposals,
-        )
-        follow.trigger["kind"] = autopsy.FOLLOW_UP
-        follow.parents = [{"kind": "goal", "id": goal.id}]
-        follow.after_ms, follow.opened_ms = _newest(runs, proposals, now), now
-        return store.open_goal(follow)
-    return None
+    if finding.cause != "execution":
+        return None
+    ids = [str(item.id) for item in _window(goal, runs, proposals)]
+    follow = replace(
+        goal,
+        id="",
+        after_ms=_newest(runs, proposals, now),
+        state="open",
+        result={},
+        opened_ms=now,
+        settled_ms=0,
+        trigger={
+            "kind": autopsy.FOLLOW_UP,
+            "runs": ids if goal.unit == "runs" else [],
+            "proposals": ids if goal.unit == "proposals" else [],
+        },
+        prediction=predict(goal.kind, goal.subject, goal.metric, goal.span, runs, proposals),
+        parents=[{"kind": "goal", "id": goal.id}],
+        reason={},
+    )
+    return store.open_goal(follow)
 
 
 def due(
@@ -495,7 +506,7 @@ def due(
         result = _end(goal, runs, proposals)
         if result["counted"] < goal.span or met(goal, result["value"]):
             continue
-        if diagnose(goal, runs, proposals) is None:
+        if diagnose(store, goal, runs, proposals) is None:
             found.append((goal, result, window_runs(goal, runs, proposals)))
     return found
 

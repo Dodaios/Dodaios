@@ -437,7 +437,7 @@ ended (two triggers on the `goals` table).
 | --- | --- |
 | `trigger` | Why the goal was opened: `{"kind", "runs", "proposals"}`. `kind` is the observation (`below_top_level`, `unwanted_proposals`, `many_follow_ups`, or `missed_in_execution` for a goal opened again after one was missed in execution); `runs` and `proposals` are the ids behind it: the runs the rule looked at, the proposals that were declined or discarded, or the missed goal's window. |
 | `prediction` | What Folio expects the goal's metric to be over its window: `{"value", "span", "so_far", "too_few", "needed"}`, read as "expects `value` of `span`; so far here `so_far.value` of `so_far.counted`" ("expects 3 of 5; so far here 4 of 9"). It comes from counts only, no model: the share in the record so far applied to the window and rounded to a whole run or proposal; for the median of follow-up orders, the median so far. The record is every counted run at that level, every decided proposal of that source, or every settled run of the project. With fewer than 3 (`needed`) in the record, `value` is `null` and `too_few` is true: too few to say. |
-| `guardrails` | Metrics that must not get worse while the goal is open: `[{"metric", "baseline"}]`, the baseline counted over the last `span` runs or proposals before the goal. |
+| `guardrails` | Metrics that must not get worse while the goal is open: `[{"metric", "baseline"}]`, the baseline counted over the last `span` runs or proposals before the goal. A follow-up goal keeps the guardrails of the goal it follows. |
 | `parents` | The goals or lessons the goal came from: `[{"kind": "goal" or "lesson", "id"}]`. A goal that replaced another one names it, and a follow-up goal names the goal that was missed in execution. |
 
 Each kind of goal has one guardrail:
@@ -477,7 +477,7 @@ different reaction:
 | --- | --- | --- |
 | `wrong_goal` | the target was not worth reaching, or this work could not reach it | that kind of goal (`kind`, `subject`) rests in the project for 14 days (`reason.until_ms`): the record may ask for it, it is not opened (a level goal above a resting level then ends as given up, so at most 2 stay open); and a lesson |
 | `wrong_plan` | the proposals were badly cut | a lesson that names the cause and quotes the run, which the idea step reads with the project's lessons |
-| `execution` | the coding agent failed work that was sound | a follow-up goal with the same target, `parents` naming the missed goal, `trigger.kind` `missed_in_execution`, counted from the next runs; it takes the missed goal's place among the 2 open; and a lesson |
+| `execution` | the coding agent failed work that was sound | a follow-up goal: the same bet again, with the missed goal's target, baseline and guardrails, `parents` naming the missed goal, `trigger.kind` `missed_in_execution`, counted from the next runs; it takes the missed goal's place among the 2 open; and a lesson |
 | `surroundings` | the project, its CI or the coding CLI changed or broke | nothing: no lesson |
 | `chance` | the window is within what the runs before the goal explain | nothing: no lesson |
 | `not_examined` | nobody could tell: `reason.missing` says why | the lesson a missed goal always left, without a cause |
@@ -495,7 +495,9 @@ different reaction:
    the goal.
 2. `chance` when the window is within what the baseline's spread explains: at
    the baseline's rate (the share of the runs or proposals the goal started
-   from, ended before it opened, that went its way), a window of its size this
+   from, ended before it opened, that went its way; a follow-up reads those the
+   goal it follows started from, never the window that was missed, at whose
+   rate every miss would look like chance), a window of its size this
    low or lower turns up more often than once in twenty (the lower tail of the
    binomial distribution); or when fewer than 3 runs or proposals came before
    it. What went the goal's way: a clean run for a level goal, a proposal not
@@ -509,14 +511,16 @@ among the 2, until the next pass asks one small model call (600 tokens) on a
 signed-in subscription or a local model, as research asks
 (`dodaios/brain/background_policy.py`), on a seat that built none of the
 window's runs (nor the seat its coding CLI answers for) and that the person is
-not using. It is shown each run's outcome, its newest journal lines, its note
-and its closing summary, and names one of the four causes other than chance
+not using. It is shown each run's outcome, its newest 12 journal lines (the
+oldest of them first, each cut at 300 characters), its note and its closing
+summary (each cut at 600), and names one of the four causes other than chance
 with quotes: `{"run", "quote"}`. Python keeps the cause only when every quote,
 at least 12 characters, is in the text Folio stored for that run (journal,
 note, summary; case, spacing and surrounding quote marks aside), the evidence
 rule of the learning notebook: every quote the reviewer gives is checked, and
 one that is not there refuses the cause. The goal keeps `cause`, `evidence` (the
-first 3 quotes), `runs`, `why` and the `seat` that answered.
+first 3 quotes, each checked whole and kept to 300 characters), `runs`, `why`
+(300 characters) and the `seat` that answered.
 
 Without a free seat (`no_seat`), without an answer that is a JSON object or
 when every free seat asked failed, could not be built or ran out of time

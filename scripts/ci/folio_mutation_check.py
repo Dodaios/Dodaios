@@ -371,6 +371,15 @@ MUTANTS: tuple[Mutant, ...] = (
         "a run that failed after errors of the coding CLI breaks its stretch",
     ),
     Mutant(
+        "stretch-by-run-id",
+        "autopsy",
+        "autopsy.py",
+        "        key=lambda r: (r.updated_ms, r.id),\n",
+        "        key=lambda r: r.id,\n",
+        (f"{_AUTOPSY}::test_a_broken_stretch_follows_the_moment_runs_ended_not_their_ids",),
+        "a broken stretch runs between runs in the order they ended",
+    ),
+    Mutant(
         "chance-before-surroundings",
         "autopsy",
         "autopsy.py",
@@ -487,6 +496,42 @@ MUTANTS: tuple[Mutant, ...] = (
         "the goal keeps the first 3 quotes",
     ),
     Mutant(
+        "quote-uncut",
+        "autopsy",
+        "autopsy.py",
+        '        evidence.append({"run": run, "quote": quote[:QUOTE_CHARS]})\n',
+        '        evidence.append({"run": run, "quote": quote})\n',
+        (f"{_AUTOPSY}::test_a_quote_is_checked_whole_and_kept_cut",),
+        "the goal keeps a quote cut to 300 characters",
+    ),
+    Mutant(
+        "quote-cut-before-check",
+        "autopsy",
+        "autopsy.py",
+        '        quote = " ".join(str(item.get("quote") or "").split())\n',
+        '        quote = " ".join(str(item.get("quote") or "").split())[:QUOTE_CHARS]\n',
+        (f"{_AUTOPSY}::test_a_quote_is_checked_whole_and_kept_cut",),
+        "every character of a quote is checked against the stored text, not only what is kept",
+    ),
+    Mutant(
+        "journal-oldest-lines",
+        "autopsy",
+        "autopsy.py",
+        '                "journal": [line[:LINE_CHARS] for line in lines[-JOURNAL_LINES:]],\n',
+        '                "journal": [line[:LINE_CHARS] for line in lines[:JOURNAL_LINES]],\n',
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "the reviewer is shown each run's newest journal lines",
+    ),
+    Mutant(
+        "journal-lines-uncut",
+        "autopsy",
+        "autopsy.py",
+        '                "journal": [line[:LINE_CHARS] for line in lines[-JOURNAL_LINES:]],\n',
+        '                "journal": [line for line in lines[-JOURNAL_LINES:]],\n',
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "each journal line the reviewer is shown is cut",
+    ),
+    Mutant(
         "reviewer-names-chance",
         "autopsy",
         "autopsy.py",
@@ -562,8 +607,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "execution-opens-nothing",
         "autopsy",
         "goals.py",
-        '    if finding.cause == "execution" and goal.kind in GUARDS:\n',
-        "    if False:\n",
+        '    if finding.cause != "execution":\n        return None\n',
+        "    if True:\n        return None\n",
         (f"{_AUTOPSY}::test_a_failed_execution_opens_a_follow_up_that_names_its_parent",),
         "a goal missed in execution opens a follow-up goal",
     ),
@@ -571,10 +616,43 @@ MUTANTS: tuple[Mutant, ...] = (
         "follow-up-orphan",
         "autopsy",
         "goals.py",
-        '        follow.parents = [{"kind": "goal", "id": goal.id}]\n',
-        "        follow.parents = []\n",
+        '        parents=[{"kind": "goal", "id": goal.id}],\n',
+        "        parents=[],\n",
         (f"{_AUTOPSY}::test_a_failed_execution_opens_a_follow_up_that_names_its_parent",),
         "the follow-up goal names the missed goal as its parent",
+    ),
+    Mutant(
+        "follow-up-judged-by-its-miss",
+        "autopsy",
+        "goals.py",
+        '    if goal.trigger.get("kind") == autopsy.FOLLOW_UP and goal.parents:\n',
+        "    if False:\n",
+        (f"{_AUTOPSY}::test_a_follow_up_is_judged_against_the_baseline_of_the_goal_it_follows",),
+        "a follow-up is judged against the baseline of the goal it follows, never against the "
+        "window that was missed",
+    ),
+    Mutant(
+        "follow-up-baseline-from-its-miss",
+        "autopsy",
+        "goals.py",
+        '        id="",\n        after_ms=_newest(runs, proposals, now),\n',
+        '        id="",\n        baseline={"counted": len(ids), '
+        '"value": _read(goal.metric, _window(goal, runs, proposals))},\n'
+        "        after_ms=_newest(runs, proposals, now),\n",
+        (f"{_AUTOPSY}::test_a_failed_execution_opens_a_follow_up_that_names_its_parent",),
+        "a follow-up keeps the baseline of the goal it follows",
+    ),
+    Mutant(
+        "follow-up-guardrails-from-its-miss",
+        "autopsy",
+        "goals.py",
+        '        id="",\n        after_ms=_newest(runs, proposals, now),\n',
+        '        id="",\n        guardrails=[{"metric": GUARDS[goal.kind], "baseline": {'
+        '"counted": len(ids), '
+        '"value": _read(GUARDS[goal.kind], _window(goal, runs, proposals))}}],\n'
+        "        after_ms=_newest(runs, proposals, now),\n",
+        (f"{_AUTOPSY}::test_a_follow_up_is_judged_against_the_baseline_of_the_goal_it_follows",),
+        "a follow-up keeps the guardrails of the goal it follows",
     ),
     Mutant(
         "settled-twice",
@@ -603,6 +681,17 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_AUTOPSY}::test_a_pass_that_is_not_paused_asks_the_reviewer",),
         "each pass that is not paused asks a reviewer why a goal was missed when the counts "
         "cannot tell",
+    ),
+    Mutant(
+        "autopsy-not-published",
+        "autopsy",
+        "loop.py",
+        "        if ended:\n            self.changed()\n        return ended\n",
+        "        return ended\n",
+        (
+            f"{_AUTOPSY}::test_folio_asks_the_reviewer_after_learning_and_the_page_carries_the_cause",
+        ),
+        "a goal its reviewer ended is published to the page",
     ),
     Mutant(
         "blocked-project-reviewed",

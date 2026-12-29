@@ -265,8 +265,10 @@ reason in the pull request).
   both seeds, most of them among coin flips: a rule of once in twenty sends
   some chance to the reviewer) and, with no seat, ends as not examined. The
   reviewer's causes, its evidence rule, its seat and what each cause decides
-  are tested with a scripted reviewer in `test_folio_autopsy.py`, whose mutants
-  (area `autopsy`) it judges; the counts' mutants are judged by the worlds.
+  (a follow-up goal among them, which a world never opens) are tested with a
+  scripted reviewer in `test_folio_autopsy.py`, whose mutants (area `autopsy`)
+  it judges; the counts' mutants are judged by the worlds where a world plants
+  the cause, and by the count tests of `test_folio_autopsy.py` otherwise.
 - The daily cap of four self-started runs is never reached at three runs a day.
 
 ## What it found on `main`
