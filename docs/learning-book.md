@@ -37,8 +37,9 @@ Every entry, whatever loop it comes from (`entries.py`):
   `measured: false` the page says "Not measured" (a memory, a lesson), "Not used
   yet" or "Not run yet". A note shown in fewer requests than the loop's own
   minimum says "too few to say".
-- `at_ms`: when it was learned or went into effect. Taking it back does not
-  change it: a change taken back keeps the time it went into effect (the
+- `at_ms`: when it was learned or went into effect (a Folio check: when Folio
+  saw the merge that kept it, not when a run first named it). Taking it back
+  does not change it: a change taken back keeps the time it went into effect (the
   registry's first move to trial or live), so its row stays where it was.
 - `state`: `on_trial`, `in_effect`, `taken_back`, `archived` or `locked`. It is
   the state the loop holds now, never the last event's name: a memory the vault
@@ -187,6 +188,9 @@ case file in "Built for you"; the other entries open their loop's page.
 faked, each unreadable in turn, paging, rows from another version, a notebook
 entry folded from its ledger, endings counted since the last look, a Folio
 check that waits for a merge left out),
+`tests/unit/folio/test_folio_runs.py` (a check enters the book dated by the
+merge that kept it, new since a look between its judgement and that merge; an
+archived one reads as archived and stays so after a later merge),
 `test_learning_book_route.py` (the route over real stores; "Take back", "Lock"
 and the loops' buttons, the memory's pause included, through the loops' own
 routes; memories the vault ended, replaced or imported; changes taken back by

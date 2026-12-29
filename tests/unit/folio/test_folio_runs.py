@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from dodaios.folio import supervisor
+from dodaios.folio import checks, supervisor
+from dodaios.folio import store as folio_store
 from dodaios.folio.store import Proposal
+from dodaios.learning_book import build as learning_book_page
+from dodaios.ui.web import learning_book_routes
 from tests.unit.self_build.code_sandbox import git, sandbox
 
 from .world import FakeThread, World, make_world
@@ -468,6 +472,101 @@ async def test_a_merged_run_keeps_its_check_for_the_next_change(
     project = next(p for p in page["projects"] if p["key"] == key)
     assert project["level"] == {"now": 1, "settled": 1, "merged": 1, "clean": 1}
     assert page["checks"][0]["command"] == "python -m pytest -q tests/test_mul.py"
+
+
+def learning_book(world: World, since_ms: int | None = None) -> dict[str, Any]:
+    """The Learning Book as its route reads Folio (``learning_book_routes._folio``)."""
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(folio=world.folio)))
+    readers = {"memory": None, "self_build": None, "self_improvement": None}
+    folio = learning_book_routes._folio(request)  # type: ignore[arg-type]
+    return learning_book_page({**readers, "folio": folio}, since_ms=since_ms)
+
+
+def checks_in_the_book(page: dict[str, Any]) -> list[tuple[str, int]]:
+    return [(e["state"], e["at_ms"]) for e in page["learned"]["entries"] if e["kind"] == "check"]
+
+
+async def test_a_kept_check_enters_the_learning_book_at_the_merge_that_kept_it(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run was judged and its check noted; the person looked at the book; then the pull
+    request was merged. The check is in effect from the merge on: the book dates it then, so
+    it is new since that look (docs/learning-book.md)."""
+    key = await ready(world, tmp_path, mode=2)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    (noted,) = world.store.checks(key)
+    assert (noted.state, noted.kept_ms) == ("candidate", 0)
+    look = noted.created_ms + 60_000
+    assert checks_in_the_book(learning_book(world)) == [], "it waits for a merge"
+
+    merged = look + 60_000
+    monkeypatch.setattr(folio_store, "now_ms", lambda: merged)
+    world.host.set(1, state="MERGED", head_oid=run.data["head"])
+    await world.folio.tick()
+    assert [(c.state, c.kept_ms) for c in world.store.checks(key)] == [("active", merged)]
+    page = learning_book(world, since_ms=look)
+    assert checks_in_the_book(page) == [("in_effect", merged)]
+    assert page["since"]["learned"] == 1, "the check is new since the look before the merge"
+
+
+async def test_an_archived_check_stays_archived_on_the_page_in_the_book_and_at_a_merge(
+    world: World, tmp_path: Path
+) -> None:
+    """A check the archive rule took judges nothing: Folio's page and the Learning Book say it
+    is archived, and the book keeps it where it went into effect. A later merged change that
+    passed its command again leaves it archived: a merge keeps candidates only."""
+    key = await ready(world, tmp_path, mode=2)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    world.host.set(1, state="MERGED", head_oid=only_run(world).data["head"])
+    await world.folio.tick()
+    (kept,) = world.store.checks(key)
+    assert kept.state == "active" and kept.kept_ms > 0
+    world.store.set_check_state(kept.id, "archived")  # as checks._stored does by the rule
+
+    async def shown() -> tuple[list[str], list[str], list[tuple[str, int]]]:
+        stored = world.store.checks(key)
+        page = await world.folio.overview()
+        return (
+            [checks.to_json(c)["state"] for c in stored],
+            [c["state"] for c in page["checks"]],
+            checks_in_the_book(learning_book(world)),
+        )
+
+    archived = (["archived"], ["archived"], [("archived", kept.kept_ms)])
+    assert await shown() == archived
+
+    world.store.add_proposal(
+        Proposal(
+            id="",
+            project=key,
+            source="scout",
+            kind="feature",
+            title="Add a sub function",
+            prompt="Add sub(a, b) next to add and mul in calc.py.",
+            dedupe="sub",
+        )
+    )
+
+    def build_sub_and_mul(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "calc.py", MUL + "\n\ndef sub(a, b):\n    return a - b\n")
+        thread.write(sid, "tests/test_mul.py", MUL_TEST)
+        thread.say(sid, turn, f"Added sub.\n\nCHECK: {MUL_CHECK}")
+
+    world.thread.script = [build_sub_and_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    later = next(r for r in world.store.runs() if r.state != "merged")
+    assert later.state == "review" and later.data["proved"] == [MUL_CHECK], later.note
+    world.host.set(2, state="MERGED", head_oid=later.data["head"])
+    await world.folio.tick()
+    assert [r.state for r in world.store.runs()] == ["merged", "merged"]
+    assert [(c.state, c.kept_ms) for c in world.store.checks(key)] == [("archived", kept.kept_ms)]
+    assert await shown() == archived
 
 
 def build_add_test(thread: FakeThread, sid: str, turn: str) -> None:

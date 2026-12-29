@@ -101,6 +101,23 @@ def test_a_change_to_a_test_that_judges_a_mutant_runs_the_check() -> None:
     assert check.watched(judges) == judges
 
 
+@pytest.mark.parametrize("changed", [".github/workflows/ci.yml", "uv.lock"])
+def test_a_change_to_what_ci_installs_for_the_gate_runs_it(
+    changed: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The light list of :data:`GATE_STEP` and its pins in ``uv.lock`` decide what a test the
+    gate runs may import: a pull request that changes either runs the gate as run_gates.py
+    calls it (``--base`` only), or the next Folio change finds it red (#2413)."""
+    monkeypatch.setattr(check, "changed_paths", lambda base: [changed, "README.md"])
+    monkeypatch.setattr(check, "fingerprints_agree", lambda: (False, "stopped after the skip"))
+    assert check.main(["--base", "origin/main"]) == 1
+    assert "skipped" not in capsys.readouterr().out
+
+    monkeypatch.setattr(check, "changed_paths", lambda base: ["README.md"])
+    assert check.main(["--base", "origin/main"]) == 0
+    assert "skipped" in capsys.readouterr().out
+
+
 def test_the_gate_sees_what_the_static_gates_job_installs() -> None:
     """CI runs the gate with the static-gates job's light list (``ci.yml``) and the project
     without its dependencies; the end-to-end tests reach ``dodaios.society``, which imports
@@ -287,7 +304,8 @@ def test_a_test_the_gate_runs_cannot_import_what_ci_does_not_install(tmp_path: P
     pytest.importorskip("send2trash")
     probe = tmp_path / "test_probe.py"
     probe.write_text(PROBE, encoding="utf-8")
-    outcome = check.run_tests(None, [str(probe)])
+    unseen = check.unseen_file(check.gate_distributions(), tmp_path)
+    outcome = check.run_tests(None, [str(probe)], unseen)
     assert outcome.code == 0, outcome.tail
 
 
@@ -304,12 +322,14 @@ def install(site: Path, name: str, files: dict[str, str]) -> None:
 
 
 HIDING = """
-import importlib, importlib.metadata as metadata, importlib.util, sys
+import importlib, importlib.metadata as metadata, importlib.util, pathlib, sys
 root, site, later = sys.argv[1:4]
 sys.path[:0] = [root, site]
 sys.path.append(later)
 from scripts.ci import folio_mutation_check as check
-check.hide(check.gate_job_lacks(frozenset({"ns-kept"}), metadata.distributions(path=[site])))
+allowed = frozenset({"ns-kept", "pns-kept"})
+lacks = check.gate_job_lacks(allowed, metadata.distributions(path=[site]))
+check.hide(check.load_unseen(check.save_unseen(lacks, pathlib.Path(site) / "unseen.json")))
 import ns.kept
 
 
@@ -321,6 +341,7 @@ def found(name):
 
 
 names = ("ns", "ns.kept", "ns.gone", "gone_alone", "gone_ns", "gone_ns.part", "elsewhere")
+names += ("pns", "pns.kept", "pns.gone")
 seen = {name: found(name) for name in names}
 assert importlib.import_module("elsewhere").WHERE == "later", "found further along the path"
 listed = {dist.metadata["Name"] for dist in metadata.distributions(path=[site])}
@@ -328,10 +349,17 @@ print(sorted(name for name, found in seen.items() if found), sorted(listed))
 """
 
 
+#: A namespace package of the older kind: each distribution installs this same file.
+PKGUTIL_INIT = "from pkgutil import extend_path\n__path__ = extend_path(__path__, __name__)\n"
+
+
 def test_the_gate_hides_a_distribution_by_its_own_files(tmp_path: Path) -> None:
     """Two distributions share the namespace ``ns``: the one CI installs stays importable,
     the module the other put into ``ns`` does not, nor a namespace only it holds. A module
-    of the same name further along the path, which it did not install, is found."""
+    of the same name further along the path, which it did not install, is found. Two more
+    share ``pns`` the pkgutil way, both installing ``pns/__init__.py``: a file an allowed
+    distribution installed too stays visible, so ``pns.kept`` imports and ``pns.gone`` does
+    not. What the gate hides goes to the workers through a file and comes back whole."""
     import subprocess
 
     from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
@@ -340,6 +368,8 @@ def test_the_gate_hides_a_distribution_by_its_own_files(tmp_path: Path) -> None:
     install(site, "ns-kept", {"ns/kept/__init__.py": ""})
     install(site, "ns-gone", {"ns/gone/__init__.py": "", "gone_ns/part/__init__.py": ""})
     install(site, "gone-alone", {"gone_alone.py": "", "elsewhere/__init__.py": "WHERE = 'site'"})
+    install(site, "pns-kept", {"pns/__init__.py": PKGUTIL_INIT, "pns/kept.py": ""})
+    install(site, "pns-gone", {"pns/__init__.py": PKGUTIL_INIT, "pns/gone.py": ""})
     (later / "elsewhere").mkdir(parents=True)
     (later / "elsewhere" / "__init__.py").write_text("WHERE = 'later'", encoding="utf-8")
     script = tmp_path / "hiding.py"
@@ -354,4 +384,5 @@ def test_the_gate_hides_a_distribution_by_its_own_files(tmp_path: Path) -> None:
         creationflags=NO_WINDOW_CREATIONFLAGS,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.split("\n")[0] == "['elsewhere', 'ns', 'ns.kept'] ['ns-kept']"
+    seen = "['elsewhere', 'ns', 'ns.kept', 'pns', 'pns.kept'] ['ns-kept', 'pns-kept']"
+    assert done.stdout.split("\n")[0] == seen

@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS checks (
     state      TEXT NOT NULL DEFAULT 'candidate',
     created_ms INTEGER NOT NULL,
     used_ms    INTEGER NOT NULL DEFAULT 0,
+    kept_ms    INTEGER NOT NULL DEFAULT 0,
     UNIQUE (project, command)
 );
 CREATE TABLE IF NOT EXISTS lessons (
@@ -336,6 +337,8 @@ class Check:
     state: str = "candidate"
     created_ms: int = 0
     used_ms: int = 0
+    #: When a merge kept it (it is in effect from then on); 0 while it is a candidate.
+    kept_ms: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -426,6 +429,7 @@ class FolioStore:
         except sqlite3.OperationalError:  # this SQLite has no FTS5: lessons are matched by LIKE
             self._fts = False
         self._add_lesson_columns()
+        self._date_kept_checks()
         self._adopt_declined()
         self._adopt_crashed()
         self._adopt_goal_bets()
@@ -437,6 +441,14 @@ class FolioStore:
         for name, declared in _LESSON_ADDED.items():
             if name not in have:
                 self._conn.execute(f"ALTER TABLE lessons ADD COLUMN {name} {declared}")
+
+    def _date_kept_checks(self) -> None:
+        """A file from before Folio wrote down when a merge kept a check gets the column. A
+        check kept then is dated when it was noted, the only time that file holds for it."""
+        have = {str(row[1]) for row in self._conn.execute("PRAGMA table_info(checks)")}
+        if "kept_ms" not in have:
+            self._conn.execute("ALTER TABLE checks ADD COLUMN kept_ms INTEGER NOT NULL DEFAULT 0")
+            self._conn.execute("UPDATE checks SET kept_ms = created_ms WHERE state <> 'candidate'")
 
     def _adopt_declined(self) -> None:
         """Before ``declined`` existed, a run whose agent changed nothing was written down as
@@ -1000,6 +1012,7 @@ class FolioStore:
             state=str(row[8]),
             created_ms=int(row[9]),
             used_ms=int(row[10]),
+            kept_ms=int(row[11]),
         )
 
     def checks(self, project: str = "", *, states: tuple[str, ...] = ()) -> list[Check]:
@@ -1015,7 +1028,8 @@ class FolioStore:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id, project, title, command, trigger, origin, passes, fails, state,"  # noqa: S608 - fixed columns, bound values
-                f" created_ms, used_ms FROM checks{clause} ORDER BY used_ms DESC, created_ms DESC",
+                f" created_ms, used_ms, kept_ms FROM checks{clause}"
+                " ORDER BY used_ms DESC, created_ms DESC",
                 args,
             ).fetchall()
         return [self._check(r) for r in rows]
@@ -1068,7 +1082,9 @@ class FolioStore:
         candidate carries the folder of the change it first passed, which may be a change
         that was never merged and lay elsewhere: that proved nothing about its folder.
         ``None`` (a run judged before Folio wrote the folder down) leaves the folder as it
-        was noted. A check that is kept already keeps its folder.
+        was noted. A check that is kept already keeps its folder, and an archived one stays
+        archived. Each check kept here is dated now (``kept_ms``): it is in effect from the
+        merge on, not from when it was noted.
         """
         if commands is None:
             where, args = "origin = ?", [run_id]
@@ -1078,14 +1094,16 @@ class FolioStore:
                 return
             where = f"project = ? AND command IN ({', '.join('?' for _ in named)})"
             args = [project, *named]
-        kept = "state = 'active'"
+        # In effect from this merge on: the Learning Book dates the check from here.
+        kept = "state = 'active', kept_ms = ?"
+        values: list[Any] = [now_ms()]
         if trigger is not None:
             kept += ", trigger = ?"
-            args.insert(0, trigger)
+            values.append(trigger)
         with self._lock:
             self._conn.execute(
                 f"UPDATE checks SET {kept} WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
-                args,
+                [*values, *args],
             )
             self._conn.commit()
 

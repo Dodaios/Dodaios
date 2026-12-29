@@ -42,6 +42,7 @@ import argparse
 import importlib.abc
 import importlib.machinery
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -64,7 +65,8 @@ from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS  # noqa: E402
 
 PACKAGE = "dodaios.folio"
 SOURCE = ROOT / "dodaios" / "folio"
-#: What the check guards: a change under one of these runs it.
+#: What the check guards: a change under one of these runs it. The last two say what the
+#: static-gates job installs for it (:data:`GATE_STEP`): a change there can turn it red too.
 WATCHED: tuple[str, ...] = (
     "dodaios/folio/",
     "tests/folio_world/",
@@ -76,6 +78,8 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_folio_runs.py",
     "tests/unit/folio/test_folio_parts.py",
     "scripts/ci/folio_mutation_check.py",
+    ".github/workflows/ci.yml",
+    "uv.lock",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
 JOBS = 2
@@ -576,7 +580,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "store.py",
         "        if trigger is not None:\n"
         '            kept += ", trigger = ?"\n'
-        "            args.insert(0, trigger)\n",
+        "            values.append(trigger)\n",
         "",
         (f"{_SCENARIOS}::test_a_kept_check_guards_the_folder_of_the_change_that_kept_it",),
         "a check becomes active for the folder of the merged change it passed",
@@ -827,6 +831,57 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_RUNS}::test_a_merged_run_keeps_its_check_for_the_next_change",),
         "a check no merge kept yet judges nothing, and the page shows it waiting for a merge",
     ),
+    Mutant(
+        "archived-check-shown-waiting",
+        "judge",
+        "checks.py",
+        '"state": check.state if check.state in ("active", "archived") else "candidate",',
+        '"state": check.state if check.state == "active" else "candidate",',
+        (f"{_RUNS}::test_an_archived_check_stays_archived_on_the_page_in_the_book_and_at_a_merge",),
+        "a check that keeps failing is archived; the page and the Learning Book show it archived",
+    ),
+    Mutant(
+        "archived-check-shown-in-use",
+        "judge",
+        "checks.py",
+        '"state": check.state if check.state in ("active", "archived") else "candidate",',
+        '"state": "candidate" if check.state == "candidate" else "active",',
+        (f"{_RUNS}::test_an_archived_check_stays_archived_on_the_page_in_the_book_and_at_a_merge",),
+        "a check that keeps failing is archived; the page and the Learning Book show it archived",
+    ),
+    Mutant(
+        "archived-check-revived-by-a-merge",
+        "judge",
+        "store.py",
+        "WHERE state = 'candidate' AND ({where})",
+        "WHERE state IN ('candidate', 'archived') AND ({where})",
+        (
+            f"{_RUNS}::test_an_archived_check_stays_archived_on_the_page_in_the_book_and_at_a_merge",
+            f"{_PARTS}::test_an_archived_check_stays_archived_when_a_merged_change_passes_it_again",
+        ),
+        "an archived check stays archived, even when a merged change passed its command again",
+    ),
+    Mutant(
+        "kept-check-dated-when-noted",
+        "judge",
+        "store.py",
+        "        kept = \"state = 'active', kept_ms = ?\"\n"
+        "        values: list[Any] = [now_ms()]\n",
+        "        kept = \"state = 'active', kept_ms = created_ms\"\n"
+        "        values: list[Any] = []\n",
+        (f"{_RUNS}::test_a_kept_check_enters_the_learning_book_at_the_merge_that_kept_it",),
+        "the check is in effect from that merge on (the Learning Book dates it then)",
+    ),
+    Mutant(
+        "old-kept-checks-left-undated",
+        "judge",
+        "store.py",
+        '            self._conn.execute("UPDATE checks SET kept_ms = created_ms'
+        " WHERE state <> 'candidate'\")\n",
+        "",
+        (f"{_PARTS}::test_a_folio_db_from_before_kept_checks_were_dated_dates_them_when_noted",),
+        "a check a merge kept before Folio wrote down when is dated when it was noted",
+    ),
 )
 
 #: The worlds whose fingerprints must match across processes.
@@ -1066,6 +1121,24 @@ def gate_job_lacks(allowed: frozenset[str], distributions: Iterable[Any] | None 
     )
 
 
+def save_unseen(unseen: Unseen, path: Path) -> Path:
+    """Write ``unseen`` to ``path`` for the workers (:func:`load_unseen`); ``path``."""
+    fields = {"names": unseen.names, "files": unseen.files, "folders": unseen.folders}
+    path.write_text(json.dumps({k: sorted(v) for k, v in fields.items()}), encoding="utf-8")
+    return path
+
+
+def unseen_file(gate: GateSet, folder: Path) -> Path:
+    """What every worker hides, worked out once: the installed distributions ``gate`` leaves
+    out (:func:`gate_job_lacks`), written to a file in ``folder``; its path."""
+    return save_unseen(gate_job_lacks(gate.allowed), folder / "unseen.json")
+
+
+def load_unseen(path: Path) -> Unseen:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return Unseen(frozenset(data["names"]), frozenset(data["files"]), frozenset(data["folders"]))
+
+
 class _Unseeing(importlib.machinery.FileFinder):
     """A path entry's finder that does not see the files of :attr:`unseen` (:func:`hide`)."""
 
@@ -1108,12 +1181,12 @@ def hide(unseen: Unseen) -> None:
     importlib.machinery.PathFinder.find_distributions = staticmethod(find_distributions)  # type: ignore[method-assign]
 
 
-def _worker(folder: Path, pytest_args: list[str]) -> int:
+def _worker(folder: Path, unseen: Path, pytest_args: list[str]) -> int:
     """Run pytest with ``dodaios.folio`` loaded from ``folder``, and with only what the
-    static-gates job installs."""
+    static-gates job installs: everything ``unseen`` (:func:`save_unseen`) names is hidden."""
     if PACKAGE in sys.modules:
         raise SystemExit(f"{PACKAGE} was imported before the redirect")
-    hide(gate_job_lacks(gate_distributions().allowed))
+    hide(load_unseen(unseen))
     sys.meta_path.insert(0, Redirect(PACKAGE, folder))
     import pytest
 
@@ -1176,13 +1249,15 @@ _FAILED = re.compile(r"^FAILED (\S+)", re.MULTILINE)
 _ERROR_LINE = re.compile(r"^E +(.+)$", re.MULTILINE)
 
 
-def run_tests(mutant: Mutant | None, tests: Sequence[str]) -> Outcome:
-    """Run ``tests`` against a copy of the package with ``mutant`` planted (None: none)."""
+def run_tests(mutant: Mutant | None, tests: Sequence[str], unseen: Path) -> Outcome:
+    """Run ``tests`` against a copy of the package with ``mutant`` planted (None: none),
+    hiding what ``unseen`` names (:func:`save_unseen`)."""
     name = mutant.name if mutant else "(no mutant)"
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="folio-mutant-") as tmp:
         copy = plant(mutant, SOURCE, Path(tmp))
-        args = ["--worker", str(copy), "--", "-x", "-q", "-p", "no:cacheprovider", *tests]
+        args = ["--worker", str(copy), str(unseen), "--", "-x", "-q", "-p", "no:cacheprovider"]
+        args += tests
         code, output = _call(args)
     found = _FAILED.findall(output)
     seen = _ERROR_LINE.findall(output)
@@ -1271,8 +1346,9 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--worker" in argv:
         at = argv.index("--worker")
-        rest = argv[at + 2 :]
-        return _worker(Path(argv[at + 1]), rest[1:] if rest[:1] == ["--"] else rest)
+        rest = argv[at + 3 :]
+        pytest_args = rest[1:] if rest[:1] == ["--"] else rest
+        return _worker(Path(argv[at + 1]), Path(argv[at + 2]), pytest_args)
     if argv == ["--fingerprint"]:
         return _fingerprint()
 
@@ -1317,17 +1393,19 @@ def main(argv: list[str] | None = None) -> int:
             f" need beyond the lock stays importable here: {', '.join(sorted(gate.beyond))}"
         )
     tests = sorted({test for mutant in chosen for test in mutant.tests})
-    clean = run_tests(None, tests)
-    if clean.code != 0:
-        print(f"the harness is red without a mutant (exit {clean.code}):\n{clean.tail}")
-        print(f"(a test here can import only what CI's step {GATE_STEP!r} installs)")
-        return 1
-    print(
-        f"baseline: {len(tests)} guarding tests pass on the unmutated copy ({clean.seconds:.0f} s)"
-    )
-
-    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        outcomes = list(pool.map(lambda m: run_tests(m, m.tests), chosen))
+    with tempfile.TemporaryDirectory(prefix="folio-gate-") as tmp:
+        unseen = unseen_file(gate, Path(tmp))
+        clean = run_tests(None, tests, unseen)
+        if clean.code != 0:
+            print(f"the harness is red without a mutant (exit {clean.code}):\n{clean.tail}")
+            print(f"(a test here can import only what CI's step {GATE_STEP!r} installs)")
+            return 1
+        print(
+            f"baseline: {len(tests)} guarding tests pass on the unmutated copy"
+            f" ({clean.seconds:.0f} s)"
+        )
+        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            outcomes = list(pool.map(lambda m: run_tests(m, m.tests, unseen), chosen))
     ok = _report(outcomes, chosen)
     killed = sum(1 for o in outcomes if o.code == KILLED)
     print(f"\n{killed} of {len(chosen)} mutants killed")

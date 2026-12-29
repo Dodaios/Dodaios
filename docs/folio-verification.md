@@ -44,32 +44,44 @@ capability map's tests, `tests/unit/folio/test_folio_learning.py` (it judges
 the mutants of what the page carries), `tests/unit/folio/test_folio_runs.py`
 and `tests/unit/folio/test_folio_parts.py` (they judge mutants of the judge's
 checks too, on real git repositories) or the check itself changed since the
-merge base (`origin/main` without `--base`), and skips otherwise. Every file
-the table above lists is watched; a test reads the table and holds the gate
-to it.
+merge base (`origin/main` without `--base`). It runs too when
+`.github/workflows/ci.yml` or `uv.lock` changed: they say what the
+static-gates job installs for it (below), so a change to either can turn it
+red. It skips otherwise. Every file the table above lists is watched; a test
+reads the table and holds the gate to it.
 
 CI runs the gate in its static-gates job, which installs the project without
 its dependencies and the light list of the step "Install the light gate
 dependencies from uv.lock" in `.github/workflows/ci.yml`, pinned through
 `uv.lock` (`scripts/ci/install_locked.py --tools-only`). A test a mutant names
 may import only what that install holds, and the gate holds it to that
-wherever it runs (`GATE_STEP` in the script). Its worker reads the step's list
+wherever it runs (`GATE_STEP` in the script). The check reads the step's list
 from `ci.yml` and follows it through `uv.lock`: the locked versions' own
 dependency lists, the extras a dependency asks for, each marker read for the
-interpreter the gate runs on (CI's is Linux, Python 3.11). It then hides every
-other installed distribution by its own files: an import of one of its modules
-fails, `importlib.util.find_spec` finds nothing, and `importlib.metadata` does
-not list it, so pytest loads none of its plugins. Inside a namespace package
-that an allowed distribution shares (`opentelemetry`), only the modules the
-other distributions put there are hidden. Where the installed packages are the
-locked ones, as in CI, a test that needs anything else fails here as it fails
-there. Where
+interpreter the gate runs on (CI's is Linux, Python 3.11). It works out once
+which other installed distributions that leaves out, and every worker hides
+them by their own files (the `RECORD` each one installed): an import of one of
+their modules fails, `importlib.util.find_spec` finds nothing, and
+`importlib.metadata` does not list them, so pytest loads none of their
+plugins. A file an allowed distribution installed too stays visible: inside a
+namespace package that an allowed distribution shares (`opentelemetry`, or one
+of the older pkgutil kind whose `__init__.py` both install), only the modules
+the other distributions put there are hidden. Where the installed packages are
+the locked ones, as in CI, a test that needs anything else fails here as it
+fails there. Where
 an installed version of that closure is not the locked one, what that version
 needs beyond the lock stays importable: hiding it would fail a test for a
 reason CI never meets (a newer `fastapi` imports `opentelemetry` when it is
 imported). The gate then prints the versions that differ and what it left
 importable. Not hidden either: a module imported before the worker starts
-(by a `.pth` file). The interpreter's own pip and setuptools are hidden,
+(by a `.pth` file), and the modules of a distribution whose metadata does not
+list the files it installed: one with no `RECORD`, an `.egg-info` that lists
+only its source tree (`SOURCES.txt`), and an editable install, whose `RECORD`
+lists only the `.pth` file (or finder) that points at its source.
+`importlib.metadata` no longer lists those, but their modules still import, so
+a test that needs one passes here and fails in CI. CI has none of them: `uv`
+installs every package there from a wheel. The interpreter's own pip and
+setuptools, and `uv`, which CI installs with pip to read the lock, are hidden
 though CI has them; no test imports them. The end-to-end runs need
 `aiosqlite`: the supervisor reads the coding thread through `dodaios.society`.
 
@@ -340,6 +352,12 @@ reason in the pull request).
   for the folder the check was noted for. Only the end-to-end unit test
   `test_folio_runs.py::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as_folio_did`
   guards that path, with its mutants.
+- The Learning Book is not part of a world. That a check enters it dated by
+  the merge that kept it, and that an archived check reads as archived there
+  and on Folio's page, is guarded by the end-to-end unit tests
+  `test_folio_runs.py::test_a_kept_check_enters_the_learning_book_at_the_merge_that_kept_it`
+  and `::test_an_archived_check_stays_archived_on_the_page_in_the_book_and_at_a_merge`,
+  with their mutants.
 - GitHub, the scouts, research, the capability map and the charter are not
   part of a world. The capability map's rules have mutants all the same
   (area `map`), judged by its own tests on real git repositories.

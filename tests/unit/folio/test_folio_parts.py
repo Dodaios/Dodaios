@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -340,6 +341,72 @@ def test_a_run_judged_before_folders_were_written_down_keeps_the_noted_folder(
     store.note_check("k", "npm test", trigger="src/", origin="r1")
     store.promote_checks("r1", project="k", commands=["npm test"], trigger=None)
     assert (store.checks("k")[0].state, store.checks("k")[0].trigger) == ("active", "src/")
+
+
+def test_an_archived_check_stays_archived_when_a_merged_change_passes_it_again(
+    tmp_path: Path,
+) -> None:
+    """A merge keeps the candidates its change passed. An archived check is none: noting its
+    command again adds no row, and the merge leaves it archived, with its folder and date."""
+    store = FolioStore(tmp_path / "f.db")
+    store.note_check("k", "npm test", trigger="src/", origin="r0")
+    store.promote_checks("r0", project="k", commands=["npm test"], trigger="src/")
+    (kept,) = store.checks("k")
+    store.set_check_state(kept.id, "archived")
+    store.note_check("k", "npm test", trigger="docs/", origin="r1")
+    store.promote_checks("r1", project="k", commands=["npm test"], trigger="docs/")
+    after = [(c.id, c.state, c.trigger, c.kept_ms) for c in store.checks("k")]
+    assert after == [(kept.id, "archived", "src/", kept.kept_ms)]
+
+
+#: The ``checks`` table as Folio wrote it before a merge dated the checks it keeps.
+OLD_CHECKS = """
+CREATE TABLE checks (
+    id         TEXT PRIMARY KEY,
+    project    TEXT NOT NULL,
+    title      TEXT NOT NULL DEFAULT '',
+    command    TEXT NOT NULL,
+    trigger    TEXT NOT NULL DEFAULT '',
+    origin     TEXT NOT NULL DEFAULT '',
+    passes     INTEGER NOT NULL DEFAULT 0,
+    fails      INTEGER NOT NULL DEFAULT 0,
+    state      TEXT NOT NULL DEFAULT 'candidate',
+    created_ms INTEGER NOT NULL,
+    used_ms    INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (project, command)
+);
+"""
+
+
+def test_a_folio_db_from_before_kept_checks_were_dated_dates_them_when_noted(
+    tmp_path: Path,
+) -> None:
+    """A check a merge kept then is dated when it was noted, the only time the file holds for
+    it; a candidate is dated by the merge that keeps it, and opening the file again dates
+    nothing twice."""
+    path = tmp_path / "folio.db"
+    old = sqlite3.connect(path)
+    old.executescript(OLD_CHECKS)
+    old.executemany(
+        "INSERT INTO checks (id, project, command, state, created_ms) VALUES (?, 'k', ?, ?, ?)",
+        [
+            ("a", "pytest a", "active", 100),
+            ("b", "pytest b", "archived", 200),
+            ("c", "pytest c", "candidate", 300),
+        ],
+    )
+    old.commit()
+    old.close()
+
+    store = FolioStore(path)
+    dated = {c.id: (c.state, c.kept_ms) for c in store.checks("k")}
+    assert dated == {"a": ("active", 100), "b": ("archived", 200), "c": ("candidate", 0)}
+    store.promote_checks("r", project="k", commands=["pytest c"], trigger="")
+    merged = {c.id: c.kept_ms for c in store.checks("k")}["c"]
+    assert merged > 300
+    store.close()
+    again = FolioStore(path)
+    assert {c.id: c.kept_ms for c in again.checks("k")} == {"a": 100, "b": 200, "c": merged}
 
 
 def test_only_a_check_that_passed_is_proved() -> None:

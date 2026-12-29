@@ -85,7 +85,8 @@ export function PastDetail({
 export function CheckDetail({ check }: { check: FolioCheck }) {
   const t = useT();
   const archived = check.state === "archived";
-  // A check no merge kept yet judges nothing: it applies nowhere until a merged change passed it.
+  // A check no merge kept yet judges nothing: it applies nowhere and has no tally until a
+  // merged change passed it.
   const waiting = check.state === "candidate";
   return (
     <article className={PANE} data-testid="folio-check" data-check={check.id} data-state={check.state}>
@@ -93,9 +94,11 @@ export function CheckDetail({ check }: { check: FolioCheck }) {
         facts={joinFacts([t("folio.row.state.check"), archived && t("folio.checks.archived"), waiting && t("folio.checks.candidate")])}
         title={check.title}
       >
-        <p className="text-body text-foreground" data-testid="folio-check-tally">
-          {fill(t("folio.checks.tally"), { passes: check.passes, fails: check.fails })}
-        </p>
+        {!waiting && (
+          <p className="text-body text-foreground" data-testid="folio-check-tally">
+            {fill(t("folio.checks.tally"), { passes: check.passes, fails: check.fails })}
+          </p>
+        )}
       </DetailHead>
       {check.command && <pre className={cn(CODE_BOX, "overflow-x-auto")}>{check.command}</pre>}
       {((check.trigger && !waiting) || check.origin) && (

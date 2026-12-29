@@ -245,7 +245,7 @@ def folio_answer() -> dict[str, Any]:
                 "passes": 7,
                 "fails": 2,
                 "state": "active",
-                "created_ms": NOW - 7 * DAY,
+                "kept_ms": NOW - 7 * DAY,
             },
             {
                 "id": "k2",
@@ -255,7 +255,7 @@ def folio_answer() -> dict[str, Any]:
                 "passes": 0,
                 "fails": 0,
                 "state": "archived",
-                "created_ms": NOW - 8 * DAY,
+                "kept_ms": NOW - 8 * DAY,
             },
         ],
     }
@@ -388,10 +388,10 @@ def test_a_folio_check_no_merge_kept_yet_is_not_in_the_book() -> None:
             "title": "",
             "command": "pytest extra/test_extra.py",
             "trigger": "extra/",
-            "passes": 1,
+            "passes": 0,  # a candidate judged no change: count_check counts only checks in use
             "fails": 0,
             "state": "candidate",
-            "created_ms": NOW - DAY,
+            "kept_ms": 0,
         }
     )
     states = {row["id"]: row["state"] for row in loops.folio(answer).entries}

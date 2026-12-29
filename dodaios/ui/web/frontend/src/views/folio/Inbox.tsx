@@ -307,10 +307,10 @@ function useRowLook(locale: string, page: ProjectPage) {
               : tone(<ShieldCheck aria-hidden="true" />, "text-success"),
           state: t("folio.row.state.check"),
           title: check.title,
+          // A check waiting for a merge judged no change yet: it has no tally to show.
           meta: joinFacts([
             archived && t("folio.checks.archived"),
-            waiting && t("folio.checks.candidate"),
-            fill(t("folio.checks.tally"), { passes: check.passes, fails: check.fails }),
+            waiting ? t("folio.checks.candidate") : fill(t("folio.checks.tally"), { passes: check.passes, fails: check.fails }),
           ]),
           when: "",
         };

@@ -262,14 +262,16 @@ files lie in two top-level folders); one that failed is not stored. A
 candidate judges no change. When a change it passed is merged, the check
 becomes active, whichever run named it first, for the folder that merged change
 lived in: every later change in that folder is judged with it first. A merge
-keeps every check its change passed. Only the version that was merged counts: a
-check the run named for an earlier version of its change, which that version
-passed and a later one failed or no longer named, stays a candidate, whether
-the judge refused that version or it passed and the critic, the person or a
-check on the pull request sent it back; a pull request the agent opened from a
-branch of its own was never judged, so its merge keeps no check. A check that
-is active keeps that folder. The
-coding agent's prompt names up to 5 of the project's active checks: those that
+keeps every candidate its change passed, and the check is in effect from that
+merge on (`kept_ms`; the Learning Book dates it then). An archived check stays
+archived, even when a merged change passed its command again. Only the version
+that was merged counts: a check the run named for an earlier version of its
+change, which that version passed and a later one failed or no longer named,
+stays a candidate, whether the judge refused that version or it passed and the
+critic, the person or a check on the pull request sent it back; a pull request
+the agent opened from a branch of its own was never judged, so its merge keeps
+no check. A check that is active keeps that folder. The coding agent's prompt
+names up to 5 of the project's active checks: those that
 judged a change most recently first, then those that have not judged one yet,
 newest first. A stored command runs without a shell, only when it starts with
 a known test or lint runner and holds no shell syntax. A check that keeps
@@ -314,6 +316,8 @@ before Folio wrote down what passed on its change (`proved`) keeps the checks
 it named first when it is merged, as Folio did then: which version passed them
 cannot be told. A run judged before Folio wrote down its change's folder
 (`area`) leaves the folder each check it keeps was noted for (`review.settle`).
+A check a merge kept before Folio wrote down when is dated when it was noted,
+the only time the file holds for it (`_date_kept_checks`).
 
 ## The level
 
@@ -383,8 +387,9 @@ A goal's line says how it ended, once it has, and how much of its window is
 counted ("Met · 5 of 5 runs"). Nothing stands at its right. Inside a section
 the newest row stands first, by that time. A check carries no time in the
 contract and stands last: those in use, then those that wait for a merge (a
-candidate: a quiet icon of its own, "waits for a merge", and in its detail no
-folder it applies to), then the archived ones.
+candidate: a quiet icon of its own, "waits for a merge" instead of its tally,
+since it judged no change yet, and in its detail no tally and no folder it
+applies to), then the archived ones.
 
 A click on a row opens that row's own detail over the list (one goal, one
 check, one lesson, one source, one kind of work, one run), with a link back to

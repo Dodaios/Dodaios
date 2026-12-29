@@ -501,7 +501,8 @@ def folio(found: Mapping[str, Any]) -> LoopRead:
                 track=LEARNED,
                 kind="check",
                 what=text(row.get("title")) or text(row.get("command")),
-                at_ms=as_int(row.get("created_ms")),
+                # In effect from the merge that kept it, not from when a run first named it.
+                at_ms=as_int(row.get("kept_ms")),
                 state=ARCHIVED if row.get("state") == "archived" else IN_EFFECT,
                 expected={"kind": "check", "trigger": text(row.get("trigger"))},
                 observed={
