@@ -1,5 +1,12 @@
 # OAuth app setup for the Asana, Gmail, Drive, Calendar and YouTube Music plugins
 
+> **Current catalog.** Version 7.0.0 narrowed the built-in catalog to developer
+> tools. **Google Cloud** is the only Google plugin left in it. Asana, Gmail,
+> Google Drive, Google Calendar, YouTube Music and YouTube Studio were retired
+> (`_RETIRED_SEED_PLUGIN_IDS` in `dodaios/marketplace/catalog_data.py`), so their
+> steps below apply only to a custom catalog entry. The shared client, the token
+> broker and the expert override work the same for Google Cloud.
+
 > **Google: nothing to set up.** Since 2026-10-05 the app ships the project's
 > shared Google Desktop client, registered as "Personal Jarvis" (the former
 > name of Dodaios), for Gmail, Google Drive,
@@ -16,7 +23,7 @@ client unless the request carries the client secret, even with PKCE
 (`invalid_request: "client_secret is missing."`). A secret inside an
 installable app is not a secret, so the app never holds it. Instead, the two
 token calls for the shared client go to the project's token broker at
-`https://token.personaljarvis.ai/oauth/google/token`. That small service adds
+`https://token.dodaios.ai/oauth/google/token` (legacy alias `token.personaljarvis.ai`). That small service adds
 the client id and secret, forwards the call to Google, and hands Google's
 answer back unchanged. It accepts only:
 
@@ -39,7 +46,7 @@ The routing follows the grant, not today's settings: a grant made with the
 shared client keeps refreshing through the broker even if you later add your
 own client, and vice versa. It works the same for every install type
 (desktop app, `pip`, CLI) and on every OS. It needs network access to
-`token.personaljarvis.ai` at connect and refresh time.
+`token.dodaios.ai` (or legacy `token.personaljarvis.ai` for older grants) at connect and refresh time.
 
 **Status:** the broker is live and was checked with made-up codes: Google
 answers `invalid_grant`, which shows the secret is attached. A full sign-in
@@ -129,7 +136,7 @@ Client IDs" below.)
    ```
 
    Or store it permanently in the credential manager (service
-   `personal-jarvis`), keys `google_oauth_client_id` /
+   `dodaios`), keys `google_oauth_client_id` /
    `google_oauth_client_secret`. One client covers **Gmail, Drive, Calendar AND
    YouTube Music** (the shared Google family). Then restart Dodaios and
    **connect the plugin** in the Plugins view.
@@ -147,8 +154,8 @@ makes it impossible to miss:
 - the plugin **stays in the Plugins "Installed" tab** with an amber
   **"Reconnect needed"** badge and a one-click **Reconnect** button (it does NOT
   silently drop back to "Browse"),
-- the **sidebar shows an amber dot** on the "Skills & Tools" row, so a dead
-  connection is visible from anywhere in the app,
+- the **sidebar shows an attention dot** on the profile button at its bottom, so
+  a dead connection is visible from anywhere in the app,
 - and the voice/chat reply says the authorization expired and needs reconnecting,
   instead of a cryptic "expired" or "timeout".
 

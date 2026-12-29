@@ -1,0 +1,7 @@
+/* The words Find in conversation is looking for (ThreadFind.tsx); the message on show stands out. */
+::highlight(thread-find) {
+  background-color: rgb(var(--accent-rgb) / 0.25);
+}
+::highlight(thread-find-current) {
+  background-color: rgb(var(--accent-rgb) / 0.6);
+}

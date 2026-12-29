@@ -85,7 +85,8 @@ from dodaios.core.turn_language import (
 )
 from dodaios.i18n import catalog as i18n_catalog
 from dodaios.i18n.locales import (
-    SUPPORTED_LANGUAGE_NAMES,
+    LANGUAGE_NAMES,
+    REPLY_LANGUAGE_CHOICES,
     SUPPORTED_LOCALES,
     is_known_language,
     phrase_locale,
@@ -2058,12 +2059,14 @@ def _extract_leaked_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
     return None
 
 
-# Single source of truth for the reply-language vocabulary (Python ↔ REST ↔ TS).
+# The reply languages with translated system phrases. What a person can pick is
+# ``REPLY_LANGUAGE_CHOICES`` (Python ↔ REST ↔ TS), which adds French.
 # "auto" = mirror the user's input language; the rest hard-pin that language.
 SUPPORTED_REPLY_LANGUAGES: tuple[str, ...] = ("auto", *SUPPORTED_LOCALES)
-# French speech can be pinned in configuration without adding a translated UI.
-_REPLY_LANGS: frozenset[str] = frozenset((*SUPPORTED_REPLY_LANGUAGES, "fr"))
-_REPLY_LANG_NAMES: dict[str, str] = {**SUPPORTED_LANGUAGE_NAMES, "fr": "French"}
+_REPLY_LANGS: frozenset[str] = frozenset(REPLY_LANGUAGE_CHOICES)
+_REPLY_LANG_NAMES: dict[str, str] = {
+    code: LANGUAGE_NAMES[code] for code in REPLY_LANGUAGE_CHOICES if code != "auto"
+}
 
 # Spoken confirmation for a deterministic reply-language switch (the
 # voice_command_gate "language_switch" path). Keyed by target code and phrased

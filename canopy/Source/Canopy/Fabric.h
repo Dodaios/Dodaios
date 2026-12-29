@@ -39,7 +39,7 @@ struct Instance
     bool Glass = false;
 };
 struct Sight;
-struct MeshSlice;
+struct Pattern;
 struct Library
 {
     TSharedPtr<Sight> Blockers;
@@ -101,7 +101,6 @@ private:
         bool Settled = false;
     };
     TArray<Stand> Pines;
-    UStaticMesh* Create(const MeshSlice& Full, const TCHAR* Surface, const MeshSlice* Far, bool Printable,
-                        const MeshSlice* Middle = nullptr, float TrailScreenSize = 0.f);
+    UStaticMesh* Create(Pattern& Cut);
 };
 } // namespace Canopy

@@ -1331,6 +1331,15 @@ class FakeRelease:
         ).decode("ascii")
         for name in release_assets.UPDATE_MANIFEST_ASSETS:
             self.assets.append({"name": name, "size": 1, "state": "uploaded"})
+        legacy_digest = next(
+            asset["digest"]
+            for asset in self.assets
+            if asset["name"] == release_assets.LEGACY_PROVENANCE_ASSET
+        )
+        for name in release_assets.PROVENANCE_ALIAS_ASSETS:
+            self.assets.append(
+                {"name": name, "size": 1, "state": "uploaded", "digest": legacy_digest}
+            )
 
     def pages(self, endpoint, key):
         if "/assets?" in endpoint:
@@ -1427,6 +1436,39 @@ def test_a_release_without_a_valid_signed_update_manifest_stays_a_draft(monkeypa
     assert not any(command[:3] == ["gh", "release", "edit"] for command in fake.commands)
 
 
+@pytest.mark.parametrize("defect", ["missing", "mismatch"])
+def test_a_release_without_matching_dodaios_provenance_stays_a_draft(monkeypatch, defect):
+    fake = FakeRelease()
+    fake.install(monkeypatch)
+    if defect == "missing":
+        fake.assets = [
+            asset
+            for asset in fake.assets
+            if asset["name"] not in release_assets.PROVENANCE_ALIAS_ASSETS
+        ]
+    else:
+        for asset in fake.assets:
+            if asset["name"] in release_assets.PROVENANCE_ALIAS_ASSETS:
+                asset["digest"] = "sha256:" + "d" * 64
+    with pytest.raises(ValueError, match="dodaios.intoto.jsonl"):
+        release_assets.finalize(REPO, TAG, SHA, 0)
+    assert not any(command[:3] == ["gh", "release", "edit"] for command in fake.commands)
+
+
+def test_sign_installer_stages_dodaios_provenance_before_upload():
+    steps = workflows()["sign-installer.yml"]["jobs"]["release"]["steps"]
+    stage = next(
+        i
+        for i, s in enumerate(steps)
+        if "cp bundle/out/personal-jarvis.intoto.jsonl bundle/out/dodaios.intoto.jsonl"
+        in s.get("run", "")
+    )
+    upload = next(
+        i for i, s in enumerate(steps) if "release_assets.py upload" in s.get("run", "")
+    )
+    assert stage < upload
+
+
 def test_skipped_pypi_publication_cannot_finalize_a_release(monkeypatch):
     fake = FakeRelease()
     fake.install(monkeypatch)
@@ -1518,6 +1560,44 @@ def test_native_signing_keys_are_imported_only_on_admitted_tags_and_always_remov
         and "pq-mldsa65.key" in s["run"]
         for s in signing["steps"]
     )
+
+
+def test_signpath_action_is_pinned_to_v3_3_commit_sha():
+    windows = workflows()["desktop-installers.yml"]["jobs"]["windows"]
+    sign = next(
+        s for s in windows["steps"] if s.get("name") == "Sign the installer (SignPath Foundation)"
+    )
+    assert sign["uses"] == (
+        "signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb"
+    )
+
+
+def test_macos_signing_activates_from_certificate_secret_without_explicit_identity():
+    mac = workflows()["desktop-installers.yml"]["jobs"]["macos"]
+    gate = " ".join(mac["env"]["HAS_APPLE_SIGNING"].split())
+    assert gate == (
+        "${{ github.ref_type == 'tag' && "
+        "(secrets.APPLE_CERTIFICATE_P12_BASE64 != '' || secrets.APPLE_SIGNING_IDENTITY != '') }}"
+    )
+    steps = {step.get("name"): step for step in mac["steps"]}
+    import_step = steps["Import the Developer ID certificate into a temporary keychain"]
+    build_step = steps["Build the DMG"]
+    require_step = steps["Require a notarized DMG when the repository asks for one"]
+
+    assert import_step["if"] == "env.HAS_APPLE_SIGNING == 'true'"
+    assert "APPLE_CERTIFICATE_P12_BASE64" in import_step["env"]
+    assert "APPLE_CERTIFICATE_PASSWORD" in import_step["env"]
+    assert "security find-identity -v -p codesigning" in import_step["run"]
+
+    assert "APPLE_CERTIFICATE_P12_BASE64" not in build_step["env"]
+    assert "APPLE_CERTIFICATE_PASSWORD" not in build_step["env"]
+    assert "security find-identity -v -p codesigning" in build_step["run"]
+    assert "export APPLE_SIGNING_IDENTITY" in build_step["run"]
+    assert "GITHUB_OUTPUT" not in import_step["run"]
+    assert "APPLE_CERTIFICATE_P12_BASE64" in require_step["run"]
+
+    for step in (import_step, build_step, require_step):
+        assert "${{" not in step["run"]
 
 
 class FakeAssetServer:

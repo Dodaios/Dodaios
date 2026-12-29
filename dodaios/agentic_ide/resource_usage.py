@@ -71,6 +71,8 @@ _NPM_WRAPPERS = {"npm-cli": "npm", "npx-cli": "npx"}
 _SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".ts", ".py", ".pyw", ".rb", ".jar", ".cmd", ".bat")
 _PROGRAM_SUFFIXES = (*_SCRIPT_SUFFIXES, ".ps1", ".sh", ".exe")
 _INLINE_CODE = frozenset({"-c", "-e", "-p", "--eval", "--print", "-"})
+#: An interpreter installed under its version: ``python3.12``, ``ruby3.3``.
+_VERSIONED = re.compile(r"(python|ruby|php|perl)\d+(?:\.\d+)+")
 _VERSION_TAIL = re.compile(r"@[\w.^~*-]+$")
 _MCP_PART = re.compile(r"(^|[-_.])mcp([-_.]server)?($|[-_.])", re.IGNORECASE)
 _PROTOCOL_SCOPE = "modelcontextprotocol"
@@ -209,12 +211,14 @@ class _Agent:
 
 @lru_cache(maxsize=4096)
 def stem(name: str) -> str:
-    """``Claude.EXE`` → ``claude``; a path is cut to its last part first."""
+    """``Claude.EXE`` → ``claude``, ``python3.12`` → ``python``; a path is cut to its last part."""
     base = re.split(r"[\\/]", name.strip().strip("\"'^"))[-1].lower()
     for suffix in _PROGRAM_SUFFIXES:
         if base.endswith(suffix) and len(base) > len(suffix):
-            return base[: -len(suffix)]
-    return base
+            base = base[: -len(suffix)]
+            break
+    versioned = _VERSIONED.fullmatch(base)
+    return versioned.group(1) if versioned else base
 
 
 def _words(cmdline: Sequence[str]) -> list[str]:

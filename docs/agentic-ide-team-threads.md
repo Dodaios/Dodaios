@@ -250,7 +250,8 @@ are reachable through the CLI's `api` group like every other route.
 
 - Members build one after another, never at the same time: the work is not
   split across parallel builders.
-- A team thread is started from the IDE, not by voice or from the Dodaios chat.
+- A team thread is started from the IDE or by the assistant in its chat (its
+  `team_thread` tool, which asks first), not during a voice call.
 - A finished thread takes no follow-up task; start a new one.
 - A member runs on its provider's active account; a second subscription account
   of one provider cannot be picked per member.

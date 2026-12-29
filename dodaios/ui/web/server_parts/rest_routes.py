@@ -241,9 +241,9 @@ def _bootstrap_static_sections(cfg: Any) -> dict[str, Any]:
             ui_options = ["en", "de"]
 
         try:
-            from dodaios.i18n.locales import SUPPORTED_LOCALES
+            from dodaios.i18n.locales import REPLY_LANGUAGE_CHOICES
 
-            reply_options = ["auto", *SUPPORTED_LOCALES]
+            reply_options = list(REPLY_LANGUAGE_CHOICES)
         except (ImportError, AttributeError):  # locales module optional during minimal boot
             reply_options = ["auto", "en", "de"]
 

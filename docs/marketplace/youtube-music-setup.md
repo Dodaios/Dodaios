@@ -1,5 +1,9 @@
 # YouTube Music plugin setup
 
+> **Retired.** Version 7.0.0 removed the YouTube Music plugin from the built-in
+> catalog (`_RETIRED_SEED_PLUGIN_IDS` in `dodaios/marketplace/catalog_data.py`). A
+> fresh install does not offer it; this page is kept as the record of its setup.
+
 The YouTube Music plugin logs in with the **same Google OAuth client** as
 Gmail, Google Drive and Google Calendar. If you already connected one of those,
 this takes two minutes: enable one more API in that Cloud project and press
@@ -88,7 +92,7 @@ then use the OS media session:
 
 | OS | Out of the box | If not |
 |---|---|---|
-| **Windows** | Yes — reads and steers through WinRT (part of the `[desktop]` extras). | Without the extras, pause/skip still work as blind media keys; "what is playing" says it cannot read. `pip install "personal-jarvis[desktop]"` fixes it. |
+| **Windows** | Yes — reads and steers through WinRT (part of the `[desktop]` extras). | Without the extras, pause/skip still work as blind media keys; "what is playing" says it cannot read. `pip install "dodaios[desktop]"` fixes it. |
 | **Linux** | Needs `playerctl` (`sudo apt install playerctl`). | Without it, the answer names that command; playing and the library actions work regardless. |
 | **macOS** | Needs `nowplaying-cli` (`brew install nowplaying-cli`). Apple ships no public now-playing API. | Without it, control YouTube Music directly; playing and the library actions work regardless. |
 | **Headless / VPS** | No player exists there. | "Play" returns the link so you can open it on a device with YouTube Music. |

@@ -714,6 +714,11 @@ class BootStacksMixin(_HostBase):
             from dodaios.agent_chat.thread_loop import dispatch
 
             return await dispatch(service_from_state(self.app.state), task_id, tags, prompt)
+        if tags[:1] == ("thread-limit-resume",):
+            from dodaios.agent_chat import limit_resume
+            from dodaios.agent_chat.app_service import service_from_state
+
+            return await limit_resume.dispatch(service_from_state(self.app.state), tags)
 
         from dodaios.society.routine_runner import run_owned_routine
         from dodaios.society.routines import agent_id_from_tags
@@ -907,6 +912,10 @@ class BootStacksMixin(_HostBase):
             publish=self.bus.publish,
             society=lambda: getattr(self.app.state, "society", None),
         )
+        # A coding thread a usage limit stopped can go on by itself at the reset.
+        from dodaios.agent_chat.limit_resume import install as install_limit_resume
+
+        install_limit_resume(service, self.app.state, self.bus)
         # Waiting approvals also reach the owner's Telegram (dodaios/notify).
         try:
             from dodaios.notify import wiring as notify_wiring

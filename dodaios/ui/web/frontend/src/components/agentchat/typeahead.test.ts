@@ -6,6 +6,7 @@ import {
   applyPick,
   filterItems,
   groupRuns,
+  itemHint,
   isStaticTrigger,
   knownTokenSpans,
   rememberMention,
@@ -78,6 +79,23 @@ describe("applyPick", () => {
 });
 
 describe("filterItems", () => {
+  it.each(["ask", "goal", "plan", "review"])("preserves provider instructions for /%s", (name) => {
+    const native = item(name, "command", "cli", "Provider-specific behavior");
+    const t = () => "Thread shortcut";
+    expect(itemHint(native, t)).toBe(native.hint);
+    expect(filterItems([native], "shortcut", t)).toEqual([]);
+    expect(filterItems([native], "provider", t)).toEqual([native]);
+  });
+
+  it("searches both the localized shortcut and its original description, without relabeling project commands", () => {
+    const builtin = { ...item("effort", "command", "cli", "Set reasoning effort"), localize_hint: true };
+    const project = item("effort", "command", "project", "Estimate a ticket");
+    const t = (key: string) => key === "ide_command_menu.effort" ? "Adjust thinking" : key;
+    expect(filterItems([builtin, project], "thinking", t)).toEqual([builtin]);
+    expect(filterItems([builtin, project], "reasoning", t)).toEqual([builtin]);
+    expect(filterItems([builtin, project], "ticket", t)).toEqual([project]);
+  });
+
   it("ranks a prefix over a substring over a hint hit and keeps arrival order within a rank", () => {
     const items = [
       item("release", "skill", "project", "Tag and commit"),

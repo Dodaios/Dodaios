@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FolderPlus, Loader2, Plus, X } from "lucide-react";
+import { Loader2, Plus, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { storedVoiceBubbleOpen, storeVoiceBubbleOpen } from "@/components/agentic/voiceBubblePlacement";
 import { RUN_ON_AUTO, storeRunOn, storedRunOn } from "@/components/agentic/runOnStorage";
@@ -8,6 +8,7 @@ import { storePaneStyle, storedPaneStyle, type PaneStyle } from "@/components/ag
 import { IdeSidePanelFrame } from "@/components/agentic/sidePanel/IdeSidePanel";
 import { isBalancedWorkspace } from "@/components/agentic/workspaceDocking";
 import { WorkspaceGridSkeleton } from "@/components/agentic/WorkspaceGridSkeleton";
+import { IdeGridEmptyState, launchPlayground, openPlaygroundThread } from "@/components/agentic/IdeEmptyState";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import type { CloseTarget } from "@/components/agentic/CloseAgentDialog";
 import { leaderPassthrough, PANE_COMMAND_EVENT, PANE_INPUT_EVENT, type IdeHotkeyAction, type PaneCommand, type PaneCommandDetail, type PaneInputDetail } from "@/components/agentic/ideHotkeys";
@@ -476,10 +477,11 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     // (the sidebar can ask from any page, and the view then loads for it). A
     // switch only needs to know whether the workspace is open, which the
     // sidebar's list already says, and its answer carries the whole state.
-    const switchNow = action.kind === "activate-workspace" && useIdeProjectsStore.getState().loaded;
+    const switchNow = (action.kind === "activate-workspace" || action.kind === "open-playground") && useIdeProjectsStore.getState().loaded;
     if (state === null && !switchNow) return;
     handledAction.current = action.nonce;
     if (action.kind === "connect-project") { setProjectDialog(true); return; }
+    if (action.kind === "open-playground") { void launchPlayground(connect, pushToast); return; }
     if (action.kind === "workspace-options") { if (action.workspaceId === session?.id) setOptionsOpen(true); return; }
     if (action.kind === "git-panel") {
       // The panel follows the ACTIVE workspace: bring the asked one to the front first.
@@ -521,13 +523,14 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     return refresh("poll").catch((error) => console.warn("Agentic IDE state refresh failed:", error));
   }, { fastMs: 4000, enabled: onScreen, topics: IDE_VIEW_TOPICS, events: IDE_VIEW_EVENTS, readOnActivity: true });
 
-  const connect = async (projectPath: string, projectName?: string) => {
+  const connect = async (projectPath: string, projectName?: string, starterPrompt?: string) => {
     if (!projectPath) throw new Error(t("ide_view.choose_folder"));
     const project = await openProject(projectPath, projectName);
     const listing = await fetchIdeProjects();
     setProjects(listing.projects);
     publishProjects(listing.projects, listing.active_workspace_id);
     const found = listing.projects.find((entry) => entry.id === project.id);
+    if (found && starterPrompt) { openPlaygroundThread(found.id, starterPrompt); setProjectDialog(false); return; }
     // In the thread layout a new project starts a thread, not a workspace.
     if (found && useIdeThreadsStore.getState().layout === "threads") { useIdeThreadsStore.getState().newThread(found.id); setProjectDialog(false); return; }
     if (found) { setWorkspaceProject(found); setWorkspaceAgents([installed[0]?.name ?? ""]); setWorkspaceGit(KEEP_CHECKOUT); setWorkspaceComputer(storedRunOn(found.id)); }
@@ -832,14 +835,8 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
               onMutationStart={beginGridMutation} onMutationEnd={endGridMutation} paneStyle={paneStyle} workspaces={workspaceList} />
           </Suspense>
         </div>
-      ) : skeleton ? null : state === null ? (
-        <div data-testid="agentic-ide-loading" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("ide_view.loading_projects")}</div>
-      ) : <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <FolderPlus className="h-8 w-8 text-muted-foreground/70" />
-        <h1 className="text-lg font-medium">{projects.some((project) => !project.scratch && !project.archived) ? t("ide_view.choose_workspace") : t("ide_threads.connect_a_project")}</h1>
-        <p className="max-w-md text-sm text-muted-foreground">{projects.some((project) => !project.scratch && !project.archived) ? t("ide_view.select_workspace_hint") : t("ide_view.connect_folder_hint")}</p>
-        <button type="button" onClick={() => setProjectDialog(true)} className="mt-2 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent">{t("ide_threads.connect_folder")}</button>
-      </div>)}
+      ) : skeleton ? null : <IdeGridEmptyState loading={state === null} hasProjects={projects.some((project) => !project.scratch && !project.archived)}
+        onConnect={() => setProjectDialog(true)} onPlayground={() => void launchPlayground(connect, pushToast)} />)}
       </div>
       <CodeEditorHost workspaceId={ideWorkspace?.id ?? null} workspacePath={ideWorkspace?.path ?? ""} stagedPane={stagedPane} />
       </div>

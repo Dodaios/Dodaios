@@ -92,6 +92,7 @@ def suggestion() -> Any:
         hint="Clear this thread and start the agent with an empty context",
         kind="command",
         group=GROUP_CLI,
+        localize_hint=True,
         argument_hint="[name]",
         aliases=_ALIASES,
     )

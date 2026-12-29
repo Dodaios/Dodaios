@@ -6,6 +6,12 @@
 > designed to defeat. Written in real TUF spec language — if a sentence is
 > ambiguous, the spec at <https://theupdateframework.io/specification/latest/>
 > is authoritative.
+>
+> **Status: design, not enforced.** No workflow re-signs these files and neither
+> `install-verify.sh` nor `install-verify.ps1` reads them. The second axis the
+> verifiers do enforce is the direct Ed25519 signature on each release file
+> (stages `[3/13]` and `[5/13]`). The committed targets, snapshot and timestamp
+> files expired in 2026.
 
 ---
 
@@ -171,7 +177,7 @@ md.sign(signer)
 md.to_file("install/tuf/<N>.targets.json", JSONSerializer())
 ```
 
-### 4.4 Append a row to `install/TRUST_ROOT.md` §7
+### 4.4 Append a row to `install/TRUST_ROOT.md` §9
 
 Record: date, what changed (e.g. "offline-ceremony key rotated
 2027-05-01"), by whom, and the verification evidence
@@ -196,17 +202,17 @@ downloaded artifact refuses to install. Each layer fails closed.
 
 ---
 
-## 6. CI / release wiring (Wave 2 SA-5 will integrate)
+## 6. CI / release wiring (planned)
 
 The metadata files in this directory are committed at version 1 by
-`feat/wave2-tuf` (Wave 2 SA-4). The signing workflow that:
+`feat/wave2-tuf` (Wave 2 SA-4). A signing workflow that:
 
 - recomputes `1.targets.json` hashes on every release tag,
 - bumps the snapshot version when artifact bytes change,
 - runs the daily timestamp cron,
 
-is wired in by Wave 2 SA-5 in
-`.github/workflows/sign-installer.yml`. SA-5 reads the offline private key
+was planned for `.github/workflows/sign-installer.yml` and is not built: that
+workflow has no TUF step and no schedule. It would read the offline private key
 from the `WAVE2_OFFLINE_KEY_B64` GitHub Actions secret described in
 `install/TRUST_ROOT.md` §3.3.
 
@@ -236,5 +242,7 @@ for name in ("targets", "snapshot", "timestamp"):
 PY
 ```
 
-All three lines must print `VALID`. The expiries must be in the future
-(targets ≤ 90 d, snapshot ≤ 7 d, timestamp ≤ 24 h from generation time).
+All three lines must print `VALID`, with expiries in the future (targets ≤ 90 d,
+snapshot ≤ 7 d, timestamp ≤ 24 h from generation time). The committed targets,
+snapshot and timestamp files fail both: they were signed in May 2026, before the
+2026-07-03 key rotation, and have not been re-signed (§4.3).
