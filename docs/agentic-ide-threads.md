@@ -710,11 +710,11 @@ and let a Gemini agent write the tests", and it opens the second agent with a
 task it wrote itself. The new agent starts at once; nobody has to prompt it.
 
 It is an ordinary thread. It stands at the top of the project like one you
-opened, runs on its own and stays when the first thread is done. The mark on its
-logo says that another coding agent started it, and the first message carries
-that agent's name. It does not report back to the thread that opened it. A
-**sub-agent** is something else: it belongs to the thread that called it and is
-listed under that thread, never as a row of its own.
+opened, without the Dodaios mark on its logo, runs on its own and stays when the
+first thread is done. Its first message carries the name of the agent that wrote
+it. It does not report back to the thread that opened it. A **sub-agent** is
+something else: it belongs to the thread that called it and is listed under that
+thread, never as a row of its own.
 
 - **Where:** the folder of the thread that opens it, a worktree included, so
   both work on the same files. Another folder only when you name one.

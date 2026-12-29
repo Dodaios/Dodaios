@@ -11913,7 +11913,6 @@
     "in_worktree": "在 worktree {worktree} 中工作",
     "started_by_lead": "由 {name} 启动",
     "started_by_agent": "由 Dodaios 智能体启动",
-    "started_by_thread": "由另一个编程智能体启动",
     "forked_thread": "分叉对话",
     "forked_from": "分叉自 {thread}",
     "runs_in_cloud": "在服务商的云端运行",
