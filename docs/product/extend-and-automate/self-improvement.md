@@ -44,7 +44,8 @@ show one of them alone.
 - **Changed** lists what now works differently, such as a new skill or a tuned
   setting.
 - **Learned** lists what it knows now, such as a memory or a lesson from a coding
-  project.
+  project. A lesson the coding agents no longer get, because the work it was given
+  to went worse than without it, reads archived.
 
 Select an entry to see where it came from, what it was expected to do, and what
 has been seen so far. "Not measured" means exactly that. Where the entry allows it,

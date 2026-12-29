@@ -123,7 +123,10 @@ desktop app. To turn the work down, close the pull request on GitHub.
 
 **History** keeps finished and abandoned work. **Learned** shows what your
 assistant counted about its own work: which kinds go well, which sources of ideas
-it is resting, and the lessons it gives the next coding agent.
+it is resting, and the lessons it gives the next coding agent. A lesson goes first
+to work of the same kind. If the work it was given to is merged as built less
+often than the same kind of work without it, by more than chance, your assistant
+stops giving it and it leaves this list. It is archived, not deleted.
 
 ## Write a Charter
 
