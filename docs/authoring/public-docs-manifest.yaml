@@ -25,8 +25,6 @@ pages:
     diataxis: explanation
     summary: See how Dodaios turns your computer into an AI agent, what stays under your control, and where to begin.
     authoritative_sources:
-      - README.md
-      - AGENTS.md
       - dodaios/ui/web/frontend/src/components/layout/Sidebar.tsx
       - dodaios/ui/web/frontend/src/components/layout/MainView.tsx
     related:
@@ -49,7 +47,6 @@ pages:
       - install/install.ps1
       - install/install.sh
       - install/installer.py
-      - pyproject.toml
     related:
       - first-run-setup
       - local-ai-providers
@@ -93,7 +90,6 @@ pages:
       - dodaios/ui/web/frontend/src/App.tsx
       - dodaios/ui/web/frontend/src/components/layout/Sidebar.tsx
       - dodaios/ui/web/frontend/src/components/layout/MainView.tsx
-      - dodaios/ui/web/frontend/src/i18n/locales/en.json
     related:
       - start-your-first-chat
       - chats
@@ -333,7 +329,6 @@ pages:
       - dodaios/providers/families.py
       - dodaios/brain/provider_registry.py
       - dodaios/brain/resolver.py
-      - dodaios/core/config.py
     related:
       - local-ai-providers
       - dictation
@@ -788,7 +783,6 @@ pages:
     diataxis: explanation
     summary: Learn what Dodaios stores locally, what may be sent to a connected service, and how each optional feature changes that boundary.
     authoritative_sources:
-      - AGENTS.md
       - dodaios/core/paths.py
       - dodaios/core/redact.py
       - dodaios/state/chat_store.py
@@ -810,7 +804,6 @@ pages:
     diataxis: explanation
     summary: Understand how credentials are entered, stored, redacted, replaced, and kept out of conversations and documentation.
     authoritative_sources:
-      - dodaios/core/config.py
       - dodaios/core/control_key.py
       - dodaios/core/plugin_token_store.py
       - dodaios/core/redact.py
@@ -833,7 +826,6 @@ pages:
     summary: See when macOS asks for microphone, screen, accessibility, and input access, and how to change an answer later.
     authoritative_sources:
       - dodaios/ui/web/frontend/src/lib/permissionToast.ts
-      - dodaios/ui/web/frontend/src/i18n/locales/en.json
       - dodaios/cli_ctl/commands/permissions.py
       - dodaios/core/macos_privacy_strings.py
       - dodaios/ui/web/permissions_routes.py
@@ -857,7 +849,6 @@ pages:
     diataxis: explanation
     summary: Learn why some actions run immediately, some require confirmation, and some are blocked before they can affect your computer or accounts.
     authoritative_sources:
-      - AGENTS.md
       - dodaios/safety/risk_tier.py
       - dodaios/safety/approval.py
       - dodaios/safety/tool_executor.py
@@ -966,7 +957,6 @@ pages:
     authoritative_sources:
       - dodaios/core/config.py
       - dodaios/core/config_writer.py
-      - pyproject.toml
       - dodaios/ui/web/settings_routes.py
       - dodaios/providers/catalog.py
       - dodaios/ui/web/provider_spec.py
@@ -1013,7 +1003,6 @@ pages:
       - dodaios/core/protocols.py
       - dodaios/core/bus.py
       - dodaios/brain/factory.py
-      - pyproject.toml
     related:
       - providers-and-api-keys
       - jarvis-agents
@@ -1031,7 +1020,6 @@ pages:
     diataxis: reference
     summary: Check operating-system support, optional hardware and audio capabilities, headless behavior, and graceful feature fallbacks.
     authoritative_sources:
-      - pyproject.toml
       - install/README.md
       - install/install.ps1
       - install/install.sh

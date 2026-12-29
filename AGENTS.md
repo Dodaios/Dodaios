@@ -82,6 +82,8 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
   `dodaios/agent_runtimes/acp.py`. Never hardcode a single CLI in routes or
   frontend views; gate on runner capabilities and document genuine CLI limits.
 - **No product or competitor brand names** of other coding agents in prose, code or docs.
+- **Docs change in the same PR as the feature** (gate `docs-follow-code`, docs/ci-pipeline.md):
+  add what is new, delete what is gone. Still true? Commit line `Docs-Unaffected: <reason>`.
 - **`README.md` changes only when the maintainer asks for it, and every update
   must update all `docs/i18n/README.*.md` translations too** (gated; docs/positioning.md).
 - **Never "clean up" `openclaw` strings.** The external binary name and read-time
@@ -143,8 +145,6 @@ does not override the need for confirmation on risky or destructive actions.
 | CI tiers, merge queue, landing, releases, frontend bundle | docs/ci-pipeline.md |
 | Done gate, hooks, issues | docs/agent-done-gate.md |
 | Dev preview and the Dev app | docs/dev-preview.md, docs/dev-instance.md |
-| Platform parity (Windows, macOS, Linux) | docs/os-parity.md |
-| The four learning loops on one page | docs/learning-book.md |
-| Every page by subject; architecture decisions | docs/README.md; docs/decision-records.md |
+| Platform parity (Windows, macOS, Linux); risky-action policy | docs/os-parity.md; docs/risky-actions.md |
+| Every page by subject; architecture decisions; the four learning loops | docs/README.md; docs/decision-records.md; docs/learning-book.md |
 | Marketplace plugin auth | docs/marketplace/browser-auth-standard.md |
-| Risky-action policy | docs/risky-actions.md |

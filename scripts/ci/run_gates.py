@@ -12,7 +12,8 @@ command locally before landing work::
     python scripts/ci/run_gates.py --only agents-md,privacy
 
 ``--pr`` adds the gates that judge a diff against its merge base (no new
-German, unrelated history). ``--base`` feeds the diff-scoped privacy scan.
+German, documentation that follows the code, unrelated history). ``--base``
+feeds the diff-scoped privacy scan.
 """
 
 from __future__ import annotations
@@ -90,6 +91,12 @@ def _gates(base: str) -> list[Gate]:
             ((PY, ci + "folio_mutation_check.py", *(("--base", base) if base else ())),),
         ),
         Gate("no-new-german", ((PY, ci + "check_no_new_german.py", base),), pr_only=True),
+        Gate(
+            "docs-follow-code",
+            ((PY, ci + "check_docs_follow_code.py", "--base", base),),
+            pr_only=True,
+            needs_base=True,
+        ),
         Gate(
             "history",
             (("git", "merge-base", base, "HEAD"),),
