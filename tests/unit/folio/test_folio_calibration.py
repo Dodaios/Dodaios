@@ -314,6 +314,23 @@ def test_the_line_holds_a_goals_runs_lessons_and_what_came_from_it(
     assert json.loads(json.dumps(page)) == page
 
 
+def test_the_lessons_of_a_goals_time_hold_both_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Opened at 100 and met at 160: a lesson at 100 or at 160 is of its time, one at 99 or
+    161 is not (a met goal leaves no lesson of its own)."""
+    clock = {"now": 0}
+    monkeypatch.setattr(store_mod, "now_ms", lambda: clock["now"])
+    store = FolioStore(tmp_path / "f.db")
+    goal = store.open_goal(bet("", state="open", said=3, came=None, opened=100))
+    for at in (99, 100, 160, 161):
+        clock["now"] = at
+        store.add_lesson("k", f"A lesson written at {at}.")
+    store.settle_goal(goal, "met", {"counted": 5, "value": 3}, 160, reason={})
+    (entry,) = calibration.page(store, "k", [], [], now=500)["line"]
+    assert [lesson["ts_ms"] for lesson in entry["lessons"]] == [160, 100]
+
+
 def test_a_goal_that_ended_early_shows_only_what_it_counted(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     proposals = [proposal("p", at=10)]
