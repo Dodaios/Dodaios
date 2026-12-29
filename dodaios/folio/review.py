@@ -59,6 +59,9 @@ def ci_order(failing: tuple[str, ...]) -> str:
 async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -> None:
     """The run reached its end: ``merged`` or ``closed``."""
     store = deps.store
+    held = store.run(run.id)
+    if held is not None and held.state not in ("review", "building"):
+        return  # it ended meanwhile (the person, or a bet that kept its prototype): once only
     proposal = store.proposal(run.proposal)
     if (
         state == "merged"

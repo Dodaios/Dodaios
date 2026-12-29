@@ -105,7 +105,8 @@
       "reject_confirm": "¿Rechazar este trabajo? El pull request se cierra y su rama se borra.",
       "reject_confirm_local": "¿Rechazar este trabajo? Su rama se borra.",
       "reject_yes": "Sí, rechazarlo",
-      "keep": "Conservarlo"
+      "keep": "Conservarlo",
+      "never_merged": "Un prototipo nunca se fusiona."
     },
     "critic": {
       "title": "El crítico",
@@ -190,7 +191,8 @@
       "scout": "encontrado al leer el código",
       "idea": "una idea de {name}",
       "person": "tu propia idea",
-      "signal": "de la conversación del equipo"
+      "signal": "de la conversación del equipo",
+      "bet": "de una apuesta que decidiste"
     },
     "size": {
       "small": "cambio pequeño",

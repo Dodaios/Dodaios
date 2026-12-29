@@ -32,7 +32,7 @@ import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { parsePatch, splitHunkLines, type PatchFile, type PatchLine } from "./parsePatch";
 import { CODE_BOX, ErrorLine, TextLink } from "./parts";
-import { ReviewActionButtons, ReviewActionPanels, useReviewDecision } from "./ReviewActions";
+import { ReviewActionButtons, ReviewActionPanels, neverMerged, useReviewDecision } from "./ReviewActions";
 import { Journal, ThreadLink } from "./Runs";
 import { AgentBadge } from "./visual";
 import { word } from "./words";
@@ -314,7 +314,7 @@ export function LocalPrView({
             </div>
           </div>
 
-          <ReviewActionButtons decision={decision} local trailing={<ThreadLink run={run} />} />
+          <ReviewActionButtons decision={decision} local merges={!neverMerged(proposal)} trailing={<ThreadLink run={run} />} />
         </div>
 
         <ReviewActionPanels decision={decision} local boxed />

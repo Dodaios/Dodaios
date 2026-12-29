@@ -25,7 +25,8 @@
     PUT    /projects/{key}/shares            The person's split of self-started work
     PUT    /bets/{id}                        The person's words for a case, before its trial
     POST   /bets/{id}/{step}                 The person's decision: prototype, trial, drop,
-                                             shelve or restore (take a removal back)
+                                             shelve, end (a trial) or restore (take a
+                                             removal back)
     POST   /bets/{id}/uses                   The person used a trial once
 
 What raises how far Folio may go by itself is the person's alone: the choice
@@ -344,7 +345,7 @@ async def bet_use(request: Request, bet_id: str) -> dict[str, Any]:
 async def bet_decide(
     request: Request,
     bet_id: str,
-    step: Literal["prototype", "trial", "drop", "shelve", "restore"],
+    step: Literal["prototype", "trial", "drop", "shelve", "end", "restore"],
 ) -> dict[str, Any]:
     _person(request)
     try:
