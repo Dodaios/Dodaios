@@ -11913,6 +11913,7 @@
     "in_worktree": "Arbeitet im Worktree {worktree}",
     "started_by_lead": "Von {name} gestartet",
     "started_by_agent": "Von einem Dodaios-Agenten gestartet",
+    "started_by_thread": "Von einem anderen Coding-Agenten gestartet",
     "forked_thread": "Geforkter Chat",
     "forked_from": "Geforkt von {thread}",
     "runs_in_cloud": "Läuft in der Cloud des Anbieters",

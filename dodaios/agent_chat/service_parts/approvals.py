@@ -20,6 +20,15 @@ class ApprovalsMixin(_HostBase):
 
     # ------------------------------------------------------------ approvals
 
+    async def ask_in_turn(
+        self, session_id: str, name: str, args: dict[str, Any], summary: str
+    ) -> str:
+        """The person's answer to a card in the running turn; ``deny`` without a turn."""
+        turn_id = self.running_turn_id(session_id)
+        if not turn_id:
+            return "deny"
+        return await self._ask(session_id, turn_id, uuid.uuid4().hex, name, args, summary)
+
     async def _ask(
         self,
         session_id: str,
