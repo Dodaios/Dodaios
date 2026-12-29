@@ -93,6 +93,14 @@ def current() -> Folio | None:
     return _current
 
 
+def _run_note(run: Run) -> str:
+    """Why a run that has not merged stands where it is: Folio's note, else why its merge
+    was refused. A merge ends the refusal: its entry says what the merge changed."""
+    if run.note or run.state == "merged":
+        return run.note
+    return str(run.data.get("merge_refused") or "")
+
+
 class Folio:
     def __init__(
         self,
@@ -849,7 +857,7 @@ class Folio:
             "summary": str(data.get("summary") or ""),
             "started_ms": run.started_ms,
             "updated_ms": run.updated_ms,
-            "note": run.note or str(data.get("merge_refused") or ""),
+            "note": _run_note(run),
         }
         if run.state in RUN_SETTLED:
             return shown

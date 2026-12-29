@@ -85,6 +85,7 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+_REFUSED = "test_a_refused_merge_says_why_a_run_closed_and_a_later_merge_says_what_changed"
 
 
 @dataclass(frozen=True)
@@ -231,10 +232,28 @@ MUTANTS: tuple[Mutant, ...] = (
         "history-entry-without-note",
         "record",
         "loop.py",
-        '            "note": run.note or str(data.get("merge_refused") or ""),\n',
+        '            "note": _run_note(run),\n',
         "",
         (f"{_LEARNING}::test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bounded",),
         "a run of the history opens its entry with Folio's note: what was tried, why it ended",
+    ),
+    Mutant(
+        "closed-entry-without-refusal",
+        "record",
+        "loop.py",
+        '"note": _run_note(run),',
+        '"note": run.note,',
+        (f"{_LEARNING}::{_REFUSED}",),
+        "a run closed after a rule refused its merge says that refusal in its entry",
+    ),
+    Mutant(
+        "merged-entry-says-old-refusal",
+        "record",
+        "loop.py",
+        'if run.note or run.state == "merged":',
+        "if run.note:",
+        (f"{_LEARNING}::{_REFUSED}",),
+        "a merge ends a refusal: the entry of a merged run says what it changed",
     ),
     Mutant(
         "history-entry-without-summary",
@@ -264,6 +283,18 @@ MUTANTS: tuple[Mutant, ...] = (
         '            for run, title in known["named_runs"]',
         (f"{_LEARNING}::test_the_page_holds_every_run_a_kind_of_work_names_however_old",),
         "every run a cell names is on the page, in every project that is switched on",
+    ),
+    Mutant(
+        "named-runs-once-per-project",
+        "record",
+        "loop.py",
+        '            {**self.run_json(run), "title": title}\n'
+        "            for known in learned.values()\n",
+        '            {**self.run_json(run), "title": title}\n'
+        "            for project in projects\n"
+        "            for known in learned.values()\n",
+        (f"{_LEARNING}::test_the_page_holds_every_run_a_kind_of_work_names_however_old",),
+        "each run a cell names comes once, however many projects there are",
     ),
     Mutant(
         "named-runs-of-switched-off-projects",

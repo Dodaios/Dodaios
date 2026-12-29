@@ -15,7 +15,7 @@ from dodaios.folio.github import Pull
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 from tests.unit.self_build.code_sandbox import git, sandbox
 
-from .test_folio_runs import only_run, ready
+from .test_folio_runs import build_mul, only_run, ready
 from .world import FakeThread, World, make_world
 
 DAY = 86_400_000
@@ -446,6 +446,9 @@ async def test_the_page_holds_every_run_a_kind_of_work_names_however_old(
     )
     assert not {run.id for run in off_runs} & set(shown), "its old work has left the window"
     named = {run["id"]: run for run in page["named_runs"]}
+    assert len(page["named_runs"]) == len(named), "each named run comes once, in every project"
+    cells = sum(len(known["cells"]) for known in page["record"])
+    assert len(page["named_runs"]) <= record.LAST_RUNS * cells, "the named runs are bounded"
     assert set(named) == {run.id for run in [*old_runs, *their_runs]}, (
         "every run a cell names can be opened, in each project that is switched on"
     )
@@ -547,6 +550,7 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
     shown = {run["id"]: run for run in page["runs"]}
     assert set(shown) == {review.id, building.id, docs[-1].id, docs[-2].id}, "the window, whole"
     named = {run["id"]: run for run in page["named_runs"]}
+    assert len(page["named_runs"]) == len(named), "each named run comes once"
     last_docs = [run.id for run in reversed(docs)][: record.LAST_RUNS]
     assert set(named) == {run.id for run in fixes} | set(last_docs[2:]), (
         "the runs a kind of work names that the window lacks, and no other"
@@ -554,7 +558,7 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
     (known,) = [known for known in page["record"] if known["project"] == key]
     cells = known["cells"]
     assert {entry["id"] for cell in cells for entry in cell["last"]} <= set(shown) | set(named)
-    assert len(named) <= record.LAST_RUNS * len(cells)
+    assert len(page["named_runs"]) <= record.LAST_RUNS * len(cells)
 
     every = [*shown.values(), *named.values()]
     entries = [run for run in every if run["state"] in store_mod.RUN_SETTLED]
@@ -578,6 +582,48 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
     assert sorted(read) == sorted([building.id, review.id]), "a settled run's journal is not read"
     assert {named[run.id]["title"] for run in fixes} == {"Sort by the day written"}
     assert named[fixes[0].id]["state"] == "merged" and named[fixes[0].id]["updated_ms"] > 0
+
+
+@pytest.mark.parametrize("ends", ["closed", "merged"])
+async def test_a_refused_merge_says_why_a_run_closed_and_a_later_merge_says_what_changed(
+    world: World, tmp_path: Path, ends: str
+) -> None:
+    """A rule refused the merge, and the pull request waited. Closed after that, the run
+    ended for that reason, and Folio wrote no other note: its entry of the history says the
+    refusal. Merged after all, the refusal is over: its entry says what the merge changed,
+    never why an earlier attempt was refused."""
+    await ready(world, tmp_path, mode=3)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    world.host.set(1, checks="passing")
+    world.host.refuse_merge = "At least 1 approving review is required"
+    await world.folio.tick()
+    waiting = world.store.run(run.id)
+    assert waiting is not None and waiting.state == "review"
+    refusal = str(waiting.data["merge_refused"])
+    assert "approving review" in refusal
+
+    if ends == "closed":
+        world.host.set(1, state="CLOSED")  # closed on GitHub
+    else:
+        world.host.refuse_merge = ""  # the review the rule asked for was given
+    await world.folio.tick()
+    settled = world.store.run(run.id)
+    assert settled is not None and settled.state == ends
+    assert settled.note == "" and settled.data["merge_refused"] == refusal
+    summary = str(settled.data["summary"])
+    assert summary
+
+    page = await world.folio.overview()
+    (entry,) = [shown for shown in page["runs"] if shown["id"] == run.id]
+    assert "journal" not in entry, "an entry of the history"
+    assert entry["summary"] == summary
+    if ends == "closed":
+        assert entry["note"] == refusal, "why it ended: the rule that refused the merge"
+    else:
+        assert entry["note"] == "", "a merge ends the refusal: its entry says what it changed"
 
 
 # ------------------------------------------------------------------ a source rests
