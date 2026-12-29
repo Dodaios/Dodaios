@@ -458,11 +458,29 @@ def folio_imports(name: str) -> set[str]:
     found: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.level == 1:
-            found.update([node.module] if node.module else [a.name for a in node.names])
+            names = [a.name for a in node.names]
+            found.update([node.module.split(".")[0]] if node.module else names)
         elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("dodaios.folio"):
             rest = (node.module or "").removeprefix("dodaios.folio").lstrip(".")
             found.update([rest.split(".")[0]] if rest else [a.name for a in node.names])
-    return found
+        elif isinstance(node, ast.Import):
+            dotted = [a.name.split(".") for a in node.names]
+            found.update(p[2] for p in dotted if len(p) > 2 and p[:2] == ["dodaios", "folio"])
+    folio = ROOT / "dodaios" / "folio"
+    return {module for module in found if (folio / f"{module}.py").is_file()}
+
+
+def read_through(name: str) -> set[str]:
+    """Every Folio module ``name`` reads through, however far down: what it imports, what
+    those import, and so on."""
+    seen: set[str] = set()
+    todo = [name]
+    while todo:
+        module = todo.pop()
+        if module not in seen:
+            seen.add(module)
+            todo.extend(folio_imports(module))
+    return seen - {name}
 
 
 def test_a_learner_can_never_change_how_its_predictions_are_scored() -> None:
@@ -476,5 +494,16 @@ def test_a_learner_can_never_change_how_its_predictions_are_scored() -> None:
     assert core_reasons(Surface.CODE, "dodaios/folio/goals.py", flipped)
     assert calibration.lean(bet("g", said=4, came=2)) == 2, "it reads goals.METRICS"
     assert goals.METRICS["clean_runs"] == "at_least"
-    # Every Folio module calibration imports is one of them: a new one must be protected too.
-    assert folio_imports("calibration") <= set(READS_THROUGH)
+    # Every Folio module calibration reads through, however far down, is one of them and is
+    # protected: a module goals.py starts to read its metrics from must be protected too.
+    assert read_through("calibration") == set(READS_THROUGH)
+    for name in read_through("calibration"):
+        assert is_kernel_path(f"dodaios/folio/{name}.py"), name
+
+
+def test_the_import_walk_finds_what_calibration_reads_however_far_down() -> None:
+    """The walk the kernel test relies on: goals.py reads capability.py, which calibration.py
+    never imports itself."""
+    assert "capability" not in folio_imports("calibration")
+    assert "capability" in folio_imports("goals")
+    assert "capability" in read_through("calibration")
