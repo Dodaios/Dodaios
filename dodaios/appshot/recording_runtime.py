@@ -62,7 +62,8 @@ class RecordingRuntime:
             raise
 
     async def take(
-        self, output: Path, language: str, *, options: dict | None = None
+        self, output: Path, language: str, *, options: dict | None = None,
+        microphone: dict | None = None,
     ) -> asyncio.subprocess.Process:
         async with self._lock:
             process = await self._ensure()
@@ -73,6 +74,8 @@ class RecordingRuntime:
                 }
                 if options is not None:
                     command["options"] = options
+                if microphone is not None:
+                    command["microphone"] = microphone
                 process.stdin.write((json.dumps(command) + "\n").encode("utf-8"))
                 await process.stdin.drain()
             except BaseException:

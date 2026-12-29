@@ -272,7 +272,7 @@ kind: `full` or `watch`), `builders` and `code` (the code pass's last run).
 
 `GET /settings` and `PUT /settings` read and change the limits in
 `[self_build]` (the keys in the table above, no `levels`). The PUT is
-validated against `SelfBuildConfig`, written to `jarvis.toml` through
+validated against `SelfBuildConfig`, written to `dodaios.toml` through
 `config_writer.set_self_build_settings` and applied at once: the loop reads
 the config through a getter. A body that names `enabled` or a stage is
 refused (422), and the writer refuses those keys too. `GET /provenance?type=skill` lists the artefacts
@@ -305,7 +305,7 @@ detail.
 
 ## In the app
 
-- **Built for you** (sidebar, under Agents; section id `self-build`) is one
+- **Built for you** (Workspace, after the Learning book; section id `self-build`) is one
   reading column. At the top, one sentence says what the page is. A slim line
   shows its state when there is something to say: the quiet first days with
   their progress (and the date helpers may start), paused or stopped, each with
@@ -334,10 +334,11 @@ detail.
   the page footer and engages the society kill switch after a confirmation
   (which pauses building too); while it is engaged the top says so and offers
   Release.
-- **Settings → General → Self-building** edits the limits in `[self_build]`,
-  including the repositories whose loop pull requests merge on green CI
-  (`code_land_repos`), shown with a warning that a listed repository changes
-  without a review. It has no master switch and no stage per kind.
+- The limits in `[self_build]`, including the repositories whose loop pull
+  requests merge on green CI (`code_land_repos`; a listed repository changes
+  without a review), have no page in Settings any more. Change them with
+  `PUT /api/self-build/settings` (`dodaios api self-build put-settings`) or in
+  the config file. There is no master switch and no stage per kind.
 - A **"Built by {assistant}"** badge marks skills (Skills list and detail),
   routines (an agent's routines) and agents (the agent card) that a build
   created, and opens that build.

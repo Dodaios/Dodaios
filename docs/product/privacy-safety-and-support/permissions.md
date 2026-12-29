@@ -30,8 +30,7 @@ connected-account access, and Dodaios safety approvals remain separate.
 
 ## Before You Start
 
-- On macOS, use the installed **Dodaios** app, which macOS still lists as
-  **Personal Jarvis**. The app from the installer
+- On macOS, use the installed **Dodaios** app. The app from the installer
   and the app from the downloaded disk image both count; each is its own app to
   macOS, with its own permissions. Do not grant access to Terminal, Python, or a
   copied app bundle. If Dodaios was started from a terminal, it does not ask on
@@ -42,7 +41,7 @@ connected-account access, and Dodaios safety approvals remain separate.
 - Decide which features you need. Text chat requires none of these permissions.
 - Finish or stop active Dodaios-Agent missions first: **Quit and reopen** refuses to
   stop a running mission.
-- Enter credentials only in **API Keys & Providers** or the connection screen. A
+- Enter credentials only in **Settings > API Keys** or the connection screen. A
   system permission prompt never needs an API key, password, token, or recovery code.
 
 ## Check Your Platform
@@ -50,7 +49,7 @@ connected-account access, and Dodaios safety approvals remain separate.
 | Platform | What you see | What you still need to check |
 |---|---|---|
 | macOS desktop | Apple dialogs at first use (German and Spanish text in new builds, English otherwise), and one short Dodaios message only when something you started is blocked | The installed app identity, the native dialogs, and any restart notice |
-| Windows desktop | **No extra desktop privacy permissions are asked by Dodaios on this operating system.** Nothing is shown | Windows microphone privacy, User Account Control, file access, and the feature itself |
+| Windows desktop | Dodaios asks for no extra desktop privacy permissions here. Nothing is shown | Windows microphone privacy, User Account Control, file access, and the feature itself |
 | Linux desktop | The same: nothing is asked and nothing is shown | Audio device access, file ownership, desktop session, and required desktop tools |
 | Headless or remote browser | No local desktop grant can create a microphone or live display | Browser site access and whether the host has the required device or desktop session |
 
@@ -63,11 +62,11 @@ unavailable on a headless server.
 
 | Permission | What it allows | When Dodaios asks | If you say no |
 |---|---|---|---|
-| **Microphone** | Capture local microphone audio | The first time you press the dictation key or button, start a voice conversation, use push-to-talk, switch the wake word on, or run the microphone check | Voice and dictation stop with a note; typed chat is unaffected |
+| **Microphone** | Capture local microphone audio | The first time you press the dictation key or button, start a voice conversation, use push-to-talk, switch the wake word on, run the microphone check, or record your screen | Voice and dictation stop with a note; recordings lack your voice |
 | **Screen Recording** | Capture visible screen content | The first time you ask your assistant to look at your screen: Computer Use, a screen snapshot, screen context, or an appshot | The capture is refused with a message, never a blank or wallpaper-only picture |
 | **Accessibility** | Click, type, focus, and move windows for you | The first time Dodaios must type or click for you: Computer Use input, typing dictated text into another app, window control | Dictated text stays on the clipboard so you can paste it; Computer Use input is refused |
 | **Input Monitoring** | Listen for system-wide keyboard shortcuts | When you save a global shortcut (on the Keyboard shortcuts page), or choose the Call shortcut in setup. A shortcut works while another app is in front, so no single key press could carry the question | Shortcuts that work while another app is in front stay off; the app's buttons and voice keep working |
-| **Automation (Music & Spotify)** | Send Apple Events to Music and Spotify | When you switch **Mute music while dictating** on while a player is running | Dodaios skips volume control for that player and dictation continues |
+| **Automation (Music & Spotify)** | Send Apple Events to Music and Spotify | When muting music while dictating is on (off by default) and a player runs | Dodaios skips volume control for that player and dictation continues |
 | **Keychain (API keys)** | Store API keys in macOS Keychain | When Dodaios first stores or reads a key; macOS shows its own Keychain prompt | Keys are kept in a permission-restricted local file instead |
 
 Dodaios does not ask for a permission that a feature you have not turned on needs.
@@ -120,7 +119,7 @@ dodaios permissions reset microphone --yes
 ```
 
 If the terminal says `dodaios: command not found` (the downloaded app does not put it on
-your path), run `"/Applications/Personal Jarvis.app/Contents/MacOS/jarvis"` instead, or
+your path), run `"/Applications/Dodaios.app/Contents/MacOS/dodaios"` instead, or
 use `tccutil reset Microphone ai.personaljarvis.desktop` (installer's app:
 `com.personal-jarvis.desktop`); [Troubleshooting](troubleshooting) has the rest.
 
@@ -177,8 +176,8 @@ authorize a particular Dodaios tool action.
 
 Dodaios classifies a proposed tool call as **safe**, **monitor**, **ask**, or
 **block**. Safe and monitored calls can run without a prompt. Ask-level calls
-need a supported confirmation, and no answer is treated as a denial. Blocked
-calls do not run. Granting screen or input access never bypasses this decision.
+need your answer unless the permission mode lets them run; no answer
+counts as a denial. Blocked calls do not run. Granting screen or input access never bypasses this decision.
 An AI agent never answers a macOS permission dialog: while one is on screen,
 Computer Use dispatches nothing and the task stops until you act. Read [Safety and
 Approvals](safety-and-approvals) before allowing consequential or unattended work.
@@ -208,9 +207,9 @@ Use the microphone as a small, harmless check:
    dictation button in the composer. macOS shows its microphone dialog; allow it.
 2. Open **System Settings > Privacy & Security > Microphone** and confirm that
    the app is on.
-3. Open the wake-word **Microphone check**, activate **Test your microphone**,
-   and speak a short phrase. A usable level confirms that both the macOS grant and
-   the selected microphone work.
+3. Open **Settings > Voice & wake word** and select **Check model and
+   microphone**. The message that the microphone is receiving audio confirms that
+   both the macOS grant and the selected microphone work.
 
 On Windows, Linux, or a browser, run the same microphone check and review that
 platform's device or site settings if it cannot capture audio. To verify screen

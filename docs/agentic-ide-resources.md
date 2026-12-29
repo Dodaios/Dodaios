@@ -43,6 +43,8 @@ the process behind a handle is still the one it measured.
 - `dodaios/hardware/gpu_usage.py` reads the graphics card.
 - `GET /api/agentic-ide/resources` returns one reading with its history;
   `POST /api/agentic-ide/resources/end` ends tools.
+- `GET /api/agentic-ide/resources/servers` and `POST …/servers/stop` serve the
+  dev servers of a thread's overview card (docs/agentic-ide-threads.md).
 
 Panes and threads are named because the app knows which process it started for
 each. A coding CLI started somewhere else is recognised by the command names in

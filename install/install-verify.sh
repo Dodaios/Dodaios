@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Personal Jarvis — verifying one-liner (Wave 3 supply-chain).
+# Dodaios — verifying one-liner (Wave 3 supply-chain).
 #
 # The user runs:
 #   curl -fsSL https://github.com/Dodaios/Dodaios/releases/download/<TAG>/install-verify.sh | bash
@@ -19,7 +19,8 @@
 #                               install.sh.cosign.sig (Wave 2 addition).
 #
 #   Axis C (build-env, SLSA L3 + in-toto layout): slsa-verifier checks the
-#                               SLSA L3 provenance (personal-jarvis.intoto.jsonl)
+#                               SLSA L3 provenance (dodaios.intoto.jsonl,
+#                               or personal-jarvis.intoto.jsonl on older tags)
 #                               for the installer artifact AND the verifier
 #                               cross-checks the in-toto layout's pinned
 #                               functionary identity-regexp against the Fulcio
@@ -244,7 +245,8 @@ unset _expected_repo_regex
 # Filename of the SLSA L3 provenance attestation emitted by the workflow.
 # Decoupled from the artifact name so the verifier survives a workflow
 # rename; the release uploads the file under exactly this name.
-readonly SLSA_PROVENANCE_FILENAME="personal-jarvis.intoto.jsonl"
+readonly SLSA_PROVENANCE_FILENAME="dodaios.intoto.jsonl"
+readonly LEGACY_SLSA_PROVENANCE_FILENAME="personal-jarvis.intoto.jsonl"
 
 # Filename of the content-anchor layout assertion uploaded to the
 # release. Wave-5 audit Finding 3 renamed this from `layout.template.json`
@@ -739,15 +741,22 @@ stage '9/13' "Verifying SLSA L3 build provenance (axis C — independent attesta
 # But the SLSA provenance records the ENTIRE build environment — sources,
 # inputs, build commands, runner image. Changed inputs => changed digests
 # => slsa-verifier rejects.
-SLSA_PROVENANCE_PATH="$STAGING/$SLSA_PROVENANCE_FILENAME"
-PROVENANCE_URL="$REL_BASE/$SLSA_PROVENANCE_FILENAME"
+RESOLVED_PROVENANCE_NAME="$SLSA_PROVENANCE_FILENAME"
+SLSA_PROVENANCE_PATH="$STAGING/$RESOLVED_PROVENANCE_NAME"
+PROVENANCE_URL="$REL_BASE/$RESOLVED_PROVENANCE_NAME"
 
 if ! curl -fsSL --retry 3 --retry-delay 2 -o "$SLSA_PROVENANCE_PATH" "$PROVENANCE_URL"; then
-    err "  failed to fetch SLSA provenance from $PROVENANCE_URL"
-    err "  is the tag '$TAG' actually a Wave-3 release with SLSA L3 provenance?"
-    exit 1
+    rm -f "$SLSA_PROVENANCE_PATH"
+    RESOLVED_PROVENANCE_NAME="$LEGACY_SLSA_PROVENANCE_FILENAME"
+    SLSA_PROVENANCE_PATH="$STAGING/$RESOLVED_PROVENANCE_NAME"
+    PROVENANCE_URL="$REL_BASE/$RESOLVED_PROVENANCE_NAME"
+    if ! curl -fsSL --retry 3 --retry-delay 2 -o "$SLSA_PROVENANCE_PATH" "$PROVENANCE_URL"; then
+        err "  failed to fetch SLSA provenance from $REL_BASE/$SLSA_PROVENANCE_FILENAME or $PROVENANCE_URL"
+        err "  is the tag '$TAG' actually a Wave-3 release with SLSA L3 provenance?"
+        exit 1
+    fi
 fi
-ok "      SLSA provenance downloaded ($SLSA_PROVENANCE_FILENAME)"
+ok "      SLSA provenance downloaded ($RESOLVED_PROVENANCE_NAME)"
 
 # AXIS-C INVOCATION (part 1): slsa-verifier verify-artifact pins:
 #   --source-uri:  the repo whose build emitted the provenance (must match

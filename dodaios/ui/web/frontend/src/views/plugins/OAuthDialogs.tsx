@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ExternalLink, Loader2, X } from "lucide-react";
 import { fill, translate } from "@/i18n";
-import { openExternalUrl } from "@/lib/openExternal";
+import { openExternalTabNow, safeTabHttpUrl } from "@/lib/openExternalTab";
 import { robustCopy } from "@/lib/clipboard";
 import { PRODUCT_NAME } from "@/lib/branding";
 import { CopyableUrl } from "@/views/plugins/CopyableUrl";
@@ -64,6 +64,7 @@ export function OAuthRedirectDialog({
       : poll.error instanceof Error
         ? poll.error.message
         : null;
+  const safeOpenUrl = safeTabHttpUrl(openUrl);
 
   return (
     <div
@@ -119,18 +120,22 @@ export function OAuthRedirectDialog({
                   </p>
                 </div>
               )}
-              <button
-                type="button"
-                onClick={() => void openExternalUrl(openUrl)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition-all hover:bg-primary/90"
-              >
-                {fill(translate("plugins_view.open_plugin_again"), { plugin: pluginName })}
-                <ExternalLink className="h-3 w-3" />
-              </button>
-              <CopyableUrl
-                url={openUrl}
-                hint={translate("plugins_view.copy_link_hint_paste")}
-              />
+              {safeOpenUrl && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void openExternalTabNow(safeOpenUrl)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition-all hover:bg-primary/90"
+                  >
+                    {fill(translate("plugins_view.open_plugin_again"), { plugin: pluginName })}
+                    <ExternalLink className="h-3 w-3" />
+                  </button>
+                  <CopyableUrl
+                    url={safeOpenUrl}
+                    hint={translate("plugins_view.copy_link_hint_paste")}
+                  />
+                </>
+              )}
             </div>
           )}
 
@@ -245,6 +250,9 @@ export function DeviceCodeDialog({
         ? poll.error.message
         : null;
 
+  const safeVerifyHref = safeTabHttpUrl(verificationUriComplete || verificationUri);
+  const safeCopyUri = safeTabHttpUrl(verificationUri);
+
   const mins = Math.floor(secondsLeft / 60);
   const secs = secondsLeft % 60;
 
@@ -303,25 +311,29 @@ export function DeviceCodeDialog({
                 <p className="text-micro text-muted-foreground">
                   {fill(translate("plugins_view.device_step2"), { plugin: pluginName })}
                 </p>
-                <a
-                  href={verificationUriComplete ?? verificationUri}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    void openExternalUrl(verificationUriComplete ?? verificationUri);
-                  }}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition-all hover:bg-primary/90"
-                >
-                  {fill(translate("plugins_view.open_plugin"), { plugin: pluginName })}
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-                <div className="mt-2">
-                  <CopyableUrl
-                    url={verificationUri}
-                    hint={translate("plugins_view.copy_link_hint_code")}
-                  />
-                </div>
+                {safeVerifyHref && (
+                  <a
+                    href={safeVerifyHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void openExternalTabNow(safeVerifyHref);
+                    }}
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition-all hover:bg-primary/90"
+                  >
+                    {fill(translate("plugins_view.open_plugin"), { plugin: pluginName })}
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+                {safeCopyUri && (
+                  <div className="mt-2">
+                    <CopyableUrl
+                      url={safeCopyUri}
+                      hint={translate("plugins_view.copy_link_hint_code")}
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-2 text-micro text-muted-foreground">

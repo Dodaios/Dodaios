@@ -1,237 +1,187 @@
 ---
 title: "Chats"
 slug: chats
-summary: "Organize conversations, continue earlier work, add files, and understand how chats relate to sessions and outputs."
+summary: "Talk to your assistant in one lasting conversation, add files, dictate, and find earlier chats again."
 section: "Everyday use"
 section_order: 2
 order: 1
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-11-13
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [chat, conversations, history, context, files, voice]
 related: [sessions-and-run-inspector, outputs-and-files, instructions-and-persona, dictation]
 ---
 
-Use **Chats** for questions, follow-ups, and conversations you may revisit.
+Your assistant keeps **one endless conversation**. The first row of the sidebar,
+**Dodaios**, always opens it. Typed messages, voice calls, and agent reports all
+land there. Long conversations are summarized in the background, so nothing has
+to start over.
 
-> [!note] Since 2026-11-09 the assistant keeps **one endless conversation**.
-> The row with your assistant's name, at the top of the sidebar, always opens
-> it; typed messages, voice calls
-> and agent reports all land there. Long conversations are summarized in the
-> background, so nothing has to start over. Older chats stay in the history
-> and can still be opened (open the assistant's panel, then **Library** >
-> **Earlier chats**).
->
-> - `/clear` starts the assistant fresh; the conversation and memory stay.
-> - "What did we say about X?" searches the whole conversation.
-> - The conversation shows what you and the assistant said. What goes on in
->   the background has a place of its own: what the assistant learned is on
->   the **Memory** page (where you can forget it again), a problem the
->   watchdog found is in the status light, and a routine run that failed or
->   was skipped is in that routine's run history. A routine's finished
->   result still arrives in the conversation.
-> - The panel on the right is the assistant itself. It starts closed: select
->   the pet and name at the top centre of the conversation, or the panel
->   button at the right end of the top bar, to open it. It shows one line for what it is
->   doing right now, **Call**, **Slack** and **Telegram**, the computers it
->   can work on (a green dot marks the one it runs on), the Agentic IDE chats
->   it sent a task to, and the files it made. A chat or a file opens with a
->   click. **Library** holds its routines, voice, files, skills and earlier
->   chats.
-> - The **Activity** panel shows what waits on you, what runs and what
->   finished, and turns the daily **morning brief** on or off. Open it with
->   the button at the top right of the conversation; the button shows a dot
->   while something waits or runs.
-> - Your own private Telegram chat and Discord direct messages with the
->   assistant are part of the same conversation; friends, groups and server
->   channels are not.
-> - In your private Telegram chat you can also send a **voice message**: the
->   assistant reads it with the same speech recognition as dictation and
->   answers it like typed words. A **photo** goes into the conversation too and
->   shows above your message in the app. A photo sent without words waits a
->   few seconds for the question you type or speak next and travels with it.
+**New chat** below it is something else: it starts a chat with a coding agent in
+one of your projects. See [Agentic IDE](agentic-ide).
 
-History combines local text threads and retained voice transcripts; files,
-detailed runs, and durable knowledge stay elsewhere.
+- "What did we say about X?" searches the whole conversation.
+- What the assistant learned is under **Settings > Memory**, where you can forget
+  it again. A routine's finished result arrives in the conversation; a run that
+  failed or was skipped is in that routine's execution history.
+- Your own private Telegram and Slack chats and Discord direct messages with the
+  assistant are part of the same conversation; friends, groups, and server
+  channels are not.
+- In your private Telegram chat you can also send a **voice message**: the
+  assistant reads it with the same speech recognition as dictation and
+  answers it like typed words. A **photo** goes into the conversation too and
+  shows above your message in the app. A photo sent without words waits a
+  few seconds for the question you type or speak next and travels with it.
 
-The current text history is incomplete: assistant and system messages are
-saved, but typed prompts are not. The live screen can therefore contain more
-than the thread restores later.
+## Open the Assistant's Panel
+
+The panel button at the right end of the top bar shows or hides a panel beside
+the conversation. The app remembers your choice. At its top you see what the assistant is doing
+right now and the buttons **Call**, **Slack**, and **Telegram**. It has two tabs:
+
+- **Activity** lists its routines, the computers it can work on, the coding chats
+  it sent a task to, and the files it made. A chat or a file opens with a click.
+- **Library** holds its voice settings, rituals, files, skills, and recent chats.
 
 ## Before You Start
 
-- Under **API Keys & Providers > Brain**, select **Test** on a local or
-  connected provider and wait for **Works**.
-- Wait until the composer accepts text; voice may still be warming.
-- For the composer microphone, also prepare a **Voice input** provider and
-  microphone.
+- Connect a provider under **Settings > API Keys**, or use a free local model from
+  the model picker in the message box.
+- Wait until the message box accepts text; voice may still be warming.
+- For the microphone in the box, also prepare a **Speech to text** provider under
+  **Voice > API Keys** and a microphone.
 
 > [!warning] Never send credentials, recovery codes, or private keys in chat or
 > a dropped file. Use only the protected connection fields for that service.
 
-## Start and Continue a Chat
+## Send a Message
 
-**New chat** at the top of the sidebar starts a chat with a coding agent in
-one of your projects. To talk to your assistant, select the row with its name
-instead; `/clear` starts the assistant fresh.
-
-1. Select **Chats**. History is left; the conversation and composer are right.
-2. Select **New chat**. An untouched empty view is not saved. Its text thread is
-   created when you send the first message.
-3. Type a clear request. Press **Enter** or select **Send**. Use **Shift+Enter**
+1. Select **Dodaios** at the top of the sidebar.
+2. Type a clear request. Press **Enter** or select **Send**. Use **Shift+Enter**
    for a line break.
-4. Watch **Thinking** or the current tool step. The reply appears under your
-   assistant name. **Thought for...** may summarize steps, but is not saved.
-5. Ask a follow-up. The running Brain uses recent in-memory context.
+3. Watch your pet below the message: it shows what the assistant is working on.
+   The reply appears in the conversation.
+4. Ask a follow-up. The assistant uses the conversation so far.
 
-**New chat** clears the visible messages, not the Brain's recent context. Use a
-self-contained opening prompt when changing topics. Restart first when strict
-separation from the previous topic matters.
+The model picker in the box chooses which model answers, and beside it how much
+it thinks first where the model offers that. Type `@` to pick a connected plugin
+or a kind of page to make.
 
-## Organize History
+## Find Earlier Chats
 
-History refreshes newest first under **Today**, **Yesterday**, and **Earlier**.
-**Text** and **Voice** badges identify the record type.
+Chats from before the one conversation, and archived voice calls, are in the
+panel under **Library > Earlier chats**. **All chats** opens: search it, or show
+only **Chats** or **Voice**, grouped by day.
 
 | Action | Result |
 |---|---|
-| Select a **Text** entry | Restores its saved messages and seeds recent ones into the Brain for the next typed turn |
-| Select a **Voice** entry | Restores user and assistant transcript turns; typing starts a separate text thread with that context |
-| Select **Speak in this conversation** | Starts desktop voice with recent saved turns when voice is ready |
-| Hover over a **Text** row and select **Delete** | Permanently removes that local thread and its saved messages |
-| Drag the History divider | Changes pane width; double-click restores the default |
+| Select a chat | Opens it on the front page, where you can continue it |
+| Select a voice call | Shows what was said. **Continue by voice** starts a call from there |
+| **Delete** beside a chat | Permanently removes that chat. Voice calls have no delete button |
 
-Chats has no rename, pin, folder, or search control. Titles are designed to use
-the first saved user message, but live prompts are not currently stored, so
-entries often remain **New Chat**. Use their time to distinguish them and open
-one before deleting. Voice entries follow session retention.
+Select **Dodaios** in the sidebar to return to the one conversation. Voice calls
+follow the retention described under [Transcription](sessions-and-run-inspector).
 
-Local text threads are not device-synced and are pruned at startup after 365
-inactive days.
+## Type with the Microphone
 
-## Type with the Composer Microphone
+The microphone in the message box transcribes; it does not start a voice call:
 
-The microphone beside **Send** transcribes; it does not start a voice call:
-
-1. Place the caret in the composer and select **Dictate**.
-2. Speak during **Listening... speak now**. The words appear at the end of the
-   current draft while you speak; the newest ones can still change.
+1. Place the caret in the box and select **Dictate**.
+2. Speak. The words appear at the end of the current draft while you speak; the
+   newest ones can still change.
 3. Select **Stop dictation**. The final transcript replaces the words shown so
    far. Review the text, then select **Send**. **Send** right after stopping
-   waits for the final transcript.
+   waits for the final transcript. The cross discards the recording.
 
-Until **Send**, the Brain has not received the draft.
+Until **Send**, the assistant has not received the draft. The button with sound
+waves beside the microphone starts a call instead.
 
-System-wide **Dictation** instead starts from **Voice > Dictation** or a
-shortcut, writes into the focused field in any app, and never asks the Brain to
-answer. Its history, recovery, statistics, language, polish, translation, and
-retention are separate. Text placed in chat remains a draft. See [Dictate Into
-Any App](dictation).
+System-wide **Dictation** starts from **Voice > Dictation** or a shortcut, writes
+into the focused field in any app, and never asks the assistant to answer. See
+[Dictate Into Any App](dictation).
 
 ## Send the Next Message While Agents Work
 
-In the Dodaios chat on the front page you can give a second order while the
-first is still being worked on:
+You can send another message while an earlier one is still being worked on:
 
-- When the assistant has handed your request to a coding agent or one of your
-  agents and is only waiting for it, your next message starts at once. The
-  earlier reply notes who **keeps running in the background**.
-- The result of the earlier request arrives later as its own reply, under a
-  line that names that request, so it is not mistaken for an answer to your
-  newest message.
-- While the assistant is still writing a reply or running a tool, a new
-  message waits and shows **Waits until the current task is done**; it starts
-  as soon as that reply is finished.
+- A message sent while the assistant is still writing or using a tool is answered
+  right away beside the first one. Every answer appears in the order it was
+  written.
+- When the assistant has handed a request to an agent and only waits for it,
+  **Waiting for agents** shows how many are still at work. The result arrives
+  later as its own reply.
 
-**Stop** during a reply stops that reply only. Earlier requests keep waiting
-for their agents; when nothing is being answered, **Stop** drops those waits,
-and deleting the chat does too.
+The conversation has no **Stop** button. To end a spoken reply, hang up the call.
 
-Restarting the app forgets which requests were waiting for a result. The
-agents' own work is not lost: check the coding pane or the agent's chat.
+A restart interrupts an answer that is still being written; send the message
+again. The agents' own work is not lost: check the coding chat.
 
-## Add Temporary File Context
+## Add Files
 
-Chats has no attachment picker. Drag a file, image, PDF, selected text, or link
-over the floating bar, mascot, or lower-right target. Release it at **Drop to
-brief**, wait for **Added to conversation**, then send an instruction. A drop
-alone never starts a turn.
+Select the plus sign in the message box, paste a picture, or drag files onto the
+box. The files appear above your draft and are sent with your message. You can
+send files without any text.
 
-- One drop is limited to 25 MB in total.
+- Text and PDF documents are read, up to about 6,000 characters per file and
+  20,000 per message.
+- For models that cannot see pictures, up to 4 pictures per message are described
+  in words.
+
+You can also drag a file, selected text, or a link onto the target that appears at
+the lower right. Release it at **Drop to brief** and wait for **Added to
+conversation**. This only adds context for your next request; it never starts a
+reply.
+
+- One drop there is limited to 25 MB in total.
 - UTF-8 text is shortened to about 8,000 characters per item and 12,000 total.
-- PDF extraction is best effort. On failure, only basic file details remain.
-- Images wait for the next request; text-only providers receive only the note.
-- Other file types contribute name, media type, and size. A dropped link is
-  text, not a request to fetch the page.
-
-Dropped content stays in the running Brain, not saved attachments or
-**Outputs**. Images are used once. Resuming or restarting replaces this context.
-
-## Resume Voice or Text
-
-Opening History replaces recent Brain context with that record. Text restores
-assistant/system messages; voice restores both sides of recorded turns.
-
-> [!note] Typed prompts, dropped material, pre-reply acknowledgments, thinking
-> progress, and thought summaries are not currently restored from a text
-> thread. Repeat the goal, source, and important limits before continuing an
-> older text chat. Do not treat **New chat** as a privacy boundary.
-
-Typing from a voice entry creates a separate text thread. **Speak in this
-conversation** starts voice from recent saved turns. If unavailable, continue
-by typing.
+- A dropped link is text, not a request to fetch the page.
+- The context is temporary. A restart clears it.
 
 ## Understand Providers and Status
 
-The sidebar reports provider and model; authoritative Brain cards and **Test**
-are under **API Keys & Providers**.
+The dot on the assistant's face in the sidebar shows its voice state. The model
+picker in the box shows the model that answers; **Test** for each provider is
+under **Settings > API Keys**.
 
-The preferred Brain receives the prompt and context. A compatible fallback may
-receive the same content. If none answers, thinking ends with a visible system
-diagnostic. Fix or switch providers before retrying.
+The chosen provider receives the message and its context. A compatible fallback
+may receive the same content. If none answers, the conversation shows the error.
+Fix or switch providers before retrying.
 
-## Keep Chats, Outputs, Sessions, and Wiki Separate
+## Keep Chats, Nodes, Transcription, and Memory Separate
 
-- **Chats** holds the live exchange and currently supported saved messages.
-- **Sessions and Run Inspector** holds voice transcripts and detailed run
-  evidence.
-- **Outputs** holds files created by delegated work. Dragging an output card to
-  the drop target starts a chat turn with its status and available summary, not
-  the generated files themselves.
-- **Wiki** holds selected durable knowledge; chat is not automatically memory.
-  See [Wiki and Memory](wiki-and-memory).
-- **Instructions and Persona** holds standing behavior guidance that applies
-  beyond one thread.
+- The conversation holds what you and the assistant said.
+- **Transcription** holds the full text of voice calls.
+- **Nodes** holds pages and files made for you.
+- **Memory** holds selected durable facts; a message is not automatically a
+  memory. See [Memory](wiki-and-memory).
+- **Instructions and Persona** holds standing behavior guidance.
 
 ## Privacy and Deletion Boundaries
 
 Local history does not make processing local. Providers may receive messages,
 extracted text, image bytes, or mic audio according to the selected paths.
 
-Deleting a text thread does not retract provider requests or remove original
-files, Outputs, Wiki entries, voice sessions, or backups. See [Privacy and Local
+Deleting an earlier chat does not retract provider requests or remove original
+files, nodes, memories, voice transcripts, or backups. See [Privacy and Local
 Data](privacy-and-local-data).
 
 ## How It Fits Together
 
-1. Typed or reviewed mic text becomes a user request only after **Send**.
-2. The Brain combines that request with live, resumed, and dropped context.
+1. Typed or dictated text becomes a request only after **Send**.
+2. The assistant combines that request with the conversation, its memory, and the
+   files you added.
 3. A compatible fallback may take over; tools can add progress or request
    approval before a result.
-4. Direct replies return to Chats. Delegated files and detailed run evidence go
-   to Outputs and Sessions.
-5. History restores only stored messages; Wiki is the separate durable-memory
-   path.
+4. Replies return to the conversation. Pages and files go to **Nodes**.
 
 ## Check That It Works
 
-1. Select **New chat** and send `Reply only with: chat is ready.`
-2. Confirm your prompt and **chat is ready** appear and Thinking ends.
-3. Select **New chat**, open the newest **Text** entry, and confirm the assistant
-   reply returns. The typed prompt is expected to be absent.
+1. Select **Dodaios** in the sidebar and send `Reply only with: chat is ready.`
+2. Confirm your message and **chat is ready** appear.
+3. Restart the app and confirm that both are still there.
 4. Select **Dictate**, say a harmless sentence, stop, and confirm it remains an
    editable unsent draft.
 
@@ -239,19 +189,17 @@ Data](privacy-and-local-data).
 
 | What you see | What it usually means | What to do |
 |---|---|---|
-| Composer says **Starting...** or **Offline** | The live connection is warming or unavailable | Wait; if it persists, restart the app and check again |
-| Message appears but no reply follows | The Brain, provider, or a requested tool failed or timed out | Test Brain providers, then retry one short text-only request |
-| Composer mic hears nothing | Its microphone, permission, speech pipeline, or Voice input provider is unavailable | Check **Settings > Audio devices**, permissions, and Voice input health |
-| Replies return without prompts after resume | User prompts are not in the current stored text roles | Restate essential context and keep important source instructions elsewhere |
-| New chat mentions the old topic | Visible reset did not clear live Brain history | Start self-contained or restart for strict separation |
-| Drop produces no reply | Drops add context silently | Wait for **Added to conversation**, then send an instruction |
-| **Speak in this conversation** fails | Desktop voice is warming, disabled, or unavailable on this host | Continue by typing and check voice readiness |
+| The assistant's row says **Starting…** or **Offline** | The live connection is warming or unavailable | Wait; if it persists, restart the app and check again |
+| Message appears but no reply follows | The provider or a requested tool failed or timed out | Test the provider under **Settings > API Keys**, then retry one short text-only request |
+| **Nothing was heard** after dictating | The microphone is muted, or the wrong one is selected | Check **Audio devices** under **Settings > Voice & wake word** and the microphone permission |
+| A drop at the lower right produces no reply | It adds context silently | Wait for **Added to conversation**, then send an instruction |
+| **Continue by voice** fails | A call is still running, or voice is warming or unavailable on this host | End the call and try again, or continue by typing |
 
 ## Next Steps
 
 - Follow [Start Your First Chat](start-your-first-chat) for a short guided test.
 - Read [Dictate Into Any App](dictation) for insertion, recovery, and retention.
-- Use [Outputs and Files](outputs-and-files) and [Sessions and Run Inspector](sessions-and-run-inspector)
-  for generated files and detailed run evidence.
+- Use [Nodes and Files](outputs-and-files) for generated files and
+  [Transcription](sessions-and-run-inspector) for voice calls.
 - Read [Instructions and Persona](instructions-and-persona) for lasting guidance
   that does not depend on chat history.

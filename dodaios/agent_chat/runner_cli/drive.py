@@ -191,6 +191,9 @@ class _Outcome:
     #: ``error`` is a tool's output or the CLI's stderr, not the CLI's own
     #: words: a 429 a tool hit is not the model's limit.
     tool_error: bool = False
+    #: ... and it is the stderr of a CLI that failed: for some CLIs the only
+    #: place that names a lost connection (``network_resume``).
+    from_stderr: bool = False
 
     def merged_with(self, later: _Outcome) -> _Outcome:
         """Combine usage, cost, and vendor session across a resumed run."""
@@ -208,6 +211,7 @@ class _Outcome:
             later.vendor_session or self.vendor_session,
             later.limit,
             later.tool_error,
+            later.from_stderr,
         )
 
 
@@ -330,6 +334,23 @@ async def _preflight_cli_turn(handle: TurnHandle, runner: str) -> _Outcome | Non
     return None
 
 
+def _opens_agents(handle: TurnHandle, runner: str, *, elsewhere: tuple[Any, ...]) -> str:
+    """The thread's id when its CLI may open other coding agents (``society/thread_spawn``).
+
+    ``elsewhere`` names what takes the turn away from that: an assistant's
+    identity, another computer, a provider's cloud.
+    """
+    session = handle.session
+    able = (
+        not any(elsewhere)
+        and getattr(session, "surface", "") == "agent"
+        and runner in dodaios_harness.THREAD_TOOL_RUNNERS
+        and not getattr(handle, "tools_disabled", False)
+        and not getattr(handle, "gateway_only", False)
+    )
+    return str(session.session_id) if able else ""
+
+
 async def _run_cli_once(
     handle: TurnHandle,
     user_text: str,
@@ -400,6 +421,9 @@ async def _run_cli_once(
     try:
         with (
             dodaios_harness.use_mcp_base(mcp_proxy_base),
+            dodaios_harness.use_coding_thread(
+                _opens_agents(handle, runner, elsewhere=(identity, placement, cloud_mode))
+            ),
             cli_catalog_scope(
                 cwd=cwd,
                 exact_account=bool(
@@ -1706,6 +1730,7 @@ async def _drive_cli(
         vendor_session,
         signal if isinstance(signal, LimitSignal) and signal.hit else None,
         tool_error=bool(error_text) and error_text in not_the_cli,
+        from_stderr=bool(stderr_said) and error_text == stderr_said,
     )
 
 

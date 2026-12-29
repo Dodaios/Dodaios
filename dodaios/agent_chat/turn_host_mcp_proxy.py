@@ -53,6 +53,7 @@ _ALLOWED_EXACT_PATHS = frozenset(
         "/api/control/mcp/",
         "/api/control/mcp/agents",
         "/api/control/mcp/agents/",
+        "/api/control/mcp/threads",
     }
 )
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})

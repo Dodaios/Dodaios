@@ -1,6 +1,6 @@
 import { useSpeedConsent, useSpeeds } from "@/components/agentchat/ComposerSpeed";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Pause, Zap } from "lucide-react";
+import { Pause, Plus, Zap } from "lucide-react";
 import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
 import { AgentMark } from "@/components/agentic/AgentMark";
@@ -13,6 +13,7 @@ import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChat
 import { isCloudTarget } from "@/lib/agentCloudApi";
 import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder } from "@/lib/effortLadder";
+import { noteOfferedModels } from "@/lib/modelPreferences";
 import { rankModels } from "@/lib/modelRanking";
 import { planReturnMode, type ComposerDraft, type ProviderOption } from "@/store/agentChat";
 
@@ -85,6 +86,7 @@ export function AgentModelPicker({
   subagentModel = "",
   onPick,
   onOpen,
+  adding = "",
   testId = "thread-model-picker",
 }: {
   providers: ProviderOption[];
@@ -101,6 +103,8 @@ export function AgentModelPicker({
   onPick: (provider: string, model: string) => void;
   /** The list was opened: the moment to ask the CLIs for newer models. */
   onOpen?: () => void;
+  /** Adds a further model instead of showing the pick: a plus with this name. */
+  adding?: string;
   testId?: string;
 }) {
   const t = useT();
@@ -130,6 +134,7 @@ export function AgentModelPicker({
       if (!response.ok) throw new Error("inventory unavailable");
       const rows = await response.json();
       if (!Array.isArray(rows)) throw new Error("invalid inventory");
+      noteOfferedModels("ollama", "coding", (rows as CuratedModel[]).filter((model) => model.tools));
       if (token === request.current) setInventory(rows);
     }).catch(() => { if (token === request.current) setInventory(null); });
   };
@@ -235,15 +240,15 @@ export function AgentModelPicker({
     : (lockedProvider !== null || handoverFrom !== null) && runnerLabel ? runnerLabel
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
   const picker = <>
-    <ComposerBrainPicker agentRail testId={testId} ariaLabel={t("ide_threads.agent_model_aria")}
+    <ComposerBrainPicker agentRail testId={testId} ariaLabel={adding || t("ide_threads.agent_model_aria")} chevron={!adding}
     value={cloudManagedModel ? "" : brainValue(source ?? draft.provider, draft.model)} groups={groups} sections={sections} currentSection={source ?? draft.provider} onOpen={open}
     onChange={(value) => {
       const [id, model] = splitBrainValue(value);
       const provider = providers.find((row) => row.id === id);
       if (provider) onPick(seatFor(provider).id, model);
     }}
-    fallbackLabel={cloudLabel || fallbackLabel} title={cloudTitle || fullLabel || fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
-    triggerPrefix={picked ? <ProviderMark provider={providers.find((row) => row.id === source) ?? picked} /> : undefined} />
+    fallbackLabel={adding ? "" : cloudLabel || fallbackLabel} title={adding || cloudTitle || fullLabel || fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
+    triggerPrefix={adding ? <Plus aria-hidden className="h-3.5 w-3.5" /> : picked ? <ProviderMark provider={providers.find((row) => row.id === source) ?? picked} /> : undefined} />
     {source && harnesses.length > 0 && <Combobox ariaLabel={t("ide_threads.model_harness")} testId="thread-harness-picker"
       value={draft.provider} className={TRIGGER} triggerHint={false} fallbackLabel={selected?.harness ?? ""}
       groups={[{ id: "harness", options: harnesses.map((row) => {

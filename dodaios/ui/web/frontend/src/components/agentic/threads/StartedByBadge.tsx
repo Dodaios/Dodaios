@@ -6,14 +6,18 @@ import { cn } from "@/lib/utils";
 
 /** The lead's agent id (``dodaios.society.roster.LEAD_AGENT_ID``): Dodaios itself. */
 export const LEAD_AGENT_ID = "jarvis";
+/** What `started_by` opens with when another coding thread opened this one (``chat_threads.THREAD_PREFIX``). */
+const OPENED_BY_THREAD = "thread:";
 
 /**
  * The small Dodaios mark on the lower right of a coding agent's logo: this
- * thread was opened by Dodaios (or one of its agents), not by the person.
+ * thread was opened by Dodaios (or one of its agents), not by the person. A
+ * thread another coding agent opened is an ordinary one and carries no mark.
  * Its parent must be `relative`.
  */
 export function StartedByBadge({ startedBy, testId }: { startedBy: string; testId?: string }) {
   const t = useT();
+  if (startedBy.startsWith(OPENED_BY_THREAD)) return null;
   const label = startedBy === LEAD_AGENT_ID ? t("ide_threads.started_by_lead") : t("ide_threads.started_by_agent");
   return <span role="img" aria-label={label} title={label} data-testid={testId}
     className="absolute -bottom-1 -right-1 flex h-[11px] w-[11px] items-center justify-center rounded-full bg-foreground-strong ring-1 ring-black/40">

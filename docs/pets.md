@@ -1,8 +1,10 @@
 # Pets
 
-A pet is an animated pixel-art companion. Pets live in the app: the active pet
-is how the app draws the assistant, an agent can wear any pet, and the user
-can draw their own. Users pick and create pets under **Settings → My Pets**.
+A pet is an animated pixel-art companion. The app uses one official pet,
+`dodaios` (`DEFAULT_PET_ID` in `dodaios/core/pet_defaults.py`): it is how the
+app draws the assistant. There is no pet page in Settings any more, and nobody
+can pick, create or delete a pet; the other built-in packs below stay in the
+source tree but the app does not serve them.
 
 Pets are not shown on the desktop any more. The desktop overlay styles `pet`
 and `mascot` were removed (2026-11-14); an install that still has
@@ -12,20 +14,18 @@ bar, the voice orb or nothing (`docs/dodaios-bar.md`).
 
 ## Where pets appear
 
-- **The assistant's mark.** The active pet (`[ui] pet_id`) is the figure the
+- **The assistant's mark.** The official pet is the figure the
   app draws for the assistant (`PetMark`, the onboarding guide, the
-  assistant's swatch). An id that no longer exists on disk, and the old
-  `"none"` an earlier install may have saved, are drawn as the default pet,
-  Gigi.
-- **Worn by an agent.** In an agent's look dialog (*Companion → Look →
-  Pet*) any pet from My Pets can replace the agent's shape. It is stored as
+  assistant's swatch), whatever `[ui] pet_id` an earlier install saved.
+- **Worn by an agent.** An agent's look can name a pet that replaces its shape.
+  It is stored as
   `companion.pet` in the agent's avatar JSON (`dodaios/society/companion.py`,
   mirrored by `components/society/companion/appearance.ts`) and drawn by
   `CompanionMark` wherever the agent appears: roster, chats, mentions, the
   bot stage (each scene plays a pet row, `PET_STATE` in
   `botStage/scenes.ts`), and the live line of its routine traces. The agent's
-  colour stays for its chat bubbles. A pet that does not exist on this
-  machine (deleted, or drawn on another one) shows the shape again; a shared
+  colour stays for its chat bubbles. A pet that `GET /api/pets` does not list,
+  today every pet but `dodaios`, shows the shape again; a shared
   agent template keeps a built-in pet and drops a drawn one.
 
 ## States
@@ -121,14 +121,14 @@ Rules the loader enforces (`dodaios/ui/pets/manifest.py`):
 
 Built-in pets live in `dodaios/ui/pets/builtin/<id>/` and are generated from
 pixel data by `scripts/pets/build_pets.py` (deterministic; a test checks the
-committed PNGs match the script). User-created pets live in
-`<data dir>/pets/<u…id>/`.
+committed PNGs match the script). Pets a user drew in an earlier version stay in
+`<data dir>/pets/<u…id>/`; the app no longer reads them for the interface.
 
 ### Built-in pets
 
 | Id | Name | Idea |
 |---|---|---|
-| `gigi` | Gigi | The Dodaios ghost in brand black and white: it floats, cups its hands to listen, scans while it thinks, its bands light up as it talks, its bits burst on success, it glitches on errors and its tail fades out asleep (default) |
+| `gigi` | Gigi | The Dodaios ghost in brand black and white: it floats, cups its hands to listen, scans while it thinks, its bands light up as it talks, its bits burst on success, it glitches on errors and its tail fades out asleep |
 | `miso` | Miso | A cat: ears up while listening, curls up to sleep |
 | `brew` | Brew | A teapot: steams while thinking, whistles while talking |
 | `bolt` | Bolt | A battery: charges while thinking, sparks on success, runs flat asleep |
@@ -136,7 +136,7 @@ committed PNGs match the script). User-created pets live in
 | `shelly` | Shelly | A snail: the shell spins while thinking, it withdraws to sleep |
 | `ember` | Ember | A baby dragon: smoke rings while thinking, a fire breath on success, a sooty cough on errors, naps in its eggshell |
 | `cocoa` | Cocoa | A chocolate Labrador puppy: tilts its head to listen, digs while it works, sniffs along a scent trail while searching, does zoomies on success, droops its ears on errors and naps in its dog bed |
-| `dodaios` | Dodaios | The hooded figure of the logo in black and white: the hood's tip perks up to listen and droops asleep, three dots hop beside it while it thinks, the cape trails a hop on success, it types on a laptop at its feet, and hangs by the hood with dangling feet when it is carried |
+| `dodaios` | Dodaios | The hooded figure of the logo in black and white: the hood's tip perks up to listen and droops asleep, three dots hop beside it while it thinks, the cape trails a hop on success, it types on a laptop at its feet, and hangs by the hood with dangling feet when it is carried (the official pet) |
 | `pip` | Pip | A penguin chick in grey fluff: taps its beak to think, shivers on errors, belly-slides and tucks its beak in to sleep |
 | `hazel` | Hazel | A red squirrel: tufted ears perk to listen, holds an acorn while thinking, flicks one up on success, naps inside her tail |
 | `otto` | Otto | A sea otter: cracks a clam on its belly while thinking, does a backflip on success, sleeps floating on its back |
@@ -151,14 +151,10 @@ committed PNGs match the script). User-created pets live in
 
 ## Adding a pet
 
-- **As a user:** Settings → My Pets → Create pet. Upload a sheet in the
-  layout above (a template PNG is offered for download), add a name and a
-  one-sentence description, optionally a `pet.json`. Without a manifest the
-  rows are read in `PET_STATES` order and the frame count per row is the
-  number of non-empty cells.
-- **As a developer:** add a builder to `scripts/pets/build_pets.py`, run it,
-  and commit the generated folder. The parity and completeness tests require
-  every built-in pet to provide all ten states.
+Users cannot add a pet. A developer adds a builder to
+`scripts/pets/build_pets.py`, runs it, and commits the generated folder. The
+parity and completeness tests require every built-in pet to provide all ten
+states.
 
 ## Interfaces
 
@@ -172,21 +168,21 @@ committed PNGs match the script). User-created pets live in
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[ui] pet_id` | `gigi` | The active pet (built-in id or `u…` id) |
+| `[ui] pet_id` | `dodaios` | The official pet; any other saved id is shown as `dodaios` |
 
 The removed desktop pet's keys (`[ui] pet_scale`, `pet_bubble`,
 `pet_strip_always`, `orb_mascot_path`, `[trigger] hotkey_pet_toggle`) still
-load from an old `jarvis.toml` and are ignored.
+load from an old config file and are ignored.
 
 ### REST (`dodaios/ui/web/pets_routes.py`)
 
 | Method and path | Body / result |
 |---|---|
-| `GET /api/pets` | `{active, pets: [{id, name, description, builtin, frame_size, animations, sheet_url}]}` |
-| `GET /api/pets/{id}/sheet.png` | The sprite sheet |
+| `GET /api/pets` | `{active, active_id, pets: [{id, name, description, builtin, frame_size, animations, sheet_url}]}`; `pets` holds only `dodaios` |
+| `GET /api/pets/{id}/sheet.png` | The sprite sheet of `dodaios`; 404 for any other id |
+| `GET /api/pets/{id}/acts.png` | The sheet with its idle acts; 404 for any other id |
 | `GET /api/pets/template.png` | The empty sprite-sheet template (48 px cells, rows in state order) |
-| `PUT /api/pets/active` | `{pet_id}` → saves `[ui] pet_id`, publishes `PetChanged`; `"none"` is refused; 409 on a dev instance (both instances share one `jarvis.toml`) |
-| `POST /api/pets` | multipart: `sheet` (PNG), `name`, `description`, optional `manifest` (JSON), optional `frame_size` → the new pet |
-| `DELETE /api/pets/{id}` | user-created pets only; deleting the active pet makes the default pet active |
+| `PUT /api/pets/active` (also `POST`) | `{pet_id}` → saves `dodaios` whatever id is sent, publishes `PetChanged`; 409 on a dev instance (both instances share one config file) |
+| `POST /api/pets`, `DELETE /api/pets/{id}` | 405: the app uses a single official pet |
 
-Every route is also a `jarvis api pets <op>` command (CLI-first contract).
+Every route is also a `dodaios api pets <op>` command (CLI-first contract).

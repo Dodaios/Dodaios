@@ -12,6 +12,16 @@ Companion files:
 - `dodaios/marketplace/publisher_clients.py` — `SHIPPED_PUBLIC_CLIENT_IDS` and `SHIPPED_TOKEN_BROKERS`
 - `dodaios/marketplace/seed_catalog.json` — authoritative catalog auth config
 
+> **Scope since 7.0.0.** The built-in catalog holds 17 developer plugins:
+> `github`, `vercel`, `supabase`, `notion`, `slack`, `linear`, `stripe`,
+> `cloudflare`, `discord`, `telegram`, `atlassian`, `aws`, `azure`,
+> `google_cloud`, `gitlab`, `figma` and `amd_gpu`. Every other plugin named below
+> was retired (`_RETIRED_SEED_PLUGIN_IDS` in `dodaios/marketplace/catalog_data.py`)
+> and needs no registration while it stays out. In particular the `google` family
+> now serves only `google_cloud`, the `microsoft` family only `azure`, and the
+> `x`, `asana`, `hubspot`, `zoom`, `salesforce`, `linkedin`, `meta` and `shopify`
+> entries have no plugin.
+
 ---
 
 ## 0. Publisher identity & shared infrastructure prerequisites
@@ -126,30 +136,28 @@ secret or HTTPS callback is required), then run the 7-stage E2E audit.
 - **Review:** **Meta Business Verification + Meta App Review** (screencast + privacy policy + data deletion callback URL) required for public users.
 - **Token exchange bonus:** The broker can exchange short-lived user tokens for long-lived tokens (60 days) and derive **non-expiring Page access tokens** once approved.
 
-#### 10. `shopify` (currently in `dodaios/marketplace/drafts/shopify/`)
+#### 10. `shopify` (retired; its draft is no longer in the repository)
 - **Portal:** `https://partners.shopify.com` (Shopify Partner App)
 - **App type:** OAuth + PKCE against `https://setup.shopify.com/oauth/authorize` / `https://setup.shopify.com/oauth/token` with RFC 8707 `resource=https://setup.shopify.com/mcp`.
 - **Redirect URI:** `http://127.0.0.1:3130/oauth/callback` (or HTTPS broker callback `/oauth/shopify/callback` if Shopify requires HTTPS for public apps)
 - **Scopes:** `read_products,read_orders,read_customers,read_discounts` (comma-joined)
 - **Broker secret:** `SHOPIFY_CLIENT_SECRET` (if confidential)
-- **Release rule:** Keep in `drafts/` until the shared app is provisioned and passes all 7 E2E stages.
+- **Release rule:** Bring it back as a draft first; ship it only once the shared app is provisioned and passes all 7 E2E stages.
 
 ---
 
-## 3. Wave 3 — Hosted MCP DCR plugins (18 shipped + 25 drafts)
+## 3. Wave 3 — Hosted MCP DCR plugins (8 shipped + 11 drafts)
 
-These 18 shipped plugins use OAuth 2.1 Dynamic Client Registration (`hosted_mcp_oauth_dcr`)
+These 8 shipped plugins use OAuth 2.1 Dynamic Client Registration (`hosted_mcp_oauth_dcr`)
 and need **no publisher OAuth app registration**:
 
-`airtable`, `apollo`, `atlassian` (PASS), `aws`, `buffer` (PASS), `cal_com`,
-`canva`, `clickup`, `cloudflare`, `dropbox`, `granola`, `higgsfield`, `linear`,
-`notion`, `stripe`, `supabase`, `todoist`, `vercel`.
+`atlassian` (PASS), `aws`, `cloudflare`, `linear`, `notion`, `stripe`, `supabase`, `vercel`.
 
 Operational tasks for this group:
 
-- [ ] Run a clean 7-stage E2E journey for the remaining 16 `BLOCKED` DCR plugins (recording real read-only actions in `docs/marketplace/plugin-e2e-audit.json` and promoting `acceptance` from `"preview"` to `"verified"`).
+- [ ] Run a clean 7-stage E2E journey for the remaining 7 `BLOCKED` DCR plugins (recording real read-only actions in `docs/marketplace/plugin-e2e-audit.json` and promoting `acceptance` from `"preview"` to `"verified"`).
 - [ ] Re-test `vercel` after the DCR `offline_access` fix in `dodaios/marketplace/auth/oauth_dcr.py` to confirm Vercel now returns a `refresh_token` instead of expiring with `refresh_missing`.
-- [ ] Monitor long-term refresh stability on `notion`, `cloudflare`, and `higgsfield`. If a hosted MCP server aggressively expires ephemeral DCR clients, evaluate switching that plugin to a publisher-registered OAuth app (for example, Notion's standard OAuth integration issues non-expiring tokens).
+- [ ] Monitor long-term refresh stability on `notion` and `cloudflare`. If a hosted MCP server aggressively expires ephemeral DCR clients, evaluate switching that plugin to a publisher-registered OAuth app (for example, Notion's standard OAuth integration issues non-expiring tokens).
 - [x] Added DCR discovery & broker health canary script (`python scripts/ci/check_dcr_discovery_canary.py --include-drafts --check-broker`) that verifies HTTP 200 + valid RFC 9728 / RFC 8414 HTTPS endpoints across all catalog & draft DCR plugins. Remaining: wire it into a scheduled daily workflow once GitHub Actions resumes.
 
 ---

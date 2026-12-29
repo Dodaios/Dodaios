@@ -34,7 +34,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
 from dodaios.core.config import RECOGNITION_LANGUAGE_CHOICES
-from dodaios.i18n.locales import SUPPORTED_LOCALES
+from dodaios.i18n.locales import REPLY_LANGUAGE_CHOICES
 from dodaios.ui.overlay_styles import OVERLAY_STYLES, normalize_overlay_style
 from dodaios.ui.web.realtime_display import (
     realtime_model_label as _realtime_model_label,
@@ -50,10 +50,6 @@ from .settings_approval_helpers import (
     apply_approval_modes_in_memory,
     permission_modes_payload,
 )
-
-# Kept locally from i18n.locales so importing settings_routes does not pull in
-# dodaios.brain.manager (~700 ms + httpx/rich/pydantic.v1) for one tuple.
-SUPPORTED_REPLY_LANGUAGES: tuple[str, ...] = ("auto", *SUPPORTED_LOCALES)
 
 log = logging.getLogger(__name__)
 
@@ -157,7 +153,7 @@ def get_reply_language(request: Request) -> dict[str, object]:
     brain = _require_brain(request)
     return {
         "language": getattr(brain, "reply_language", "auto"),
-        "options": list(SUPPORTED_REPLY_LANGUAGES),
+        "options": list(REPLY_LANGUAGE_CHOICES),
     }
 
 
