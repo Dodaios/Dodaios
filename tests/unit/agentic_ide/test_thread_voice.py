@@ -313,6 +313,30 @@ async def test_what_was_said_comes_back_to_the_thread(
     assert registry.sessions == []
 
 
+async def test_an_open_thread_sees_added_turns_end(
+    chat: AgentChatService, tmp_path: Path
+) -> None:
+    """The transcript numbers its events itself; those numbers must not reach the socket.
+
+    The socket skips every event at or below the last number it saw, so a usage
+    report with the transcript's number hid the turn's end: the thread worked forever.
+    """
+    sid = _thread(chat, tmp_path)
+    record: list[dict[str, Any]] = []
+    for asked, turn_id in (("one", "t1"), ("two", "t2")):
+        *begun, end = _turn(1000 * (len(record) + 1), asked, "answer", turn_id)
+        usage = {**begun[-1], "kind": "usage_delta", "payload": {"turn_id": turn_id, "usage": {}}}
+        record += [*begun, usage, end]
+    seen = chat.subscribe(sid)
+    await chat.record_outside_turns(
+        sid, [{**event, "seq": number} for number, event in enumerate(record, start=1)]
+    )
+    sent = [seen.get_nowait() for _ in range(seen.qsize())]
+    assert sent == chat.store.list_events(sid)
+    assert [event["seq"] for event in sent] == list(range(1, 9))
+    assert [event["kind"] for event in sent].count("turn_finished") == 2
+
+
 async def test_closing_before_the_cli_is_up_leaves_nothing_behind(
     registry: Registry, voice: None, chat: AgentChatService, tmp_path: Path
 ) -> None:

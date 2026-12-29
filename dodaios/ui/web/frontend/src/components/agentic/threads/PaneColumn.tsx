@@ -75,7 +75,8 @@ export function PaneColumn({ pane, onScreen, appearance }: {
   const leave = () => useIdeThreadsStore.getState().closePane();
   const close = () => {
     leave();
-    if (threadId) void endThreadVoice(threadId).catch(failed);
+    // The list is read again at once: until its next poll the thread would still show voice as on.
+    if (threadId) void endThreadVoice(threadId).then(() => useWorkspacePanesStore.getState().load()).catch(failed);
   };
   const showInGrid = () => {
     leave();

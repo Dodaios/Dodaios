@@ -10,6 +10,7 @@ from dodaios.agent_chat import service as _s
 from dodaios.agent_chat.credential_requests import (
     CredentialSpec,
 )
+from dodaios.agent_chat.events import is_transient
 
 if TYPE_CHECKING:
     from dodaios.agent_chat.service import Subscriber
@@ -99,6 +100,8 @@ class EventsMixin(_HostBase):
         """
         async with self._publish_lock(session_id):
             for event in events:
+                if is_transient(event):
+                    continue  # Never stored, so it would keep a number that is not this log's.
                 stored = await asyncio.to_thread(self.store.append_event, session_id, event)
                 self._deliver_event(session_id, stored)
 

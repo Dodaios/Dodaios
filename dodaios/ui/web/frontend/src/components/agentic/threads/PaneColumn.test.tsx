@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspacePaneRow } from "@/lib/agenticIdeApi";
 import { useIdeChatStore } from "@/store/ideChat";
@@ -105,10 +105,14 @@ describe("PaneColumn", () => {
     panes(row({ thread_id: "s1", cli_voice: { mode: "conversation", can_stop: true, min_version: "" } }));
     render(<PaneColumn pane={PANE} onScreen />);
     fireEvent.click(screen.getByTestId("thread-pane-voice"));
+    const load = vi.fn(async () => {});
+    act(() => useWorkspacePanesStore.setState({ load }));
     expect(fetched).toHaveBeenLastCalledWith("/api/agentic-ide/terminals/T2/cli-voice?workspace=w1", { method: "POST" });
     fireEvent.click(screen.getByTestId("thread-pane-close"));
     expect(fetched).toHaveBeenLastCalledWith("/api/agent-chat/sessions/s1/cli-voice", { method: "DELETE" });
     expect(useIdeThreadsStore.getState().pane).toBeNull();
+    // Not up to a poll later: the thread's button says whether voice is on.
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
     vi.unstubAllGlobals();
   });
 });
