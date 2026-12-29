@@ -562,8 +562,7 @@ _A_BEFORE_AGENT_RE = re.compile(rf"\ba(?=\s+{_JARGON_COMPOUND_BRAND}\b)")
 # Subagent" -> "Subagent", which JARGON_COMPOUND_RE then drops) and any
 # standalone "OpenClaw"/"OpenClore" (common STT mis-spelling of the brand).
 #
-# 2026-10-06: OpenClaw is also a society agent runtime now (docs/agent-runtimes.md).
-# The runtime is real, so its name survives where it means the runtime: before
+# OpenClaw is also a real product, so its name survives where it means that: before
 # "agent" ("your OpenClaw agent") and after "on/as/with/to" or their German
 # forms ("moved to OpenClaw"). The retired worker compounds stay scrubbed.
 LEGACY_BRAND_RE = re.compile(

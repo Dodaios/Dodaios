@@ -76,7 +76,6 @@
     "tests/unit/brain/test_persona_no_trademark.py": 1,
     "tests/unit/brain/test_run_task_unattended_policy.py": 1,
     "tests/unit/brain/test_turn_planner_skill_index.py": 1,
-    "tests/unit/ci/test_agent_runtime_lane.py": 3,
     "tests/unit/ci/test_build_distributions.py": 1,
     "tests/unit/ci/test_check_layers.py": 1,
     "tests/unit/ci/test_pipeline_audit.py": 1,

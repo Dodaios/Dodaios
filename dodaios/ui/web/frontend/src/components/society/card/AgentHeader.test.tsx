@@ -71,9 +71,7 @@ afterEach(() => {
 
 describe("approval mode support", () => {
   it("mirrors the server's runner rules", () => {
-    expect(runnerFor({ provider: "", runtime: "jarvis" }, providers)).toBe("brain");
-    expect(runnerFor({ provider: "codex", runtime: "hermes" }, providers)).toBe("hermes-cli");
-    expect(runnerFor({ provider: "codex", runtime: "openclaw" }, providers)).toBe("openclaw-cli");
+    expect(runnerFor({ provider: "" }, providers)).toBe("brain");
     expect(runnerFor({ provider: "codex" }, providers)).toBe("codex-cli");
     expect(runnerFor({ provider: "codex" }, undefined)).toBeNull();
 
@@ -81,11 +79,6 @@ describe("approval mode support", () => {
     expect(modeSupported("codex-cli", "always_ask")).toBe(true);
     expect(modeSupported("claude-cli", "always_ask")).toBe(false);
     expect(modeSupported("claude-cli", "ask")).toBe(true);
-    expect(modeSupported("hermes-cli", "ask")).toBe(true);
-    expect(modeSupported("openclaw-cli", "ask")).toBe(true);
-    // OpenClaw asks before every native call through Dodaios' gate plugin.
-    expect(modeSupported("openclaw-cli", "always_ask")).toBe(true);
-    expect(modeSupported("hermes-cli", "always_ask")).toBe(false);
     expect(modeSupported("opencode-cli", "ask")).toBe(false);
     expect(modeSupported(null, "ask")).toBe(false);
     expect(modeSupported(null, "bypass")).toBe(true);
@@ -122,19 +115,6 @@ describe("AgentHeader and the approval picker", () => {
     await waitFor(() => expect((screen.getByTestId("approval-mode-ask") as HTMLButtonElement).disabled).toBe(false));
     expect((screen.getByTestId("approval-mode-always_ask") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId("approval-mode-bypass") as HTMLButtonElement).disabled).toBe(false);
-  });
-
-  it("lets a Hermes agent ask but not always ask", async () => {
-    mount(agent({ provider: "codex", runtime: "hermes", approvalMode: "bypass" }));
-    fireEvent.click(screen.getByTestId("agent-approval-mode"));
-    await waitFor(() => expect((screen.getByTestId("approval-mode-ask") as HTMLButtonElement).disabled).toBe(false));
-    expect((screen.getByTestId("approval-mode-always_ask") as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it("lets an OpenClaw agent always ask", async () => {
-    mount(agent({ provider: "codex", runtime: "openclaw", approvalMode: "ask" }));
-    fireEvent.click(screen.getByTestId("agent-approval-mode"));
-    await waitFor(() => expect((screen.getByTestId("approval-mode-always_ask") as HTMLButtonElement).disabled).toBe(false));
   });
 
   it("tightens at once but asks once more before loosening", async () => {

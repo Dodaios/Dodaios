@@ -559,12 +559,6 @@
     }
   },
   "ui": {
-    "desktop": {
-      "conductor_news_phrases": {
-        "failing": "El trabajo programado {name} está fallando.",
-        "recovered": "El trabajo programado {name} vuelve a funcionar."
-      }
-    },
     "bar": {
       "mic_mute": "Silenciar micrófono",
       "mic_unmute": "Activar micrófono",

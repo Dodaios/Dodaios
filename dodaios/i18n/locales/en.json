@@ -559,12 +559,6 @@
     }
   },
   "ui": {
-    "desktop": {
-      "conductor_news_phrases": {
-        "failing": "The scheduled job {name} has started failing.",
-        "recovered": "The scheduled job {name} is working again."
-      }
-    },
     "bar": {
       "mic_mute": "Mute microphone",
       "mic_unmute": "Unmute microphone",

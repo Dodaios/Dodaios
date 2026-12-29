@@ -6,7 +6,7 @@ import { AgentSandboxSection } from "./AgentSandboxSection";
 
 vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-const agent = { agentId: "sandbox-user", runtime: "jarvis", executionEnvironment: "sandbox" } as SocietyAgent;
+const agent = { agentId: "sandbox-user", executionEnvironment: "sandbox" } as SocietyAgent;
 function mount(value = agent) {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <AgentSandboxSection agent={value} />

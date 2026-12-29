@@ -440,7 +440,7 @@ async def preview_spec(node_id: str, request: Request) -> HTMLResponse:
     return HTMLResponse(page, headers=headers)
 
 
-@router.post("/{node_id}/revert")
+@router.post("/{node_id}/revert", summary="Go back to a node's previous version")
 async def revert_node(node_id: str) -> dict[str, Any]:
     await _require(node_id)
     try:
@@ -450,7 +450,7 @@ async def revert_node(node_id: str) -> dict[str, Any]:
     return await _card(node)
 
 
-@router.post("/{node_id}/upkeep/stop")
+@router.post("/{node_id}/upkeep/stop", summary="Stop keeping a node up to date")
 async def stop_node_upkeep(node_id: str) -> dict[str, Any]:
     await _require(node_id)
     try:
@@ -462,7 +462,7 @@ async def stop_node_upkeep(node_id: str) -> dict[str, Any]:
     return await refresh.node_state(node)
 
 
-@router.post("/{node_id}/upkeep/resume")
+@router.post("/{node_id}/upkeep/resume", summary="Keep a node up to date again")
 async def resume_node_upkeep(node_id: str, body: ResumeBody | None = None) -> dict[str, Any]:
     await _require(node_id)
     every_minutes = body.every_minutes if body is not None else None
