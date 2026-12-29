@@ -23,7 +23,9 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from dodaios.core.cancellation import raise_if_cancelling
+from dodaios.core.events import AssistantTextDelta
 from dodaios.core.redact import safe_preview
+from dodaios.core.speech_sync import PlaybackCursorTracker
 from dodaios.sessions.constants import HANGUP_TURN_COMPLETE, SPOKEN_KIND_REPLY
 from dodaios.speech import pipeline as _pl
 from dodaios.speech import provider_refusal
@@ -127,6 +129,8 @@ class RealtimeSessionRunner:
         # segment closes, so a late speaker echo of realtime output is never
         # taken for the user (BUG-089).
         self.assistant_transcript_parts: list[str] = []
+        self._cursor_tracker = PlaybackCursorTracker()
+        self._cursor_task: asyncio.Task[None] | None = None
         # Start-up buffer and task bookkeeping (see _send_microphone).
         self.provider_ready = asyncio.Event()
         self.preroll: deque[bytes] = deque()
@@ -195,61 +199,50 @@ class RealtimeSessionRunner:
         Returns ``(True, reason)`` when the browser call ran, else
         ``(False, None)`` and the desktop session continues.
         """
-        from dodaios.realtime.factory import realtime_handshake_budget_s
+        from dodaios.core.voice_startup import run_startup_io
 
         pipe = self.pipe
         config = pipe._config
-        cached_browser_audio = getattr(pipe, "_session_browser_audio", None)
-        if cached_browser_audio is False:
+        browser_audio = getattr(pipe, "_session_browser_audio", None)
+        if browser_audio is None:
+            browser_audio = await run_startup_io(pipe._realtime_browser_audio, config)
+        if not browser_audio:
             return False, None
 
-        def _browser_handover_budget_s() -> float | None:
-            """The hand-over budget when the browser owns this call, else ``None``.
+        from dodaios.live.runtime import run_browser_call
 
-            Both answers can read credentials (an unpinned engine is resolved
-            from the keys), so they run off the voice loop together.
-            """
-            if cached_browser_audio is None and not pipe._realtime_browser_audio(config):
-                return None
-            return realtime_handshake_budget_s(config)
-
-        handover_budget_s = await _pl._run_voice_critical_thread(_browser_handover_budget_s)
-        if handover_budget_s is not None:
-            from dodaios.live.runtime import run_browser_call
-
-            outcome: dict[str, str] = {}
-            reason = await run_browser_call(
-                pipe._bus,
-                pipe._hangup_event,
-                timeout_s=max(45.0, handover_budget_s + 5.0),
-                input_buffer=self.input_buffer,
-                session_id=pipe._current_voice_session_id or "",
-                outcome=outcome,
-                ringback_volume=(
-                    pipe.get_tts_volume()
-                    if self.outgoing and pipe._earcons_enabled() and not pipe.is_speaker_muted
-                    else 0.0
+        outcome: dict[str, str] = {}
+        reason = await run_browser_call(
+            pipe._bus,
+            pipe._hangup_event,
+            timeout_s=None,
+            input_buffer=self.input_buffer,
+            session_id=pipe._current_voice_session_id or "",
+            outcome=outcome,
+            ringback_volume=(
+                pipe.get_tts_volume()
+                if self.outgoing and pipe._earcons_enabled() and not pipe.is_speaker_muted
+                else 0.0
+            ),
+            cfg=config,
+            brain=getattr(pipe, "_brain", None),
+        )
+        if outcome.get("cause") == "timeout":
+            # No window took the call. The window that would show an error
+            # never saw the request, so without this the connecting state
+            # ends in idle with no reason anywhere (issue #828).
+            _pl.log.warning("Voice start timed out: the app window did not take the call.")
+            pipe._last_realtime_start_error = {
+                "provider": "",
+                "message": (
+                    "The app window did not start the voice call in time. "
+                    "Open the main window and start voice again."
                 ),
-                cfg=config,
-                brain=getattr(pipe, "_brain", None),
-            )
-            if outcome.get("cause") == "timeout":
-                # No window took the call. The window that would show an error
-                # never saw the request, so without this the connecting state
-                # ends in idle with no reason anywhere (issue #828).
-                _pl.log.warning("Voice start timed out: the app window did not take the call.")
-                pipe._last_realtime_start_error = {
-                    "provider": "",
-                    "message": (
-                        "The app window did not start the voice call in time. "
-                        "Open the main window and start voice again."
-                    ),
-                    "at": _pl.time.time(),
-                }
-            elif not outcome:
-                pipe._last_realtime_start_error = None
-            return True, reason
-        return False, None
+                "at": _pl.time.time(),
+            }
+        elif not outcome:
+            pipe._last_realtime_start_error = None
+        return True, reason
 
     def _prepare(self) -> bool:
         """Imports, detectors, the playback adapter and the barge-in warm-up.
@@ -757,6 +750,62 @@ class RealtimeSessionRunner:
                 exc,
             )
 
+    async def _publish_cursor_delta(
+        self, text: str, cursor: int, *, done: bool = False,
+    ) -> None:
+        bus = getattr(self.pipe, "_bus", None)
+        if bus is None or not text:
+            return
+        try:
+            await bus.publish(
+                AssistantTextDelta(
+                    source_layer="realtime.desktop",
+                    channel="realtime",
+                    thread_id=self.session_id,
+                    text=text,
+                    done=done,
+                    estimated_spoken_chars=cursor,
+                )
+            )
+        except Exception:  # broad-except: a failing cursor subscriber must not stop audio
+            _pl.log.debug("Realtime cursor delta skipped", exc_info=True)
+
+    async def _poll_spoken_cursor(self) -> None:
+        last_sent: tuple[str, int] | None = None
+        try:
+            while self.speaking and not self.terminal_output_closed:
+                text = "".join(self.assistant_transcript_parts)
+                if text:
+                    played = float(getattr(self.playback, "played_seconds", 0.0) or 0.0)
+                    cursor = self._cursor_tracker.update(text, played)
+                    pair = (text, cursor)
+                    if pair != last_sent:
+                        last_sent = pair
+                        await self._publish_cursor_delta(text, cursor)
+                await asyncio.sleep(0.04)
+        except asyncio.CancelledError:
+            raise
+
+    def _start_cursor_tracking(self) -> None:
+        self._cursor_tracker.reset()
+        if self._cursor_task is None or self._cursor_task.done():
+            self._cursor_task = asyncio.create_task(
+                self._poll_spoken_cursor(), name=f"rt-cursor-{self.session_id}"
+            )
+
+    async def _stop_cursor_tracking(self, *, complete: bool) -> None:
+        task, self._cursor_task = self._cursor_task, None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        if complete and self.assistant_transcript_parts:
+            text = "".join(self.assistant_transcript_parts)
+            played = float(getattr(self.playback, "played_seconds", 0.0) or 0.0)
+            end_cursor = self._cursor_tracker.complete(text, played)
+            await self._publish_cursor_delta(text, end_cursor, done=True)
+        else:
+            self._cursor_tracker.reset()
+
     async def _cancel_output_playback(self, *, terminal: bool = False) -> None:
         """Cancel surface generation and provider playback as one unit."""
 
@@ -773,12 +822,18 @@ class RealtimeSessionRunner:
             # still unwind after the abort, but the owning coroutine can no
             # longer advance its async generator and reopen the stream.
             surface_task.cancel()
+        cursor_task, self._cursor_task = self._cursor_task, None
+        self._cursor_tracker.reset()
+        if cursor_task is not None and not cursor_task.done():
+            cursor_task.cancel()
         if terminal:
             await self.playback.close()
         else:
             await self.playback.cancel()
         if surface_task is not None:
             await asyncio.gather(surface_task, return_exceptions=True)
+        if cursor_task is not None:
+            await asyncio.gather(cursor_task, return_exceptions=True)
 
     async def _flush_held_reply_on_unmute(self) -> None:
         """Deliver the held grounded reply the moment the user unmutes.
@@ -831,6 +886,7 @@ class RealtimeSessionRunner:
             self._clear_tail_pending()
             self.speaking = True
             self.barge_detector.start_output()
+            self._start_cursor_tracking()
             await pipe._set_turn_state(_pl.TurnTakingState.JARVIS_SPEAKING)
         if self.terminal_output_closed:
             return
@@ -936,7 +992,8 @@ class RealtimeSessionRunner:
         # before returning the taskbar/orb to THINKING. The next audio
         # delta starts a fresh SPEAKING segment through _send_binary.
         pipe = self.pipe
-        await self.playback.finish_turn()
+        completed = await self.playback.finish_turn()
+        await self._stop_cursor_tracking(complete=bool(completed and self.speaking))
         self._close_output_segment(
             preserve_echo_tail=self.speaking,
         )
@@ -999,6 +1056,9 @@ class RealtimeSessionRunner:
         pipe = self.pipe
         playback_completed = await self.playback.finish_turn()
         interrupted_during_drain = not self.speaking
+        await self._stop_cursor_tracking(
+            complete=bool(playback_completed and not interrupted_during_drain),
+        )
         pipe._settle_agent_reply(
             completed=bool(
                 playback_completed

@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Activity, Bot, ChevronRight, FileDiff, FolderTree, GitBranch, SquareTerminal, X } from "lucide-react";
+import { Activity, Radar, Bot, ChevronRight, FileDiff, FolderTree, SquareTerminal, X } from "lucide-react";
 import { planProgress } from "@/components/agentchat/agentPlan";
 import { runningBackgroundTasks, type BackgroundTask } from "@/components/agentchat/backgroundWork";
 import type { TimelineItem } from "@/components/agentchat/reduce";
 import { plural } from "@/components/agentchat/traceEntries";
 import { SiteIcon } from "@/components/agentchat/WebLink";
-import { displayAddress, webLinkInfo, webUrl } from "@/components/agentchat/webLinks";
+import { displayAddress, looksLikeAddress, webLinkInfo } from "@/components/agentchat/webLinks";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { BOARD_TONE_TEXT, pullRequestStand } from "@/components/agentic/sidePanel/agentBoard";
-import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useIdeSidePanelStore, type SidePanelTabId } from "@/store/ideSidePanel";
-import { useSideFileStore } from "@/store/sideFile";
+import { openEditedFile } from "./turnFileDiff";
 import { useThreadSubagentsStore } from "@/store/threadSubagents";
 import { drawerShown, shellsIn, useThreadTerminalsStore } from "@/store/threadTerminals";
 import { GitHubIcon } from "../GitHubIcon";
@@ -24,6 +24,9 @@ import { LiveClock } from "./ThreadSubagents";
 import { usePlanViews } from "./ThreadTimeline";
 import { leadsInto, threadLinks, type ThreadLink } from "./threadLinks";
 import { currentPlan, editedFiles, folderName, type EditedFile } from "./threadOverviewModel";
+import { ThreadCommits, ThreadLoop } from "./ThreadAutomation";
+import { ThreadOverviewBranch } from "./ThreadOverviewBranch";
+import { ServerRow, useDevServers } from "./ThreadServers";
 import { projectPath } from "./threadPaths";
 
 /** How many rows of each list the card shows before the rest fold behind one row. */
@@ -47,11 +50,11 @@ const ROW = cn(
  * Read when the card shows, after every step of the thread, on a beat while
  * the agent works, and when the window comes back to the front.
  */
-function useFolderChanges(target: PaneChangesTarget, stamp: number, running: boolean): PaneChanges | null {
+function useFolderChanges(target: PaneChangesTarget, stamp: number, running: boolean, onScreen: boolean): PaneChanges | null {
   const folder = target.folder ?? "";
   const [reading, setReading] = useState<{ folder: string; changes: PaneChanges } | null>(null);
   useEffect(() => {
-    if (!folder) return;
+    if (!folder || !onScreen) return;
     let stopped = false;
     const read = () => {
       loadPaneChanges(target, "pane")
@@ -70,7 +73,7 @@ function useFolderChanges(target: PaneChangesTarget, stamp: number, running: boo
       document.removeEventListener("visibilitychange", onShown);
       window.removeEventListener("focus", onShown);
     };
-  }, [target, folder, stamp, running]);
+  }, [target, folder, stamp, running, onScreen]);
   if (!folder) return null;
   // Another thread's reading is never shown as this one's; the last one of this folder is.
   return reading?.folder === folder ? reading.changes : cachedPaneChanges(target, "pane");
@@ -156,7 +159,7 @@ function FileRow({ file, folder, twin, onOpen }: { file: EditedFile; folder: str
  */
 function TaskRow({ task, onOpen }: { task: BackgroundTask; onOpen?: () => void }) {
   const t = useT();
-  const Icon = task.kind === "shell" ? SquareTerminal : task.kind === "agent" ? Bot : Activity;
+  const Icon = task.kind === "monitor" ? Radar : task.kind === "shell" ? SquareTerminal : task.kind === "agent" ? Bot : Activity;
   const body = <>
     <span className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground"><Icon aria-hidden className="h-4 w-4" /></span>
     <span className="min-w-0 flex-1 truncate">{task.text}</span>
@@ -167,26 +170,33 @@ function TaskRow({ task, onOpen }: { task: BackgroundTask; onOpen?: () => void }
     title={`${task.text}\n${t("ide_threads.overview.open_agent")}`} className={ROW}>{body}</button>;
 }
 
-/** A web link the agent named: the site's mark, the words the chat gives it, and the site. */
+/** A web link the agent named: the site's mark, optional title, and the written-out URL. */
 function LinkRow({ link, onOpen }: { link: ThreadLink; onOpen: () => void }) {
   const t = useT();
-  // A bare address is named from the address itself, the way the conversation names it.
   const info = webLinkInfo(link.url, link.written || link.url);
   if (!info) return null;
-  const kind = info.kind;
-  const label = kind?.type === "x_post" ? fill(t("chat_links.x_post"), { user: kind.user })
-    : kind?.type === "video" ? t("chat_links.video")
-    : kind?.type === "discussion" ? t("chat_links.discussion")
-    : info.label ?? link.written;
-  // A server on this computer is told from the next one by its port.
-  const port = webUrl(link.url)?.port;
-  const site = port && info.site === info.host ? `${info.host}:${port}` : info.site;
-  const words = label === info.site ? site : label;
+  const address = displayAddress(link.url);
+  const written = link.written.trim();
+  // Keep a distinct human title when the answer wrote one; otherwise show the URL directly.
+  const hasTitle = Boolean(
+    written &&
+    !looksLikeAddress(written) &&
+    written.toLowerCase() !== info.site.toLowerCase() &&
+    written.toLowerCase() !== info.host.toLowerCase() &&
+    written.toLowerCase() !== address.toLowerCase(),
+  );
   return <button type="button" data-testid="thread-overview-link" onClick={onOpen}
-    title={`${displayAddress(link.url)}\n${fill(t("chat_links.open"), { site: info.site })}`} className={ROW}>
-    <span className="flex h-4 w-4 shrink-0 items-center justify-center"><SiteIcon host={info.host} className="h-4 w-4" /></span>
-    <span className="min-w-0 truncate">{words}</span>
-    {site !== words && <span className="ml-auto min-w-0 shrink-[999] truncate pl-1 text-xs text-muted-foreground">{site}</span>}
+    title={`${address}\n${fill(t("chat_links.open"), { site: info.site })}`}
+    className={cn(ROW, hasTitle && "items-start")}>
+    <span className={cn("flex w-4 shrink-0 items-center justify-center", hasTitle ? "h-5" : "h-4")}>
+      <SiteIcon host={info.host} className="h-4 w-4" />
+    </span>
+    {hasTitle
+      ? <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="min-w-0 truncate">{written}</span>
+          <span className="min-w-0 truncate text-xs text-muted-foreground">{address}</span>
+        </span>
+      : <span className="min-w-0 flex-1 truncate">{address}</span>}
   </button>;
 }
 
@@ -198,6 +208,8 @@ function LinkRow({ link, onOpen }: { link: ThreadLink; onOpen: () => void }) {
  * - The side panel's tabs a thread needs most, each with what the thread
  *   knows about it: the uncommitted changes in its folder, the folder itself,
  *   its terminals, the branch it works on.
+ * - The web servers running out of its folder; one opens with a click and
+ *   can be stopped.
  * - What runs beside the agent right now: background shells, agents and
  *   tasks, each with its clock.
  * - Its pull requests with how each stands (checks, review, merge).
@@ -209,7 +221,7 @@ function LinkRow({ link, onOpen }: { link: ThreadLink; onOpen: () => void }) {
  *
  * Every number and state is the thread's own: nothing is shown before it is known.
  */
-export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, items, running, floating, maxHeight, onHide, onNavigate }: {
+export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, items, running, onScreen = true, floating, maxHeight, onHide, onNavigate }: {
   sessionId: string;
   /** When the thread last moved; its folder's changes are read again then. */
   updatedMs: number;
@@ -219,6 +231,8 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
   workspaceId: string | null;
   items: readonly TimelineItem[];
   running: boolean;
+  /** Pause background folder polling while the thread view is kept warm off screen. */
+  onScreen?: boolean;
   /** The column is too narrow for it: it lies over the conversation instead of beside it. */
   floating: boolean;
   maxHeight: number;
@@ -229,16 +243,19 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
 }) {
   const t = useT();
   const lang = t("trace_report.locale");
+  const [branchSwitchTick, setBranchSwitchTick] = useState(0);
   const target = useMemo<PaneChangesTarget>(() => ({ workspaceId: workspaceId ?? "", pane: "", folder }), [workspaceId, folder]);
-  const changes = useFolderChanges(target, updatedMs, running);
+  const changes = useFolderChanges(target, updatedMs + branchSwitchTick, running, onScreen);
   const { status } = useThreadGitHub(sessionId);
   const shellCount = useThreadTerminalsStore((state) => shellsIn(state.shells, folder).length);
   const requests = useMemo(() => pullRequestsOf(status), [status]);
   const edited = useMemo(() => editedFiles(items), [items]);
   const plan = currentPlan(usePlanViews(items));
   const tasks = useMemo(() => runningBackgroundTasks(items), [items]);
-  // A pull request listed above is not named a second time as a link.
-  const links = useMemo(() => threadLinks(items).filter((link) => !requests.some((request) => leadsInto(link.url, request.url))), [items, requests]);
+  const { servers, local, refresh: refreshServers } = useDevServers(sessionId, updatedMs, onScreen);
+  // A pull request or a running server listed above is not named a second time as a link.
+  const links = useMemo(() => threadLinks(items).filter((link) => !requests.some((request) => leadsInto(link.url, request.url))
+    && !servers.some((server) => link.url.replace(/\/$/, "") === server.url)), [items, requests, servers]);
   // The sub-agents the thread view published: only one of them has a conversation to open.
   const agents = useThreadSubagentsStore((state) => (state.sessionId === sessionId ? state.rows : NO_AGENTS));
   const [allFiles, setAllFiles] = useState(false);
@@ -257,10 +274,9 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
     if (!drawerShown(terminals)) terminals.toggle();
     onNavigate();
   };
-  const openRequest = (url: string) => { void openLinkInIdeBrowser(url); onNavigate(); };
-  const openLink = (url: string) => { void openLinkInIdeBrowser(url); onNavigate(); };
+  const openAddress = (url: string) => { void openLink(url); onNavigate(); };
   const openAgent = (agentId: string) => { useThreadSubagentsStore.getState().openAgent(sessionId, agentId); onNavigate(); };
-  const openFile = (file: EditedFile) => { useSideFileStore.getState().show({ path: file.path, folder, diff: file.files }); onNavigate(); };
+  const openFile = (file: EditedFile) => { openEditedFile(file, folder, sessionId); onNavigate(); };
   const inPanel = (tab: string) => fill(t("ide_threads.overview.open_tab"), { tab: t(`ide_side_panel.tabs.${tab}`) });
 
   const known = changes?.available ? changes.files.filter((file) => !file.is_directory) : null;
@@ -312,10 +328,26 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
         testId="thread-overview-terminal" onOpen={openTerminal} disabled={!folder}>
         {shellCount > 0 && <span data-testid="thread-overview-terminal-count" className="tabular-nums">{shellCount}</span>}
       </TabRow>
-      <TabRow icon={<GitBranch aria-hidden className="h-4 w-4" />} label={t("ide_side_panel.tabs.git")} title={inPanel("git")}
-        testId="thread-overview-git" onOpen={() => openTab("git")}>
-        {branch && <span data-testid="thread-overview-branch" className="truncate font-mono text-[11px]" title={branch}>{branch}</span>}
-      </TabRow>
+      <ThreadOverviewBranch
+        folder={folder}
+        workspaceId={workspaceId}
+        fallbackBranch={branch}
+        githubStatus={status}
+        stamp={updatedMs}
+        running={running}
+        onScreen={onScreen}
+        onOpenGitTab={() => openTab("git")}
+        onBranchSwitched={() => setBranchSwitchTick((n) => n + 1)}
+      />
+
+      <ThreadCommits key={JSON.stringify([sessionId, folder])} sessionId={sessionId} folder={folder} revision={updatedMs + branchSwitchTick} visible={onScreen} row={ROW} />
+      <ThreadLoop key={"loop:" + sessionId} sessionId={sessionId} visible={onScreen} row={ROW} />
+
+      {servers.length > 0 && <section aria-label={t("ide_threads.overview.servers")} data-testid="thread-overview-servers">
+        <Heading label={t("ide_threads.overview.servers")} count={servers.length} />
+        {servers.map((server) => <ServerRow key={server.id} server={server} local={local} row={ROW}
+          onOpen={() => openAddress(server.url)} onStopped={refreshServers} />)}
+      </section>}
 
       {tasks.length > 0 && <section aria-label={t("ide_threads.overview.background_tasks")} data-testid="thread-overview-tasks">
         <Heading label={t("ide_threads.overview.background_tasks")} count={tasks.length} />
@@ -330,7 +362,7 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
       {requests.length > 0 && <section aria-label={t("ide_threads.pull_requests")} data-testid="thread-overview-prs">
         <Heading label={t("ide_threads.pull_requests")} count={`${requests.length}${(status?.more ?? 0) > 0 ? "+" : ""}`} />
         {shownRequests.map((request) => <RequestRow key={`${request.repo}#${request.number}`} request={request}
-          stand={pullRequestStand(request, status)} onOpen={openRequest} />)}
+          stand={pullRequestStand(request, status)} onOpen={openAddress} />)}
         {requests.length > OVERVIEW_REQUESTS_SHOWN && <More open={allRequests} hidden={requests.length - OVERVIEW_REQUESTS_SHOWN}
           onToggle={() => setAllRequests(!allRequests)} testId="thread-overview-prs-more" />}
       </section>}
@@ -346,7 +378,7 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
 
       {links.length > 0 && <section aria-label={t("ide_threads.overview.links")} data-testid="thread-overview-links">
         <Heading label={t("ide_threads.overview.links")} count={links.length} />
-        {shownLinks.map((link) => <LinkRow key={link.url} link={link} onOpen={() => openLink(link.url)} />)}
+        {shownLinks.map((link) => <LinkRow key={link.url} link={link} onOpen={() => openAddress(link.url)} />)}
         {links.length > OVERVIEW_LINKS_SHOWN && <More open={allLinks} hidden={links.length - OVERVIEW_LINKS_SHOWN}
           onToggle={() => setAllLinks(!allLinks)} testId="thread-overview-links-more" />}
       </section>}

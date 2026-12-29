@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { voiceModeEndpoint } from "@/lib/embeddedDesktop";
@@ -78,31 +78,11 @@ const REALTIME_START_POLL_MS = 750;
 /** Grace beyond the declared handshake budget before the poll gives up. */
 const REALTIME_START_PENDING_SLACK_MS = 5_000;
 
-/** Bus events that change the RUNTIME half of this snapshot.
- *
- * `RealtimeSessionStarting` is the start-of-handshake signal (emitter owned by
- * the realtime session): it makes the connecting state exact instead of
- * inferred. The polling below deliberately does not depend on it, so this
- * surface is already correct against a backend that does not publish it.
- */
-const REALTIME_RUNTIME_EVENTS: ReadonlySet<string> = new Set([
-  "VoiceSessionStarted",
-  "RealtimeSessionStarting",
-  "RealtimeSessionReady",
-  "VoiceSessionEnded",
-]);
-
-/** How far into the (newest-first) event log the runtime-event probe looks.
- *
- * The log holds 500 entries and this scan ran on EVERY websocket frame. A
- * freshly pushed event sits at index 0, so a shallow bounded scan still sees
- * every arrival, including a small batch delivered in one render.
- */
-const RUNTIME_EVENT_SCAN_DEPTH = 8;
-
 export function useVoiceMode() {
   const qc = useQueryClient();
-  const events = useEventStore((state) => state.events);
+  const lastRuntimeEvent = useEventStore((state) =>
+    state.events.length === 0 ? null : state.lastVoiceRuntimeEvent,
+  );
   const browserSession = useEventStore((state) => state.browserVoiceSession);
   const voiceState = useEventStore((state) => state.voiceState);
   const realtimeDiscoveryStartedAt = useRef<number | null>(null);
@@ -223,13 +203,6 @@ export function useVoiceMode() {
 
   // Refresh the runtime snapshot on voice boundaries and on the accepted
   // realtime handshake, so the status never names a call that has ended.
-  const lastRuntimeEvent = useMemo(() => {
-    const depth = Math.min(events.length, RUNTIME_EVENT_SCAN_DEPTH);
-    for (let index = 0; index < depth; index++) {
-      if (REALTIME_RUNTIME_EVENTS.has(events[index].name)) return events[index];
-    }
-    return null;
-  }, [events]);
   useEffect(() => {
     if (lastRuntimeEvent === null) return;
     if (lastRuntimeEvent.name === "RealtimeSessionStarting") {

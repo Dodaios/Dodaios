@@ -47,6 +47,7 @@ import os
 import signal
 import sys
 import threading
+from collections.abc import Sequence
 from ctypes import wintypes
 from typing import Any, Protocol
 
@@ -354,6 +355,35 @@ def kill_with_descendants(proc: Any) -> None:
         logger.debug("Killing pid {} failed: {}", pid, exc)
 
 
+def end_trees(roots: Sequence[Any], *, grace_s: float = 1.5) -> int:
+    """Ask each ``psutil`` process and everything below it to end; kill what does not.
+
+    Blocking for up to ``grace_s``. Returns how many processes were running.
+    """
+    import psutil
+
+    from dodaios.core.process_utils import wait_procs
+
+    victims: dict[int, Any] = {}
+    for root in roots:
+        try:
+            victims.update({one.pid: one for one in [*root.children(recursive=True), root]})
+        except psutil.Error:  # it ended by itself, which is what was asked for
+            continue
+    for process in victims.values():
+        try:
+            process.terminate()
+        except psutil.Error:  # already gone, or not ours to end; the count says how many were
+            continue
+    _gone, alive = wait_procs(list(victims.values()), timeout=grace_s)
+    for process in alive:
+        try:
+            process.kill()
+        except psutil.Error:  # it ended between the wait and the kill
+            continue
+    return len(victims)
+
+
 #: Environment variable a tracked process and all its descendants inherit; a
 #: descendant that detached before any snapshot saw it is still found by it.
 TURN_MARKER_ENV = "JARVIS_TURN_MARK"
@@ -398,11 +428,17 @@ class DescendantTracker:
             import psutil
 
             root = psutil.Process(self.pid)
+            live_pids: set[int] = set()
             for child in root.children(recursive=True):
                 try:
+                    live_pids.add(child.pid)
                     self.seen.setdefault(child.pid, child.create_time())
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     continue  # exited meanwhile or not ours to inspect: nothing to reap
+            # Prune long-dead descendants so long-lived runtimes never leak seen PIDs.
+            if len(self.seen) > 128:
+                for dead_pid in tuple(pid for pid in self.seen if pid not in live_pids):
+                    self.seen.pop(dead_pid, None)
         except Exception as exc:  # noqa: BLE001 - the parent is gone or psutil is unusable
             logger.debug("descendant snapshot of {} skipped: {}", self.pid, exc)
 
@@ -414,7 +450,7 @@ class DescendantTracker:
 
         async def _watch() -> None:
             while True:
-                self.snapshot()
+                await asyncio.to_thread(self.snapshot)
                 await asyncio.sleep(self.interval_s)
 
         self._task = asyncio.get_running_loop().create_task(_watch())

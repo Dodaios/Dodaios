@@ -5,6 +5,12 @@
 `validate_agent`, `scripts/intake.py`, workflow `intake.yml`) ·
 **App side:** `dodaios/society/agent_template.py`
 
+> **Since 2026-11-11** named agents are no longer part of the product. The Agents
+> page with the agent card and its Share button cannot be opened, and the app
+> archives every agent except the lead at its next start
+> (`dodaios/society/retirement.py`), an installed template included. The
+> marketplace still lists agents and the routes below still answer.
+
 A person who built a good agent can hand it to everybody else: its job line,
 its standing instructions, its look and the tools it reaches for first. What
 travels is the agent's **design**, never its operation — no account, no
@@ -162,7 +168,7 @@ runs on the installer's own model.
 | Browse payload `agents`, install by name | `dodaios/ui/web/marketplace_routes.py` |
 | CLI `dodaios marketplace install/browse` | `dodaios/cli_ctl/commands/marketplace.py` |
 | Share sheet | `frontend/src/components/society/card/ShareAgentDialog.tsx` |
-| Agents shelf, drawer, import | `frontend/src/views/MarketplaceView.tsx` |
+| Agents shelf, entry page, import | `frontend/src/views/MarketplaceView.tsx`, `frontend/src/views/marketplace/` |
 | Client | `frontend/src/lib/agentShare.ts` |
 
 Share drafts live at `<data>/society/<agent_id>/share-template.json`; they

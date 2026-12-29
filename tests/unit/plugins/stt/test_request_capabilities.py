@@ -29,7 +29,6 @@ from dodaios.plugins.stt.capabilities import (
     resolve_shape,
     shape_after_rejection,
 )
-from dodaios.plugins.stt.groq_api import GroqWhisperAPI
 from dodaios.plugins.stt.openai_api import OpenAIWhisperAPI
 from dodaios.plugins.stt.openrouter_stt import OpenRouterSTT
 
@@ -279,28 +278,6 @@ class TestTheOpenAIShapedPluginsAdapt:
         finally:
             await stt.aclose()
 
-    @pytest.mark.asyncio
-    async def test_groq_adapts_the_same_way(self):
-        seen: list[dict[str, str]] = []
-
-        async def handler(request: httpx.Request) -> httpx.Response:
-            fields = _multipart_fields(request)
-            seen.append(fields)
-            if "temperature" in fields:
-                return httpx.Response(
-                    400, json={"error": {"message": "Unrecognized argument: temperature"}}
-                )
-            return httpx.Response(200, json=_OK_VERBOSE)
-
-        stt = GroqWhisperAPI(api_key="k", http_client=_mock_client(handler))
-        try:
-            result = await stt.transcribe_pcm(_silent_pcm())
-        finally:
-            await stt.aclose()
-
-        assert result.text == "hallo welt"
-        assert "temperature" in seen[0]
-        assert "temperature" not in seen[-1]
 
 
 class TestTheGatewayPluginAdapts:

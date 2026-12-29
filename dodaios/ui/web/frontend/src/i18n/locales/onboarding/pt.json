@@ -8,17 +8,20 @@
       "progress": "Progresso da configuração",
       "language": "Idioma"
     },
-    "name": {
-      "pill": "Nome",
-      "title": "Olá! Como gostarias de me chamar?",
-      "lede": "Escolhe o nome que quiseres. É também a minha palavra de ativação: diz-a em voz alta e eu fico a ouvir. Podes alterá-lo a qualquer momento nas Definições.",
-      "label": "Nome do assistente",
-      "placeholder": "Escreve um nome…"
-    },
     "connect": {
       "pill": "Ligar",
-      "title": "Liga a tua IA",
-      "lede": "Conecte uma assinatura ou adicione uma chave de API para conversar com {name}.",
+      "title": "Pronto para programar com {name}",
+      "lede": "O teu assistente chama-se Dodaios por defeito (editável nas Definições). Usa qualquer CLI de programação já instalada, liga uma assinatura ou chave de API, ou usa um modelo local gratuito.",
+      "detected_banner": "Detetado neste computador: {items}",
+      "detected_sub": "Pronto para começar a programar agora mesmo, ou liga mais fornecedores abaixo.",
+      "group_installed_signin": "Instalados — início de sessão com 1 clique",
+      "cli_detected": "Detetado neste computador",
+      "cli_custom": "CLI personalizada detetada",
+      "cli_not_installed": "Ainda não instalado",
+      "install_helper": "Comando de instalação",
+      "start_coding": "Começar a programar",
+      "configure_voice": "Configurar voz e palavra de ativação",
+      "take_tour": "Fazer visita de 30 s",
       "sign_in": "Usar assinatura",
       "api_key": "Adicionar chave de API",
       "manage_key": "Gerenciar chave de API",
@@ -31,6 +34,7 @@
       "plans_or_key": "{plans} ou uma chave de API",
       "key_only": "Chave de API",
       "more": "Mais fornecedores",
+      "more_with_local": "Mais fornecedores e modelo local (Ollama)",
       "finish_in_browser": "Conclua o login na janela que foi aberta.",
       "install_first": "Instala-o primeiro: executa isto num terminal e depois verifica novamente.",
       "check_again": "Verificar novamente",
@@ -39,9 +43,9 @@
       "key_connected": "Ligado: {provider}.",
       "key_partial": "Algumas partes não foram ativadas ({parts}). Podes corrigi-las mais tarde na página Chaves de API.",
       "live_ready": "A voz em direto está ativa: fala e {name} responde de imediato.",
-      "live_missing": "Escolha um provedor para chamadas na etapa de voz.",
+      "live_missing": "Escolha um provedor para chamadas nas definições opcionais de voz.",
       "key_security": "As subscrições são cobradas a um preço mensal fixo. As chaves ficam no porta-chaves do teu sistema e só são enviadas ao fornecedor que escolheste.",
-      "nothing_yet": "Ainda nada ligado. Sem uma subscrição ou uma chave, o chat e a voz ficam desligados. Podes ligar uma mais tarde na página Chaves de API.",
+      "nothing_yet": "Ainda nada ligado. Liga uma CLI de programação, uma chave de API ou um modelo local do Ollama — ou salta por agora e configura mais tarde na página Chaves de API.",
       "later": "Saltar por agora"
     },
     "voice": {
@@ -65,8 +69,9 @@
       "login_title": "Iniciar com a sessão",
       "login_detail": "Abre {name} quando o computador arranca, para estar pronto a ouvir-te.",
       "preview_note": "Isto é uma repetição, por isso nada é reiniciado.",
-      "restart_note": "A seguir, uma pequena visita mostra-te a aplicação. No final, a aplicação reinicia uma vez (cerca de dez segundos) para ativar tudo.",
-      "start": "Mostra-me a aplicação"
+      "no_restart_note": "Sem reinício necessário — vais diretamente para o teu espaço de trabalho.",
+      "restart_note": "A aplicação vai reiniciar uma vez (cerca de dez segundos) para aplicar as alterações de voz ou idioma.",
+      "start": "Começar a programar"
     },
     "tour": {
       "title": "Uma visita a {name}",
@@ -87,7 +92,7 @@
         "voice": "Preferes falar? Isto é o chat de voz. Clica na barra, diz a tua palavra de ativação ou prime o teu atalho de Chamada e depois fala. A onda mostra quem está a falar.",
         "ide": "O IDE agêntico executa agentes de programação como o Claude Code e o Codex em terminais reais, nos teus próprios projetos. Escreve-lhes diretamente ou deixa {name} orientá-los por voz.",
         "plugins": "Os plugins ligam {name} às aplicações que usas: email, calendário, notas, casa inteligente e muito mais. Cada um torna-se uma nova ferramenta, e tudo o que envia ou altera algo pede-te autorização primeiro.",
-        "wake": "A tua palavra de ativação está aqui nas Definições. Diz \"Olá {name}\" e {name} fica a ouvir. Altera a palavra, escolhe o idioma ou testa-a a qualquer momento.",
+        "wake": "Ativa aqui a deteção local e diz «Dodaios» para iniciar uma conversa. Também podes verificar o modelo e o microfone.",
         "done": "E a visita termina aqui! Fala com {name} sempre que quiseres e, se alguma vez ficares sem saber o que fazer, basta perguntar. Definições → Aplicação repete este guia."
       }
     },
@@ -116,6 +121,7 @@
     "conversation": {
       "label": "Apresentação",
       "skip_all": "Pular apresentação",
+      "open_ide": "Abrir IDE agêntico",
       "hello": "Oi, eu sou {name}. Três perguntas rápidas para eu ajudar você desde o primeiro dia. Você pode pular qualquer uma.",
       "assistant_fallback": "seu assistente",
       "ask_name": "Primeiro: como devo chamar você?",
@@ -153,7 +159,7 @@
   },
   "app_tour": {
     "replay_title": "Repetir a introdução",
-    "replay_body": "Abre novamente a janela de configuração (nome, ligações de IA, voz) e depois a visita à aplicação. Nada é reiniciado.",
+    "replay_body": "Abre novamente a janela de configuração (ligações de IA, voz opcional e visita opcional). Nada é reiniciado.",
     "replay": "Repetir"
   }
 }

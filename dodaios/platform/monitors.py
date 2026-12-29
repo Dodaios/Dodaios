@@ -17,6 +17,7 @@ rather than silently picking a wrong screen.
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -398,99 +399,80 @@ def _x11_work_area_at(x: int, y: int) -> tuple[int, int, int, int] | None:
     return fallback
 
 
-def primary_monitor_raw_dpi() -> float | None:
-    """Best-effort TRUE physical DPI (raw dots-per-inch, from EDID) of the OS
-    primary monitor — the reliable input for sizing the on-screen bar to a
-    consistent PHYSICAL size across monitors of different physical size.
+def monitor_size_and_dpi_at(x: int, y: int) -> tuple[int, int, float | None] | None:
+    """``(width, height, raw_dpi)`` of the monitor at ``(x, y)`` in physical pixels.
 
-    Deliberately the monitor's RAW physical DPI, NOT the user's display-scaling
-    (effective DPI) and NOT Tk's ``winfo_screenmm`` — the latter returns a
-    96-DPI-derived FAKE on Windows (mm mirror the resolution, so every monitor
-    looks the same size). ``None`` when it cannot be read (macOS, Wayland,
-    headless, missing/implausible EDID); the caller then keeps the
-    resolution-relative fallback. Never raises.
+    ``raw_dpi`` is the monitor's TRUE physical dots-per-inch (EDID), the input
+    that keeps the on-screen bar the same PHYSICAL size on every monitor. It is
+    deliberately NOT the user's display scaling (effective DPI) and NOT Tk's
+    ``winfo_screenmm``, which returns a 96-DPI-derived FAKE on Windows. It is
+    ``None`` when the monitor reports no physical size.
 
-    - Windows: ``GetDpiForMonitor(primary, MDT_RAW_DPI)``.
-    - Linux/X11: derived from ``xrandr``'s physical-mm report on the primary.
-    - macOS: ``None`` (the Qt bar keeps resolution sizing; macOS points already
-      normalise perceived size — see ``renderer.resolve_screen_scale``).
+    The whole result is ``None`` where no per-monitor query exists (Wayland,
+    headless, macOS — the Qt bar there is sized in points, which the OS already
+    normalises). Never raises.
     """
     try:
         if sys.platform == "win32":
-            return _win_primary_raw_dpi()
+            return _win_monitor_size_and_dpi_at(x, y)
         if sys.platform == "darwin":
             return None
         from dodaios.platform.probes import is_wayland  # noqa: PLC0415
 
         if is_wayland():
             return None
-        return _x11_primary_raw_dpi()
+        return _x11_monitor_size_and_dpi_at(x, y)
     except Exception:  # noqa: BLE001 — best-effort probe; caller keeps a fallback
         return None
 
 
-def _win_primary_raw_dpi() -> float | None:
-    """``GetDpiForMonitor(primary, MDT_RAW_DPI)`` — the monitor's true physical
-    DPI from EDID, independent of the display-scaling setting.
-
-    The primary monitor's top-left is ``(0, 0)`` by Windows convention, so
-    ``MonitorFromPoint((0,0), MONITOR_DEFAULTTOPRIMARY)`` resolves it. ``shcore``
-    (8.1+) is required; older Windows / any failure → ``None``.
+def _win_monitor_size_and_dpi_at(x: int, y: int) -> tuple[int, int, float | None] | None:
+    """``rcMonitor`` size plus ``GetDpiForMonitor(MDT_RAW_DPI)`` under ``(x, y)``.
 
     CRITICAL: ``MDT_RAW_DPI`` is DPI-AWARENESS-dependent — an UNAWARE caller sees
     the monitor's VIRTUALISED (scaled) resolution and gets a wrong raw DPI (e.g.
-    103 instead of the physical 154 on a 4K@150% panel). A thread-scoped
-    per-monitor DPI pin (restored afterwards, mirroring :func:`_win_work_area_at`)
-    forces the physical reading, matching the DPI-aware Tk thread that renders the
-    bar in physical pixels — so the result is correct no matter the caller's
-    ambient awareness.
+    103 instead of the physical 154 on a 4K@150% panel), so the query runs in a
+    per-monitor thread context.
     """
     import ctypes  # noqa: PLC0415
     from ctypes import wintypes  # noqa: PLC0415
 
-    user32 = ctypes.windll.user32
-    try:
-        shcore = ctypes.windll.shcore
-    except OSError:  # pre-8.1: no GetDpiForMonitor
-        return None
+    from dodaios.core.win32_dpi import per_monitor_dpi_context  # noqa: PLC0415
 
-    class _POINT(ctypes.Structure):
-        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+    class _MONITORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD),
+        ]
 
-    _MONITOR_DEFAULTTOPRIMARY = 0x00000001
+    _MONITOR_DEFAULTTONEAREST = 0x00000002
     _MDT_RAW_DPI = 2
 
-    set_ctx = None
-    prev = None
-    try:
-        set_ctx = user32.SetThreadDpiAwarenessContext
-        set_ctx.restype = ctypes.c_void_p
-        set_ctx.argtypes = [ctypes.c_void_p]
-        for context in (-4, -3):  # PER_MONITOR_AWARE_V2, then V1 (1607)
-            prev = set_ctx(ctypes.c_void_p(context))
-            if prev is not None:
-                break
-    except (OSError, AttributeError):  # pre-1607: read unpinned (best-effort)
-        set_ctx = None
-    try:
-        # HMONITOR is pointer-sized: set restype so ctypes doesn't truncate it
-        # on Win64, then re-wrap when passing it on (mirrors _win_work_area_at).
-        user32.MonitorFromPoint.restype = wintypes.HMONITOR
-        hmon = user32.MonitorFromPoint(_POINT(0, 0), _MONITOR_DEFAULTTOPRIMARY)
+    # Own library handle: argument types set on the shared ``ctypes.windll``
+    # would leak into every other caller in the process.
+    user32 = ctypes.WinDLL("user32")
+    user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+    user32.MonitorFromPoint.restype = wintypes.HMONITOR
+    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
+    with per_monitor_dpi_context():
+        hmon = user32.MonitorFromPoint(
+            wintypes.POINT(int(x), int(y)), _MONITOR_DEFAULTTONEAREST
+        )
+        info = _MONITORINFO()
+        info.cbSize = ctypes.sizeof(_MONITORINFO)
+        if not user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+            return None
         dpi_x = ctypes.c_uint()
         dpi_y = ctypes.c_uint()
-        hr = shcore.GetDpiForMonitor(
-            wintypes.HMONITOR(hmon), _MDT_RAW_DPI, ctypes.byref(dpi_x), ctypes.byref(dpi_y)
-        )
-    finally:
-        if set_ctx is not None and prev is not None:
-            try:
-                set_ctx(ctypes.c_void_p(prev))
-            except Exception:  # noqa: BLE001,S110 — best-effort DPI-context restore
-                pass
-    if hr != 0 or dpi_x.value <= 0:
-        return None
-    return float(dpi_x.value)
+        try:
+            hr = ctypes.windll.shcore.GetDpiForMonitor(
+                wintypes.HMONITOR(hmon), _MDT_RAW_DPI, ctypes.byref(dpi_x), ctypes.byref(dpi_y)
+            )
+        except (OSError, AttributeError):  # pre-8.1: no GetDpiForMonitor
+            hr = -1
+    rc = info.rcMonitor
+    raw_dpi = float(dpi_x.value) if hr == 0 and dpi_x.value > 0 else None
+    return (int(rc.right - rc.left), int(rc.bottom - rc.top), raw_dpi)
 
 
 def _dpi_from_xrandr_line(line: str) -> float | None:
@@ -501,8 +483,6 @@ def _dpi_from_xrandr_line(line: str) -> float | None:
     ``None`` when either is missing or implausible (0mm is common on virtual /
     unknown outputs).
     """
-    import re  # noqa: PLC0415
-
     px_w: int | None = None
     for tok in line.split():
         if "x" in tok and "+" in tok:
@@ -520,11 +500,11 @@ def _dpi_from_xrandr_line(line: str) -> float | None:
     return 25.4 * px_w / mm_w
 
 
-def _x11_primary_raw_dpi() -> float | None:
-    """Raw DPI of the primary ``xrandr`` output from its physical-mm report.
+def _x11_monitor_size_and_dpi_at(x: int, y: int) -> tuple[int, int, float | None] | None:
+    """Size and raw DPI of the ``xrandr`` output under ``(x, y)``.
 
-    Prefers the ``connected primary`` line, falling back to the first
-    ``connected`` line. ``None`` when ``xrandr`` is missing or reports no size.
+    Falls back to the first active output when none contains the point, like
+    :func:`_x11_work_area_at`. ``None`` when ``xrandr`` is missing.
     """
     from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS  # noqa: PLC0415
 
@@ -537,13 +517,17 @@ def _x11_primary_raw_dpi() -> float | None:
         ).stdout
     except Exception:  # noqa: BLE001 — xrandr missing / no display
         return None
-    connected = [ln for ln in out.splitlines() if " connected " in ln]
-    line = next((ln for ln in connected if " connected primary " in ln), None)
-    if line is None:
-        line = connected[0] if connected else None
-    if line is None:
-        return None
-    return _dpi_from_xrandr_line(line)
+    fallback: tuple[int, int, float | None] | None = None
+    for line in out.splitlines():
+        geometry = re.search(r" connected .*?(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", line)
+        if geometry is None:
+            continue
+        width, height, left, top = (int(v) for v in geometry.groups())
+        found = (width, height, _dpi_from_xrandr_line(line))
+        if left <= x < left + width and top <= y < top + height:
+            return found
+        fallback = fallback or found
+    return fallback
 
 
 def native_primary_origin() -> tuple[int, int] | None:

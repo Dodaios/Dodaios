@@ -14,6 +14,7 @@ import os
 import re
 import sqlite3
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -146,29 +147,60 @@ def _agy_unwrap_args(raw: Any) -> dict[str, Any]:
     return {str(k): _agy_unwrap_arg(v) for k, v in raw.items()}
 
 
+def _agy_call_id(row: dict[str, Any]) -> str:
+    return str(row.get("tool_call_id") or row.get("toolCallId") or row.get("call_id") or "")
+
+
+def _agy_launch(call: dict[str, Any], stamp: int) -> tuple[str, dict[str, Any] | None]:
+    call_id = _agy_call_id(call) or str(call.get("id") or "")
+    if not is_spawn_tool(str(call.get("name") or "")):
+        return call_id, None
+    meta = extract_spawn_meta(_agy_unwrap_args(call.get("args")))
+    meta["started_ms"] = stamp
+    return call_id, meta
+
+
+def _agy_receipt(
+    row: dict[str, Any],
+    pending: list[tuple[str, dict[str, Any] | None]],
+) -> tuple[str, dict[str, Any] | None]:
+    # Only an actual spawn can authorize a child. In particular a command
+    # printing a receipt must not attach an unrelated conversation. Older
+    # unnumbered logs pair one response with each tool in emission order.
+    if not pending:
+        return "", None
+    key = _agy_call_id(row)
+    index = next((i for i, (cid, _) in enumerate(pending) if cid == key), None) if key else 0
+    if index is None:
+        return "", None
+    _, meta = pending.pop(index)
+    if meta is None:
+        return "", None
+    valid, child = parse_launch_receipt(str(row.get("content") or ""))
+    if not valid or not _SAFE_ID.fullmatch(child):
+        return "", None
+    return child, meta
+
+
 def _agy_parent_spawns(
-    path: Path,
+    rows: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, tuple[int, str]]]:
     """Read spawned sub-agents and their reply messages from a parent agy transcript."""
-    pending: list[dict[str, Any]] = []
+    pending: list[tuple[str, dict[str, Any] | None]] = []
     spawns: list[dict[str, Any]] = []
     seen_children: set[str] = set()
     replies: dict[str, tuple[int, str]] = {}
-    for obj in _read_jsonl(path):
+    for obj in rows:
         kind = str(obj.get("type") or "")
         stamp = _iso_ms(obj.get("created_at"))
         if kind == "PLANNER_RESPONSE":
             for call in obj.get("tool_calls") or ():
-                if not isinstance(call, dict) or not is_spawn_tool(str(call.get("name") or "")):
-                    continue
-                meta = extract_spawn_meta(_agy_unwrap_args(call.get("args")))
-                meta["started_ms"] = stamp
-                pending.append(meta)
+                if isinstance(call, dict):
+                    pending.append(_agy_launch(call, stamp))
         elif kind == "GENERIC":
-            is_receipt, child_id = parse_launch_receipt(str(obj.get("content") or ""))
-            if is_receipt and child_id and child_id not in seen_children:
+            child_id, meta = _agy_receipt(obj, pending)
+            if meta is not None and child_id not in seen_children:
                 seen_children.add(child_id)
-                meta = pending.pop(0) if pending else {}
                 meta["thread_id"] = child_id
                 meta["started_ms"] = meta.get("started_ms") or stamp
                 spawns.append(meta)
@@ -227,14 +259,24 @@ def _agy_planner_events(
     return events, model, text
 
 
+def _agy_initial_prompt(kind: str, row: dict[str, Any]) -> str:
+    if kind != "USER_INPUT":
+        return ""
+    content = row.get("content")
+    return content.strip() if isinstance(content, str) else ""
+
+
 def _agy_child_events(
     rows: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], str, str, int, int, str]:
-    """Fold a child agy transcript into events + ``(model, last_text, start, end, status)``."""
+    *,
+    include_events: bool = True,
+) -> tuple[list[dict[str, Any]], str, str, int, int, str, str]:
+    """Fold a child agy transcript into events and ``(model, text, start, end, status, prompt)``."""
     events: list[dict[str, Any]] = []
     pending_calls: list[str] = []
     model = ""
     last_text = ""
+    prompt = ""
     started_ms = 0
     updated_ms = 0
     last_step: dict[str, Any] = {}
@@ -246,8 +288,14 @@ def _agy_child_events(
             started_ms = stamp if not started_ms else min(started_ms, stamp)
             updated_ms = max(updated_ms, stamp)
         if idx == 0 and kind in {"SYSTEM_MESSAGE", "USER_INPUT"}:
+            prompt = prompt or _agy_initial_prompt(kind, row)
             continue
         last_step = row
+        if not include_events:
+            if kind == "PLANNER_RESPONSE":
+                model = str(row.get("model") or model)
+                last_text = str(row.get("content") or "").strip() or last_text
+            continue
         if kind == "PLANNER_RESPONSE":
             evs, row_model, row_text = _agy_planner_events(row, idx, stamp, pending_calls)
             events.extend(evs)
@@ -270,7 +318,7 @@ def _agy_child_events(
                     stamp,
                 )
             )
-    return events, model, last_text, started_ms, updated_ms, _agy_step_status(last_step)
+    return events, model, last_text, started_ms, updated_ms, _agy_step_status(last_step), prompt
 
 
 def _agy_step_status(last_step: dict[str, Any]) -> str:
@@ -290,61 +338,120 @@ def _agy_step_status(last_step: dict[str, Any]) -> str:
     return "running"
 
 
+@lru_cache(maxsize=128)
+def _agy_index(
+    path: Path,
+    version: tuple[int, int, int, int],
+) -> tuple[list[dict[str, Any]], dict[str, tuple[int, str]], tuple[str, str, int, int, str, str]]:
+    """One bounded metadata entry per snapshot. Never retain raw history or tool results."""
+    rows = _read_jsonl(path)
+    spawns, replies = _agy_parent_spawns(rows)
+    _, model, last_text, started, updated, status, prompt = _agy_child_events(
+        rows, include_events=False
+    )
+    return spawns, replies, (model, last_text, started, updated, status, prompt)
+
+
+def _agy_snapshot(
+    path: Path | None,
+) -> tuple[list[dict[str, Any]], dict[str, tuple[int, str]], tuple[str, str, int, int, str, str]]:
+    if path:
+        try:
+            stat = path.stat()
+        except OSError as exc:
+            log.debug("Session snapshot unavailable: %s", type(exc).__name__)
+        else:
+            return _agy_index(path, (stat.st_ino, stat.st_ctime_ns, stat.st_size, stat.st_mtime_ns))
+    return [], {}, ("", "", 0, 0, "running", "")
+
+
+def _agy_child(
+    child_path: Path | None,
+    parent_id: str,
+    child_id: str,
+    info: dict[str, Any],
+    reply: tuple[int, str] | None,
+    *,
+    include_events: bool,
+) -> DiscoveredSubagent:
+    from dodaios.agent_chat.subagent_transcripts import DiscoveredSubagent
+
+    if include_events and child_path:
+        events, model, last_text, started_ms, updated_ms, status, child_prompt = _agy_child_events(
+            _read_jsonl(child_path)
+        )
+    else:
+        _, _, (model, last_text, started_ms, updated_ms, status, child_prompt) = _agy_snapshot(
+            child_path
+        )
+        events = []
+    summary = last_text
+    if reply is not None and reply[0] >= updated_ms:
+        status = "done"
+        updated_ms = reply[0]
+        summary = reply[1] or last_text
+    return DiscoveredSubagent(
+        thread_id=child_id,
+        parent_thread_id=parent_id,
+        nickname=str(info.get("description") or ""),
+        role=str(info.get("agent_type") or ""),
+        prompt=str(info.get("prompt") or "") or child_prompt,
+        model=model or str(info.get("model") or ""),
+        runner="agy-cli",
+        started_ms=started_ms or int(info.get("started_ms") or 0),
+        updated_ms=updated_ms or int(info.get("started_ms") or 0),
+        status=status,
+        summary=summary,
+        events=events,
+    )
+
+
 def agy_subagents(
     parent_conversation_id: str,
     *,
     roots: list[Path] | None = None,
+    include_events: bool = True,
+    thread_id: str | None = None,
 ) -> list[DiscoveredSubagent]:
-    """Every Antigravity sub-agent spawned under ``parent_conversation_id``, nested included."""
-    from dodaios.agent_chat.subagent_transcripts import DiscoveredSubagent
-
+    """Every Antigravity sub-agent spawned under the conversation, nested included."""
     if not _SAFE_ID.match(parent_conversation_id or ""):
         return []
     search_roots = roots if roots is not None else agy_roots()
     out: list[DiscoveredSubagent] = []
     visited: set[str] = {parent_conversation_id}
 
-    def walk(parent_id: str, depth: int) -> None:
-        if depth > _MAX_DEPTH:
+    def walk(parent_id: str, parent_path: Path | None, depth: int) -> None:
+        if depth > _MAX_DEPTH or not parent_path:
             return
-        parent_path = _agy_transcript_path(search_roots, parent_id)
-        if parent_path is None:
-            return
-        spawns, replies = _agy_parent_spawns(parent_path)
+        spawns, replies, _ = _agy_snapshot(parent_path)
+        if thread_id:
+            spawns = sorted(spawns, key=lambda row: row.get("thread_id") != thread_id)
         for info in spawns:
             child_id = str(info.get("thread_id") or "")
             if not child_id or child_id in visited:
                 continue
             visited.add(child_id)
             child_path = _agy_transcript_path(search_roots, child_id)
-            rows = _read_jsonl(child_path) if child_path else []
-            events, model, last_text, started_ms, updated_ms, status = _agy_child_events(rows)
-            reply = replies.get(child_id)
-            if reply is not None:
-                status = "done"
-                updated_ms = max(updated_ms, reply[0])
-                summary = reply[1] or last_text
-            else:
-                summary = last_text
+            if thread_id and child_id != thread_id:
+                walk(child_id, child_path, depth + 1)
+                if out:
+                    return
+                continue
             out.append(
-                DiscoveredSubagent(
-                    thread_id=child_id,
-                    parent_thread_id=parent_id,
-                    nickname=str(info.get("description") or ""),
-                    role=str(info.get("agent_type") or ""),
-                    prompt=str(info.get("prompt") or ""),
-                    model=model or str(info.get("model") or ""),
-                    runner="agy-cli",
-                    started_ms=started_ms or int(info.get("started_ms") or 0),
-                    updated_ms=updated_ms or int(info.get("started_ms") or 0),
-                    status=status,
-                    summary=summary,
-                    events=events,
+                _agy_child(
+                    child_path,
+                    parent_id,
+                    child_id,
+                    info,
+                    replies.get(child_id),
+                    include_events=include_events,
                 )
             )
-            walk(child_id, depth + 1)
+            if thread_id:
+                return
+            walk(child_id, child_path, depth + 1)
 
-    walk(parent_conversation_id, 0)
+    walk(parent_conversation_id, _agy_transcript_path(search_roots, parent_conversation_id), 0)
     return out
 
 
@@ -473,7 +580,38 @@ def _opencode_message_meta(
     return msg_roles, role, model, last_assistant
 
 
-def _read_opencode_child(con: sqlite3.Connection, row: tuple[Any, ...]) -> DiscoveredSubagent:
+def _opencode_parts(
+    con: sqlite3.Connection,
+    sid: str,
+    include_events: bool,
+) -> sqlite3.Cursor:
+    if not include_events:
+        # Keep binary attachments and command output out of the result set.
+        # Rows being written can be malformed, as on the detail path.
+        try:
+            return con.execute(
+                "SELECT id, message_id, time_created, CASE WHEN json_valid(data) THEN "
+                "json_object('type', json_extract(data, '$.type'), "
+                "'text', CASE WHEN json_extract(data, '$.type') = 'text' "
+                "THEN json_extract(data, '$.text') END, "
+                "'state', json_object('status', json_extract(data, '$.state.status'))) END "
+                "FROM part WHERE session_id = ? ORDER BY time_created ASC",
+                (sid,),
+            )
+        except sqlite3.OperationalError as exc:
+            if "no such function" not in str(exc):
+                raise
+            log.debug("SQLite JSON functions unavailable, using the ordinary part reader")
+    return con.execute(
+        "SELECT id, message_id, time_created, data FROM part "
+        "WHERE session_id = ? ORDER BY time_created ASC",
+        (sid,),
+    )
+
+
+def _read_opencode_child(
+    con: sqlite3.Connection, row: tuple[Any, ...], *, include_events: bool
+) -> DiscoveredSubagent:
     from dodaios.agent_chat.subagent_transcripts import DiscoveredSubagent
 
     sid, parent_id, title, created, updated, agent_col, model_col = row
@@ -484,11 +622,7 @@ def _read_opencode_child(con: sqlite3.Connection, row: tuple[Any, ...]) -> Disco
     prompt = ""
     last_text = ""
     has_running = False
-    for pid, mid, pcreated, raw in con.execute(
-        "SELECT id, message_id, time_created, data FROM part "
-        "WHERE session_id = ? ORDER BY time_created ASC",
-        (sid,),
-    ):
+    for pid, mid, pcreated, raw in _opencode_parts(con, sid, include_events):
         try:
             pdata = json.loads(raw) if isinstance(raw, str) else {}
         except ValueError:  # malformed part JSON is skipped
@@ -496,10 +630,19 @@ def _read_opencode_child(con: sqlite3.Connection, row: tuple[Any, ...]) -> Disco
         if not isinstance(pdata, dict):
             continue
         mrole = msg_roles.get(str(mid), "assistant")
+        if mrole == "user":
+            if not prompt and pdata.get("type") == "text":
+                prompt = str(pdata.get("text") or "").strip()
+            continue
+        if not include_events:
+            if pdata.get("type") == "text":
+                last_text = str(pdata.get("text") or "").strip() or last_text
+            if pdata.get("type") == "tool":
+                state = _as_dict(pdata.get("state"))
+                has_running |= state.get("status") in ("pending", "running")
+            continue
         evs, txt, running = _opencode_part_events(str(pid), mrole, _iso_ms(pcreated), pdata)
-        if mrole == "user" and txt and not prompt:
-            prompt = txt
-        elif txt:
+        if txt:
             last_text = txt
         has_running = has_running or running
         events.extend(evs)
@@ -534,6 +677,8 @@ def opencode_subagents(
     parent_session_id: str,
     *,
     db_path: Path | None = None,
+    include_events: bool = True,
+    thread_id: str | None = None,
 ) -> list[DiscoveredSubagent]:
     """Every OpenCode sub-agent session under ``parent_session_id``, nested included."""
     if not _SAFE_ID.match(parent_session_id or ""):
@@ -568,8 +713,12 @@ def opencode_subagents(
             if not cid or cid in visited:
                 continue
             visited.add(cid)
-            out.append(_read_opencode_child(con, row))
-            walk(cid, depth + 1)
+            if not thread_id or cid == thread_id:
+                out.append(_read_opencode_child(con, row, include_events=include_events))
+            if not thread_id or not out:
+                walk(cid, depth + 1)
+            if thread_id and out:
+                return
 
     try:
         walk(parent_session_id, 0)
@@ -650,15 +799,20 @@ def _grok_assistant_events(row: dict[str, Any], index: int) -> tuple[list[dict[s
     return events, cleaned
 
 
-def _grok_history_events(path: Path) -> tuple[list[dict[str, Any]], str]:
+def _grok_history_events(
+    path: Path,
+    started_ms: int,
+) -> tuple[list[dict[str, Any]], str]:
     """Fold a Grok sub-agent's ``chat_history.jsonl`` into agent-chat events."""
     events: list[dict[str, Any]] = []
     last_text = ""
     for index, row in enumerate(_read_jsonl(path)):
+        # Reads of the same recording must produce the same event times.
+        stamp = _iso_ms(row.get("timestamp") or row.get("created_at")) or started_ms
         rtype = str(row.get("type") or row.get("role") or "")
         if rtype == "assistant":
             evs, text = _grok_assistant_events(row, index)
-            events.extend(evs)
+            events.extend(_stamp_event(event, stamp) for event in evs)
             last_text = text or last_text
         elif rtype == "tool":
             call_id = str(row.get("tool_call_id") or row.get("call_id") or "")
@@ -679,6 +833,7 @@ def _grok_history_events(path: Path) -> tuple[list[dict[str, Any]], str]:
                     },
                 )
             )
+            _stamp_event(events[-1], stamp)
     return events, last_text
 
 
@@ -696,7 +851,13 @@ def _find_grok_session_dir(homes: list[Path], session_id: str) -> Path | None:
 
 
 def _read_grok_subagent(
-    entry: Path, parent_dir: Path, parent_id: str, child_id: str, meta: dict[str, Any]
+    entry: Path,
+    parent_dir: Path,
+    parent_id: str,
+    child_id: str,
+    meta: dict[str, Any],
+    *,
+    include_events: bool,
 ) -> DiscoveredSubagent:
     from dodaios.agent_chat.subagent_transcripts import DiscoveredSubagent
 
@@ -704,20 +865,24 @@ def _read_grok_subagent(
     output_data = _read_json_dict(output_file) if output_file.is_file() else {}
     child_dir = parent_dir.parent / child_id
     summary_data = _read_json_dict(child_dir / "summary.json") if child_dir.is_dir() else {}
+    started_ms = _iso_ms(summary_data.get("created_at")) or int(entry.stat().st_mtime * 1000)
+    updated_ms = _iso_ms(summary_data.get("updated_at")) or started_ms
     history = child_dir / "chat_history.jsonl"
-    events, last_text = _grok_history_events(history) if history.is_file() else ([], "")
+    events, last_text = (
+        _grok_history_events(history, started_ms)
+        if include_events and history.is_file()
+        else ([], "")
+    )
     status = (
         ("failed" if output_data.get("error") else "done") if output_file.is_file() else "running"
     )
     summary = str(output_data.get("output") or output_data.get("error") or last_text)
-    started_ms = _iso_ms(summary_data.get("created_at")) or int(entry.stat().st_mtime * 1000)
-    updated_ms = _iso_ms(summary_data.get("updated_at")) or started_ms
     return DiscoveredSubagent(
         thread_id=child_id,
         parent_thread_id=parent_id,
         nickname=str(meta.get("description") or summary_data.get("session_summary") or ""),
         role=str(meta.get("subagent_type") or ""),
-        prompt=str(meta.get("prompt") or ""),
+        prompt=str(extract_spawn_meta(meta)["prompt"]),
         model=str(summary_data.get("current_model_id") or ""),
         runner="grok-cli",
         started_ms=started_ms,
@@ -732,6 +897,8 @@ def grok_subagents(
     parent_session_id: str,
     *,
     homes: list[Path] | None = None,
+    include_events: bool = True,
+    thread_id: str | None = None,
 ) -> list[DiscoveredSubagent]:
     """Every Grok Build sub-agent under ``parent_session_id``, nested included."""
     if not _SAFE_ID.match(parent_session_id or ""):
@@ -754,11 +921,19 @@ def grok_subagents(
             child_id = str(
                 meta.get("child_session_id") or meta.get("subagent_id") or entry.name
             ).strip()
-            if not child_id or child_id in visited:
+            if not _SAFE_ID.fullmatch(child_id) or child_id in visited:
                 continue
             visited.add(child_id)
-            out.append(_read_grok_subagent(entry, parent_dir, parent_id, child_id, meta))
-            walk(child_id, depth + 1)
+            if not thread_id or child_id == thread_id:
+                out.append(
+                    _read_grok_subagent(
+                        entry, parent_dir, parent_id, child_id, meta, include_events=include_events
+                    )
+                )
+            if not thread_id or not out:
+                walk(child_id, depth + 1)
+            if thread_id and out:
+                return
 
     walk(parent_session_id, 0)
     return out

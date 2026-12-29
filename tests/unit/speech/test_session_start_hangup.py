@@ -53,7 +53,7 @@ async def test_close_during_session_started_dispatch_closes_preopened_capture(
     """
     mic = _PreopenedMic()
     monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", lambda **_kwargs: mic)
-    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None)
     pipeline._activation_allowed = lambda: True  # type: ignore[method-assign]
 
     ack_calls: list[bool] = []

@@ -95,7 +95,7 @@ stays in the conversation in the app.
 
 The two keys are stored in the Credential Manager (`slack_bot_token`,
 `slack_app_token`; `SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` in the environment
-for a headless server), never in `jarvis.toml`. Every Web API call sends a key
+for a headless server), never in `dodaios.toml`. Every Web API call sends a key
 in the `Authorization` header, never in a URL. The log filter masks Slack key
 shapes (`xoxb-`, `xapp-`, ...) and the Socket Mode link's ticket, and the
 channel strips both keys from every error text it keeps. Files of a message

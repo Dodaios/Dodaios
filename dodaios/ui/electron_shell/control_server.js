@@ -62,14 +62,14 @@ function sendJson(res, status, payload) {
 function createControlServer({ token, handlers }) {
   const server = http.createServer(async (req, res) => {
     const provided = req.headers["x-dodaios-shell-token"];
-    if (!constantTimeMatch(token, Array.isArray(provided) ? provided[0] : provided)) {
+    if (Array.isArray(provided) || !constantTimeMatch(token, provided)) {
       sendJson(res, 401, { ok: false, reason: "unauthorized" });
       return;
     }
     const url = new URL(req.url || "/", "http://127.0.0.1");
     const routeKey = `${req.method || "GET"} ${url.pathname}`;
-    const handler = handlers[routeKey];
-    if (!handler) {
+    const handler = Object.hasOwn(handlers, routeKey) ? handlers[routeKey] : null;
+    if (typeof handler !== "function") {
       sendJson(res, 404, { ok: false, reason: "not_found", route: routeKey });
       return;
     }
@@ -84,6 +84,9 @@ function createControlServer({ token, handlers }) {
       });
     }
   });
+
+  server.keepAliveTimeout = 60_000;
+  server.headersTimeout = 65_000;
 
   return {
     listen() {
@@ -102,7 +105,14 @@ function createControlServer({ token, handlers }) {
     },
     close() {
       return new Promise((resolve) => {
+        // Drop idle keep-alive sockets immediately so shutdown never stalls.
+        if (typeof server.closeIdleConnections === "function") {
+          server.closeIdleConnections();
+        }
         server.close(() => resolve());
+        if (typeof server.closeAllConnections === "function") {
+          server.closeAllConnections();
+        }
       });
     },
   };

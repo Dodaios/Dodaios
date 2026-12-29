@@ -52,6 +52,7 @@ export interface AgentRowStatus {
 
 export interface AgentStatus {
   brain_primary: string;
+  sub_model_override?: string | null;
   mapping: AgentRowStatus[];
 }
 
@@ -88,8 +89,9 @@ export function subscriptionAccount(status: SubscriptionStatus | null | undefine
   return [email, showPlan ? plan : null].filter(Boolean).join(" · ") || null;
 }
 
-/** A subscription was signed in or out: every list of usable models reloads. */
-export const SUBSCRIPTION_CHANGED = "jarvis:subscription-changed";
+import { SUBSCRIPTION_CHANGED } from "@/lib/subscriptionEvents";
+
+export { SUBSCRIPTION_CHANGED };
 
 const REFRESH_EVENTS = [
   SUBSCRIPTION_CHANGED,

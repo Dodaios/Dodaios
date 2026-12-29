@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState, type MutableRefObject } from "react";
 
 import { cn } from "@/lib/utils";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import {
   BAR_MIN_H,
   LIVE_BAR_SPAN,
@@ -181,8 +182,14 @@ function VoiceWaveformImpl({
     let painted = last;
     let carryMs = 0;
     let sweepPhase = 0;
+    const heightsBuf = new Array<number>(count).fill(BAR_MIN_H);
+    const opacitiesBuf = new Array<number>(count).fill(1);
 
     const frame = (now: number) => {
+      if (isWindowPaused() || document.hidden) {
+        raf = 0;
+        return;
+      }
       raf = requestAnimationFrame(frame);
       const dt = Math.min((now - last) / 1000, MAX_FRAME_S);
       last = now;
@@ -196,20 +203,19 @@ function VoiceWaveformImpl({
         // voice) and drops the decoration: no scrolling and no sweep.
         if (now - painted < REDUCED_PAINT_MS) return;
         painted = now;
-        paint(new Array<number>(count).fill(barHeight(measured ? level.current : 0.2)));
+        heightsBuf.fill(barHeight(measured ? level.current : 0.2));
+        paint(heightsBuf);
         return;
       }
 
       if (!measured) {
         sweepPhase = sweepPeriod > 0 ? (sweepPhase + dt / sweepPeriod) % 1 : 0;
-        const heights: number[] = [];
-        const opacities: number[] = [];
         for (let i = 0; i < count; i += 1) {
           const gain = sweepGain(i, count, sweepPhase);
-          heights.push(barHeight(0.12 + 0.58 * gain));
-          opacities.push(0.35 + 0.65 * gain);
+          heightsBuf[i] = barHeight(0.12 + 0.58 * gain);
+          opacitiesBuf[i] = 0.35 + 0.65 * gain;
         }
-        paint(heights, opacities);
+        paint(heightsBuf, opacitiesBuf);
         return;
       }
 
@@ -222,20 +228,38 @@ function VoiceWaveformImpl({
         head.current = (head.current + 1) % count;
       }
 
-      const heights: number[] = [];
       for (let i = 0; i < count; i += 1) {
-        heights.push(barHeight(ringValue(history.current, head.current, i)));
+        heightsBuf[i] = barHeight(ringValue(history.current, head.current, i));
       }
       // The newest column tracks the live level between advances, so the onset
       // of a word shows up on the frame its sample arrives instead of waiting
       // out the rest of the column.
       const newest = barHeight(level.current);
-      if (newest > (heights[count - 1] ?? 0)) heights[count - 1] = newest;
-      paint(heights);
+      if (newest > (heightsBuf[count - 1] ?? 0)) heightsBuf[count - 1] = newest;
+      paint(heightsBuf);
     };
 
-    raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
+    const startLoop = () => {
+      if (!raf && !isWindowPaused() && !document.hidden) {
+        last = performance.now();
+        raf = requestAnimationFrame(frame);
+      }
+    };
+    startLoop();
+    const unsubActivity = subscribeWindowActivity(() => {
+      if (isWindowPaused() || document.hidden) {
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+      } else {
+        startLoop();
+      }
+    });
+    return () => {
+      unsubActivity();
+      if (raf) cancelAnimationFrame(raf);
+    };
   }, [count, levelRef, phase, reduced]);
 
   const tone = PHASE_TONE[phase];

@@ -93,16 +93,24 @@ class CredentialsMixin(_HostBase):
         asker: str = "",
         timeout_s: float = CREDENTIAL_TIMEOUT_S,
         renew: bool = False,
+        turn_id: str | None = None,
     ) -> str:
         """Show a secure credential field in the running turn; returns its request id.
 
         ``save`` receives the pasted value and is its only destination. Raises
-        ``RuntimeError`` without a running turn and ``TooManyCredentialRequests``
-        once the turn used its cards. ``renew`` shows a field an earlier turn
-        left open again in this one.
+        ``RuntimeError`` without a running turn (unless ``turn_id`` is explicitly
+        supplied for a voice-call card) and ``TooManyCredentialRequests`` once
+        the turn used its cards. ``renew`` shows a field an earlier turn left
+        open again in this one.
         """
         return await self._credentials.open(
-            session_id, spec, save, asker=asker, timeout_s=timeout_s, renew=renew
+            session_id,
+            spec,
+            save,
+            asker=asker,
+            timeout_s=timeout_s,
+            renew=renew,
+            turn_id=turn_id,
         )
 
     async def wait_credential_request(
@@ -130,7 +138,14 @@ class CredentialsMixin(_HostBase):
 
     def _continue_after_connect(self, session_id: str, request_id: str) -> None:
         """A Connect card that just reported its connection continues its request."""
+        import asyncio
+
         from dodaios.agent_chat.credential_requests import CLI, PLUGIN
+        from dodaios.agent_chat.voice_chat_cards import (
+            notify_voice_connected,
+            voice_connect_call_id,
+            voice_connect_request_text,
+        )
 
         try:
             spec = self._credentials.spec(session_id, request_id)
@@ -139,12 +154,33 @@ class CredentialsMixin(_HostBase):
             return
         if spec.kind not in (PLUGIN, CLI):
             return
+        voice_call_id = voice_connect_call_id(session_id, request_id)
+        voice_request = voice_connect_request_text(session_id, request_id)
+        if voice_call_id:
+            async def _notify_or_resume() -> None:
+                announced = await notify_voice_connected(session_id, request_id, spec.label)
+                if announced:
+                    return
+                self._schedule_connect_resume(
+                    session_id, turn_id, spec.label, request_override=voice_request
+                )
+
+            task = asyncio.ensure_future(_notify_or_resume())
+            tasks: set[asyncio.Task[None]] = self.__dict__.setdefault("_voice_connect_tasks", set())
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+            return
+        self._schedule_connect_resume(session_id, turn_id, spec.label)
+
+    def _schedule_connect_resume(
+        self, session_id: str, turn_id: str, label: str, *, request_override: str = ""
+    ) -> None:
         resume = getattr(self, "_connect_resume", None)
         if resume is None:
             from dodaios.agent_chat.connect_resume import ConnectResume
 
             resume = self._connect_resume = ConnectResume(self)
-        resume.connected(session_id, turn_id, spec.label)
+        resume.connected(session_id, turn_id, label, request_override=request_override)
 
     async def decline_credential(self, session_id: str, request_id: str) -> bool:
         if self.store.get_session(session_id) is None:

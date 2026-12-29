@@ -1,0 +1,88 @@
+/* A shared surface for composer suggestions, chat commands and the Add picker. */
+.composer-menu {
+  --menu-surface: hsl(var(--popover));
+  --menu-highlight: hsl(var(--surface-raised));
+  border: 1px solid color-mix(in srgb, hsl(var(--foreground)) 16%, transparent);
+  border-radius: 20px;
+  background: var(--menu-surface);
+  color: hsl(var(--foreground));
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+}
+.dark .composer-menu {
+  --menu-surface: color-mix(in srgb, hsl(var(--popover)) 94%, hsl(var(--foreground)));
+  --menu-highlight: color-mix(in srgb, var(--menu-surface) 89%, hsl(var(--foreground)));
+}
+.composer-menu-list {
+  padding: 8px;
+  scroll-padding-block: 8px;
+}
+.composer-menu-heading {
+  padding: 4px 8px 5px;
+  font-weight: 400;
+  color: hsl(var(--muted-foreground));
+}
+.composer-menu-group + .composer-menu-group {
+  margin-top: 10px;
+}
+.composer-menu-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 7px 9px;
+  border-radius: 11px;
+  cursor: pointer;
+  text-align: left;
+  font-weight: 400;
+}
+.composer-menu-row[aria-selected="true"],
+.composer-menu-row[aria-pressed="true"],
+.composer-menu-row:focus-visible,
+button.composer-menu-row:not([role="option"]):enabled:hover {
+  background: var(--menu-highlight);
+}
+.composer-menu-row:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
+}
+.composer-menu-row:is([aria-disabled="true"], :disabled) {
+  opacity: 0.6;
+  cursor: default;
+}
+.composer-menu-icon {
+  display: inline-flex;
+  flex: 0 0 20px;
+  justify-content: center;
+  align-items: center;
+  margin-right: 2px;
+}
+.composer-menu-name,
+.composer-menu-hint {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.composer-menu-name {
+  flex: 0 0 auto;
+  max-width: min(62%, 26rem);
+}
+.composer-menu-name:last-child {
+  flex-shrink: 1;
+  max-width: 100%;
+}
+.composer-menu-hint {
+  min-width: 0;
+  color: hsl(var(--muted-foreground));
+}
+@media (pointer: coarse) {
+  .composer-menu-row { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .composer-menu-row:is([aria-selected="true"], [aria-pressed="true"]) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

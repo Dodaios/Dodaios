@@ -193,7 +193,11 @@ def test_what_the_owner_made_is_not_decided_by_measurement(world: World) -> None
 # --------------------------------------------------------------------- stack
 
 
-def test_the_stack_lists_what_was_learned_in_the_order_it_went_in(world: World) -> None:
+def test_the_stack_lists_what_was_learned_in_the_order_it_went_in(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Admission and proposal order differ, even on a clock with coarse resolution.
+    monkeypatch.setattr("dodaios.self_change.store._now", lambda: 1_800_000_000_000)
     a, b = world.candidate(4), world.candidate(8, "recall.fetch_factor")
     c = world.candidate(2, "lessons.recall_limit")
     world.registry.admit(b.id, better("fp_0"), live="fp_0")

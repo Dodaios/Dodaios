@@ -3,6 +3,7 @@ impact selection, conflict resolution, release cut)."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
@@ -121,6 +122,8 @@ def test_unrelated_python_change_leaves_the_updater_lane_off():
         "tests/unit/ci/test_macos_desktop_permission_step.py",
         "tests/unit/ui/web/test_permissions_routes.py",
         "tests/unit/trigger/test_quartz_backend.py",
+        "dodaios/plugins/wake/macos_output.py",
+        "tests/unit/plugins/wake/test_macos_output.py",
         # The windows spelling of a path must classify the same way.
         "dodaios\\core\\macos_privacy_strings.py",
     ],
@@ -148,12 +151,16 @@ def test_unrelated_paths_leave_the_macos_lane_off(path):
 
 def test_the_macos_lane_gate_names_the_new_paths_it_adds_to_the_prefix_tables():
     """Guard the data, not just the outcome: a refactor must not drop an entry."""
-    assert {"packaging/dodaios.spec", "dodaios/core/macos_privacy_strings.py"} <= classify_changes._MACOS_FILES
+    assert {
+        "packaging/dodaios.spec",
+        "dodaios/core/macos_privacy_strings.py",
+    } <= classify_changes._MACOS_FILES
     assert "dodaios/ui/web/permissions_routes.py" in classify_changes._MACOS_FILES
     assert {
         "dodaios/plugins/tool/screen_snapshot.py",
         "dodaios/plugins/tool/type_text.py",
         "dodaios/plugins/tool/verify_localhost.py",
+        "dodaios/plugins/wake/macos_output.py",
         "dodaios/speech/diagnose.py",
         "dodaios/ui/web/screen_context_routes.py",
         "dodaios/cli_ctl/commands/permissions.py",
@@ -165,8 +172,12 @@ def test_the_macos_lane_gate_names_the_new_paths_it_adds_to_the_prefix_tables():
         "dodaios/screen_context/",
         "dodaios/dictation/",
         "dodaios/appshot/",
+        "tests/unit/plugins/wake/test_macos_output.py",
     } <= set(
         classify_changes._MACOS_PREFIXES
+    )
+    assert "tests/unit/plugins/wake/test_macos_output.py" in select_tests.mac_focus(
+        ["tests/unit/plugins/wake/test_macos_output.py", "tests/unit/other/test_x.py"]
     )
 
 
@@ -248,6 +259,8 @@ def test_runner_reports_failures_and_passes(tmp_path, monkeypatch):
     repo = run_tests_parallel.REPO_ROOT
     rel = Path(f"tests/unit/ci/_runner_probe_{tmp_path.name}")
     probe = repo / rel
+    # A run that was killed inside this test leaves its folder behind.
+    shutil.rmtree(probe, ignore_errors=True)
     probe.mkdir()
     try:
         (probe / "test_probe_ok.py").write_text("def test_ok():\n    assert True\n")
@@ -761,16 +774,29 @@ def test_up_to_date_branch_is_left_alone(repo):
 
 def test_train_eligibility():
     base = {"baseRefName": "main", "isDraft": False, "labels": [], "isCrossRepository": False}
-    assert agent_integrate.eligible({**base, "headRefName": "codex/fix"})
+    # Strict opt-in: branch prefixes alone never enroll a PR before explicit approval.
+    assert not agent_integrate.eligible({**base, "headRefName": "codex/fix"})
     assert not agent_integrate.eligible({**base, "headRefName": "feature/x"})
+    assert agent_integrate.eligible(
+        {**base, "headRefName": "codex/fix", "labels": [{"name": "auto-merge"}]}
+    )
     assert agent_integrate.eligible(
         {**base, "headRefName": "feature/x", "labels": [{"name": "auto-merge"}]}
     )
     assert not agent_integrate.eligible(
-        {**base, "headRefName": "codex/x", "labels": [{"name": "needs-human"}]}
+        {
+            **base,
+            "headRefName": "codex/x",
+            "labels": [{"name": "auto-merge"}, {"name": "needs-human"}],
+        }
     )
     assert not agent_integrate.eligible(
-        {**base, "headRefName": "codex/x", "isCrossRepository": True}
+        {
+            **base,
+            "headRefName": "codex/x",
+            "labels": [{"name": "auto-merge"}],
+            "isCrossRepository": True,
+        }
     )
     assert not agent_integrate.eligible({**base, "headRefName": "dependabot/pip/x"})
 
@@ -881,7 +907,7 @@ def test_train_asks_again_while_github_computes_mergeability(monkeypatch):
     def listing(state: str) -> list[dict]:
         own = {"baseRefName": "main", "isDraft": False, "labels": [], "mergeable": state}
         return [
-            {**own, "number": 1, "headRefName": "claude/a"},
+            {**own, "number": 1, "headRefName": "claude/a", "labels": [{"name": "auto-merge"}]},
             {**own, "number": 2, "headRefName": "feature/not-on-the-train", "mergeable": "UNKNOWN"},
         ]
 
@@ -1411,7 +1437,25 @@ def test_apply_moves_notes_under_a_dated_section(tmp_path):
         "# Changelog\n\n## [Unreleased]\n\n---\n\n## [1.0.0] — 2026-01-01\n\n- old\n",
         encoding="utf-8",
     )
+    inventory = tmp_path / "external-licenses" / "inventory.json"
+    inventory.parent.mkdir()
+    original = (tmp_path / "uv.lock").read_text(encoding="utf-8")
+    sha = hashlib.sha256(original.encode()).hexdigest()
+    record = {"inputs": {"uv.lock": sha}, "packages": {"example": {"verified": True}}}
+    inventory.write_text(json.dumps(record), encoding="utf-8")
+
+    # A release may not silently bless dependency edits made since the last review.
+    (tmp_path / "uv.lock").write_text(original + "# changed\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="inventory"):
+        cut_release.apply("1.1.0", "notes", "2026-09-28", tmp_path)
+    assert 'version = "1.0.0"' in (tmp_path / "pyproject.toml").read_text(encoding="utf-8")
+    assert json.loads(inventory.read_text(encoding="utf-8")) == record
+    (tmp_path / "uv.lock").write_text(original, encoding="utf-8")
+
     cut_release.apply("1.1.0", "### Added\n\n- thing", "2026-09-28", tmp_path)
+    updated = (tmp_path / "uv.lock").read_text(encoding="utf-8")
+    record["inputs"]["uv.lock"] = hashlib.sha256(updated.encode()).hexdigest()
+    assert json.loads(inventory.read_text(encoding="utf-8")) == record
     text = (tmp_path / "CHANGELOG.md").read_text(encoding="utf-8")
     assert text.index("## [Unreleased]") < text.index("## [1.1.0] — 2026-09-28")
     assert text.index("## [1.1.0]") < text.index("## [1.0.0]")

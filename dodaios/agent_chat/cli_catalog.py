@@ -96,7 +96,9 @@ class CatalogCache:
             return rows
 
 
-async def _codex_models(argv: list[str], env: dict[str, str], cwd: Path) -> Rows:
+async def _codex_models(
+    argv: list[str], env: dict[str, str], cwd: Path, *, subscription: bool = False
+) -> Rows:
     proc = await asyncio.create_subprocess_exec(
         *argv,
         "app-server",
@@ -134,6 +136,11 @@ async def _codex_models(argv: list[str], env: dict[str, str], cwd: Path) -> Rows
     try:
         await call(1, "initialize", {"clientInfo": {"name": "jarvis", "version": "1.0.0"}})
         await send({"method": "initialized"})
+        account = None
+        if subscription:
+            account = (await call(1000, "account/read", {"refreshToken": False})).get("account")
+            if not isinstance(account, dict) or account.get("type") != "chatgpt":
+                return []
         rows: Rows = []
         cursor: str | None = None
         seen: set[str] = set()
@@ -144,7 +151,13 @@ async def _codex_models(argv: list[str], env: dict[str, str], cwd: Path) -> Rows
             models = result.get("data")
             if not isinstance(models, list):
                 raise ValueError("Codex returned an invalid model catalog")
-            rows.extend(parse_codex_models(models))
+            for row in parse_codex_models(models):
+                if subscription:
+                    row["account"] = account
+                else:
+                    # Cached model lists must never grant spending authority.
+                    row.pop("speeds", None)
+                rows.append(row)
             cursor = result.get("nextCursor")
             if cursor is None:
                 return rows
@@ -191,6 +204,9 @@ def parse_codex_models(models: list[Any]) -> Rows:
             "efforts": efforts,
             "note": note,
         }
+        default_eff = model.get("defaultReasoningEffort") or model.get("default_reasoning_level")
+        if isinstance(default_eff, str) and default_eff.strip():
+            row["default_effort"] = default_eff.strip().lower()
         # The speed tiers THIS account has on this model (Fast, Ultrafast);
         # a plan without them gets none and the composer shows no speed pick.
         speeds = codex_speeds(model)

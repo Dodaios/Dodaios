@@ -1,10 +1,15 @@
+import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { BookmarkPlus, CircleAlert, Clock3, Feather, NotebookPen, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { ActionLinkCards } from "./ActionLinkCards";
+import { ChatPullRequestContext, extractTurnPullRequests } from "./prInlineLinks";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CredentialCard } from "./CredentialCard";
+import { MessageHoverActions } from "./MessageHoverActions";
 import { QuestionCard } from "./QuestionCard";
 import { ApprovalActionCard, type ApprovalDecide } from "./actionCard/ApprovalActionCard";
+import { isOutboundDraftPreview } from "./actionCard/approvalInfo";
+import { OutboundDraftCard } from "./actionCard/OutboundDraftCard";
 import type { ToolBlock, TurnBlock, TurnItem } from "./reduce";
 import { actionNoticeOf, type ActionNotice } from "./messengerPresence";
 import { BotStage, useDoneFlourish } from "./botStage/BotStage";
@@ -29,7 +34,7 @@ import { turnErrorView, type TurnErrorView } from "./turnError";
  * quiet line under the turn (WorkDisclosure) opens the whole trace in the
  * work inspector.
  */
-export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, onDecide, memoryLinks, nameOf, peerFace, onShowWork, workOpen = false, onRetry }: {
+export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, onDecide, memoryLinks, nameOf, peerFace, onShowWork, workOpen = false, onRetry, author }: {
   turn: TurnItem;
   /** The agent's face at 30 px; it plays the scenes. */
   avatar: ReactNode;
@@ -48,30 +53,51 @@ export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, 
   workOpen?: boolean;
   /** Sends the person's last message again; a failed turn offers it as "Retry". */
   onRetry?: () => void;
+  /** Display name of the agent speaking in this turn, shown on reply banners. */
+  author?: string;
 }) {
   const t = useT();
+  const images = useImageActivity(turn);
   const textLength = useMemo(() => turn.blocks.reduce((n, block) => n + (block.kind === "text" ? block.text.length : 0), 0), [turn.blocks]);
   const hasText = textLength > 0 && turn.blocks.some((block) => block.kind === "text" && block.text.trim());
+  const hasCard = turn.blocks.some((block) => block.kind === "tool" && Boolean(block.credential || block.question || block.approval || block.draft));
   const flourish = useDoneFlourish(turn.status === "running", turn.status === "done");
   const running = turn.status === "running";
   // A turn the runtime ended with an error, or that ended silent with an
   // error on record, failed: it says why, whatever runtime ran it.
   const failed = turn.status === "error" || (turn.status === "done" && !hasText && Boolean(turn.error));
   const work = onShowWork ? <WorkDisclosure turn={turn} open={workOpen} onOpen={onShowWork} /> : null;
+  const prContext = useMemo(() => {
+    const knownPrs = extractTurnPullRequests(turn);
+    const defaultRepo = knownPrs.size > 0 ? knownPrs.values().next().value ?? null : null;
+    return { defaultRepo, knownPrs };
+  }, [turn]);
   let noteIndex = 0;
-  return <div className="flex min-w-0 flex-col gap-1.5" data-testid="messenger-turn" data-status={turn.status}>
-    {turn.blocks.map((block) => {
+  return <ChatPullRequestContext.Provider value={prContext}><div className="flex min-w-0 flex-col gap-1.5" data-testid="messenger-turn" data-status={turn.status}>
+    {images.visible.map((block) => {
       if (block.kind === "text") {
-        return block.text.trim() ? <MessageBubble key={block.id} text={block.text} /> : null;
+        return block.text.trim() ? (
+          <MessageBubble
+            key={block.id}
+            text={block.text}
+            messageId={block.id || turn.id}
+            author={author}
+            live={running}
+          />
+        ) : null;
       }
       if (block.kind !== "tool") return null;
       if (block.credential) return <CredentialCard key={block.callId} credential={block.credential} />;
+      if (block.draft) return <OutboundDraftCard key={block.callId} standalone={block.draft} />;
       // A conversation, not a log: once answered, the card leaves no trace here.
       if (block.question) return <QuestionCard key={block.callId} question={block.question} settled="hidden" />;
       // Open, the card asks. Allowed once, the step reads like any other (no
-      // "Allowed once" row per call). An "Always allowed" line stays (it holds
+      // "Allowed once" row per call), except outbound drafts which keep a
+      // compact sent/saved receipt. An "Always allowed" line stays (it holds
       // the saved rule and its undo); refused or expired, one line says so.
-      if (block.approval && !wasAllowed(block)) return <ApprovalActionCard key={block.callId} block={block} onDecide={onDecide} />;
+      if (block.approval && (!wasAllowed(block) || isOutboundDraftPreview(block.approval.card?.preview))) {
+        return <ApprovalActionCard key={block.callId} block={block} onDecide={onDecide} />;
+      }
       if (isSubagentCall(block)) {
         // A helper's own tools ask through the same cards. They sit inside the
         // folded helper card, so its open ones are lifted out here: without
@@ -88,6 +114,7 @@ export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, 
       const link = notice.icon === "note" ? memoryLinks?.[noteIndex++] : undefined;
       return <ActionLine key={block.callId} notice={notice} link={link} />;
     })}
+    {images.strip}
     {memoryLinks?.slice(noteIndex).map((link) => <ActionLine key={`memory:${link.key}`} notice={NOTED} link={link} />)}
     {/* While it works: the face and one paced phrase for the step it is on,
         with the live work one click away. Once done: a short flourish. */}
@@ -98,9 +125,9 @@ export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, 
     {!running && <ActionLinkCards turn={turn} className="mt-1" />}
     {failed && <TurnFailure view={turnErrorView(turn.error, turn.errorDetails, t)} onRetry={onRetry} />}
     {turn.status === "cancelled" && <SystemLine>{t("thread_turn.stopped")}</SystemLine>}
-    {turn.status === "done" && !failed && !hasText && !flourish && <SystemLine>{t("thread_turn.no_answer")}</SystemLine>}
+    {turn.status === "done" && !failed && !hasText && !hasCard && !flourish && <SystemLine>{t("thread_turn.no_answer")}</SystemLine>}
     {!running ? work : null}
-  </div>;
+  </div></ChatPullRequestContext.Provider>;
 });
 
 /** The person said yes to this one call: nothing left to show but the step itself. */
@@ -143,13 +170,26 @@ export function AwaitingTurn({ since, seed, avatar, color }: { since: number; se
   return waiting ? <BotStage presence="reading" seed={seed} avatar={avatar} color={color} /> : null;
 }
 
-/** One message of the agent's: a grey bubble on the left. */
-export function MessageBubble({ text }: { text: string }) {
-  return <div className="flex min-w-0" data-testid="agent-message-bubble">
-    <div className="jarvis-chat-in min-w-0 max-w-[min(85%,42rem)] rounded-[20px] px-4 py-2.5">
-      <div className={cn(PROSE, THREAD_MEDIA, "py-0")}><ChatMarkdown text={text} /></div>
+/** One message of the agent's: a grey bubble on the left with side hover actions. */
+export function MessageBubble({
+  text,
+  messageId,
+  author,
+  live = false,
+}: {
+  text: string;
+  messageId?: string;
+  author?: string;
+  live?: boolean;
+}) {
+  return (
+    <div className="group/bubble flex min-w-0 items-center gap-1.5" data-testid="agent-message-bubble">
+      <div className="jarvis-chat-in min-w-0 max-w-[min(85%,42rem)] rounded-[20px] px-4 py-2.5">
+        <div className={cn(PROSE, THREAD_MEDIA, "py-0")}><ChatMarkdown text={text} /></div>
+      </div>
+      {!live ? <MessageHoverActions text={text} messageId={messageId} author={author} /> : null}
     </div>
-  </div>;
+  );
 }
 
 /**

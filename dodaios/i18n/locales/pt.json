@@ -1,4 +1,8 @@
 {
+  "build": {
+    "stalled": "Ainda há passos pendentes no plano aprovado. O agente não indicou mais avanços. Revê o último resultado antes de continuar.",
+    "limit": "Ainda há passos pendentes no plano aprovado. Foi atingido o limite de continuações automáticas. Revê o progresso e pede ao agente que continue."
+  },
   "google_voice": {
     "sign_in": "Entre novamente com sua conta pessoal do Google no Antigravity e tente de novo.",
     "plan_required": "Esta conta não tem uma assinatura pessoal do Google AI compatível.",
@@ -9,6 +13,7 @@
     "audio_unavailable": "O Antigravity precisa de um microfone e de alto-falantes neste computador.",
     "local_only": "Abra o Dodaios no computador que tem o microfone e os alto-falantes.",
     "busy": "Já existe uma chamada com o Antigravity aberta.",
+    "tools_unavailable": "As ferramentas do Dodaios ainda estão a iniciar. Aguarda um momento e tenta ligar novamente.",
     "greeting": "Olá, fala {assistant}. Em que posso ajudar?"
   },
   "brain": {
@@ -278,6 +283,7 @@
     }
   },
   "realtime": {
+    "reply_missing": "Ouvi-te, mas a resposta ainda não começou. A chamada continua ativa. Podes pedir-me para continuar.",
     "local_output_failure": "Não consegui reproduzir isso agora. O altifalante desapareceu.",
     "output_language_failure": "Não consegui gerar uma resposta segura em português agora.",
     "handshake_failure": {
@@ -541,7 +547,9 @@
       "unconfirmed": "O serviço na nuvem não confirmou a entrega. Verifica a tarefa no portal do fornecedor antes de voltares a enviar a mensagem.",
       "stopped_waiting": "O Dodaios deixou de esperar. A tarefa pode continuar na nuvem.",
       "check_progress": "O resultado ainda não está disponível. Abre a tarefa na nuvem ou atualiza o seu estado.",
-      "failed": "O turno na nuvem falhou."
+      "failed": "O turno na nuvem falhou.",
+      "codex_default_model": "O Codex Cloud executou este turno com o seu próprio modelo predefinido, não com {model}: só a ligação em direto aceita um modelo, e essa ligação não estava disponível.",
+      "codex_default_model_reason": "O Codex Cloud executou este turno com o seu próprio modelo predefinido, não com {model}: a ligação em direto foi recusada ({reason})."
     },
     "capability": {
       "refusal_hints": {
@@ -564,7 +572,7 @@
       "hang_up": "Desligar",
       "speaker_mute": "Silenciar voz",
       "speaker_unmute": "Ativar voz",
-      "compose": "Novo chat",
+      "compose": "Chat",
       "stop_dictation": "Parar ditado",
       "prompt_pause": "Pausar modo prompt",
       "prompt_resume": "Retomar modo prompt"

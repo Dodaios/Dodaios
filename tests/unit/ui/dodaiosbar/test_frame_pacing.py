@@ -387,10 +387,8 @@ def test_playback_keeps_a_silent_speak_bar_rendering(monkeypatch):
     assert renderer_obj.calls == _IDLE_SETTLE_TICKS + 5
 
 
-def test_target_frame_is_25fps_not_60():
-    """The bar is five strokes and a sweep; 25 updates/s is indistinguishable
-    from the old 16 ms target on a layered window whose DWM ceiling was ~31/s,
-    and costs a third of the wake-ups."""
+def test_fallback_tk_canvas_keeps_its_25fps_target():
+    """The color-key canvas still pays its native compositing cost."""
     assert TARGET_FRAME_MS == 40
 
 
@@ -492,3 +490,76 @@ def test_a_photo_stand_in_without_paste_takes_the_create_path(monkeypatch):
         bar._schedule_frame()
     assert canvas.create_image_calls == 1
     assert canvas.itemconfig_calls == 3
+
+
+def test_hover_preempts_the_idle_frame_without_duplicate_timers():
+    from types import SimpleNamespace
+
+    from dodaios.ui.dodaiosbar.overlay import JarvisBarOverlay
+
+    bar = JarvisBarOverlay()
+    cancelled = []
+    scheduled = []
+    bar._root = SimpleNamespace(
+        after_cancel=cancelled.append,
+        after=lambda delay, callback: scheduled.append((delay, callback)) or "pointer",
+    )
+    bar._frame_timer = "idle"
+    bar._static_tick_count = 300
+    bar._on_enter()
+    bar._on_leave()
+    bar._on_enter()
+    assert cancelled == ["idle"]
+    assert scheduled == [(1, bar._schedule_frame)]
+    assert bar._static_tick_count == 0
+    assert bar._hovered
+
+
+def test_layered_dictation_moves_at_display_cadence_without_extra_idle_repaints(monkeypatch):
+    from dodaios.ui.dodaiosbar import pacing
+
+    clock = [1000.0]
+    monkeypatch.setattr("dodaios.ui.dodaiosbar.overlay.time.perf_counter", lambda: clock[0])
+    bar, _, _ = _bare_bar(_CountingRenderer(), mode="dictate")
+    bar._layered = object()
+    assert 15 <= bar._next_frame_delay_ms(1000, False) <= 17
+    clock[0] += 0.006
+    assert 9 <= bar._next_frame_delay_ms(1000, False) <= 11
+    clock[0] += 0.05
+    assert bar._next_frame_delay_ms(1000, False) == MIN_FRAME_DELAY_MS
+    assert bar._next_frame_delay_ms(1000, True) == pacing.IDLE_FRAME_MS
+    bar._layered = None
+    assert bar._next_frame_delay_ms(clock[0], False) == TARGET_FRAME_MS
+
+
+def test_a_long_idle_does_not_consume_the_open_animation():
+    from dodaios.ui.dodaiosbar import design
+
+    painter = design.BarPainter()
+    rest = (design.REST_W, design.REST_H)
+    live = (design.LIVE_W, design.LIVE_H)
+    painter._advance(0, rest, 0)
+    painter._advance(180, live, 0)
+    assert painter.easing
+    opened = (painter._cur[0] - rest[0]) / (live[0] - rest[0])
+    assert 0.15 < opened < 0.25
+    # Recovery during an actual motion still uses elapsed time.
+    painter._advance(180.25, live, 0)
+    assert painter._cur[0] > live[0] - 1
+
+
+def test_motion_compensates_for_late_timers_without_a_busy_catch_up(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr("dodaios.ui.dodaiosbar.overlay.time.perf_counter", lambda: clock[0])
+    bar, _, _ = _bare_bar(_CountingRenderer(), mode="dictate")
+    bar._layered = object()
+    assert bar._next_frame_delay_ms(clock[0], False) == 17
+    # The OS ran the 17 ms timer at 25 ms. Preserve the 33 ms frame target.
+    clock[0] += 0.025
+    assert bar._next_frame_delay_ms(clock[0], False) == 8
+    # After a long stall there is no debt, and no high-rate spin.
+    clock[0] += 0.5
+    assert bar._next_frame_delay_ms(clock[0], False) == 17
+    bar._next_frame_delay_ms(clock[0], True)
+    clock[0] += 0.021
+    assert bar._next_frame_delay_ms(clock[0], False) == 17

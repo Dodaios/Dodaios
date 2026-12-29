@@ -75,6 +75,8 @@ async def test_a_coding_thread_turn_on_a_cli_seat_runs_in_this_order(rig: Rig) -
         "effort": "high",
         "runner": "claude-cli",
         "surface": "agent",
+        "cwd": session.cwd,
+        "permission_mode": "ask",
     }
     assert _event_tail(rig, sid, "user_message") == {"text": "fix the bug"}
     assert not rig.svc._running and not rig.svc._preparing

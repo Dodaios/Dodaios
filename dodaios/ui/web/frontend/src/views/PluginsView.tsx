@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEventStore } from "@/store/events";
 import { CommunityTab } from "@/views/PluginsCommunity";
@@ -6,11 +6,17 @@ import { Breadcrumbs, type Crumb, PluginBrowse } from "@/views/plugins/PluginBro
 import type { PluginScope } from "@/views/plugins/sections";
 import { PluginUploadDialog } from "@/views/PluginUploadDialog";
 import { AddConnectorDialog, AddPluginTabs, type AddPluginMode } from "@/views/AddConnectorDialog";
-import { takePluginFocus } from "@/lib/customConnector";
+import { PLUGIN_FOCUS_EVENT, takePluginFocus } from "@/lib/customConnector";
 import { fill, translate, useLocaleChunk } from "@/i18n";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BackLink } from "@/components/extensions/primitives";
-import { openExternalUrl } from "@/lib/openExternal";
+import { clearPluginPrewarm, prewarmPluginConnect } from "@/hooks/useSignIn";
+import {
+  openExternalTabNow,
+  reserveExternalTab,
+  safeTabHttpUrl,
+  type ReservedExternalTab,
+} from "@/lib/openExternalTab";
 import { DeviceCodeDialog, OAuthRedirectDialog } from "@/views/plugins/OAuthDialogs";
 import { DisconnectConfirmDialog, RemovePluginDialog } from "@/views/plugins/ConfirmDialogs";
 import { InstanceBrowserDialog, PatConnectDialog } from "@/views/plugins/PatConnectDialog";
@@ -43,6 +49,7 @@ export {
   searchPlugins,
   sortPluginsByName,
 } from "@/views/plugins/pluginSearch";
+import { useNavState } from "@/store/viewHistory";
 export { cliPrecedenceText, pluginStatusLabel, unavailableReasonText } from "@/views/plugins/pluginText";
 export { GrantExpiry, ReauthExplanation } from "@/views/plugins/reauthNotes";
 
@@ -67,7 +74,7 @@ export function PluginsView({
   const qc = useQueryClient();
   const setActiveSection = useEventStore((s) => s.setActiveSection);
   const [view, setView] = useState<"list" | "community" | "custom-apis">("list");
-  const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
+  const [ownSelectedId, setOwnSelectedId] = useNavState<string | null>("settings", "settings-plugin-open", null);
   const selectedId = controlledId !== undefined ? controlledId : ownSelectedId;
   const setSelectedId = (id: string | null) => {
     setOwnSelectedId(id);
@@ -75,7 +82,7 @@ export function PluginsView({
   };
   const [scope, setScope] = useState<PluginScope>("catalog");
   // The section whose full list is open; null on the directory's home page.
-  const [sectionId, setSectionId] = useState<string | null>(null);
+  const [sectionId, setSectionId] = useNavState<string | null>("plugins", "plugins-section", null);
   // The installed list with its connection states, instead of the directory.
   const [managing, setManaging] = useState(false);
   // Which half of the "Add a plugin" dialog is open: a server URL or a folder.
@@ -83,11 +90,17 @@ export function PluginsView({
   const [removingPlugin, setRemovingPlugin] = useState<Plugin | null>(null);
   const pushToast = useEventStore((s) => s.pushToast);
   useLocaleChunk("marketplace");
-  // Another surface (the composer's Add menu) asked for one plugin's page.
+  // Another surface (the composer's Add menu, a rail notice) asked for one plugin's page.
   useEffect(() => {
-    const focus = takePluginFocus();
-    if (focus) setSelectedId(focus);
-    // Runs once on mount: the focus request is consumed by reading it.
+    const applyFocus = () => {
+      const focus = takePluginFocus();
+      if (!focus) return;
+      setView("list");
+      setSelectedId(focus);
+    };
+    applyFocus();
+    window.addEventListener(PLUGIN_FOCUS_EVENT, applyFocus);
+    return () => window.removeEventListener(PLUGIN_FOCUS_EVENT, applyFocus);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [query, setQuery] = useState("");
@@ -158,6 +171,39 @@ export function PluginsView({
     },
   });
 
+  const readOnlyMutation = useMutation({
+    mutationFn: async ({ pluginId, readOnly }: { pluginId: string; readOnly: boolean }) => {
+      const res = await fetch(`/api/marketplace/plugins/${encodeURIComponent(pluginId)}/read-only`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ read_only: readOnly }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+        throw new Error(err.detail || `HTTP ${res.status}`);
+      }
+      return res.json() as Promise<{ ok: boolean; plugin_id: string; read_only: boolean }>;
+    },
+    onSuccess: (_result, { pluginId, readOnly }) => {
+      qc.setQueryData<CatalogResponse>(["marketplace-plugins"], (catalog) => {
+        if (!catalog) return catalog;
+        return {
+          ...catalog,
+          plugins: catalog.plugins.map((item) =>
+            item.id === pluginId ? { ...item, read_only: readOnly } : item,
+          ),
+        };
+      });
+      void qc.invalidateQueries({ queryKey: ["marketplace-plugins"] });
+    },
+    onError: (err) => {
+      pushToast(
+        "error",
+        err instanceof Error ? err.message : translate("plugins_view.err_save_settings"),
+      );
+    },
+  });
+
   // OAuth-redirect flow (DCR): kick off /connect/start, open URL in browser,
   // long-poll /connect/poll until done.
   const oauthStart = useMutation({
@@ -186,6 +232,9 @@ export function PluginsView({
         kind: "browser_redirect" | "device_flow" | "local";
         open_url: string | null;
         redirect_uri: string | null;
+        user_code?: string | null;
+        verification_uri?: string | null;
+        verification_uri_complete?: string | null;
         expires_at_ms: number | null;
       }>;
     },
@@ -198,6 +247,109 @@ export function PluginsView({
     openUrl: string;
     redirectUri: string | null;
   } | null>(null);
+
+  const [pendingBrowserIds, setPendingBrowserIds] = useState<Set<string>>(() => new Set());
+  const pollTimersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const timers = pollTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  const stopBackgroundOAuthFlow = useCallback((pluginId: string) => {
+    const timer = pollTimersRef.current.get(pluginId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      pollTimersRef.current.delete(pluginId);
+    }
+    setPendingBrowserIds((prev) => {
+      if (!prev.has(pluginId)) return prev;
+      const next = new Set(prev);
+      next.delete(pluginId);
+      return next;
+    });
+  }, []);
+
+  const startBackgroundOAuthFlow = useCallback(
+    ({ flowId, pluginId, pluginName }: { flowId: string; pluginId: string; pluginName: string }) => {
+      stopBackgroundOAuthFlow(pluginId);
+      setPendingBrowserIds((prev) => {
+        const next = new Set(prev);
+        next.add(pluginId);
+        return next;
+      });
+      const startedAt = Date.now();
+      const pollOnce = async () => {
+        try {
+          const res = await fetch(
+            `/api/marketplace/plugins/${encodeURIComponent(pluginId)}/connect/poll/${encodeURIComponent(flowId)}`,
+            { cache: "no-store" },
+          );
+          if (res.status === 404) {
+            stopBackgroundOAuthFlow(pluginId);
+            return;
+          }
+          if (res.ok) {
+            const data = (await res.json()) as {
+              state?: "pending" | "connected" | "error";
+              error?: string;
+            };
+            if (data.state === "connected") {
+              stopBackgroundOAuthFlow(pluginId);
+              cachePluginStatus(qc, pluginId, "connected");
+              void qc.refetchQueries({ queryKey: ["marketplace-plugins"] });
+              pushToast(
+                "success",
+                fill(translate("plugins_view.plugin_connected"), { plugin: pluginName }),
+              );
+              return;
+            }
+            if (data.state === "error") {
+              stopBackgroundOAuthFlow(pluginId);
+              setConnectFailure(data.error ?? translate("plugins_view.unknown_error"));
+              return;
+            }
+          }
+        } catch {
+          // Transient poll error; retry on the next tick.
+        }
+        if (Date.now() - startedAt > 15 * 60_000) {
+          stopBackgroundOAuthFlow(pluginId);
+          return;
+        }
+        const nextTimer = window.setTimeout(() => void pollOnce(), 1000);
+        pollTimersRef.current.set(pluginId, nextTimer);
+      };
+      const initialTimer = window.setTimeout(() => void pollOnce(), 0);
+      pollTimersRef.current.set(pluginId, initialTimer);
+    },
+    [pushToast, qc, stopBackgroundOAuthFlow],
+  );
+
+  const canPrewarmConnect = useCallback(
+    (p: Plugin) =>
+      p.status !== "connected" &&
+      !p.unavailableReason &&
+      !p.fromMarketplace &&
+      !p.selfUploaded &&
+      (p.authMode === "hosted_mcp_oauth_dcr" ||
+        (p.authMode === "oauth_device_flow" &&
+          Boolean(p.browserReady ?? p.oauthClientConfigured))),
+    [],
+  );
+
+  const prepareConnect = useCallback(
+    (p: Plugin) => {
+      if (!canPrewarmConnect(p)) return;
+      prewarmPluginConnect(p.id);
+    },
+    [canPrewarmConnect],
+  );
 
   const [deviceSession, setDeviceSession] = useState<{
     flowId: string;
@@ -212,33 +364,35 @@ export function PluginsView({
   // Kick off the real OAuth handshake: /connect/start, open the URL, then the
   // dialog long-polls /connect/poll. Shared by the DCR/device path (called
   // directly) and the PKCE path (called by the pre-connect dialog's Continue).
-  const startOAuthFlow = async (p: Plugin, instanceUrl?: string): Promise<boolean> => {
+  const startOAuthFlow = async (
+    p: Plugin,
+    instanceUrl?: string,
+    reservedTab?: ReservedExternalTab,
+  ): Promise<boolean> => {
     setConnectFailure(null);
+    clearPluginPrewarm(p.id);
+    const expectsBrowser = p.authMode !== "local" && p.authMode !== "hosted_mcp_open";
+    const pendingTab = reservedTab ?? (expectsBrowser ? reserveExternalTab() : null);
+    const openUrl = (url: string) => (pendingTab ? pendingTab.open(url) : openExternalTabNow(url));
     try {
       const r = await oauthStart.mutateAsync({ pluginId: p.id, instanceUrl });
       if (r.kind === "local") {
+        pendingTab?.cancel();
         await qc.invalidateQueries({ queryKey: ["marketplace-plugins"] });
         return true;
       }
       if (r.kind === "device_flow") {
-        // GitHub-style: show the user_code in a dedicated dialog,
-        // pre-open the verification URL with code embedded if present.
-        const verifyUrl = (r as unknown as { verification_uri?: string })
-          .verification_uri;
-        const verifyUrlComplete = (r as unknown as {
-          verification_uri_complete?: string;
-        }).verification_uri_complete;
-        const userCode = (r as unknown as { user_code?: string }).user_code;
+        // GitHub-style: open the verification page right away (preferring
+        // verification_uri_complete when supplied, otherwise verification_uri
+        // so providers like GitHub that omit the complete URI still open the
+        // browser) and show the user_code dialog so the user can enter it.
+        const verifyUrl = r.verification_uri || r.open_url || "";
+        const verifyUrlComplete = r.verification_uri_complete || null;
+        const userCode = r.user_code || "";
         if (!verifyUrl || !userCode) {
+          pendingTab?.cancel();
           setConnectFailure(translate("plugins_view.err_session_failed"));
           return false;
-        }
-        // Auto-open the pre-filled verify URL if available; user lands
-        // on the consent page with the code already typed in. Awaited so the
-        // bridge dispatch happens before the dialog paints; when it reports
-        // failure the dialog's manual link + retry button take over.
-        if (verifyUrlComplete) {
-          await openExternalUrl(verifyUrlComplete);
         }
         setDeviceSession({
           flowId: r.flow_id,
@@ -246,29 +400,41 @@ export function PluginsView({
           pluginName: p.name,
           userCode,
           verificationUri: verifyUrl,
-          verificationUriComplete: verifyUrlComplete ?? null,
+          verificationUriComplete: verifyUrlComplete,
           expiresAtMs: r.expires_at_ms,
         });
+        await openUrl(verifyUrlComplete || verifyUrl);
         return true;
       }
       if (!r.open_url) {
+        pendingTab?.cancel();
         setConnectFailure(translate("plugins_view.err_signin_page_unavailable"));
         return false;
       }
-      // Awaited: the bridge must dispatch before the pending dialog paints.
-      // When neither the bridge nor a fallback tab reaches a browser (popup
-      // blocker, headless host), the dialog keeps an explicit retry + a
-      // copyable link instead of claiming a tab opened.
-      await openExternalUrl(r.open_url);
-      setOauthSession({
-        flowId: r.flow_id,
-        pluginId: r.plugin_id,
-        pluginName: p.name,
-        openUrl: r.open_url,
-        redirectUri: r.redirect_uri ?? null,
-      });
+      // Open the provider sign-in page straight in the browser with no
+      // intermediate modal popup. Poll in the background and flip the plugin to
+      // Connected as soon as the callback lands. Only show OAuthRedirectDialog
+      // when the browser could not be launched (headless host / blocked popup)
+      // so the user still gets a copyable link and manual retry button.
+      const opened = await openUrl(r.open_url);
+      if (opened) {
+        startBackgroundOAuthFlow({
+          flowId: r.flow_id,
+          pluginId: r.plugin_id,
+          pluginName: p.name,
+        });
+      } else {
+        setOauthSession({
+          flowId: r.flow_id,
+          pluginId: r.plugin_id,
+          pluginName: p.name,
+          openUrl: r.open_url,
+          redirectUri: r.redirect_uri ?? null,
+        });
+      }
       return true;
     } catch (e) {
+      pendingTab?.cancel();
       const code = e instanceof Error ? e.message : "connect_failed";
       const messages: Record<string, string> = {
         denied: translate("plugins_view.err_denied"),
@@ -282,6 +448,8 @@ export function PluginsView({
       // note) and is shown verbatim instead of a generic fallback.
       setConnectFailure(messages[code] ?? code);
       return false;
+    } finally {
+      pendingTab?.cancel();
     }
   };
 
@@ -313,7 +481,7 @@ export function PluginsView({
     });
   };
 
-  const handleConnect = async (p: Plugin) => {
+  const handleConnect = async (p: Plugin, opts?: { autoOpenPat?: boolean }) => {
     setConnectFailure(null);
     if (p.unavailableReason) return;
     if (p.authMode === "instance_browser") {
@@ -321,6 +489,15 @@ export function PluginsView({
       return;
     }
     if (p.authMode === "pat_paste") {
+      const tokenUrl =
+        typeof p.authConfig.token_creation_url === "string"
+          ? safeTabHttpUrl(p.authConfig.token_creation_url)
+          : null;
+      const autoOpenPat = opts?.autoOpenPat ?? true;
+      const isBuiltIn = !p.fromMarketplace && !p.selfUploaded;
+      if (tokenUrl && autoOpenPat && isBuiltIn) {
+        void openExternalTabNow(tokenUrl);
+      }
       setConnectingPlugin(p);
       return;
     }
@@ -382,7 +559,7 @@ export function PluginsView({
       qc.setQueryData<CatalogResponse>(["marketplace-plugins"], fresh);
       const found = fresh.plugins.map(adapt).find((p) => p.id === pluginId);
       if (found) {
-        await handleConnect(found);
+        await handleConnect(found, { autoOpenPat: false });
         return;
       }
     } catch {
@@ -498,7 +675,7 @@ export function PluginsView({
           plugin={pkceSetupPlugin}
           ownClientOpen={pkceOwnClient}
           onClose={() => setPkceSetupPlugin(null)}
-          onProceed={() => startOAuthFlow(pkceSetupPlugin)}
+          onProceed={(tab) => startOAuthFlow(pkceSetupPlugin, undefined, tab)}
           onUseFallback={
             pkceSetupPlugin.fallbackAuth
               ? () => {
@@ -574,7 +751,7 @@ export function PluginsView({
   const shell = (content: React.ReactNode) => (
     <div className="flex h-full min-h-0 flex-col bg-transparent">
       <ScrollArea key={pageKey} className="flex-1">
-        <div className="mx-auto w-full max-w-[1040px] px-6 pb-14 pt-14 sm:px-10">{content}</div>
+        <div className="mx-auto w-full max-w-[1040px] px-6 pb-14 pt-10 sm:px-10">{content}</div>
       </ScrollArea>
       {dialogs}
     </div>
@@ -607,6 +784,12 @@ export function PluginsView({
           onDisconnect={handleDisconnect}
           onRemove={setRemovingPlugin}
           onOwnClient={handleOwnClient}
+          onToggleReadOnly={(plugin, readOnly) =>
+            readOnlyMutation.mutate({ pluginId: plugin.id, readOnly })
+          }
+          readOnlyBusy={readOnlyMutation.isPending}
+          onPrepareConnect={prepareConnect}
+          connecting={pendingBrowserIds.has(selectedPlugin.id)}
         />
       ) : (
         <>
@@ -662,6 +845,8 @@ export function PluginsView({
       onConnect={handleConnect}
       onDisconnect={handleDisconnect}
       onRemove={setRemovingPlugin}
+      onPrepareConnect={prepareConnect}
+      connectingPluginIds={pendingBrowserIds}
       banner={
         <AttentionBanner
           plugins={attentionPlugins}

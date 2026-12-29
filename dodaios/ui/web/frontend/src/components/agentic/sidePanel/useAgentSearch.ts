@@ -9,16 +9,28 @@ interface SearchState {
   matches: AgentSearchMatch[];
 }
 
+function documentsSignature(documents: AgentSearchDocument[]): string {
+  let out = "";
+  for (let i = 0; i < documents.length; i += 1) {
+    const doc = documents[i];
+    out += `${doc.id}\x1f${doc.texts.join("\x1e")}\x1d`;
+  }
+  return out;
+}
+
 export function useAgentSearch(query: string, documents: AgentSearchDocument[]) {
   const trimmed = query.trim();
-  // Polling changes timestamps frequently, but only changed task text requires
-  // new embeddings. A stable content key also invalidates old-scope results.
-  const key = JSON.stringify([trimmed, documents]);
-  const lexical = useMemo(() => {
-    const [currentQuery, currentDocuments] = JSON.parse(key) as [string, AgentSearchDocument[]];
-    return lexicalAgentMatches(currentQuery, currentDocuments);
-  }, [key]);
-  const semanticEnabled = needsSemanticSearch(trimmed, documents, lexical);
+  // Skip all document hashing while the search box is empty (99% of renders).
+  // When searching, hash document text content cheaply without JSON.stringify /
+  // JSON.parse so polling fresh object references never triggers reindexing.
+  const key = trimmed ? `${trimmed}\0${documentsSignature(documents)}` : "";
+  const docsRef = useRef(documents);
+  docsRef.current = documents;
+  const lexical = useMemo(
+    () => (trimmed ? lexicalAgentMatches(trimmed, docsRef.current) : []),
+    [key, trimmed],
+  );
+  const semanticEnabled = trimmed ? needsSemanticSearch(trimmed, documents, lexical) : false;
   const worker = useRef<Worker | null>(null);
   const sequence = useRef(0);
   const [retry, setRetry] = useState(0);
@@ -36,7 +48,8 @@ export function useAgentSearch(query: string, documents: AgentSearchDocument[]) 
     let disposed = false;
     const cancel: AgentSearchRequest = { type: "cancel", id };
     worker.current?.postMessage(cancel);
-    const [searchQuery, searchDocuments] = JSON.parse(key) as [string, AgentSearchDocument[]];
+    const searchQuery = trimmed;
+    const searchDocuments = docsRef.current;
     if (!semanticEnabled || !searchQuery || searchDocuments.length === 0) {
       // An empty search restores the original list immediately and releases RAM.
       worker.current?.terminate();

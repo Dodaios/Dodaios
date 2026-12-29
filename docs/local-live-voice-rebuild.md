@@ -2,7 +2,10 @@
 
 - **Status:** Accepted 2026-10-01. P0 (measurement) done on Windows/NVIDIA
   and Linux CPU, Mac pending hardware; P1 (engine core) built and measured,
-  see section 12. P2 (Dodaios integration) is next.
+  see section 12. P2 (Dodaios integration) is built, with open gate items
+  (section 6). Of P5, the `local-realtime` id already runs the new provider and
+  the old provider class (`openai_realtime.py`, section 9) is gone; the old engine
+  (`dodaios/realtime/local_server/`) and its routes are still in the tree.
 - **Date:** 2026-10-01
 - **Decision record:** [ADR-0037](adr/0037-dodaios-owned-local-voice-engine.md)
 - **Supersedes:** the recovery plan in

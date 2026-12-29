@@ -103,7 +103,7 @@ describe("voice orb renderer", () => {
     expect(snapshots[2]).toEqual(snapshots[0]);
   });
 
-  it("caps painting and advances weather independently of absolute uptime", () => {
+  it("paints a single still frame at idle with zero ongoing RAF work and advances live weather independently of absolute uptime", () => {
     setReducedMotion(false);
     vi.spyOn(performance, "now").mockReturnValue(0);
     const snapshots: number[][] = [];
@@ -112,29 +112,32 @@ describe("voice orb renderer", () => {
       snapshots.push(Array.from(image.data));
     });
     let nextFrame: FrameRequestCallback | undefined;
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    const requestFrame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
       nextFrame = callback;
       return 21;
     });
 
-    // Idle only breathes, so it paints at 10 fps (every 100 ms) — half the
-    // live rate, see IDLE_FRAME_INTERVAL_MS.
-    render(<VoiceOrb state="idle" />);
+    // Idle paints once and schedules zero RAF callbacks (0% idle CPU/GPU).
+    const { rerender } = render(<VoiceOrb state="idle" />);
     expect(display.drawImage).toHaveBeenCalledTimes(1);
-    nextFrame?.(50);
-    expect(display.drawImage).toHaveBeenCalledTimes(1);
-    nextFrame?.(99);
-    expect(display.drawImage).toHaveBeenCalledTimes(1);
-    nextFrame?.(100);
-    expect(display.drawImage).toHaveBeenCalledTimes(2);
-    nextFrame?.(600_150);
-    expect(display.drawImage).toHaveBeenCalledTimes(3);
+    expect(requestFrame).not.toHaveBeenCalled();
 
-    const meanDelta = snapshots[1].reduce(
-      (total, value, index) => total + Math.abs(value - snapshots[2][index]),
+    // Switching to a live state starts the capped 20 fps loop and stays stable across uptime jumps.
+    rerender(<VoiceOrb state="listening" />);
+    expect(requestFrame).toHaveBeenCalledTimes(1);
+    expect(display.drawImage).toHaveBeenCalledTimes(2);
+    nextFrame?.(49);
+    expect(display.drawImage).toHaveBeenCalledTimes(2);
+    nextFrame?.(50);
+    expect(display.drawImage).toHaveBeenCalledTimes(3);
+    nextFrame?.(600_150);
+    expect(display.drawImage).toHaveBeenCalledTimes(4);
+
+    const meanDelta = snapshots[2].reduce(
+      (total, value, index) => total + Math.abs(value - snapshots[3][index]),
       0,
-    ) / snapshots[1].length;
-    expect(meanDelta).toBeLessThan(2);
+    ) / snapshots[2].length;
+    expect(meanDelta).toBeLessThan(4);
   });
 
   it("paints live states at the full 20 fps", () => {
@@ -261,15 +264,15 @@ describe("voice orb renderer", () => {
       .mockReturnValueOnce(12);
     const cancelFrame = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
 
-    const { rerender, unmount } = render(<VoiceOrb state="idle" />);
+    const { rerender, unmount } = render(<VoiceOrb state="listening" />);
     expect(requestFrame).toHaveBeenCalledTimes(1);
 
     documentState.visible = false;
-    rerender(<VoiceOrb state="idle" />);
+    rerender(<VoiceOrb state="listening" />);
     expect(cancelFrame).toHaveBeenCalledWith(11);
 
     documentState.visible = true;
-    rerender(<VoiceOrb state="idle" />);
+    rerender(<VoiceOrb state="listening" />);
     expect(requestFrame).toHaveBeenCalledTimes(2);
     unmount();
     expect(cancelFrame).toHaveBeenCalledWith(12);

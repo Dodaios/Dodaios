@@ -48,6 +48,7 @@ function dictation(overrides: Record<string, unknown> = {}) {
     refetch: vi.fn().mockResolvedValue(undefined),
     refetchStatus: vi.fn().mockResolvedValue(undefined),
     refetchHistory: vi.fn().mockResolvedValue(undefined),
+    refetchStats: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
   return hook.value as Record<string, ReturnType<typeof vi.fn>>;
@@ -68,11 +69,13 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   useEventStore.setState({ toasts: [], activeSection: "dictation" });
 });
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -133,14 +136,14 @@ describe("the Dictation tab", () => {
     expect(start).not.toHaveBeenCalled();
   });
 
-  it("keeps checking whether a running dictation still runs", () => {
+  it("keeps checking whether a running dictation still runs", async () => {
     vi.useFakeTimers();
     const { refetchStatus } = dictation({ status: status({ active: true }) });
     render(<DictationTab />);
 
     expect(refetchStatus).not.toHaveBeenCalled();
-    act(() => {
-      vi.advanceTimersByTime(4500);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4500);
     });
     expect(refetchStatus).toHaveBeenCalledTimes(2);
   });

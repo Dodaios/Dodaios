@@ -9,11 +9,16 @@ vi.mock("./setup/SetupTour", () => ({
   }: {
     preview: boolean;
     startAt?: string;
-    onFinished: () => void;
+    onFinished: (opts?: { restartRequired?: boolean }) => void;
   }) => (
-    <button type="button" data-testid="guide" data-preview={String(preview)} data-start={startAt ?? ""} onClick={onFinished}>
-      guide
-    </button>
+    <div>
+      <button type="button" data-testid="guide" data-preview={String(preview)} data-start={startAt ?? ""} onClick={() => onFinished({ restartRequired: false })}>
+        guide
+      </button>
+      <button type="button" data-testid="guide-restart" onClick={() => onFinished({ restartRequired: true })}>
+        guide-restart
+      </button>
+    </div>
   ),
 }));
 vi.mock("./setup/SectionWalk", () => ({
@@ -223,7 +228,7 @@ it("replays setup from the first step on request from Settings", async () => {
   expect(screen.getByTestId("guide").dataset.start).toBe("");
 });
 
-it("completes a real first run when its walk ends, the walk recorded first", async () => {
+it("completes a real first run when setup ends, marking tour complete first with restart_required=false", async () => {
   const fetchMock = stub({ ...base, completed: false, tour_completed: false });
   render(<OnboardingGate activeSection="chats" />);
   const guide = await screen.findByTestId("guide");
@@ -233,8 +238,22 @@ it("completes a real first run when its walk ends, the walk recorded first", asy
   act(() => guide.click());
   await waitFor(() => expect(urls()).toContain("/api/onboarding/complete"));
   expect(urls().indexOf("/api/onboarding/tour-complete")).toBeLessThan(urls().indexOf("/api/onboarding/complete"));
+  const completeCall = fetchMock.mock.calls.find((c) => String(c[0]) === "/api/onboarding/complete");
+  expect(JSON.parse(String(completeCall?.[1]?.body))).toEqual({ restart_required: false });
   expect(screen.queryByTestId("guide")).toBeNull();
   expect(screen.queryByTestId("tour")).toBeNull();
+});
+
+it("forwards restart_required=true when a restart-requiring setting changed during setup", async () => {
+  const fetchMock = stub({ ...base, completed: false, tour_completed: false });
+  render(<OnboardingGate activeSection="chats" />);
+  const guideRestart = await screen.findByTestId("guide-restart");
+  act(() => guideRestart.click());
+  await waitFor(() =>
+    expect(fetchMock.mock.calls.some((c) => String(c[0]) === "/api/onboarding/complete")).toBe(true),
+  );
+  const completeCall = fetchMock.mock.calls.find((c) => String(c[0]) === "/api/onboarding/complete");
+  expect(JSON.parse(String(completeCall?.[1]?.body))).toEqual({ restart_required: true });
 });
 
 it("never completes onboarding after a replayed setup", async () => {

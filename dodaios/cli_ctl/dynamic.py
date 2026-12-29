@@ -133,12 +133,14 @@ def _build_command(
             body = json.load(sys.stdin) if raw == "-" else json.loads(raw)
         url_path = path
         query: dict[str, Any] = {}
+        from urllib.parse import quote
+
         for key, value in kwargs.items():
             if value is None:
                 continue
             raw = path_param_raw.get(key)
             if raw is not None:
-                url_path = url_path.replace("{" + raw + "}", str(value))
+                url_path = url_path.replace("{" + raw + "}", quote(str(value), safe=""))
             else:
                 query[key] = value
         # Local import avoids a load-time cycle with __main__.

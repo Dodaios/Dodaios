@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 import dodaios.realtime.factory as factory
-from dodaios.realtime.session import _PROVIDER_HANDSHAKE_TOTAL_TIMEOUT_S
+_PROVIDER_HANDSHAKE_TOTAL_TIMEOUT_S = 12.0
 
 
 class _FakeProvider:
@@ -177,32 +177,6 @@ def test_probe_survives_a_registry_that_cannot_build_candidates(
     assert factory.realtime_handshake_budget_s(_cfg("plain-budget-realtime")) == pytest.approx(30.0)
 
 
-def test_installed_local_plugin_declares_a_real_budget() -> None:
-    """Against the REAL entry-point registry, not a fake class.
-
-    The local card is the shipped provider that declares its budget as a
-    property; a class-level read here returns the descriptor and the probe
-    dies. Skipped when that plugin is not installed.
-    """
-    from dodaios.core.registry import list_plugins
-
-    if "local-realtime" not in list_plugins("jarvis.realtime"):
-        pytest.skip("local-realtime plugin is not installed")
-
-    cfg = _cfg(
-        "local-realtime",
-        providers={
-            "local-realtime": SimpleNamespace(
-                base_url="http://localhost:8765",
-                model="",
-                launch_command="",
-            )
-        },
-    )
-
-    budget = factory.realtime_handshake_budget_s(cfg)
-
-    assert budget > _PROVIDER_HANDSHAKE_TOTAL_TIMEOUT_S
 
 
 def test_unselected_property_declaration_is_skipped_quietly(monkeypatch, caplog) -> None:

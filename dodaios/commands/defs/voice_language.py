@@ -6,10 +6,10 @@ the assembled registry is pinned by tests/unit/commands/test_registry_snapshot.p
 from __future__ import annotations
 
 from dodaios.commands.registry import (
-    REPLY_LANGUAGES,
     AppCommand,
     _str_param,
 )
+from dodaios.i18n.locales import REPLY_LANGUAGE_CHOICES
 
 
 def build() -> tuple[AppCommand, ...]:
@@ -27,7 +27,7 @@ def build() -> tuple[AppCommand, ...]:
                 "type": "object",
                 "properties": {
                     "language": _str_param(
-                        "Reply language.", enum=list(REPLY_LANGUAGES)
+                        "Reply language.", enum=list(REPLY_LANGUAGE_CHOICES)
                     ),
                     "persist": {
                         "type": "boolean", "default": True,
@@ -66,25 +66,24 @@ def build() -> tuple[AppCommand, ...]:
         ),
         AppCommand(
             id="wake-word-set",
-            title="Change wake word",
-            description="Set the phrase that wakes Dodaios up.",
-            method="PUT",
-            path="/api/settings/wake-word",
+            title="Set wake listening",
+            description="Turn local listening for Dodaios on or off. The word is fixed.",
+            method="POST",
+            path="/api/settings/wake-word/activation",
+            dangerous=True,  # Enabling an idle microphone requires explicit consent.
             params={
                 "type": "object",
                 "properties": {
-                    "phrase": _str_param(
-                        "The new wake phrase.", min_length=1, max_length=64
-                    ),
+                    "enabled": {"type": "boolean", "description": "Listen for Dodaios while idle."},
                 },
-                "required": ["phrase"],
+                "required": ["enabled"],
             },
             ui_section="settings",
             voice_aliases={
-                "de": ("ändere mein wake word zu nova",),  # i18n-allow: input vocab
-                "en": ("change my wake word to nova",),
-                "es": ("cambia mi palabra de activación a nova",),  # i18n-allow: input vocab
-                "pt": ("muda a minha palavra de ativação para nova",),  # i18n-allow: input vocab
+                "de": ("schalte das Weckwort ein",),  # i18n-allow: input vocabulary
+                "en": ("turn on wake word listening",),
+                "es": ("activa la escucha de la palabra de activación",),  # i18n-allow: input
+                "pt": ("ativa a escuta da palavra de ativação",),  # i18n-allow: input
             },
         ),
         AppCommand(

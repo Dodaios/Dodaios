@@ -1,10 +1,14 @@
 """The last step before a brief leaves: the text the agent actually reads.
 
-The writer's brief is not changed. Three things are added around it, each for
+The writer's brief is not changed. Four things are added around it, each for
 a reason the writer cannot be relied on to remember every time:
 
 * **the order of its parts** for the receiving model: outcome first for most,
   long context first and the task last where the vendor's guide says so;
+* **the terms of the person's field** for what they described in everyday
+  words, when the brief does not name the thing yet (``dodaios.briefs.field_terms``):
+  the term is what the code, its tests and its documentation call it, so the
+  agent knows which thing is meant and what to look for;
 * **the person's own words**, verbatim, after the brief. The brief is a
   reading of them, and a reading can be wrong; the agent can then see what was
   really said;
@@ -22,11 +26,11 @@ import re
 from typing import Final
 
 from dodaios.agentic_ide.task_kind import KIND_IMPLEMENT, KIND_NEUTRAL
-from dodaios.briefs import standing
+from dodaios.briefs import field_terms, standing
 from dodaios.briefs.model import WRITER_SYNTHESIZER, Order
 from dodaios.briefs.profiles import Profile
 
-__all__ = ["MAX_QUOTE_CHARS", "assemble", "quote_of"]
+__all__ = ["MAX_QUOTE_CHARS", "assemble", "field_terms_of", "quote_of"]
 
 #: A longer message of the person covers more than one order: it is not appended.
 MAX_QUOTE_CHARS: Final[int] = 1_500
@@ -34,9 +38,8 @@ MAX_QUOTE_CHARS: Final[int] = 1_500
 # as an order, they made a coding agent start an agent of its own (a real run
 # on 2026-11-22), so the head says whom they were said to and who that agent is.
 _QUOTE_HEAD: Final[str] = (
-    "For reference: what the person said to Dodaios, their assistant, word for word. Your "
-    "order is the brief above, which Dodaios wrote from these words. Where they ask for an "
-    "agent to be sent or started, that agent is you."
+    "For reference: the person's own words to Dodaios. Their scope and constraints "
+    "take priority over the brief. If they ask to send an agent, that agent is you."
 )
 _BRIDGE: Final[str] = "Based on the context above:"
 _ASKS_TO_VERIFY = re.compile(r"(?i)\b(?:verify|say what you checked|what you checked)\b")
@@ -63,6 +66,20 @@ def quote_of(order: Order) -> str:
         return ""
     quoted = "\n".join(f"> {line}" if line.strip() else ">" for line in words.splitlines())
     return f"{_QUOTE_HEAD}\n{quoted}"
+
+
+def field_terms_of(order: Order) -> str:
+    """The terms of the person's field the brief leaves unnamed, ``""`` when none.
+
+    Only phrases of the person's own words are mapped; the brief may show the
+    field. A synthesized brief gets none: its writer had the reading and chose
+    the terms it kept after reading the code.
+    """
+    words = (order.person_words or "").strip()
+    if order.writer == WRITER_SYNTHESIZER or not words:
+        return ""
+    brief = order.draft.text()
+    return field_terms.reading_for(words, context=brief).block(brief)
 
 
 def _body(order: Order, profile: Profile) -> str:
@@ -93,6 +110,9 @@ def assemble(
     rules at the end, for a conversation that gets them no other way.
     """
     parts = [_body(order, profile)]
+    named = field_terms_of(order)
+    if named:
+        parts.append(named)
     quote = quote_of(order)
     if quote:
         parts.append(quote)
@@ -103,6 +123,8 @@ def assemble(
         profile.closing
         and kind in (KIND_IMPLEMENT, KIND_NEUTRAL)
         and not has_synthesized_criteria
+        and not rules_in_message
+        and not standing.has_rules(parts[0])
         and not _ASKS_TO_VERIFY.search(parts[0][-600:])
     ):
         parts.append(profile.closing)

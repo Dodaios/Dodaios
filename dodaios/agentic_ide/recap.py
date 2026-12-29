@@ -48,6 +48,8 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from loguru import logger
+
 from . import opening
 from .activity import observed
 
@@ -289,6 +291,65 @@ def _activity(tail: Sequence[str]) -> str:
     return ""
 
 
+@dataclass(slots=True)
+class _LineFacts:
+    """What :func:`summarize` read off one generation of a pane's rows."""
+
+    generation: int
+    rows: list[str]
+    chrome: tuple[str, ...]
+    activity: str
+    #: The typed request per (display name, agent): it skips rows naming either.
+    typed: dict[tuple[str, str], str]
+
+
+def _line_facts(term: Any, rows: list[str]) -> _LineFacts:
+    """The row-derived parts of a recap, read once per generation of output.
+
+    A pane that printed nothing since the last poll answers from what was read
+    then. Kept only when ``rows`` are exactly the rows read before (compared by
+    value, which costs next to nothing for the same row objects), so a caller
+    passing other rows is never answered from a different screen.
+    """
+    transcript = getattr(term, "transcript", None)
+    generation = getattr(transcript, "generation", None)
+    chrome = _chrome_fragments()
+    kept = getattr(transcript, "derived", None) if isinstance(generation, int) else None
+    if (
+        isinstance(kept, _LineFacts)
+        and kept.generation == generation
+        and kept.chrome == chrome
+        and kept.rows == rows
+    ):
+        return kept
+    facts = _LineFacts(
+        generation=generation if isinstance(generation, int) else -1,
+        rows=rows,
+        chrome=chrome,
+        activity=_activity(rows[-TAIL_LINES:]),
+        typed={},
+    )
+    if isinstance(generation, int) and transcript is not None:
+        try:
+            transcript.derived = facts
+        except AttributeError:
+            # A test double without the slot: nothing kept, nothing lost.
+            logger.debug("Agentic IDE recap: transcript keeps no derived facts")
+    return facts
+
+
+def _typed_once(term: Any, facts: _LineFacts) -> str:
+    """:func:`_typed_request` for this generation of rows, read at most once."""
+    names = (
+        str(getattr(term, "display_name", "") or ""),
+        str(getattr(term, "agent", "") or ""),
+    )
+    typed = facts.typed.get(names)
+    if typed is None:
+        typed = facts.typed[names] = _typed_request(term, facts.rows)
+    return typed
+
+
 def _typed_request(term: Any, rows: Sequence[str]) -> str:
     """The first thing the user typed INTO this pane, read off its transcript.
 
@@ -457,12 +518,12 @@ def summarize(term: Any, *, lines: Sequence[str] | None = None) -> Recap:
         except Exception:  # noqa: BLE001 - a recap must never break a state read
             lines = []
     rows = list(lines)
-    tail = rows[-TAIL_LINES:]
+    facts = _line_facts(term, rows)
 
     status = str(getattr(term, "status", "") or "pending")
     task = _task(term)
     sent = int(getattr(term, "prompts_sent", 0) or 0)
-    activity = _activity(tail)
+    activity = facts.activity
     idle = idle_phrase(term)
     # Is this pane's agent STILL AT IT, from the one detector that answers that
     # (see .activity)? Asked rather than guessed from "has it ever printed
@@ -480,7 +541,7 @@ def summarize(term: Any, *, lines: Sequence[str] | None = None) -> Recap:
     # Jarvis. Never computed for a shell: a shell prompt echoes every command
     # behind the same marker, and titling a shell by its first command would
     # pin it forever to "git status" — its newest row is its honest headline.
-    typed = "" if (task or not coding_tui) else _typed_request(term, rows)
+    typed = "" if (task or not coding_tui) else _typed_once(term, facts)
     # The message that opened the CLI's own conversation, for a coding pane
     # that neither of the above can name: the sent prompt is memory and does
     # not survive a restart, and the typed echo scrolls out of the replay

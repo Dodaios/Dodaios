@@ -130,6 +130,26 @@ class RouterBrain:
         return self._manager
 
     @property
+    def _user_profile(self) -> UserProfile | None:
+        """Forward the underlying BrainManager's live UserProfile."""
+        return self._manager._user_profile
+
+    @property
+    def _people(self) -> PersonStore | None:
+        """Forward the underlying BrainManager's PersonStore."""
+        return self._manager._people
+
+    @property
+    def _curator(self) -> object | None:
+        """Forward the underlying BrainManager's Curator."""
+        return getattr(self._manager, "_curator", None)
+
+    @property
+    def _soul(self) -> Soul | None:
+        """Forward the underlying BrainManager's Soul."""
+        return self._manager._soul
+
+    @property
     def active_provider(self) -> str:
         return self._manager.active_provider
 

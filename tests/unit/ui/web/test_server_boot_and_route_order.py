@@ -59,8 +59,11 @@ EXPECTED_BOOT_ORDER = [
     "_init_channel_stack",
 ]
 
-EXPECTED_ROUTE_COUNT = 134
-EXPECTED_ROUTE_DIGEST = "03a69ff40075f200c322ea72d399d65db66c99b637f37c4f1212acc9014bbae0"
+# Twelve added route groups and twelve retired groups relative to the prior base,
+# plus the IDE debugger's group (/api/agentic-ide/debug), mounted before the IDE's own,
+# plus the first-screen snapshot and its late-part route beside /api/ui/bootstrap.
+EXPECTED_ROUTE_COUNT = 137
+EXPECTED_ROUTE_DIGEST = "7c0c16e59f3b4d5b9dfe9e4c6f4732966ce566c99f41d54f427f190ddab32f76"
 
 
 def _mounted(server: WebServer) -> list[tuple[str, str]]:
@@ -121,3 +124,115 @@ async def test_boot_services_start_in_the_recorded_order(monkeypatch, tmp_path) 
     await asyncio.sleep(0)
 
     assert calls == EXPECTED_BOOT_ORDER
+
+
+def _server_with_recorded_boot(monkeypatch, tmp_path) -> tuple[WebServer, list[str]]:
+    cfg = JarvisConfig()
+    cfg.memory.data_dir = str(tmp_path)
+    server = WebServer(cfg, bus=EventBus())
+    calls: list[str] = []
+
+    for name in _BOOT_CALLS:
+        original = getattr(server, name)
+        if asyncio.iscoroutinefunction(original):
+
+            async def arec(*_a, _name=name, **_k):
+                calls.append(_name)
+
+            monkeypatch.setattr(server, name, arec)
+        else:
+
+            def rec(*_a, _name=name, **_k):
+                calls.append(_name)
+
+            monkeypatch.setattr(server, name, rec)
+    for name in (
+        "_skill_registry", "_doc_registry", "_cli_registry", "_plugin_registry",
+        "_board_aggregator", "_board_evaluator", "_bio_scheduler",
+    ):
+        setattr(server, name, None)
+    server._voice_ready = True
+    server._pending_reloads.clear()
+    return server, calls
+
+
+@pytest.mark.asyncio
+async def test_the_session_stack_opens_its_database_off_the_serving_loop(
+    monkeypatch, tmp_path
+) -> None:
+    import threading
+
+    server, _calls = _server_with_recorded_boot(monkeypatch, tmp_path)
+    loop_thread = threading.get_ident()
+    seen: list[int] = []
+    monkeypatch.setattr(server, "_init_session_stack", lambda: seen.append(threading.get_ident()))
+
+    await server.start(start_serving=False)
+    await server._channel_stack_task
+
+    assert len(seen) == 1
+    assert seen[0] != loop_thread
+
+
+@pytest.mark.asyncio
+async def test_the_desktop_start_does_not_wait_for_the_ambient_loops(
+    monkeypatch, tmp_path
+) -> None:
+    server, calls = _server_with_recorded_boot(monkeypatch, tmp_path)
+    release = asyncio.Event()
+    finished: list[str] = []
+
+    async def slow_ambient_loops() -> None:
+        await release.wait()
+        finished.append("ambient")
+
+    monkeypatch.setattr(server, "_init_ambient_loops_bg", slow_ambient_loops)
+
+    await asyncio.wait_for(
+        server.start(start_serving=False, ambient_loops_in_background=True), timeout=5
+    )
+
+    # Missions, sessions and tasks are up while the loops have not started.
+    assert finished == []
+    for store in ("_init_mission_stack", "_init_session_stack", "_init_task_stack"):
+        assert store in calls
+    waiter = asyncio.create_task(server.wait_ambient_loops())
+    await asyncio.sleep(0)
+    assert not waiter.done()
+    release.set()
+    await asyncio.wait_for(waiter, timeout=5)
+    assert finished == ["ambient"]
+    await server._channel_stack_task
+
+
+@pytest.mark.asyncio
+async def test_a_plain_start_still_returns_with_the_ambient_loops_installed(
+    monkeypatch, tmp_path
+) -> None:
+    server, _calls = _server_with_recorded_boot(monkeypatch, tmp_path)
+    finished: list[str] = []
+
+    async def ambient_loops() -> None:
+        await asyncio.sleep(0)
+        finished.append("ambient")
+
+    monkeypatch.setattr(server, "_init_ambient_loops_bg", ambient_loops)
+
+    await server.start(start_serving=False)
+
+    assert finished == ["ambient"]
+    await server._channel_stack_task
+
+
+@pytest.mark.asyncio
+async def test_a_failed_ambient_loop_does_not_fail_the_wait(monkeypatch, tmp_path) -> None:
+    server, _calls = _server_with_recorded_boot(monkeypatch, tmp_path)
+
+    async def broken() -> None:
+        raise RuntimeError("ambient loop exploded")
+
+    monkeypatch.setattr(server, "_init_ambient_loops_bg", broken)
+
+    await server.start(start_serving=False, ambient_loops_in_background=True)
+    await server.wait_ambient_loops()
+    await server._channel_stack_task

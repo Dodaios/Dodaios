@@ -36,7 +36,9 @@ name; this guide says “your assistant” so it fits every chosen name.
 ## Ask for One Look
 
 Make the request explicit: “Look at this error on my screen” or “What does this
-dialog say?”
+dialog say?” You can also show the window in front with an appshot: press both
+Alt keys together, or both Option keys on macOS. The picture goes to the running
+voice call or to your next message.
 
 A screen request captures the monitor under the pointer at trigger time. If the
 pointer is unreadable, it uses the bar's monitor, then the primary monitor.
@@ -48,8 +50,8 @@ fallback. Available app and window facts accompany either capture.
 “What is that?” is ambiguous. Your assistant asks first and captures nothing
 until you confirm. A refusal or unrelated reply closes that short confirmation.
 
-A visible border precedes the shutter; a completion notice reports size and
-redactions. If the indicator fails, the receipt records that limitation.
+A flash right after the shutter shows that a capture was taken, and a
+completion notice reports size and redactions.
 
 ## Understand What It Can Do
 
@@ -72,19 +74,22 @@ OCR is slower and less exact, so it only fills a real gap.
 
 ## Configure Privacy and Retention
 
-In **Settings > Screen Context**, the status line shows readiness and monitors.
+Open **Settings > Appshots** and use **Allow appshots** to enable or disable
+every screen look. Off means your assistant never looks at your screen.
+**Settings > Trust and privacy > What it knows** shows whether it is on.
 
-1. Use the main switch to enable or disable explicit screen looks.
-2. Under **Never capture these apps or window titles**, add one app-name or
-   title fragment per line. Matching is case-insensitive and blocks before
-   capture. A monitor look also refuses when its visible windows cannot be
-   checked safely against this list.
-3. Keep built-in patterns enabled for common cards, IBANs, keys, authorization
-   headers, password assignments, and private-key headers.
-4. Add custom `label:regular expression` rules one per line. Broad expressions
-   can hide ordinary text too.
-5. Enable OCR only with a working local engine when accessibility text is sparse.
-6. Set retention from 1 to 600 seconds, then choose **Save privacy rules**.
+The privacy rules have no page of their own. Read them with
+`dodaios api screen-context get-settings` and change them with
+`dodaios api screen-context put-settings --json-body -`, which reads a JSON
+object from standard input:
+
+| Field | What it does |
+|---|---|
+| `denylist` | App-name or title fragments that are never captured. Matching is case-insensitive and blocks before capture. A monitor look also refuses when its visible windows cannot be checked safely against this list. |
+| `include_default_patterns` | Keeps the built-in patterns for common cards, IBANs, keys, authorization headers, password assignments, and private-key headers. On by default. |
+| `sensitive_patterns` | Your own `label:regular expression` rules. Broad expressions can hide ordinary text too. |
+| `ocr_enabled` | Turns on text recognition for windows with sparse accessibility text. It needs a working local engine and is off by default. |
+| `ttl_s` | How long an unused capture stays in memory, from 1 to 600 seconds. The default is 120. |
 
 Sensitive accessibility regions are blacked out before encoding. Matching text
 becomes a marker such as `[redacted:card]`; the receipt reports it.
@@ -95,8 +100,9 @@ image, extracted accessibility or OCR text, and relevant active-app and window
 facts. A remote vision provider therefore receives that filtered context; a
 capable local provider keeps the model step on hardware you control. An API
 capture creates a once-only handle that otherwise expires. Screen Context does
-not write captures to disk. **Discard held captures now** clears all handles;
-changing settings also clears captures made under old rules.
+not write captures to disk; appshots you take yourself are kept in the Appshots
+history on this computer until you delete them. Changing settings clears held
+captures made under old rules.
 
 ## Platform and Permission Support
 
@@ -132,9 +138,10 @@ rules, the announcement, single use, and expiry.
 1. Open a harmless window containing a short, non-sensitive message and place
    the pointer on its monitor.
 2. Ask, “What does this window say?”
-3. Confirm that the indicator appears before an answer about the focused window.
-4. Add part of that window title to the denylist, save, and ask again. A refusal
-   naming the privacy rule confirms that the policy runs before capture.
+3. Confirm that the capture flash appears before an answer about the focused
+   window.
+4. Add part of that window title to `denylist` and ask again. A refusal naming
+   the privacy rule confirms that the policy runs before capture.
 
 ## Troubleshooting
 

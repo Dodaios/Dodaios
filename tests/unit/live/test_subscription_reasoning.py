@@ -519,3 +519,47 @@ async def test_stream_failure_detail_masks_tokens_and_unsafe_codes():
     assert "abcdefghijklmnop" not in caught.value.detail
     assert len(caught.value.detail) < 400
     await reasoning.aclose()
+
+
+@pytest.mark.parametrize(
+    ("tiers", "actual", "expected"),
+    [
+        ([{"id": "priority"}], "priority", "confirmed"),
+        ([{"id": "priority"}], "default", "not_applied"),
+        ([{"id": "priority"}], None, "unconfirmed"),
+        ([{"id": "ultrafast"}], "default", "not_applied"),
+        (None, "default", "not_applied"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_voice_fast_requires_catalog_and_provider_confirmation(tiers, actual, expected):
+    from dodaios.live import subscription_voice_status as status
+
+    bodies = []
+
+    def handler(request):
+        assert request.url.host == "chatgpt.com"
+        assert request.headers["Authorization"] == "Bearer fixture-access"
+        if request.method == "GET":
+            row = {"slug": "chosen-model", "service_tiers": tiers}
+            return httpx.Response(200, json={"models": [row]})
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, text=_sse(_completed(service_tier=actual)))
+
+    reasoning, _ = _reasoning(handler)
+    login = status.identity("fixture-account", "")
+    try:
+        await _collect(reasoning, reasoning_effort="high", voice_speed="fast")
+        assert status.read_speed(login) == {"fast_model": "chosen-model", "fast_status": expected}
+        assert not status.read_speed(status.identity("fixture-account", "another-plan"))
+        await _collect(reasoning, reasoning_effort="high", voice_speed="standard")
+        assert not status.read_speed(login)
+        assert len(bodies) == 2
+        if tiers == [{"id": "priority"}]:
+            assert bodies[0].pop("service_tier") == "priority"
+        assert "service_tier" not in bodies[1]
+        assert bodies[0] == bodies[1]
+        assert bodies[1]["reasoning"]["effort"] == "high"
+    finally:
+        status.clear_speed()
+        await reasoning.aclose()

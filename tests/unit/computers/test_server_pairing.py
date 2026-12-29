@@ -262,3 +262,83 @@ def test_openapi_pairs_request_and_response_models():
     ]
     assert len(set(operations)) == len(operations)
     assert "computer_servers_add" in operations and "computer_pairing_redeem" in operations
+
+
+async def test_host_scoped_projects_and_draft_ticket(paired_environment, monkeypatch):
+    """Use both real ASGI routers, an actual pairing and a one-use target-bound ticket."""
+    from dodaios.computers import environments
+    from dodaios.ui.web import environments_routes
+
+    remote, local, client, box = paired_environment
+    server = await local.add("remote.test", await issue(client))
+    credential = box.get(pairing._slot(server.id))
+    project = environments.RemoteProjectSummary(id="p1", name="Work", path="/srv/work")
+    monkeypatch.setattr(environments, "local_projects", lambda: [project])
+    thread = environments.RemoteThreadSummary(id="t", project_id="p1", title="Review")
+    monkeypatch.setattr(environments, "recent_threads", lambda _: [thread])
+    monkeypatch.setattr(environments, "get_pairing", lambda: local)
+    monkeypatch.setattr(environments_routes, "get_pairing", lambda: local)
+    app = FastAPI()
+    app.include_router(environments_routes.router)
+    base = "/api/environments/" + server.id
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://local.test"
+    ) as here:
+        rows = (await here.get("/api/environments")).json()["environments"]
+        assert rows[-1]["transport"] == "paired" and rows[-1]["id"] == server.id
+        assert (await here.post(base + "/probe")).json()["online"]
+        info = await here.get(base + "/overview")
+        assert info.json()["projects"] == [project.model_dump()]
+        assert info.json()["address"] == server.url
+        assert (await here.post(base + "/threads", json={"project_id": "gone"})).status_code == 409
+        draft = await here.post(base + "/threads", json={"project_id": "p1"})
+        assert draft.headers["cache-control"] == "no-store"
+        assert credential not in info.text + draft.text
+        link = urlsplit(draft.json()["url"])
+        assert link.hostname == "remote.test" and not link.query
+        enter = server.url + link.path
+        body = {"ticket": link.fragment}
+        assert (await client.post(enter, json=body)).json()["project_id"] == "p1"
+        assert (await client.post(enter, json=body)).status_code == 401
+        assert info.json()["threads"] == [thread.model_dump()]
+        jump = await here.post(base + "/threads", json={"project_id": "p1", "session_id": "t"})
+        body = {"ticket": urlsplit(jump.json()["url"]).fragment}
+        assert (await client.post(enter, json=body)).json()["session_id"] == "t"
+        bad = await here.post(base + "/threads", json={"project_id": "p1", "session_id": "other"})
+        assert bad.status_code == 502
+        remote.revoke(remote.clients()[0]["id"])
+        failed = (await here.get(base + "/overview")).json()
+        assert failed["error"] == "pair_again" and not failed["projects"]
+        assert (await here.post(base + "/threads", json={"project_id": "p1"})).status_code == 502
+
+
+@pytest.mark.parametrize(("code", "busy", "expected"), [(5, 1, 2), (32, 10, 5), (None, 1, 1)])
+def test_atomic_pairing_save_retries_only_temporary_windows_locks(
+    tmp_path, monkeypatch, code, busy, expected
+):
+    destination = tmp_path / "pairs.json"
+    destination.write_bytes(b"{}")
+    service = pairing.ServerPairing(destination)
+    original = pairing.os.replace
+    calls = []
+
+    def replace(src, dst):
+        calls.append(src)
+        if len(calls) <= busy:
+            error = PermissionError("test lock")
+            if code is not None:
+                error.winerror = code
+            raise error
+        original(src, dst)
+
+    monkeypatch.setattr(pairing.os, "replace", replace)
+    if busy < expected:
+        service._write(pairing.PairingState())
+        assert json.loads(destination.read_bytes())["servers"] == []
+    else:
+        with pytest.raises(PermissionError):
+            service._write(pairing.PairingState())
+        assert destination.read_bytes() == b"{}"
+    assert len(calls) == expected
+    assert len(set(calls)) == 1
+    assert not list(tmp_path.glob(".pairing-*"))

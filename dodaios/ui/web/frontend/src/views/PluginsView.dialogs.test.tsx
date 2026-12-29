@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PluginsView } from "@/views/PluginsView";
+import { openExternalUrl } from "@/lib/openExternal";
 
 vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn(async () => true) }));
 
@@ -204,7 +205,22 @@ describe("browser sign-in dialog", () => {
         })
       : undefined;
 
-  it("shows the provider's error from the poll and cancels the flow on close", async () => {
+  it("opens the browser directly without an intermediate dialog when openExternalUrl succeeds", async () => {
+    vi.mocked(openExternalUrl).mockResolvedValueOnce(true);
+    setup(DCR, (url, init) => {
+      const started = start(url, init);
+      if (started) return started;
+      if (url.endsWith("/connect/poll/f1")) return json({ state: "error", error: "provider said no" });
+      return undefined;
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const alert = await screen.findByRole("alertdialog", { name: "Connection unavailable" });
+    expect(within(alert).getByText("provider said no")).toBeDefined();
+  });
+
+  it("shows the provider's error from the poll and cancels the flow on close when browser launch falls back to dialog", async () => {
+    vi.mocked(openExternalUrl).mockResolvedValueOnce(false);
     const { calls } = setup(DCR, (url, init) => {
       const started = start(url, init);
       if (started) return started;
@@ -223,7 +239,8 @@ describe("browser sign-in dialog", () => {
     );
   });
 
-  it("shows the waiting state with the callback address while the poll is pending", async () => {
+  it("shows the waiting state with the callback address when the browser could not be opened", async () => {
+    vi.mocked(openExternalUrl).mockResolvedValueOnce(false);
     setup(DCR, (url, init) => {
       const started = start(url, init);
       if (started) return started;
@@ -234,5 +251,267 @@ describe("browser sign-in dialog", () => {
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByText("http://127.0.0.1:1/cb");
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDefined();
+  });
+
+  it("reserves a browser tab synchronously on Connect and navigates it once /connect/start resolves", async () => {
+    const child = {
+      closed: false,
+      opener: window as Window | null,
+      close: vi.fn(function (this: { closed: boolean }) { this.closed = true; }),
+      focus: vi.fn(),
+      location: { replace: vi.fn() },
+    };
+    const winOpen = vi.spyOn(window, "open").mockReturnValue(child as unknown as Window);
+    vi.mocked(openExternalUrl).mockClear();
+    setup(DCR, (url, init) => {
+      const started = start(url, init);
+      if (started) return started;
+      if (url.endsWith("/connect/poll/f1")) return json({ state: "pending" });
+      return undefined;
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    expect(winOpen).toHaveBeenCalledWith("about:blank", "_blank");
+    expect(child.opener).toBeNull();
+    await waitFor(() =>
+      expect(child.location.replace).toHaveBeenCalledWith("https://provider.example/authorize"),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(openExternalUrl).not.toHaveBeenCalled();
+  });
+
+  it("closes the reserved browser tab if /connect/start fails", async () => {
+    const child = {
+      closed: false,
+      opener: window as Window | null,
+      close: vi.fn(function (this: { closed: boolean }) { this.closed = true; }),
+      focus: vi.fn(),
+      location: { replace: vi.fn() },
+    };
+    vi.spyOn(window, "open").mockReturnValue(child as unknown as Window);
+    setup(DCR, (url, init) =>
+      init?.method === "POST" && url.endsWith("/connect/start")
+        ? json({ error_code: "provider_unreachable" }, 502)
+        : undefined,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    await screen.findByRole("alertdialog", { name: "Connection unavailable" });
+    expect(child.close).toHaveBeenCalledTimes(1);
+    expect(child.location.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("device-flow browser opening", () => {
+  const GITHUB: Entry = {
+    ...BASE,
+    id: "github",
+    display_name: "GitHub",
+    status: "not_connected",
+    auth: { mode: "oauth_device_flow" },
+    oauth_client_configured: true,
+    auth_standard: { ready: true, source: "publisher", fallback: true },
+  };
+
+  it("opens verification_uri in the browser for GitHub when verification_uri_complete is absent", async () => {
+    vi.spyOn(window, "open").mockReturnValue(null);
+    vi.mocked(openExternalUrl).mockClear().mockResolvedValueOnce(true);
+    setup(GITHUB, (url, init) => {
+      if (init?.method === "POST" && url.endsWith("/connect/start")) {
+        return json({
+          flow_id: "gh-1",
+          plugin_id: "github",
+          kind: "device_flow",
+          open_url: "https://github.com/login/device",
+          user_code: "ABCD-1234",
+          verification_uri: "https://github.com/login/device",
+          verification_uri_complete: null,
+          expires_at_ms: Date.now() + 300_000,
+        });
+      }
+      if (url.endsWith("/connect/poll/gh-1")) return json({ state: "pending" });
+      return undefined;
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("ABCD-1234")).toBeDefined();
+    await waitFor(() =>
+      expect(openExternalUrl).toHaveBeenCalledWith("https://github.com/login/device"),
+    );
+  });
+
+  it("prefers verification_uri_complete when the device-flow provider returns one", async () => {
+    vi.spyOn(window, "open").mockReturnValue(null);
+    vi.mocked(openExternalUrl).mockClear().mockResolvedValueOnce(true);
+    setup(GITHUB, (url, init) => {
+      if (init?.method === "POST" && url.endsWith("/connect/start")) {
+        return json({
+          flow_id: "gh-2",
+          plugin_id: "github",
+          kind: "device_flow",
+          open_url: "https://github.com/login/device?user_code=WXYZ-5678",
+          user_code: "WXYZ-5678",
+          verification_uri: "https://github.com/login/device",
+          verification_uri_complete: "https://github.com/login/device?user_code=WXYZ-5678",
+          expires_at_ms: Date.now() + 300_000,
+        });
+      }
+      if (url.endsWith("/connect/poll/gh-2")) return json({ state: "pending" });
+      return undefined;
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    await screen.findByRole("dialog");
+    await waitFor(() =>
+      expect(openExternalUrl).toHaveBeenCalledWith(
+        "https://github.com/login/device?user_code=WXYZ-5678",
+      ),
+    );
+  });
+
+  it("navigates the reserved browser tab to GitHub device verification and shows the code dialog", async () => {
+    const child = {
+      closed: false,
+      opener: window as Window | null,
+      close: vi.fn(function (this: { closed: boolean }) { this.closed = true; }),
+      focus: vi.fn(),
+      location: { replace: vi.fn() },
+    };
+    const winOpen = vi.spyOn(window, "open").mockReturnValue(child as unknown as Window);
+    vi.mocked(openExternalUrl).mockClear();
+    setup(GITHUB, (url, init) => {
+      if (init?.method === "POST" && url.endsWith("/connect/start")) {
+        return json({
+          flow_id: "gh-3",
+          plugin_id: "github",
+          kind: "device_flow",
+          open_url: "https://github.com/login/device",
+          user_code: "QWER-9876",
+          verification_uri: "https://github.com/login/device",
+          verification_uri_complete: null,
+          expires_at_ms: Date.now() + 300_000,
+        });
+      }
+      if (url.endsWith("/connect/poll/gh-3")) return json({ state: "pending" });
+      return undefined;
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    expect(winOpen).toHaveBeenCalledWith("about:blank", "_blank");
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("QWER-9876")).toBeDefined();
+    await waitFor(() =>
+      expect(child.location.replace).toHaveBeenCalledWith("https://github.com/login/device"),
+    );
+    expect(openExternalUrl).not.toHaveBeenCalled();
+  });
+
+  it("pre-warms GitHub device flow on pointer-enter without unsolicited load-time requests", async () => {
+    const { calls } = setup(GITHUB);
+    const btn = await screen.findByRole("button", { name: /^Connect / });
+    expect(calls.some((c) => c.url.includes("/connect/prepare"))).toBe(false);
+
+    fireEvent.pointerEnter(btn.closest("li")!);
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" && c.url === "/api/marketplace/plugins/github/connect/prepare",
+        ),
+      ).toBe(true),
+    );
+  });
+});
+
+describe("pat_paste immediate browser opening", () => {
+  const TELEGRAM: Entry = {
+    ...BASE,
+    id: "telegram",
+    display_name: "Telegram",
+    status: "not_connected",
+    auth: {
+      mode: "pat_paste",
+      token_creation_url: "https://t.me/BotFather",
+      token_prefix: "",
+      instruction_md: "Open @BotFather",
+    },
+  };
+
+  it("opens token_creation_url in the browser immediately when clicking Connect on a built-in pat_paste plugin", async () => {
+    const child = {
+      closed: false,
+      opener: window as Window | null,
+      close: vi.fn(function (this: { closed: boolean }) { this.closed = true; }),
+      focus: vi.fn(),
+      location: { href: "about:blank", replace: vi.fn() },
+    };
+    const winOpen = vi.spyOn(window, "open").mockReturnValue(child as unknown as Window);
+    vi.mocked(openExternalUrl).mockClear();
+    setup(TELEGRAM);
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    expect(winOpen).toHaveBeenCalledWith("about:blank", "_blank");
+    expect(child.opener).toBeNull();
+    expect(child.location.replace).toHaveBeenCalledWith("https://t.me/BotFather");
+    await screen.findByRole("dialog");
+  });
+
+  it("does not auto-open token_creation_url for community pat_paste plugins", async () => {
+    const winOpen = vi.spyOn(window, "open").mockReturnValue(null);
+    vi.mocked(openExternalUrl).mockClear();
+    setup({ ...TELEGRAM, id: "community-pat", source: "community" });
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Yours" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    await screen.findByRole("dialog");
+    expect(winOpen).not.toHaveBeenCalled();
+    expect(openExternalUrl).not.toHaveBeenCalled();
+  });
+
+  it("does not trigger /connect/prepare after disconnecting a connected plugin on its detail page", async () => {
+    let status: Entry["status"] = "connected";
+    const calls: Array<{ url: string; method: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push({ url, method });
+        if (url === "/api/marketplace/plugins") {
+          return json({
+            plugins: [
+              {
+                ...BASE,
+                id: "github",
+                display_name: "GitHub",
+                status,
+                auth: { mode: "oauth_device_flow" },
+                oauth_client_configured: true,
+                auth_standard: { ready: true, source: "publisher", fallback: true },
+              },
+            ],
+            categories: ["Developer"],
+          });
+        }
+        if (method === "DELETE" && url === "/api/marketplace/plugins/github") {
+          status = "not_connected";
+          return json({ ok: true, plugin_id: "github", status: "not_connected", revocation: "unsupported" });
+        }
+        return json({ ok: true });
+      }),
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <PluginsView selectedId="github" />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+    const confirmDialog = await screen.findByRole("dialog");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Remove" }));
+    await screen.findByRole("button", { name: "Connect" });
+
+    expect(calls.some((c) => c.url.includes("/connect/prepare"))).toBe(false);
   });
 });

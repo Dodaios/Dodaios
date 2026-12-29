@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { activityOf, activityPhrase, type ActivityFamily } from "@/components/agentchat/activity/activityModel";
+import { activityOf, activityPhrase } from "@/components/agentchat/activity/activityModel";
 import { usePacedActivity } from "@/components/agentchat/activity/usePacedActivity";
 import type { TimelineItem, TurnStatus } from "@/components/agentchat/reduce";
 import { assistantNow, type AssistantNow } from "@/components/home/assistantNow";
-import { petStateForVoice } from "@/components/pets/PetMark";
+import { petStateForAssistantNow, petStateForFamily } from "@/components/pets/dodaiosPetState";
 import { useVoiceReadiness } from "@/hooks/useVoiceReadiness";
 import { fill, useT } from "@/i18n";
 import { ONE_SHOT_MS, type PetState } from "@/lib/petStates";
 import { cn } from "@/lib/utils";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
+
+export { petStateForFamily as petForFamily };
 
 type Tone = "life" | "attention" | "quiet";
 
@@ -30,30 +32,6 @@ export interface PanelNow {
   text: string;
   /** The animation row of the pet beside the name, read off the same state as the line. */
   pet: PetState;
-}
-
-/**
- * The pet row for one step of a running turn, in the activity line's verb
- * families: it thinks while the line says "Thinking", looks things up while
- * it searches, reads or browses, talks while the reply streams in, and works
- * for everything else it does with a tool.
- */
-export function petForFamily(family: ActivityFamily): PetState {
-  switch (family) {
-    case "thinking":
-      return "thinking";
-    case "composing":
-      return "talking";
-    case "searching":
-    case "reading":
-    case "browsing":
-    case "recalling":
-      return "searching";
-    case "waiting":
-      return "listening";
-    default:
-      return "working";
-  }
 }
 
 /** The newest turn of the chat on stage, as far as its outcome goes. */
@@ -122,10 +100,22 @@ export function usePanelNow(leadId: string | null, onCall: boolean): PanelNow {
   const step = usePacedActivity(useMemo(() => (now.kind === "working" ? activityOf(now.turn) : null), [now]));
   const flash = useOutcomeFlash(items, onStage);
 
+  const pet = petStateForAssistantNow({
+    connected,
+    bootWarming,
+    onCall,
+    voiceState,
+    now,
+    step,
+    onStage,
+    listedRunning,
+    flash,
+  });
+
   if (!connected) {
     return bootWarming
-      ? { state: "starting", tone: "quiet", text: t("sidebar.status_starting"), pet: "idle" }
-      : { state: "offline", tone: "quiet", text: t("sidebar.status_offline"), pet: "sleeping" };
+      ? { state: "starting", tone: "quiet", text: t("sidebar.status_starting"), pet }
+      : { state: "offline", tone: "quiet", text: t("sidebar.status_offline"), pet };
   }
   if (onCall) {
     const callLabel =
@@ -135,24 +125,24 @@ export function usePanelNow(leadId: string | null, onCall: boolean): PanelNow {
       : voiceState === "speaking" ? t("agentic_grid.voice_bubble.speaking")
       : voiceState === "paused" ? t("agentic_grid.voice_bubble.paused")
       : t("sidebar.status_call");
-    return { state: "call", tone: "life", text: callLabel, pet: petStateForVoice(voiceState) };
+    return { state: "call", tone: "life", text: callLabel, pet };
   }
-  if (now.kind === "waiting") return { state: "waiting", tone: "attention", text: t("sidebar.status_waiting"), pet: "listening" };
+  if (now.kind === "waiting") return { state: "waiting", tone: "attention", text: t("sidebar.status_waiting"), pet };
   if (now.kind === "working") {
     // Before the first step arrives the turn is thinking about its answer.
     return {
       state: "working",
       tone: "life",
       text: step ? activityPhrase(step, t) : t("sidebar.status_working"),
-      pet: step ? petForFamily(step.family) : "thinking",
+      pet,
     };
   }
   if (now.kind === "background") {
     const text = now.count === 1 ? t("sidebar.status_background_one") : fill(t("sidebar.status_background_many"), { count: now.count });
-    return { state: "background", tone: "life", text, pet: "working" };
+    return { state: "background", tone: "life", text, pet };
   }
-  if (!onStage && listedRunning) return { state: "working", tone: "life", text: t("sidebar.status_working"), pet: "working" };
-  return { state: "idle", tone: "quiet", text: t("sidebar.status_idle"), pet: flash ?? "idle" };
+  if (!onStage && listedRunning) return { state: "working", tone: "life", text: t("sidebar.status_working"), pet };
+  return { state: "idle", tone: "quiet", text: t("sidebar.status_idle"), pet };
 }
 
 /** The line under the assistant's name; `usePanelNow` says what it reads. */

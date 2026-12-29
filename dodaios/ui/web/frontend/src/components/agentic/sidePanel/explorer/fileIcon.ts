@@ -332,12 +332,10 @@ function extensionCandidates(fileName: string): string[] {
 /** The glyph for a file, chosen by its exact name first and its extension second. */
 export function fileIconToken(path: string): FileIconToken {
   const name = (path.split(/[\\/]/).at(-1) ?? path).toLowerCase();
-  const byName = BY_FILE_NAME[name];
-  if (byName) return byName;
+  if (Object.hasOwn(BY_FILE_NAME, name)) return BY_FILE_NAME[name];
   if (name.startsWith(".env")) return "text";
   for (const extension of extensionCandidates(name)) {
-    const byExtension = BY_EXTENSION[extension];
-    if (byExtension) return byExtension;
+    if (Object.hasOwn(BY_EXTENSION, extension)) return BY_EXTENSION[extension];
   }
   return "default";
 }

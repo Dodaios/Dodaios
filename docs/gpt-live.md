@@ -86,7 +86,18 @@ speech and actual playback are separate states.
 A call belongs to one chat: the chat the page bound, else the lead's
 conversation. Its spoken turns are filed there as context for the next typed
 turn, marked with the call id (`voice_transcript`), and are not drawn as
-messages. When the call ends, `dodaios/agent_chat/voice_mirror.py` posts one
+messages. While the call runs, the call window above the composer
+(`components/home/CallWindow.tsx`) shows the conversation of that call and
+nothing from before it: what was said by whom and, between the sentences, the
+assistant's thinking and its tool calls. The window keeps its size; older
+lines leave through its top edge and scrolling brings them back. Its rim says
+what the call is doing (`components/home/CallRim.tsx`): while the call
+listens, a line that grows from the middle of the top edge down both sides
+with the loudness of the person's voice; a light running round the window
+while the assistant works; a glow that follows the assistant's voice while it
+answers; a red line while it is the person's turn and the microphone is off;
+a grey running light while the call connects. When the call ends,
+`dodaios/agent_chat/voice_mirror.py` posts one
 recap card (a `call_recap` notice written by `agent_chat/call_recap.py`): what
 the caller wanted and what came of it, in the language most of the call was
 held in, at most 700 characters. If no model can write it, the card shows the
@@ -443,11 +454,12 @@ client does that.
   `_file_turns` publishes them as `VoiceTurnStarted` and `VoiceTurnCompleted`
   at the client's times, with the tools the call ran in each turn
   (`GoogleVoiceTools.used`). The archive, the chat's history and the recap
-  card then work as for every other live call. Captions during the call are
-  not built: the client gives no text before its voice chat stops.
+  card then work as for every other live call. The captions shown during the
+  call come from the client's screen (see "Captions come from the client's
+  screen" above) and are replaced by this record.
 - **The call is over for the person when they hang up.** The turns have to be
   published before `VoiceSessionEnded`: the recorder files nothing after it.
-  So the call returns only when it has the record, at most 4.5 seconds later
+  So the call returns only when it has the record, at most 2.5 seconds later
   (`_RECORD_WAIT_S`; a call without a record ends without its text). The
   person does not wait for that: the call's surface goes and the disconnect
   earcon plays with the hang-up (`_sound_disconnect`), and the session's own

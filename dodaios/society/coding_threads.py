@@ -111,15 +111,34 @@ def match_provider(words: str) -> Any | None:
     return None
 
 
-async def _launch_selection(args: dict[str, Any], folder: str) -> tuple[Any, str]:
+async def _launch_selection(
+    args: dict[str, Any], folder: str, *, service: Any | None = None
+) -> tuple[Any, str]:
     """The installed coding agent and model id for a new thread in this folder."""
     spoken = str(args.get("agent") or "").strip()
     row = match_provider(spoken)
     model = str(args.get("model") or "").strip()
-    if row is None and (spoken or not model):
+    if row is None and spoken:
         names = ", ".join(r.label for r in _provider_rows())
         raise ValueError(f"Unknown coding agent. Choose one of: {names}.")
     installed = await _installed_clis()
+    if row is None and not model:
+        from dodaios.agentic_ide.default_selection import (
+            select_default_coding_agent,
+            select_default_model,
+        )
+
+        picked = await asyncio.to_thread(
+            select_default_coding_agent, service=service, installed=installed, chat_only=True
+        )
+        if picked is None or picked.row is None:
+            names = ", ".join(r.label for r in _provider_rows())
+            raise ValueError(f"Unknown coding agent. Choose one of: {names}.")
+        row = picked.row
+        model = await asyncio.to_thread(
+            select_default_model, row, service=service, folder=folder
+        )
+        return row, model
     if model:
         from dodaios.agent_chat.launch_models import live_catalog, resolve_model
 
@@ -267,6 +286,17 @@ def submission_status(service: Any, session_id: str, turn_id: str) -> dict[str, 
     return receipt
 
 
+def _while_running(
+    events: list[dict[str, Any]], update: dict[str, Any]
+) -> dict[str, Any] | None:
+    # A worker may have committed the terminal event just before the loop
+    # marks the turn finished and notifies listeners. Keep its cursor unread
+    # for that notification. A newer turn already under way supersedes it.
+    if events and events[-1]["kind"] == "turn_finished":
+        return None
+    return update
+
+
 def attention_keys(
     events: list[dict[str, Any]],
     *,
@@ -287,6 +317,10 @@ def attention_keys(
     keys: list[str] = []
     if question:
         keys.append(f"question:{question.get('question_id') or ''}")
+        # A deferred question is itself the result of the turn. Its final
+        # commit may land after this report, but it is still the same news.
+        if question.get("deferred") and question.get("turn_id"):
+            keys.append(f"turn:{question['turn_id']}")
     if plan:
         keys.append(f"plan:{plan.get('turn_id') or ''}")
     if approvals:
@@ -456,22 +490,38 @@ class CodingThreadTool:
 
     async def _do_agents(self, service: Any, agent: Any, args: dict[str, Any]) -> dict[str, Any]:
         from dodaios.agent_chat.launch_models import catalog_models, live_catalog
+        from dodaios.agentic_ide.default_selection import rank_coding_agents
 
         installed = await _installed_clis()
         live = await live_catalog("", installed)
+        ranked = await asyncio.to_thread(
+            rank_coding_agents, service=service, installed=installed, chat_only=True
+        )
+        by_cli = {item.cli: (idx == 0, item) for idx, item in enumerate(ranked)}
         rows = []
         for row in _provider_rows():
             models = await asyncio.to_thread(catalog_models, row, live)
-            rows.append(
-                {
-                    "agent": row.id,
-                    "name": _label_of(row.id),
-                    "installed": installed.get(row.agent, False),
-                    "default_model": row.default_model or "(its own default)",
-                    "models": [{"id": m["id"], "label": m.get("label") or m["id"]}
-                               for m in models[:16]],
-                }
-            )
+            info = by_cli.get(row.agent)
+            entry: dict[str, Any] = {
+                "agent": row.id,
+                "name": _label_of(row.id),
+                "installed": installed.get(row.agent, False),
+                "default_model": row.default_model or "(its own default)",
+                "models": [{"id": m["id"], "label": m.get("label") or m["id"]}
+                           for m in models[:16]],
+            }
+            if info is not None:
+                is_recommended, candidate = info
+                entry["auth"] = candidate.auth_state
+                entry["health"] = candidate.health_state
+                entry["recommended"] = is_recommended
+                if candidate.quota_percent is not None:
+                    entry["quota_percent"] = round(candidate.quota_percent, 1)
+                if candidate.preferred_model:
+                    entry["preferred_model"] = candidate.preferred_model
+                if candidate.health_reason:
+                    entry["health_reason"] = candidate.health_reason
+            rows.append(entry)
         return {
             "coding_agents": rows,
             "access": "Threads you open run with full access: no approval prompts.",
@@ -500,7 +550,7 @@ class CodingThreadTool:
         if not prompt:
             raise ValueError("prompt is required: write the complete brief for the coding agent.")
         folder = await asyncio.to_thread(resolve_folder, str(args.get("folder") or ""))
-        row, model = await _launch_selection(args, folder)
+        row, model = await _launch_selection(args, folder, service=service)
         fingerprint = hashlib.sha256(
             f"{row.id}\n{folder}\n{prompt}".encode()
         ).hexdigest()[:24]
@@ -1031,7 +1081,9 @@ def _ensure_project(folder: str) -> Any:
     target = Path(folder)
     for project in library.list_projects():
         try:
-            if target == Path(project.path) or target.is_relative_to(Path(project.path)):
+            root = Path(project.path)
+            # The hidden scratch holder is home itself, never a project for its children.
+            if target == root or (not project.scratch and target.is_relative_to(root)):
                 return project
         except (OSError, ValueError):  # an unreadable project path is simply not a match
             continue
@@ -1278,7 +1330,7 @@ class CodingThreads:
             "",
         )
         if running and not question and not approvals:
-            return update  # a finished earlier turn and a new one already running
+            return _while_running(events, update)
         if not (finished_turn or question or plan or approvals):
             return update
         keys = attention_keys(

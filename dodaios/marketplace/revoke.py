@@ -1,7 +1,7 @@
 """Best-effort token revocation at the provider on disconnect.
 
 Removing a plugin used to delete only the LOCAL token: the authorization stayed
-alive in the user's account at the provider, showing "Personal Jarvis" as a
+alive in the user's account at the provider, showing "Dodaios" as a
 connected app forever. `revocation_url` has been in the catalog schema (and
 populated for Google, Slack and Asana) since the beginning without anything ever
 reading it.
@@ -156,7 +156,23 @@ def _validate_revocation_endpoint(
             log.debug("plugin %s revocation endpoint invalid: %s", spec.id, exc)
             return False, False
         return scheme in ("http", "https"), False
-    return scheme == "https", True
+    if scheme != "https":
+        return False, True
+    token_url = getattr(spec.auth, "token_url", None)
+    if token_url and getattr(spec, "source", "seed") != "seed":
+        ep = urlsplit(endpoint)
+        tok = urlsplit(str(token_url))
+        if (
+            ep.scheme.lower() != tok.scheme.lower()
+            or (ep.hostname or "").lower() != (tok.hostname or "").lower()
+            or ep.port != tok.port
+        ):
+            log.warning(
+                "plugin %s revocation endpoint origin differs from token_url; refusing",
+                spec.id,
+            )
+            return False, True
+    return True, True
 
 
 async def revoke_tokens(

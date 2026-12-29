@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Loader2, Pause, Play, Send, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import { Check, Loader2, Pause, Play, Send, Share2, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import {
@@ -31,6 +31,7 @@ import { formatQuotedMessage, NO_QUOTES, openSideChatWithQuote, teamQuoteKey, us
 
 // The canvas brings its graph library along; it loads with the first team room opened.
 const TeamCanvas = lazy(() => import("./TeamCanvas"));
+const ShareRunDialog = lazy(() => import("../ShareRunDialog").then((m) => ({ default: m.ShareRunDialog })));
 
 /** Side by side from this width of the room; stacked below it. */
 const SPLIT_MIN = 980;
@@ -73,6 +74,7 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const remembered = rememberedTabs.get(teamId);
   const [tab, setTabState] = useState<RoomTab>(remembered?.tab ?? { kind: "story" });
   const [following, setFollowing] = useState(remembered?.following ?? true);
@@ -106,6 +108,10 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
 
   const graph = useMemo(() => (thread ? buildGraph(thread) : { nodes: [], edges: [] }), [thread]);
   const agentByProvider = useMemo(() => new Map((seats?.seats ?? []).map((seat) => [seat.provider, seat.agent])), [seats]);
+  const seatLabels = useMemo(
+    () => Object.fromEntries((seats?.seats ?? []).map((seat) => [seat.provider, seat.label])),
+    [seats],
+  );
   const members = thread?.members;
   const names = useMemo<RoomNames>(() => {
     const byId = new Map((members ?? []).map((member) => [member.member_id, member]));
@@ -204,6 +210,9 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
           <h1 className="truncate text-[15px] font-medium leading-6 text-foreground" title={thread.task}>{thread.title}</h1>
         </div>
         <StateLabel state={thread.state} />
+        <IconButton label={t("ide_threads.share_run.action")} onClick={() => setShareOpen(true)} testId="team-header-share-run">
+          <Share2 className="h-3.5 w-3.5" />
+        </IconButton>
         {thread.state === "running" && <>
           <IconButton label={t("team_threads.pause")} onClick={() => command("pause")} disabled={busy}><Pause className="h-3.5 w-3.5" /></IconButton>
           <IconButton label={t("team_threads.stop")} onClick={() => command("stop")} disabled={busy}><Square className="h-3.5 w-3.5" /></IconButton>
@@ -289,6 +298,18 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
         </form>}
       </div>
     </footer>
+    {shareOpen && <Suspense fallback={null}>
+      <ShareRunDialog
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+        target={{
+          kind: "team",
+          thread,
+          folder: thread.cwd || project.path,
+          seatLabels,
+        }}
+      />
+    </Suspense>}
   </div>;
 }
 
@@ -308,8 +329,8 @@ function StateLabel({ state }: { state: TeamThread["state"] }) {
   </span>;
 }
 
-function IconButton({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
-  return <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled}
+function IconButton({ label, onClick, disabled, testId, children }: { label: string; onClick: () => void; disabled?: boolean; testId?: string; children: ReactNode }) {
+  return <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled} data-testid={testId}
     className="rounded-md p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40">
     {children}
   </button>;

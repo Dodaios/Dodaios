@@ -19,7 +19,7 @@ import logging
 import sys
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from dodaios.brain import background_policy
 from dodaios.core.interactive_terminal import InteractiveTerminalUnavailable
@@ -99,7 +99,7 @@ async def antigravity_login() -> dict[str, Any]:
 
 
 @router.post("/antigravity/logout")
-async def antigravity_logout() -> dict[str, Any]:
+async def antigravity_logout(request: Request) -> dict[str, Any]:
     """Disconnect the Google login (removes the on-disk creds / agy logout)."""
     service = GoogleCliAuthService()
     status = await asyncio.to_thread(service.status)
@@ -111,4 +111,7 @@ async def antigravity_logout() -> dict[str, Any]:
     # A deliberate sign-out ends subscription mode for background work now,
     # not after the 30-day memory in background_policy.
     await asyncio.to_thread(background_policy.forget, "antigravity")
+    from dodaios.ui.web.provider_routes import _invalidate_section_health_state
+
+    _invalidate_section_health_state(request)
     return {"ok": True, "message": "Antigravity (Google) was disconnected"}

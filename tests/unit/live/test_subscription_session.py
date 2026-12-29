@@ -86,6 +86,22 @@ def make_session(monkeypatch):
             session._ledger.close()
 
 
+async def test_live_vocabulary_only_changes_the_user_display(make_session, tmp_path, monkeypatch):
+    from dodaios.speech import stt_dictionary
+
+    monkeypatch.setattr(stt_dictionary, "stt_dictionary_path", lambda: tmp_path / "empty.json")
+    session, _reasoning, _gateway, _messages, bus, _config = make_session([])
+    raw = "Look up Doda iOS on Git Hub"
+    await session._caption({
+        "type": "session.input_transcript.done", "segment_id": "line",
+        "transcript": raw, "is_final": True,
+    })
+    shown = [e for e in bus.events if isinstance(e, VoiceTranscriptUpdated)]
+    assert shown[-1].text == "Look up Dodaios on GitHub"
+    assert session._captions["user"] == raw
+    assert session._tools.user_text == raw
+
+
 async def wait_for_jobs(session):
     if session._jobs:
         await asyncio.gather(*tuple(session._jobs))
@@ -812,6 +828,10 @@ def test_switching_modes_retains_api_configuration():
     api_wire = build_session_config(profile, language="en", tools=[])
     subscription = profile.model_copy(update={"auth_mode": "chatgpt_subscription"})
     wire = build_session_config(subscription, language="en", tools=[])
+    assert subscription.subscription_speed == "standard"
+    assert build_session_config(
+        subscription.model_copy(update={"subscription_speed": "fast"}), language="en", tools=[]
+    ) == wire
     assert wire["model"] == "gpt-live-1-codex"
     assert wire["delegation"] == {"type": "client"}
     assert wire["audio"]["output"]["voice"] == "cove"
@@ -1756,6 +1776,101 @@ async def test_subscription_reasoning_inherits_configured_identity(make_session,
     assert reasoning.requests[0]["instructions"].startswith("Your name is Lyra.")
 
 
+async def test_reasoning_reuses_the_call_brief_but_recalls_each_query(make_session, monkeypatch):
+    import dodaios.live.subscription as module
+
+    session, _, _, _, _, _ = make_session([])
+    session._session_identity = "Call identity"
+    monkeypatch.setattr(module, "_identity", lambda _: pytest.fail("reread standing files"))
+
+    async def recall(query):
+        return "memory for " + query
+
+    monkeypatch.setattr(module, "recall_memory", recall)
+    for query in ("first", "second"):
+        config = await session._backend_config(query, application_event=False)
+        assert config["instructions"].startswith("Call identity")
+        assert config["instructions"].endswith("memory for " + query)
+
+
+def _speech(session, *, final=False):
+    session._observe_wire_event({
+        "type": "session.input_transcript.done" if final else "session.input_transcript.delta",
+        "segment_id": "spoken", "transcript": "private words", "is_final": final,
+    })
+
+
+async def _quiet(session, monkeypatch, start, duration):
+    from dodaios.live import subscription
+
+    # Advance only this module's clock, never asyncio's own clock.
+    clock = SimpleNamespace(monotonic=lambda: now)
+    monkeypatch.setattr(subscription, "time", clock)
+    for i in range(round(duration * 4) + 1):
+        now = start + i / 4
+        session._observe_media_sample()
+        await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize(("final", "pause"), [(False, 4), (True, 2)])
+async def test_quiet_call_gets_one_context_hint_and_a_visible_fallback(
+    make_session, monkeypatch, final, pause,
+):
+    session, reasoning, gateway, messages, _, _ = make_session([])
+    _speech(session, final=final)
+    session._observe_wire_event({"type": "session.output_audio.delta", "delta": "AAAAAA=="})
+    session._input_active = True
+    await _quiet(session, monkeypatch, 0, 5)
+    session._input_active = False
+    await _quiet(session, monkeypatch, 6, pause - 0.25)
+    # A missing microphone heartbeat cannot count towards the pause.
+    await _quiet(session, monkeypatch, 20, pause - 0.25)
+    assert not session._connection.sent
+    await _quiet(session, monkeypatch, 20 + pause, 1)
+    hint, = session._connection.sent
+    assert hint["type"] == "session.commentary.append"
+    assert hint["delegation_id"] is None
+    assert "private words" not in hint["content"]
+    assert not messages
+    await _quiet(session, monkeypatch, 21 + pause, 15)
+    assert len(session._connection.sent) == 1
+    notice, = messages
+    assert notice["type"] == "provider_warning"
+    assert "still open" in notice["error"]
+    assert not reasoning.requests and not gateway.calls
+    assert not session._closing
+
+
+@pytest.mark.parametrize("event", [
+    {"type": "session.output_audio.delta", "delta": "AQABAA=="},
+    {"type": "session.output_transcript.delta", "transcript": "Yes."},
+    {"type": "session.delegation.created"},
+    {"type": "session.closed"},
+])
+async def test_wire_reply_or_work_disarms_check_before_caption_persistence(
+    make_session, event, monkeypatch,
+):
+    session, _, _, messages, _, _ = make_session([])
+    _speech(session)
+    revision = session._reply_watch.revision
+    session._observe_wire_event(event)
+    await session._check_reply("hint", revision)  # Lost the race to real output.
+    _speech(session, final=True)  # A late correction is not a new request.
+    await _quiet(session, monkeypatch, 1, 13)
+    assert not session._connection.sent and not messages
+
+
+@pytest.mark.parametrize("flag", [
+    "_input_muted", "_hangup_suppress_output", "_recovering", "_closing", "playback_active",
+])
+async def test_reply_check_respects_call_controls(make_session, monkeypatch, flag):
+    session, _, _, messages, _, _ = make_session([])
+    _speech(session)
+    setattr(session, flag, True)
+    await _quiet(session, monkeypatch, 1, 13)
+    assert not session._connection.sent and not messages
+
+
 async def test_subscription_keeps_jarvis_hangup_confirmation_and_model_pin(make_session):
     session, _, _, messages, _, _ = make_session([])
     session._tools.ask_hangup = session._ask_voice_hangup
@@ -1995,3 +2110,14 @@ async def test_start_outcome_is_remembered_for_the_settings_page(make_session, m
     monkeypatch.setattr(LiveVoiceSession, "_start", started)
     await session._start({"type": "audio_start"})
     assert recorded == ["voice_not_offered", "ready"]
+
+
+@pytest.mark.parametrize("speed", ["standard", "fast"])
+async def test_voice_round_forwards_only_selected_speed(make_session, speed):
+    session, reasoning, *_ = make_session([completed_response("r1", [spoken_result("Hello")])])
+    session._config.live.subscription_speed = speed
+    await session._reasoning_round("test", [], "Answer", [])
+    (request,) = reasoning.requests
+    assert request["voice_speed"] == speed
+    assert request["model"] == "subscription-model"
+    assert request["reasoning_effort"] == "medium"

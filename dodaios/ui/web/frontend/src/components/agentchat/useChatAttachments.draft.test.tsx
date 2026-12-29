@@ -52,7 +52,7 @@ describe("held files across unmounts", () => {
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     const second = renderHook(() => useChatAttachments(TARGET, () => {}, { owner, key: "draft:a" }));
     expect(second.result.current.attachments).toEqual([SHOT]);
-    expect(second.result.current.previews).toEqual({ "shot.png": "blob:shot" });
+    expect(second.result.current.previews).toEqual({ [SHOT.reference]: "blob:shot" });
   });
 
   it("keeps another draft's files out", async () => {
@@ -101,7 +101,19 @@ describe("held files across unmounts", () => {
     expect(assigned.result.current.attachments).toEqual([]);
     act(() => restoreHeldFiles(owner, "created", sent));
     expect(assigned.result.current.attachments).toEqual([SHOT]);
-    expect(assigned.result.current.previews).toEqual({ "shot.png": "blob:shot" });
+    expect(assigned.result.current.previews).toEqual({ [SHOT.reference]: "blob:shot" });
+  });
+
+  it("restores a failed send alongside a newer file with the same name", () => {
+    const { result } = renderHook(() => useChatAttachments(TARGET, () => {}, { owner, key: "draft:a" }));
+    const newer = { ...SHOT, reference: "@new/shot.png" };
+    act(() => result.current.restore({ attachments: [newer], previews: { [newer.reference]: "blob:new" } }));
+    act(() => result.current.restore({ attachments: [SHOT], previews: { [SHOT.reference]: "blob:old" } }));
+    expect(result.current.attachments).toEqual([SHOT, newer]);
+    expect(result.current.previews).toEqual({ [SHOT.reference]: "blob:old", [newer.reference]: "blob:new" });
+    act(() => result.current.remove(newer.reference));
+    expect(result.current.attachments).toEqual([SHOT]);
+    expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:new");
   });
 
   it("routes an upload completing after session creation to the assigned draft", async () => {
@@ -109,10 +121,17 @@ describe("held files across unmounts", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { uploaded = resolve; })));
     const blank = renderHook(() => useChatAttachments(TARGET, () => {}, { owner, key: "" }));
     act(() => blank.result.current.attachFiles([png()]));
+    expect(blank.result.current.pending).toHaveLength(1);
+    expect(blank.result.current.pending[0].previewUrl).toBe("blob:shot");
     act(() => moveHeldFiles(owner, "", "created"));
     const assigned = renderHook(() => useChatAttachments({ ...TARGET, sessionId: "created" }, () => {}, { owner, key: "created" }));
+    expect(blank.result.current.pending).toEqual([]);
+    expect(assigned.result.current.pending).toHaveLength(1);
+    expect(assigned.result.current.pending[0].previewUrl).toBe("blob:shot");
     await act(async () => uploaded(new Response(JSON.stringify({ attachments: [SHOT], cwd: "C:\\work" }))));
     await waitFor(() => expect(assigned.result.current.attachments).toEqual([SHOT]));
+    expect(assigned.result.current.pending).toEqual([]);
+    expect(assigned.result.current.previews).toEqual({ [SHOT.reference]: "blob:shot" });
     expect(blank.result.current.attachments).toEqual([]);
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     const freshBlank = renderHook(() => useChatAttachments(TARGET, () => {}, { owner, key: "" }));
