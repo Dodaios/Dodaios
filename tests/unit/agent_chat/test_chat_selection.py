@@ -35,6 +35,21 @@ def app(tmp_path, monkeypatch, approved_chat_folder):
     set_current_runtime(previous)
 
 
+def test_the_chosen_local_model_starts_a_coding_thread_too(app):
+    """The Playground opened on Ollama with no model and refused the first message."""
+
+    def default_model(client: TestClient, surface: str) -> str:
+        rows = client.get(f"/api/agent-chat/catalog?surface={surface}").json()["providers"]
+        return next(row for row in rows if row["id"] == "ollama")["default_model"]
+
+    with TestClient(app) as client:
+        assert default_model(client, "agent") == ""
+        app.state.agent_chat.store.save_chat_selection(ChatSelection("ollama", "qwen3.5:4b", "", ""))
+        assert default_model(client, "agent") == "qwen3.5:4b"
+        app.state.agent_chat.store.save_chat_selection(ChatSelection("openai", "gpt-6-sol", "", ""))
+        assert default_model(client, "agent") == ""
+
+
 def test_selection_survives_restart_without_creating_a_chat(tmp_path: Path):
     db = tmp_path / "chat.db"
     store = AgentChatStore(db)

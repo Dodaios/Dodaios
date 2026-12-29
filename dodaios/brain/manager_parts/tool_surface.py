@@ -182,6 +182,29 @@ class _ToolSurfaceMixin(_HostBase):
         )
         return {n: t for n, t in tools.items() if n != "screenshot"}
 
+    def _pinned_tools(
+        self, tools: dict[str, Tool], own_tools: Iterable[str], *, window: int, used: int
+    ) -> set[str]:
+        """The names shown whatever the budget: what this turn mandated and the caller's hands.
+
+        The lead's hands alone are 64,000 characters of schemas. Pinned in a
+        16k window they had every message refused before it was sent, the first
+        "Say hi" included. Where they certainly do not fit (four characters per
+        token, as ``local_context`` counts; ``used`` and ``tool_tokens`` take
+        three) they compete for the room like the other tools.
+        """
+        pinned: set[str] = set()
+        mandated = getattr(self, "_evidence_required_tool", None)
+        if mandated:
+            pinned.add(str(mandated))
+        if getattr(self, "_skill_turn_match", None) is not None:
+            pinned.add("run-skill")
+        hands = {name for name in own_tools if name in tools}
+        needed = used + sum(tool_tokens(name, tools[name]) for name in hands)
+        if window <= 0 or needed * 3 // 4 <= window:
+            pinned |= hands
+        return pinned
+
     def _shortlist_tools(
         self,
         tools: dict[str, Tool],
@@ -224,8 +247,9 @@ class _ToolSurfaceMixin(_HostBase):
           works with; it is shown those and its own hands, on any provider.
 
         The provider's own tool-count cap (``max_tools``) defers the same way.
-        The tool a deterministic gate mandated this turn, ``run-skill`` on a
-        skill match and the caller's own hands are always shown.
+        The tool a deterministic gate mandated this turn and ``run-skill`` on a
+        skill match are always shown, and so are the caller's own hands unless
+        the window certainly cannot hold them.
         """
         nothing: frozenset[str] = frozenset()
         # A real tool of that name leaves no room for the finder: show
@@ -256,17 +280,12 @@ class _ToolSurfaceMixin(_HostBase):
         )
         if window <= 0 and max_tools <= 0 and direct_tools is None and not defer_by_default:
             return tools, nothing
-        keep: set[str] = {name for name in own_tools if name in tools}
-        mandated = getattr(self, "_evidence_required_tool", None)
-        if mandated:
-            keep.add(str(mandated))
-        if getattr(self, "_skill_turn_match", None) is not None:
-            keep.add("run-skill")
         used = (
             _m._approx_tokens(system_prompt)
             + _m._approx_history_tokens(history)
             + _m._CONTEXT_FIT_RESERVE_TOKENS
         )
+        keep = self._pinned_tools(tools, own_tools, window=window, used=used)
         budget = max(window - used, 0) if window > 0 else None
         # One slot of a provider's count cap is held for ``find_tools``.
         limits = [max(max_tools - 1, 1)] if max_tools > 0 else []

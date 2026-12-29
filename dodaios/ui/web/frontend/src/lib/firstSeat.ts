@@ -19,3 +19,16 @@ export async function seatFirstChat(pick: FirstSeatPick | null): Promise<boolean
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return ((await res.json()) as { changed: boolean }).changed;
 }
+
+/** Whether a first message would get an answer (`seat_state` in `first_seat.py`). */
+export interface FirstSeat {
+  state: "ready" | "unverified" | "movable" | "missing";
+  /** The provider the conversation is on. */
+  label: string;
+}
+
+export async function fetchFirstSeat(): Promise<FirstSeat> {
+  const res = await fetch("/api/agent-chat/lead/first-seat", { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as FirstSeat;
+}

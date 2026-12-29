@@ -1370,7 +1370,9 @@
     "realtime_transport_socket_unreachable": "Não foi possível contactar o canal de transporte da subscrição. Reinicia a aplicação e tenta novamente.",
     "resize_hint": "Arrasta para redimensionar a barra lateral — duplo clique para repor",
     "workspace_options": "Opções do espaço de trabalho",
-    "open_conversation_failed": "Não foi possível abrir a conversa"
+    "open_conversation_failed": "Não foi possível abrir a conversa",
+    "status_no_ai": "Nenhuma IA ligada",
+    "status_unverified": "Sessão não verificada"
   },
   "provider_billing": {
     "api": "API, faturação por utilização",
@@ -1453,7 +1455,12 @@
     "prompt_mode_failed": "Não foi possível alternar o Modo Prompt.",
     "theme_to_light": "Mudar para modo claro",
     "theme_to_dark": "Mudar para modo escuro",
-    "back_to_assistant": "Voltar a {name}"
+    "back_to_assistant": "Voltar a {name}",
+    "connect_title": "Liga uma IA para começar a conversar",
+    "connect_body": "Neste computador ainda não há nenhuma subscrição, chave de API ou modelo local pronto.",
+    "connect_action": "Ligar uma IA",
+    "unverified_title": "O Dodaios não consegue verificar se {provider} tem sessão iniciada",
+    "unverified_body": "Envia uma mensagem para experimentar ou liga outra IA."
   },
   "assistant_chat": {
     "voice_enter": "Modo de voz",
