@@ -26,7 +26,18 @@ def get_ide_view() -> dict[str, object]:
     return ui_prefs.ide_view_state()
 
 
-@router.put("/ide-view", summary="Record the active Agentic-IDE view (chat or grid)")
+@router.put(
+    "/ide-view",
+    summary="Record the active Agentic-IDE view (chat or grid)",
+    # The window's own report. It answers ok and moves nothing on screen.
+    openapi_extra={
+        "x-jarvis-exclude": True,
+        "x-jarvis-instead": (
+            "To switch the coding view between chat and terminal grid run the app action "
+            "arrange_app_window with ide_view."
+        ),
+    },
+)
 def set_ide_view(body: IdeViewUpdate) -> dict[str, object]:
     """Persist the user's current Agentic-IDE layout so new agents open there."""
     raw = body.view.strip().casefold()

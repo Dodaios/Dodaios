@@ -1594,3 +1594,31 @@ conversation shows it.
   `tests/unit/plugins/tool/test_create_artifact.py`
 - `dodaios/ui/web/frontend/src/components/agentchat/PageCard.test.tsx`,
   `chatLinks.test.ts`, `src/hooks/useFramedPageLinks.test.tsx`
+
+## Amendment 2026-12-29: App actions in coding threads
+
+`find-app-action` and `run-app-action` are now a capability of every coding
+thread on this computer, whatever its runner. Before, three runners had them by
+accident of how their CLI mounts tools, without naming their chat: an `ask`
+action then fell under the app-wide default and ran without a card, in Plan mode
+as well.
+
+- The thread is named and its approval card armed in one step
+  (`runner_cli.turn.app_actions_bound`), so its own access mode decides.
+- An approval is remembered per action, not for `run-app-action` as a whole.
+  This also narrows the lead's "Always allow". A rule saved for the whole tool
+  before no longer answers a card.
+- Sending a draft card and the control-plane call leave the catalog; writing or
+  rewording a message in a chat asks first, because it arrives as the person's
+  own words.
+- Unchanged: both names stay in the worker broker's forbidden list and in
+  `NEVER_GRANTED`; terminal panes get no tools. A coding thread gets none of the
+  lead's spawn tools; it opens other agents through `create_agent_threads` on a
+  surface of its own, with the limits of that tool.
+
+### Regression guards
+
+- `tests/unit/agent_chat/test_app_tools.py` (a route for every runner, the real
+  gate, two threads at once, a restart, the command line)
+- `tests/unit/app_actions/test_app_actions.py` (what is kept out of the catalog)
+- `tests/unit/cli_ctl/test_commands_actions.py`

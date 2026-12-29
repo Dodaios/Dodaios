@@ -2,6 +2,11 @@
 
 _Generated from the curated command tree by `scripts/ci/gen_cli_reference.py` — do not edit by hand. Every mounted REST endpoint is additionally reachable via `dodaios api <tag> <op>`._
 
+## actions
+
+- `dodaios actions find <keywords> --area` — Search the app's actions: ids, what each does, its parameters, whether it asks.
+- `dodaios actions run <action_id> --params --yes --dry-run` — Run one action found with `actions find`.
+
 ## auth
 
 - `dodaios auth login --url --key` — Verify the key against the server and persist it for future calls.

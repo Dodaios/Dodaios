@@ -58,6 +58,7 @@ SNAPSHOT_READS: frozenset[str] = frozenset(
         "/api/agent-chat/catalog?surface=agent",
         "/api/agent-chat/sessions?limit=500&surface=jarvis",
         "/api/agent-chat/sessions?limit=500&surface=agent",
+        "/api/agent-chat/thread-groups",
         "/api/team-threads",
     }
 )
