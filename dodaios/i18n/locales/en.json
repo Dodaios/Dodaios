@@ -705,7 +705,6 @@
       "goal_level": "Chosen because it counts toward the open goal to reach level {level}.",
       "goal_source": "Chosen because it counts toward the open goal for better proposals from the source '{source}'.",
       "goal_nudges": "Chosen because it counts toward the open goal to need fewer follow-up orders.",
-      "goal": "Chosen because it counts toward the open goal about {subject}.",
       "only": "Chosen because it is the only proposal that may start by itself right now.",
       "new": "Chosen because no run of this kind of work has finished here yet.",
       "fewest": "Chosen because fewer runs of this kind have finished here. Runs of this kind finished so far: {n}.",

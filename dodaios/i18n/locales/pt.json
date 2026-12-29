@@ -705,7 +705,6 @@
       "goal_level": "Escolhida porque conta para o objetivo aberto de alcançar o nível {level}.",
       "goal_source": "Escolhida porque conta para o objetivo aberto de melhores propostas da fonte «{source}».",
       "goal_nudges": "Escolhida porque conta para o objetivo aberto de precisar de menos ordens de acompanhamento.",
-      "goal": "Escolhida porque conta para o objetivo aberto sobre {subject}.",
       "only": "Escolhida porque é a única proposta que pode começar sozinha agora.",
       "new": "Escolhida porque nenhuma execução deste tipo de trabalho terminou aqui ainda.",
       "fewest": "Escolhida porque houve menos execuções deste tipo neste projeto. Até agora: {n}.",

@@ -120,7 +120,7 @@ class Choice:
     proposal: Proposal
     project: Project
     #: Why this one, a key under ``folio.choice``: ``sealed`` (the person's seal), ``lot``,
-    #: ``goal_level``, ``goal_source``, ``goal_nudges``, ``goal``, ``only``, the standing
+    #: ``goal_level``, ``goal_source``, ``goal_nudges``, ``only``, the standing
     #: that won (:data:`STANDINGS`; ``new`` is ``fewest`` once the kind has a run;
     #: ``learning`` is one of :data:`LEARNING_REASONS`), or ``order`` when every one stood
     #: the same.
@@ -203,8 +203,7 @@ def counts_toward(goal: Goal, proposal: Proposal) -> bool:
     """Would a run of ``proposal`` count toward ``goal``, an open goal of its project?
 
     A level goal counts the runs at its level, a source goal the proposals of its source,
-    a goal for fewer follow-up orders every run; a goal about one kind of work
-    (``"source/kind/level"``) the runs of that kind.
+    a goal for fewer follow-up orders every run. Folio opens no other kind of goal.
     """
     if goal.project != proposal.project or goal.state != "open":
         return False
@@ -212,9 +211,7 @@ def counts_toward(goal: Goal, proposal: Proposal) -> bool:
         return proposal.level == (int(goal.subject) if goal.subject.isdigit() else 1)
     if goal.kind == "source":
         return proposal.source == goal.subject
-    if goal.kind == "nudges":
-        return True
-    return goal.subject == f"{proposal.source}/{proposal.kind}/{proposal.level}"
+    return goal.kind == "nudges"
 
 
 def _goal_reason(goal: Goal) -> tuple[str, dict[str, Any]]:
@@ -223,9 +220,7 @@ def _goal_reason(goal: Goal) -> tuple[str, dict[str, Any]]:
         return "goal_level", {"level": level + 1}
     if goal.kind == "source":
         return "goal_source", {"source": goal.subject}
-    if goal.kind == "nudges":
-        return "goal_nudges", {}
-    return "goal", {"subject": goal.subject}
+    return "goal_nudges", {}
 
 
 def draw(seed: int, candidates: Sequence[Candidate]) -> Candidate | None:

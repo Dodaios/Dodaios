@@ -887,6 +887,11 @@ def test_mastered_work_is_looked_at_again_after_twelve_days() -> None:
     later = _pick([learning, mastered], now=choice.LOOK_AGAIN_MS + 5)
     assert later.proposal.id == "a"
     assert (later.reason, later.fields) == ("due", {"clean": 4, "n": 5, "days": 12})
+    # Two that are due: the one left alone the longest, although the other is older.
+    sooner = _candidate("d", "fcccc", at=-1, since=3 * DAY)
+    picked = _pick([sooner, mastered], now=choice.LOOK_AGAIN_MS + 5 * DAY)
+    assert picked.proposal.id == "a"
+    assert (picked.reason, picked.fields["days"]) == ("due", 16)
     # Nothing but mastered kinds: the one left alone the longest.
     both = _pick([_candidate("c", "ccccc", since=100), mastered], now=1_000)
     assert both.proposal.id == "a"
@@ -1020,6 +1025,16 @@ def test_the_journal_names_the_part_of_the_score_that_chose() -> None:
     picked = _pick([rising, waited, longer], now=now)
     assert (picked.proposal.id, picked.reason) == ("b", "learning_weighed")
     assert picked.fields == {"recent": 1, "before": 1, "n": 2}
+
+    # The part named is the one that made the difference against the runner-up, not
+    # against the weakest rival. j has both the most progress (1) and the fewest runs (2):
+    # against k (+3 among 4, 8 runs: 0.75 + 0.35) its doubt leads more, against l (no
+    # change, 3 runs: 0 + 0.58) its progress does. k comes second.
+    best = _ended("j", "fc", now=now)
+    runner_up, weakest = _ended("k", "fffffccc", now=now), _ended("l", "ccc", now=now)
+    picked = _pick([runner_up, weakest, best], now=now)
+    assert picked.proposal.id == "j"
+    assert (picked.reason, picked.fields["runs"]) == ("learning_fewest", 2)
 
     # Another proposal of the same kind of work is no rival: b is still the only kind
     # being learned when the rest are mastered or flat.

@@ -705,7 +705,6 @@
       "goal_level": "Gewählt, weil es auf das offene Ziel zählt, Stufe {level} zu erreichen.",
       "goal_source": "Gewählt, weil es auf das offene Ziel zählt, dass die Quelle „{source}“ bessere Vorschläge macht.",
       "goal_nudges": "Gewählt, weil es auf das offene Ziel zählt, mit weniger Folgeaufträgen auszukommen.",
-      "goal": "Gewählt, weil es auf das offene Ziel zu {subject} zählt.",
       "only": "Gewählt, weil es gerade der einzige Vorschlag ist, der von selbst starten darf.",
       "new": "Gewählt, weil hier noch kein Lauf dieser Art von Arbeit abgeschlossen ist.",
       "fewest": "Gewählt, weil es hier weniger abgeschlossene Läufe dieser Art gibt. Bisher waren es {n}.",
