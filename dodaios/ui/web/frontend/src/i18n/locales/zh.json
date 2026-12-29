@@ -1655,7 +1655,9 @@
     "proactive_insight_settled_not_useful": "已标记为没有帮助",
     "proactive_insight_settled_less_like_this": "之后会减少此类提示",
     "proactive_insight_settled_dismissed": "已忽略",
-    "proactive_insight_action_failed": "无法保存你的反馈。"
+    "proactive_insight_action_failed": "无法保存你的反馈。",
+    "no_provider_banner": "尚未连接任何 AI。",
+    "connect_ai_action": "连接 AI"
   },
   "chats_view": {
     "title": "对话",

@@ -14,7 +14,7 @@
       "lede": "Dein Assistent heißt standardmäßig Dodaios (jederzeit in den Einstellungen änderbar). Nutze bereits installierte Coding-CLIs, verbinde ein Abo oder einen API-Schlüssel oder starte ein kostenloses lokales Modell.",
       "detected_banner": "Auf diesem Computer erkannt: {items}",
       "detected_sub": "Sofort startklar zum Coden – oder verbinde unten weitere Anbieter.",
-      "group_installed_signin": "Installiert — 1-Klick-Anmeldung",
+      "group_installed_signin": "Installiert — zum Verbinden anmelden",
       "cli_detected": "Auf diesem Computer erkannt",
       "cli_custom": "Eigene CLI erkannt",
       "cli_not_installed": "Noch nicht installiert",
@@ -46,7 +46,13 @@
       "live_missing": "Wähle in den optionalen Spracheinstellungen einen Anbieter für Anrufe.",
       "key_security": "Abos kosten einen festen Monatspreis. Schlüssel landen im Schlüsselbund deines Systems und gehen nur an den Anbieter, den du gewählt hast.",
       "nothing_yet": "Noch nichts verbunden. Verbinde eine Coding-CLI, einen API-Schlüssel oder ein lokales Ollama-Modell – oder überspringe diesen Schritt und richte später auf der Seite API-Schlüssel etwas ein.",
-      "later": "Erst mal überspringen"
+      "later": "Erst mal überspringen",
+      "title_connect": "KI für {name} verbinden",
+      "group_unverified": "Installiert — Anmeldung über die CLI",
+      "cli_unverified": "Installiert · Anmeldung wird beim Start geprüft",
+      "cli_needs_login": "Installiert · Anmeldung oder API-Schlüssel nötig",
+      "status_unverified": "Installiert",
+      "status_needs_login": "Einrichtung nötig"
     },
     "voice": {
       "pill": "Stimme",

@@ -14,7 +14,7 @@
       "lede": "Tu asistente se llama Dodaios por defecto (puedes cambiarlo en Ajustes). Usa cualquier CLI de programación ya instalada, conecta una suscripción o clave de API, o ejecuta un modelo local gratuito.",
       "detected_banner": "Detectado en este equipo: {items}",
       "detected_sub": "Listo para empezar a programar ahora mismo, o conecta más proveedores abajo.",
-      "group_installed_signin": "Instalados — inicio de sesión en 1 clic",
+      "group_installed_signin": "Instalados — inicia sesión para conectar",
       "cli_detected": "Detectado en este equipo",
       "cli_custom": "CLI personalizada detectada",
       "cli_not_installed": "Aún no instalado",
@@ -46,7 +46,13 @@
       "live_missing": "Elige un proveedor para llamadas en los ajustes opcionales de voz.",
       "key_security": "Las suscripciones tienen un precio mensual fijo. Las claves se guardan en el llavero de tu sistema y solo van al proveedor que elegiste.",
       "nothing_yet": "Aún no hay nada conectado. Conecta una CLI de programación, una clave de API o un modelo local de Ollama, o salta por ahora y configúralo más tarde en Claves de API.",
-      "later": "Saltar por ahora"
+      "later": "Saltar por ahora",
+      "title_connect": "Conecta una IA para {name}",
+      "group_unverified": "Instalados — inicio de sesión gestionado por la CLI",
+      "cli_unverified": "Instalado · la sesión se comprueba al ejecutarla",
+      "cli_needs_login": "Instalado · requiere inicio de sesión o clave de API",
+      "status_unverified": "Instalado",
+      "status_needs_login": "Configuración necesaria"
     },
     "voice": {
       "pill": "Voz",

@@ -8,7 +8,7 @@ order: 3
 diataxis: tutorial
 status: active
 owner: maintainers
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-29
 phase: "-"
 audience: end-user
 tags: [setup, onboarding, tour, language, permissions, microphone, wake-word, providers, cli]
@@ -46,15 +46,21 @@ enters your workspace without an unnecessary app restart.
 The setup window opens straight on the connection screen and groups providers
 by what is already ready on your machine:
 
-1. **Detected on this machine (green summary banner):** Lists every built-in or
-   custom coding CLI, saved API key, or local Ollama model already ready to run.
-   As soon as at least one provider is ready, select **Start coding** to enter
-   the workspace immediately.
-2. **Installed — 1-click sign-in:** Shows coding CLIs found on your `PATH` that
-   support a one-click subscription sign-in (**Claude Code**, **Codex**,
-   **Antigravity**, **Grok Build**, or **Devin**). Select **Use subscription**
-   to sign in through your browser, or expand **Add API key** on the same row.
-3. **More providers & local model (Ollama):** Collapses uninstalled CLIs,
+1. **Detected on this machine (green summary banner):** Lists only confirmed-ready
+   providers — signed-in subscriptions, saved API keys, or a local Ollama model
+   already ready to run. As soon as at least one provider is ready, the heading
+   shows **Ready to code** and you can select **Start coding** immediately.
+2. **Installed — sign-in managed by CLI:** Lists installed coding CLIs whose
+   sign-in status Dodaios cannot verify ahead of time (for example **OpenCode**,
+   **Cursor CLI**, **Kimi Code**, **DeepSeek Harness**, or custom CLIs). They are
+   marked **Installed** rather than green **Ready**, and can still be used by
+   selecting **Start coding**.
+3. **Installed — sign in to connect:** Shows coding CLIs found on your `PATH`
+   that still need a sign-in or API key (**Claude Code**, **Codex**,
+   **Antigravity**, **Grok Build**, **Devin**, or **GLM Coding Plan** without a
+   saved Z.ai key). Select **Use subscription** to sign in through your browser,
+   or expand **Add API key** on the same row.
+4. **More providers & local model (Ollama):** Collapses uninstalled CLIs,
    key-only providers, and **Use a free local model** out of the way when
    something is already detected (or shows them directly on a fresh machine).
    Every uninstalled CLI offers a collapsible **Install command** helper with a
@@ -64,7 +70,8 @@ by what is already ready on your machine:
 Use the language pills in the top-right corner (**EN**, **DE**, **ES**, **中文**,
 **PT**) if you prefer another interface language. Select **Skip for now** if you
 want to explore the app first and connect a provider later on the **API Keys**
-page.
+page (when nothing is connected yet, the chat composer shows a **Connect an AI**
+prompt before you send).
 
 ### 2. Configure voice and wake word (optional)
 

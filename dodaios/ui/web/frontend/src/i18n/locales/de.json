@@ -1655,7 +1655,9 @@
     "proactive_insight_settled_not_useful": "Als nicht hilfreich markiert",
     "proactive_insight_settled_less_like_this": "Seltener ähnliche Hinweise",
     "proactive_insight_settled_dismissed": "Verworfen",
-    "proactive_insight_action_failed": "Rückmeldung konnte nicht gespeichert werden."
+    "proactive_insight_action_failed": "Rückmeldung konnte nicht gespeichert werden.",
+    "no_provider_banner": "Noch keine KI verbunden.",
+    "connect_ai_action": "KI verbinden"
   },
   "chats_view": {
     "title": "Chat",

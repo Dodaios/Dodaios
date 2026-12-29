@@ -160,15 +160,15 @@ it("detects signed-in CLIs, shows top green banner, and finishes in 1 click with
   expect(onFinished).toHaveBeenCalledWith({ restartRequired: false });
 });
 
-it("detects non-subscription built-in CLIs (Cursor, OpenCode, Kimi, GLM, DeepSeek Harness) and custom CLIs generically", async () => {
+it("detects non-subscription built-in CLIs and custom CLIs without false Ready badges when sign-in is unverified or missing", async () => {
   defaultCliStatus = { installed: false, connected: false, mode: "missing" };
   detectedAgents = [
     { name: "claude", display_name: "Claude Code", installed: false, install_command: "npm i -g @anthropic-ai/claude-code", kind: "cli" },
     { name: "codex", display_name: "Codex", installed: false, install_command: "npm i -g @openai/codex", kind: "cli" },
     { name: "cursor", display_name: "Cursor CLI", installed: true, install_command: "curl -fsSL https://cursor.com/install | sh", kind: "cli" },
-    { name: "opencode", display_name: "OpenCode", installed: true, install_command: "npm i -g opencode-ai", kind: "cli" },
+    { name: "opencode", display_name: "OpenCode", installed: true, version: "0.9.1", install_command: "npm i -g opencode-ai", kind: "cli" },
     { name: "kimi", display_name: "Kimi Code", installed: false, install_command: "npm i -g @moonshot-ai/kimi-code", kind: "cli" },
-    { name: "glm", display_name: "GLM Coding Plan", installed: false, install_command: "npm i -g @anthropic-ai/claude-code", kind: "cli" },
+    { name: "glm", display_name: "GLM Coding Plan", installed: true, install_command: "npm i -g @anthropic-ai/claude-code", kind: "cli" },
     { name: "grok-build", display_name: "Grok Build", installed: false, install_command: "curl -fsSL https://x.ai/cli/unified/install.sh | sh", kind: "cli" },
     { name: "antigravity", display_name: "Antigravity", installed: false, install_command: "curl -fsSL https://antigravity.google/cli/install.sh | sh", kind: "cli" },
     { name: "deepseek-harness", display_name: "DeepSeek Harness", installed: false, install_command: "npm i -g @deepseek-ai/dsh", kind: "cli" },
@@ -176,17 +176,25 @@ it("detects non-subscription built-in CLIs (Cursor, OpenCode, Kimi, GLM, DeepSee
     { name: "my-local-cli", display_name: "My Custom CLI", installed: true, install_command: null, kind: "cli", custom: true },
     { name: "shell", display_name: "Plain Terminal", installed: true, install_command: null, kind: "shell" },
   ];
+  catalogProviders = [
+    { id: "glm", label: "GLM Coding Plan", agent: "glm", cli_installed: true, signed_in: false, family: "glm" },
+  ];
   const onFinished = vi.fn();
   render(<SetupTour onb={fakeOnb()} preview={false} onFinished={onFinished} />);
 
-  const banner = await screen.findByTestId("setup-detected-banner");
-  expect(banner.textContent).toContain("Cursor CLI");
-  expect(banner.textContent).toContain("OpenCode");
-  expect(banner.textContent).toContain("My Custom CLI");
-  expect(banner.textContent).not.toContain("Plain Terminal");
-  expect(screen.getByTestId("setup-cli-cursor").dataset.state).toBe("ready");
-  expect(screen.getByTestId("setup-cli-opencode").dataset.state).toBe("ready");
-  expect(screen.getByTestId("setup-cli-my-local-cli").dataset.state).toBe("ready");
+  // Unverified CLIs appear visibly under their own neutral group — never in a green Ready banner.
+  await screen.findByTestId("setup-unverified-clis");
+  expect(screen.queryByTestId("setup-detected-banner")).toBeNull();
+  expect(screen.getByTestId("setup-step-title").textContent).toContain("Connect an AI");
+  expect(screen.getByTestId("setup-cli-cursor").dataset.state).toBe("unverified");
+  expect(screen.getByTestId("setup-cli-opencode").dataset.state).toBe("unverified");
+  expect(screen.getByTestId("setup-cli-opencode").textContent).toContain("0.9.1");
+  expect(screen.getByTestId("setup-cli-opencode").textContent).not.toContain("Ready");
+  expect(screen.getByTestId("setup-cli-my-local-cli").dataset.state).toBe("unverified");
+  // GLM without a Z.ai key is marked needs_login (never green Ready and never "Not installed yet").
+  expect(screen.getByTestId("setup-cli-glm").dataset.state).toBe("needs_login");
+  expect(screen.getByTestId("setup-cli-glm").textContent).not.toContain("Ready");
+  expect(screen.getByTestId("setup-cli-glm").textContent).not.toContain("Not installed yet");
   expect(screen.queryByTestId("setup-cli-shell")).toBeNull();
 
   // Collapsible "More providers & local model (Ollama)" exposes install_command upfront without a failed click.
@@ -195,7 +203,7 @@ it("detects non-subscription built-in CLIs (Cursor, OpenCode, Kimi, GLM, DeepSee
   fireEvent.click(kimiToggle);
   expect(screen.getByTestId("setup-cli-kimi-install").textContent).toContain("npm i -g @moonshot-ai/kimi-code");
 
-  // 1-click completion directly into workspace with 0 restarts.
+  // Unverified CLIs remain selectable so 1-click completion still works into the workspace.
   fireEvent.click(screen.getByTestId("onboarding-primary"));
   await waitFor(() => expect(onFinished).toHaveBeenCalledWith({ restartRequired: false }));
 });

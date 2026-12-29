@@ -10,6 +10,7 @@ export interface RawDetectedAgent {
   name?: string;
   display_name?: string;
   installed?: boolean;
+  version?: string | null;
   install_command?: string | null;
   kind?: string;
   custom?: boolean;
@@ -33,11 +34,36 @@ export interface DiscoveredCli {
   agent: string;
   label: string;
   installed: boolean;
+  version?: string | null;
   installCommand: string | null;
   signedIn?: boolean;
   custom: boolean;
   logoUrl?: string;
   family?: string;
+}
+
+/** Single-source readiness state shared across all discovered coding CLIs. */
+export type CliConnectionState =
+  | "checking"
+  | "ready"
+  | "needs_login"
+  | "unverified"
+  | "not_installed";
+
+/**
+ * Derive one honest readiness state for any discovered coding CLI:
+ *   - `ready`: installed AND login/key confirmed (`signedIn === true`)
+ *   - `needs_login`: installed AND confirmed signed out / missing key (`signedIn === false`)
+ *   - `unverified`: installed AND login cannot be verified without invoking the CLI (`signedIn === undefined`)
+ *   - `not_installed`: binary not found
+ */
+export function cliConnectionState(
+  cli: Pick<DiscoveredCli, "installed" | "signedIn">,
+): Exclude<CliConnectionState, "checking"> {
+  if (!cli.installed) return "not_installed";
+  if (cli.signedIn === true) return "ready";
+  if (cli.signedIn === false) return "needs_login";
+  return "unverified";
 }
 
 export interface OllamaProbeState {
@@ -63,6 +89,7 @@ export function mergeDiscoveredClis(
       agent: name,
       label: entry.display_name?.trim() || name,
       installed: Boolean(entry.installed),
+      version: typeof entry.version === "string" && entry.version.trim() ? entry.version.trim() : null,
       installCommand: entry.install_command ?? null,
       custom: Boolean(entry.custom),
       logoUrl: entry.logo_url || undefined,
@@ -85,6 +112,7 @@ export function mergeDiscoveredClis(
         agent,
         label: row.label?.trim() || agent,
         installed: row.cli_installed === true,
+        version: null,
         installCommand: null,
         signedIn: row.signed_in,
         custom: row.family === "custom",

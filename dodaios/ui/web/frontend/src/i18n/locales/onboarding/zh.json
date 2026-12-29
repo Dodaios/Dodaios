@@ -14,7 +14,7 @@
       "lede": "你的助手默认名为 Dodaios（随时可在设置中修改）。直接使用本机已安装的编程 CLI，连接订阅或 API 密钥，或运行免费的本地模型。",
       "detected_banner": "在本机检测到：{items}",
       "detected_sub": "已准备就绪，可以立即开始编程，或在下方连接更多服务商。",
-      "group_installed_signin": "已安装 — 一键登录",
+      "group_installed_signin": "已安装 — 登录后即可连接",
       "cli_detected": "已在本机检测到",
       "cli_custom": "检测到自定义 CLI",
       "cli_not_installed": "尚未安装",
@@ -46,7 +46,13 @@
       "live_missing": "可在可选语音设置中选择通话服务商。",
       "key_security": "订阅按固定月费计费。密钥保存在你系统的钥匙串中，只会发送给你选择的服务商。",
       "nothing_yet": "还没有连接任何服务。请连接编程 CLI、API 密钥或本地 Ollama 模型，或暂时跳过，稍后在“API 密钥”页面设置。",
-      "later": "暂时跳过"
+      "later": "暂时跳过",
+      "title_connect": "为 {name} 连接 AI",
+      "group_unverified": "已安装 — 登录状态由该 CLI 管理",
+      "cli_unverified": "已安装 · 运行时由 CLI 验证登录",
+      "cli_needs_login": "已安装 · 需要登录或配置 API 密钥",
+      "status_unverified": "已安装",
+      "status_needs_login": "需要配置"
     },
     "voice": {
       "pill": "语音",

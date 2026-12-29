@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { mergeDiscoveredClis } from "./connectDetection";
+import { cliConnectionState, mergeDiscoveredClis } from "./connectDetection";
+
+describe("cliConnectionState", () => {
+  it("distinguishes confirmed ready, needs_login, unverified, and not_installed", () => {
+    expect(cliConnectionState({ installed: false, signedIn: undefined })).toBe("not_installed");
+    expect(cliConnectionState({ installed: false, signedIn: true })).toBe("not_installed");
+    expect(cliConnectionState({ installed: true, signedIn: true })).toBe("ready");
+    expect(cliConnectionState({ installed: true, signedIn: false })).toBe("needs_login");
+    expect(cliConnectionState({ installed: true, signedIn: undefined })).toBe("unverified");
+  });
+});
 
 describe("mergeDiscoveredClis", () => {
   it("merges all 10 built-in CLIs and custom CLIs generically while excluding plain shells and ollama wrappers", () => {
@@ -21,6 +31,7 @@ describe("mergeDiscoveredClis", () => {
           name,
           display_name: name.toUpperCase(),
           installed: name === "cursor" || name === "opencode",
+          version: name === "opencode" ? "1.2.3" : null,
           install_command: `install ${name}`,
           kind: "cli",
           custom: false,
@@ -30,6 +41,7 @@ describe("mergeDiscoveredClis", () => {
       ],
       [
         { id: "devin", label: "Devin", agent: "devin", cli_installed: true, signed_in: true, family: "devin" },
+        { id: "glm", label: "GLM Coding Plan", agent: "glm", cli_installed: true, signed_in: false, family: "glm" },
         { id: "ollama-claude", label: "Ollama", agent: "", harness_agent: "claude", cli_installed: true },
         { id: "catalog-only", label: "Catalog Only", agent: "catalog-only", cli_installed: true, family: "custom" },
       ],
@@ -48,6 +60,13 @@ describe("mergeDiscoveredClis", () => {
     expect(devin?.installed).toBe(true);
     expect(devin?.signedIn).toBe(true);
     expect(devin?.installCommand).toBe("install devin");
+
+    const glm = merged.find((c) => c.agent === "glm");
+    expect(glm?.installed).toBe(true);
+    expect(glm?.signedIn).toBe(false);
+
+    const opencode = merged.find((c) => c.agent === "opencode");
+    expect(opencode?.version).toBe("1.2.3");
 
     const custom = merged.find((c) => c.agent === "my-custom");
     expect(custom?.custom).toBe(true);

@@ -195,20 +195,26 @@ function ConnectStepFrame({
 }) {
   const t = useT();
   const [anything, setAnything] = useState(false);
+  const [hasUnverified, setHasUnverified] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [checking, setChecking] = useState(true);
-  const onConnectedChange = useCallback((any: boolean, isChecking?: boolean) => {
+  const onConnectedChange = useCallback((any: boolean, isChecking?: boolean, unverified?: boolean) => {
     setAnything(any);
     setChecking(Boolean(isChecking));
+    setHasUnverified(Boolean(unverified));
   }, []);
+  const canStart = anything || hasUnverified;
 
   return (
     <>
-      <StepHead title={t("first_run.connect.title")} lede={t("first_run.connect.lede")} />
+      <StepHead
+        title={t(anything ? "first_run.connect.title" : "first_run.connect.title_connect")}
+        lede={t("first_run.connect.lede")}
+      />
       <div className="mt-5">
         <ConnectStep onConnectedChange={onConnectedChange} onPick={onPick} />
       </div>
-      {!checking && !anything && (
+      {!checking && !canStart && (
         <p className="mt-4 text-xs leading-relaxed text-muted-foreground" data-testid="setup-connect-nothing">
           {t("first_run.connect.nothing_yet")}
         </p>
@@ -226,15 +232,15 @@ function ConnectStepFrame({
         }
       >
         <Button
-          variant={anything ? "default" : "outline"}
+          variant={canStart ? "default" : "outline"}
           disabled={finishing}
           onClick={() => {
             setFinishing(true);
-            void onComplete(anything);
+            void onComplete(canStart);
           }}
           data-testid="onboarding-primary"
         >
-          {anything ? t("first_run.connect.start_coding") : t("first_run.connect.later")}
+          {canStart ? t("first_run.connect.start_coding") : t("first_run.connect.later")}
           {finishing ? <Loader2 aria-hidden className="animate-spin" /> : <ArrowRight aria-hidden />}
         </Button>
       </StepFooter>

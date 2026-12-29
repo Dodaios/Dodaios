@@ -216,10 +216,16 @@ export function DodaiosComposer({
     [],
   );
 
+  const anyProviderConnected = useMemo(() => providers.some((p) => p.connected), [providers]);
+  const noProviderReady = useMemo(() => {
+    if (!catalog || providers.length === 0) return false;
+    const anyRealConnected = providers.some((p) => p.connected && (!p.keyless || p.active));
+    if (anyRealConnected) return false;
+    return !provider || !provider.connected;
+  }, [catalog, providers, provider]);
   const brainProviders = useMemo<ProviderOption[]>(() => {
-    const anyConnected = providers.some((p) => p.connected);
-    return anyConnected ? providers.filter((p) => p.connected) : providers;
-  }, [providers]);
+    return anyProviderConnected ? providers.filter((p) => p.connected) : providers;
+  }, [providers, anyProviderConnected]);
 
   const brainSections = useMemo<BrainSection[]>(
     () =>
@@ -419,6 +425,23 @@ export function DodaiosComposer({
         </div>
       )}
 
+      {noProviderReady && (
+        <div
+          data-testid="dodaios-composer-no-provider"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2 text-xs text-muted-foreground"
+        >
+          <span>{t("agent_chat.no_provider_banner")}</span>
+          <button
+            type="button"
+            data-testid="dodaios-composer-connect-ai"
+            onClick={() => useEventStore.getState().setActiveSection("apikeys")}
+            className="rounded-md border border-border bg-secondary/70 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {t("agent_chat.connect_ai_action")}
+          </button>
+        </div>
+      )}
+
       <textarea
         ref={textareaRef}
         rows={1}
@@ -512,16 +535,16 @@ export function DodaiosComposer({
               className="dodaios-composer-controls ml-auto flex min-w-0 items-center gap-1.5"
             >
               <ComposerBrainPicker
-                value={brainValue(draft.provider, draft.model)}
+                value={noProviderReady ? "" : brainValue(draft.provider, draft.model)}
                 groups={brainGroups}
                 sections={brainSections}
                 currentSection={draft.provider}
                 onBrowse={handleBrowseModels}
                 onChange={handleBrainChange}
                 ariaLabel={t("agent_chat.pick_model")}
-                fallbackLabel={brainFallbackLabel}
+                fallbackLabel={noProviderReady ? t("agent_chat.connect_ai_action") : brainFallbackLabel}
                 searchPlaceholder={t("agent_chat.search_models")}
-                triggerPrefix={provider ? providerMark(provider) : undefined}
+                triggerPrefix={!noProviderReady && provider ? providerMark(provider) : undefined}
                 disabled={!catalog || (Boolean(locks?.provider) && Boolean(locks?.model))}
                 title={locks?.model ?? locks?.provider}
                 chevron={!showEffort}

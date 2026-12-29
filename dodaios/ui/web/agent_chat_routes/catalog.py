@@ -250,6 +250,20 @@ def _apply_coding_harness(
         )
 
 
+def _set_catalog_signed_in(d: dict[str, Any], runner: str) -> None:
+    """Populate catalog-level sign-in state for runners without an agent status row."""
+    if runner == "devin-cli":
+        # It has no row in the agents' status, so its login is told here.
+        from dodaios.devin_auth import login_present
+
+        d["signed_in"] = login_present()
+    elif runner == "glm-cli":
+        # GLM Coding Plan shares a CLI binary; only a saved Z.ai key makes it ready.
+        from dodaios.workspace.agents import glm_spawn_env
+
+        d["signed_in"] = glm_spawn_env() is not None
+
+
 def _catalog_rows(
     surface: str, live_models: dict[str, list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
@@ -275,11 +289,7 @@ def _catalog_rows(
         d["cli_installed"] = _r._cli_installed(runner) if runner not in ("api", "brain") else None
         if runner in ("api", "brain") and not row.keyless and row.id not in JARVIS_TO_WORKER_SLUG:
             d["api_key_set"] = bool(get_provider_secret(row.id))
-        if runner == "devin-cli":
-            # It has no row in the agents' status, so its login is told here.
-            from dodaios.devin_auth import login_present
-
-            d["signed_in"] = login_present()
+        _set_catalog_signed_in(d, runner)
         # A CLI that publishes its own model list (agy, Codex) overrides the
         # curated fallback with what THIS account can actually pick.
         if d["cli_installed"] and runner in live_models:

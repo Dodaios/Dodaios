@@ -1655,7 +1655,9 @@
     "proactive_insight_settled_not_useful": "Marked as not useful",
     "proactive_insight_settled_less_like_this": "Will send fewer updates like this",
     "proactive_insight_settled_dismissed": "Dismissed",
-    "proactive_insight_action_failed": "Could not save your feedback."
+    "proactive_insight_action_failed": "Could not save your feedback.",
+    "no_provider_banner": "No AI connected yet.",
+    "connect_ai_action": "Connect an AI"
   },
   "chats_view": {
     "title": "Chat",

@@ -29,6 +29,7 @@ import { planKeysComplete, primarySlot, slotConfigured, slotEffective, startable
 import { LocalModelQuickstart } from "../localModel/LocalModelQuickstart";
 import type { QuickstartPlan } from "../localModel/localQuickstart";
 import {
+  cliConnectionState,
   fetchDiscoveredEnvironment,
   type DiscoveredCli,
   type OllamaProbeState,
@@ -473,8 +474,16 @@ function DiscoveredCliRow({
 }) {
   const t = useT();
   const [installOpen, setInstallOpen] = useState(false);
-  const ready = cli.installed && cli.signedIn !== false;
-  const state = ready ? "ready" : cli.installed ? "installed" : "missing";
+  const state = cliConnectionState(cli);
+  const baseSubtitle =
+    state === "ready"
+      ? t(cli.custom ? "first_run.connect.cli_custom" : "first_run.connect.cli_detected")
+      : state === "unverified"
+        ? t("first_run.connect.cli_unverified")
+        : state === "needs_login"
+          ? t("first_run.connect.cli_needs_login")
+          : t("first_run.connect.cli_not_installed");
+  const subtitle = cli.version && state !== "not_installed" ? `${baseSubtitle} · ${cli.version}` : baseSubtitle;
 
   return (
     <div
@@ -486,15 +495,15 @@ function DiscoveredCliRow({
         <AgentMark agent={cli.agent} label={cli.label} logoUrl={cli.logoUrl} variant="plain" size="md" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-foreground">{cli.label}</p>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            {ready
-              ? t(cli.custom ? "first_run.connect.cli_custom" : "first_run.connect.cli_detected")
-              : t("first_run.connect.cli_not_installed")}
-          </p>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {ready ? (
+          {state === "ready" ? (
             <ReadyMark />
+          ) : state === "unverified" ? (
+            <span className="px-2 text-xs text-muted-foreground">{t("first_run.connect.status_unverified")}</span>
+          ) : state === "needs_login" ? (
+            <span className="px-2 text-xs text-muted-foreground">{t("first_run.connect.status_needs_login")}</span>
           ) : cli.installCommand ? (
             <Button
               size="sm"
@@ -510,7 +519,7 @@ function DiscoveredCliRow({
           ) : null}
         </div>
       </div>
-      {!ready && installOpen && cli.installCommand && (
+      {state === "not_installed" && installOpen && cli.installCommand && (
         <InstallCommandPanel
           command={cli.installCommand}
           onCheckAgain={onCheckAgain}
@@ -740,13 +749,18 @@ function bucketDiscoveredClis(
   subAgents: ReadonlySet<string>,
 ) {
   const readyClis: DiscoveredCli[] = [];
+  const unverifiedClis: DiscoveredCli[] = [];
+  const needsLoginClis: DiscoveredCli[] = [];
   const moreClis: DiscoveredCli[] = [];
   for (const cli of clis) {
     if (subAgents.has(cli.agent)) continue;
-    if (cli.installed && cli.signedIn !== false) readyClis.push(cli);
+    const state = cliConnectionState(cli);
+    if (state === "ready") readyClis.push(cli);
+    else if (state === "unverified") unverifiedClis.push(cli);
+    else if (state === "needs_login") needsLoginClis.push(cli);
     else moreClis.push(cli);
   }
-  return { readyClis, moreClis };
+  return { readyClis, unverifiedClis, needsLoginClis, moreClis };
 }
 
 /**
@@ -757,7 +771,7 @@ export function ConnectStep({
   onConnectedChange,
   onPick,
 }: {
-  onConnectedChange: (any: boolean, checking?: boolean) => void;
+  onConnectedChange: (any: boolean, checking?: boolean, hasUnverified?: boolean) => void;
   /** What the person just connected here; the first chat starts on it. */
   onPick: (pick: FirstSeatPick) => void;
 }) {
@@ -816,7 +830,7 @@ export function ConnectStep({
     () => bucketSubscriptions(PROVIDER_ROWS, subs.states, discoveredByAgent, keyFor),
     [subs.states, discoveredByAgent, keyFor],
   );
-  const { readyClis, moreClis } = useMemo(
+  const { readyClis, unverifiedClis, needsLoginClis, moreClis } = useMemo(
     () => bucketDiscoveredClis(discoveredClis, subAgentSet),
     [discoveredClis, subAgentSet],
   );
@@ -847,14 +861,16 @@ export function ConnectStep({
   }, [readySubs, readyClis, readyOthers, localReady, ollamaProbe.label, discoveredByAgent, subs.states, keyFor]);
 
   const anything = readyLabels.length > 0 || activation.hasKey;
+  const hasUnverified = unverifiedClis.length > 0;
   const checking = subs.initialChecking || envChecking;
-  const hasDetected = readyLabels.length > 0 || installedSignInSubs.length > 0;
+  const hasSignInRows = installedSignInSubs.length > 0 || needsLoginClis.length > 0;
+  const hasDetected = readyLabels.length > 0 || hasUnverified || hasSignInRows;
   const hasReadyRows = readySubs.length > 0 || readyClis.length > 0 || readyOthers.length > 0;
   const hasMoreToggle = hasDetected || moreClis.length > 0 || moreOthers.length > 0;
 
   useEffect(() => {
-    onConnectedChange(anything, checking);
-  }, [anything, checking, onConnectedChange]);
+    onConnectedChange(anything, checking, hasUnverified);
+  }, [anything, checking, hasUnverified, onConnectedChange]);
 
   const { savedProvider } = activation;
   useEffect(() => {
@@ -917,12 +933,26 @@ export function ConnectStep({
         </div>
       )}
 
-      {installedSignInSubs.length > 0 && (
+      {hasUnverified && (
+        <div className="space-y-1.5" data-testid="setup-unverified-clis">
+          <p className="px-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            {t("first_run.connect.group_unverified")}
+          </p>
+          {unverifiedClis.map((cli) => (
+            <DiscoveredCliRow key={cli.agent} cli={cli} onCheckAgain={() => void refreshEnv()} />
+          ))}
+        </div>
+      )}
+
+      {hasSignInRows && (
         <div className="space-y-1.5" data-testid="setup-installed-signin">
           <p className="px-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
             {t("first_run.connect.group_installed_signin")}
           </p>
           {installedSignInSubs.map(renderSubRow)}
+          {needsLoginClis.map((cli) => (
+            <DiscoveredCliRow key={cli.agent} cli={cli} onCheckAgain={() => void refreshEnv()} />
+          ))}
         </div>
       )}
 

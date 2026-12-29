@@ -1655,7 +1655,9 @@
     "proactive_insight_settled_not_useful": "Marcado como poco útil",
     "proactive_insight_settled_less_like_this": "Se enviarán menos avisos como este",
     "proactive_insight_settled_dismissed": "Descartado",
-    "proactive_insight_action_failed": "No se pudo guardar tu comentario."
+    "proactive_insight_action_failed": "No se pudo guardar tu comentario.",
+    "no_provider_banner": "Aún no hay ninguna IA conectada.",
+    "connect_ai_action": "Conectar una IA"
   },
   "chats_view": {
     "title": "Chat",

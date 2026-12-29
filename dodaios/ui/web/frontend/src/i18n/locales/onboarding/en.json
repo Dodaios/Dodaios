@@ -14,7 +14,7 @@
       "lede": "Your assistant defaults to Dodaios (editable anytime in Settings). Use any coding CLI already on this machine, connect a subscription or API key, or run a free local model.",
       "detected_banner": "Detected on this machine: {items}",
       "detected_sub": "Ready to start coding right away, or connect more providers below.",
-      "group_installed_signin": "Installed — 1-click sign-in",
+      "group_installed_signin": "Installed — sign in to connect",
       "cli_detected": "Detected on this machine",
       "cli_custom": "Custom CLI detected",
       "cli_not_installed": "Not installed yet",
@@ -46,7 +46,13 @@
       "live_missing": "Choose a provider for calls in the optional voice settings.",
       "key_security": "Subscriptions are billed at a flat monthly price. Keys go into your system's keychain and only ever to the provider you picked.",
       "nothing_yet": "Nothing connected yet. Connect a coding CLI, API key, or local Ollama model — or skip for now and set one up later on the API Keys page.",
-      "later": "Skip for now"
+      "later": "Skip for now",
+      "title_connect": "Connect an AI for {name}",
+      "group_unverified": "Installed — sign-in managed by CLI",
+      "cli_unverified": "Installed · sign-in checked when you run it",
+      "cli_needs_login": "Installed · sign-in or API key needed",
+      "status_unverified": "Installed",
+      "status_needs_login": "Setup needed"
     },
     "voice": {
       "pill": "Voice",

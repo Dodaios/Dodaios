@@ -470,3 +470,51 @@ describe("DodaiosComposer @ list", () => {
     expect(screen.queryByTestId("composer-typeahead")).toBeNull();
   });
 });
+
+describe("pre-send no-provider notice", () => {
+  it("shows a Connect an AI banner before sending when catalog has no connected provider", () => {
+    useEventStore.setState({ activeSection: "chats" });
+    useAgentChatStore.setState({
+      catalog: {
+        providers: [
+          {
+            id: "claude-api",
+            label: "Claude",
+            family: "claude",
+            runner: "api",
+            models_source: "live",
+            curated_models: [],
+            default_model: "claude-sonnet-4-6",
+            effort_levels: [],
+            api_key_set: false,
+          },
+          {
+            id: "ollama",
+            label: "Ollama",
+            family: "ollama",
+            runner: "brain",
+            models_source: "live",
+            curated_models: [],
+            default_model: "",
+            effort_levels: [],
+            keyless: true,
+          },
+        ],
+        default_provider: "claude-api",
+        default_model: "claude-sonnet-4-6",
+        default_effort: "medium",
+        default_permission_mode: "ask",
+      } as never,
+      draft: {
+        ...useAgentChatStore.getState().draft,
+        provider: "claude-api",
+        model: "claude-sonnet-4-6",
+      },
+      connections: [],
+    });
+    renderComposer();
+    expect(screen.getByTestId("dodaios-composer-no-provider")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("dodaios-composer-connect-ai"));
+    expect(useEventStore.getState().activeSection).toBe("apikeys");
+  });
+});
