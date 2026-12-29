@@ -1,7 +1,7 @@
 import { connectionFor, readCatalogSnapshot, readLeadSessionId, writeCatalogSnapshot, writeLeadSessionId } from "./agentChatCache";
 export { readLeadSessionId } from "./agentChatCache";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
-import { resetSpeedOnChange, clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
+import { resetSpeedOnChange, clearUnsupportedCloud, draftFromSession, draftKey, draftSessionInput, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { chatHistory, reduceHistory, TimelineCache } from "./chatHistory";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { adoptListedConversation, applySessionPatch, currentPlacementRow, isTitlePatch, mergeSessionRow } from "./agentChatRows";
@@ -1269,19 +1269,7 @@ export function createAgentChatStore(
           await selectionWrite.catch(() => undefined);
           if (!lane.sessionId) {
             const d = st.draft;
-            const session = await createAgentChatSession({
-              provider: d.provider,
-              ...(d.accountId ? { account_id: d.accountId } : {}),
-              model: d.model,
-              effort: d.effort,
-              ...(d.speed ? { speed: d.speed } : {}),
-              cwd: d.cwd || null,
-              permission_mode: d.permissionMode,
-              // A thread that starts in Plan: the pill's mode is where Build returns to.
-              ...(d.permissionMode === "plan" && d.buildMode && d.buildMode !== "plan" ? { build_mode: d.buildMode } : {}),
-              ...cloudFieldsForCreate(d),
-              surface,
-            });
+            const session = await createAgentChatSession(draftSessionInput(d, surface));
             const visible = isVisible();
             if (bindComposerDraftTarget(chatStore, lane.draftTarget!, session.session_id)) {
               moveHeldFiles(chatStore, "", session.session_id);

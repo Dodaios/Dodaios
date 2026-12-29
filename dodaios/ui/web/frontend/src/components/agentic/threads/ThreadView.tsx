@@ -24,6 +24,7 @@ import { ThreadHandoff } from "./ThreadHandoff";
 import { ThreadComposer } from "./ThreadComposer";
 import { useAlsoModels } from "./AlsoModels";
 import { ThreadHandoverChip } from "./ThreadHandoverChip";
+import { ThreadVoiceButton } from "./ThreadVoiceButton";
 import { ThreadHeader } from "./ThreadHeader";
 import { ThreadMenuItem, ThreadPopover } from "./ThreadPopover";
 import { ThreadOverview } from "./ThreadOverview";
@@ -345,6 +346,7 @@ export function ThreadView({ onScreen, column }: {
   // Before its thread exists it belongs to the draft it was sent from only.
   const outboxId = selection.sessionId ?? activeSessionId;
   const items = useMemo(() => withOutbox(recordedItems, outbox, outboxId), [recordedItems, outbox, outboxId]);
+  const voice = <ThreadVoiceButton prepareDraft={prepareDraft} onSessionCreated={rememberCreated} />;
   const draftItems = isDraft && (outboxId || startingIn.current === project?.id) ? items : NO_ITEMS;
   const agentPath = useMemo(() => (openAgent ? subagentPath(agents, openAgent) : []), [agents, openAgent]);
   const selected = agentPath.at(-1) ?? null;
@@ -549,7 +551,7 @@ export function ThreadView({ onScreen, column }: {
           </div>
         </ThreadPopover>
         <div className={sendingFirst ? "selection-text-only w-full px-5 pb-4 pt-6" : "selection-text-only mt-7 w-full"}>
-          <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce + (onScreen ? 1 : 0)} strip={strip} tray={also.tray} fanOut={also} onScreen={onScreen} />
+          <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce + (onScreen ? 1 : 0)} strip={strip} tray={also.tray} fanOut={also} onScreen={onScreen} handover={voice} />
         </div>
       </div>
       : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}><PrepareSubagent.Provider value={discovery.prepare}>
@@ -579,7 +581,7 @@ export function ThreadView({ onScreen, column }: {
             <ThreadHandoff key={threadKey} sid={session?.computer_id ? "" : selection.sessionId ?? ""} running={running}>
             <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}
-              handover={session && project ? <ThreadHandoverChip session={session} projectId={project.id} title={session.title || project.name} folder={folder} timeline={timeline} locked={running} /> : undefined}
+              handover={<>{voice}{session && project && <ThreadHandoverChip session={session} projectId={project.id} title={session.title || project.name} folder={folder} timeline={timeline} locked={running} />}</>}
               tray={<SubagentDock entries={agents} openId={agent ? agent.id : null} onOpen={setOpenAgent} />} />
             </ThreadHandoff>
           </div>

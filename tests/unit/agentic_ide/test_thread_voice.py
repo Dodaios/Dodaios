@@ -1,0 +1,401 @@
+"""A coding CLI's own voice mode, started from its pane or from a chat thread."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.service import AgentChatService, SessionBusy
+from dodaios.agent_chat.store import AgentChatStore
+from dodaios.agentic_ide import agent_transcript, chat_threads, pane_voice, thread_voice
+from dodaios.agentic_ide import session as session_mod
+from dodaios.agentic_ide.session import AgentBusyError, Registry, SessionError
+from dodaios.workspace import agents as workspace_agents
+from dodaios.workspace.cli_voice import CliVoice
+from tests.fakes.fake_pty_manager import FakePtyManager
+
+KEY = "\x1b[19~"
+TALK = CliVoice(
+    mode="conversation",
+    start_key=KEY,
+    stop_key=KEY,
+    on_screen=r"voice [●◌]",
+    refusal=r"Sign in to use voice",
+    min_version="9.1",
+)
+
+
+class VoicePty(FakePtyManager):
+    """A CLI whose voice key is a toggle and whose screen shows the state."""
+
+    __slots__ = ("on", "refuses", "term")
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.on = False
+        self.refuses = ""
+        self.term: Any = None
+
+    def write(self, terminal_id: str, data: str) -> bool:
+        written = super().write(terminal_id, data)
+        if data == KEY and self.term is not None:
+            self.on = not self.on and not self.refuses
+            self.term.transcript.clear()
+            self.term.transcript.feed(self.refuses or ("voice ● listening" if self.on else "ready"))
+        return written
+
+
+@pytest.fixture
+def registry(monkeypatch: pytest.MonkeyPatch) -> Registry:
+    monkeypatch.setattr(session_mod, "agent_argv", lambda name: (f"/usr/bin/{name}",))
+    monkeypatch.setattr(session_mod, "has_conversation", lambda *_args: True)
+    monkeypatch.setattr("dodaios.agentic_ide.agent_sessions.has_conversation", lambda *_a: True)
+    monkeypatch.setattr(thread_voice, "SETTLE_S", 0.0)
+    monkeypatch.setattr(pane_voice, "CONFIRM_S", 0.3)
+    monkeypatch.setattr(pane_voice, "TYPED_S", 0.3)
+    monkeypatch.setattr(pane_voice, "SETTLE_S", 0.3)
+    monkeypatch.setattr(pane_voice, "ARM_S", 0.0)
+    reg = Registry(pty_manager=VoicePty())
+    monkeypatch.setattr(session_mod, "get_registry", lambda: reg)
+
+    async def ready(_owner: Any, names: list[str], **_kwargs: Any) -> list[str]:
+        return names
+
+    async def idle(_term: Any) -> str:
+        return ""
+
+    monkeypatch.setattr("dodaios.agentic_ide.fleet_actions.wait_for_prompt_ready", ready)
+    monkeypatch.setattr("dodaios.agentic_ide.fleet_actions.wait_for_input_line", ready)
+    monkeypatch.setattr(reg, "turn_in_progress", idle)
+    reopened = reg.attach
+
+    async def attach(name: str, *args: Any, **kwargs: Any) -> Any:
+        term = await reopened(name, *args, **kwargs)
+        reg._pty.term = term
+        return term
+
+    monkeypatch.setattr(reg, "attach", attach)
+    return reg
+
+
+@pytest.fixture
+def voice(monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = workspace_agents.get_agent("claude")
+    assert entry is not None
+    monkeypatch.setitem(workspace_agents._AGENTS, "claude", replace(entry, cli_voice=TALK))
+
+
+@pytest.fixture
+def chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AgentChatService:
+    svc = AgentChatService(AgentChatStore(tmp_path / "chat.db"))
+    monkeypatch.setattr(chat_threads, "_default_chat", lambda: svc)
+    return svc
+
+
+def _thread(svc: AgentChatService, folder: Path, **fields: Any) -> str:
+    made = svc.create_session(provider="claude-api", cwd=str(folder), surface="agent")
+    svc.store.update_session(made.session_id, vendor_session="11111111-1111-4111-8111-111111111111")
+    if fields:
+        svc.store.update_session(made.session_id, **fields)
+    return made.session_id
+
+
+async def _pane(registry: Registry, folder: Path) -> Any:
+    async def noop(*_args: Any) -> None:
+        return None
+
+    await registry.start(str(folder), [{"agent": "claude"}])
+    assert registry.session is not None
+    term = registry.session.terminals[0]
+    await registry.attach(term.name, 100, 30, noop, noop)
+    return term
+
+
+def _typed(registry: Registry) -> str:
+    return "".join(data for _tid, data in registry._pty.writes)
+
+
+async def _until(check: Any) -> None:
+    async with asyncio.timeout(5):
+        while not check():  # noqa: ASYNC110 - polls a fake's plain attributes
+            await asyncio.sleep(0.01)
+
+
+def _turn(at: int, asked: str, answer: str, turn_id: str = "turn-1") -> list[dict[str, Any]]:
+    def event(kind: str, ts: int, **payload: Any) -> dict[str, Any]:
+        return {"seq": 0, "ts_ms": ts, "kind": kind, "payload": payload}
+
+    return [
+        event("user_message", at, text=asked),
+        event("turn_started", at + 1, turn_id=turn_id, provider="claude"),
+        event("assistant_text", at + 2, turn_id=turn_id, message_id="m", text=answer),
+        event("turn_finished", at + 3, turn_id=turn_id, status="done", usage={}),
+    ]
+
+
+# ------------------------------------------------------------------- the pane
+
+
+async def test_the_pane_gets_the_clis_own_key(
+    registry: Registry, voice: None, tmp_path: Path
+) -> None:
+    term = await _pane(registry, tmp_path)
+    await pane_voice.start(registry, term.name)
+    assert _typed(registry) == KEY
+    # The key is a toggle: a second start must not switch voice off.
+    await pane_voice.start(registry, term.name)
+    assert _typed(registry) == KEY
+    assert registry._pty.on
+    await pane_voice.stop(registry, term.name)
+    assert not registry._pty.on
+    # And a second stop must not switch it on again.
+    await pane_voice.stop(registry, term.name)
+    assert not registry._pty.on
+    assert term.prompts_sent == 0
+
+
+async def test_the_clis_own_refusal_is_what_the_person_reads(
+    registry: Registry, voice: None, tmp_path: Path
+) -> None:
+    term = await _pane(registry, tmp_path)
+    registry._pty.refuses = "■ Sign in to use voice chat."
+    for _attempt in range(2):  # Still on the screen from the first try.
+        with pytest.raises(SessionError, match=r"^Sign in to use voice chat\.$"):
+            await pane_voice.start(registry, term.name)
+
+
+async def test_an_older_cli_without_the_key_is_named(
+    registry: Registry, voice: None, tmp_path: Path
+) -> None:
+    term = await _pane(registry, tmp_path)
+    registry._pty.term = None
+    with pytest.raises(SessionError, match="needs version 9.1 or later"):
+        await pane_voice.start(registry, term.name)
+
+
+class CommandPty(VoicePty):
+    """A CLI that takes a typed command, with a prompt box that may hold a draft."""
+
+    __slots__ = ("box",)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.box = ""
+
+    def write(self, terminal_id: str, data: str) -> bool:
+        written = FakePtyManager.write(self, terminal_id, data)
+        if data == "\r":
+            self.on, self.box = self.box == "/voice live", ""
+        elif data.startswith("\x7f"):
+            self.box = self.box[: -len(data)]
+        else:
+            self.box += data
+        self.term.transcript.clear()
+        state = "voice ● listening" if self.on else "ready"
+        self.term.transcript.feed(f"{state}\r\n> {self.box}")
+        return written
+
+
+@pytest.fixture
+def command_voice(registry: Registry, voice: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = workspace_agents.get_agent("claude")
+    assert entry is not None and entry.cli_voice is not None
+    typed = replace(entry.cli_voice, start_command="/voice live", start_key="")
+    monkeypatch.setitem(workspace_agents._AGENTS, "claude", replace(entry, cli_voice=typed))
+    registry._pty = CommandPty()
+
+
+async def test_a_command_goes_into_an_empty_prompt_box_only(
+    registry: Registry, command_voice: None, tmp_path: Path
+) -> None:
+    term = await _pane(registry, tmp_path)
+    registry._pty.write(term.pty_id, "half a draft ")
+    with pytest.raises(SessionError, match="is not empty"):
+        await pane_voice.start(registry, term.name)
+    # Never sent, and exactly the person's own words are left.
+    assert "\r" not in _typed(registry)
+    assert registry._pty.box == "half a draft "
+    registry._pty.box = ""
+    await pane_voice.start(registry, term.name)
+    assert registry._pty.on
+
+
+async def test_a_busy_agent_gets_no_typed_command(
+    registry: Registry, command_voice: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    term = await _pane(registry, tmp_path)
+
+    async def working(_term: Any) -> str:
+        return "working"
+
+    monkeypatch.setattr(registry, "turn_in_progress", working)
+    with pytest.raises(AgentBusyError):
+        await pane_voice.start(registry, term.name)
+    assert _typed(registry) == ""
+
+
+async def test_a_cli_without_voice_says_so(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = workspace_agents.get_agent("claude")
+    assert entry is not None
+    monkeypatch.setitem(workspace_agents._AGENTS, "claude", replace(entry, cli_voice=None))
+    term = await _pane(registry, tmp_path)
+    with pytest.raises(SessionError, match="no voice mode of its own"):
+        await pane_voice.start(registry, term.name)
+
+
+# ----------------------------------------------------------------- the thread
+
+
+async def test_a_thread_opens_its_own_conversation_with_voice_on(
+    registry: Registry, voice: None, chat: AgentChatService, tmp_path: Path
+) -> None:
+    grid = await registry.start(str(tmp_path), [{"agent": "claude"}])
+    sid = _thread(chat, tmp_path)
+    place = await thread_voice.open_pane(chat, sid)
+    assert thread_voice.holds(sid)
+    await _until(lambda: _typed(registry) == KEY)
+    argv = registry._pty.spawns[-1]["argv"]
+    at = argv.index("--resume")
+    assert argv[at + 1] == "11111111-1111-4111-8111-111111111111"
+    # The person's grid keeps the front and its own panes.
+    assert registry.active_id == grid.id != place["workspace_id"]
+    assert len(grid.terminals) == 1
+
+
+async def test_a_message_waits_while_the_cli_has_the_conversation(
+    registry: Registry, voice: None, chat: AgentChatService, tmp_path: Path
+) -> None:
+    sid = _thread(chat, tmp_path)
+    await thread_voice.open_pane(chat, sid)
+    with pytest.raises(SessionBusy):
+        await chat.send(sid, "typed meanwhile")
+    assert chat.store.list_events(sid) == []
+
+
+async def test_what_was_said_comes_back_to_the_thread(
+    registry: Registry,
+    voice: None,
+    chat: AgentChatService,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sid = _thread(chat, tmp_path)
+    await thread_voice.open_pane(chat, sid)
+    await _until(lambda: _typed(registry))
+    found = thread_voice.pane_of(sid)
+    assert found is not None
+    since = found[1].thread_since_ms
+    record = [
+        *_turn(since - 9000, "typed before", "old"),
+        *_turn(since + 100, "spoken", "answer", "turn-2"),
+    ]
+    monkeypatch.setattr(agent_transcript, "read_events", lambda *_a, **_k: record)
+    assert await thread_voice.close_pane(sid)
+    assert not thread_voice.holds(sid)
+    await _until(lambda: len(chat.store.list_events(sid)) == 4)
+    await asyncio.sleep(0.05)
+    events = chat.store.list_events(sid)
+    # Closing the pane and its process ending both report; the turn is added once.
+    assert [e["payload"].get("text") for e in events if "text" in e["payload"]] == [
+        "spoken",
+        "answer",
+    ]
+    assert registry.sessions == []
+
+
+async def test_closing_before_the_cli_is_up_leaves_nothing_behind(
+    registry: Registry, voice: None, chat: AgentChatService, tmp_path: Path
+) -> None:
+    sid = _thread(chat, tmp_path)
+    await thread_voice.open_pane(chat, sid)
+    assert await thread_voice.close_pane(sid)
+    assert not thread_voice.holds(sid)
+    await asyncio.sleep(0.2)
+    assert registry.sessions == []
+    # Closed on purpose: no failure is reported in the thread.
+    assert chat.store.list_events(sid) == []
+
+
+@pytest.mark.parametrize(
+    ("fields", "code"),
+    [
+        ({"computer_id": "vps"}, "remote"),
+        ({"account_id": "api-key"}, "signed_out"),
+    ],
+)
+async def test_a_thread_that_cannot_use_it_says_why(
+    registry: Registry,
+    voice: None,
+    chat: AgentChatService,
+    tmp_path: Path,
+    fields: dict[str, Any],
+    code: str,
+) -> None:
+    sid = _thread(chat, tmp_path, **fields)
+    with pytest.raises(thread_voice.VoiceUnavailable) as refused:
+        await thread_voice.open_pane(chat, sid)
+    assert refused.value.code == code
+    assert not thread_voice.holds(sid)
+    assert registry.sessions == []
+
+
+async def test_a_thread_whose_conversation_is_gone_is_not_opened_empty(
+    registry: Registry,
+    voice: None,
+    chat: AgentChatService,
+    tmp_path: Path,
+) -> None:
+    sid = _thread(chat, tmp_path, vendor_session="")
+    chat.store.append_event(sid, make_event("user_message", {"text": "hello"}))
+    with pytest.raises(thread_voice.VoiceUnavailable) as refused:
+        await thread_voice.open_pane(chat, sid)
+    assert refused.value.code == "no_conversation"
+
+
+# ----------------------------------------------------------------- the import
+
+
+def test_only_turns_the_thread_does_not_have_are_added() -> None:
+    ours = _turn(1000, "typed", "a", "t1")
+    theirs = [
+        *_turn(1001, "typed", "a", "turn-1"),
+        *_turn(3000, "spoken", "b", "turn-3"),
+    ]
+    fresh = thread_voice.missing_turns(theirs, ours, 900)
+    assert [e["ts_ms"] for e in fresh] == [3000, 3001, 3002, 3003]
+    assert {e["payload"]["turn_id"] for e in fresh if "turn_id" in e["payload"]} == {"voice-3000"}
+    # A second read finds nothing new.
+    assert thread_voice.missing_turns(theirs, [*ours, *fresh], 900) == []
+
+
+def test_the_link_to_the_thread_survives_a_restart() -> None:
+    from dodaios.agentic_ide.pane_state import Terminal
+    from dodaios.agentic_ide.resume_store import SnapshotTerminal
+
+    term = Terminal("t1", "T1", "claude", "Claude Code", 0, thread_id="abc", thread_since_ms=42)
+    back = SnapshotTerminal.from_dict(term.to_snapshot().to_dict())
+    assert back is not None
+    assert (back.thread_id, back.thread_since_ms) == ("abc", 42)
+
+
+def test_every_declared_voice_mode_can_be_read_off_the_screen() -> None:
+    """A start key is a toggle, so an entry without its screen text could switch voice off."""
+    import re
+
+    declared = {a.name: a.cli_voice for a in workspace_agents.list_agents() if a.cli_voice}
+    assert set(declared) == {"claude", "codex", "grok-build", "antigravity"}
+    for name, entry in declared.items():
+        assert (entry.start_key or entry.start_command) and entry.on_screen, name
+        re.compile(entry.on_screen)
+        re.compile(entry.refusal)
+    assert re.search(declared["codex"].on_screen, "  voice ◌ muted  /voice stop")
+    assert re.search(declared["grok-build"].on_screen, "◎ Recording 0:03 ▂▃ [stop]")
+    assert re.search(declared["claude"].on_screen, "manual mode on   ● REC · tap to send")
+    assert re.search(declared["antigravity"].on_screen, "● Live 00:07 · listening · f6 mute")

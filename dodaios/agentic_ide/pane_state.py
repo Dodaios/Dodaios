@@ -18,6 +18,8 @@ from types import ModuleType
 from typing import Any
 from uuid import uuid4
 
+from dodaios.workspace import cli_voice
+
 from . import prompt_history, recap_engine, resume_store
 from .activity import NO_READING, Reading, has_work_behind_it, observed
 from .agent_sessions import ResumeHandle, can_fork
@@ -188,6 +190,11 @@ class Terminal:
     # own handle in `resume`), so a restart afterwards resumes the copy rather
     # than forking the original a second time.
     fork_from: ResumeHandle | None = None
+    # Set on a pane opened for a chat thread's own conversation (the CLI's
+    # built-in voice mode, :mod:`.thread_voice`): that thread's session id, and
+    # when the pane took the conversation over (ms).
+    thread_id: str = ""
+    thread_since_ms: int = 0
     # Where this pane's agent RUNS when that is a connected computer rather
     # than this machine (``dodaios.computers``): the computer's id, the folder
     # there, and the snapshot commit the code left here as. The agent then
@@ -594,6 +601,9 @@ class Terminal:
             # Can this pane be forked with its conversation? False for a CLI
             # without a fork of its own — the fork then starts a fresh chat.
             "can_fork": can_fork(self.agent),
+            # The CLI's own voice mode (None = it has none). A pane on another
+            # computer would open that computer's microphone.
+            "cli_voice": None if self.computer_id else cli_voice.describe(self.agent),
         }
 
     def to_row(self) -> dict[str, Any]:
@@ -647,6 +657,8 @@ class Terminal:
             "archived": self.archived,
             "account": self.account,
             "account_label": account_label(self.account),
+            "cli_voice": None if self.computer_id else cli_voice.describe(self.agent),
+            "thread_id": self.thread_id,
         }
 
     def reading(self) -> Reading:
@@ -688,6 +700,8 @@ class Terminal:
             folder=self.folder,
             branch=self.branch,
             fork_from=self.fork_from,
+            thread_id=self.thread_id,
+            thread_since_ms=self.thread_since_ms,
             computer_id=self.computer_id,
             remote_folder=self.remote_folder,
             offload_snapshot=self.offload_snapshot,

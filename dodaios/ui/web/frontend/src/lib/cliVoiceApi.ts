@@ -1,0 +1,41 @@
+/**
+ * The voice mode a coding CLI ships itself. Dodaios only presses its button:
+ * the CLI listens, transcribes and speaks in its own terminal.
+ */
+import { invalidateAgentChatSessions, json } from "@/lib/agentChatApi";
+import type { OpenPane } from "@/store/ideThreads";
+
+export interface CliVoice {
+  /** `conversation`: it answers aloud. `dictation`: speech becomes text in its prompt. */
+  mode: "conversation" | "dictation";
+  can_stop: boolean;
+  min_version: string;
+}
+
+interface VoicePane { workspace_id: string; name: string; history_id: string }
+
+/** Open the thread's conversation in the CLI's terminal with its voice mode on. */
+export async function startThreadVoice(sessionId: string): Promise<OpenPane> {
+  const { pane } = await json<{ pane: VoicePane }>(
+    await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/cli-voice`, { method: "POST" }),
+    "voice-failed",
+  );
+  return { workspaceId: pane.workspace_id, name: pane.name, historyId: pane.history_id };
+}
+
+/** End it: the terminal closes and what was said joins the thread. */
+export async function endThreadVoice(sessionId: string): Promise<void> {
+  await json(
+    await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/cli-voice`, { method: "DELETE" }),
+    "voice-failed",
+  );
+  invalidateAgentChatSessions();
+}
+
+/** Start the voice mode of the CLI running in a pane, or end it while it is on. */
+export async function togglePaneVoice(name: string, workspaceId: string): Promise<void> {
+  await json(
+    await fetch(`/api/agentic-ide/terminals/${encodeURIComponent(name)}/cli-voice?workspace=${encodeURIComponent(workspaceId)}`, { method: "POST" }),
+    "voice-failed",
+  );
+}

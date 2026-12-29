@@ -98,4 +98,17 @@ describe("PaneColumn", () => {
     expect(screen.getByRole("status").textContent).toBe("This terminal agent was closed.");
     expect(screen.getByTestId("thread-pane-close")).toBeTruthy();
   });
+
+  it("ends a thread's voice terminal when it is closed, so the thread takes messages again", async () => {
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ closed: true })));
+    vi.stubGlobal("fetch", fetched);
+    panes(row({ thread_id: "s1", cli_voice: { mode: "conversation", can_stop: true, min_version: "" } }));
+    render(<PaneColumn pane={PANE} onScreen />);
+    fireEvent.click(screen.getByTestId("thread-pane-voice"));
+    expect(fetched).toHaveBeenLastCalledWith("/api/agentic-ide/terminals/T2/cli-voice?workspace=w1", { method: "POST" });
+    fireEvent.click(screen.getByTestId("thread-pane-close"));
+    expect(fetched).toHaveBeenLastCalledWith("/api/agent-chat/sessions/s1/cli-voice", { method: "DELETE" });
+    expect(useIdeThreadsStore.getState().pane).toBeNull();
+    vi.unstubAllGlobals();
+  });
 });

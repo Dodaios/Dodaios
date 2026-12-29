@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Final
 
+from dodaios.agent_chat.runner_cli import codex_threads, kimi_desktop
 from dodaios.agent_chat.runner_cli.agy import plan_agy
 from dodaios.agent_chat.runner_cli.base import CliPlan
 from dodaios.agent_chat.runner_cli.claude import plan_claude, plan_glm
@@ -28,6 +29,18 @@ _PLANNERS: Final[dict[str, Any]] = {
     "cursor-cli": plan_cursor,
     "devin-cli": plan_devin,
     "custom-cli": plan_custom_cli,
+}
+
+
+#: Runners whose headless conversations the vendor's own apps do not list, and
+#: what opens one that they do: ``(open, finish the first turn's plan)``.
+_LISTED_THREADS: Final[dict[str, Any]] = {
+    "codex-cli": (codex_threads.open_thread, codex_threads.use_opened),
+}
+#: The same for a vendor whose app takes a finished conversation in:
+#: ``(environment, conversation id)``, once, after a thread's first turn.
+_LIST_AFTERWARDS: Final[dict[str, Any]] = {
+    "kimi-cli": kimi_desktop.list_in_desktop,
 }
 
 

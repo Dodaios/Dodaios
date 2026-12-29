@@ -49,6 +49,8 @@ export interface AgentChatProvider {
   /** Credential presence for an API seat without an Agents status row. */
   api_key_set?: boolean;
   native_resume: boolean;
+  /** The CLI's own voice mode; null or absent = it has none. */
+  cli_voice?: import("./cliVoiceApi").CliVoice | null;
   /** Ascending ladder; "" means "provider default". */
   effort_levels: string[];
   default_effort: string;

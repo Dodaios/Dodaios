@@ -70,6 +70,7 @@ from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     siblings,
     threads,
     turns,
+    voice,
 )
 from dodaios.ui.web.agent_chat_routes.catalog import (  # noqa: E402,F401
     _catalog_rows,
@@ -271,3 +272,4 @@ router.include_router(factory.router)
 router.include_router(factory_stream.router)
 router.include_router(cloud.router)
 router.include_router(handoff.router)
+router.include_router(voice.router)

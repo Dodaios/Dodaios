@@ -231,12 +231,12 @@ from dodaios.agent_chat.runner_cli.codex import (
     codex_argv_prefix,
     codex_effort,
     codex_identity_args,
-    compact_codex_thread,
     isolate_task_tools,
     plan_codex,
     read_codex_models,
     translate_codex_line,
 )
+from dodaios.agent_chat.runner_cli.codex_threads import compact_codex_thread
 from dodaios.agent_chat.runner_cli.opencode import (
     _OPENCODE_CATALOG,
     _OPENCODE_CATALOG_TTL_S,

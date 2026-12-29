@@ -110,6 +110,7 @@ from . import (
     recap_engine,
     remote,
     resume_store,
+    thread_voice,
 )
 from .activity import has_work_behind_it, record_work_start
 from .agent_sessions import (
@@ -2525,6 +2526,7 @@ class Registry:
             term.exit_code = code
             if code == _HOST_LOST_CODE and self._host_went_away():
                 self._note_host_lost(term)
+            thread_voice.pane_ended(term)
             for viewer in _exit_viewers(term):
                 await viewer(code)
 
@@ -2666,6 +2668,10 @@ class Registry:
                         ),
                         computer_id=computer_id or "",
                         placing=placing,
+                        # A thread's own conversation, carried on in a pane.
+                        resume=entry.get("resume"),
+                        thread_id=str(entry.get("thread_id") or ""),
+                        thread_since_ms=int(entry.get("thread_since_ms") or 0),
                     )
                 )
 
@@ -3184,6 +3190,8 @@ class Registry:
                 folder=entry.folder if worktree else "",
                 branch=entry.branch if worktree else "",
                 fork_from=entry.fork_from,
+                thread_id=entry.thread_id,
+                thread_since_ms=entry.thread_since_ms,
                 # A pane saved while its folder was still being copied has no
                 # folder on that computer to start in; it comes back here.
                 computer_id=entry.computer_id if entry.remote_folder else "",
@@ -3634,6 +3642,7 @@ class Registry:
             term.watchers.clear()
             term.prompt_viewers.clear()
         for term in session.terminals:
+            thread_voice.pane_ended(term)
             owner = self._pool(term) if term.computer_id else manager
             if owner is not None:
                 if term.pty_id:
@@ -4523,6 +4532,7 @@ class Registry:
                     return
             term.status = "exited"
             term.exit_code = code
+            thread_voice.pane_ended(term)
             for viewer in _exit_viewers(term):
                 await viewer(code)
 
@@ -6928,6 +6938,7 @@ class Registry:
                 term.watchers.clear()
                 term.prompt_viewers.clear()
                 session.terminals.remove(term)
+                thread_voice.pane_ended(term)
                 # The pane's rectangle folds away with it: its room goes to
                 # its siblings and any container left holding one child
                 # dissolves, so a workspace that was split apart closes back

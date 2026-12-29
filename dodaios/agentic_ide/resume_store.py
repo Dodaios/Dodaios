@@ -125,6 +125,10 @@ class SnapshotTerminal:
     # process started; kept here so a fork that never got to start before a
     # restart still starts as the copy it was opened as.
     fork_from: ResumeHandle | None = None
+    # The chat thread whose conversation this pane carries on, and since when
+    # (``Terminal.thread_id``). Empty on older snapshots and ordinary panes.
+    thread_id: str = ""
+    thread_since_ms: int = 0
     # A pane placed on a connected computer (Computers): that computer's id,
     # the folder its agent runs in there, and the snapshot commit the code
     # left this machine as (what "bring back" compares against). Empty on
@@ -161,6 +165,8 @@ class SnapshotTerminal:
             "folder": self.folder,
             "branch": self.branch,
             "fork_from": self.fork_from.to_dict() if self.fork_from else None,
+            "thread_id": self.thread_id,
+            "thread_since_ms": self.thread_since_ms,
             "computer_id": self.computer_id,
             "remote_folder": self.remote_folder,
             "offload_snapshot": self.offload_snapshot,
@@ -200,6 +206,8 @@ class SnapshotTerminal:
             folder=str(data.get("folder") or "").strip(),
             branch=str(data.get("branch") or "").strip(),
             fork_from=ResumeHandle.from_dict(data.get("fork_from")),
+            thread_id=str(data.get("thread_id") or "").strip(),
+            thread_since_ms=_as_int(data.get("thread_since_ms")),
             computer_id=str(data.get("computer_id") or "").strip(),
             remote_folder=str(data.get("remote_folder") or "").strip(),
             offload_snapshot=str(data.get("offload_snapshot") or "").strip(),

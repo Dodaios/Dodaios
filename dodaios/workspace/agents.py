@@ -20,6 +20,7 @@ from dodaios.clis.prober import CliStatusProber
 from dodaios.clis.spec import AuthConfig, CliSpec, CliStatus, InstallMethods, RiskConfig
 from dodaios.core.path_augment import set_agent_path_dirs
 from dodaios.terminal.shells import default_shell
+from dodaios.workspace.cli_voice import CliVoice
 from dodaios.workspace.launch_picks import VALUE as picks_value
 from dodaios.workspace.launch_picks import LaunchPicks, RuntimePicks, flag_modes
 
@@ -131,6 +132,8 @@ class WorkspaceAgent:
     #: Same picks for a RUNNING pane, as typed commands (``/effort max``);
     #: ``None`` = the process owns them and the composer locks those pills.
     runtime_picks: RuntimePicks | None = None
+    #: The CLI's own voice mode, started from its terminal; ``None`` = it has none.
+    cli_voice: CliVoice | None = None
 
     trust: TrustSpec | None = None
     account: AccountSpec | None = None
@@ -516,6 +519,52 @@ _DEVIN_PICKS = LaunchPicks(
 )
 _CURSOR_RUNTIME = RuntimePicks(model=f"/model {picks_value}")
 
+#: Function keys, as a terminal sends them.
+_F7, _F8 = "\x1b[18~", "\x1b[19~"
+
+#: Checked against 2.1.358, on a claude.ai login. A first tap of the space bar
+#: records, a second one sends. ``/voice`` alone would switch it off again.
+_CLAUDE_VOICE = CliVoice(
+    mode="dictation",
+    start_command="/voice tap",
+    start_key=" ",
+    stop_key=" ",
+    on_screen=r"● REC\b",
+    refusal=r"^\W*(/voice needs|Voice mode needs|Voice stream error)",
+)
+
+#: Checked against 1.6.5. F6 would start a call too, but pressed again it mutes.
+_AGY_VOICE = CliVoice(
+    mode="conversation",
+    start_command="/voice live",
+    stop_key=_F7,
+    on_screen=r"[Ll]ive\s+\d+:\d+\s*·",
+    refusal=r"Live mode (isn't available|needs)|Not available with a Gemini API key|"
+    r"Couldn't open the microphone|No microphone recorder found|This is an SSH session",
+    min_version="1.5.0",
+)
+
+#: Checked against 0.180.0. A spoken two-way conversation on the ChatGPT login.
+_CODEX_VOICE = CliVoice(
+    mode="conversation",
+    start_key=_F8,
+    stop_key=_F8,
+    on_screen=r"voice [●◌]",
+    refusal=r"Sign in with ChatGPT to use voice|Voice conversation (failed|ended)|"
+    r"voice audio devices could not open|waiting for voice in another terminal",
+    min_version="0.156.0",
+)
+
+#: Checked against 1.0.122. Escape ends a recording and keeps its text.
+_GROK_VOICE = CliVoice(
+    mode="dictation",
+    start_key=_F8,
+    stop_key="\x1b",
+    on_screen=r"Recording\b.*\[stop\]",
+    refusal=r"^\W*Voice: ",
+    min_version="0.2.89",
+)
+
 
 _AGENTS: dict[str, WorkspaceAgent] = {
     "claude": make_cli_agent(
@@ -523,6 +572,7 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         "Claude Code",
         launch_picks=_CLAUDE_PICKS,
         runtime_picks=_CLAUDE_RUNTIME,
+        cli_voice=_CLAUDE_VOICE,
         binary="claude",
         npm_package="@anthropic-ai/claude-code",
         homepage="https://claude.com/claude-code",
@@ -566,6 +616,7 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         asks_colours_after_input_line=True,
         # Enter mid-task steers (Tab queues); review/compact turns refuse the steer.
         steers_mid_turn=True,
+        cli_voice=_CODEX_VOICE,
         resume_start_limit=1,
         spoken_aliases=("codex", "kodex", "codecs", "codeks"),
     ),
@@ -674,6 +725,7 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         ),
         extra_path_dirs=("~/.grok/bin",),
         launch_args=("--no-auto-update",),
+        cli_voice=_GROK_VOICE,
         file_reference="at",
         instruction_filename="AGENTS.md",
         spoken_aliases=("grok", "groc", "grock", "grok build"),
@@ -682,6 +734,7 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         "antigravity",
         "Antigravity",
         launch_picks=_AGY_PICKS,
+        cli_voice=_AGY_VOICE,
         binary="agy",
         homepage="https://antigravity.google",
         description="Google's terminal coding agent — billed against the Google subscription.",

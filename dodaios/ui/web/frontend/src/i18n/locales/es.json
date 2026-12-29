@@ -11262,7 +11262,8 @@
       "worktree_branch": "Se ejecuta en su propio worktree de git en la rama {branch}",
       "drag_hint": "Arrastra para reordenar, o enfoca este título y pulsa Alt con una flecha.",
       "add_beside": "Añadir agente junto a {pane}",
-      "show_in_git": "Mostrar cambios en Git"
+      "show_in_git": "Mostrar cambios en Git",
+      "voice": "Iniciar la voz en {pane}"
     },
     "request_failed": "La solicitud ha fallado ({status}).",
     "seam": {
@@ -12152,6 +12153,18 @@
       "access_unknown": "Acceso desconocido",
       "starting": "También se inicia: {models}",
       "failed": "{model} no se ha iniciado: {reason}"
+    },
+    "voice": {
+      "start": "Iniciar el modo de voz de {agent}",
+      "start_conversation": "Hablar con {agent} (su propio modo de voz)",
+      "start_dictation": "Dictar a {agent} (su propio dictado)",
+      "show": "El modo de voz de {agent} está activo. Mostrarlo",
+      "end": "Terminar la voz y volver al chat",
+      "busy": "El agente está trabajando. Inicia la voz cuando termine.",
+      "remote": "Este chat se ejecuta en otro ordenador, donde no está tu micrófono.",
+      "signed_out": "El modo de voz del agente necesita su suscripción, no una clave de API. Elige una cuenta de suscripción para este chat.",
+      "no_conversation": "El agente aún no tiene una conversación que continuar. Envía primero un mensaje.",
+      "failed": "La voz no se inició: {reason}"
     }
   },
   "plan_review": {

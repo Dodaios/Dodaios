@@ -90,6 +90,18 @@ class EventsMixin(_HostBase):
 
         await proactive_voice.desk().tell(self, session_id, payload, store)
 
+    async def record_outside_turns(self, session_id: str, events: list[dict[str, Any]]) -> None:
+        """Add finished turns the CLI ran on this conversation outside the chat.
+
+        History, not live work: each event keeps the time it happened, and
+        nothing that follows a turn ending here (seat health, usage, a file
+        report) runs for it.
+        """
+        async with self._publish_lock(session_id):
+            for event in events:
+                stored = await asyncio.to_thread(self.store.append_event, session_id, event)
+                self._deliver_event(session_id, stored)
+
     async def _event_vault_owner(self, session_id: str) -> str | None:
         """Only a cold, non-society chat needs to look up its session on disk."""
         if session_id.startswith("society:"):

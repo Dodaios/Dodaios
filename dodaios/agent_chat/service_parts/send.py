@@ -416,6 +416,12 @@ class SendMixin(_HostBase):
         session_id = st.session_id
         if session_id in self._preparing:
             raise _s.SessionBusy(session_id)
+        if st.session.surface == "agent":
+            from dodaios.agentic_ide import thread_voice
+
+            # The CLI's own terminal has the conversation (voice mode).
+            if thread_voice.holds(session_id):
+                raise _s.SessionBusy(session_id)
         # The UI calls a turn idle from its turn_finished on (reports_running).
         await self._await_finishing(session_id)
         if session_id in self._preparing:

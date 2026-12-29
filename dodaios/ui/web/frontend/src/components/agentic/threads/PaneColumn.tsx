@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { LayoutGrid, X } from "lucide-react";
+import { AudioLines, LayoutGrid, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { useThemeValue } from "@/hooks/useTheme";
+import { endThreadVoice, togglePaneVoice } from "@/lib/cliVoiceApi";
 import { useEventStore } from "@/store/events";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
@@ -67,9 +68,17 @@ export function PaneColumn({ pane, onScreen, appearance }: {
     if (onScreen && settledAt !== undefined) markReviewed(pane.historyId);
   }, [onScreen, settledAt, pane.historyId, markReviewed]);
 
-  const close = () => useIdeThreadsStore.getState().closePane();
+  // A pane that carries on a thread's conversation ends with the look at it:
+  // the thread takes no message while the CLI's terminal has it.
+  const threadId = row?.thread_id ?? "";
+  const failed = (error: unknown) => pushToast("error", error instanceof Error ? error.message : String(error));
+  const leave = () => useIdeThreadsStore.getState().closePane();
+  const close = () => {
+    leave();
+    if (threadId) void endThreadVoice(threadId).catch(failed);
+  };
   const showInGrid = () => {
-    close();
+    leave();
     useIdeChatStore.getState().requestPane(workspaceId, name);
   };
 
@@ -82,10 +91,14 @@ export function PaneColumn({ pane, onScreen, appearance }: {
         <span data-testid="thread-pane-title" className="truncate text-sm font-medium text-foreground" title={title}>{title}</span>
         <span className="shrink-0 truncate text-xs text-muted-foreground">{place}</span>
       </div>
+      {row?.cli_voice && row.status === "live" && <Action label={fill(t("ide_threads.voice.start"), { agent: row.display_name })}
+        testId="thread-pane-voice" onClick={() => void togglePaneVoice(name, workspaceId).catch(failed)}>
+        <AudioLines className="h-[15px] w-[15px]" />
+      </Action>}
       {row && <Action label={t("ide_threads.pane.show_in_grid")} testId="thread-pane-grid" onClick={showInGrid}>
         <LayoutGrid className="h-[15px] w-[15px]" />
       </Action>}
-      <Action label={t("ide_threads.pane.close")} testId="thread-pane-close" onClick={close}>
+      <Action label={t(threadId ? "ide_threads.voice.end" : "ide_threads.pane.close")} testId="thread-pane-close" onClick={close}>
         <X className="h-4 w-4" />
       </Action>
     </header>

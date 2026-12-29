@@ -1,4 +1,5 @@
 import type { PaneActivity } from "./agenticIdeApi";
+import type { CliVoice } from "./cliVoiceApi";
 
 /**
  * One coding session running in a workspace — a line, not a workspace state.
@@ -46,6 +47,10 @@ export interface WorkspacePaneRow {
    */
   recap: string;
   has_resume: boolean;
+  /** The CLI's own voice mode, or null when it has none. Absent on an older backend. */
+  cli_voice?: CliVoice | null;
+  /** The thread whose conversation this pane carries on; "" for an ordinary pane. */
+  thread_id?: string;
   /** Can this pane's conversation be opened as a page? */
   readable: boolean;
   account: string | null;
