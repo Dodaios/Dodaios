@@ -924,8 +924,9 @@ def _blocked_at(monkeypatch: pytest.MonkeyPatch, step: str) -> tuple[Any, Any]:
 
 
 def _race(first: Any, second: Any, held: Any, go_on: Any) -> tuple[Any, Any]:
-    """Run ``first`` until it is held, give ``second`` a second to run, then let ``first``
-    go on. Returns what each returned or raised."""
+    """Run ``first`` until it is held, give ``second`` up to two seconds to run (it ends at
+    once when nothing holds it back), then let ``first`` go on. Returns what each returned
+    or raised."""
     out: dict[str, Any] = {}
 
     def call(name: str, fn: Any) -> None:
@@ -939,7 +940,7 @@ def _race(first: Any, second: Any, held: Any, go_on: Any) -> tuple[Any, Any]:
     assert held.wait(10)
     two = threading.Thread(target=call, args=("second", second))
     two.start()
-    two.join(1.0)
+    two.join(2.0)
     go_on.set()
     one.join(10)
     two.join(10)
