@@ -206,6 +206,12 @@ scan). `duplicates` finds copy-pasted blocks of 12+ identical normalized lines a
 lists the biggest pairs. The frontend keeps `strict` on; `noUncheckedIndexedAccess`
 is off because it reports about 4,200 errors.
 
+`ui-state` (`check_ui_state.py`) keeps what a person can set in the window within an
+agent's reach. It finds every localStorage key, coding-view key action, palette action
+and side-panel tab, and fails on one that `scripts/ci/ui-state.json` does not explain:
+the route that does it, the field of `POST /api/ui/open` or `/api/ui/layout`, the tool,
+or in one line why an agent has no use for it.
+
 `package-interfaces` (`check_package_interfaces.py`, about 4 s) follows the same rules for
 imports that cross a top-level package of `dodaios/` and reach a private module (a path
 segment starting with one underscore) or a private name. Module-level and function-level

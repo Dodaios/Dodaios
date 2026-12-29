@@ -227,7 +227,7 @@ async def voice_mic_mute_toggle() -> dict[str, Any]:
     return {"muted": bool(await pipeline.toggle_mute("call_card"))}
 
 
-@router.post("/hangup")
+@router.post("/hangup", summary="Hang up: end the running voice call")
 async def voice_hangup() -> dict[str, Any]:
     """End the running voice conversation — the hangup key's contract."""
     from dodaios.live.runtime import active, close_all

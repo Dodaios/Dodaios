@@ -592,6 +592,14 @@ class UiViewInvalidated(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class UiCommand(Event):
+    """Show or arrange something in the open windows (``ui/web/ui_command_routes.py``);
+    ``kind`` is open or layout."""
+    kind: str = ""
+    args: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
 class AgenticIdePromptSent(Event):
     """A prompt was typed into one pane by Jarvis; ``submitted`` is true, false or null (unseen)."""
     session_id: str = ""

@@ -26,6 +26,20 @@ def test_a_clear_paired_gain_has_a_bound_above_zero():
     assert 0 < bound.lcb < 0.4
 
 
+@pytest.mark.parametrize("scale", [1.0, 60_000.0])
+def test_the_sign_flips_are_the_ones_drawn_one_by_one(scale):
+    """Drawing every sign at once must not move a bound: the same data, the same answer."""
+    data = random.Random(3)  # noqa: S311 - test data
+    differences = [scale * data.choice((1.0, 1.0, -1.0, data.random())) for _ in range(40)]
+    rng = random.Random(stats._seed(sorted(differences)))  # noqa: S311 - the seed under test
+    observed = sum(differences)
+    at_least = 1 + sum(
+        sum(abs(d) * rng.choice((1, -1)) for d in differences) >= observed - 1e-12
+        for _ in range(500)
+    )
+    assert stats.paired_p(differences, samples=500) == at_least / 501
+
+
 def test_the_unpaired_bound_is_calibrated_under_equal_arms():
     rng = random.Random(7)  # noqa: S311 - test data
     false_wins = 0

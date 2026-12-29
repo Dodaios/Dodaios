@@ -178,6 +178,7 @@ class AppSetupMixin(_HostBase):
         from ..tools_routes import router as tools_router
         from ..traces_routes import router as traces_router
         from ..trust_routes import router as trust_router
+        from ..ui_command_routes import router as ui_command_router
         from ..update_routes import router as update_router
         from ..voice_call_routes import router as voice_call_router
         from ..wallpaper_routes import router as wallpaper_router
@@ -226,6 +227,7 @@ class AppSetupMixin(_HostBase):
         # Native window chrome and the editor tool windows; headless hosts
         # answer honestly with a fallback URL.
         app.include_router(desktop_router)
+        app.include_router(ui_command_router)
         # The picture behind the tiled section layout.
         app.include_router(wallpaper_router)
         app.include_router(ide_browser_router)

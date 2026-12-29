@@ -21,6 +21,7 @@ except (AttributeError, ValueError):  # pragma: no cover - exotic stdio
 from dodaios.cli_ctl import config as _config
 from dodaios.cli_ctl import openapi_cache
 from dodaios.cli_ctl.client import JarvisClient
+from dodaios.cli_ctl.commands import actions as actions_cmd
 from dodaios.cli_ctl.commands import auth as auth_cmd
 from dodaios.cli_ctl.commands import board as board_cmd
 from dodaios.cli_ctl.commands import brain as brain_cmd
@@ -143,6 +144,7 @@ def refresh() -> None:
     typer.echo("Schema cache cleared.")
 
 
+app.add_typer(actions_cmd.app, name="actions")
 app.add_typer(auth_cmd.app, name="auth")
 app.add_typer(system_cmd.app, name="system")
 app.add_typer(tasks_cmd.app, name="tasks")

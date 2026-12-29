@@ -61,11 +61,13 @@ beforeEach(() => {
   menu.options = [OPENAI, OLLAMA];
   menu.live = { ollama: [{ id: "qwen3:8b", label: "qwen3:8b" }] };
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   vi.clearAllMocks();
   // Settle anything a test left open, so the next test's request starts clean.
   act(() => useCreateAgentDialog.getState().cancel());
+  // A closed dialog hands focus back in a timer; let it run while the page still exists.
+  await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
 describe("CreateAgentDialog", () => {
