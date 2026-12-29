@@ -177,11 +177,33 @@ def _pane_request(session: Any) -> dict[str, Any]:
         "account": session.account_id,
         "model": session.model,
         "effort": session.effort,
-        "permission_mode": session.permission_mode,
+        "permission_mode": _pane_access(agent, session.permission_mode),
         "resume": handle,
         "thread_id": session.session_id,
         "thread_since_ms": int(time.time() * 1000),
     }
+
+
+def _pane_access(agent: str, mode: str) -> str:
+    """The thread's access mode in the words of the CLI's terminal, never a wider one.
+
+    A CLI without a plan mode in its terminal plans read-only there, as its
+    thread does. A mode the terminal does not have at all is refused: voice
+    must not start with other permissions than the thread shows.
+    """
+    from dodaios.agent_chat.permissions import PLAN_MODES
+    from dodaios.workspace.launch_picks import picks_for
+
+    picks = picks_for(agent)
+    if picks is None or not mode:
+        return ""
+    same = [mode, *sorted(PLAN_MODES)] if mode in PLAN_MODES else [mode]
+    for wanted in same:
+        if picks.permission_argv(wanted) is not None:
+            return wanted
+    raise VoiceUnavailable(
+        "failed", f"The agent's terminal has no access mode {mode!r}. Pick another one first."
+    )
 
 
 async def _start_voice(svc: Any, registry: Any, workspace: Any, term: Terminal) -> None:

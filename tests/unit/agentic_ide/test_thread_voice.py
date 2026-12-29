@@ -99,9 +99,12 @@ def chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AgentChatService:
 
 def _thread(svc: AgentChatService, folder: Path, **fields: Any) -> str:
     made = svc.create_session(provider="claude-api", cwd=str(folder), surface="agent")
-    svc.store.update_session(made.session_id, vendor_session="11111111-1111-4111-8111-111111111111")
-    if fields:
-        svc.store.update_session(made.session_id, **fields)
+    # The mode is named: a machine without the CLI gives the session another ladder.
+    known = {
+        "vendor_session": "11111111-1111-4111-8111-111111111111",
+        "permission_mode": "default",
+    }
+    svc.store.update_session(made.session_id, **{**known, **fields})
     return made.session_id
 
 
@@ -428,3 +431,25 @@ def test_a_framed_prompt_box_counts_as_ready() -> None:
     assert not input_line_visible(term)
     transcript.feed("\r\n  ╭──────────╮\r\n  │ ❯        │\r\n  ╰──────────╯\r\n  Shift+Tab:mode")
     assert input_line_visible(term)
+
+
+def test_voice_never_starts_with_wider_access_than_the_thread_has() -> None:
+    access = thread_voice._pane_access
+    assert access("claude", "plan") == "plan"
+    assert access("codex", "full-access") == "full-access"
+    # Codex has no plan mode in its terminal; its threads plan read-only too.
+    assert access("codex", "plan") == "read-only"
+    with pytest.raises(thread_voice.VoiceUnavailable, match="no access mode 'ask'"):
+        access("claude", "ask")
+
+
+def test_every_access_mode_a_thread_offers_has_a_place_in_the_terminal() -> None:
+    from dodaios.agent_chat.catalog import PROVIDER_ROWS
+    from dodaios.agent_chat.permissions import ladder_key, permission_ids
+    from dodaios.workspace.cli_voice import for_agent
+
+    rows = [row for row in PROVIDER_ROWS if row.agent and for_agent(row.agent)]
+    assert len(rows) == 4
+    for row in rows:
+        for mode in permission_ids(ladder_key("agent", row.runner)):
+            assert thread_voice._pane_access(row.agent, mode), (row.id, mode)
