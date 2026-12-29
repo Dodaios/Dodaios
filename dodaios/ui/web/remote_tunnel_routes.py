@@ -28,7 +28,12 @@ def remote_tunnel_status() -> dict[str, Any]:
     return get_remote_tunnel_manager().status()
 
 
-@router.post("/start", operation_id="remote_tunnel_start")
+@router.post(
+    "/start",
+    operation_id="remote_tunnel_start",
+    # Anyone with the address reaches the app through it.
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 def remote_tunnel_start(body: StartTunnelBody, request: Request) -> JSONResponse:
     """Start a zero-config remote tunnel for the selected local provider."""
     # Only expose this listener. Neither the Host header nor a client-supplied

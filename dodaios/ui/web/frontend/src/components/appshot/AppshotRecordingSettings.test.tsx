@@ -4,10 +4,10 @@ import { AppshotRecordingPanel } from "./AppshotRecordingPanel";
 import type { AppshotSettings } from "@/lib/appshotApi";
 
 const settings = { enabled: true, recording_hotkey: "ctrl+shift+9" } as AppshotSettings;
-function setup(audio = true, phase = "idle") {
+function setup(audio = true, phase = "idle", microphone = "off") {
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({
-    phase, id: "", message: "", capability: { available: true, permission_required: false,
-      detail: "", system_audio: { available: audio, detail: "" } },
+    phase, id: "", message: "", microphone, width: 1920, height: 1080, fps: 60, bitrate_mbps: 12, capability: { available: true, permission_required: false,
+      detail: "", system_audio: { available: audio, detail: "" }, microphone: { available: audio, detail: "" } },
   }) })));
   const save = vi.fn(async () => {});
   render(<AppshotRecordingPanel settings={settings} saving={false}
@@ -33,7 +33,24 @@ describe("Recording quality preferences", () => {
     await waitFor(() => expect(start.hasAttribute("disabled")).toBe(true));
     fireEvent.click(screen.getByRole("button", { name: "Save recording settings" }));
     expect(save).toHaveBeenCalledWith({ recording_resolution: "native", recording_fps: 120,
-      recording_bitrate_mbps: 37, recording_system_audio: true });
+      recording_bitrate_mbps: 37, recording_system_audio: true, recording_microphone: true });
+  });
+
+  it("records the microphone by default and lets the person switch it off", async () => {
+    const save = setup();
+    const microphone = screen.getByLabelText("Include microphone") as HTMLInputElement;
+    expect(microphone.checked).toBe(true);
+    fireEvent.click(microphone);
+    fireEvent.click(screen.getByRole("button", { name: "Save recording settings" }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ recording_microphone: false }));
+  });
+
+  it("says while recording whether the microphone is in the video", async () => {
+    setup(true, "recording", "on");
+    expect(await screen.findByText(/12 Mbps · Microphone on/)).toBeTruthy();
+    cleanup();
+    setup(true, "saved", "unavailable");
+    expect((await screen.findByRole("alert")).textContent).toContain("No microphone sound");
   });
 
   it("does not submit invalid bitrates or enable unavailable system audio", async () => {

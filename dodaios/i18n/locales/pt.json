@@ -122,11 +122,6 @@
         "Um momento, dou uma vista de olhos.",
         "Dá-me um momento para reunir os dados."
       ],
-      "multi_spawn_ack": [
-        "Está bem, faço {n} coisas em paralelo.",
-        "Vou tratar das {n} tarefas ao mesmo tempo.",
-        "{n} coisas em paralelo — vou já."
-      ],
       "open_app_ack": [
         "Está bem, abro {app}.",
         "Um segundo, inicio {app}.",
@@ -153,16 +148,6 @@
         "Está bem, tomo nota.",
         "Entendido, vou lembrar-me.",
         "Fica anotado."
-      ],
-      "verify_ack": [
-        "Está bem, vou verificar.",
-        "Um momento, vou testar.",
-        "Deixa-me confirmar."
-      ],
-      "server_ack": [
-        "Está bem, inicio o servidor.",
-        "Um momento, arranco o servidor.",
-        "Ponho o servidor a correr."
       ],
       "set_config_ack": [
         "Está bem, eu altero isso.",
@@ -559,12 +544,6 @@
     }
   },
   "ui": {
-    "desktop": {
-      "conductor_news_phrases": {
-        "failing": "A tarefa agendada {name} começou a falhar.",
-        "recovered": "A tarefa agendada {name} voltou a funcionar."
-      }
-    },
     "bar": {
       "mic_mute": "Silenciar microfone",
       "mic_unmute": "Ativar microfone",

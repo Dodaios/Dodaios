@@ -108,6 +108,7 @@ class JarvisClient:
         *,
         params: dict[str, Any] | None = None,
         json: Any | None = None,
+        headers: dict[str, str] | None = None,
         timeout_s: float | None = None,
     ) -> Any:
         if kept_from_assistant(path):
@@ -115,6 +116,8 @@ class JarvisClient:
             raise ApiError(KEPT_FROM_ASSISTANT, 403, payload=KEPT_FROM_ASSISTANT)
         try:
             request_kwargs: dict[str, Any] = {"params": params, "json": json}
+            if headers:
+                request_kwargs["headers"] = headers
             if timeout_s is not None:
                 bounded_timeout = max(0.1, float(timeout_s))
                 request_kwargs["timeout"] = httpx.Timeout(

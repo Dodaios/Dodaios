@@ -426,7 +426,6 @@ def test_non_loopback_plain_http_session_exchange_is_rejected() -> None:
     [
         ("GET", "/api/marketplace/oauth/callback?code=x&state=y"),
         ("POST", "/api/telephony/voice"),
-        ("POST", "/api/conductor/hooks/route-secret"),
     ],
 )
 def test_exact_external_callbacks_retain_their_own_auth_boundary(
@@ -446,7 +445,6 @@ def test_exact_external_callbacks_retain_their_own_auth_boundary(
     [
         ("GET", "/api/marketplace/oauth/callback?code=x&state=y"),
         ("POST", "/api/telephony/voice"),
-        ("POST", "/api/conductor/hooks/route-secret"),
     ],
 )
 def test_external_callbacks_reject_an_explicit_foreign_origin(
@@ -470,7 +468,6 @@ def test_external_callbacks_reject_an_explicit_foreign_origin(
     [
         ("GET", "/api/marketplace/oauth/callback?code=x&state=y"),
         ("POST", "/api/telephony/voice"),
-        ("POST", "/api/conductor/hooks/route-secret"),
     ],
 )
 def test_external_callbacks_remain_behind_the_host_guard(
@@ -538,8 +535,6 @@ def test_public_telephony_websocket_still_enforces_host_and_supplied_origin(
         ("POST", "/api/telephony/voice/"),
         ("POST", "/api/marketplace/oauth/callback/extra"),
         ("GET", "/api/marketplace/oauth/callback/"),
-        ("POST", "/api/conductor/hooks"),
-        ("POST", "/api/conductor/hooks/route-secret/extra"),
     ],
 )
 def test_public_callback_allowlist_is_method_and_path_exact(

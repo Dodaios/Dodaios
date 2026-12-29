@@ -28,6 +28,7 @@ to talk back over the same HTTP anyway, one hop later.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -35,6 +36,7 @@ from contextvars import ContextVar
 from typing import Any, Final
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
+from dodaios.app_actions.catalog import FIND_TOOL, RUN_TOOL
 from dodaios.trust.expectations import inject_expect
 
 log = logging.getLogger(__name__)
@@ -52,6 +54,10 @@ CHAT_ORIGIN: Final[str] = "agent-chat"
 #: the person in the chat instead of failing fast as unattended. Without one
 #: the request runs exactly as before.
 CHAT_SESSION_REF: ContextVar[str | None] = ContextVar("dodaios.mcp.chat_session_ref", default=None)
+
+#: Whether this request asked for the two app-action tools only (a coding thread's
+#: header, ``agent_chat.app_tools``). It can only take tools off the list.
+APP_ACTIONS_ONLY: ContextVar[bool] = ContextVar("dodaios.mcp.app_actions_only", default=False)
 
 #: How long the chat's card may stay open for a gate reached over MCP.
 CHAT_APPROVAL_TIMEOUT_S: Final[float] = 600.0
@@ -184,7 +190,17 @@ async def _session_wire_catalog() -> dict[str, Any]:
         return {}
     if task_scope is not None:
         entries = [entry for entry in entries if entry.name in task_scope.names]
+    if APP_ACTIONS_ONLY.get():
+        entries = [entry for entry in entries if entry.name in (FIND_TOOL, RUN_TOOL)]
     return _wire_catalog(entries, _withheld_for(session_id))
+
+
+def _app_action_reads(entry: Any, args: dict[str, Any] | None) -> bool:
+    """Whether this is the run tool on an app action that only reads (the catalog's own rule)."""
+    describe = getattr(entry, "describe_args", None)
+    if args is None or getattr(entry, "name", "") != RUN_TOOL or not callable(describe):
+        return False
+    return (describe(dict(args)) or {}).get("level") == "read"
 
 
 def _read_only(entry: Any, args: dict[str, Any] | None = None) -> bool:
@@ -196,7 +212,7 @@ def _read_only(entry: Any, args: dict[str, Any] | None = None) -> bool:
     harmless actions (a status read, a run's own report) would otherwise put
     a card in front of the person on a CLI seat and none on a brain seat.
     """
-    if getattr(entry, "is_action_tool", True):
+    if getattr(entry, "is_action_tool", True) and not _app_action_reads(entry, args):
         return False
     hook = getattr(entry, "risk_tier_for_args", None)
     if args is not None and callable(hook):
@@ -221,7 +237,8 @@ async def wire_read_only(session_id: str, wire: str, args: dict[str, Any] | None
         entry = (await _session_wire_catalog()).get(wire)
     finally:
         CHAT_SESSION_REF.reset(token)
-    return entry is not None and _read_only(entry, args)
+    # Off the loop: the first look at an app action builds the app's whole catalog.
+    return entry is not None and await asyncio.to_thread(_read_only, entry, args)
 
 
 def _listed(wire: str, entry: Any) -> tuple[str, dict[str, Any]]:
@@ -380,6 +397,36 @@ def _image_contents(result: Any) -> list[tuple[str, str]]:
     return [cap_image_b64(mime, data, _MCP_IMAGE_MAX_BYTES) for mime, data in raw_images]
 
 
+async def call_in_process(
+    session_id: str, name: str, arguments: dict[str, Any]
+) -> tuple[str, bool]:
+    """One tool call of a chat whose loop runs in this process: ``(output, is_error)``.
+
+    The API runner's way to the same gateway, approval card and audit a CLI
+    reaches over HTTP. The caller has the chat turn in its context already.
+    """
+    from dodaios.core.protocols import SupervisorToolRequest, current_chat_turn
+
+    gateway = _gateway()
+    if gateway is None:
+        return "Dodaios is still starting up.", True
+    token = CHAT_SESSION_REF.set(session_id)
+    try:
+        if name not in await _session_wire_catalog():
+            return "Tool is no longer available in this chat.", True
+        turn = current_chat_turn.get()
+        request = SupervisorToolRequest(
+            trace_id=uuid4(),
+            origin=CHAT_ORIGIN,
+            user_utterance=turn.user_text if turn else "",
+            config_snapshot=_call_snapshot(None),
+        )
+        result = await gateway.execute(name, dict(arguments), request)
+    finally:
+        CHAT_SESSION_REF.reset(token)
+    return _render(result), not getattr(result, "success", False)
+
+
 def build_server() -> Any:
     """A low-level MCP server bound to the live tool gateway.
 
@@ -506,11 +553,13 @@ def build_server() -> Any:
 
 
 __all__ = [
+    "APP_ACTIONS_ONLY",
     "CHAT_APPROVAL_TIMEOUT_S",
     "CHAT_ORIGIN",
     "CHAT_SESSION_REF",
     "approval_snapshot",
     "build_server",
+    "call_in_process",
     "mcp_max_output_chars",
     "offered_tools",
     "tool_rows",

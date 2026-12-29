@@ -178,6 +178,60 @@ class RecordingDot(QWidget):
         painter.drawEllipse(QRectF(3, 3, 8, 8))
 
 
+class MicrophoneMeter(QWidget):
+    """A microphone that fills with the person's voice; struck through when none records."""
+
+    _STEPS = 8  # Repaint only when the visible fill changes.
+
+    def __init__(self, parent: QWidget, labels: dict[str, str]) -> None:
+        super().__init__(parent)
+        self.setObjectName("appshot-recording-microphone")
+        self.setFixedSize(16, 18)
+        self._labels = labels
+        self._shown = ("", 0)
+        self.hide()  # Stays away when the microphone is switched off.
+
+    def show_state(self, state: str, level: float) -> bool:
+        """Draw the newest state; True when the meter appeared or went away."""
+        # Speech peaks around 0.05 to 0.5: a square root keeps quiet voices visible.
+        step = min(self._STEPS, round(level ** 0.5 * 1.4 * self._STEPS)) if state == "on" else 0
+        if (state, step) == self._shown:
+            return False
+        moved = (state == "off") != (self._shown[0] in ("", "off"))
+        self._shown = (state, step)
+        self.setToolTip(self._labels.get(f"microphone_{state}", ""))
+        self.setVisible(state != "off")
+        self.update()
+        return moved
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        state, step = self._shown
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        colour = QColor(236, 236, 240) if _dark_hud() else QColor(28, 28, 32)
+        if state != "on":
+            colour.setAlpha(130)
+        capsule = QRectF(5, 1.5, 6, 9.5)
+        if step:
+            painter.save()
+            height = capsule.height() * step / self._STEPS
+            painter.setClipRect(QRectF(0, capsule.bottom() - height, 16, height))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(52, 199, 89))
+            painter.drawRoundedRect(capsule, 3, 3)
+            painter.restore()
+        pen = QPen(colour, 1.4)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(capsule, 3, 3)
+        painter.drawArc(QRectF(2.5, 4, 11, 10), 180 * 16, 180 * 16)
+        painter.drawLine(QLineF(8, 14, 8, 16.5))
+        if state == "unavailable":
+            painter.setPen(QPen(_RED, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QLineF(2, 2, 14, 16))
+
+
 class RecordingFrame(QWidget):
     def __init__(self, screen, selection: QRect, on_stop: Callable[[], None]) -> None:
         super().__init__()
@@ -219,7 +273,7 @@ class RecordingFrame(QWidget):
 
 
 class RecordingToolbar(QWidget):
-    """Pulsing dot, running time and a red stop button on one floating pill."""
+    """Pulsing dot, running time, microphone and a red stop button on one floating pill."""
 
     def __init__(
         self, labels: dict[str, str], on_stop: Callable[[], None], dpr: float = 1.0
@@ -248,6 +302,8 @@ class RecordingToolbar(QWidget):
         self.clock.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self._fit_clock("00:00")
         layout.addWidget(self.clock)
+        self.microphone = MicrophoneMeter(pill, labels)
+        layout.addWidget(self.microphone)
         layout.addWidget(_separator(pill))
         self.stop_button = QPushButton(f" {labels['stop']}", pill)
         self.stop_button.setObjectName("stop")
@@ -274,10 +330,20 @@ class RecordingToolbar(QWidget):
         self.clock.setText(text)
         if grew:
             self._fit_clock(text)
-            self._inner.activate()
-            self._outer.activate()
-            self.adjustSize()
+            self._refit()
         return grew
+
+    def set_microphone(self, state: str, level: float) -> bool:
+        """Show the microphone; True when the bar changed size."""
+        moved = self.microphone.show_state(state, level)
+        if moved:
+            self._refit()
+        return moved
+
+    def _refit(self) -> None:
+        self._inner.activate()
+        self._outer.activate()
+        self.adjustSize()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -358,6 +424,10 @@ class RecordingHud(QObject):
     def update_elapsed(self, seconds: float) -> None:
         text = elapsed_label(seconds)
         if self.toolbar.clock.text() != text and self.toolbar.set_clock(text):
+            self._place_toolbar()
+
+    def update_microphone(self, state: str, level: float) -> None:
+        if self.toolbar.set_microphone(state, level):
             self._place_toolbar()
 
     def hide(self) -> None:

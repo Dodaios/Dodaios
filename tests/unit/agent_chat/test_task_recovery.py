@@ -239,7 +239,7 @@ async def test_rate_limit_after_unfinished_tools_never_starts_automatic_recovery
         return runner_cli._Outcome("error", "HTTP 429 (rate limit).", {}, None, "existing")
 
     monkeypatch.setattr(runner_cli, "_run_cli_once", once)
-    await runner_cli.run_cli_turn(handle, origin.user_text, "hermes-cli", identity=True)
+    await runner_cli.run_cli_turn(handle, origin.user_text, "devin-cli", identity=True)
     assert len(attempts) == 1
     assert events[-1]["payload"]["status"] == "error"
 

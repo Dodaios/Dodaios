@@ -36,7 +36,7 @@ def _result(agent: str, run_id: str) -> SocietyEnvelope:
     )
 
 
-def _session(chat: AgentChatStore, session_id: str, runtime: str = "") -> None:
+def _session(chat: AgentChatStore, session_id: str) -> None:
     chat.create_session(
         session_id=session_id,
         surface="society",
@@ -44,7 +44,6 @@ def _session(chat: AgentChatStore, session_id: str, runtime: str = "") -> None:
         model="",
         effort="",
         cwd=".",
-        runtime=runtime,
     )
 
 
@@ -87,13 +86,13 @@ async def test_a_board_dispatch_counts_once(store: SocietyStore):
 async def test_listener_counts_every_society_chat_once(store: SocietyStore):
     chat = AgentChatStore()
     service = AgentChatService(chat)
-    for sid, runtime in (
-        ("society:ada", "claude-cli"),
-        ("society:ada:routine:r1:abc", ""),
-        ("society:ada:with:bob", "hermes"),
-        ("society:cat", "openclaw"),
+    for sid in (
+        "society:ada",
+        "society:ada:routine:r1:abc",
+        "society:ada:with:bob",
+        "society:cat",
     ):
-        _session(chat, sid, runtime)
+        _session(chat, sid)
     plain = chat.create_session(provider="claude-cli", model="", effort="", cwd=".")
     runtime = SimpleNamespace(store=store, chat_service=lambda: service)
     ledger = ChatRunLedger(runtime)

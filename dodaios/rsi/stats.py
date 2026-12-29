@@ -28,6 +28,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
+import numpy as np
+
 __all__ = [
     "ALPHA",
     "Bound",
@@ -167,6 +169,20 @@ def unpaired_lcb(
 # --------------------------------------------------------------------- paired
 
 
+def _signs(rng: random.Random, count: int) -> np.ndarray:
+    """``count`` signs, the same ones ``rng.choice((1, -1))`` draws one by one.
+
+    ``choice`` takes the top two bits of a 32-bit word and draws again on 2 and 3.
+    """
+    kept = np.empty(0, dtype=np.uint32)
+    while kept.size < count:
+        words = 2 * (count - kept.size) + 64
+        raw = rng.getrandbits(32 * words).to_bytes(4 * words, "little")
+        top = np.frombuffer(raw, dtype="<u4") >> 30
+        kept = np.concatenate([kept, top[top < 2]])
+    return 1.0 - 2.0 * kept[:count]
+
+
 def paired_p(
     differences: Sequence[float], delta: float = 0.0, *, samples: int = SAMPLES
 ) -> float:
@@ -185,11 +201,11 @@ def paired_p(
                 at_least += 1
         return at_least / total
     rng = random.Random(_seed(sorted(nonzero)))  # noqa: S311 - a sample, seeded to repeat
-    at_least = 1
-    for _ in range(samples):
-        if sum(abs(d) * rng.choice((1, -1)) for d in nonzero) >= observed - 1e-12:
-            at_least += 1
-    return at_least / (samples + 1)
+    flips = _signs(rng, samples * len(nonzero)).reshape(samples, len(nonzero))
+    # cumsum adds left to right like the observed sum, so equal sums stay equal.
+    sums = np.cumsum(flips * np.abs(nonzero), axis=1)[:, -1]
+    observed = float(np.cumsum(nonzero)[-1])
+    return (1 + int(np.count_nonzero(sums >= observed - 1e-12))) / (samples + 1)
 
 
 def paired_lcb(differences: Sequence[float], *, samples: int = SAMPLES) -> Bound:

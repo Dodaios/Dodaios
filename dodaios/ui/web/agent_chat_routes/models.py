@@ -64,6 +64,8 @@ class CreateSessionBody(BaseModel):
     cloud_repo: str = Field(default="", max_length=200)
     #: Remote branch name targeted in provider cloud mode.
     cloud_branch: str = Field(default="", max_length=200)
+    #: The sidebar group a coding thread starts in; "" = none.
+    group_id: str = Field(default="", max_length=64)
 
 
 class ForkSessionBody(BaseModel):
@@ -279,6 +281,14 @@ class ProviderHealthResponse(BaseModel):
     providers: list[ProviderHealthRow]
     checked_at: float = 0.0
     cached: bool = False
+
+
+class LeadFirstSeatBody(BaseModel):
+    """What the person connected in setup; empty = the first provider that works here."""
+
+    #: A catalog provider id or a coding CLI's registry name.
+    provider: str = Field(default="", max_length=128)
+    model: str = Field(default="", max_length=256)
 
 
 class LeadBriefBody(BaseModel):

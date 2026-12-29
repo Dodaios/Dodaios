@@ -54,6 +54,31 @@ const STALL_LEGACY = /^([\w.-]+-cli) stopped responding \(nothing for (\d+) minu
 const STALL = /^(.+?) got no reply from the (local )?model for (\d+) minutes?, so the turn was stopped/;
 const INTERNAL = /^(?:(.+?) hit an internal error and stopped this turn\b|Internal error(?::\s*([\s\S]*))?$)/;
 const CRASHED = /^(.+?) stopped with an error\. Try again\.$/;
+/** A coding CLI without a login, in the CLIs' own words. */
+const SIGNED_OUT = [
+  /please run \/login/i,
+  /\bnot logged in\b/i,
+  /\bnot signed in\b/i,
+  /\btoken has expired\b/i,
+  /\b401 Unauthorized\b/i,
+];
+const NOT_INSTALLED = /^(.+?) \([\w-]+\) is not installed or not on PATH\./;
+/**
+ * Every provider of the turn failed: how ``_PROVIDER_DOWN`` in
+ * ``dodaios/agent_chat/turn_errors.py`` begins (a test keeps the two in step),
+ * the text shown for it, and whether connecting a provider is the way out.
+ */
+const PROVIDER_DOWN: readonly (readonly [string, string, boolean])[] = [
+  ["No API key is set for this model.", "missing_key", true],
+  ["The API key for this model was rejected.", "bad_key", true],
+  ["The provider account is blocked or out of credit.", "account_blocked", true],
+  ["This model cannot read images.", "vision_unsupported", false],
+  ["The selected model is not available at the provider.", "invalid_model", false],
+  ["The local model's context window is too small for this conversation.", "local_context", false],
+  ["The provider is rate limiting requests.", "rate_limit", false],
+  ["The provider could not be reached.", "unreachable", false],
+  ["No model answered this turn.", "no_model", false],
+];
 /** A log line ("2026-10-27 17:05:19 [INFO] ..."), a traceback, or the agent's own prompt. */
 const RAW_MARKERS = /Traceback \(most recent call last\)|\[(?:INFO|DEBUG|WARNING|ERROR)\]|<jarvis_identity>|^\s*\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d/m;
 
@@ -129,6 +154,8 @@ export interface TurnErrorView {
   details: string | null;
   /** False when sending the message again cannot work yet (a spent allowance). */
   retryable: boolean;
+  /** True when connecting a provider (a key, a sign-in) is what fixes it. */
+  connect?: boolean;
 }
 
 function nameOf(raw: string | undefined, t: (key: string) => string): string {
@@ -170,6 +197,13 @@ export function turnErrorView(
     return view(t("thread_turn.errors.still_starting"), details ?? (error.startsWith("The agent is") ? null : redactDetails(error)));
   }
   if (APP_RESTARTED.test(error)) return view(t("thread_turn.errors.app_restarted"));
+  const down = PROVIDER_DOWN.find(([start]) => error.startsWith(start));
+  if (down) return { ...view(t(`provider_errors.${down[1]}`)), connect: down[2] };
+  const missing = NOT_INSTALLED.exec(error);
+  if (missing) return { ...view(fill(t("provider_errors.not_installed"), { runtime: missing[1] })), connect: true };
+  if (SIGNED_OUT.some((pattern) => pattern.test(error))) {
+    return { ...view(t("provider_errors.signed_out"), details ?? redactDetails(error)), connect: true };
+  }
   if (MISSING_WORKDIR.some((pattern) => pattern.test(error))) {
     return view(t("thread_turn.errors.missing_workdir"), details, false);
   }

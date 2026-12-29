@@ -1285,7 +1285,7 @@ async def test_a_message_reaches_a_turn_carried_on_across_a_restart(
     steering = asyncio.Event()
     done = asyncio.Event()
 
-    async def carried_on(handle: Any, proc: Any) -> str | None:
+    async def carried_on(handle: Any, proc: Any, **_card: Any) -> str | None:
         async def writer(text: str, images: tuple[str, ...] = ()) -> bool:
             written.append(text)
             done.set()

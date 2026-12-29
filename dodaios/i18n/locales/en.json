@@ -122,11 +122,6 @@
         "One moment, looking around.",
         "Give me a moment to gather the facts."
       ],
-      "multi_spawn_ack": [
-        "Okay, running {n} tasks in parallel.",
-        "Taking on those {n} jobs at once.",
-        "{n} things in parallel — on it."
-      ],
       "open_app_ack": [
         "Okay, opening {app}.",
         "One sec, launching {app}.",
@@ -153,16 +148,6 @@
         "Okay, noting that.",
         "Got it, I'll remember that.",
         "Writing that down."
-      ],
-      "verify_ack": [
-        "Okay, checking.",
-        "One moment, testing that.",
-        "Let me verify that."
-      ],
-      "server_ack": [
-        "Okay, starting the server.",
-        "One moment, spinning up the server.",
-        "Bringing the server up."
       ],
       "set_config_ack": [
         "Okay, updating.",
@@ -559,12 +544,6 @@
     }
   },
   "ui": {
-    "desktop": {
-      "conductor_news_phrases": {
-        "failing": "The scheduled job {name} has started failing.",
-        "recovered": "The scheduled job {name} is working again."
-      }
-    },
     "bar": {
       "mic_mute": "Mute microphone",
       "mic_unmute": "Unmute microphone",

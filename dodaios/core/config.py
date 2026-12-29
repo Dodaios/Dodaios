@@ -84,7 +84,6 @@ def log_data_dir_once(log: Any = None) -> bool:
     )
     return True
 
-ASSETS_DIR = PROJECT_ROOT / "assets"
 
 # Guards _resolve_writable_data_dir()'s lazy probe (separate from config_writer's _WRITE_LOCK).
 _data_dir_lock = threading.Lock()
@@ -622,7 +621,6 @@ class BrainProviderConfig(BaseModel):
 
 class BrainPolicyConfig(BaseModel):
     use_routing_model_for_intent: bool = True
-    prompt_cache_heartbeat_seconds: int = 240
     voice_switch_patterns: list[str] = Field(
         default_factory=lambda: ["wechsel auf", "switch to", "wechsle zu"]
     )
@@ -1732,15 +1730,6 @@ CHANNEL_SECRET_CANDIDATES: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
-class BoardFederationConfig(BaseModel):
-    """Board backend federation (``board-backend/README.md``); keys live in the vault."""
-
-    enabled: bool = False
-    backend_url: str = ""  # e.g. "https://board.example.com"
-    sync_interval_s: int = 60
-    display_name: str = ""  # empty → user_data_dir owner
-
-
 class BoardBioConfig(BaseModel):
     """Profile generator knobs. No model default on purpose: ``board/bio_brain.py`` picks one."""
 
@@ -1755,7 +1744,6 @@ class BoardBioConfig(BaseModel):
 class BoardConfig(BaseModel):
     """Container for all board subsystems."""
 
-    federation: BoardFederationConfig = Field(default_factory=BoardFederationConfig)
     bio: BoardBioConfig = Field(default_factory=BoardBioConfig)
 
 
@@ -1823,6 +1811,8 @@ class AppshotConfig(BaseModel):
     recording_fps: Literal[30, 60, 120] = 60
     recording_bitrate_mbps: int = Field(default=12, ge=1, le=100, strict=True)
     recording_system_audio: bool = False
+    #: The app's own microphone ([audio].input_device), mixed into the recording.
+    recording_microphone: bool = True
 
     #: ``auto``: the running voice call, else the next message; ``message``; ``voice``.
     target: Literal["auto", "message", "voice"] = "auto"
@@ -1970,68 +1960,6 @@ class LatencyConfig(BaseModel):
     enabled: bool = True
     log_jsonl: bool = False
     log_path: str = "state/latency_log.jsonl"
-
-
-class ReviewRubricConfig(BaseModel):
-    """A review rubric: the criteria the reviewer works through for a task class."""
-
-    items: list[str] = Field(default_factory=list, min_length=1)
-
-
-def _default_rubrics() -> dict[str, ReviewRubricConfig]:
-    """Default rubrics from plan §6.4."""
-    return {
-        "default": ReviewRubricConfig(
-            items=[
-                "task_completion",
-                "tool_output_fidelity",
-                "completeness",
-                "voice_friendliness",
-                "tool_use_efficiency",
-            ]
-        ),
-        "code_generation": ReviewRubricConfig(
-            items=[
-                "task_completion",
-                "no_stub_code",
-                "tests_pass_locally",
-                "no_secret_leakage",
-                "voice_friendliness",
-            ]
-        ),
-        "skill_authoring": ReviewRubricConfig(
-            items=[
-                "frontmatter_valid",
-                "trigger_keywords_unique",
-                "instructions_actionable",
-                "no_malicious_bash",
-            ]
-        ),
-        "research": ReviewRubricConfig(
-            items=[
-                "task_completion",
-                "factual_accuracy",
-                "source_citation",
-                "voice_friendliness",
-            ]
-        ),
-    }
-
-
-class ReviewConfig(BaseModel):
-    """``[review]`` quality-gate config. Not self-mod-writable (plan §AD-1): sets cost/latency."""
-
-    enabled: bool = True
-    max_iterations: int = Field(default=3, ge=1, le=5)
-    hard_ceiling: int = Field(default=5, ge=1, le=5)
-    worker_model: str = "sonnet"
-    reviewer_model: str = "opus"
-    reviewer_provider: str = "claude-subscription"
-    output_dir: str = "data/review/runs"
-    audit_log: str = "data/review.log"
-    gc_after_days: int = Field(default=30, ge=1)
-    default_rubric: str = "default"
-    rubrics: dict[str, ReviewRubricConfig] = Field(default_factory=_default_rubrics)
 
 
 class WikiIntegrationConfig(BaseModel):
@@ -2897,8 +2825,6 @@ class JarvisConfig(BaseModel):
     # Low-latency local-action gate. Hidden tools only; never exposed in the
     # router LLM schema.
     local_action: LocalActionConfig = Field(default_factory=LocalActionConfig)
-    # Phase 8.4 — review pipeline configuration.
-    review: ReviewConfig = Field(default_factory=ReviewConfig)
     # Phase 6 — mission subsystem ([phase6.safety] typed; rest raw, AP-16).
     phase6: Phase6Config = Field(default_factory=Phase6Config)
     # [missions] — paid API fallback switch for missions (capacity policy).

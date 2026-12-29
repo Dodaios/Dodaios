@@ -1,4 +1,4 @@
-"""Jarvis' two outward MCP surfaces, on one mount.
+"""Jarvis' outward MCP surfaces, on one mount.
 
 * ``/api/control/mcp``        — Jarvis' own TOOLS, so a session Jarvis spawned
   can reach back in and drive the app: open an app, read the wiki, switch
@@ -6,13 +6,15 @@
 * ``/api/control/mcp/agents`` — the AGENT ECOSYSTEM, for any client holding the
   control key: the roster, the board, rooms, assignments, approvals. This is
   what lets Claude Desktop, Cursor or another Jarvis talk to the team.
+* ``/api/control/mcp/threads`` — one tool for a CODING THREAD: open other
+  coding agents as threads of their own (``dodaios.mcp.threads_server``).
 
 Mounted as a raw ASGI sub-app rather than a FastAPI router: the MCP Streamable
 HTTP transport needs the untouched ``(scope, receive, send)`` triple — it
 streams, negotiates its own content types and answers ``GET``/``DELETE`` as
 well as ``POST``. Wrapping that in a response model would fight it.
 
-ONE mount serves both, choosing on the rest of the path (``_surface_for``); two
+ONE mount serves them all, choosing on the rest of the path (``_surface_for``); two
 Starlette mounts cannot, because a ``Mount`` requires a path segment AFTER its
 prefix and a plain ``POST /api/control/mcp/agents`` would silently fall through
 to the shorter one.
@@ -43,7 +45,7 @@ log = logging.getLogger(__name__)
 _UNAUTHORIZED_BODY = b'{"error":"Invalid or missing Dodaios Control API key."}'
 _NOT_A_SURFACE_BODY = (
     b'{"error":"No Dodaios MCP surface at this path. '
-    b'Use /api/control/mcp or /api/control/mcp/agents."}'
+    b'Use /api/control/mcp, /api/control/mcp/agents or /api/control/mcp/threads."}'
 )
 
 
@@ -113,8 +115,15 @@ def _build_agents_server() -> Any:
     return build_server()
 
 
+def _build_threads_server() -> Any:
+    from dodaios.mcp.threads_server import build_server
+
+    return build_server()
+
+
 _TOOLS_SURFACE = _Surface("tools", _build_tools_server)
 _AGENTS_SURFACE = _Surface("agents", _build_agents_server)
+_THREADS_SURFACE = _Surface("threads", _build_threads_server)
 
 
 def _bearer(scope: dict[str, Any]) -> str | None:
@@ -146,6 +155,11 @@ def session_ref(scope: dict[str, Any]) -> str | None:
             if len(value) <= 64 and re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", value):
                 return value
     return None
+
+
+#: A coding thread's CLI that is offered the two app-action tools only
+#: (``agent_chat.app_tools.TOOL_SET_HEADER``). Any other value changes nothing.
+_TOOL_SET = (b"x-jarvis-tool-set", b"app-actions")
 
 
 _SPAN_HEADER = b"x-jarvis-span"
@@ -201,6 +215,7 @@ async def _run_manager(manager: Any, ready: asyncio.Event) -> None:
 _SUFFIX_SURFACES: dict[str, _Surface] = {
     "": _TOOLS_SURFACE,
     "agents": _AGENTS_SURFACE,
+    "threads": _THREADS_SURFACE,
 }
 
 
@@ -378,15 +393,19 @@ def build_mcp_asgi_app() -> Any:
         # the context, and the tool server reads it when it builds the
         # executor's approval surface (dodaios_tools_server.approval_snapshot).
         from dodaios.core.chat_turn import mcp_span_ref
-        from dodaios.mcp.dodaios_tools_server import CHAT_SESSION_REF
+        from dodaios.mcp.dodaios_tools_server import APP_ACTIONS_ONLY, CHAT_SESSION_REF
 
         chat_session = session_ref(scope)
         await _ensure_hosted_turn_reattached(scope, chat_session)
         token = CHAT_SESSION_REF.set(chat_session)
         span_token = mcp_span_ref.set(span_ref(scope))
+        only_token = APP_ACTIONS_ONLY.set(
+            any((name, value) == _TOOL_SET for name, value in scope.get("headers") or ())
+        )
         try:
             await manager.handle_request(scope, receive, send)
         finally:
+            APP_ACTIONS_ONLY.reset(only_token)
             mcp_span_ref.reset(span_token)
             CHAT_SESSION_REF.reset(token)
 
