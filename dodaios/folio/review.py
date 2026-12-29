@@ -154,16 +154,22 @@ def _seen(run: Run) -> str:
     return str(data.get("seen_head") or data.get("pr_head") or data.get("head") or "")
 
 
-async def _moved(deps: Deps, run: Run, pull: Any) -> None:
-    """An approval covers one commit. This is another: it waits for one of its own."""
+async def _moved(deps: Deps, run: Run, pull: Any) -> bool:
+    """An approval covers one commit. This is another: it waits for one of its own.
+    False when the run left review while its files were read: then nothing is written."""
     folder = str(run.data.get("folder") or "")
     files = await asyncio.to_thread(code_builder.pull_files, folder, pull.base, pull.head_oid)
-    deps.store.save_run(run, released="", stage="review")
+    if not deps.store.save_run_in(run, _LOOKED_AT, released="", stage="review"):
+        return False
     if files is None:  # the page cannot show it: no approval until a later pass has read it
         _note_refusal(deps, run, GitHubError(deps.say("unmerged.unread")))
-        return
-    deps.store.save_run(run, seen_head=pull.head_oid, changed=files[:60], merge_refused="")
+        return True
+    if not deps.store.save_run_in(
+        run, _LOOKED_AT, seen_head=pull.head_oid, changed=files[:60], merge_refused=""
+    ):
+        return False
     builder._note(deps, run, "review", deps.say("journal.pull_moved"))
+    return True
 
 
 async def _keep_held(deps: Deps, run: Run, host: Any, pull: Any, released: bool) -> Any:
@@ -177,7 +183,8 @@ async def _keep_held(deps: Deps, run: Run, host: Any, pull: Any, released: bool)
                 return None
             builder._note(deps, run, "review", deps.say("journal.pull_held"))
     if pull.checks != "none" and run.data.get("ci") is not True:
-        deps.store.save_run(run, ci=True)  # whatever the files of the project say
+        if not store.save_run_in(run, _LOOKED_AT, ci=True):  # whatever the project's files say
+            return None
     if builder.pull_json(pull) != run.data.get("pr"):
         if not store.save_run_in(run, _LOOKED_AT, pr=builder.pull_json(pull)):
             return None
@@ -232,10 +239,11 @@ def _tested(deps: Deps, run: Run, head: str) -> bool:
     return False
 
 
-async def _judge_head(deps: Deps, run: Run, pull: Any) -> None:
-    """Raise unless the head Folio merges by itself is judged: nobody looks at it in mode 3."""
+async def _judge_head(deps: Deps, run: Run, pull: Any) -> bool:
+    """Raise unless the head Folio merges by itself is judged: nobody looks at it in mode 3.
+    False when the run left review meanwhile: then there is nothing to merge."""
     if pull.head_oid == run.data.get("judged"):
-        return
+        return True
     files = await asyncio.to_thread(
         code_builder.pull_files, str(run.data.get("folder") or ""), pull.base, pull.head_oid
     )
@@ -244,7 +252,7 @@ async def _judge_head(deps: Deps, run: Run, pull: Any) -> None:
     blocked = judge.guard(files)
     if blocked:
         raise GitHubError(deps.say("unmerged.protected", files=", ".join(blocked[:5])))
-    deps.store.save_run(run, judged=pull.head_oid)
+    return deps.store.save_run_in(run, _LOOKED_AT, judged=pull.head_oid)
 
 
 async def _land(deps: Deps, run: Run, host: Any, pull: Any) -> None:
@@ -273,7 +281,8 @@ async def _look_pull(deps: Deps, run: Run) -> str:
         return ""
     approved = run.data.get("released") == pull.head_oid
     if run.mode < 3 and not approved and (run.data.get("released") or pull.head_oid != _seen(run)):
-        await _moved(deps, run, pull)
+        if not await _moved(deps, run, pull):
+            return ""
     released = approved or run.mode >= 3
     pull = await _keep_held(deps, run, host, pull, released)
     if pull is None:
@@ -282,8 +291,8 @@ async def _look_pull(deps: Deps, run: Run) -> str:
         return _ci_follow_up(deps, run, pull)
     if released and _green(deps, run, pull, approved):
         try:
-            if not approved:
-                await _judge_head(deps, run, pull)
+            if not approved and not await _judge_head(deps, run, pull):
+                return ""
         except GitHubError as exc:  # said on the page; the next pass looks again
             _note_refusal(deps, run, exc)
             return ""
