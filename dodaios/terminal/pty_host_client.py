@@ -44,6 +44,8 @@ from typing import Any
 
 from loguru import logger
 
+from dodaios.core.calling_program import ANYBODY, an_agents_copy, remember, tell_too, told_by
+
 from .pty_host import MAX_FRAME_BYTES, PROTOCOL_VERSION, TOKEN_ENV
 from .pty_manager import MAX_PENDING_CHARS, UNKNOWN_EXIT_CODE
 
@@ -242,11 +244,12 @@ class RemotePtyManager:
                 "rows": rows,
                 "env": dict(env) if env is not None else None,
                 "appearance": appearance if isinstance(appearance, str) else None,
-                "meta": dict(meta or {}),
+                "meta": {**(meta or {}), **told_by(env)},
             }
         )
         if not reply.get("ok"):
             raise RuntimeError(str(reply.get("error") or "The terminal host refused the spawn."))
+        remember(int(reply.get("pid") or 0), env)
         session = self._register(str(reply["id"]), int(reply.get("pid") or 0), on_output, on_closed)
         logger.info(
             "PTY spawned in host: shell={} terminal={} pid={} size={}x{}",
@@ -291,6 +294,10 @@ class RemotePtyManager:
         if terminal_id not in self._sessions or self._closed:
             return False
         return self._send({"op": "resize", "id": terminal_id, "cols": cols, "rows": rows})
+
+    def tell(self, pid: int, told: Mapping[str, str]) -> None:
+        """Hand on what the app told a program of an agent (``calling_program.tell_too``)."""
+        self._send({"op": "told", "pid": pid, "told": told})
 
     def set_appearance(self, terminal_id: str, appearance: str) -> None:
         """Keep the host's emulator-query answers on the viewer's light/dark ground."""
@@ -576,7 +583,11 @@ def _manager_from(
         for item in reply.get("terminals") or ()
         if isinstance(item, dict) and item.get("id")
     ]
-    return RemotePtyManager(reader, writer, hosted, int(reply.get("pid") or 0))
+    for info in hosted:  # started by the app before this one
+        remember(info.pid, info.meta)
+    manager = RemotePtyManager(reader, writer, hosted, int(reply.get("pid") or 0))
+    tell_too(manager)
+    return manager
 
 
 def host_available() -> bool:
@@ -629,6 +640,8 @@ def _start_host(
         str(state_path),
         "--log",
         str(log_path or _log_path()),
+        "--app",
+        ANYBODY if an_agents_copy() else str(os.getpid()),
         *extra_args,
     ]
     if sys.platform == "win32":

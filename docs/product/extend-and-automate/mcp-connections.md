@@ -181,8 +181,8 @@ Custom MCP tools use Dodaios's configured default tool risk tier, which is
 **monitor** in the standard configuration. Monitor-tier calls are recorded and
 run without asking first. A blacklist can block a call, a whitelist can mark it
 safe, and a configuration that assigns the **ask** tier asks according to the
-chat's permission mode. Adding or enabling a server through the assistant
-always needs your approval.
+permission mode in use; Bypass answers such calls for you. Adding or enabling a
+server through the assistant needs your approval too, except in Bypass.
 Dodaios does not infer that a delete, send, or publish tool is consequential
 from the server's description alone.
 

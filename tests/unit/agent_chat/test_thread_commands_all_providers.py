@@ -371,6 +371,14 @@ def test_codex_compact_init_prompts_and_review_planning(
         resume="thread-123",
     )
     assert review_default.argv[:4] == ["codex", "exec", "review", "--json"]
+    # A review runs in the thread's own sandbox, never in whatever Codex's config says.
+    assert 'sandbox_mode="workspace-write"' in review_default.argv
+    assert "sandbox_workspace_write.network_access=false" in review_default.argv
+    for prompt in ("/review", "/review --base main look closely"):
+        planned = rc.plan_codex(
+            prompt=prompt, cwd=tmp_path, model="", effort="", permission_mode="plan", resume=None
+        )
+        assert 'sandbox_mode="read-only"' in planned.argv
     assert "--uncommitted" in review_default.argv
     assert review_default.stdin_text is None
 

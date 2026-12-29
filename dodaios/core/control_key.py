@@ -14,19 +14,24 @@ Storage is the OS keyring when available (Windows Credential Manager / macOS
 Keychain / Linux Secret Service) under the existing ``KEYRING_SERVICE``. On a
 headless Linux VPS without a Secret Service daemon ``cfg.set_secret`` silently
 returns ``False`` — so a ``0600`` file fallback (under the data dir) is
-mandatory; the key must never be lost on restart. Read order: keyring -> file
--> ``JARVIS_CONTROL_API_KEY`` env seed.
+mandatory; the key must never be lost on restart. Read order: keyring ->
+``JARVIS_CONTROL_API_KEY`` env seed -> file. A seed that was replaced in the app
+comes last, so it stays replaced after a restart; a new value counts again.
 
 Security: the key is NEVER exported into ``os.environ`` during normal operation
 (a spawned worker would inherit it and leak it via ``/proc/<pid>/environ`` on
-Linux). It is read once per process and the cache is cleared in forked children.
+Linux), and an operator's seed is taken out of it at boot (:func:`boot_control_key`).
+It is read once per process and the cache is cleared in forked children.
 Logs/UI lists show only the masked form (``jctl_…last4``); the clear value
 crosses the wire solely on the dedicated key-reveal endpoint.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import hmac
+import json
 import logging
 import os
 import re
@@ -35,6 +40,7 @@ import stat
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 from dodaios.core import config as cfg
@@ -47,12 +53,16 @@ from dodaios.core.branding import (
 from dodaios.core.branding import (
     MACOS_BUNDLE_ID as _MACOS_BUNDLE_ID,
 )
+from dodaios.core.env_prefix import accepted_names
+from dodaios.core.redact import hold_secret
 
 logger = logging.getLogger(__name__)
 
 KEYRING_SLOT = "jarvis_control_api_key"
 ENV_VAR = "JARVIS_CONTROL_API_KEY"
 _FILE_NAME = ".control_api_key"
+_SEED_FILE_NAME = ".control_api_key.env-seed"
+_REPLACED_SEED_FILE_NAME = ".control_api_key.replaced-seed"
 _MACOS_OWNER_FILE_NAME = ".control_api_key.macos-owner"
 _TOKEN_BYTES = 32  # 256-bit
 
@@ -64,6 +74,10 @@ _TOKEN_BYTES = 32  # 256-bit
 _control_key_lock = threading.RLock()
 _cached_control_key: str | None = None
 _cached_secret_revision = -1
+#: The operator's seed once :func:`boot_control_key` took it out of ``os.environ``.
+_env_seed: str | None = None
+#: Whether the seed file belongs to another app on this folder, which ran at our start.
+_seed_is_borrowed = False
 
 # User-chosen key rules. The key doubles as an RFC-6750 Bearer token (CLI /
 # local agents) and as the value typed into the browser unlock form, so it
@@ -95,18 +109,19 @@ _warned_shipped_placeholder = False
 
 def _clear_control_key_cache() -> None:
     """Forget the in-process key without touching persistent storage."""
-    global _cached_control_key, _cached_secret_revision
+    global _cached_control_key, _cached_secret_revision, _env_seed, _seed_is_borrowed
     with _control_key_lock:
         _cached_control_key = None
         _cached_secret_revision = -1
+        _env_seed = None
+        _seed_is_borrowed = False
 
 
 def _after_fork_in_child() -> None:
     """Do not make a forked worker an accidental holder of the parent key."""
-    global _control_key_lock, _cached_control_key, _cached_secret_revision
+    global _control_key_lock
     _control_key_lock = threading.RLock()
-    _cached_control_key = None
-    _cached_secret_revision = -1
+    _clear_control_key_cache()
 
 
 if hasattr(os, "register_at_fork"):
@@ -350,9 +365,44 @@ def _adopt_legacy_macos_keychain_item(key: str) -> None:
         logger.info("Migrated the legacy Control key to the stable macOS app identity.")
 
 
-def _read_file_key() -> str | None:
+def _seed_file() -> Path:
+    """Owner-only copy of the operator's seed, for this account's CLI.
+
+    The second line is the process id of the app that was started with it.
+    """
+    return control_key_file().with_name(_SEED_FILE_NAME)
+
+
+def _seed_file_in_use() -> bool:
+    """Whether the app that wrote the seed file still runs beside this one.
+
+    It must be older than the file: after a restart the number is another program's.
+    """
+    import psutil
+
     try:
-        path = control_key_file()
+        path = _seed_file()
+        pid = int(path.read_text(encoding="utf-8").splitlines()[1])
+        return bool(psutil.Process(pid).create_time() < path.stat().st_mtime)
+    except (OSError, ValueError, IndexError, psutil.Error):  # nobody to be found
+        return False
+
+
+def _replaced_seed_file() -> Path:
+    """Holds the hash of every seed whose key was replaced in the app, one per line."""
+    return control_key_file().with_name(_REPLACED_SEED_FILE_NAME)
+
+
+def _seed_hash(seed: str) -> str:
+    return hashlib.sha256(seed.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _replaced_seeds() -> list[str]:
+    return (_read_key_at(_replaced_seed_file()) or "").split()
+
+
+def _read_key_at(path: Path) -> str | None:
+    try:
         if path.is_file():
             value = path.read_text(encoding="utf-8").strip()
             return value or None
@@ -361,11 +411,15 @@ def _read_file_key() -> str | None:
     return None
 
 
-def _write_file_key(key: str) -> bool:
+def _read_file_key() -> str | None:
+    return _read_key_at(control_key_file())
+
+
+def _write_file_key(key: str, path: Path | None = None) -> bool:
     tmp_path: Path | None = None
     committed = False
     try:
-        path = control_key_file()
+        path = path or control_key_file()
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp")
         fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
@@ -383,9 +437,54 @@ def _write_file_key(key: str) -> bool:
             tmp_path.unlink(missing_ok=True)
 
 
-def _env_key() -> str | None:
-    value = os.environ.get(ENV_VAR)
-    return value.strip() if value and value.strip() else None
+def _env_key() -> str:
+    """The operator's seed: environment, its copy from this server's start, or ``.env``."""
+    copied = _env_seed or (_read_key_at(_seed_file()) or "").partition("\n")[0]
+    value = os.environ.get(ENV_VAR, "").strip() or copied
+    if value or os.environ.get("JARVIS_PREVIEW_SLOT"):  # a preview reads no saved secret
+        return value
+    dotenv = cfg._read_dotenv_map(cfg.PROJECT_ROOT / ".env")
+    return next((dotenv[name].strip() for name in accepted_names(ENV_VAR) if name in dotenv), "")
+
+
+def with_env_seed(env: dict[str, str]) -> dict[str, str]:
+    """``env`` with the seed this process took out of its own, for a restart of the app."""
+    return env | ({ENV_VAR: _env_seed} if _env_seed else {})
+
+
+def boot_control_key() -> str | None:
+    """The key this start of the app runs with, ``None`` when there is none yet.
+
+    Every child process inherits ``os.environ``, so an operator's seed is taken out
+    of it. This account's CLI finds it in an owner-only file instead, which a start
+    without the variable removes: dropping or changing the seed takes effect. A second
+    app on the same folder shares the seed of one that still runs, until that one ends.
+    """
+    global _env_seed, _seed_is_borrowed
+    with _control_key_lock:
+        seed = os.environ.pop(ENV_VAR, "").strip()
+        if seed:
+            _env_seed = seed
+            if not _write_file_key(f"{seed}\n{os.getpid()}", _seed_file()):
+                logger.warning("The Control key seed could not be stored for the local CLI.")
+        elif _env_seed is None and _seed_file().exists():
+            _clear_control_key_cache()
+            _seed_is_borrowed = _seed_file_in_use()
+            if _seed_is_borrowed:
+                logger.info("Another app here runs with %s: its key is shared.", ENV_VAR)
+            else:
+                try:
+                    _seed_file().unlink()
+                except OSError:
+                    logger.warning("The earlier Control key seed stays on disk.", exc_info=True)
+        key = get_control_key()
+        if seed and key and seed != key:
+            logger.warning(
+                "%s is not the Control key in use: it was replaced in the app, or the "
+                "system's credential store holds another key. A new value takes effect.",
+                ENV_VAR,
+            )
+        return key
 
 
 def _store(key: str) -> None:
@@ -401,13 +500,60 @@ def _store(key: str) -> None:
     elif control_key_file().exists():
         _write_file_key(key)
     _record_macos_owner_after_write(keyring_ok=keyring_ok)
+    _remember(key)
+
+
+def _remember(key: str) -> None:
+    """Keep ``key`` as the active one, masked in every log wherever it was found.
+
+    The store only knows what lies in it, not an operator's seed or the protected file.
+    """
     global _cached_control_key, _cached_secret_revision
+    hold_secret(f"{KEYRING_SLOT}#active", key)
     _cached_control_key = key
     _cached_secret_revision = cfg.secret_revision(KEYRING_SLOT)
 
 
+def _read_store_key() -> str | None:
+    """The shared store alone, its protected-file fallback included.
+
+    ``env_fallback=""``: by default the store falls back to this slot's variable,
+    which would put the operator's seed before a key that replaced it.
+    """
+    return cfg.get_secret(KEYRING_SLOT, env_fallback="")
+
+
+def _letters_of(value: str | None) -> str:
+    """``value`` without what an env file adds: quotes, blanks, invisible characters."""
+    return re.sub(r"\W", "", value or "").strip("_")
+
+
+def is_control_key(value: str | None) -> bool:
+    """Whether ``value`` can be a key: neither empty nor a public example, however written."""
+    letters = _letters_of(value)
+    return bool(letters) and letters not in PUBLIC_EXAMPLE_KEYS
+
+
+def _candidates() -> Iterator[tuple[str | None, bool]]:
+    """Every value there is, the first one that is a key counts; with "from the store"."""
+    stored = _read_store_key()
+    file = cfg._FileCredStore()
+    from_file = file.get(cfg.KEYRING_SERVICE, KEYRING_SLOT) or (
+        any(file.get(service, KEYRING_SLOT) for service in cfg.LEGACY_KEYRING_SERVICES)
+        and cfg.stored_secret(KEYRING_SLOT)[1]  # reads the OS store again: only when needed
+    )
+    # As for every credential, the environment is before a copy in the protected file.
+    if not stored or from_file:
+        seed = _env_key()
+        if seed and _seed_hash(seed) not in _replaced_seeds():
+            yield seed, False
+    yield stored, True
+    yield _read_file_key(), False
+    yield _env_key(), False
+
+
 def get_control_key() -> str | None:
-    """The active key. Order: keyring -> 0600 file -> env seed.
+    """The active key. Order: keyring -> env seed -> 0600 file; a replaced seed is last.
 
     The shipped ``docker-compose.yml`` placeholder (``SHIPPED_PLACEHOLDER_KEY``)
     is never returned as a real key, no matter which layer it was found in —
@@ -416,40 +562,28 @@ def get_control_key() -> str | None:
     """
     global _cached_control_key, _cached_secret_revision
     with _control_key_lock:
+        if _seed_is_borrowed and not _seed_file_in_use():
+            # The app that was started with the seed has ended, for instance the server
+            # this one replaces: what a start without the variable does is due now.
+            _clear_control_key_cache()
+            return ensure_control_key()
         revision = cfg.secret_revision(KEYRING_SLOT)
         if _cached_control_key is not None and _cached_secret_revision == revision:
             return _cached_control_key
 
         saw_placeholder = False
-
-        # The shared config store includes its own protected-file fallback; the
-        # dedicated file/env checks below preserve this module's older contract.
-        value = cfg.get_secret(KEYRING_SLOT)
-        if value:
-            if value not in PUBLIC_EXAMPLE_KEYS:
+        for found, from_store in _candidates():
+            # Every client sends the key without padding, so padding is never part of it.
+            value = (found or "").strip()
+            if not is_control_key(value):
+                saw_placeholder = saw_placeholder or _letters_of(value) in PUBLIC_EXAMPLE_KEYS
+                continue
+            if from_store:
                 _adopt_legacy_macos_keychain_item(value)
-                _cached_control_key = value
-                # Migration is itself a secret write, so capture the revision
-                # after it finishes rather than the pre-read value above.
-                _cached_secret_revision = cfg.secret_revision(KEYRING_SLOT)
-                return value
-            saw_placeholder = True
-
-        value = _read_file_key()
-        if value:
-            if value not in PUBLIC_EXAMPLE_KEYS:
-                _cached_control_key = value
-                _cached_secret_revision = cfg.secret_revision(KEYRING_SLOT)
-                return value
-            saw_placeholder = True
-
-        value = _env_key()
-        if value:
-            if value not in PUBLIC_EXAMPLE_KEYS:
-                _cached_control_key = value
-                _cached_secret_revision = cfg.secret_revision(KEYRING_SLOT)
-                return value
-            saw_placeholder = True
+            # Migration is itself a secret write, so the revision is captured
+            # after it finishes rather than the pre-read value above.
+            _remember(value)
+            return value
 
         _cached_control_key = None
         _cached_secret_revision = -1
@@ -467,7 +601,7 @@ def ensure_control_key() -> str:
     seed is respected, not overwritten).
     """
     with _control_key_lock:
-        existing = get_control_key()
+        existing = boot_control_key()
         if existing:
             return existing
         key = generate_control_key()
@@ -476,27 +610,35 @@ def ensure_control_key() -> str:
 
 
 def _replace_key_everywhere(key: str) -> str:
-    """Overwrite the active key in keyring AND file; fail loudly on total miss.
+    """Overwrite the active key in keyring AND file; fail loudly when it would not last.
 
     The single-key model means writing the new value invalidates the old (no
     separate revocation list). The file copy is overwritten too so a stale file
-    cannot resurrect the previous key on the next boot.
+    cannot resurrect the previous key on the next boot, and the operator's seed is
+    noted as replaced: it is still in the environment of that boot.
     """
     with _control_key_lock:
+        seed = _env_key()
         keyring_ok = cfg.set_secret(KEYRING_SLOT, key)
-        file_ok = _write_file_key(key)
-        if not keyring_ok and not file_ok:
-            # Neither store accepted the new key. Returning it would lock out the
-            # caller: the NEXT get_control_key() reads the OLD key, so verify() of
-            # the just-returned key fails. Fail loudly instead — the old key stays.
+        # The store is read before the file: one that kept the old key would bring
+        # it back on the next start.
+        lasts = keyring_ok or _read_store_key() in (None, "", key)
+        lasts = lasts and (_write_file_key(key) or keyring_ok)
+        if lasts and seed:
+            seeds = "\n".join(dict.fromkeys([*_replaced_seeds(), _seed_hash(seed)]))
+            if not _write_file_key(seeds, _replaced_seed_file()):
+                lasts = _platform_credential_store_active()  # read before the seed anyway
+        if not lasts:
+            # Returning the key would lock out the caller: the NEXT start reads the
+            # OLD key, so verify() of the just-returned key fails. Fail loudly
+            # instead — the old key stays.
             raise RuntimeError(
-                "Control key replacement failed: neither the OS keyring nor the "
-                "file fallback accepted the new key. The previous key remains active."
+                "Control key replacement failed: the credential store kept the "
+                "previous key, or no store accepted the new one. The previous key "
+                "remains active."
             )
         _record_macos_owner_after_write(keyring_ok=keyring_ok)
-        global _cached_control_key, _cached_secret_revision
-        _cached_control_key = key
-        _cached_secret_revision = cfg.secret_revision(KEYRING_SLOT)
+        _remember(key)
         return key
 
 
@@ -525,9 +667,10 @@ def validate_custom_control_key(value: str) -> str:
             "The control key may only contain letters, digits, and . _ ~ - "
             "(no spaces) so it works as an HTTP Bearer token."
         )
-    if candidate in PUBLIC_EXAMPLE_KEYS:
+    if not is_control_key(candidate):  # the next start would not take it either
         raise ControlKeyValidationError(
-            "This value is the publicly shipped placeholder key and cannot be used."
+            "The control key needs letters or digits and cannot be the publicly "
+            "shipped placeholder key."
         )
     return candidate
 
@@ -536,8 +679,8 @@ def set_control_key(value: str) -> str:
     """Persist a user-chosen key as the active control key and return it.
 
     Validation is fail-closed (``ControlKeyValidationError``); persistence
-    mirrors :func:`rotate_control_key` — the old key stays active if neither
-    store accepts the new one.
+    mirrors :func:`rotate_control_key` — the old key stays active if the new one
+    would not outlast a restart.
     """
     return _replace_key_everywhere(validate_custom_control_key(value))
 
@@ -549,4 +692,51 @@ def verify_control_key(presented: str | None) -> bool:
     stored = get_control_key()
     if not stored:
         return False
-    return secrets.compare_digest(presented, stored)
+    # As bytes: ``compare_digest`` raises on text with a non-ASCII character.
+    return secrets.compare_digest(
+        presented.encode("utf-8", "surrogatepass"), stored.encode("utf-8", "surrogatepass")
+    )
+
+
+_TURN_KEY_PREFIX = "jturn_"
+
+
+#: In the place of the turn in a :func:`turn_key`: a coding thread's key to the one tool that
+#: opens other coding agents, while any turn of it runs. The thread's signed name, which has no
+#: turn and stands on command lines, is no key.
+OPENS_AGENTS = "open-agents"
+
+
+def turn_key(control_key: str, session_id: str, turn_id: str) -> str:
+    """A key for the tools of one chat turn, for a file inside a project folder.
+
+    The control key must not lie there: an agent commits or copies what is in its
+    folder. This one opens the tools surface alone, while that turn runs
+    (``mcp_server_routes``). It is derived, not stored, so it still fits a turn
+    that outlived an app restart, and ends with the control key.
+    """
+    name = base64.urlsafe_b64encode(json.dumps([session_id, turn_id]).encode()).decode()
+    mac = hmac.new(control_key.encode(), name.encode(), hashlib.sha256).hexdigest()
+    return f"{_TURN_KEY_PREFIX}{name.rstrip('=')}.{mac}"
+
+
+def is_turn_key(key: str | None) -> bool:
+    """Whether ``key`` has the form of a :func:`turn_key`; :func:`turn_of_key` checks it."""
+    return bool(key) and str(key).startswith(_TURN_KEY_PREFIX)
+
+
+def turn_of_key(presented: str | None) -> tuple[str, str] | None:
+    """The ``(session, turn)`` a valid :func:`turn_key` was made for, else ``None``."""
+    stored = get_control_key()
+    if not stored or not presented or not presented.startswith(_TURN_KEY_PREFIX):
+        return None
+    name = presented.removeprefix(_TURN_KEY_PREFIX).partition(".")[0]
+    try:
+        session_id, turn_id = json.loads(base64.urlsafe_b64decode(name + "=" * (-len(name) % 4)))
+        expected = turn_key(stored, session_id, turn_id)
+    except (ValueError, TypeError):  # not a key this app made
+        return None
+    matches = secrets.compare_digest(
+        presented.encode("utf-8", "surrogatepass"), expected.encode()
+    )
+    return (session_id, turn_id) if matches else None

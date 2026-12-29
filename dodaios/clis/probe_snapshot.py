@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -21,6 +22,8 @@ log = logging.getLogger(__name__)
 
 SNAPSHOT_VERSION = 1
 _AUTH_STATES = ("connected", "expired", "not_connected", "unknown")
+#: A catalog pattern may catch any word of a command's output; only this is stored.
+_VERSION = re.compile(r"v?\d[\w.+-]{0,40}")
 
 
 def snapshot_path(data_dir: Path) -> Path:
@@ -45,7 +48,7 @@ def save(path: Path, statuses: dict[str, CliStatus]) -> None:
             continue
         entry: dict[str, object] = {
             "installed": bool(status.installed),
-            "version": status.version,
+            "version": status.version if _VERSION.fullmatch(status.version or "") else None,
             "binary_path": status.binary_path,
             "auth_status": status.auth_status,
             "probed_at": now,
@@ -76,6 +79,7 @@ def load(path: Path) -> dict[str, tuple[CliStatus, float]]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         entries = raw["entries"] if raw.get("version") == SNAPSHOT_VERSION else {}
+        items = list(entries.items())
     except FileNotFoundError:  # first start: nothing was saved yet
         log.debug("cli snapshot: none yet")
         return {}
@@ -83,7 +87,7 @@ def load(path: Path) -> dict[str, tuple[CliStatus, float]]:
         log.warning("cli snapshot: unreadable, probing from scratch (%s)", exc)
         return {}
     result: dict[str, tuple[CliStatus, float]] = {}
-    for name, entry in entries.items():
+    for name, entry in items:
         try:
             installed = bool(entry["installed"])
             binary_path = entry.get("binary_path")

@@ -68,10 +68,12 @@ once.
 
 Each repository is asked for issues at most every 30 minutes. Triage
 (`triage.py`) is plain Python. An issue is a candidate when it is open and
-unassigned; the person wrote it or it carries an agent label (`agent`,
-`dodaios`, `good first issue`, ...), so a stranger's text alone never starts
-a build; it is labelled for agents or resembles an issue whose loop pull
-request the person merged unchanged; its title and description make the scope
+unassigned; the person wrote it, or they or a collaborator gave it an agent
+label (`agent`, `dodaios`, `good first issue`, ...), so a stranger's text alone
+never starts a build (a label that an issue form or a bot set does not count,
+and neither does one from before the author's last edit); it is labelled for
+agents or resembles an issue whose loop pull request the person merged
+unchanged; its title and description make the scope
 clear and it is not a task list or a long discussion; no pull request is open
 for it; nothing in it mentions secrets, credentials, deployment, releases or
 CI; and the repository has a test command. A repository where the person
@@ -129,9 +131,13 @@ the queue; an undo stops it the same way and removes what it made.
    files, do not push. A question or plan card stops the run: the task was not
    clear enough for unattended work.
 4. The judge (`judge.py`), which the agent cannot edit: nothing protected was
-   changed, and the test commands the brief read before the run pass.
-5. Push the branch (only when `origin` fetches from and pushes to that very
-   repository) and open a pull request that says `Closes #<n>`, with the agent's closing
+   changed (a file moved away counts, and one that only an earlier commit holds
+   is taken out of the history), and the test commands the brief read before
+   the run pass. They run with a short list of environment variables, without
+   the app's keys, but as the person: the judge is no sandbox.
+5. Push the judged commit (only when every address `origin` fetches from and
+   pushes to is that very repository; no tag and no submodule goes along) and
+   open a pull request that says `Closes #<n>`, with the agent's closing
    summary (paths on this computer removed) and what was checked. Draft by default.
 
 Nothing else leaves the machine: no issue comments, labels or reviews, and no
@@ -148,7 +154,10 @@ minutes):
   once 15 minutes showed no check is coming.
 - **Landing** is off by default. A repository listed in
   `[self_build] code_land_repos = ["owner/name"]` gets ready (non-draft) pull
-  requests that are merged once CI is green.
+  requests that are merged once CI is green on their head, unless a commit that
+  came after the judge touches a protected file. In a repository
+  without CI the local tests are the proof, for the commit they ran on. No
+  merge is asked for while a rule of the repository blocks it.
 - Merged as built counts `accepted`, merged after the person changed it
   counts `corrected`; the build is kept. Closed without merge: the branch and
   worktree go and the build is `undone`. Each outcome feeds the repository's
@@ -169,9 +178,10 @@ empty.
 The undoer closes the open pull request, deletes the remote and local branch
 and removes the worktree, and stops a coding run that is still working. It
 removes only `dodaios/` branches the build created itself, and a branch only
-while it still points at the commit the loop pushed: commits or uncommitted
-changes the person added keep the branch and worktree. A merged pull request
-cannot be undone from here; revert it in the repository.
+while it still points at the commit the loop pushed (the remote one only while
+`origin` is still that repository): commits or uncommitted changes the person
+added keep the branch and worktree. A merged pull request cannot be undone from
+here; revert it in the repository.
 
 ## Cost
 

@@ -208,3 +208,70 @@ def test_create_fields_start_from_safe_defaults() -> None:
 def test_public_avatar_drops_an_invalid_companion() -> None:
     avatar = {"contract": 1, "base": "rogue", "companion": {"shape": "star", "color": "red"}}
     assert public_avatar(avatar) == {"contract": 1, "base": "rogue"}
+
+
+_PW = "hunter2" * 2
+
+
+@pytest.mark.parametrize(
+    ("text", "gone"),
+    [
+        ("Ask _max.muster@firma.test_ first.", "max.muster@firma.test"),
+        ("Ask info@m\u00fcller.test first.", "info@m\u00fcller.test"),
+        ("Ask max@firma\u200b.test first.", "firma"),
+        ("Call +49 151/23456789.", "23456789"),
+        ("Call +49 (0)151 - 2345 6789.", "2345 6789"),
+        ("Files: C:\\Users\\Max Muster\\My Documents\\clients.xlsx", "Documents"),
+        ("Files: /Users/Max Muster/Docs/clients.xlsx", "Muster/Docs"),
+        ("The NAS is _192.168.1.20_.", "192.168.1.20"),
+        (f'Login {{"password": "{_PW}"}}', _PW),
+        (f"**Password:** {_PW}", _PW),
+        (f"\u5bc6\u7801\uff1a{_PW}", _PW),  # i18n-allow
+        (f"DB_PASSWORD={_PW}", _PW),
+        (f"Use postgres://bob:{_PW}@db.example.com/x", _PW),
+        ("Authorization: Bearer abcdef0123456789abcdef", "abcdef0123456789abcdef"),
+    ],
+)
+def test_scrub_removes_the_spellings_people_use(text: str, gone: str) -> None:
+    draft = build_draft(_agent(title=text, description=text))
+    shown = (
+        draft.template["instructions"], draft.template["title"], draft.listing["description"]
+    )
+    assert all(gone not in value for value in shown)
+    assert draft.findings  # else the sheet says "Nothing private found"
+    assert validate_template(draft.template, draft.listing) == []  # what it left is fine
+
+
+def test_scrub_keeps_lines_that_only_look_private() -> None:
+    text = (
+        "Set OPENAI_API_KEY=your-key-here and client_secret=$CLIENT_SECRET. "
+        "**Broker secret:** `DISCORD_CLIENT_SECRET`. Between +5 and +10 degrees since 2024-01-01, "
+        "version 10.0.0.1.2, 4096 tokens per run. Docs: https://github.com/o/r/blob/main/a.md"
+    )
+    assert scrub_text(text, "instructions") == (text, [])
+
+
+@pytest.mark.parametrize(
+    ("overrides", "overlay", "gone"),
+    [
+        ({"name": "Bot +49 151 23456789"}, {}, "23456789"),
+        ({}, {"categories": ["max.muster@firma.test"]}, "muster"),
+        ({}, {"listing_name": "192.168.1.20"}, "192.168.1.20"),
+    ],
+)
+def test_the_name_and_the_listing_are_scrubbed_too(
+    overrides: dict, overlay: dict, gone: str
+) -> None:
+    draft = build_draft(_agent(**overrides), overlay)
+    assert gone not in json.dumps(submission(draft.template, draft.listing))
+    assert draft.findings and validate_template(draft.template, draft.listing) == []
+
+
+def test_a_draft_sent_straight_to_publish_is_checked_again() -> None:
+    from dodaios.marketplace.publish import validate_draft
+
+    draft = build_draft(_agent())
+    fine = submission(draft.template, draft.listing)
+    assert validate_draft(fine)[0] is not None
+    for change in ({"categories": ["max@firma.test"]}, {"title": "Bot +49 151 23456789"}):
+        assert validate_draft({**fine, **change})[0] is None

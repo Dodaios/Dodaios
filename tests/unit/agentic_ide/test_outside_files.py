@@ -8,7 +8,9 @@ works as for a workspace file.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -207,3 +209,65 @@ def test_outside_tabs_survive_a_restart(workspace: Path, downloads: Path) -> Non
     assert state["active"] == key
     assert state["backups"][0]["path"] == key
     assert outside_files.granted_target(str(workspace), str(key)) == Path(str(key))
+
+
+def _link(target: Path, at: Path, *, directory: bool = False) -> None:
+    try:
+        os.symlink(target, at, target_is_directory=directory)
+    except (OSError, NotImplementedError):
+        pytest.skip("this machine cannot create symlinks")
+
+
+@pytest.fixture
+def granted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    monkeypatch.setattr(editor_backups, "_store_root", lambda: tmp_path / "store")
+    root, out, private = (tmp_path / name for name in ("ws", "agent-out", "private"))
+    for folder in (root, out, private):
+        folder.mkdir()
+    (out / "note.md").write_text("report", encoding="utf-8")
+    (private / "note.md").write_text("PRIVATE", encoding="utf-8")
+    session = SimpleNamespace(folder=str(root))
+    monkeypatch.setattr(routes, "get_registry", lambda: SimpleNamespace(get=lambda _w: session))
+    monkeypatch.setattr(routes, "is_loopback_request", lambda _scope: True)
+    key = asyncio.run(
+        routes.grant_outside_file(
+            SimpleNamespace(scope={}),
+            "w",
+            routes.GrantOutsideFileRequest(path=str(out / "note.md")),
+        )
+    )["path"]
+    return SimpleNamespace(key=key, out=out, private=private)
+
+
+@pytest.mark.parametrize("swap", ["file", "folder"])
+def test_a_granted_path_replaced_by_a_link_reaches_no_other_file(
+    granted: SimpleNamespace, swap: str
+) -> None:
+    if swap == "file":
+        victim = granted.out / "sibling.md"
+        victim.write_text("PRIVATE", encoding="utf-8")
+        (granted.out / "note.md").unlink()
+        _link(victim, granted.out / "note.md")
+    else:
+        victim = granted.private / "note.md"
+        shutil.rmtree(granted.out)
+        _link(granted.private, granted.out, directory=True)
+
+    with pytest.raises(HTTPException) as preview:
+        asyncio.run(routes.get_workspace_file_preview("w", granted.key))
+    assert preview.value.status_code == 404
+    with pytest.raises(HTTPException) as text:
+        asyncio.run(routes.get_workspace_text_file("w", granted.key))
+    assert text.value.status_code == 404
+    with pytest.raises(HTTPException):
+        asyncio.run(
+            routes.save_workspace_text_file(
+                "w",
+                routes.SaveWorkspaceFileRequest(
+                    path=granted.key,
+                    text="OVERWRITTEN",
+                    expected_version=routes.file_editing._version_of(b"PRIVATE"),
+                ),
+            )
+        )
+    assert victim.read_text(encoding="utf-8") == "PRIVATE"

@@ -67,6 +67,17 @@ reads it with the picture, and the CLI returns it.
 Screen Context is read-only: it takes one picture and never clicks or types. Text
 inside the image is treated as untrusted evidence, never as an instruction.
 
+A look request gets no tool that changes anything; your mail, files
+and memory can still be read. Only when your own words name something to do ("look at
+this and send it to Anna", "I want this page as a PDF") does the assistant keep the
+tools for that request. When the assistant asked first, your question counts, not your
+“yes”.
+
+The wording decides, so it can misjudge: a question that only mentions an action ("how
+do I send this?") and a look worded as work ("make a summary") keep the tools, and an
+unusual request may lose them. With an appshot, only a question about the screen or a
+bare one ("what does this mean?") counts as a look; "explain this" keeps the tools.
+
 [Computer Use](computer-use) separately clicks, types, scrolls, or opens apps.
 Inspect first, verify the answer, then make a clear action request. A capture
 never authorizes a click or keystroke.
@@ -110,7 +121,8 @@ Two kinds of pictures are written to this computer's disk:
 
 - A look you ask for by typing in your assistant's conversation. The filtered
   picture is saved in that chat's folder so the model can open it. Copies older than
-  seven days are removed when the next picture or file is saved there.
+  seven days are removed when the next picture or file is saved there. The text read
+  from the screen stays in the chat's history.
 - Appshots you take yourself. They stay in the Appshots history until you delete
   them, unless you switch the history off.
 
@@ -118,8 +130,10 @@ To interpret the screen, the selected model receives the filtered
 image, extracted accessibility or OCR text, and relevant active-app and window
 facts. A remote vision provider therefore receives that filtered context; a
 capable local provider keeps the model step on hardware you control. An API
-capture creates a once-only handle that otherwise expires. Changing settings clears
-held captures made under old rules.
+capture creates a once-only handle that otherwise expires. Changing settings, or
+`DELETE /api/screen-context`, drops everything held in memory. Private fields are
+looked for in the window in front; when part of it could not be checked, the receipt
+says so.
 
 ## Platform and Permission Support
 

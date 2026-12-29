@@ -6,6 +6,7 @@ import asyncio
 import base64
 import io
 import re
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -428,6 +429,46 @@ async def test_local_copy_lives_in_panes_own_worktree(delivery, tmp_path):
     result, _ = await assignment(delivery, ctx, "send", [ref])
     assert result.success
     assert Path(result.output["images"][0]["path"]).is_relative_to(own)
+
+
+@pytest.mark.parametrize("link", [".jarvis", ".jarvis/visual-references", "ignore file"])
+@pytest.mark.parametrize("remote", [False, True])
+async def test_pictures_never_follow_a_link_out_of_the_project(tmp_path, monkeypatch, link, remote):
+    """A repository can ship these names as links; the screenshot must not go there."""
+    from dodaios.agentic_ide import visual_handoff
+    from dodaios.computers import remote_terminal
+
+    project, outside = tmp_path / "project", tmp_path / "outside"
+    folder = visual_handoff.DIRECTORY
+    at = f"{folder}/.gitignore" if link == "ignore file" else link
+    sftp = FakeSftp()
+    if remote:
+        parts = [".jarvis", folder, f"{folder}/.gitignore"]
+        for part in parts[: parts.index(at)]:
+            sftp.modes[f"/sftp/project/{part}"] = stat.S_IFDIR | 0o700
+        sftp.modes[f"/sftp/project/{at}"] = stat.S_IFLNK | 0o777
+    else:
+        outside.mkdir()
+        (project / at).parent.mkdir(parents=True)
+        target = outside / "file" if link == "ignore file" else outside
+        try:
+            (project / at).symlink_to(target, target_is_directory=target is outside)
+        except OSError:
+            pytest.skip("this machine cannot create symlinks")
+    monkeypatch.setattr(remote_terminal, "pool_for", lambda _id: FakeImagePool(sftp))
+    ref = image_references.get_store().add("test", png(), "image/png", source="upload")
+    images = image_references.get_store().resolve("test", [ref])
+    term = SimpleNamespace(
+        computer_id="box" if remote else "",
+        remote_folder="/project",
+        placing=False,
+        agent="codex",
+        cwd=lambda _folder: str(project),
+    )
+    with pytest.raises(image_references.ImageReferenceError):
+        await visual_handoff.prepare(SimpleNamespace(folder=str(project)), term, images)
+    assert sftp.files == {}
+    assert remote or list(outside.iterdir()) == []
 
 
 async def test_sftp_transfer_against_real_loopback_server(tmp_path, monkeypatch):

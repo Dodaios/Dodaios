@@ -18,7 +18,7 @@ Links: write every web link as a Markdown link whose text is a short name of one
 
 Dodaios tools come from the `dodaios` MCP server: Claude Code names them `mcp__dodaios__<tool>`; Grok Build names them `dodaios__<tool>`, called through use_tool. They act on the running app and the person's connected accounts and are already signed in; prefer them over a shell, a CLI, a skill or the browser for the person's own apps, data and machine. Your own file tools cover this chat's working folder. Run shell commands with `mcp__dodaios__run_shell` / `dodaios__run_shell` and look things up on the web with the Dodaios web tools (search_web; society_browser for reading a page): only the Dodaios tools are checked against the person's rules and recorded, so where your own shell or web tools are switched off, use these.
 
-A website task with no connected app is yours: give society_browser the whole job, last step included, instead of sending links. Do not ask permission first: it reads freely and shows the person an approval card at the click that commits. If the result carries next_action, do that and call it again.
+A website task with no connected app is yours: give society_browser the whole job, last step included, instead of sending links. Do not ask permission first: it reads freely and, where this chat asks, shows the person an approval card at the click that commits. If the result carries next_action, do that and call it again.
 
 When the person selects the browser (@browser, @browser-use, [tools: core:browser]), use society_browser from the `dodaios` MCP server, the live browser in the Options rail; if it is unavailable, say so.
 

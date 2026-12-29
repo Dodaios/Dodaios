@@ -31,6 +31,8 @@ from dodaios.computers.ssh import SshError
 log = logging.getLogger(__name__)
 
 _HELPER_KEY = "credential.https://github.com.helper"
+#: Where the helpers somebody had set there wait until the login is withdrawn.
+_SAVED_KEY = "credential.https://github.com.dodaiosReplacedHelper"
 #: Reads the token from the environment the launcher set; holds no secret.
 HELPER = (
     '!f() { test "$1" = get && echo username=x-access-token && echo "password=${GH_TOKEN}"; }; f'
@@ -61,20 +63,58 @@ def env_file_body(token: str) -> str:
 
 
 def helper_script(on: bool) -> str:
-    """The git configuration step; removes only the helper this module set."""
+    """The git configuration step; it touches only the helper this module set.
+
+    Whatever helper somebody else set for GitHub waits aside while the login is
+    shared, also one that was added meanwhile. Off takes the login away, too; its
+    exit status says whether the file is gone.
+    """
     key = shlex.quote(_HELPER_KEY)
+    saved = shlex.quote(_SAVED_KEY)
     ours = shlex.quote(HELPER)
+    shared = f'case "$(git config --global --get-all {key} 2>/dev/null)" in *{ours}*)'
+
+    def move(source: str, target: str, skip: str = "") -> str:
+        return (
+            f"git config --global --get-all {source} 2>/dev/null | while IFS= read -r v; do\n"
+            f"{skip}"
+            f'  git config --global --add {target} "$v"\n'
+            "done\n"
+            f"git config --global --unset-all {source} >/dev/null 2>&1\n"
+        )
+
+    set_aside = move(key, saved, f'  case "$ours_too:$v" in 1:|1:{ours}) continue ;; esac\n')
     if on:
         return (
-            f"git config --global --unset-all {key} >/dev/null 2>&1\n"
+            f"{shared} ours_too=1 ;;\n"
+            f"*) ours_too=; git config --global --unset-all {saved} >/dev/null 2>&1 ;;\n"
+            "esac\n"
+            f"{set_aside}"
             f"git config --global --add {key} ''\n"  # drop helpers inherited from system config
             f"git config --global --add {key} {ours}\n"
         )
     return (
-        f'if [ "$(git config --global --get-all {key} 2>/dev/null | tail -n 1)" = {ours} ]; then\n'
-        f"  git config --global --unset-all {key}\n"
+        f"{shared} ours_too=1\n"
+        f"{set_aside}"
+        f"{move(saved, key)}"
+        ";;\n"
+        "esac\n"
+        f"{tmux_script()}"
+        'rm -f "$env_file"\n'
+    )
+
+
+def tmux_script() -> str:
+    """Take the login in the file out of a tmux server that started with it (an older launcher)."""
+    return (
+        f'env_file="$HOME/{remote_os.GITHUB_ENV_FILE}"\n'
+        'if [ -f "$env_file" ] && command -v tmux >/dev/null 2>&1; then\n'
+        '  . "$env_file"\n'
+        "  for name in GH_TOKEN GITHUB_TOKEN; do\n"
+        '    [ "$(tmux show-environment -g $name 2>/dev/null)" = "$name=$GH_TOKEN" ] &&\n'
+        "      tmux set-environment -gu $name\n"
+        "  done\n"
         "fi\n"
-        f'rm -f "$HOME/{remote_os.GITHUB_ENV_FILE}"\n'
     )
 
 
@@ -85,6 +125,8 @@ async def share(computer_id: str) -> Computer:
     async with service.session(computer_id) as session:
         try:
             host = await remote_os.remote_host(computer_id, session)
+            # Before the file is replaced: afterwards nothing here knows the earlier login.
+            await remote_os.run_script(session, host, tmux_script(), timeout_s=30)
             await remote_os.upload_text(
                 session, host, remote_os.GITHUB_ENV_FILE, env_file_body(token), private=True
             )
@@ -115,9 +157,21 @@ async def unshare(computer_id: str) -> Computer:
     async with service.session(computer_id) as session:
         try:
             host = await remote_os.remote_host(computer_id, session)
-            await remote_os.run_script(session, host, helper_script(False), timeout_s=30)
+            result = await remote_os.run_script(session, host, helper_script(False), timeout_s=30)
         except SshError as exc:
             raise ComputerError(exc.message, status=502, kind=exc.kind) from exc
+    if result.exit_status != 0:
+        log.warning(
+            "computers: the shared GitHub login was not removed from %s (exit %s)",
+            computer_id,
+            result.exit_status,
+        )
+        raise ComputerError(
+            "The GitHub login could not be removed from that computer, so it is still shared. "
+            "Check that its home folder can be written to, then try again.",
+            status=502,
+            kind="unshare_failed",
+        )
     log.info("computers: removed the shared GitHub login from %s", computer_id)
     return _mark(computer_id, None)
 

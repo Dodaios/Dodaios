@@ -22,9 +22,11 @@ gets a unique key.
   macOS Keychain / Linux Secret Service, service `dodaios` with legacy lookup
   under `personal-jarvis`, slot
   `jarvis_control_api_key`). On a headless Linux VPS without a Secret Service
-  daemon the app uses protected file storage. Lookup uses the shared secret
-  store first (keyring with a protected-file fallback), then `.control_api_key`
-  in the runtime data directory, then the `DODAIOS_CONTROL_API_KEY` environment seed.
+  daemon the app uses protected file storage. Lookup uses the OS keyring first,
+  then the `DODAIOS_CONTROL_API_KEY` environment seed, then the shared store's
+  protected file and `.control_api_key` in the runtime data directory. A seed that
+  was replaced in the app comes last: `.control_api_key.replaced-seed` keeps the
+  hash of each, and a new value of the variable counts again.
 - **Runtime reads:** a successful lookup is serialized and cached for the life
   of the Dodaios process, then invalidated by an in-process key replacement.
   Forked children drop the cache. This keeps per-request Bearer checks from
@@ -35,7 +37,9 @@ gets a unique key.
   non-secret owner stamp prevents repeat migrations. An unsigned development
   process is never allowed to perform or claim that repair.
 - **Never exported into `os.environ`** during normal operation (a spawned worker
-  would inherit it and leak it via `/proc/<pid>/environ`).
+  would inherit it and leak it via `/proc/<pid>/environ`). An environment seed is
+  taken out of it at startup and kept in `.control_api_key.env-seed` (owner-only)
+  for the same account's CLI.
 - **Where the user finds it:** desktop app → **Settings → API Keys**, tab
   **Agents**, card **Control Key** (masked by default, Show/Hide, one-click Copy,
   Regenerate behind a confirm dialog, or replace it with a user-chosen key —
@@ -52,11 +56,12 @@ key exists (`assert_bind_safe`, fail-closed). The existing same-origin UI routes
 (`/api/settings/*`, `/api/provider/*`) are unchanged and stay key-free. The
 key-management endpoints also accept an authenticated UI session. When local
 open access is enabled, the Settings panel can bootstrap the key over loopback.
-When the assistant itself invokes the CLI through `dodaios/clis/tool.py`,
-`DODAIOS_CLI_CALLER=assistant`
+When the assistant or another agent invokes the CLI, through its CLI tool or a shell,
+`JARVIS_CLI_CALLER=assistant`
 causes `dodaios/cli_ctl/client.py` to refuse `/api/control/*` (and all other
 routes excluded by `dodaios/app_actions/catalog.py::is_excluded`) before any
-request is sent; the person's own terminal is unaffected (see
+request is sent. Any other program below such a shell is refused by the app, which looks
+who is at the other end of the connection; the person's own terminal is unaffected (see
 [`docs/dodaios-cli.md`](dodaios-cli.md)).
 
 ## Endpoints
@@ -73,7 +78,7 @@ request is sent; the person's own terminal is unaffected (see
 | GET | `/api/control/providers` | provider + settings snapshot |
 | PUT | `/api/control/providers/{tier}` | switch brain/tts/stt/subagent |
 | GET | `/api/control/secrets` | list secret slots (masked) |
-| PUT/DELETE | `/api/control/secrets/{key}` | set / delete a provider key (deletion returns 500 if it cannot be verified) |
+| PUT/DELETE | `/api/control/secrets/{key}` | set / delete a provider key (deletion returns 500 if it cannot be verified; the message names the store that kept it, or, when the key is gone from everything Dodaios reads, the file that may still hold a copy) |
 | GET | `/api/control/api-key` | reveal the key (Bearer, authenticated UI session, or local open access) |
 | POST | `/api/control/api-key/rotate` | regenerate randomly (`{confirm:true}`) |
 | PUT | `/api/control/api-key` | set a user-chosen key (`{value, confirm:true}`; 422 on weak/invalid values, response is masked-only) |

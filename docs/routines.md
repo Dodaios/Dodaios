@@ -113,7 +113,68 @@ Examples of supported requests:
 The agent inspects existing routine IDs before editing and reads back the saved
 schedule. Explicit requests use the existing direct-user authorization check;
 suggestions require approval. Scheduled turns cannot authorize their own
-configuration changes by quoting a previous user message.
+configuration changes by quoting a previous user message. A routine you paused in the
+app stays paused until you resume it there; the agent resumes what was paused by chat.
+
+## What a run does without asking
+
+In Bypass permissions nothing waits: the run does what it was set up for, a send, a payment
+and a final delete included, and the activity log keeps each of them with its reason. A
+routine runs in the mode of the chat an agent set it up in, else in its agent's own mode, for
+the assistant that is the app's (Settings, Permission modes). What an event from outside
+started never runs in Bypass, and neither does a workflow an agent saved from a chat that
+asks. From outside is a webhook, a named event, a watched source, a call over MCP, input a
+program hands in with the app's key, a phone call Dodaios placed, and an event that somebody
+else's message or another such run caused. An event of the app itself ("when a mission
+succeeds"), a routine after another one, a form the person fills in and "Run now" start the
+person's own work. A routine that follows work which asks, for one a workflow that an agent in
+an asking chat ran or switched on, asks as that work does. The rest of this section is about
+runs that ask.
+
+Nobody watches a run. What can be taken back, it does: reading, searching, a draft, a new
+calendar entry, Dodaios' own pages and notes, a message to another agent, a file in the
+agent's own folder. A send, a post, a share, a change to an existing entry, a delete, a
+command that is more than a look and the start of a mission or a coding agent wait in the
+approval queue. A command is a look when every part of it is on the list in
+`dodaios/safety/command_look.py`, or when it is one plain Git reading on its own, which runs
+without a shell (`dodaios/safety/shell_git.py`); a connected service's tool, when its name says
+so, or the service does and the name agrees, and the call neither stores its result somewhere
+nor holds a database statement that does more than look. That goes by names and words: a tool or a database function that changes something under a harmless name
+is not noticed. A rule the person saved ("always allow" on the agent, or a rule on the Trust
+page) covers such a call; deleting for good, credentials, money and a first message to someone
+new ask every time. The classes are in `dodaios/safety/reversibility.py`
+([ADR-0040](adr/0040-argument-and-origin-aware-risk-tiers.md)).
+
+A waiting call is a card in the agent's chat that shows the whole request, where it goes
+first. Keys and fields named like a credential are masked; a password written into a command is
+part of the request and stays readable. The run goes on without it. A yes, also hours later,
+starts one background run on the routine's own seat that may make exactly this call; whatever
+else it tries waits for its own yes. The result comes into the chat. A browser task that stopped
+at a step such as "Send" starts again and may take that step once, and answer the question the
+page asks about it; the next such step waits for its own yes. While a call waits, the same
+routine does not queue it a second time. (`dodaios/society/parked_calls.py`)
+
+An agent or a team that is given work by such a run is held to the same: its calls wait in
+the same queue and never hold its chat. In Bypass on both sides nothing waits. Not covered:
+the shell and file tools a coding CLI brings itself. They follow the permission mode of the
+run's chat, except for work that an event from outside or a chat that asks started: there a
+CLI turn asks, whatever its chat allows, and it does not start on a CLI that cannot ask.
+
+A routine an agent sets up or changes does no more than that chat may, and it does not start
+on a model that cannot ask when the chat asks first. That includes the one that keeps a page
+or a node current, also when the person changes its pace or stops and starts it again: the
+limits belong to the words it follows. The update of its own page needs no question.
+
+The repeating prompt of a thread counts as such work too, in its thread's mode, or asking
+when work that asks set it up. So does a tool step of a workflow that a schedule or an event
+starts, although the person wrote the step: the run stops there, the call waits in the queue,
+and a yes makes it once. "Run now", or a rule on the Trust page, runs it without a question,
+and so does the person's own schedule in Bypass permissions.
+
+A routine an agent sets up or changes in a chat never does more unasked than that chat could
+at that moment, and less when the chat has been narrowed since. The same holds when it starts
+a workflow: the steps count as the person's own schedule only if that chat ran in Bypass.
+"Run now" on such a routine does not lift the questions its chat would ask.
 
 ## Time and recurrence
 
@@ -197,7 +258,9 @@ on the existing EventBus after the task scheduler has bound its subscriptions.
 - Interrupted running work is recorded but never automatically replayed because
   an external side effect may already have happened. Inspect its result before
   manually retrying. Execution errors remain visible in the normal task history.
-- External payloads are appended as untrusted data, not as new user instructions.
+- External payloads are appended as untrusted data, not as new user instructions. A
+  `{hook_payload}` or `{hook_delivery_id}` placeholder in a routine's text names the
+  payload; it never puts what the sender chose into the text itself.
   Hooks grant no additional tool permissions and cannot authorize self-configuration.
 
 `tests/contract/test_routine_hooks.py` covers scoped credentials, signatures,

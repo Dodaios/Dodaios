@@ -98,15 +98,16 @@ class ContactLookupTool:
                 ),
             )
 
-        log.info("contact-lookup: resolving %r", name)
+        # The person may look up a number or an address: that stays out of the log.
+        log.info("contact-lookup: resolving a name of %d characters", len(name))
         try:
             contact = store.find_by_alias(name)
         except Exception as exc:  # broad-except: a store error must not crash the turn
-            log.warning("contact-lookup: store.find_by_alias raised %s", exc)
+            log.warning("contact-lookup: store.find_by_alias raised %s", type(exc).__name__)
             return ToolResult(success=False, output="", error="contact lookup failed")
 
         if contact is None:
-            log.info("contact-lookup: no match for %r", name)
+            log.info("contact-lookup: no match")
             return ToolResult(
                 success=False,
                 output="",

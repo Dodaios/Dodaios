@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.core.redact import redact_secrets
+
 log = logging.getLogger(__name__)
 
 KINDS: Final[tuple[str, ...]] = (
@@ -338,6 +340,11 @@ class JobLedger:
                 return _job(row)
             if state is not None and state not in STATES:
                 raise ValueError(f"unknown job state: {state}")
+            # A summary is the answer handed back to whoever asked, unless it says why
+            # the job failed.
+            error = redact_secrets(error) if error else error
+            if state == "failed" and summary:
+                summary = redact_secrets(summary)
             fields = {
                 "state": state,
                 "detail": detail,

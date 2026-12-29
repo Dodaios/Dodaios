@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from dodaios.core import instance
+from dodaios.core.git_safe import safe_git_prefix
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.update_contract import (
     CONTRACT_PATH,
@@ -36,6 +37,7 @@ REPO = Path(__file__).resolve().parents[3]
 GIT = shutil.which("git")
 needs_git = pytest.mark.skipif(GIT is None, reason="git is not installed")
 REAL_PLATFORM = sys.platform
+IS_TRACKED = [*safe_git_prefix(), "ls-files", "--error-unmatch", "--"]
 
 MOVED = UpdateContract(
     ui_bundle_dir="pkg_new/ui/web/dist",
@@ -373,7 +375,7 @@ class _FakeCheckout:
                 self.on_target = False
                 (self.root / CONTRACT_PATH).unlink(missing_ok=True)
             return 0
-        if cmd[:2] == ["git", "ls-files"]:
+        if cmd[:-1] == IS_TRACKED:
             return 0 if self.hook_tracked else 1
         if cmd == ["installer", "full"]:
             return 1 if self.install_fails and self.on_target else 0
@@ -451,7 +453,7 @@ def test_a_failed_install_runs_the_targets_hook_before_the_rollback_reset(
     assert checkout.calls == [
         ["git", "reset", "--hard", target],
         ["installer", "full"],
-        ["git", "ls-files", "--error-unmatch", "--", "install/rollback_hook.py"],
+        [*IS_TRACKED, "install/rollback_hook.py"],
         ["python", hook, previous, target],
         ["git", "reset", "--hard", previous],
         ["installer", "full"],
@@ -746,7 +748,7 @@ def test_crossing_installs_a_release_that_moved_its_package(
     # The TARGET tree's installer ran, with the staged profile.
     assert (root / ".installer-ran").read_text(encoding="utf-8") == "--no-launch --with-desktop"
     # The bundle was verified where the new tree keeps it ...
-    tracked = [cmd[-1] for cmd in calls if cmd[:2] == ["git", "ls-files"]]
+    tracked = [cmd[-1] for cmd in calls if cmd[:-1] == IS_TRACKED]
     assert sorted(tracked) == [
         "pkg_new/ui/web/dist/assets/app.js",
         "pkg_new/ui/web/dist/index.html",
@@ -783,7 +785,7 @@ def test_crossing_rolls_back_through_the_hook_to_the_old_tree(
     assert hook_at < back_at
 
     # After the rollback the OLD tree's layout is what gets verified and started.
-    tracked_after = [cmd[-1] for cmd in calls[back_at:] if cmd[:2] == ["git", "ls-files"]]
+    tracked_after = [cmd[-1] for cmd in calls[back_at:] if cmd[:-1] == IS_TRACKED]
     assert sorted(tracked_after) == [
         f"{crossing.old_package}/ui/web/dist/assets/app.js",
         f"{crossing.old_package}/ui/web/dist/index.html",

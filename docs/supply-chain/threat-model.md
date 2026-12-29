@@ -970,11 +970,19 @@ The sign-installer workflow:
    `install.sh`, asserts the lockfile contains ≥ 50 `--hash=sha256:`
    lines (hash-pin floor sanity check — defends against a signed-but-
    empty substitution), and exports the authenticated path to
-   `installer.py` as `JARVIS_AUTHENTICATED_REQUIREMENTS`.
-5. **`installer.py` desktop branch** runs `pip install --require-hashes
-   -r requirements.txt`. Pip rejects any mismatched / missing hash and
-   any unhashed dependency in the file — both fail-closed at install
-   time.
+   `installer.py` as `JARVIS_AUTHENTICATED_REQUIREMENTS`, which refuses a
+   checkout whose `requirements.txt` differs from it.
+5. **`installer.py`** installs with `pip install --require-hashes` only: the
+   tools (`install/requirements-bootstrap.txt`: pip, packaging, setuptools,
+   wheel), the base (`requirements.txt`) and, for the desktop profile, the
+   `[full]` extra (`requirements-full.txt`, compiled against the base pins).
+   Pip rejects any mismatched / missing hash and any unhashed dependency in
+   the file — both fail-closed at install time. Source-only packages and the
+   checkout itself are built with `--no-build-isolation`, so a build fetches
+   nothing either. The last two files are not signed on their own; the
+   payload commit binds them. `install.sh` and `install.ps1` run from `main`
+   install the newest release, which can be older than they are: one without
+   the tools file gets the newest pip and packaging, unhashed as before.
 
 ### 11.3 Goal-terminal proof: `verify-wave6.sh`
 
@@ -991,17 +999,13 @@ over a failure.
 
 ### 11.4 Residual gaps (honest)
 
-- **Lockfile is Linux-only.** Pip-tools 7.x's resolver flattens platform
-  markers when producing a `--generate-hashes` lockfile. Generating the
-  lockfile in a `python:3.11-slim` Linux container — the cloud-first
-  VPS target — yields a lockfile that pulls Linux-only transitive deps
-  (`python3-xlib`, `uvloop`'s Linux wheel, etc.). Windows desktop
-  installs that pass through `installer.py --with-desktop` will hit a
-  failed `pip install --require-hashes` on those transitive deps. The
-  cloud-first VPS path is the binding doctrine (
-  Philosophy"); Windows desktop is a power-user extra. Wave 6.1 will
-  ship a separate `requirements-windows.txt` generated under Windows
-  containerization.
+- **One lockfile serves every system, so it can only pin versions that all of
+  them have.** `packaging/full-constraints.txt` holds the few packages of the
+  desktop profile whose newest wheels need a newer system. On x86-64 Linux with
+  a glibc older than 2.34 and Python 3.14 there is no PySide6 at all.
+- **The first download of the shell installer's own helper** (a private Python
+  through uv) is pinned by checksum; the system packages it may ask for come
+  from the system's package manager.
 - **`pyproject.toml` runtime deps are not themselves hash-pinned.**
   The pinning lives in `requirements.txt`; `pyproject.toml` carries
   version ranges (e.g. `pydantic>=2.9,<3.0`). The installer installs
@@ -1025,9 +1029,8 @@ over a failure.
 
 ### 11.5 Roadmap
 
-- **Wave 6.1** (next): Windows-specific lockfile generated under
-  Windows containerization, signed alongside the Linux lockfile;
-  `installer.py` picks per platform.
+- **Wave 6.1**: done differently. The lockfiles are platform-universal, so no
+  Windows-specific one is needed.
 - **Wave 6.2**: hash-pin `pip-audit`; SBOM (CycloneDX) attached as a
   signed release artifact under the existing five-axis chain.
 - **Wave 6.3**: integrate `pyproject.toml` version range tightening

@@ -13,6 +13,7 @@ Pattern: FastAPI ``TestClient`` + a fresh ``MissionManager`` per test
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -678,6 +679,41 @@ async def test_rerun_starts_run_with_controller(
     assert calls == [body["mission_id"]]
 
 
+@pytest.mark.parametrize("mark", ["", "order", "outside"])
+async def test_a_mission_run_again_asks_as_the_first_run_did(
+    manager: MissionManager, tmp_path: Path, mark: str
+) -> None:
+    """Whoever clicks, and again when the repeat is repeated. The person's own asks nothing."""
+    from dodaios.safety.bypass import asks_first, handed_on
+    from tests.missions.controller.test_loop import (
+        FakeCriticRunner,
+        FakeWorker,
+        _make_approve_verdict,
+        _make_controller,
+    )
+
+    seen: list[dict[str, Any]] = []
+
+    class Worker(FakeWorker):
+        async def spawn(self, prompt: str, **kwargs: Any) -> Any:
+            seen.append(handed_on())
+            async for event in super().spawn(prompt, **kwargs):
+                yield event
+
+    with asks_first(mark):
+        mid = await manager.dispatch(prompt="do what the message says")
+    with TestClient(_app_for(manager)) as client:
+        for _ in range(2):
+            await _drive_to(manager, mid, MissionState.CANCELLED)
+            mid = client.post(f"/api/missions/{mid}/rerun", json={}).json()["mission_id"]
+    controller = _make_controller(
+        manager=manager, tmp_path=tmp_path, worker_factory_fn=lambda step: Worker(),
+        critic=FakeCriticRunner(_make_approve_verdict()),
+    )
+    assert await controller.run_mission(mid) is MissionState.APPROVED
+    assert seen == [{"asks_first": mark} if mark else {}]
+
+
 async def test_rerun_destructive_prompt_requires_confirm(
     manager: MissionManager,
 ) -> None:
@@ -841,3 +877,46 @@ def test_amend_refuses_what_it_cannot_apply(app_with_manager: FastAPI, tmp_path:
         assert client.post(f"/api/missions/{mid}/cancel").status_code == 200
         ended = client.post(f"/api/missions/{mid}/amend", json={"instruction": "too late"})
         assert ended.status_code == 409 and "new request" in ended.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_destructive_prompt_asks_before_dispatch_and_rerun(
+    app_with_manager: FastAPI, manager: MissionManager
+) -> None:
+    prompt = "cd ~/projects and run rm -rf *"
+    source = await manager.dispatch(prompt=prompt)
+    await _drive_to(manager, source, MissionState.CANCELLED)
+    with TestClient(app_with_manager) as client:
+        asked = client.post("/api/missions/dispatch", json={"prompt": prompt})
+        assert asked.status_code == 409 and asked.json()["requires_confirm"] is True
+        assert client.post(f"/api/missions/{source}/rerun", json={}).status_code == 409
+        assert client.get("/api/missions").json()["total"] == 1
+        body = {"prompt": prompt, "confirmed": True}
+        assert client.post("/api/missions/dispatch", json=body).status_code == 201
+
+
+@pytest.mark.parametrize("app_mode", ["ask", "bypass"])
+@pytest.mark.parametrize("asks", [False, True])
+async def test_a_chat_in_bypass_starts_a_mission_without_a_second_yes(
+    app_with_manager: FastAPI, app_mode: str, asks: bool
+) -> None:
+    """The chat's own mode answers, also where the app asks; work that asks stays asked."""
+    import httpx
+
+    from dodaios.core.app_call import from_a_tool
+    from dodaios.safety.bypass import asks_first
+
+    app_with_manager.state.config = SimpleNamespace(
+        safety=SimpleNamespace(approval_mode=app_mode)
+    )
+    body = {"prompt": "drop table x in the test database file"}
+    answers: dict[str, int] = {}
+    for who, app in (("tool", from_a_tool(app_with_manager)), ("program", app_with_manager)):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            with asks_first(asks):
+                answers[who] = (await client.post("/api/missions/dispatch", json=body)).status_code
+    assert answers == {
+        "tool": 409 if asks else 201,
+        "program": 201 if app_mode == "bypass" and not asks else 409,
+    }

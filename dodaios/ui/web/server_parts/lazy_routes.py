@@ -625,7 +625,6 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         "missions",
         ("/api/missions",),
         (
-            ("dodaios.ui.web.missions_auth", "router"),
             ("dodaios.ui.web.missions_routes", "router"),
         ),
         on_load="missions",

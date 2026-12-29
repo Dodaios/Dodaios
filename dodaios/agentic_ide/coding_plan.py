@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from dodaios.agent_chat import launch_models, permissions
+from dodaios import agent_own_mode
+from dodaios.agent_chat import launch_models
 from dodaios.agent_chat.team import signals
 from dodaios.agent_chat.team.port import ChatTurns
 from dodaios.briefs import acceptance, done
@@ -29,7 +30,6 @@ _MAX_ACTIVE = 4
 class Seat:
     row: Any
     picks: dict[str, str]
-    mode: str
     account: str
 
 
@@ -66,10 +66,10 @@ async def launch(host: Any, args: dict[str, Any]) -> dict[str, Any]:
     try:
         for node, (row, _, picks) in zip(plan.assignments, groups, strict=True):
             runner = launch_models.coding_runner(row)
-            mode = permissions.safest_mode(runner)
-            if permissions.stance_of(mode) >= 3:
-                return _refuse(f"{node.id} requires a runner with supervised access.")
-            seats[node.id] = Seat(row, picks, mode, await asyncio.to_thread(_account, row))
+            account = await asyncio.to_thread(_account, row)
+            # Said now, not when its turn comes: this agent cannot run in the person's own mode.
+            await asyncio.to_thread(agent_own_mode.thread_access, runner, account_id=account)
+            seats[node.id] = Seat(row, picks, account)
         base = await asyncio.to_thread(plan_checkouts.base_commit, root)
     except (ValueError, RuntimeError, OSError) as exc:
         log.warning("Coding plan preflight refused: %s", exc)
@@ -204,12 +204,12 @@ class PlanRun:
         session = await asyncio.to_thread(
             self.service.create_session,
             provider=seat.row.id, cwd=made.folder, surface="agent", title=node.task[:80],
-            permission_mode=seat.mode, account_id=seat.account, **seat.picks,
+            by_agent=True, account_id=seat.account, **seat.picks,
         )
         sid = session.session_id
         row.update(
             state="running", thread=sid, link=thread_finder.thread_link(sid, node.task[:80]),
-            model=session.model,
+            model=session.model, access=session.permission_mode,
         )
         await self._save(job_id)
         token = planned_session.set(sid)

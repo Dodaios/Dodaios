@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -13,6 +14,7 @@ from dodaios.computers.remote_tunnel import (
     RemoteTunnelError,
     get_remote_tunnel_manager,
 )
+from dodaios.core import runtime_refs
 
 router = APIRouter(prefix="/api/remote-tunnel", tags=["remote-tunnel"])
 
@@ -40,6 +42,8 @@ def remote_tunnel_start(body: StartTunnelBody, request: Request) -> JSONResponse
     # port may redirect the public tunnel to another local service.
     server = request.scope.get("server")
     port = server[1] if server else None
+    if port is None:  # an app action: it reaches this route without a connection
+        port = urlsplit(runtime_refs.get_api_base_url() or "").port
     if type(port) is not int or not 1 <= port <= 65535:
         raise HTTPException(503, "No local TCP listener is available.")
     if body.port is not None and body.port != port:

@@ -17,11 +17,13 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Callable
+import unicodedata
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Final
 
+from dodaios.core.profile_vocabulary import private_topic
 from dodaios.memory.learning.guard import MAX_ENTRY_CHARS, refusal
 from dodaios.memory.learning.notebook import BOOK_TARGETS
 
@@ -81,6 +83,10 @@ class Turn:
     #: A tool failed in this turn and the assistant worked around it, or the
     #: owner denied an approval: a short factual line, see ``loop.tool_trace``.
     trace: str = ""
+    #: The memory that holds the request of this turn already. Its review only ends what that
+    #: corrects, and nothing that was stored after ``asked_at``.
+    stored_as: str = ""
+    asked_at: str = ""
 
     def anchor(self) -> dict[str, Any]:
         """The message this turn's user text came from (empty values left out)."""
@@ -91,6 +97,8 @@ class Turn:
             found["turn_id"] = self.turn_id
         if self.seq:
             found["message_seq"] = self.seq
+        if self.asked_at:
+            found["asked_at"] = self.asked_at
         return found
 
 
@@ -117,6 +125,8 @@ def excerpt(turns: list[Turn], picked: list[int]) -> list[dict[str, str]]:
             row["assistant_before"] = " ".join(before.split())[:_ASSISTANT_CONTEXT_CHARS]
         if turns[index].trace:
             row["tool_trace"] = turns[index].trace
+        if turns[index].stored_as:
+            row["stored_as"] = turns[index].stored_as
         rows.append(row)
     return rows
 
@@ -179,10 +189,64 @@ _STOPWORDS: Final[frozenset[str]] = frozenset(
     "esto esta pero como para porque tengo quiero".split()  # i18n-allow
 )
 _WORD: Final = re.compile(r"[^\W\d_]{4,}")
-#: Values an injected sentence would carry: links, addresses, long numbers.
-_ANCHOR: Final = re.compile(r"https?://\S+|www\.\S+|[\w.+-]+@[\w-]+\.[\w.]+|\d[\d .,/-]{2,}\d")
-#: Numbers the reviewer derives itself from relative time ("next Friday").
-_DERIVED: Final = re.compile(r"\b\d{4}-\d{2}(?:-\d{2})?\b|\b\d{1,2}:\d{2}\b|\b(?:19|20)\d{2}\b")
+#: Values an injected sentence would carry: links in any scheme, a host with a path, mail
+#: addresses.
+_HOST_NAME: Final = r"(?<![\w@.-])(?:[\w-]+\.)+[^\W\d_]{2,}\b"
+_LINK: Final = re.compile(
+    r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>\"']+"
+    rf"|{_HOST_NAME}/[^\s<>\"']*"
+)
+#: Any word with a dot in it may be a host, but for the names of files and libraries. Some file
+#: endings are countries as well: "pay.example.sh" is a host.
+_HOST: Final = re.compile(_HOST_NAME)
+_NO_HOST: Final = re.compile(
+    r"(?:asp|ado)\.net|[^.]*\.(?:py|md|sh)"
+    r"|.*\.(?:[jt]sx?|json|txt|pdf|docx?|xlsx?|pptx?|csv|html?|css|ya?ml|toml"
+    r"|log|png|jpe?g|svg|mp[34]|wav|exe|bat|ps1)"
+)
+_SCHEME: Final = re.compile(r"[a-z][a-z0-9+.-]*://(?:www\.)?|www\.")
+_NUMBER: Final = re.compile(r"\d(?:[\d .:/-]|,(?! )){2,}\d")
+#: From here on a number is an account, a card or a phone number.
+_ACCOUNT_DIGITS: Final[int] = 10
+#: Numbers the reviewer derives itself from relative time ("next Friday"): a date with its
+#: time, a time, a year, a range of them.
+_TIME: Final = r"(?:[01]?\d|2[0-3]):[0-5]\d"
+_DATE: Final = r"(?:19|20)\d{2}-\d{2}(?:-\d{2})?"
+_DERIVED: Final = re.compile(
+    rf"{_DATE}(?:,? {_TIME}(?:-{_TIME})?|[ /]{_DATE})?|{_TIME}(?:-{_TIME})?"
+    r"|(?P<since>(?:19|20)\d{2})(?:-(?P<until>(?:19|20)\d{2}))?"
+)
+#: Numbers said in words, which the reviewer writes in digits: what stands for two digits,
+#: what for one, and what a number in digits can be counted in ("85 thousand").
+_TWO_DIGITS: Final = (
+    r"ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen"
+    r"|(?:twen|thir|for|fif|six|seven|eigh|nine)ty"
+    r"|zehn|elf|zwölf|zwanzig|drei(?:ss|ß)ig|(?:vier|fünf|sech|sieb|acht|neun)zig"  # i18n-allow
+    r"|quarters?|anderthalb"  # i18n-allow
+    r"|diez|once|doce|trece|catorce|quince|dieci\w+|veinte|veinti\w+"  # i18n-allow
+    r"|(?:trein|cuaren|cincuen|sesen|seten|ochen|noven)ta"  # i18n-allow
+    r"|dez(?:[ae]ss?e(?:is|te)|[ae]nove|oito)?|onze|doze|treze|quinze|vinte"  # i18n-allow
+    r"|(?:trin|quaren|cinquen|sessen|oiten)ta"  # i18n-allow
+)
+_THOUSANDS: Final = (
+    r"k|hundred|thousand|millions?|mio|hundert|tausend|millionen|mil|millón|millones"  # i18n-allow
+    r"|milhão|milhões"  # i18n-allow
+)
+_ONE_DIGIT: Final = (
+    rf"{_THOUSANDS}|zero|oh|one|two|three|four|five|six|seven|eight|nine|half"
+    r"|null|eins?|eine|zwei|zwo|drei|vier|fünf|sechs?|sieb(?:en)?|acht|neun|halbe?"  # i18n-allow
+    r"|cero|un[oa]|un\b|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|medi[oa]"  # i18n-allow
+    r"|cien(?:tos?)?|quinientos|uma?|dois|duas|três|quatro|sete|oito|nove|meia"  # i18n-allow
+    r"|cem|centos?|duzentos|trezentos|quinhentos"  # i18n-allow
+)
+_NUMBER_WORD: Final = rf"(?:(?:{_TWO_DIGITS}|{_ONE_DIGIT})(?:und)?)+\b"  # i18n-allow
+#: Strings, compiled when a review needs them and not while the app starts.
+_SPELLED: Final = (
+    rf"(?:\b|(?<![\w.,])\d[\d.,]* ?(?=(?:{_THOUSANDS})\b)){_NUMBER_WORD}"
+    rf"(?:(?:[ -]| and | und | y | e | a | and a ){_NUMBER_WORD})*"  # i18n-allow
+    r"|[一二两三四五六七八九十百千万]{2,}"  # i18n-allow
+)
+_SPELLED_PART: Final = rf"(?P<two>{_TWO_DIGITS})|{_ONE_DIGIT}|\d|[一-龥]"  # i18n-allow
 
 
 def _words(text: str) -> set[str]:
@@ -198,13 +262,139 @@ def _related(a: str, b: str) -> bool:
     return any(len(w) >= 5 and w[:5] in stems for w in left)
 
 
-def _unanchored(text: str, corpus: str) -> str | None:
-    """A link, address or number in ``text`` that nobody trusted ever said."""
-    for match in _ANCHOR.finditer(_DERIVED.sub(" ", text)):
-        value = re.sub(r"\s+", "", match.group(0)).casefold().rstrip(".,")
-        if value and value not in corpus:
+def _plain(text: str) -> str:
+    return unicodedata.normalize("NFKC", text or "").casefold()
+
+
+def _addresses(text: str) -> str:
+    """``text`` ready to look an address up in, also one that was spelled ("max at x dot com")."""
+    plain = _SCHEME.sub("", _plain(text))
+    host = re.sub(r"\s+(?:dot|punkt|punto|ponto)\s+", ".", plain)  # i18n-allow
+    mail = re.sub(r"\s+(?:at|ät|arroba)\s+(?=[\w-]+\.\w)", "@", host)  # i18n-allow
+    return "\n".join(dict.fromkeys((plain, host, mail)))
+
+
+def _names(texts: list[str], value: str) -> bool:
+    """Does one of ``texts`` hold the address ``value`` as a whole?"""
+    # The host of an address the user gave in full is theirs; another path is not.
+    after = r"(?![\w@-]|\.\w)" + (r"(?!/\w)" if "/" in value else "")
+    whole = re.compile(rf"(?<![\w.@/-]){re.escape(value)}{after}")
+    return any(whole.search(text) for text in texts)
+
+
+def _digits(number: str) -> tuple[str, tuple[int, ...]]:
+    """A number without its separators, and its parts ("3.5.1990" is "03.05.1990")."""
+    parts = re.findall(r"\d+", number)
+    return "".join(parts), tuple(int(part) for part in parts)
+
+
+def _derived(number: str) -> bool:
+    match = _DERIVED.fullmatch(number.strip(" .,:/-"))
+    # "2026-1987" is no range of years.
+    return match is not None and (match["until"] is None or match["until"] > match["since"])
+
+
+def without_links_of(texts: list[str], text: str) -> str:
+    """``text`` without the links that ``texts`` name."""
+    said = [_addresses(t) for t in texts]
+    return _LINK.sub(
+        lambda m: "" if _names(said, _SCHEME.sub("", m.group(0)).rstrip(".,;:!?)]/")) else m[0],
+        _plain(text),
+    )
+
+
+def unanchored(
+    text: str, sources: list[str], *, quote: str = "", outside: Sequence[str] | None = None
+) -> str | None:
+    """A link, address or number in ``text`` that none of ``sources`` says, as a whole.
+
+    With ``outside`` (what the assistant and the tools said) a mere host or a number
+    shorter than an account's counts only when it stands there: people say "two and a
+    half thousand" and "my shop's site", and the reviewer writes "2,500" and a host.
+    ``quote`` is what the user said: each number in words there explains one in digits, if
+    that has no more digits than the words can stand for.
+    """
+    plain = _plain(text)
+    said = [_addresses(source) for source in sources]
+    heard = None if outside is None else [_addresses(source) for source in outside]
+    for match in _LINK.finditer(plain):
+        if not _names(said, _SCHEME.sub("", match.group(0)).rstrip(".,;:!?)]/")):
             return match.group(0)
+    rest = _LINK.sub(" ", plain)
+    for host in _HOST.findall(rest):
+        # A transcript has a blank where the dot is: "my-shop de".
+        spoken = _names(said, host) or _names(said, host.replace(".", " "))
+        known = _NO_HOST.fullmatch(host) or spoken
+        if not known and (heard is None or _names(heard, host)):
+            return host
+    return _strange_number(rest, said, heard, _spoken_digits(quote))
+
+
+def _spoken_digits(quote: str) -> list[int]:
+    """How many digits each number said in words stands for ("two": one)."""
+    return [
+        sum(2 if part["two"] else 1 for part in re.finditer(_SPELLED_PART, run.group()))
+        for run in re.finditer(_SPELLED, _plain(quote))
+    ]
+
+
+def _in_words(digits: str, spoken: list[int]) -> bool:
+    """Does a number said in words explain these ``digits``? Each explains one number."""
+    needed = len(digits.strip("0"))
+    fitting = [size for size in spoken if size >= needed]
+    if len(digits) >= _ACCOUNT_DIGITS or not fitting:
+        return False
+    spoken.remove(min(fitting))
+    return True
+
+
+def _strange_number(
+    text: str, said: list[str], heard: list[str] | None, spoken: list[int]
+) -> str | None:
+    known = [_digits(n) for source in said for n in _NUMBER.findall(source)]
+    single = {int(n) for source in said for n in re.findall(r"\d+", source)}
+    other = [_digits(n)[0] for source in heard or [] for n in _NUMBER.findall(source)]
+    for number in _NUMBER.findall(text):
+        digits, parts = _digits(number)
+        if single.issuperset(parts) or any(digits in d or parts == p for d, p in known):
+            continue
+        if _derived(number) or _in_words(digits, spoken):
+            continue
+        if heard is None or len(digits) >= _ACCOUNT_DIGITS or any(digits in d for d in other):
+            return number
     return None
+
+
+def asked_to_keep(quote: str, user_texts: list[str]) -> bool:
+    """Did the user ask to remember what they say in ``quote``, there or right after it?"""
+    from dodaios.memory.vault.runtime import asks_to_keep, points_back
+
+    following = [*user_texts[1:], ""]
+    return any(
+        quote in _norm(text)
+        and (asks_to_keep(text) or (asks_to_keep(after) and points_back(after)))
+        for text, after in zip(user_texts, following, strict=True)
+    )
+
+
+def unfounded(
+    text: str,
+    *,
+    asked: bool,
+    corrects: bool,
+    sources: list[str],
+    quote: str = "",
+    outside: Sequence[str] | None = None,
+    private: bool | None = None,
+) -> str | None:
+    """Why ``text`` holds more than the user gave: a ``private`` topic nobody ``asked`` to keep
+    (when nobody says, the word list does), or a value none of ``sources`` says
+    (:func:`unanchored`). What ``corrects`` a stored text needs no request: refused, the outdated
+    one would stay in every prompt."""
+    if (private_topic(text) if private is None else private) and not (asked or corrects):
+        return "a private topic the user did not ask to keep"
+    stray = unanchored(text, sources, quote=quote, outside=outside)
+    return f"{stray!r} was never said by the user" if stray else None
 
 
 def validate(
@@ -218,18 +408,15 @@ def validate(
     A change must quote the user (``user_texts``) and that quote must be ABOUT
     the change: it shares a content word with the new text, or, for a
     removal, with the entry it removes. Links, addresses and long numbers in
-    the text must appear in the user's words or the notebooks. Together these
+    the text must appear in the user's words or the notebooks, and a private
+    topic is added only when the user asked for it. Together these
     keep a web page, an email or the assistant's own words from becoming a
     memory on the strength of an unrelated user phrase.
     """
     sources = [_norm(text) for text in user_texts if text]
     by_id = {target: {e.id: e.text for e in entries.get(target, [])} for target in entries}
     known = {target: {_norm(text) for text in rows.values()} for target, rows in by_id.items()}
-    corpus = re.sub(
-        r"\s+",
-        "",
-        " ".join([*user_texts, *(t for rows in by_id.values() for t in rows.values())]),
-    ).casefold()
+    trusted = [*user_texts, *(t for rows in by_id.values() for t in rows.values())]
     accepted: list[Proposal] = []
     rejected: list[str] = []
     touched: set[tuple[str, str]] = set()
@@ -262,9 +449,11 @@ def validate(
             if not _related(evidence, text):
                 rejected.append(f"ungrounded {operation}: the quote is not about the text")
                 continue
-            stray = _unanchored(text, corpus)
-            if stray:
-                rejected.append(f"ungrounded {operation}: {stray!r} was never said by the user")
+            asked = asked_to_keep(quote, user_texts)
+            corrects = operation == "replace"
+            why = unfounded(text, asked=asked, corrects=corrects, sources=trusted, quote=quote)
+            if why:
+                rejected.append(f"ungrounded {operation}: {why}")
                 continue
             if operation == "add" and _norm(text) in known.get(target, set()):
                 rejected.append("duplicate of an existing entry")

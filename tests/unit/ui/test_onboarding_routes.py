@@ -63,6 +63,17 @@ def test_accept_then_complete(client):
     assert body["current_step"] == "finish"
 
 
+@pytest.mark.parametrize("route", ["accept-terms", "acknowledge-wake-word"])
+def test_consent_is_a_click_not_a_control_key(client, route):
+    refused = client.post(
+        f"/api/onboarding/{route}", headers={"Authorization": "Bearer jctl_made_up"}
+    )
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["error"] == "interactive_consent_required"
+    state = client.get("/api/onboarding/state").json()
+    assert not state["terms"]["accepted"] and not state["wake_word_acknowledged"]
+
+
 def test_legacy_install_is_migrated(client, state_dir):
     (state_dir / ".setup-complete").write_text("done\n", encoding="utf-8")
     assert client.get("/api/onboarding/state").json()["completed"] is True

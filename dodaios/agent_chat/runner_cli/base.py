@@ -366,12 +366,9 @@ def _share_user_setup(platform: str, account_id: str) -> None:
     login, and never fatal.
     """
     try:
-        from dodaios import agent_accounts, agent_config_parity
+        from dodaios import agent_config_parity
 
-        report = agent_config_parity.ensure_parity(platform, account_id)  # type: ignore[arg-type]
-        mode_file = agent_accounts.mode_file_name(platform)  # type: ignore[arg-type]
-        if report.shared.get(str(mode_file)) not in {"mirrored", "current"}:
-            agent_accounts.inherit_default_mode(platform, account_id)  # type: ignore[arg-type]
+        agent_config_parity.share_user_setup(platform, account_id)
     except Exception as exc:  # noqa: BLE001 — parity is a convenience, never a gate
         log.debug("CLI setup sharing failed for %s (%s)", platform, type(exc).__name__)
 

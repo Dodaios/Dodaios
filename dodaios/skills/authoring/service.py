@@ -250,14 +250,22 @@ class SkillAuthoringService:
     def _record_self_change(self, req: SkillCreateRequest, slug: str, rendered: str) -> bool:
         """Gate an agent-made skill through the self-change registry and write it.
 
-        Returns False when no registry runs (tests, headless tools): the caller writes the
+        Returns False when no app runs (tests, headless tools): the caller writes the
         file itself. Raises when the skill fails the gate, touches the core or cannot be
-        checked: then it is not created, and nobody is asked to allow it.
+        checked: then it is not created, and nobody is asked to allow it. An app whose
+        registry did not start, or not yet, cannot check anything.
         """
         from dodaios import self_change
+        from dodaios.core import runtime_refs
 
         registry = self_change.current()
         if registry is None:
+            if runtime_refs.get_web_app() is not None:
+                raise SkillAuthoringError(
+                    "The check for the assistant's own changes is not running yet. Try "
+                    "again in a moment; if it stays that way, restart Dodaios.",
+                    status=503,
+                )
             return False
         from dodaios.self_change.registry import FileHandler
 

@@ -33,7 +33,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
-from dodaios.core.config import RECOGNITION_LANGUAGE_CHOICES
+from dodaios.core.config import RECOGNITION_LANGUAGE_CHOICES, unreadable_credential_file
 from dodaios.i18n.locales import REPLY_LANGUAGE_CHOICES
 from dodaios.ui.overlay_styles import OVERLAY_STYLES, normalize_overlay_style
 from dodaios.ui.web.realtime_display import (
@@ -331,6 +331,7 @@ def get_team_proxy(request: Request) -> dict[str, object]:
     }
 
 
+# Every prompt goes where this points: the person's alone (``app_actions/catalog.py``).
 @router.put("/team-proxy")
 def put_team_proxy(body: TeamProxyBody, request: Request) -> dict[str, object]:
     url = (body.url or "").strip()
@@ -2801,7 +2802,8 @@ def put_browser_login(
     When the lock is turned ON by a caller that entered through open access
     (no session cookie — the normal case on loopback), a fresh HttpOnly
     session is minted onto the response so the very browser that enabled the
-    lock stays signed in instead of instantly locking itself out.
+    lock stays signed in instead of instantly locking itself out. A caller that
+    presents a key needs none and gets none: a session is a person's.
     """
     from dodaios.ui.web import missions_auth, surface_security
 
@@ -2825,7 +2827,7 @@ def put_browser_login(
             "require_browser_login persist failed (live apply still active): %s", exc
         )
     session_minted = False
-    if enabled:
+    if enabled and "authorization" not in request.headers:
         current = request.cookies.get(surface_security.COOKIE_NAME, "")
         if not missions_auth.validate_token(current):
             token = missions_auth.issue_token()
@@ -2845,6 +2847,31 @@ def put_browser_login(
         "applied_live": True,
         "session_minted": session_minted,
     }
+
+
+@router.get("/unreadable-credentials")
+def get_unreadable_credentials() -> dict[str, object]:
+    """The credential file in use, when it cannot be read and so refuses every save."""
+    from dodaios.core import config as cfg_mod
+
+    return {"unreadable_copy": cfg_mod._FileCredStore().unreadable()}
+
+
+@router.delete("/unreadable-credentials")
+def delete_unreadable_credentials(file: str) -> dict[str, object]:
+    """Delete the credential file that a deletion or a save named as standing in the way.
+
+    ``file`` is that name, so nothing else is deleted; the answer names the next one.
+    """
+    found = unreadable_credential_file()
+    if found is None or str(found) != file:
+        raise HTTPException(409, "This file is gone, or it can be read and changed again.")
+    try:
+        found.unlink()
+    except OSError as exc:
+        raise HTTPException(500, f"{found} could not be deleted: {exc.strerror}") from exc
+    log.info("deleted the credential file %s that stood in the way", found)
+    return {"ok": True, "unreadable_copy": unreadable_credential_file()}
 
 
 # ---------------------------------------------------------------------------

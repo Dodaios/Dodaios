@@ -61,7 +61,16 @@ tool error and claim successful completion.
 The grant fails closed. Recursive mission tools, skill execution, credential
 surfaces, secret-reading names, dangerous commands, config mutation, live
 desktop/Computer-Use tools, host-shell tools, and Dodaios control-CLI adapters
-are never exported. Workers retain their own sandboxed worktree tools, but may
+are never exported. A connected server names its tools freely, so its tool is
+also withheld when one of its inputs, at any depth of its schema, is a
+free-text command or a program with arguments, when it runs code it is given or
+its name says it runs a script (`run_script`), when its description says it
+runs commands, records the screen or operates the desktop, or when the server
+is a shell, terminal or desktop server. Tools that read or change a remote
+service, `kubectl_get` for example, stay available. This judges what a server
+says about itself and knows it by its words: a tool with a harmless name and no
+description, or one that says it in words the list lacks, is still granted.
+Workers retain their own sandboxed worktree tools, but may
 control the running Dodaios only through the explicit broker grant. Both
 inventory construction and broker issuance validate the
 live Command Registry marker, so a forged inventory cannot promote a denied
@@ -70,7 +79,9 @@ missing supervisor reference, empty relevant tool set, expired token, or
 unsupported runtime produces no grant rather than a partially trusted one.
 Catalog descriptors are resolved from the live supervisor on each list and
 execute operation, and grant closure revokes the bearer and cancels active
-calls.
+calls. An MCP server is told that its call was cancelled. What it had already
+handed on to its service still happens, and the call counts as
+`outcome_unknown`.
 
 ## Consequences
 

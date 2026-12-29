@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -76,7 +77,25 @@ _BINARY_CANDIDATES: tuple[str, ...] = ("claude", "claude.cmd", "claude.exe")
 # touch the filesystem or run commands even if a prompt talks it into trying.
 # Read-only tools are deliberately left available: a caller may legitimately ask
 # the model to look something up, and forbidding those buys nothing.
-_DISALLOWED_TOOLS: tuple[str, ...] = ("Bash", "Edit", "Write", "NotebookEdit")
+_DISALLOWED_TOOLS: tuple[str, ...] = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit")
+
+# Credentials billed per use that would win over the plan login this brain runs on.
+_METERED_ENV: tuple[str, ...] = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+
+
+def _plan_env() -> dict[str, str]:
+    """The app's environment without those keys.
+
+    The token of a company gateway stays: behind one it is the person's only login,
+    and such a login gets no background work (``claude_auth._billed_per_use``).
+    """
+    from dodaios.claude_auth import claude_gateway_token
+
+    env = {k: v for k, v in os.environ.items() if k not in _METERED_ENV}
+    if gateway_token := claude_gateway_token():
+        env["ANTHROPIC_AUTH_TOKEN"] = gateway_token
+    return env
+
 
 _CLI_SYSTEM = (
     "You are the user's concise and friendly voice assistant. Answer the user's "
@@ -111,7 +130,6 @@ _CONVO_TURNS = 6
 # composer's rescue chain absorbs, so the worst case is one wasted rung.
 _FAST_STRUCTURED_ARGS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("--tools", ("--tools", "")),  # no built-in tools at all — writing only
-    ("--strict-mcp-config", ("--strict-mcp-config",)),  # no MCP servers
     ("--disable-slash-commands", ("--disable-slash-commands",)),  # no skills
     ("--no-session-persistence", ("--no-session-persistence",)),  # no disk save
 )
@@ -193,8 +211,10 @@ def _resolve_claude_binary() -> str | None:
     return None
 
 
-def _claude_subscription_connected() -> bool:
-    """True when a Claude subscription login is present. Never raises.
+def _claude_subscription_connected(*, billed_per_use: bool = False) -> bool:
+    """True when a Claude plan login is present. Never raises.
+
+    ``billed_per_use`` also accepts Bedrock, Vertex or a company gateway.
 
     Best-effort by design: this runs for every candidate the resolver considers,
     and a probe that raised would kill a turn that should merely have skipped one
@@ -206,7 +226,9 @@ def _claude_subscription_connected() -> bool:
 
         status = ClaudeAuthService().status()
         return bool(
-            getattr(status, "connected", False) and getattr(status, "mode", "") == "subscription"
+            getattr(status, "connected", False)
+            and getattr(status, "mode", "") == "subscription"
+            and (billed_per_use or not getattr(status, "billed_per_use", False))
         )
     except Exception:  # broad-except: a probe degrades, never raises
         log.debug("claude-cli: subscription probe failed", exc_info=True)
@@ -271,6 +293,11 @@ class ClaudeCliBrain:
         """
         return _claude_subscription_connected()
 
+    @staticmethod
+    def signed_in() -> bool:
+        """Whether the person can use this CLI, also where each call is billed."""
+        return _claude_subscription_connected(billed_per_use=True)
+
     # ---- invocation ----------------------------------------------------
 
     def build_invocation(
@@ -292,6 +319,10 @@ class ClaudeCliBrain:
         if self._model:
             argv += ["--model", self._model]
         argv += ["--disallowed-tools", *_DISALLOWED_TOOLS]
+        # No MCP servers, in either mode and whatever the probe said: a server the
+        # person set to "always allow" can write files or run commands. A CLI too
+        # old for the flag refuses the turn, which beats running it with them.
+        argv.append("--strict-mcp-config")
 
         if self._structured_prompts:
             known = cli_flags or frozenset()
@@ -362,6 +393,7 @@ class ClaudeCliBrain:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=workdir,
+                env=_plan_env(),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -443,11 +475,12 @@ class ClaudeCliBrain:
         elapsed = time.monotonic() - t0
         if proc.returncode:
             detail = (stderr_text or answer)[:300]
+            # The CLI's text can quote the prompt; it travels in the exception only.
             log.warning(
-                "claude-cli: CLI exited with status %s after %.1fs detail=%s",
+                "claude-cli: CLI exited with status %s after %.1fs (%d chars of detail)",
                 proc.returncode,
                 elapsed,
-                detail[:200],
+                len(detail),
             )
             raise RuntimeError(
                 f"Claude CLI failed with exit status {proc.returncode}"
@@ -456,10 +489,10 @@ class ClaudeCliBrain:
         if not answer:
             detail = stderr_text[:300]
             log.warning(
-                "claude-cli: empty answer after %.1fs rc=%s detail=%s",
+                "claude-cli: empty answer after %.1fs rc=%s (%d chars of detail)",
                 elapsed,
                 proc.returncode,
-                detail[:200],
+                len(detail),
             )
             raise RuntimeError("Claude CLI returned no answer" + (f": {detail}" if detail else "."))
 

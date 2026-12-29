@@ -31,14 +31,18 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from dodaios.core.chat_turn import client_origin
+
 from .context import EcosystemUnavailable, resolve_agent, society
 
 log = logging.getLogger(__name__)
 
-#: What ``SocietyEnvelope.from_agent`` carries for a message an MCP client sent.
-#: Distinguishable from ``"user"`` (the person at the app) in the board history,
-#: so a later reader can tell a remote client's word from a spoken one.
-MCP_ORIGIN: Final[str] = "user"
+#: Who a message from an MCP client is from unless it names somebody: the client
+#: speaks for the person, and the scheduler's tier wall judges it as them.
+DEFAULT_SENDER: Final[str] = "user"
+#: What every board event a client causes carries as ``payload.origin``, whoever it
+#: says it is from, so a later reader can tell a client's word from a spoken one.
+MCP_ORIGIN: Final[str] = "mcp"
 
 #: Ceiling for ``agent_chat``'s wait. A conversation that has not answered in
 #: ten minutes is a background task; the caller gets the turn id to follow.
@@ -317,6 +321,11 @@ async def _await_turn(queue: Any, turn_id: str, wait_s: float) -> dict[str, Any]
             }
 
 
+#: What ``agent_message`` may post. A RESULT or a CLAIM, say, is an agent's own report
+#: on its run, and the scheduler acts on it.
+_MESSAGE_TYPES: Final[tuple[str, ...]] = ("SAY", "QUERY", "PROPOSE", "HOLD", "RELEASE")
+
+
 async def _agent_message(args: dict[str, Any]) -> dict[str, Any]:
     """A note on the board. Delivered, not answered — use agent_chat for a reply."""
     from dodaios.society.events import MsgType
@@ -327,12 +336,11 @@ async def _agent_message(args: dict[str, Any]) -> dict[str, Any]:
     try:
         msg_type = MsgType(raw)
     except ValueError as exc:
-        allowed = ["SAY", "QUERY", "PROPOSE", "HOLD", "RELEASE"]
-        raise ValueError(f"msg_type must be one of {allowed}") from exc
-    if msg_type in (MsgType.ASSIGN, MsgType.ROOM_OPEN, MsgType.ROOM_SETTLE, MsgType.VETO):
+        raise ValueError(f"msg_type must be one of {list(_MESSAGE_TYPES)}") from exc
+    if raw not in _MESSAGE_TYPES:
         raise ValueError(f"{raw} is not a message — use agent_assign or the room_* tools")
     env = await rt.say(
-        from_agent=str(args.get("from_agent") or MCP_ORIGIN),
+        from_agent=str(args.get("from_agent") or DEFAULT_SENDER),
         to_agent=agent.agent_id,
         text=str(args["text"]),
         msg_type=msg_type,
@@ -358,7 +366,7 @@ async def _agent_assign(args: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("runner must be 'chat' (a turn) or 'mission' (an isolated worktree)")
         payload["runner"] = runner
     env = await rt.say(
-        from_agent=str(args.get("from_agent") or MCP_ORIGIN),
+        from_agent=str(args.get("from_agent") or DEFAULT_SENDER),
         to_agent=agent.agent_id,
         text=task,
         trace_id=f"task:{uuid7_str()}",
@@ -542,7 +550,7 @@ async def _room_open(args: dict[str, Any]) -> dict[str, Any]:
     resolved = [(await resolve_agent(rt, m)).agent_id for m in members]
     try:
         room = await rt.rooms.open(
-            opened_by=str(args.get("opened_by") or MCP_ORIGIN),
+            opened_by=str(args.get("opened_by") or DEFAULT_SENDER),
             members=resolved,
             topic=str(args["topic"]),
         )
@@ -775,8 +783,8 @@ TOOLS: Final[tuple[AgentTool, ...]] = (
     AgentTool(
         name="agent_message",
         description=(
-            "Leave a note on an agent's board — delivered to it, but it does NOT "
-            "start a turn and there is no reply. Use agent_chat when you want an "
+            "Leave a note on an agent's board. It is delivered into the agent's chat and "
+            "starts a turn there, but no reply comes back. Use agent_chat when you want an "
             "answer, agent_assign when you want work done."
         ),
         input_schema=_obj(
@@ -926,7 +934,8 @@ TOOLS: Final[tuple[AgentTool, ...]] = (
             "Bring a team over from another machine. Agents already here are "
             "matched BY NAME and updated; the rest are created. Run it with "
             "dry_run first to see exactly what it would do — importing twice "
-            "changes nothing the second time."
+            "changes nothing the second time. An 'always allow' rule stays out, and an "
+            "ask-first rule an agent has here stays: only the person changes those."
         ),
         input_schema=_obj(
             {
@@ -1168,6 +1177,8 @@ async def call(name: str, arguments: dict[str, Any] | None) -> str:
     if tool is None:
         known = ", ".join(sorted(_BY_NAME))
         return f"No such tool: {name}. This server offers: {known}"
+    origin = {"origin": MCP_ORIGIN}
+    token = client_origin.set(origin)
     try:
         result = await tool.handler(dict(arguments or {}))
     except EcosystemUnavailable as exc:
@@ -1177,6 +1188,9 @@ async def call(name: str, arguments: dict[str, Any] | None) -> str:
     except Exception as exc:  # noqa: BLE001 — a tool failure is data for the model, not a crash
         log.warning("agent MCP: %s raised", name, exc_info=True)
         return f"{name} failed: {type(exc).__name__}: {exc}"
+    finally:
+        client_origin.reset(token)
+        origin.clear()
     if isinstance(result, str):
         return result
     try:

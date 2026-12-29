@@ -30,6 +30,7 @@ export interface RevertCheckpointResult {
   safety_ref: string | null;
   files_restored: string[];
   restored_count: number;
+  not_restored?: string[];
 }
 
 export interface TurnCheckpointDiffFile {
@@ -45,6 +46,12 @@ export interface TurnCheckpointDiff {
   files: TurnCheckpointDiffFile[];
   patch: string;
   truncated: boolean;
+  left_out?: string[];
+}
+
+/** File names for one line of text; the first eight, and how many more there are. */
+export function nameFiles(files: string[]): string {
+  return files.slice(0, 8).join(", ") + (files.length > 8 ? ` +${files.length - 8}` : "");
 }
 
 async function parseJson<T>(response: Response, fallback: string): Promise<T> {

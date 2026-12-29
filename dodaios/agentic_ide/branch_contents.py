@@ -17,7 +17,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from dodaios.agentic_ide.git_changes import FileDiff, _git, _parse_unified
+from dodaios.agentic_ide.git_changes import NOT_HELD, FileDiff, _git, _parse_unified
+from dodaios.core.git_safe import RepositoryProgramError, passive_git
+from dodaios.core.secret_files import names_own_secret
 
 #: Most commits listed for one branch; ``commits_truncated`` says when more exist.
 MAX_COMMITS = 30
@@ -197,14 +199,17 @@ def branch_file_diff(
     root = Path(folder).expanduser()
     rel = path.strip().replace("\\", "/")
     posix = PurePosixPath(rel)
-    if not rel or posix.is_absolute() or ".." in posix.parts or rel.startswith("-"):
+    if not posix.parts or posix.is_absolute() or ".." in posix.parts or rel.startswith("-"):
         raise ValueError("That path is not a file in this repository.")
+    if names_own_secret(root, posix.as_posix()):
+        raise ValueError("This file holds a secret of the app.")
     ref = _branch_ref(root, branch, remote)
     base = _base_ref(root, default_branch)
     if ref is None or base is None:
         raise ValueError("This branch cannot be compared here.")
     result = _git(
         [
+            "--literal-pathspecs",
             "diff",
             "--no-color",
             "--no-ext-diff",
@@ -216,7 +221,15 @@ def branch_file_diff(
         ],
         root,
     )
-    text = result.stdout if result and result.returncode == 0 else ""
+    if result is None:
+        try:
+            passive_git(root, ["diff"])
+        except RepositoryProgramError as exc:
+            raise ValueError(str(exc)) from exc
+        raise ValueError("Git did not answer. Try again.")
+    if result.returncode != 0:
+        raise ValueError(NOT_HELD)
+    text = result.stdout
     hunks, added, removed, binary, truncated = _parse_unified(text)
     status = "modified"
     if "\nnew file mode" in f"\n{text}":

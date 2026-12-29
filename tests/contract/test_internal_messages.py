@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -14,6 +15,7 @@ from dodaios.agent_chat.runner_api import messages_from_events
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.plugins.tool.message_agent import LeadMessageAgentTool
+from dodaios.safety.reversibility import autonomy_origin, unattended_origin
 from dodaios.society.agent_tools import MessageAgentTool
 from dodaios.society.chat_binding import make_deliver_hook
 from dodaios.society.delivery import IncomingMessage, incoming_context
@@ -98,6 +100,36 @@ async def test_lead_message_is_an_internal_chat_receipt(world):
     assert not any(e["kind"] == "user_message" for e in events)
     assert seen[0][2].message_id == receipt["message_id"]
     assert await rt.store.delivery_status(receipt["message_id"]) == "delivered"
+
+
+async def test_work_nobody_watches_stays_that_when_a_teammate_carries_it_on(world, monkeypatch):
+    """A message that had to wait is delivered in a context that knows nothing of its sender."""
+    import dodaios.agent_chat.service as service_module
+
+    rt, _, _ = world
+    origins = []
+
+    async def run(handle, prompt, **kwargs):
+        origins.append(unattended_origin(None))
+        await handle.emit(
+            make_event("turn_finished", {"turn_id": handle.turn_id, "status": "done"})
+        )
+
+    monkeypatch.setattr(service_module, "run_brain_turn", run)
+    tool = LeadMessageAgentTool(runtime_resolver=lambda: rt)
+    deliver = rt.scheduler._deliver
+    await rt.roster.create(name="Writer", provider="openai", model="test-model")
+    for target, origin in (
+        ("Scout", nullcontext()),
+        ("Gmail agent", autonomy_origin("routine")),
+        ("Writer", autonomy_origin("trigger")),  # an event from outside stays recognisable
+    ):
+        rt.set_deliver(None)
+        with origin:
+            await tool.execute({"target": target, "text": "Tell the team"}, CTX)
+        rt.set_deliver(deliver)
+        await drain(rt)
+    assert origins == ["", "agent", "trigger"]
 
 
 async def test_busy_recipient_keeps_fifo_receipts_then_resumes_once(world):

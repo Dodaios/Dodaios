@@ -165,7 +165,7 @@ show a confirmation before each click or typed value. The CLI's `--yes` confirms
 you want to start desktop control; it is not a preview of every later step.
 
 If the surrounding request reaches a separate **ask** action, Dodaios waits for
-approval and does not run that action after a denial or approval timeout.
+approval outside Bypass and does not run that action after a denial or approval timeout.
 Dodaios cannot reliably infer the real-world consequence of every on-screen
 button from its label. Treat Computer Use as supervised control, not as a safe
 way to approve purchases, delete data, send messages, or publish content.

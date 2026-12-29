@@ -150,3 +150,16 @@ def test_profile_get_reports_has_avatar(tmp_path: Path, monkeypatch: pytest.Monk
     assert c.get("/api/profile").json()["has_avatar"] is False
     c.post("/api/profile/avatar", files={"file": ("a.png", _png_bytes(), "image/png")})
     assert c.get("/api/profile").json()["has_avatar"] is True
+
+
+@pytest.mark.parametrize("fmt", ["BMP", "TIFF", "ICO"])
+def test_post_rejects_an_image_the_browser_view_does_not_support(
+    client: TestClient, fmt: str
+) -> None:
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), (1, 2, 3)).save(buf, format=fmt)
+    r = client.post("/api/profile/avatar", files={"file": ("a.png", buf.getvalue(), "image/png")})
+    assert r.status_code == 400
+    assert client.get("/api/profile/avatar").status_code == 404

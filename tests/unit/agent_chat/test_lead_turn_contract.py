@@ -174,6 +174,14 @@ def _claim_notices(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def test_a_slash_names_no_draft_and_no_disabled_skill():
+    registry = SimpleNamespace(
+        resolve=lambda slug: SimpleNamespace(name=slug), list_active=lambda: []
+    )
+    set_skill_context(SimpleNamespace(registry=registry, runner=None))  # type: ignore[arg-type]
+    assert lead_turn_contract.resolve_skill_pick("/drafty do it") is None
+
+
 @pytest.mark.parametrize("seat", SEATS)
 async def test_a_slash_pick_runs_the_skill_on_every_seat(seat, tmp_path, monkeypatch):
     seen, _ = await _run(seat, tmp_path, monkeypatch, "/note-skill buy milk", ["Noted."])

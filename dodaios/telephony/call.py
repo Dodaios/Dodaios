@@ -13,10 +13,10 @@ A Twilio Media Streams socket carries the caller's audio as 8 kHz mu-law in
 The session owns the conversation: listening, turn taking, tools, barge-in
 and the voice hang-up. This class owns only the phone line: the transcode,
 flushing Twilio's playback on a barge-in, the call's brief and opening line,
-the time cap, the one-decision calls (``decision_calls``) and the call
-record. There is no speech-to-text, brain or text-to-speech of its own: when
-the session cannot start, the call ends and says why in the log and the call
-status.
+the time cap, the questions the app asks itself (``decision_calls``) and the
+call record. There is no speech-to-text, brain or text-to-speech of its own:
+when the session cannot start, the call ends and says why in the log and the
+call status.
 
 The transport is injected (``send`` ships one Twilio message, ``hang_up``
 closes the socket, ``build_session`` builds the realtime session), so the
@@ -28,11 +28,15 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
+import functools
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
+from dodaios.core.trigger_context import current_from_outside, from_outside
 from dodaios.i18n import catalog as i18n_catalog
 from dodaios.sessions.constants import HANGUP_CLIENT_STOP, HANGUP_ERROR
 
@@ -58,15 +62,22 @@ _NAMED_GREETINGS: dict[str, str] = i18n_catalog.table("telephony.named_greetings
 _DEFAULT_OUTPUT_RATE = 24_000
 #: How long one inbound frame may take to reach the session.
 _AUDIO_SEND_TIMEOUT_S = 2.0
+#: How long the end of a call waits for its session; a hung voice engine is left
+#: to end in the background.
+_SESSION_END_TIMEOUT_S = 5.0
 #: A trusted line (opening, decision reply) is refused while the model is busy;
 #: it is offered again at this pace, this many times.
 _LINE_RETRY_S = 0.5
 _LINE_ATTEMPTS = 30
-#: How long the call waits for a decision reply to finish playing before it
-#: hangs up anyway.
+#: How long the call waits for a spoken line to finish playing before it goes on
+#: anyway: a base for the voice to start, plus this much for each letter.
 _REPLY_PLAYBACK_TIMEOUT_S = 20.0
+_LETTER_S = 0.1
 #: Quiet after the last played chunk that ends an answer (see _until_played).
 _ANSWER_QUIET_S = 0.5
+#: How long an approval question waits for the model to finish what it says.
+_PAUSE_POLL_S = 0.1
+_PAUSE_POLLS = 80
 #: Session messages that mean the caller interrupted: Twilio must drop what it
 #: still holds of the old answer.
 _CLEAR_MESSAGES = frozenset({"tts_cancel", "audio_clear"})
@@ -140,7 +151,11 @@ class PhoneCall:
         self._audio_sent = asyncio.Event()
         self._last_user_text = ""
         self._assistant_text = ""
-        self._deciding = False
+        # The question the app asks itself right now, and the approvals of this
+        # call that wait for theirs: (id, action in one line, language).
+        self._asking: decision_calls.Asking | None = None
+        self._answered: Callable[[str | None, str], Awaitable[None]] | None = None
+        self._approvals: list[tuple[str, str, str]] = []
         self._tasks: set[asyncio.Task[Any]] = set()
 
     # -- public properties -------------------------------------------------
@@ -180,11 +195,10 @@ class PhoneCall:
         decision = decision_calls.get(self.call_sid)
         if decision is not None:
             lines.append(
-                "You called the owner about exactly one decision, stated in your "
-                "opening line. The application itself reads the owner's answer (yes, "
-                "no or later), applies it and tells them the result. Never say yourself "
-                "that anything was approved, denied or done; if asked, say the answer "
-                "is being applied."
+                "You called the owner about exactly one decision. The application itself "
+                "asks it, reads the owner's answer (yes, no or later), applies it and tells "
+                "them the result; until then nobody hears you, so stay silent. Never say "
+                "yourself that anything was approved, denied or done."
             )
         elif self.direction == "outbound":
             lines.append(
@@ -210,6 +224,10 @@ class PhoneCall:
         The provider handshake runs in the background so the media loop keeps
         draining Twilio's frames meanwhile.
         """
+        if self.direction != "inbound":
+            # The words of whoever picks up start nothing in the owner's name: this task and
+            # the session it runs, whose events carry them (captions, turns), say so.
+            current_from_outside.set(True)
         try:
             self.session = self._build_session(
                 send_binary=self._on_session_audio,
@@ -228,6 +246,11 @@ class PhoneCall:
             )
             await self.end(reason="realtime_unavailable", status=CALL_FAILED)
             return False
+        # Only an inbound call comes from the owner (``allowed_callers``). Who
+        # picks up a call we placed is unknown, also on the owner's own number.
+        self.session.owner_on_line = self.direction == "inbound"
+        if self.session.owner_on_line:
+            self.session.ask_approval = self._ask_approval
         self._spawn(self._open(), name=f"phone-open-{self.call_sid}")
         if self.max_call_seconds > 0:
             self._spawn(self._time_cap(), name=f"phone-cap-{self.call_sid}")
@@ -251,6 +274,14 @@ class PhoneCall:
             await self.end(reason="realtime_start_failed", status=CALL_FAILED, hang_up=True)
             return
         self._ready = True
+        decision = decision_calls.get(self.call_sid)
+        if decision is not None:
+            self._ask(
+                self._first_line(), functools.partial(self._settle_decision, decision),
+                again=decision.reprompt, language=decision.language,
+                accepts_yes=decision.accepts_yes,
+            )
+            return
         await self._say(self._first_line(), kind="call_opening", until_assistant_speaks=True)
 
     def _first_line(self) -> str:
@@ -283,11 +314,19 @@ class PhoneCall:
 
         ``hang_up`` also closes the media socket — for an end the caller did
         not cause (the session ended, the cap fired, a decision was settled).
+        Without it the caller hung up. What they answered just before still counts.
         """
         if self._ended:
             return
         self._ended = True
         self._end_reason = reason
+        if self._asking is not None and self._answered is not None:
+            try:
+                await self._answered(*await self._asking.last_words(hung_up=not hang_up))
+            except Exception:  # noqa: BLE001  # broad-except: the call ends all the same
+                log.warning("telephony[%s] the last answer was not applied", self.call_sid,
+                            exc_info=True)
+            self._asking = None
         decision_calls.discard(self.call_sid)
         if status == CALL_COMPLETED and not self._any_audio:
             status = CALL_NO_AUDIO
@@ -296,11 +335,21 @@ class PhoneCall:
         for task in list(self._tasks):
             if task is not current:
                 task.cancel()
+        if hang_up:
+            # Before the session ends: the line never waits for a hung engine.
+            try:
+                await self._hang_up()
+            except Exception:  # noqa: BLE001  # broad-except: the socket may already be gone
+                log.debug("telephony[%s] media socket already closed", self.call_sid,
+                          exc_info=True)
         if self.session is not None:
             session_reason = HANGUP_ERROR if status == CALL_FAILED else HANGUP_CLIENT_STOP
+            ending = asyncio.ensure_future(self.session.end(reason=session_reason))
+            _END_EVENTS.add(ending)
+            ending.add_done_callback(_END_EVENTS.discard)
             try:
-                await self.session.end(reason=session_reason)
-            except Exception:  # noqa: BLE001  # broad-except: the phone line still closes below
+                await asyncio.wait_for(asyncio.shield(ending), _SESSION_END_TIMEOUT_S)
+            except Exception:  # noqa: BLE001  # broad-except: the phone line is closed either way
                 log.warning("telephony[%s] realtime session did not end cleanly",
                             self.call_sid, exc_info=True)
         self._publish_end()
@@ -308,12 +357,6 @@ class PhoneCall:
             "telephony[%s] ended: status=%s reason=%s turns=%d dur=%.1fs",
             self.call_sid, self.status, reason, self._turns, self.duration_s,
         )
-        if hang_up:
-            try:
-                await self._hang_up()
-            except Exception:  # noqa: BLE001  # broad-except: the socket may already be gone
-                log.debug("telephony[%s] media socket already closed", self.call_sid,
-                          exc_info=True)
 
     # -- Twilio -> session -------------------------------------------------
 
@@ -355,11 +398,14 @@ class PhoneCall:
     async def _on_session_audio(self, pcm: bytes) -> None:
         if self._ended or not pcm:
             return
+        await self._play(self._out_resampler.process(pcm))
+
+    async def _play(self, pcm8: bytes) -> None:
+        """Put 8 kHz PCM16 on the line, with a mark that tells when it was played."""
         from dodaios.audio.gain import PeakLimiter, apply_output_gain_pcm16
 
         if self._out_limiter is None:
             self._out_limiter = PeakLimiter()
-        pcm8 = self._out_resampler.process(pcm)
         pcm8 = apply_output_gain_pcm16(
             pcm8, self._volume, sample_rate=TWILIO_SAMPLE_RATE, limiter=self._out_limiter
         )
@@ -390,7 +436,10 @@ class PhoneCall:
                 self._output_rate = rate
                 self._out_resampler = Resampler(rate, TWILIO_SAMPLE_RATE)
         elif kind in _CLEAR_MESSAGES:
-            await self._clear_playback()
+            if self._asking is not None:  # the question goes on, and what was said may too
+                self._asking.heard_speech()
+            else:
+                await self._clear_playback()
         elif kind == "transcript":
             await self._on_transcript(message)
         elif kind == "turn_complete":
@@ -435,46 +484,118 @@ class PhoneCall:
             if message.get("is_final") and text:
                 self._assistant_text = text
             return
-        if role != "user" or not message.get("is_final") or not text:
+        if role != "user" or not text:
             return
-        self._last_user_text = text
-        decision = decision_calls.get(self.call_sid)
-        if decision is not None and not self._deciding:
-            await self._answer_decision(decision, text)
+        final = bool(message.get("is_final"))
+        if final:
+            self._last_user_text = text
+        if self._asking is not None:
+            self._asking.heard_words(text, final=final)
 
-    # -- one-decision calls --------------------------------------------------
+    # -- questions the app asks itself ----------------------------------------
 
-    async def _answer_decision(self, call: decision_calls.DecisionCall, text: str) -> None:
-        """Yes / no / later for the one decision this call carries, then hang up."""
-        answer = decision_calls.classify_answer(text)
-        if answer is None and not call.asked_again:
-            call.asked_again = True
-            if call.reprompt:
-                self._spawn(self._say(call.reprompt, kind="call_decision"),
-                            name=f"phone-reprompt-{self.call_sid}")
-                return
-        if answer is None or (answer == decision_calls.YES and not call.accepts_yes):
-            answer = decision_calls.LATER
-        self._deciding = True
-        self._spawn(self._settle_decision(call, answer), name=f"phone-decide-{self.call_sid}")
+    def _ask(
+        self, line: str, answered: Callable[[str | None, str], Awaitable[None]], *,
+        again: str, language: str, accepts_yes: bool = True,
+    ) -> None:
+        """Ask ``line`` in the app's own voice; the model is not heard until it is answered."""
 
-    async def _settle_decision(self, call: decision_calls.DecisionCall, answer: str) -> None:
-        if answer == decision_calls.LATER:
-            reply = call.later_reply
-        else:
+        def _done(answer: str | None, words: str) -> None:
+            self._asking = None
+            self._spawn(answered(answer, words), name=f"phone-answer-{self.call_sid}")
+
+        self.session.bridge_reads_answers = True
+        self._answered = answered
+        self._asking = decision_calls.Asking(
+            line, again=again, accepts_yes=accepts_yes, name=self.assistant_name,
+            silence_s=self.session.answer_silence_s,
+            say=lambda text: self._speak_exactly(text, language), answered=_done,
+            spawn=self._spawn,
+        )
+        self._asking.start()
+
+    async def _speak_exactly(self, text: str, language: str) -> bool:
+        """Say ``text`` word for word without the model; ``True`` once it was played to its end."""
+        resampler: Resampler | None = None
+        try:
+            async with (
+                asyncio.timeout(_REPLY_PLAYBACK_TIMEOUT_S + len(text) * _LETTER_S),
+                contextlib.aclosing(self.session.app_speech(text, language=language)) as sound,
+            ):
+                async for chunk in sound:
+                    if resampler is None:
+                        resampler = Resampler(chunk.sample_rate, TWILIO_SAMPLE_RATE)
+                    await self._play(resampler.process(bytes(chunk.pcm)))
+                await self._played.wait()
+        except Exception:  # noqa: BLE001  # broad-except: not said; the caller decides what then
+            log.warning("telephony[%s] a line of the app could not be spoken", self.call_sid,
+                        exc_info=True)
+            return False
+        return resampler is not None
+
+    async def _settle_decision(
+        self, call: decision_calls.DecisionCall, answer: str | None, _words: str
+    ) -> None:
+        """Apply the owner's answer to the one decision this call carries, then hang up."""
+        reply = call.later_reply
+        if answer is None:
+            reply = call.notice or reply
+        elif answer != decision_calls.LATER:
             try:
                 reply = await call.resolve(answer)
             except Exception:  # noqa: BLE001  # broad-except: the card stays open; say so, never claim it ran
                 log.warning("telephony[%s] decision not applied", self.call_sid, exc_info=True)
                 reply = call.later_reply
-        if reply:
+        if reply and not self._ended:
             from dodaios.brain.output_filter import scrub_for_voice
 
+            if self.playing:  # answered into the question
+                await self._clear_playback()
             spoken = scrub_for_voice(reply, language=self._lang_short()).cleaned
-            chunks_before = self._audio_chunks
-            if await self._say(spoken, kind="call_decision"):
-                await self._wait_for_reply_played(chunks_before)
-        await self.end(reason=f"decision_{answer}", status=CALL_COMPLETED, hang_up=True)
+            if answer is None or not await self._speak_exactly(spoken, call.language):
+                self.session.bridge_reads_answers = False  # only the model has a voice here
+                chunks_before = self._audio_chunks
+                if await self._say(spoken, kind="call_decision"):
+                    await self._wait_for_reply_played(chunks_before)
+        await self.end(
+            reason=f"decision_{answer or decision_calls.LATER}", status=CALL_COMPLETED,
+            hang_up=True,
+        )
+
+    def _ask_approval(self, approval_id: str, action: str, language: str) -> None:
+        """A tool of this call needs the owner's yes (``LiveTools.ask_approval``)."""
+        self._approvals.append((approval_id, action, language))
+        if len(self._approvals) == 1:
+            self._spawn(self._ask_next_approval(), name=f"phone-approval-{self.call_sid}")
+
+    async def _ask_next_approval(self) -> None:
+        for _ in range(_PAUSE_POLLS):  # the model finishes what it is saying
+            await asyncio.sleep(_PAUSE_POLL_S)
+            if self.session.ready_for_report and not self.playing:
+                break
+        approval_id, action, language = self._approvals[0]
+        agent = self.assistant_name or i18n_catalog.t("notify.an_agent", language)
+        self._ask(
+            i18n_catalog.t("notify.call_opening_approval", language, agent=agent, summary=action),
+            functools.partial(self._hand_back, approval_id),
+            again=i18n_catalog.t("notify.call_reprompt", language), language=language,
+        )
+
+    async def _hand_back(self, approval_id: str, answer: str | None, words: str) -> None:
+        """Let the session act on the answer; the model talks to the person again."""
+        if self._ended:
+            if answer in (decision_calls.YES, decision_calls.NO):
+                await self.session.answer_approval(approval_id, answer, words, hung_up=True)
+            return  # else it is still open, and the chat asks
+        if self.playing:
+            await self._clear_playback()
+        self.session.bridge_reads_answers = False
+        try:
+            await self.session.answer_approval(approval_id, answer, words)
+        finally:
+            self._approvals.pop(0)
+            if self._approvals:
+                self._spawn(self._ask_next_approval(), name=f"phone-approval-{self.call_sid}")
 
     async def _end_after_playback(self) -> None:
         """The session ended the call: let Twilio play the goodbye, then hang up.
@@ -567,11 +688,17 @@ class PhoneCall:
 
     # -- bus events --------------------------------------------------------
 
+    def _not_the_owner(self) -> AbstractContextManager[None]:
+        """The mark of :meth:`start` for an event published from elsewhere (a hang-up in the
+        app). Only an inbound call comes from the owner."""
+        return from_outside(self.direction != "inbound")
+
     def _publish(self, event: Any) -> None:
         if self._bus is None:
             return
         try:
-            self._spawn(self._bus.publish(event), name=f"phone-event-{self.call_sid}")
+            with self._not_the_owner():
+                self._spawn(self._bus.publish(event), name=f"phone-event-{self.call_sid}")
         except Exception:  # noqa: BLE001  # broad-except: bus errors never break a call
             log.debug("telephony[%s] bus publish failed", self.call_sid, exc_info=True)
 
@@ -601,7 +728,8 @@ class PhoneCall:
         )
         # Not a call task: end() cancels those, and the end event must still go out.
         try:
-            task = asyncio.ensure_future(self._bus.publish(event))
+            with self._not_the_owner():
+                task = asyncio.ensure_future(self._bus.publish(event))
         except Exception:  # noqa: BLE001  # broad-except: bus errors never break a call
             log.debug("telephony[%s] end event not published", self.call_sid, exc_info=True)
             return
@@ -609,8 +737,9 @@ class PhoneCall:
         task.add_done_callback(_END_EVENTS.discard)
 
 
-# Strong references for the fire-and-forget end events (see _publish_end).
-_END_EVENTS: set[asyncio.Task[Any]] = set()
+# Strong references for what outlives a call: its end event (see _publish_end)
+# and a session that is slow to end.
+_END_EVENTS: set[asyncio.Future[Any]] = set()
 
 
 __all__ = ["PhoneCall"]

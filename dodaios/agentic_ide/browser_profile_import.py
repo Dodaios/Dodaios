@@ -7,8 +7,10 @@ This module stays pure-stdlib and read-only on source browser folders:
   Brave, Firefox, and Safari without launching any browser or crashing on
   headless servers, missing paths, or macOS TCC restrictions.
 - Import copies only readable, non-destructive metadata (bookmarks, preferences
-  or session snapshots, and plaintext cookies when readable) into an isolated
-  Dodaios directory under ``DATA_DIR / "ide_browser_profiles" / <profile_id>``.
+  or session snapshots) into an isolated Dodaios directory under
+  ``DATA_DIR / "ide_browser_profiles" / <profile_id>``. Cookies are counted, never
+  copied: a cookie is a login, and only the running agent browser stores one
+  (``society/browser/login_import.py``).
 - Platform notes are always honest about OS-level cookie encryption (Windows
   App-Bound Encryption, macOS Keychain, Linux keyring, Safari Full Disk Access).
 """
@@ -52,7 +54,6 @@ _BROWSER_LABELS: dict[str, str] = {
 _PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _SLUG_STRIP_RE = re.compile(r"[^a-z0-9]+")
 _MAX_COPY_BYTES = 5 * 1024 * 1024  # 5 MiB guard for preference/bookmark files
-_MAX_COOKIES = 5000
 _MAX_BOOKMARKS = 5000
 
 PROFILES_DIR_NAME = "ide_browser_profiles"
@@ -139,8 +140,8 @@ def platform_note_for(browser: str, platform: str | None = None) -> str:
         )
     if kind == "firefox":
         return (
-            "Firefox stores unencrypted SQLite cookies and bookmarks; readable cookies, "
-            "bookmarks, and preferences are imported."
+            "Firefox stores unencrypted SQLite cookies and bookmarks; bookmarks and "
+            "preferences are imported, cookies only counted."
         )
     if kind == "safari":
         return (
@@ -590,49 +591,27 @@ def _import_chromium_data(source: Path, target: Path) -> tuple[list[str], int, i
     if not _safe_is_file(cookie_db):
         cookie_db = source / "Cookies"
     if _safe_is_file(cookie_db):
-        cookies = _read_chromium_plaintext_cookies(cookie_db)
-        if cookies:
-            cookie_count = len(cookies)
-            (target / "cookies.json").write_text(
-                json.dumps(cookies, indent=2), encoding="utf-8"
-            )
+        cookie_count = _count_cookies(
+            cookie_db, "cookies WHERE value IS NOT NULL AND value != ''"
+        )
+        if cookie_count:
             items.append("cookies")
 
     return items, cookie_count, bookmark_count
 
 
-def _read_chromium_plaintext_cookies(cookie_db: Path) -> list[dict[str, Any]]:
-    """Read any unencrypted cookie rows from a Chromium SQLite DB via a temp copy."""
+def _count_cookies(cookie_db: Path, table: str) -> int:
+    """How many cookies ``table`` of a browser's database holds, read from a temp copy."""
     with tempfile.TemporaryDirectory(prefix="dodaios-cookie-copy-") as tmpdir:
-        copied = Path(tmpdir) / "Cookies"
+        copied = Path(tmpdir) / "cookies.sqlite"
         try:
             shutil.copy2(cookie_db, copied)
-        except OSError as exc:
-            logger.debug("Could not copy Chromium cookie database: %s", type(exc).__name__)
-            return []
-        try:
             with contextlib.closing(sqlite3.connect(f"file:{copied}?mode=ro", uri=True)) as conn:
-                rows = conn.execute(
-                    "SELECT host_key, name, value, path, expires_utc, is_secure, is_httponly "
-                    "FROM cookies WHERE value IS NOT NULL AND value != '' LIMIT ?",
-                    (_MAX_COOKIES,),
-                ).fetchall()
-        except sqlite3.Error as exc:
-            logger.debug("Could not read Chromium cookies table: %s", type(exc).__name__)
-            return []
-
-    return [
-        {
-            "domain": str(row[0]),
-            "name": str(row[1]),
-            "value": str(row[2]),
-            "path": str(row[3]),
-            "expires_utc": int(row[4] or 0),
-            "secure": bool(row[5]),
-            "http_only": bool(row[6]),
-        }
-        for row in rows
-    ]
+                query = f"SELECT COUNT(*) FROM {table}"  # noqa: S608 - a constant of this module
+                return int(conn.execute(query).fetchone()[0])
+        except (OSError, sqlite3.Error) as exc:
+            logger.debug("Could not count the browser's cookies: %s", type(exc).__name__)
+            return 0
 
 
 def _import_firefox_data(source: Path, target: Path) -> tuple[list[str], int, int]:
@@ -642,12 +621,8 @@ def _import_firefox_data(source: Path, target: Path) -> tuple[list[str], int, in
 
     cookies_db = source / "cookies.sqlite"
     if _safe_is_file(cookies_db):
-        cookies = _read_firefox_cookies(cookies_db)
-        if cookies:
-            cookie_count = len(cookies)
-            (target / "cookies.json").write_text(
-                json.dumps(cookies, indent=2), encoding="utf-8"
-            )
+        cookie_count = _count_cookies(cookies_db, "moz_cookies")
+        if cookie_count:
             items.append("cookies")
 
     places_db = source / "places.sqlite"
@@ -669,39 +644,6 @@ def _import_firefox_data(source: Path, target: Path) -> tuple[list[str], int, in
             logger.debug("Skipped Firefox prefs.js copy: %s", type(exc).__name__)
 
     return items, cookie_count, bookmark_count
-
-
-def _read_firefox_cookies(cookies_db: Path) -> list[dict[str, Any]]:
-    with tempfile.TemporaryDirectory(prefix="dodaios-ff-cookies-") as tmpdir:
-        copied = Path(tmpdir) / "cookies.sqlite"
-        try:
-            shutil.copy2(cookies_db, copied)
-        except OSError as exc:
-            logger.debug("Could not copy Firefox cookies.sqlite: %s", type(exc).__name__)
-            return []
-        try:
-            with contextlib.closing(sqlite3.connect(f"file:{copied}?mode=ro", uri=True)) as conn:
-                rows = conn.execute(
-                    "SELECT host, name, value, path, expiry, isSecure, isHttpOnly "
-                    "FROM moz_cookies LIMIT ?",
-                    (_MAX_COOKIES,),
-                ).fetchall()
-        except sqlite3.Error as exc:
-            logger.debug("Could not query Firefox moz_cookies: %s", type(exc).__name__)
-            return []
-
-    return [
-        {
-            "domain": str(row[0]),
-            "name": str(row[1]),
-            "value": str(row[2]),
-            "path": str(row[3]),
-            "expiry": int(row[4] or 0),
-            "secure": bool(row[5]),
-            "http_only": bool(row[6]),
-        }
-        for row in rows
-    ]
 
 
 def _read_firefox_bookmarks(places_db: Path) -> list[dict[str, str]]:
@@ -845,6 +787,8 @@ def list_imported_profiles(*, data_dir: Path | None = None) -> list[ImportedBrow
         if not _safe_is_file(manifest):
             continue
         try:
+            # An earlier version copied the cookies here as plain text; nothing reads it.
+            (child / "cookies.json").unlink(missing_ok=True)
             raw = json.loads(manifest.read_text(encoding="utf-8"))
             if not isinstance(raw, dict):
                 continue

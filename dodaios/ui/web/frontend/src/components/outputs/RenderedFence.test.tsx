@@ -7,6 +7,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
+const openExternalUrl = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/openExternal", () => ({ openExternalUrl }));
+
+import { FRAMED_LINK_MESSAGE } from "@/hooks/useFramedPageLinks";
 import { useIdeBrowserLinkStore } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { MarkdownProse } from "@/components/outputs/MarkdownProse";
 import {
@@ -216,6 +220,60 @@ describe("MarkdownProse fences", () => {
     report(frame.contentWindow, 90_000);
     expect(frame.style.height).toBe("640px");
   });
+
+  /** The visual's own script, run on this page: `told` is what it tells the window around it. */
+  function visualScriptOnThisPage() {
+    render(<MarkdownProse slug="r" path="r.md" files={[]} text={"```html\n<b>bold</b>\n```\n"} />);
+    const frame = screen.getByTestId("inline-html-frame") as HTMLIFrameElement;
+    const script = /<script nonce="[^"]+">([^<]+)/.exec(frame.getAttribute("srcdoc") ?? "")?.[1] ?? "";
+    const told: { type: string; href?: string }[] = [];
+    new Function("parent", script)({ postMessage: (message: { type: string }) => told.push(message) });
+    return { frame, told };
+  }
+
+  it("opens a web link the reader clicks in the visual outside its frame", async () => {
+    const { frame, told } = visualScriptOnThisPage();
+    const body = document.body.appendChild(document.createElement("div"));
+    body.innerHTML =
+      '<a href="#jump">x</a><a href="https://example.test/source">x</a><a href="//example.test/scheme">x</a>' +
+      '<svg><a xlink:href="https://example.test/svg"><path /></a></svg><p></p>' +
+      '<a href="https://example.test/card" onclick="event.stopPropagation()">x</a>' +
+      '<a href="https://example.test/no" onclick="return false">x</a><a href="mailto:anna@example.org">x</a>';
+    const shadow = body.querySelector("p")!.attachShadow({ mode: "open" });
+    shadow.innerHTML = '<a href="https://example.test/shadow"><b>x</b></a>';
+    const links = [...body.querySelectorAll("a, path"), shadow.querySelector("b")!].filter((n) => !n.querySelector("path"));
+    const targets = () => links.map((link) => link.closest("a")!.getAttribute("target"));
+    for (const link of links) fireEvent.click(link);
+    // A frame without `allow-popups` opens nothing there, so the visual stays.
+    expect(targets()).toEqual([null, ...links.slice(1).map(() => "_blank")]);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(targets()).toEqual(links.map(() => null));
+    body.remove();
+    const asked = told.filter((message) => message.type === FRAMED_LINK_MESSAGE);
+    expect(asked.map((message) => message.href)).toEqual([
+      "https://example.test/source", "http://example.test/scheme", "https://example.test/svg",
+      "https://example.test/card", "https://example.test/shadow",
+    ]);
+
+    window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: asked[0] }));
+    expect(openExternalUrl.mock.calls).toEqual([["https://example.test/source"]]);
+  });
+
+  it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }])(
+    "keeps the browser from opening a second tab for a click with %o",
+    async (keys) => {
+      const { told } = visualScriptOnThisPage();
+      const body = document.body.appendChild(document.createElement("div"));
+      body.innerHTML = '<a href="https://example.test/source">x</a><a href="https://example.test/no">x</a>';
+      const [link, cancelled] = body.querySelectorAll("a");
+      cancelled.addEventListener("click", (event) => event.preventDefault());
+      expect([link, cancelled].map((each) => fireEvent.click(each, keys))).toEqual([false, false]);
+      await new Promise((resolve) => setTimeout(resolve));
+      body.remove();
+      const asked = told.filter((message) => message.type === FRAMED_LINK_MESSAGE);
+      expect(asked.map((message) => message.href)).toEqual(["https://example.test/source"]);
+    },
+  );
 
   it("shows the markup behind the Source switch and comes back to Rendered", () => {
     render(

@@ -89,7 +89,7 @@ The `ahead` steps are worked through by a quiet lead routine, one per ritual, ta
   the `ahead` steps changed. A failed day is tried once more after ten minutes.
 - **Only looking.** The run's chat is in the `ask` mode and every approval card is refused, like
   a standing task on the `watch` level. What the run reads on the web cannot make it change
-  anything. It has no shell; for pull requests it uses
+  anything: a call that is not a look is refused, one that could be taken back included. It has no shell; for pull requests it uses
   `GET /api/agentic-ide/git/github/pull-requests`.
 - **Kept back.** The answer has two parts, one made for the ear and one written. Both are
   stored on the ritual's row of the day (`rituals.db`, table `ritual_days`). Nothing reaches
@@ -105,7 +105,7 @@ The `ahead` steps are worked through by a quiet lead routine, one per ritual, ta
 
 - The owner, in the assistant's panel (Library tab), or by asking the assistant.
 - The assistant has `ritual-list`, `ritual-create`, `ritual-update`, `ritual-remove` and
-  `ritual-run`. Through the raw routes it asks first.
+  `ritual-run`. Through the raw routes it asks first, except in Bypass.
 - Out of a run nobody watches (a routine's own chat) a ritual can only be written switched
   off, and none can be changed, removed or started: its steps later run with the owner's
   standing.

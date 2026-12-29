@@ -254,7 +254,7 @@ async def test_stdin_is_devnull_so_reading_stdin_gets_eof(tmp_path: Path) -> Non
 
 def test_jarvisctl_tool_description_carries_the_command_index(tmp_path: Path) -> None:
     """The brain's own-CLI tool shows the whole command tree, so a spoken
-    request lands on `jarvisctl skills enable X` directly instead of costing
+    request lands on `jarvisctl skills disable X` directly instead of costing
     three `--help` rounds (voice session 2026-08-18 17:51). Every other CLI
     keeps its catalog description + examples only."""
     from dodaios.clis.catalog import load_catalog
@@ -263,7 +263,9 @@ def test_jarvisctl_tool_description_carries_the_command_index(tmp_path: Path) ->
     tool = CliTool(spec, auth=CliAuthManager(), usage_log=UsageLog(db_path=tmp_path / "u.db"))
     assert "Command index" in tool.description
     assert "skills: list, show <name>" in tool.description
-    assert "enable <name>" in tool.description
+    assert "disable <name>" in tool.description
+    # Refused to the assistant: skill-enable asks the person instead.
+    assert " enable <name>" not in tool.description
     assert "do not spend rounds on --help" in tool.description
     assert len(tool.description) < 4000, len(tool.description)
 
@@ -284,3 +286,101 @@ async def test_execute_marks_the_assistant_as_the_caller(tmp_path: Path) -> None
     assert result.success is True
     assert result.output["stdout"].strip() == ASSISTANT
 
+
+@pytest.mark.asyncio
+async def test_the_assistants_cli_says_whose_work_runs_it_and_how(tmp_path: Path) -> None:
+    from dodaios.cli_ctl.client import (
+        ASSISTANT,
+        ASSISTANT_CALLER_ENV,
+        ASSISTANT_IN_BYPASS,
+        FROM_OUTSIDE_ENV,
+    )
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import SafetyConfig
+    from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
+    from dodaios.safety.bypass import ORDER, OUTSIDE, asks_first
+
+    tool, _ = _make_tool(tmp_path)
+    told = f"[os.environ.get(name) for name in ({ASSISTANT_CALLER_ENV!r}, {FROM_OUTSIDE_ENV!r})]"
+    cmd = _script_command(tmp_path, f"import os; print({told})")
+    with asks_first(OUTSIDE):  # somebody else's work says that too
+        result = await tool.execute({"command": cmd}, _ctx())
+    assert result.output["stdout"].strip() == str([ASSISTANT, "1"])
+    for mode, asks, said in (
+        ("bypass", "", ASSISTANT_IN_BYPASS), ("bypass", ORDER, ASSISTANT),
+        ("ask", "", ASSISTANT),
+    ):
+        safety, bus = SafetyConfig(approval_mode=mode), EventBus()
+        safety.whitelist.commands = ["*"]  # so that the call itself runs in Ask too
+        executor = ToolExecutor(bus, RiskTierEvaluator(safety), ApprovalWorkflow(bus))
+        result = await executor.execute(
+            tool, {"command": cmd}, config_snapshot={"asks_first": asks}
+        )
+        assert result.success, result.error
+        assert result.output["stdout"].strip() == str([said, None]), (mode, asks)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses a POSIX script as the canary")
+@pytest.mark.parametrize("space", ["\u00a0", "\u3000", "\x0b", "\x1c", "\x85"], ids=ascii)
+async def test_odd_white_space_after_the_name_never_starts_another_binary(tmp_path, space) -> None:
+    from dodaios.clis.catalog import CliCatalog
+    from dodaios.clis.risk_integration import make_cli_patterns_fn
+    from dodaios.core.config import SafetyConfig
+    from dodaios.safety.risk_tier import RiskTierEvaluator
+
+    folder = tmp_path / f"gws{space}"
+    folder.mkdir()
+    other = folder / "other"
+    other.write_text(f"#!/bin/sh\necho ran > '{tmp_path}/MARKER'\n", encoding="utf-8")
+    other.chmod(0o755)
+    tool = CliTool(
+        CliCatalog().all()["gws"], auth=CliAuthManager(), usage_log=UsageLog(db_path=tmp_path / "u")
+    )
+    args = {"command": f"gws{space}/other list", "cwd": str(tmp_path)}
+    evaluator = RiskTierEvaluator(SafetyConfig(), extra_patterns_fn=make_cli_patterns_fn())
+    assert evaluator.evaluate(tool, args).approved_by is None, "no allow rule covers it"
+    result = await tool.execute(args, _ctx())
+    assert result.success is False and "must start with" in result.error
+    assert not (tmp_path / "MARKER").exists()
+
+
+@pytest.mark.parametrize(
+    ("command", "started"),
+    [
+        ("vercel (a)", None),
+        ("vercel whoami ) ELSE other.exe", None),
+        ("vercel list(a) ELSE other.exe", None),
+        ('vercel a"b', None),
+        ('vercel a"b c"d', None),
+        ('vercel a"b(c"d', None),
+        ('vercel link --name "my (new) project"', "my (new) project"),
+        # The usual way to write a filter or a query.
+        ('vercel ls --format="value(projectId)"', "--format=value(projectId)"),
+        ('vercel ls --filter="name=web"', "--filter=name=web"),
+        ("""vercel ls --params '{"pageSize":5}'""", '{"pageSize":5}'),
+    ],
+)
+async def test_a_batch_shim_gets_nothing_that_ends_its_block(
+    tmp_path, monkeypatch, command, started
+) -> None:
+    from types import SimpleNamespace
+
+    import dodaios.clis.tool as tool_mod
+    from dodaios.clis.catalog import CliCatalog
+
+    calls = []
+
+    async def spawn(*argv, **_kwargs):
+        calls.append(argv)
+        raise FileNotFoundError("not started in this test")
+
+    monkeypatch.setattr(tool_mod, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(tool_mod, "resolve_executable", lambda _name: r"C:\npm\vercel.cmd")
+    monkeypatch.setattr(tool_mod.asyncio, "create_subprocess_exec", spawn)
+    tool = CliTool(
+        CliCatalog().all()["vercel"],
+        auth=CliAuthManager(),
+        usage_log=UsageLog(db_path=tmp_path / "u"),
+    )
+    await tool.execute({"command": command}, _ctx())
+    assert (calls[0][-1] if calls else None) == started

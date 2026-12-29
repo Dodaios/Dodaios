@@ -25,6 +25,7 @@ from loguru import logger
 
 from dodaios.core.instance import current_instance
 from dodaios.core.paths import user_data_dir
+from dodaios.core.secret_files import holds_own_secret
 
 from .file_editing import EditError, _resolve_entry
 
@@ -101,7 +102,7 @@ def keep(root: str | os.PathLike[str], path: str) -> str | None:
     relative, target = _resolve_entry(root, path)
     if not (target.is_symlink() or target.exists()):
         raise EditError("That file or folder no longer exists.")
-    if not _small_enough(target):
+    if not _small_enough(target) or holds_own_secret(target):  # no second copy of a key
         return None
     store = _store_root()
     token = secrets.token_hex(12)

@@ -22,8 +22,8 @@ event has none of them and the card falls back to the tool name and summary.
 ``caution``  ``""`` or one of :data:`CAUTIONS`: an action that cannot be undone,
              one that changes security settings, or one that sends data out of
              the chat.
-``detail``   the exact command or request for the card's disclosure, with
-             every secret masked. The raw ``input`` stays as it always was.
+``detail``   the exact command or request for the card's disclosure: whole, with
+             keys, held values and credential fields masked (``redact_request``).
 ``rule``     what "Always allow" saves (:func:`rule_offer`), or ``None`` when
              the card offers no "Always allow" at all (a plan). ``rule.narrow``
              lists the narrower chat rules this call allows (:func:`narrow_options`):
@@ -40,6 +40,9 @@ event has none of them and the card falls back to the tool name and summary.
 ``checks``   the outbound check's findings (``dodaios.trust.outbound``), each
              ``{code, severity, detail}``, read out as cautions.
 
+``because``  why Dodaios itself asks, where no hard limit says it: ``{code, name?}`` of
+             :data:`REASONS`, which the card words in the person's language.
+
 ``where`` and ``why`` are shortened the same way.
 """
 
@@ -49,12 +52,13 @@ import json
 import logging
 import os
 import re
+import shlex
 from pathlib import Path
 from typing import Any, Final
 from urllib.parse import urlparse
 
 from dodaios.core.mcp_names import OPEN_AGENTS_TOOL, own_cli_tool, split_cli_tool_name
-from dodaios.core.redact import redact_secrets
+from dodaios.core.redact import cap_text, redact_request
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +73,15 @@ SOURCE_KINDS: Final[tuple[str, ...]] = (
     "tool",
 )
 CAUTIONS: Final[tuple[str, ...]] = ("irreversible", "security", "data_leaves")
+
+#: The findings of ``safety.action_policy`` that no hard limit names and no "Always allow"
+#: covers, and an order to a terminal in Bypass (``name``), which one does.
+REASONS: Final[tuple[str, ...]] = (
+    "safety_records",
+    "app_control",
+    "disk_access",
+    "terminal_in_bypass",
+)
 
 #: How a card answers "Always allow" in this chat when no agent rule applies.
 #: ``tool``: this tool stops asking in this chat. ``all``: the chat stops asking
@@ -193,7 +206,7 @@ def _describe(
         "caution": caution_of(kind, command, verb),
         "detail": "" if kind == "plan" else request_detail(args, command),
         "rule": None if kind == "plan" else rule,
-        "brief": display_paths(redact_secrets(summary or ""), cwd)[:_LINE_CHARS],
+        "brief": display_paths(redact_request(summary or ""), cwd)[:_LINE_CHARS],
     }
     if kind == "files" and _creates_files(args, cwd):
         # "Create this file?", not "Change this file?", for a file not there yet.
@@ -210,29 +223,48 @@ def _describe(
     trust = before_execute(name, args)
     if trust.hard_limit:
         fields["hard_limit"] = trust.hard_limit
+    elif because := _because(own_cli_tool(name) or name, args, cwd):
+        fields["because"] = because
     if trust.findings:
         fields["checks"] = [f.to_dict() for f in trust.findings]
     return fields
 
 
-def opened_agents(name: str, args: Any) -> str:
-    """Who a call would open and for what ("Gemini: Tests for the parser"), else ``""``.
+def _because(tool: str, args: dict[str, Any], cwd: str) -> dict[str, str] | None:
+    """The one of :data:`REASONS` this call asks for."""
+    from dodaios.agentic_ide.pane_launch import asked_about
+    from dodaios.safety.action_policy import tool_call_risk
 
-    The person approves an agent and its task, not the name of a tool.
+    try:
+        finding = tool_call_risk(tool, args, cwd)
+        if finding is not None and finding.category in REASONS:
+            return {"code": finding.category}
+        names = asked_about(tool, args)
+    except (OSError, ValueError) as exc:  # a name no file can have: the card still shows it
+        log.debug("approval card: no reason found for %s: %s", tool, type(exc).__name__)
+        return None
+    return {"code": "terminal_in_bypass", "name": ", ".join(names)} if names else None
+
+
+def opened_agents(name: str, args: Any, otherwise: str = "") -> str:
+    """Who a call would open and for what ("Gemini: Tests for the parser"), else ``otherwise``.
+
+    The person approves an agent and its task, not the name of a tool. Keys are masked before
+    the task is cut: half a key has no format left to know it by.
     """
     agents = args.get("agents") if isinstance(args, dict) else None
     if not name.endswith(OPEN_AGENTS_TOOL) or not isinstance(agents, list):
-        return ""
+        return otherwise
     rows = []
     for entry in agents:
         if not isinstance(entry, dict):
             continue
-        said = {key: " ".join(str(value or "").split()) for key, value in entry.items()}
+        said = {k: " ".join(str(v or "").split()) for k, v in redact_request(entry).items()}
         task = (said.get("title") or said.get("prompt") or "")[:120]
         who = " ".join(filter(None, (said.get("agent"), said.get("model"), said.get("effort"))))
         where = f" ({said['folder']})" if said.get("folder") else ""
         rows.append((f"{who}: {task}" if who else task) + where)
-    return "; ".join(rows)
+    return "; ".join(rows) or otherwise
 
 
 def _creates_files(args: dict[str, Any], cwd: str) -> bool:
@@ -241,9 +273,10 @@ def _creates_files(args: dict[str, Any], cwd: str) -> bool:
     if not paths:
         return False
     try:
-        return not any(os.path.lexists(_absolute(path, cwd)) for path in paths)
+        return not any(os.path.lexists(resolved_path(path, cwd)) for path in paths)
     except (OSError, ValueError) as exc:
-        log.debug("approval card: could not check whether %s exist: %s", paths, exc)
+        # Neither the paths nor the error's text, which repeats them: both come from the call.
+        log.debug("approval card: could not check whether the files exist: %s", type(exc).__name__)
         return False
 
 
@@ -310,6 +343,13 @@ _PATH_KEYS: Final[tuple[str, ...]] = (
     "to_path",
     "new_path",
     "output_path",
+    "destination_path",
+    "dest_path",
+    "source",
+    "src",
+    "from_path",
+    "old_path",
+    "source_path",
 )
 _NARROW_COMMAND_CHARS: Final[int] = 400
 
@@ -327,19 +367,18 @@ def _call_paths(args: dict[str, Any]) -> list[str]:
     ]
 
 
-def _absolute(path: str, cwd: str) -> str:
-    raw = Path(path)
-    if not raw.is_absolute() and cwd:
-        raw = Path(cwd) / raw
-    return os.path.normpath(str(raw))
+def resolved_path(path: str, cwd: str = "") -> str:
+    """Where a file tool ends up for ``path``: ``~`` and links first, then ``..``.
 
-
-def _resolve_for_match(path: str) -> str:
-    """Resolve symlinks on native absolute paths without prepending cwd to foreign-OS paths."""
-    normalized = os.path.normpath(path)
-    if os.path.isabs(normalized):
-        return os.path.realpath(normalized)
-    return normalized
+    The order is the tool's own (``tools.resolve_path``). Folding ``link/..``
+    before the link is followed names another folder. A path of another
+    operating system is only tidied.
+    """
+    raw = os.path.join(cwd, os.path.expanduser(path))  # Windows: ``/x`` is on the drive of ``cwd``
+    try:
+        return os.path.realpath(raw) if os.path.isabs(raw) else os.path.normpath(raw)
+    except ValueError:  # a name no file can have (a NUL byte): the card still shows it
+        return os.path.normpath(raw)
 
 
 def _holds_home(folder: str, home: str | None = None) -> bool:
@@ -350,7 +389,7 @@ def _holds_home(folder: str, home: str | None = None) -> bool:
         return False
     root = os.path.normcase(os.path.normpath(folder))
     try:
-        return os.path.commonpath([root, os.path.normcase(os.path.normpath(home_dir))]) == root
+        return os.path.commonpath([root, os.path.normcase(resolved_path(home_dir))]) == root
     except ValueError:  # another drive
         return False
 
@@ -363,22 +402,88 @@ def narrow_options(
     ``folder``: this tool, for files inside the folder of the path it touches
     (never the home folder itself or one above it).
     ``command``: this exact command, nothing else. ``value`` is what a later
-    call is matched against; ``label`` is how the card shows it.
+    call is matched against; ``label`` is how the card shows it. A folder is
+    kept as the place it is now: a link put in its way later is another folder.
     """
     out: list[dict[str, str]] = []
     if kind == "files":
         paths = _call_paths(args)
         if paths:
-            folder = os.path.dirname(_absolute(paths[0], cwd))
+            folder = os.path.dirname(resolved_path(paths[0], cwd))
             if folder and folder != os.path.dirname(folder) and not _holds_home(folder, home):
-                shown = display_paths(folder, cwd, home)
+                shown = display_paths(folder, resolved_path(cwd) if cwd else "", home)
                 out.append({"kind": "folder", "value": folder, "label": shown[:_LINE_CHARS]})
     elif kind == "terminal":
-        command = " ".join(_command_text(args).split())
-        if command and len(command) <= _NARROW_COMMAND_CHARS:
-            label = display_paths(redact_secrets(command), cwd)[:_LINE_CHARS]
+        command = exact_command(args, cwd)
+        # A masked command (the stored event of an answered card) matches no later call.
+        if command and len(command) <= _NARROW_COMMAND_CHARS and "<redacted:" not in command:
+            label = display_paths(redact_request(command), cwd)[:_LINE_CHARS]
             out.append({"kind": "command", "value": command, "label": label})
     return out
+
+
+#: Arguments that make a shell call run somewhere else than the chat's folder.
+_FOLDER_KEYS: Final[tuple[str, ...]] = ("cwd", "workdir", "working_dir", "working_directory")
+#: Arguments that change nothing about what a shell call does. Any other one
+#: (an environment, no sandbox, another host) makes it more than its command.
+_PLAIN_SHELL_KEYS: Final[frozenset[str]] = frozenset(
+    {"command", "cmd", "expect", "timeout", "timeout_s", "timeout_ms"}
+    | {"description", "reason", "justification", "explanation"}  # said on the card (``_why``)
+    | {"background", "run_in_background", "yieldMs", "pty", *_FOLDER_KEYS}
+)
+#: Switches that say nothing while they are off. Any other one that is off may
+#: be a protection the call goes without ("sandbox": false).
+_PLAIN_WHEN_OFF: Final[frozenset[str]] = frozenset(
+    {"dangerouslyDisableSandbox", "elevated", "with_escalated_permissions"}
+    | {"is_background", "notify_on_complete", "tty", "login"}
+)
+
+
+def folder_of(args: dict[str, Any], cwd: str) -> Any:
+    """The folder a shell call runs in."""
+    return next((args[key] for key in _FOLDER_KEYS if args.get(key)), cwd)
+
+
+def more_than_the_command(args: dict[str, Any]) -> dict[str, Any]:
+    """What a shell call sets besides its command, folder and time limit."""
+    return {
+        key: value
+        for key, value in args.items()
+        if (value or (value is False and key not in _PLAIN_WHEN_OFF))
+        and key not in _PLAIN_SHELL_KEYS
+        and (key, value) != ("action", "run")  # how ``society_sandbox`` is told to run it
+    }
+
+
+def exact_command(args: dict[str, Any], cwd: str = "") -> str:
+    """The command a narrow rule stands for, or "" when the call is more than that.
+
+    One that runs in another folder than ``cwd`` says so (``cd /work/web && npm test``).
+    """
+    if more_than_the_command(args):
+        return ""
+    folders = [args[key] for key in _FOLDER_KEYS if args.get(key)]
+    if len(folders) > 1 or not all(isinstance(folder, str) for folder in folders):
+        return ""
+    raw = args.get("command") if "command" in args else args.get("cmd")
+    text = shlex.join(str(part) for part in raw) if isinstance(raw, list) else _command_text(args)
+    command = _one_blank_between_words(text.strip())
+    folder = resolved_path(folders[0], cwd) if folders else ""
+    if not command or not folder or (cwd and _same_folder(folder, resolved_path(cwd))):
+        return command
+    return f"cd {shlex.quote(folder)} && {command}"
+
+
+def _one_blank_between_words(command: str) -> str:
+    """Runs of blanks between words read as one; inside quotes they are the argument.
+
+    Where it is not plain what is quoted, the text counts as it is.
+    """
+    parts = re.split(r"('[^']*'|\"[^\"]*\")", command)
+    if re.search(r"[\\\n\r`{]", command) or re.search("['\"]", "".join(parts[::2])):
+        return command
+    parts[::2] = [re.sub(r"[ \t]+", " ", part) for part in parts[::2]]
+    return "".join(parts)
 
 
 def narrow_tool(name: str) -> str:
@@ -394,14 +499,16 @@ def narrow_matches(rule: dict[str, str], name: str, args: dict[str, Any], cwd: s
     if not value:
         return False
     if rule.get("kind") == "command":
-        return " ".join(_command_text(args).split()) == value
+        return exact_command(args, cwd) == value
     if rule.get("kind") == "folder":
         paths = _call_paths(args)
         if not paths:
             return False
-        root = os.path.normcase(_resolve_for_match(value))
+        # The rule names the folder as it was when it was saved: not resolved
+        # again, or it would follow a link that replaced the folder since.
+        root = os.path.normcase(os.path.normpath(value))
         for path in paths:
-            full = os.path.normcase(_resolve_for_match(_absolute(path, cwd)))
+            full = os.path.normcase(resolved_path(path, cwd))
             try:
                 if os.path.commonpath([root, full]) != root:
                     return False
@@ -506,7 +613,7 @@ def caution_of(kind: str, command: str, verb: str) -> str:
 
 def _where(kind: str, args: dict[str, Any], cwd: str) -> str:
     if kind in ("terminal", "files"):
-        folder = args.get("cwd") or args.get("workdir") or cwd
+        folder = folder_of(args, cwd)
         return str(folder)[:_LINE_CHARS] if isinstance(folder, str) else ""
     if kind == "browser":
         url = args.get("url") or args.get("href")
@@ -521,14 +628,14 @@ def _why(args: dict[str, Any]) -> str:
         raw = args.get(key)
         if isinstance(raw, str) and raw.strip():
             line = " ".join(raw.split())
-            return redact_secrets(line)[:_LINE_CHARS]
+            return redact_request(line)[:_LINE_CHARS]
     return ""
 
 
 def mask_secrets(value: Any, _depth: int = 0) -> Any:
     """``value`` with every secret-named field masked, recursively."""
     if _depth > 8:
-        return _MASK
+        return redact_request(value)
     if isinstance(value, dict):
         return {
             str(k): (
@@ -539,24 +646,27 @@ def mask_secrets(value: Any, _depth: int = 0) -> Any:
             for k, v in value.items()
         }
     if isinstance(value, list):
-        return [mask_secrets(v, _depth + 1) for v in value[:200]]
-    if isinstance(value, str):
-        return redact_secrets(value)
-    return value
+        return [mask_secrets(v, _depth + 1) for v in value]
+    return redact_request(value)
 
 
 def request_detail(args: dict[str, Any], command: str = "") -> str:
-    """The exact command or request, secrets masked, for the card's disclosure."""
+    """The exact command or request, secrets masked, for the card's disclosure.
+
+    One too long for the card ends with a note of how much is missing.
+    """
     if command:
-        return redact_secrets(command)[:_DETAIL_CHARS]
+        return cap_text(redact_request(command), _DETAIL_CHARS)
     if not args:
         return ""
     masked = mask_secrets(args)
     try:
-        text = json.dumps(masked, ensure_ascii=False, indent=2, default=str)
+        text = json.dumps(
+            masked, ensure_ascii=False, indent=2, default=lambda item: redact_request(str(item))
+        )
     except (TypeError, ValueError):  # unserialisable args still show, as their plain repr
-        text = str(masked)
-    return redact_secrets(text)[:_DETAIL_CHARS]
+        text = redact_request(str(masked))
+    return cap_text(text, _DETAIL_CHARS)
 
 
 def rule_offer(
@@ -584,17 +694,21 @@ def rule_offer(
 __all__ = [
     "CAUTIONS",
     "CHAT_EFFECTS",
+    "REASONS",
     "SOURCE_KINDS",
     "action_verb",
     "app_label",
     "caution_of",
     "describe_call",
     "display_paths",
+    "exact_command",
     "mask_secrets",
     "narrow_matches",
     "narrow_options",
     "narrow_tool",
+    "opened_agents",
     "request_detail",
+    "resolved_path",
     "rule_offer",
     "source_of",
 ]

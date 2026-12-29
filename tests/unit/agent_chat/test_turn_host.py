@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -16,6 +17,8 @@ from dodaios.agent_chat.runner_cli import resume_hosted_cli_turn
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.agentic_ide import host_mode
+from dodaios.core import calling_program
+from dodaios.core.calling_program import ASSISTANT_CALLER_ENV, CHAT_SESSION_ENV
 from dodaios.terminal.pty_host_client import _handshake
 
 TOKEN = "test-token"  # noqa: S105 - a fixture value
@@ -102,6 +105,33 @@ async def test_a_cli_keeps_running_when_the_app_detaches_and_replays_to_the_next
         again.release()
         await asyncio.sleep(0.2)
         assert host._turns == {}
+        second.detach()
+    finally:
+        await _stop(host, task)
+
+
+async def test_the_app_knows_the_program_of_an_agents_turn_also_after_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What it told the program when it had the host start it (``core/calling_program.py``)."""
+    monkeypatch.setattr(calling_program, "_TOLD", {})
+    told = {ASSISTANT_CALLER_ENV: "assistant", CHAT_SESSION_ENV: "society:ada"}
+    host, task, port = await _start_host(tmp_path)
+    try:
+        first = await _client(port)
+        started = [
+            await first.spawn(
+                [sys.executable, "-c", _CHILD], cwd=str(tmp_path), env={**os.environ, **marks},
+                stdin="hello\n", keep_stdin=True, meta={"turn_id": "t", "keep_stdin": True},
+            )
+            for marks in (told, {})  # an agent's, the person's
+        ]
+        kept = calling_program._TOLD
+        assert {pid: marks for pid, (_, marks) in kept.items()} == {started[0].pid: told}
+        first.detach()
+        kept.clear()
+        second = await _client(port)
+        assert {pid: marks for pid, (_, marks) in kept.items()} == {started[0].pid: told}
         second.detach()
     finally:
         await _stop(host, task)
@@ -1285,7 +1315,7 @@ async def test_a_message_reaches_a_turn_carried_on_across_a_restart(
     steering = asyncio.Event()
     done = asyncio.Event()
 
-    async def carried_on(handle: Any, proc: Any, **_card: Any) -> str | None:
+    async def carried_on(handle: Any, proc: Any, **_approvals: Any) -> str | None:
         async def writer(text: str, images: tuple[str, ...] = ()) -> bool:
             written.append(text)
             done.set()

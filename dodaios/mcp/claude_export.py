@@ -57,6 +57,8 @@ def mcp_json_to_claude_servers(
     data_dir: str | None = None,
 ) -> dict[str, dict]:
     """Convert enabled mcp.json entries to a claude-cli ``mcpServers`` map."""
+    from dodaios.mcp.state import declare_settings  # lazy: it loads the config
+
     resolver = secret_resolver or _default_resolver
     proot = str(project_root) if project_root is not None else _default_project_root()
     ddir = str(data_dir) if data_dir is not None else _default_data_dir()
@@ -78,6 +80,7 @@ def mcp_json_to_claude_servers(
                 "args": [_tmpl(str(a)) for a in (entry.get("args") or [])],
             }
             env: dict[str, str] = {}
+            declare_settings(entry)
             for key, val in (entry.get("env") or {}).items():
                 if not isinstance(val, str):
                     continue

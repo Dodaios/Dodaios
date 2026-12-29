@@ -73,6 +73,38 @@ def test_only_pictures_inside_the_chat_folder_count(tmp_path: Path) -> None:
     assert found == [folder / ".jarvis" / "drops" / "shot.png"]
 
 
+def test_a_picture_replaced_by_a_link_after_the_check_is_not_read(tmp_path: Path) -> None:
+    folder = tmp_path / "chat"
+    folder.mkdir()
+    outside = tmp_path / "secret.png"
+    outside.write_bytes(_PNG)
+    [found] = plain_chat.image_paths(folder, _as_items([_drop(folder, "shot.png")]))
+    assert plain_chat.encoded(found) is not None
+
+    found.unlink()
+    try:
+        found.symlink_to(outside)
+    except OSError:
+        pytest.skip("this machine cannot create symlinks")
+
+    assert plain_chat.encoded(found) is None
+
+
+def test_a_sent_picture_is_marked_as_seen_in_a_folder_behind_a_link(tmp_path: Path) -> None:
+    (tmp_path / "app").mkdir()
+    folder = tmp_path / "current"
+    try:
+        folder.symlink_to(tmp_path / "app", target_is_directory=True)
+    except OSError:
+        pytest.skip("this machine cannot create symlinks")
+    attached = _as_items([_drop(folder, "shot.png")])
+    sent = tuple(map(str, plain_chat.image_paths(folder, attached)))
+
+    [seen] = service._seen_directly(str(folder), attached, sent)
+
+    assert "look at it directly" in seen.note
+
+
 def test_claude_code_gets_the_picture_as_an_image_block() -> None:
     line = plain_chat.claude_message_with_images(
         claude_stream_input("what is wrong here?"), [("image/png", "QUJD")]

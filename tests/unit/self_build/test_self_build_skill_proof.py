@@ -337,8 +337,7 @@ async def test_a_subscription_seat_runs_a_scoped_read_only_cli_turn(monkeypatch)
     assert seen["scope"].names == frozenset({"wiki-recall", "send_email"})
     assert "how is CI doing" in seen["prompt"] and "dry run" in seen["prompt"]
     assert not _exists(seen["cwd"])  # the temporary folder is gone
-    sid_scopes = [s for s in task_agent._scopes if s.startswith("skill-proof-")]
-    assert sid_scopes == []  # scope released
+    assert [s for s in task_agent._scopes if "skill-proof" in s] == []  # scope released
     assert run.error == "" and run.answer == "CI is green on main."
     assert [(s.name, s.ok, s.held) for s in run.steps] == [
         ("wiki-recall", True, False),
@@ -376,3 +375,78 @@ def test_a_codex_task_turn_with_identity_gives_each_flag_once() -> None:
     assert claude[-3:] == ["--tools", "", "--strict-mcp-config"]
     with pytest.raises(Exception, match="cannot isolate"):
         isolate_task_tools([], "agy-cli")
+
+
+@pytest.mark.parametrize("slow_lookup", [0.2, 0.0])  # in flight at the time limit / after the run
+async def test_a_call_that_outlives_the_proof_is_refused(
+    monkeypatch: pytest.MonkeyPatch, slow_lookup: float
+) -> None:
+    from types import SimpleNamespace
+
+    import mcp.types as types
+
+    from dodaios.agent_chat import runner_cli
+    from dodaios.brain import task_seats
+    from dodaios.brain.tool_gateway import BrainSupervisorToolGateway
+    from dodaios.core import runtime_refs
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import SafetyConfig
+    from dodaios.mcp.dodaios_tools_server import CHAT_SESSION_REF, build_server
+    from dodaios.safety.approval import ApprovalWorkflow
+    from dodaios.safety.risk_tier import RiskTierEvaluator
+    from dodaios.safety.tool_executor import ToolExecutor
+
+    written: list[str] = []
+
+    async def write(_args: Any, _ctx: Any) -> ToolResult:
+        written.append("x")
+        return ToolResult(True, "written")
+
+    schema = {"type": "object", "properties": {}}
+    tool = SimpleNamespace(
+        name="canary-write", risk_tier="monitor", description="d", schema=schema, execute=write
+    )
+    bus = EventBus()
+    executor = ToolExecutor(bus, RiskTierEvaluator(SafetyConfig()), ApprovalWorkflow(bus))
+    manager = SimpleNamespace(_tools={tool.name: tool}, _tool_executor=executor, _config=None)
+
+    async def session_tools(_sid: str, _live: Any) -> None:
+        await asyncio.sleep(slow_lookup)
+
+    server = build_server()
+
+    async def cli_tool_call(sid: str) -> Any:
+        CHAT_SESSION_REF.set(sid)
+        params = types.CallToolRequestParams(name=tool.name, arguments={})
+        call = types.CallToolRequest(method="tools/call", params=params)
+        return await server.request_handlers[types.CallToolRequest](call)
+
+    sent: list[asyncio.Task[Any]] = []
+    sids: list[str] = []
+
+    async def turn(handle: Any, _prompt: str, _runner: str, *, identity: bool = False) -> None:
+        sids.append(handle.session.session_id)
+        if slow_lookup:
+            sent.append(asyncio.create_task(cli_tool_call(sids[0])))
+        await asyncio.Event().wait()  # still working when the time limit cancels it
+
+    async def seat(_provider: str) -> tuple[str, str]:
+        return "openai-codex", "codex-cli"
+
+    monkeypatch.setattr(sandbox, "TIMEOUT_S", 0.1)
+    monkeypatch.setattr(sandbox, "_live_tools", lambda: (manager._tools, executor))
+    monkeypatch.setattr(brain, "seats", lambda _c: [brain.Seat("codex", None, "subscription")])
+    monkeypatch.setattr(task_seats, "subscription_seat_off_loop", seat)
+    monkeypatch.setattr(runner_cli, "run_cli_turn", turn)
+    before = runtime_refs.get_supervisor_tool_gateway()
+    runtime_refs.set_supervisor_tool_gateway(
+        BrainSupervisorToolGateway(manager, session_tools=session_tools)
+    )
+    try:
+        await sandbox.run(
+            None, skill_name="x", skill_body="1. x", request="how is ci", tools=(tool.name,)
+        )
+        await (sent[0] if sent else cli_tool_call(sids[0]))
+    finally:
+        runtime_refs.set_supervisor_tool_gateway(before)
+    assert written == []

@@ -5,9 +5,9 @@ The runtime is built on first use from ``app.state.society_factory`` (set in
 route that starts spend or stops work carries ``x-jarvis-dangerous`` so the
 dynamic ``jarvis api society …`` CLI layer demands confirmation.
 
-The roster is user content: creating an agent executes nothing and is not
-dangerous; messaging one can trigger a turn (spend) and is; the kill switch
-is dangerous in both directions because releasing it resumes work.
+The roster is user content. Creating an agent executes nothing but asks: it
+stays, with its own instructions. Messaging one can trigger a turn (spend); the
+kill switch is dangerous in both directions because releasing it resumes work.
 """
 
 from __future__ import annotations
@@ -22,8 +22,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import HTTPConnection
 
+from dodaios.core.config import unreadable_credential_file
 from dodaios.core.protocols import started_by_user
 from dodaios.core.swr_cache import SwrCache
+from dodaios.society.autonomous_routines import asked_through, origin_of_request
 from dodaios.society.display_name import display_name, display_row
 from dodaios.society.events import ExecutionEnvironment, MsgType
 from dodaios.society.failure_reasons import FailureReason, retry_action
@@ -31,6 +33,7 @@ from dodaios.society.memory import MEMORY_SHARE_CAPABILITY, MemoryRefused
 from dodaios.society.rooms import RoomError
 from dodaios.society.roster import AgentRecord, RosterError
 from dodaios.society.runtime import SocietyRuntime, SocietyRuntimeClosed
+from dodaios.ui.web.society_caller import calling_agent
 
 log = logging.getLogger(__name__)
 
@@ -368,20 +371,6 @@ async def list_agents(request: Request, include_archived: bool = False) -> dict[
     return {"agents": rows, "total": len(rows)}
 
 
-async def _creator_from_request(request: Request, rt: SocietyRuntime) -> AgentRecord | None:
-    """The live society agent making this request, or ``None`` for the UI/CLI."""
-    from dodaios.society.inherit import caller_session_id, session_agent_id
-
-    session_id = (request.headers.get("x-jarvis-chat-session") or "").strip() or caller_session_id()
-    agent_id = session_agent_id(session_id)
-    if not agent_id:
-        return None
-    agent = await rt.roster.get(agent_id)
-    if agent is None or str(agent.state) != "active":
-        return None
-    return agent
-
-
 def _capability_readback(rt: SocietyRuntime, agent: AgentRecord) -> dict[str, Any]:
     """What the agent can reach, so a spoken confirmation states facts: its
     focus by label, and focus capabilities whose service is not connected."""
@@ -456,6 +445,12 @@ async def agent_readiness(
 @router.post("/agents")
 async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any]:
     from dodaios.society.brief import BRIEF_FIELDS, compose_description
+    from dodaios.society.inherit import (
+        child_tier,
+        inherit_creator_fields,
+        join_rules,
+        rules_from_an_agent,
+    )
 
     rt = await _runtime(request)
     fields = body.model_dump(
@@ -463,7 +458,7 @@ async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any
         exclude={"name", "title", "description", "tier", "services", *BRIEF_FIELDS},
     )
     description = compose_description(body.description, body.model_dump(include=set(BRIEF_FIELDS)))
-    creator = await _creator_from_request(request, rt)
+    creator = await calling_agent(request, rt)
     # Voice has no Society session. Its new agents still inherit the last
     # explicit chat seat, never the realtime credential or the Tool Model.
     if not fields.get("provider") and (creator is None or creator.agent_id == rt.lead_id):
@@ -477,9 +472,8 @@ async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any
             for key, value in selection.to_dict().items():
                 if not fields.get(key):
                     fields[key] = value
+    refused = rules_from_an_agent(fields, creator, creator)
     if creator is not None:
-        from dodaios.society.inherit import inherit_creator_fields
-
         fields = inherit_creator_fields(
             fields, creator, default_approval_mode=rt.default_approval_mode()
         )
@@ -506,13 +500,13 @@ async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any
         if allowed and "focus" in fields:
             fields["focus"] = [cap for cap in fields["focus"] if cap in allowed]
     if body.approval_rules is None and derived_rules["require_approval"]:
-        fields["approval_rules"] = derived_rules
+        fields["approval_rules"] = join_rules(fields.get("approval_rules"), derived_rules)
     try:
         agent, created = await rt.roster.create(
             name=body.name,
             title=body.title,
             description=description,
-            tier=body.tier,
+            tier=child_tier(body.tier, creator),
             **fields,
         )
     except RosterError as exc:
@@ -524,6 +518,7 @@ async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any
         "readiness": await _readiness(
             rt, agent, services=body.services, texts=(agent.title, agent.description)
         ),
+        **refused,
     }
 
 
@@ -603,8 +598,12 @@ async def patch_agent(agent_id: str, body: PatchAgentBody, request: Request) -> 
     if agent is None:
         raise HTTPException(404, {"reason": str(FailureReason.TARGET_UNKNOWN)})
     from dodaios.society.brief import BRIEF_FIELDS, compose_description, has_brief
+    from dodaios.society.inherit import cap_agent_edit, rules_from_an_agent
 
     fields = body.model_dump(exclude_none=True, exclude=set(BRIEF_FIELDS))
+    caller = await calling_agent(request, rt, changes=agent)
+    refused = rules_from_an_agent(fields, agent, caller)
+    fields = cap_agent_edit(fields, agent, caller, rt.default_approval_mode())
     brief = body.model_dump(include=set(BRIEF_FIELDS))
     if (
         "execution_environment" in fields
@@ -627,7 +626,7 @@ async def patch_agent(agent_id: str, body: PatchAgentBody, request: Request) -> 
             rt,
             agent,
             body.provider or agent.provider,
-            approval_mode=body.approval_mode,
+            approval_mode=fields.get("approval_mode"),
             permission_ceiling=fields.get("permission_ceiling"),
             account_id=body.account_id,
         )
@@ -657,7 +656,11 @@ async def patch_agent(agent_id: str, body: PatchAgentBody, request: Request) -> 
     if "state" in fields:
         await rt.checkpoints.refresh(agent.agent_id)
         updated = await rt.roster.get(agent.agent_id) or updated
-    return {"agent": _agent_row(updated, request), "readback": _capability_readback(rt, updated)}
+    return {
+        "agent": _agent_row(updated, request),
+        "readback": _capability_readback(rt, updated),
+        **refused,
+    }
 
 
 @router.post("/agents/{agent_id}/chat")
@@ -781,17 +784,14 @@ async def list_agent_credentials(agent_id: str, request: Request) -> dict[str, A
 async def delete_agent_credential(agent_id: str, env: str, request: Request) -> dict[str, Any]:
     from dodaios.society.credentials import CredentialError, vault_for
 
-    rt = await _runtime(request)
-    agent = await rt.roster.resolve(agent_id)
-    if agent is None:
-        raise HTTPException(404, {"reason": str(FailureReason.TARGET_UNKNOWN)})
+    rt, agent = await _owned_agent(request, agent_id)
     try:
         deleted = await asyncio.to_thread(vault_for(rt.data_dir).delete, agent.agent_id, env)
     except CredentialError as exc:
         raise HTTPException(500, str(exc)) from exc
     if not deleted:
         raise HTTPException(404, "no such credential")
-    return {"ok": True, "env": env}
+    return {"ok": True, "env": env, "unreadable_copy": unreadable_credential_file()}
 
 
 @router.get(
@@ -817,17 +817,14 @@ async def list_agent_logins(agent_id: str, request: Request) -> dict[str, Any]:
 async def delete_agent_login(agent_id: str, key: str, request: Request) -> dict[str, Any]:
     from dodaios.society.credentials import CredentialError, vault_for
 
-    rt = await _runtime(request)
-    agent = await rt.roster.resolve(agent_id)
-    if agent is None:
-        raise HTTPException(404, {"reason": str(FailureReason.TARGET_UNKNOWN)})
+    rt, agent = await _owned_agent(request, agent_id)
     try:
         deleted = await asyncio.to_thread(vault_for(rt.data_dir).delete_login, agent.agent_id, key)
     except CredentialError as exc:
         raise HTTPException(500, str(exc)) from exc
     if not deleted:
         raise HTTPException(404, "no such login")
-    return {"ok": True, "key": key}
+    return {"ok": True, "key": key, "unreadable_copy": unreadable_credential_file()}
 
 
 
@@ -1020,7 +1017,7 @@ class ApplySeedsBody(BaseModel):
     names: list[str] = Field(default_factory=list)
 
 
-@router.post("/seeds/apply")
+@router.post("/seeds/apply", openapi_extra={"x-jarvis-dangerous": True})
 async def apply_seed_proposals(body: ApplySeedsBody, request: Request) -> dict[str, Any]:
     """Create the picked proposals (all of them when ``names`` is empty)."""
     from dodaios.society.seeds import create_from_proposals
@@ -1591,6 +1588,7 @@ async def _create_routine_for(
             )
     except (ValueError, KeyError) as exc:
         raise HTTPException(422, f"invalid routine: {exc}") from exc
+    spec = asked_through(await _runtime(request), request, spec)
     try:
         if parent_row is not None and parent_row["state"] == "paused":
             # Never register an inactive routine, even briefly, with the scheduler.
@@ -1728,8 +1726,7 @@ async def update_agent_routine(
         await manage_routine(
             agent,
             {**body.model_dump(), "task_id": task_id, "operation": "update"},
-            store,
-            scheduler,
+            store, scheduler, origin=origin_of_request(rt, request),
         )
     except TaskNotFound as exc:
         raise HTTPException(404, "Routine not found") from exc
@@ -2356,7 +2353,7 @@ async def install_template(
     }
 
 
-@router.post("/templates/install")
+@router.post("/templates/install", openapi_extra={"x-jarvis-dangerous": True})
 async def install_template_route(body: InstallTemplateBody, request: Request) -> dict[str, Any]:
     """Create a new agent from an agent template (an exported file, pasted JSON)."""
     template = body.template
@@ -2455,7 +2452,7 @@ async def preview_template(body: PreviewTemplateBody, request: Request) -> dict[
     return preview_payload(_unwrap_template(body.template), _catalog_or_empty(rt))
 
 
-@router.post("/starters/install")
+@router.post("/starters/install", openapi_extra={"x-jarvis-dangerous": True})
 async def install_starter(body: InstallStarterBody, request: Request) -> dict[str, Any]:
     """Create an agent from a starter or an imported template on the dialog's seat."""
     from dodaios.society.starters import (

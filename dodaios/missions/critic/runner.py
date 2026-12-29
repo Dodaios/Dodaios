@@ -160,6 +160,10 @@ _RE_DISPATCH_RESULT = re.compile(r'"dispatch-result"[^}]*?"tool"\s*:\s*"([^"]+)"
 #    Claude tool_use shape) and discarded three 12-minute iterations.
 #    ``agent_message`` / ``reasoning`` / ``collab_tool_call`` deliberately do
 #    NOT count: prose and sub-agent orchestration prove no side-effect.
+_CLAUDE_DENIED_TOOLS: Final[str] = (
+    "Write,Edit,MultiEdit,NotebookEdit,Bash,PowerShell,EnterWorktree,Skill,SlashCommand,"
+    "Workflow,CronCreate,Task,Agent"
+)
 _RE_CODEX_ACTION_ITEM = re.compile(
     r'"type"\s*:\s*"item\.(?:started|completed)"[^\n]*?'
     r'"type"\s*:\s*"(command_execution|file_change|mcp_tool_call|web_search)"'
@@ -1855,11 +1859,9 @@ class CriticRunner:
         notice the CLI printed instead of a review.
 
         Mirrors ``ClaudeDirectWorker`` semantics minus the writes:
-          * ``--permission-mode plan`` — Critic is read-only by design.
+          * Only read tools: the critic changes nothing and runs nothing.
           * ``--add-dir <worktree>`` so claude can still read files the
-            worker touched if the prompt asks it to verify (useful when
-            the diff includes new file paths whose content is referenced
-            in the verdict).
+            worker touched if the prompt asks it to verify.
           * No ``--output-format stream-json``: the prompt asks for a
             single JSON object as the entire output, ``--print`` writes
             that text verbatim to stdout. Simpler parse path than the
@@ -1879,9 +1881,11 @@ class CriticRunner:
         )
 
         argv_prefix = _resolve_claude_argv_prefix()
-        safe_mode = await asyncio.to_thread(
-            claude_cli_supports_safe_mode, argv_prefix
-        )
+        # Asked twice: a probe that ran out of time is not remembered, and without safe
+        # mode the review runs with whatever the reviewed folder's settings start.
+        safe_mode = any([
+            await asyncio.to_thread(claude_cli_supports_safe_mode, argv_prefix) for _ in range(2)
+        ])
         cmd: list[str] = [
             *argv_prefix,
             *(["--safe-mode"] if safe_mode else []),
@@ -1893,18 +1897,14 @@ class CriticRunner:
             # — which failed every critic with CriticSchemaInvalid and made
             # missions show "error" in the Outputs view even when the worker
             # had written the file correctly (live repro mission_019e5960).
-            # bypassPermissions (same as the worker) makes claude answer the
-            # prompt directly. The critic is read-only by intent: the diff is
-            # in the prompt and the prompt never asks for a write — and since
-            # 2026-07-25 that intent is ENFORCED: the write/shell tools are
-            # disallowed outright, while Read/Glob/Grep stay available for the
-            # ground-truth verification the recovery parser narrates. A
-            # denylist is drift-safe here (an unknown name in the list is
-            # inert, unlike an allowlist that could silence a renamed read
-            # tool).
+            # bypassPermissions (same as the worker) answers the prompt directly.
+            # Read-only is ENFORCED: only Read/Glob/Grep stay, for the ground-
+            # truth checks. A CLI with safe mode also knows --tools and gets just
+            # those; an older one needs the list (an unknown name in it is inert).
             "--permission-mode", "bypassPermissions",
-            "--disallowedTools", "Write,Edit,MultiEdit,NotebookEdit,Bash",
-            "--add-dir", str(worktree),
+            *(["--tools", "Read,Glob,Grep"] if safe_mode else []),
+            "--disallowedTools", _CLAUDE_DENIED_TOOLS,
+            "--strict-mcp-config", "--add-dir", str(worktree),
         ]
         if model:
             cmd.extend(["--model", model])
@@ -2118,9 +2118,9 @@ class CriticRunner:
                     async for delta in _stream:
                         usage = getattr(delta, "usage", None)
                         if usage and paid_gate is not None:
-                            from dodaios.missions.capacity import usage_cost_usd
+                            from dodaios.missions.capacity import with_usage
 
-                            call_usd = (call_usd or 0.0) + usage_cost_usd(model or "", usage)
+                            call_usd = with_usage(call_usd, model or "", usage)
                         chunk = getattr(delta, "content", None)
                         if chunk:
                             parts.append(chunk)

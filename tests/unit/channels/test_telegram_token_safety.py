@@ -325,13 +325,8 @@ async def test_a_failed_workflow_run_stores_and_logs_no_token(
 # --- httpx request log lines (INFO, full URL) -----------------------------------------
 
 
-def test_the_redacting_filter_masks_a_bot_url_in_any_log_record(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    from dodaios.core.redact import redact_logger
-
+def test_a_bot_url_is_masked_in_any_log_record(caplog: pytest.LogCaptureFixture) -> None:
     logger = logging.getLogger("jarvis.test.redact_probe")
-    redact_logger("jarvis.test.redact_probe")
     with caplog.at_level(logging.INFO, logger="jarvis.test.redact_probe"):
         logger.info(
             'HTTP Request: POST %s "HTTP/1.1 200 OK"',

@@ -52,6 +52,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
+from dodaios.core.redact import redact_bytes
 from dodaios.missions.stream_evidence import extract_stream_evidence
 
 from .capabilities import WorkerCapabilityInventory
@@ -534,9 +535,9 @@ class GeminiWorker:
 
         # Tee both streams to disk for post-mortem.
         with suppress(OSError):
-            stdout_log.write_bytes(stdout_bytes)
+            stdout_log.write_bytes(redact_bytes(stdout_bytes, labels=False))
         with suppress(OSError):
-            stderr_log.write_bytes(stderr_bytes)
+            stderr_log.write_bytes(redact_bytes(stderr_bytes))
         with suppress(OSError):
             restricted_settings.unlink(missing_ok=True)
 

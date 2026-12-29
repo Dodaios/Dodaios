@@ -45,7 +45,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
-from dodaios.core.http_guard import public_only_async
+from dodaios.core.http_guard import LOCAL_TLDS, public_only_async
 
 log = logging.getLogger(__name__)
 
@@ -114,10 +114,8 @@ MULTI_PART_TLDS: Final[frozenset[str]] = frozenset(
         "net.au net.in or.at or.jp or.kr org.au org.br org.cn org.in org.nz org.uk org.za"
     ).split()
 )
-#: Local and RFC 2606 / RFC 6761 reserved TLDs that never resolve to a public site.
-NON_PUBLIC_TLDS: Final[frozenset[str]] = frozenset(
-    "arpa example home internal invalid lan local localdomain localhost test".split()
-)
+#: Local and RFC 2606 / 6761 / 7686 / 9476 reserved TLDs that never resolve to a public site.
+NON_PUBLIC_TLDS: Final[frozenset[str]] = LOCAL_TLDS | {"arpa", "example", "invalid", "test"}
 #: The edge of the PNG kept per site; drawn at about 16 px, sharp on a Retina screen.
 ICON_SIZE = 64
 #: How long a found icon is kept before the site is asked again.
@@ -256,7 +254,9 @@ def to_png(raw: bytes) -> tuple[bytes, int]:
     """
     from PIL import Image
 
-    with Image.open(io.BytesIO(raw)) as picture:
+    from dodaios.nodes.pictures import RASTER_FORMATS
+
+    with Image.open(io.BytesIO(raw), formats=RASTER_FORMATS) as picture:
         if picture.format == "ICO":
             # An .ico holds several sizes; take the largest instead of the first.
             sizes = sorted(picture.info.get("sizes") or [], key=lambda size: size[0] * size[1])

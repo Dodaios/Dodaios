@@ -158,7 +158,8 @@ class EventsMixin(_HostBase):
             _s.log.warning("chat: earlier pictures not re-registered", exc_info=True)
 
     def _restore_field_save(self, session_id: str, spec: CredentialSpec) -> Callable | None:
-        return self._restore_credential_save(session_id, spec, self._vault_owner(session_id))
+        owner = spec.agent or self._vault_owner(session_id)
+        return self._restore_credential_save(session_id, spec, owner)
 
     @staticmethod
     def _media_key(session_id: str, payload: dict[str, Any]) -> tuple[str, ...]:
@@ -194,11 +195,7 @@ class EventsMixin(_HostBase):
         owners: dict[str, str | None] = self.__dict__.setdefault("_vault_owners", {})
         if session_id in owners:
             return owners[session_id]
-        try:
-            session = self.store.get_session(session_id)
-        except Exception:  # noqa: BLE001 - an unreadable chat is asked again next event
-            _s.log.debug("agent chat: no session for vault lookup", exc_info=True)
-            return None
+        session = self.store.get_session(session_id)
         if session is None:
             return None
         owner: str | None = None
@@ -267,11 +264,17 @@ class EventsMixin(_HostBase):
         await self._deliver(session_id, event)
         if suggestion is not None:
             await self._deliver(session_id, suggestion)
+        if event.get("kind") == "session_updated" and "permission_mode" in event["payload"]:
+            self._settle_in_bypass(session_id)
 
     async def _deliver(self, session_id: str, event: dict[str, Any]) -> None:
         # One delivery path for every runner. Normalize only finished receipts;
         # token deltas and voice-critical streaming never perform file I/O.
-        owner = await self._event_vault_owner(session_id)
+        try:
+            owner = await self._event_vault_owner(session_id)
+        except Exception:  # noqa: BLE001 — fails closed: whose secrets to mask is not known
+            _s.log.warning("agent chat: no session for vault lookup", exc_info=True)
+            owner, event = None, _s._withheld_event(event)
         if owner is not None:
             event = await _s._redact_credentials(session_id, event, owner)
         selected = self._image_event(session_id, event)
