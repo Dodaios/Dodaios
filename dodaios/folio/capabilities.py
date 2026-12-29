@@ -335,16 +335,19 @@ def _words(text: str) -> frozenset[str]:
 
 
 #: Where a sentence or a line may end: a full stop, question or exclamation mark before
-#: a space (:func:`_ends` tells whether it does), the same marks as Chinese and Japanese
-#: write them, or a line break.
-_SENTENCE_END = re.compile(r"[.!?]\s+|[\u3002\uff01\uff1f]|\n")
+#: a space, with the quotes and brackets it closes between them ('"Archive." Then'):
+#: :func:`_ends` tells whether it does; the same marks as Chinese and Japanese write them,
+#: or a line break.
+_SENTENCE_END = re.compile(r"[.!?][)\]\"'’”“»«]*\s+|[\u3002\uff01\uff1f]|\n")
 #: The word just before a stop, letters only, with stops between single letters ("e.g",
 #: "z.B", "a.m", "U.S"), and no stop just before it ("main.c" and "notes.md" end in no
 #: such word): read in the last :data:`_WORD_WINDOW` characters, so a stop costs the
 #: same however long the text before it.
 _LAST_WORD = re.compile(r"(?:^|[^\w.])((?:[^\W\d_]\.)*[^\W\d_]+)$")
-#: A number just before a word, read in the same window: the word is its unit ("3 a.m").
-_AFTER_A_NUMBER = re.compile(r"\d\s?$")
+#: A number and a space or more just before a word, read in the same window: the word is
+#: its unit ("3 a.m"). The word before a stop starts after a character that is no letter,
+#: digit or stop (:data:`_LAST_WORD`), so a number is never joined to it.
+_AFTER_A_NUMBER = re.compile(r"\d\s+$")
 #: A number just before a stop and the word before it, a space between them, read in the
 #: same window: not the end of "1,000", "1.000" or "A4".
 _RANK = re.compile(r"(?<!\w)([^\W\d_]+)\s+\d+$")
@@ -379,13 +382,14 @@ _NEEDS_A_WORD: Final[frozenset[str]] = frozenset(
     + "aprox ej p.ej ex p.ex".split()  # i18n-allow: input vocabulary
 )
 #: Function words as a sentence starts with one, written with a capital: those of
-#: :data:`_FUNCTION_WORDS` but the German forms of address, which are written so anywhere
-#: ("Sie", "Ihr", "Ihre"), and those of two letters, too short for :func:`_words`.
+#: :data:`_FUNCTION_WORDS` but the forms written so anywhere, the German forms of address
+#: ("Sie", "Ihr", "Ihre") and English "I" (never listed), and those of one and two
+#: letters, too short for :func:`_words`, per language.
 _STARTERS: Final[frozenset[str]] = (_FUNCTION_WORDS - {"sie", "ihr", "ihre"}) | frozenset(
-    "an as at be by do he if in is it my no of on or so to up we".split()
+    "a an as at be by do he if in is it my no of on or so to up we".split()
     + "am da du er es im ob um wo zu".split()  # i18n-allow: input vocabulary
-    + "al de el en la lo me mi se si su tu un ya".split()  # i18n-allow: input vocabulary
-    + "ao da do em eu na os um".split()  # i18n-allow: input vocabulary
+    + "a al de e el en la lo me mi o se si su tu u un y ya".split()  # i18n-allow: input vocabulary
+    + "a ao à da do e é em eu na o os um".split()  # i18n-allow: input vocabulary
 )
 #: The short forms of months in those languages, but those that are words a sentence
 #: ends with ("may", "set", "out", "ago", "mai"). A stop after one ends no sentence
@@ -418,8 +422,9 @@ def _ends(text: str, mark: re.Match[str], start: int) -> bool:
     """Whether ``mark`` ends the sentence that begins at ``start``.
 
     A line break and the marks of Chinese and Japanese always do. A stop, question or
-    exclamation mark before a space does unless the next word starts with a small letter
-    ("e.g. the team lead", "etc. from the trash"). For a full stop the word before it
+    exclamation mark before a space, after the quotes and brackets it closes too, does
+    unless the next word starts with a small letter ("e.g. the team lead", "etc. from the
+    trash", "a Yahoo! account"). For a full stop the word before it
     decides, read in :data:`_WORD_WINDOW` characters, and for some the word after it:
 
     - a word that never ends a sentence (:func:`_needs_a_word`): a title before a name
@@ -459,7 +464,7 @@ def _needs_a_word(letters: str) -> bool:
     lower = letters.lower()
     if lower in _TITLES:
         return letters[0].isupper() and not letters.isupper()
-    return lower in _NEEDS_A_WORD and not letters.replace(".", "").isupper()
+    return lower in _NEEDS_A_WORD and not letters.isupper()
 
 
 def _initial(text: str, mark: re.Match[str], before: str) -> bool:
@@ -475,12 +480,15 @@ def _initial(text: str, mark: re.Match[str], before: str) -> bool:
 def _starts(text: str, at: int) -> bool:
     """Whether the word at ``at`` starts a sentence: one of :data:`_STARTERS` written with
     a capital, as those languages write a function word only at the start of a sentence
-    ("Then", "The", "Dann", "Die"). Not when a digit, a hyphen or ``_`` joins it to more
-    ("In-App", "A4")."""
+    ("Then", "The", "Dann", "Die", "A teammate"). Not when a digit, a hyphen or ``_``
+    joins it to more ("In-App", "A4"), nor one letter with a stop after it: an initial
+    ("J. A. Smith")."""
     word = _NEXT_WORD.match(text, at, at + _WORD_WINDOW)
     if word is None or not word.group().istitle():
         return False
-    return word.group().lower() in _STARTERS and not _JOINED.match(text, word.end())
+    if word.group().lower() not in _STARTERS or _JOINED.match(text, word.end()):
+        return False
+    return len(word.group()) > 1 or not text.startswith(".", word.end())
 
 
 def _dates(text: str, mark: re.Match[str], start: int, month: int) -> bool:

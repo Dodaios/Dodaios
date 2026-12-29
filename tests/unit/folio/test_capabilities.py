@@ -7,7 +7,8 @@ A scripted answer stands in for the model; no model is asked.
 from __future__ import annotations
 
 import json
-import time
+import re
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -1756,10 +1757,13 @@ def test_a_stop_is_read_by_the_word_before_it_and_what_follows(text: str, senten
         # one letter or letters with stops before a word with a capital that is no
         # function word: an initial, as far as the reader can tell
         ("Plan B. Export notes to a file.", "Plan B. Export notes to a file."),
+        ("Plan B. Export notes.", "Plan B. Export notes."),
         (
             "Open an office in the U.S. Export the notes.",
             "Open an office in the U.S. Export the notes.",
         ),
+        # ... or before an initial
+        ("Use plan B. A. Smith exports notes.", "Use plan B. A. Smith exports notes."),
         # ... and before a name that starts with a function word: a sentence starts
         ("Ask J. De Souza to export notes.", "Ask J."),
         # a title at the end of a sentence: a street, a suffix, a day
@@ -1778,6 +1782,8 @@ def test_a_stop_is_read_by_the_word_before_it_and_what_follows(text: str, senten
             "Belohne jeden 1000000. Kunden mit einem Gutschein.",  # i18n-allow: input vocabulary
             "Belohne jeden 1000000.",
         ),
+        # the word a rank ranks is letters: one that starts with a digit ends it
+        ("Wechsle am 1. 100er Scheine. Dann teilen.", "Wechsle am 1."),  # i18n-allow
     ],
 )
 def test_the_readings_that_stay_wrong_are_the_documented_ones(text: str, sentence: str) -> None:
@@ -1820,6 +1826,321 @@ def test_a_job_with_a_title_a_unit_or_an_acronym_in_it_finds_its_entry(
     assert found and found[0].entry.job == "An eine Zahlung erinnern", found  # i18n-allow
 
 
+#: The word lists of the sentence reader, each language's as it stands: a test below
+#: reads a sentence that each word decides, so dropping one turns it red, and
+#: :func:`test_the_word_lists_of_the_sentence_reader_are_these` makes adding one a
+#: decision too, made in docs/folio.md as well.
+FUNCTION_WORDS = {
+    "en": (
+        "about above after again all also and any are because been before being below"
+        " between both but can could did does doing down during each every few for from"
+        " further get gets got had has have having her here hers him his how into its"
+        " itself just let lets more most not now off once one ones only other our ours out"
+        " over own same she should some such than that the their theirs them then there"
+        " these they this those through too under until upon very via was were what when"
+        " where which while who whom why will with would you your yours"
+    ).split(),
+    "de": (  # i18n-allow: input vocabulary
+        "alle allem allen aller alles als auch auf aus bei bin bis"  # i18n-allow
+        " bist dann das dass dem den der des die dir doch durch ein eine"  # i18n-allow
+        " einem einen einer eines für hat hatte habe haben ihm ihn"  # i18n-allow
+        " ihr ihre im ist jede jedem jeden jeder jedes kann können"  # i18n-allow
+        " man mit nach nicht noch nur oder sein seine sich sie sind"  # i18n-allow
+        " über um und uns unter vom von vor war was wenn wer wie wir"  # i18n-allow
+        " wird werden zum zur"  # i18n-allow
+    ).split(),
+    "es": (  # i18n-allow: input vocabulary
+        "algo con cada como cual cuando del donde el ella ellos esa ese eso esta"  # i18n-allow
+        " este esto está están las les los más mis muy nos para pero por que qué"  # i18n-allow
+        " sin sobre son sus toda todas todo todos una unas uno unos"  # i18n-allow
+    ).split(),
+    "pt": (  # i18n-allow: input vocabulary
+        "aos com como das dos ela ele eles essa esse isso esta este está estão"  # i18n-allow
+        " lhe mais mas meu minha nas não onde para pela pelo por que quando seu"  # i18n-allow
+        " seus sua suas são sem sobre toda todas todo todos uma umas uns"  # i18n-allow
+    ).split(),
+}
+#: Function words of one and two letters, which only start a sentence.
+SHORT_STARTERS = {
+    "en": "a an as at be by do he if in is it my no of on or so to up we".split(),
+    "de": "am da du er es im ob um wo zu".split(),  # i18n-allow: input vocabulary
+    "es": "a al de e el en la lo me mi o se si su tu u un y ya".split(),  # i18n-allow
+    "pt": "a ao à da do e é em eu na o os um".split(),  # i18n-allow: input vocabulary
+}
+#: The German forms of address, written with a capital anywhere.
+ADDRESS = ["sie", "ihr", "ihre"]  # i18n-allow: input vocabulary
+TITLES = "dr dra fr hr hrn mr mrs ms mx prof profa sr sra srta st".split()
+NEEDS_A_WORD = {
+    "en": "approx cf e.g esp i.e incl vs".split(),
+    "de": "bspw bzw ca d.h evtl ggf inkl nr sog vgl z.b zzgl".split(),  # i18n-allow
+    "es, pt": "aprox ej p.ej ex p.ex".split(),  # i18n-allow: input vocabulary
+}
+MONTH_SHORT = {
+    "en": "jan feb mar apr jun jul aug sep sept oct nov dec".split(),
+    "de, es, pt": "mär mrz okt dez ene abr dic fev".split(),  # i18n-allow: input vocabulary
+}
+MONTHS = (  # i18n-allow: input vocabulary
+    "januar jänner februar märz april mai juni juli august september"  # i18n-allow
+    " oktober november dezember jan feb mär mrz apr jun jul aug sep sept okt"  # i18n-allow
+    " nov dez"
+).split()
+RANK_WORDS = (  # i18n-allow: input vocabulary
+    "der die das den dem des am im vom zum zur beim ins"  # i18n-allow
+    " jede jeden jedem jeder jedes"  # i18n-allow
+).split()
+
+
+def test_the_word_lists_of_the_sentence_reader_are_these() -> None:
+    def every(lists: dict[str, list[str]]) -> frozenset[str]:
+        return frozenset(word for words in lists.values() for word in words)
+
+    assert capabilities._FUNCTION_WORDS == every(FUNCTION_WORDS)
+    assert capabilities._STARTERS == (every(FUNCTION_WORDS) - set(ADDRESS)) | every(SHORT_STARTERS)
+    assert set(ADDRESS) <= capabilities._FUNCTION_WORDS
+    assert capabilities._TITLES == frozenset(TITLES)
+    assert capabilities._NEEDS_A_WORD == every(NEEDS_A_WORD)
+    assert capabilities._MONTH_SHORT == every(MONTH_SHORT)
+    assert capabilities._MONTHS == frozenset(MONTHS)
+    assert capabilities._RANK_WORDS == frozenset(RANK_WORDS)
+
+
+def _misread(cases: list[tuple[str, str]]) -> dict[str, str]:
+    """The texts of ``cases`` whose job sentence is not the one given, and what it is."""
+    found = {text: capabilities._job_sentence(text) for text, _ in cases}
+    return {text: found[text] for text, sentence in cases if found[text] != sentence}
+
+
+def _capital(word: str) -> str:
+    return word[0].upper() + word[1:]
+
+
+@pytest.mark.parametrize("language", sorted(SHORT_STARTERS))
+def test_every_function_word_with_a_capital_starts_a_sentence(language: str) -> None:
+    """After one letter and its stop, each function word of the language with a capital
+    starts a sentence ("Plan B. Then"); in capitals it is no such word ("U.S. AM"), and
+    one letter with a stop after it is an initial ("J. A. Smith")."""
+    words = [w for w in FUNCTION_WORDS[language] if w not in ADDRESS]
+    cases = []
+    for word in [*words, *SHORT_STARTERS[language]]:
+        cases.append((f"Use plan B. {_capital(word)} notes stay.", "Use plan B."))
+        if len(word) > 1:
+            upper = f"Use plan B. {word.upper()} notes stay."
+            cases.append((upper, upper))
+        else:
+            cases.append((f"Ask J. {word.upper()}. Smith to export notes.",) * 2)
+    assert _misread(cases) == {}
+
+
+def test_a_word_written_with_a_capital_anywhere_starts_no_sentence() -> None:
+    """The German forms of address, each of them, and English "I"."""
+    cases = []
+    for word in map(_capital, ADDRESS):
+        one = f"Exportieren z. B. {word} Notizen."  # i18n-allow: input vocabulary
+        cases.append((f"{one} Dann teilen.", one))  # i18n-allow: input vocabulary
+    cases.append(("Use plan B. I export the notes. Then share.", "Use plan B. I export the notes."))
+    assert _misread(cases) == {}
+
+
+def test_every_title_runs_on_only_as_a_title_is_written() -> None:
+    cases = []
+    for title in TITLES:
+        cases.append(
+            (
+                f"Ask {_capital(title)}. Smith to export notes. Then share them.",
+                f"Ask {_capital(title)}. Smith to export notes.",
+            )
+        )
+        for form in (title, title.upper()):  # a unit, an acronym
+            cases.append((f"Ask {form}. Smith to export notes.", f"Ask {form}."))
+    assert _misread(cases) == {}
+
+
+@pytest.mark.parametrize("language", sorted(NEEDS_A_WORD))
+def test_every_abbreviation_that_needs_a_word_runs_on_but_in_capitals(language: str) -> None:
+    """Before a word that starts a sentence, so letters with stops between them ("e.g.")
+    are read by the list and not as an initial."""
+    cases = []
+    for word in NEEDS_A_WORD[language]:
+        for form in (word, _capital(word)):
+            cases.append(
+                (
+                    f"Export notes {form}. The boards stay. Then share.",
+                    f"Export notes {form}. The boards stay.",
+                )
+            )
+        upper = word.upper()
+        cases.append((f"Export notes {upper}. The boards stay.", f"Export notes {upper}."))
+    assert _misread(cases) == {}
+
+
+@pytest.mark.parametrize("language", sorted(MONTH_SHORT))
+def test_every_short_month_runs_on_only_beside_a_number(language: str) -> None:
+    cases = []
+    for month in map(_capital, MONTH_SHORT[language]):
+        cases.append(
+            (
+                f"Remind me on {month}. 1 to pay the rent. Then share.",
+                f"Remind me on {month}. 1 to pay the rent.",
+            )
+        )
+        cases.append(
+            (f"Share a board with {month}. Export it later.", f"Share a board with {month}.")
+        )
+    assert _misread(cases) == {}
+
+
+def test_every_german_month_is_dated_by_the_day_before_it() -> None:
+    cases = []
+    for month in map(_capital, MONTHS):
+        one = f"Die Miete seit 1. {month} überweisen."  # i18n-allow: input vocabulary
+        cases.append((f"{one} Dann teilen.", one))  # i18n-allow: input vocabulary
+    assert _misread(cases) == {}
+
+
+def test_every_rank_word_ranks_the_word_after_its_number_in_any_case() -> None:
+    cases = []
+    for word in RANK_WORDS:
+        for form in (f"Plane {word}", _capital(word)):  # i18n-allow: input vocabulary
+            one = f"{form} 1. Montag ein Treffen."  # i18n-allow: input vocabulary
+            cases.append((f"{one} Dann teilen.", one))  # i18n-allow: input vocabulary
+    assert _misread(cases) == {}
+
+
+def test_a_day_is_a_number_from_1_to_31() -> None:
+    def text(day: str) -> str:
+        return f"Am Freitag, {day}. März die Miete überweisen."  # i18n-allow
+
+    days = [str(n) for n in range(1, 32)] + [f"0{n}" for n in range(1, 10)]
+    cases = [(f"{text(day)} Dann teilen.", text(day)) for day in days]  # i18n-allow
+    for number in ("0", "00", "32", "39", "40", "99", "100", "131", "1,1", "1.1", "v1"):
+        cases.append((text(number), f"Am Freitag, {number}."))  # i18n-allow
+    assert _misread(cases) == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "sentence"),
+    [
+        # a mark ends a sentence before a space, not before a letter ("main.c"): ".NET"
+        ("Build the .NET app. Then share the notes.", "Build the .NET app."),
+        # ... after the quotes and brackets it closes, as each language writes them
+        *(
+            (f"Rename the tab to {pair[0]}Archive.{pair[1]} Then share.",)
+            + (f"Rename the tab to {pair[0]}Archive.{pair[1]}",)
+            for pair in ("()", "[]", '""', "''", "‘’", "“”", "„“", "«»", "»«")
+        ),
+        ('Rename the tab to "Archive." Then share.', 'Rename the tab to "Archive."'),
+        ("Rename the tab (Archive.) Then share.", "Rename the tab (Archive.)"),
+        (
+            "Benenne den Tab »Archiv.« Dann teilen.",  # i18n-allow: input vocabulary
+            "Benenne den Tab »Archiv.«",  # i18n-allow: input vocabulary
+        ),
+        ("Rename the tab to (Archive?) Then share.", "Rename the tab to (Archive?)"),
+        ("Rename the tab to (Archive!) Then share.", "Rename the tab to (Archive!)"),
+        ('Ask for "Mr." Smith to export notes.', 'Ask for "Mr." Smith to export notes.'),
+        # the marks of Chinese and Japanese end a sentence before any letter
+        *((f"导出笔记{mark}then share", f"导出笔记{mark}") for mark in "。！？"),
+        # "!" and "?" before a small letter go on, as a stop does
+        ("Add a Yahoo! account to sync notes. Then share.", "Add a Yahoo! account to sync notes."),
+        ("Open the What? menu to share notes. Then export.", "Open the What? menu to share notes."),
+        # the word before a stop starts after any character that is no letter, digit or stop
+        ("Ask (Mr. Smith) to export notes. Then share them.", "Ask (Mr. Smith) to export notes."),
+        # the examples docs/folio.md gives of each list, before a word that starts a
+        # sentence where the list decides
+        ("Ask Mrs. Lee to export notes. Then share them.", "Ask Mrs. Lee to export notes."),
+        (
+            "Erinnere Hr. Weber an die Zahlung. Dann teilen.",  # i18n-allow: input vocabulary
+            "Erinnere Hr. Weber an die Zahlung.",  # i18n-allow: input vocabulary
+        ),
+        (
+            "Compare notes vs. The boards in a table. Then share.",
+            "Compare notes vs. The boards in a table.",
+        ),
+        (
+            "Notizen z.B. Die Belege exportieren. Dann teilen.",  # i18n-allow: input vocabulary
+            "Notizen z.B. Die Belege exportieren.",  # i18n-allow: input vocabulary
+        ),
+        (
+            "Notizen vgl. Die Belege exportieren. Dann teilen.",  # i18n-allow: input vocabulary
+            "Notizen vgl. Die Belege exportieren.",  # i18n-allow: input vocabulary
+        ),
+        (
+            "Exportar notas, p. ex. O PDF de cada uma. Depois partilhar.",  # i18n-allow
+            "Exportar notas, p. ex. O PDF de cada uma.",  # i18n-allow: input vocabulary
+        ),
+        ("Notizen, Aufgaben usw. Dann teilen.", "Notizen, Aufgaben usw."),  # i18n-allow
+        ("Open an office in the U.S. In 2020 hire people.", "Open an office in the U.S."),
+        (
+            "Am Freitag, 1. Mai die Miete überweisen. Dann teilen.",  # i18n-allow
+            "Am Freitag, 1. Mai die Miete überweisen.",  # i18n-allow: input vocabulary
+        ),
+        ("Set the factor to 1,15. August reviews it.", "Set the factor to 1,15."),
+        # ... and holds as many letters with stops between them as there are
+        (
+            "Export notes of the U.S.A. Office. Then share them.",
+            "Export notes of the U.S.A. Office.",
+        ),
+        # ... and ends in letters: a number of one digit is a number, not one letter, and
+        # only letters have stops between them
+        ("Limit each board to 5. Archive the rest.", "Limit each board to 5."),
+        ("Read section 3.a. Export the notes.", "Read section 3.a."),
+        # a number makes letters its unit only just before them, a space or more between
+        ("Pay 50 to J. Smith each month.", "Pay 50 to J. Smith each month."),
+        ("Back up the vault at 3  a.m. Export the log.", "Back up the vault at 3 a.m."),
+        # a digit, "_" or a hyphen joins a word to more: no function word
+        ("Use plan B. In2Go exports the notes.",) * 2,
+        ("Use plan B. In_Go exports the notes.",) * 2,
+        ("Use plan B. In-Go exports the notes.",) * 2,
+        # a rank word starts its sentence written with a capital too, and is a word of
+        # its own: the window cuts "Team" to "am"
+        ("Am 3. Tag die Miete überweisen.", "Am 3. Tag die Miete überweisen."),  # i18n-allow
+        (
+            "Belohne das Team 123456789. Kunden staunen.",  # i18n-allow: input vocabulary
+            "Belohne das Team 123456789.",  # i18n-allow: input vocabulary
+        ),
+        # a day dates the month just after it, a space or more between them; a day
+        # further back dates nothing ("Jan" is a name)
+        (
+            "Bis 15.  Dez. Belege sammeln. Dann teilen.",  # i18n-allow: input vocabulary
+            "Bis 15. Dez. Belege sammeln.",  # i18n-allow: input vocabulary
+        ),
+        (
+            "Treffen am 3. Tag mit Jan. Dann teilen.",  # i18n-allow: input vocabulary
+            "Treffen am 3. Tag mit Jan.",  # i18n-allow: input vocabulary
+        ),
+        # the word after a stop is read whole, the longest function word too
+        ("Use plan B. There the notes are exported.", "Use plan B."),
+        ("Use plan B. Further notes stay.", "Use plan B."),
+        # one letter after a stop is a function word only as a word of its own
+        (
+            "Archive a project under plan B. A teammate can then share each note.",
+            "Archive a project under plan B.",
+        ),
+        ("Use plan B. Y luego exportar las notas.", "Use plan B."),  # i18n-allow
+        ("Ask J. A. Smith to export notes. Then share them.", "Ask J. A. Smith to export notes."),
+        ("Ask Mr. A. Smith to export notes.", "Ask Mr. A. Smith to export notes."),
+        ("Export notes as in plan B. A4 paper prints them.",) * 2,
+        # ... while one of two letters with a stop after it is a sentence
+        ("Pick option A. No. Pick option B.", "Pick option A."),
+        # a stop before no word, a number or a bracket, is no start of a sentence
+        ("Use plan B. 2 boards stay. Then share.", "Use plan B. 2 boards stay."),
+        ("Use plan B. (The default.) Then share.", "Use plan B. (The default.)"),
+    ],
+)
+def test_each_part_of_a_stop_rule_decides_a_reading(text: str, sentence: str) -> None:
+    """Every condition of the rules of a stop, each class and anchor of their patterns,
+    has a reading that turns when it does: a condition no reading needs is not a rule."""
+    assert capabilities._job_sentence(text) == sentence
+
+
+def test_a_function_word_of_one_letter_keeps_the_next_sentence_out(
+    store: FolioStore, tmp_path: Path
+) -> None:
+    """Run on past "plan B.", the job took in the next sentence and the entry it names."""
+    cmap = notes_map(store, tmp_path)
+    text = "Archive a project under plan B. A teammate can then share each note with the team."
+    assert cmap.nearest("notes", text)[0].entry.job == "archive a project"
+
+
 #: Pieces that, repeated, are one sentence however long: every stop in them is read by
 #: one rule of a stop and ends nothing.
 ONE_SENTENCE = [
@@ -1827,36 +2148,85 @@ ONE_SENTENCE = [
     "Aufgaben bzw. Termine ",  # i18n-allow: an abbreviation that has a word after it
     "U.S. Office ",  # letters with stops between them
     "z. B. Notizen ",  # one letter, twice
+    "J. A. Smith ",  # an initial that is a function word too
     "jeden 1. Montag ",  # i18n-allow: a rank
     "seit 1. Mai ",  # i18n-allow: a day before a month
     "15. Dez. Belege ",  # i18n-allow: a month's short form after a day and its stop
     "Jan. 1 ",  # a month's short form before a number
+    "Yahoo! account ",  # an exclamation mark before a small letter
 ]
 
 
-def _least_seconds(text: str, tries: int) -> float:
-    best = float("inf")
-    for _ in range(tries):
-        start = time.perf_counter()
-        capabilities._job_sentence(text)
-        best = min(best, time.perf_counter() - start)
-    return best
+class _Reading:
+    """Counts the characters the sentence reader reads of a text, the same on any machine
+    and under any load: every slice of the text, and every pattern of ``capabilities`` by
+    what it can read, the span a search scans or what a match took and one character
+    more. The reader reads a text only so."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.chars = 0
+        for name, value in list(vars(capabilities).items()):
+            if isinstance(value, re.Pattern):
+                monkeypatch.setattr(capabilities, name, _CountedPattern(value, self))
+
+    def of(self, text: str) -> int:
+        """The characters read to find the job sentence of ``text``."""
+        reading = self
+
+        class Counted(str):
+            def __getitem__(self, key: Any) -> str:
+                piece = str.__getitem__(self, key)
+                reading.chars += len(piece)
+                return piece
+
+        self.chars = 0
+        capabilities._job_sentence(Counted(text))
+        return self.chars
+
+
+class _CountedPattern:
+    def __init__(self, pattern: re.Pattern[str], reading: _Reading) -> None:
+        self.pattern, self.reading = pattern, reading
+
+    def _scan(self, string: str, pos: int = 0, endpos: int = sys.maxsize) -> None:
+        self.reading.chars += max(0, min(endpos, len(string)) - pos)
+
+    def search(self, string: str, *span: int) -> re.Match[str] | None:
+        self._scan(string, *span)
+        return self.pattern.search(string, *span)
+
+    def finditer(self, string: str, *span: int) -> Iterator[re.Match[str]]:
+        self._scan(string, *span)
+        return self.pattern.finditer(string, *span)
+
+    def findall(self, string: str, *span: int) -> list[Any]:
+        self._scan(string, *span)
+        return self.pattern.findall(string, *span)
+
+    def split(self, string: str, maxsplit: int = 0) -> list[str | Any]:
+        self._scan(string)
+        return self.pattern.split(string, maxsplit)
+
+    def match(self, string: str, pos: int = 0, endpos: int = sys.maxsize) -> re.Match[str] | None:
+        found = self.pattern.match(string, pos, endpos)
+        self.reading.chars += (found.end() if found else pos) - pos + 1
+        return found
 
 
 @pytest.mark.parametrize("piece", ONE_SENTENCE)
-def test_a_stop_costs_the_same_however_long_the_sentence_before_it(piece: str) -> None:
+def test_a_stop_costs_the_same_however_long_the_sentence_before_it(
+    piece: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Each stop reads the words next to it in a window of twelve characters, never the
-    sentence before it: four times the text takes four times as long, not sixteen. Read
-    from the start of its sentence, a stop of a text of 80 KB took 15 to 45 seconds."""
-    small, large = piece * 2_000, piece * 8_000
+    sentence before it: four times the text reads four times the characters, not sixteen.
+    Read from the start of its sentence, a stop of a text of 80 KB took 15 to 45 seconds.
+    Counted, not timed: a clock measures the machine too, and a loaded one failed this
+    test on code that reads linearly."""
+    small, large = piece * 250, piece * 1_000
     assert next(capabilities._sentences(large)) == large  # one sentence: every stop read
-    base = _least_seconds(small, 5)
-    ratio = float("inf")
-    for _ in range(3):  # a slow moment of the machine is not the code's
-        ratio = min(ratio, _least_seconds(large, 1) / base)
-        if ratio < 8:
-            break
-    assert ratio < 8, (piece, ratio)
+    reading = _Reading(monkeypatch)
+    read, four_times = reading.of(small), reading.of(large)
+    assert four_times <= 4 * read, (piece, four_times / read)
 
 
 @pytest.mark.parametrize("size", [10, 40])

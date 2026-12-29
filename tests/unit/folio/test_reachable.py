@@ -96,6 +96,55 @@ def test_readme_commands_come_from_shell_blocks_and_prompts(tmp_path: Path) -> N
     assert len(reachable.shortlist([*many, Surface("command", "Makefile", "make x")])) == 2
 
 
+@pytest.mark.parametrize(
+    ("files", "first"),
+    [
+        # the shallowest README first, a translation at the root before a README below it
+        (["README.de.md", "ui/README.md"], "README.de.md"),
+        # by depth, never by the case of a folder's name: "Docs/" sorts before "README.md"
+        (["README.md", "Docs/README.md"], "README.md"),
+        (["README.de.md", "Docs/README.md"], "README.de.md"),
+        # of one folder the README a translation is made from, whatever case either is in
+        (["README.DE.md", "readme.md"], "readme.md"),
+        (["docs/README.fr.md", "docs/README.md"], "docs/README.md"),
+    ],
+)
+def test_a_command_several_readmes_show_is_offered_from_the_shallowest_source(
+    tmp_path: Path, files: list[str], first: str
+) -> None:
+    tree = tree_of(tmp_path, {path: "```sh\ntool x\n```\n" for path in files})
+    offered = reachable.shortlist(reachable.readme_commands(tree))
+    assert [(s.path, s.text) for s in offered] == [(first, "tool x")]
+
+
+def test_only_readmes_share_a_command_and_only_a_command_is_shared(tmp_path: Path) -> None:
+    """A script that two manifests declare, or that a README shows too, is each file's
+    own and is offered from each; so is a heading a translation repeats."""
+    readme = "# Notes\n\n## Sync\n\n```sh\nnpm run dev\n```\n"
+    scripts = '{"scripts": {"dev": "vite"}}'
+    tree = tree_of(
+        tmp_path,
+        {
+            "README.md": readme,
+            "README.de.md": readme,
+            "package.json": scripts,
+            "api/package.json": scripts,
+            "web/package.json": scripts,
+        },
+    )
+    offered = reachable.shortlist(reachable.collect(tree))
+    assert [(s.kind, s.path, s.text) for s in offered] == [
+        ("command", "README.md", "npm run dev"),
+        ("command", "api/package.json", "npm run dev"),
+        ("command", "package.json", "npm run dev"),
+        ("command", "web/package.json", "npm run dev"),
+        ("doc", "README.de.md", "Notes"),
+        ("doc", "README.md", "Notes"),
+        ("doc", "README.de.md", "Sync"),
+        ("doc", "README.md", "Sync"),
+    ]
+
+
 def test_manifests_declare_commands_and_a_broken_one_declares_none(tmp_path: Path) -> None:
     tree = tree_of(
         tmp_path,

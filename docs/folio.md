@@ -532,7 +532,12 @@ It is built in steps, so no call reads a whole repository:
    Every README declares the commands it shows; a command that several show (a
    translation repeats those of the README it is made from) is put to a model
    once, from the shallowest README, of one folder the one without a language
-   in its name (`README.md` before `README.de.md`), and counts once.
+   in its name (`README.md` before `README.de.md`), and counts once: by depth,
+   never by the name of a folder (`README.de.md` at the root before
+   `Docs/README.md`). A manifest's script and a heading stay their own file's,
+   however many files declare the same: the `npm run dev` of `api/package.json`
+   and of `web/package.json` are two, as are a README's headings and those its
+   translation repeats.
    What a survey holds is bounded whatever the repository commits: a file
    larger than 512 KiB is not read, nor one in which more than 4,000 lines
    match what a collector looks for, and a read of the whole tree keeps at most
@@ -620,9 +625,11 @@ each stop costs the same however long the text before it: only the word just
 before a stop and the word just after it are read, within 12 characters. A
 line break and the full stop, question and exclamation marks of Chinese and
 Japanese always end a sentence. A stop, a question or an exclamation mark
-before a space ends it unless the next word starts with a small letter ("e.g.
-the team lead", "etc. from the trash"). For a full stop the word before it
-decides, in one of three kinds, and for the second kind the word after it too:
+before a space, the quotes and brackets it closes between them ('"Archive."
+Then', "(Archive.) Then", "»Archiv.« Dann"), ends it unless the next word <!-- i18n-allow -->
+starts with a small letter ("e.g. the team lead", "etc. from the trash", "a
+Yahoo! account"). For a full stop the word before it decides, in one of three
+kinds, and for the second kind the word after it too:
 
 - **Words that never end a sentence**: titles before a name, as a title is
   written, a capital and then small letters ("Mr.", "Mrs.", "Ms.", "Dr.",
@@ -636,13 +643,16 @@ decides, in one of three kinds, and for the second kind the word after it too:
   Belege"; "with Jan. Export" ends). One letter or letters with stops between
   them are an initial or the short form of the words after them ("J. R.
   Smith", "U.S. Office", "z. B. Notizen") and end no sentence, but after a
-  number, where they are its unit or its time ("at 3 a.m. Export", "a las 8
-  a.m. Luego"), and before a word that starts a sentence: a function word
-  written with a capital ("Plan B. Then", "in the U.S. In 2020"), as English,
-  German, Spanish and Portuguese write one only there. The German forms of
-  address ("Sie", "Ihre") are written with a capital anywhere and start
-  nothing ("Exportieren Sie z. B. Ihre Notizen"), and a word joined to more by <!-- i18n-allow -->
-  a hyphen or a digit is not that word ("z. B. In-App-Käufe", "A4"). A <!-- i18n-allow -->
+  number and a space or more, where they are its unit or its time ("at 3 a.m.
+  Export", "a las 8 a.m. Luego"), and before a word that starts a sentence: a
+  function word written with a capital, of one letter too ("Plan B. Then",
+  "plan B. A teammate", "in the U.S. In 2020"), as English, German, Spanish
+  and Portuguese write one only there. The words written with a capital
+  anywhere start nothing: the German forms of address ("Sie", "Ihr", "Ihre": <!-- i18n-allow -->
+  "Exportieren Sie z. B. Ihre Notizen") and English "I". Nor does one letter <!-- i18n-allow -->
+  with a stop after it, an initial ("J. A. Smith"), or a word joined to more by
+  a hyphen, a digit or `_`, which is not that word ("z. B. In-App-Käufe", <!-- i18n-allow -->
+  "A4", "In2Go"). A
   number ends a sentence unless it dates or ranks the word after it, as German
   writes them: a day (1 to 31) before a German month, whatever comes before
   the day ("Am Freitag, 1. Mai", "seit 1. Januar"), or a number after an
@@ -660,14 +670,16 @@ Some readings stay wrong, rare enough to keep the rules short (each is pinned
 by a test, so a change to it is a decision):
 
 - one letter or letters with stops between them at the end of a sentence
-  before a word with a capital that is no function word run on ("Plan B.
-  Export notes.", "an office in the U.S. Export"), and one before a name that
-  starts with a function word ends ("J. De Souza");
+  before a word with a capital that is no function word or before an initial
+  run on ("Plan B. Export notes.", "an office in the U.S. Export", "plan B. A.
+  Smith exports"), and one before a name that starts with a function word ends
+  ("J. De Souza");
 - a title at the end of a sentence runs on: a street, a suffix or a day
   written so ("Main St. Then", "John Smith Sr. Then", "am Fr. Dann");
 - a number up to 31 before a sentence that starts with a German month runs on
-  ("to 20. August reviews them."), and a rank whose word and number take more
-  than 12 characters ends its sentence ("jeden 1000000. Kunden").
+  ("to 20. August reviews them."), a rank before a word that starts with a
+  digit ends its sentence ("am 1. 100er Scheine"), and so does a rank whose <!-- i18n-allow -->
+  word and number take more than 12 characters ("jeden 1000000. Kunden").
 
 Callers pass what names the job first, a
 proposal's title or a candidate's job sentence; the rest of a page is not
