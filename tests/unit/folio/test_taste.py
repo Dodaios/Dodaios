@@ -762,13 +762,13 @@ async def test_a_reshaped_candidate_resembling_a_turned_down_case_is_refused_too
         "candidates": [
             {
                 "candidate": 1,
-                "job": "export the week as a calendar file offline",
+                "job": "export a month to the calendar offline",
                 "text": "No server.",
             }
         ]
     }
     assert await run(world, project, threads)
-    reshaped = rows(world, project)["export the week as a calendar file offline"]
+    reshaped = rows(world, project)["export a month to the calendar offline"]
     assert reshaped.reshaped_from, "the candidate crossed a limit and was reshaped"
     assert reshaped.state == "refused" and reshaped.reason["code"] == "turned_down"
     assert (reshaped.reason["case"], reshaped.reason["reason"]) == (old.id, said)
