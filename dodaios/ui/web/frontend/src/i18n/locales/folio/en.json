@@ -585,7 +585,7 @@
         "kept": "Kept",
         "removed": "Removed",
         "dropped": "Not this",
-        "shelved": "Stopped at the prototype"
+        "shelved": "Stopped"
       },
       "row": {
         "prototype_ready": "Prototype ready to look at",
@@ -605,7 +605,8 @@
         "use": "I used it",
         "reason_label": "Why not this one",
         "reason_hint": "Why not? Your words are kept as you write them.",
-        "cancel": "Cancel"
+        "cancel": "Cancel",
+        "end": "End the trial"
       },
       "prototype_wait": "The prototype is being built. The trial can start once you can look at it.",
       "one_at_a_time": "Another bet is past its case ({n} of {total}). This one waits until it ends.",
@@ -656,7 +657,8 @@
         "prototype_failed": "Stopped: the prototype failed.",
         "prototype_declined": "Stopped: the coding agent declined the prototype.",
         "prototype_closed": "Stopped: the prototype was closed.",
-        "trial_not_built": "Stopped: the trial was not built."
+        "trial_not_built": "Stopped: the trial was not built.",
+        "trial_stopped": "Stopped: you ended the trial before it landed."
       },
       "reason": "Your reason",
       "look_pr": "Open pull request #{number}",
@@ -697,7 +699,8 @@
         "trial": "You started the trial",
         "drop": "You said not this",
         "shelve": "You removed it at the prototype",
-        "restore": "You took the removal back"
+        "restore": "You took the removal back",
+        "end": "You ended the trial"
       },
       "refused": {
         "group": "Refused",
@@ -732,7 +735,14 @@
         "bet_ended": "This bet has ended.",
         "bet_measure_fixed": "The trial started: its measure stays as it is.",
         "bet_prototype_never_merges": "A prototype is never merged.",
-        "bet_shares": "The three shares must be whole numbers that make 100."
+        "bet_shares": "The three shares must be whole numbers that make 100.",
+        "bet_moved": "This bet changed in the meantime. Look again and decide.",
+        "bet_trial_running": "The trial is being built or waits in review. Stop or reject that run first.",
+        "bet_not_a_trial": "This bet is not in its trial.",
+        "bet_reason": "The reason could not be read.",
+        "bet_reason_too_long": "The reason is too long to keep word for word.",
+        "bet_unknown_step": "This decision is not known.",
+        "bet_too_many_cases": "Three cases already wait. Decide on one first."
       }
     },
     "shares": {

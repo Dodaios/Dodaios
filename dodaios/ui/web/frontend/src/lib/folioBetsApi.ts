@@ -46,7 +46,7 @@ export interface FolioBetMeasure {
 }
 
 export interface FolioBetDecision {
-  /** `prototype`, `trial`, `drop`, `shelve` or `restore`. */
+  /** `prototype`, `trial`, `drop`, `shelve`, `end` or `restore`. */
   step: string;
   at_ms: number;
   /** The person's own words with a "not this", as they wrote them; "" for every other step. */
@@ -122,7 +122,8 @@ export interface FolioBetsPage {
   shares: FolioShares;
 }
 
-export type BetStep = "prototype" | "trial" | "drop" | "shelve" | "restore";
+/** `end`: the person ends a trial; one that landed has its prepared removal queued (bets.end_trial). */
+export type BetStep = "prototype" | "trial" | "drop" | "shelve" | "end" | "restore";
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);

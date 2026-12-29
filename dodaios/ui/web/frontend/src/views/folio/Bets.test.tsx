@@ -282,6 +282,9 @@ function backend() {
         if (step === "drop") return { ...bet, stage: "dropped", result: { code: "dropped", reason: said }, decisions, ended_ms: now };
         if (step === "prototype") return { ...bet, stage: "prototype", prototype: prototyped(false), decisions, updated_ms: now };
         if (step === "restore") return { ...bet, stage: "restoring", decisions, updated_ms: now };
+        // As bets.end_trial: a trial that landed has its removal queued, one that did not stops.
+        if (step === "end" && Number((bet.trial as Raw).landed_ms) > 0) return { ...bet, stage: "removing", decisions, updated_ms: now };
+        if (step === "end") return { ...bet, stage: "shelved", result: { code: "trial_stopped" }, decisions, ended_ms: now };
         if (step === "uses") return { ...bet, reading: { ...(bet.reading as Raw), count: Number((bet.reading as Raw).count) + 1 } };
         return { ...bet, decisions, updated_ms: now };
       });
@@ -480,11 +483,11 @@ describe("a bet, over the list", () => {
     const steps = within(detail)
       .queryAllByRole("button")
       .map((button) => button.dataset.testid)
-      .filter((id) => id && /^folio-bet-(prototype|drop|trial|shelve|restore|use)$/.test(id));
+      .filter((id) => id && /^folio-bet-(prototype|drop|trial|shelve|end|restore|use)$/.test(id));
     const expected: Record<string, string[]> = {
       case: ["folio-bet-prototype", "folio-bet-drop"],
       prototype: ["folio-bet-trial", "folio-bet-shelve"],
-      trial: ["folio-bet-use"],
+      trial: ["folio-bet-end", "folio-bet-use"],
       removing: ["folio-bet-restore"],
       restoring: [],
       kept: [],
@@ -687,6 +690,39 @@ describe("a bet, over the list", () => {
     bets = [{ ...ran, trial: { run: "r9", landed_ms: 0, deadline_ms: 0 } }];
     detail = await openBet();
     expect(within(detail).queryByTestId("folio-bet-use")).toBeNull();
+  });
+
+  it("ends a trial on the person's word: one that landed goes to its removal", async () => {
+    bets = [STAGED.trial()];
+    const detail = await openBet();
+    fireEvent.click(within(detail).getByTestId("folio-bet-end"));
+    await waitFor(() => expect(sent("/bets/b1/end")).toHaveLength(1));
+    expect(sent("/bets/b1/end")[0].body).toEqual({});
+    await waitFor(() => expect(screen.getByTestId("folio-bet").dataset.stage).toBe("removing"));
+    expect(screen.getByTestId("folio-bet-restore")).toBeTruthy();
+  });
+
+  it("says a trial the person ended before it landed stopped, in words", async () => {
+    bets = [{ ...STAGED.trial(), trial: { run: "", landed_ms: 0, deadline_ms: 0 } }];
+    const detail = await openBet();
+    fireEvent.click(within(detail).getByTestId("folio-bet-end"));
+    const ended = await screen.findByTestId("folio-bet-result-text");
+    expect(ended.textContent).toBe("Stopped: you ended the trial before it landed.");
+    expect(screen.getByTestId("folio-bet").dataset.stage).toBe("shelved");
+    expect(within(screen.getByTestId("folio-bet-stage")).getAllByTestId("folio-bet-decided").map((line) => line.textContent?.split(" · ")[0])).toContain(
+      "You ended the trial",
+    );
+    expect(rawKeys()).toEqual([]);
+  });
+
+  it("says why ending a trial was refused while it is built", async () => {
+    bets = [STAGED.trial()];
+    failing = { "/bets/b1/end": [409, "bet_trial_running"] };
+    const detail = await openBet();
+    fireEvent.click(within(detail).getByTestId("folio-bet-end"));
+    expect((await within(detail).findByTestId("folio-bet-error")).textContent).toBe(
+      "The trial is being built or waits in review. Stop or reject that run first.",
+    );
   });
 
   it("says a removal waits for the person and takes it back on their word", async () => {

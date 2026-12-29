@@ -17,7 +17,8 @@
  *
  * A click opens the bet over the list: the decision right under the title
  * ("Build a prototype", "Not this" with the person's reason kept word for
- * word; later "Start the trial" and "Remove"), then the case as written, where
+ * word; later "Start the trial" and "Remove", and "End the trial" while one
+ * runs), then the case as written, where
  * it came from (its candidate is read by its id, whichever round wrote it), the
  * nearest existing capability, the stage, the prototype or the trial with its
  * counts, and how it ended.
@@ -222,6 +223,9 @@ export function betRowLook(
 
 // ------------------------------------------------------------------ a bet, over the list
 
+/** The decisions that stop a bet or say no: quiet beside the one that takes it further. */
+const STOPS: readonly BetStep[] = ["drop", "shelve", "end"];
+
 /** The decisions the person can take at each stage, in the order they stand under the title. */
 function stepsOf(bet: FolioBet): BetStep[] {
   switch (bet.stage) {
@@ -229,6 +233,8 @@ function stepsOf(bet: FolioBet): BetStep[] {
       return ["prototype", "drop"];
     case "prototype":
       return ["trial", "shelve"];
+    case "trial":
+      return ["end"];
     case "removing":
     case "removed":
       return ["restore"];
@@ -304,11 +310,11 @@ export function BetDetail({
       >
         {(steps.length > 0 || takesUses(bet, now)) && !refusing && (
           <div className="flex flex-wrap items-center gap-2" data-testid="folio-bet-decision">
-            {steps.map((step, index) => (
+            {steps.map((step) => (
               <Button
                 key={step}
                 type="button"
-                variant={index === 0 ? "default" : "ghost"}
+                variant={STOPS.includes(step) ? "ghost" : "default"}
                 disabled={busy || (step === "trial" && !bet.prototype.ready) || (step === "prototype" && Boolean(waitingOn))}
                 data-testid={`folio-bet-${step}`}
                 onClick={() => (step === "drop" ? setRefusing(true) : void decide(step))}

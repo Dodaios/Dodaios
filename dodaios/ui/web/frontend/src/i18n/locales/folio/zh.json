@@ -585,7 +585,7 @@
         "kept": "已保留",
         "removed": "已移除",
         "dropped": "不要这个",
-        "shelved": "停在原型阶段"
+        "shelved": "已停止"
       },
       "row": {
         "prototype_ready": "原型可以查看了",
@@ -605,7 +605,8 @@
         "use": "我用过了",
         "reason_label": "为什么不要这个",
         "reason_hint": "为什么不要？你的话会原样保存。",
-        "cancel": "取消"
+        "cancel": "取消",
+        "end": "结束试用"
       },
       "prototype_wait": "原型正在构建。等你能查看它时，就可以开始试用。",
       "one_at_a_time": "另一个押注已经过了提案阶段（{n}/{total}）。这个要等它结束。",
@@ -656,7 +657,8 @@
         "prototype_failed": "已停止：原型失败了。",
         "prototype_declined": "已停止：编码代理拒绝了原型。",
         "prototype_closed": "已停止：原型已关闭。",
-        "trial_not_built": "已停止：试用没有构建出来。"
+        "trial_not_built": "已停止：试用没有构建出来。",
+        "trial_stopped": "已停止：你在试用上线之前结束了它。"
       },
       "reason": "你的理由",
       "look_pr": "打开拉取请求 #{number}",
@@ -697,7 +699,8 @@
         "trial": "你开始了试用",
         "drop": "你说了不要这个",
         "shelve": "你在原型阶段移除了它",
-        "restore": "你撤回了移除"
+        "restore": "你撤回了移除",
+        "end": "你结束了试用"
       },
       "refused": {
         "group": "已拒绝",
@@ -732,7 +735,14 @@
         "bet_ended": "这个押注已经结束。",
         "bet_measure_fixed": "试用已经开始：它的衡量标准保持不变。",
         "bet_prototype_never_merges": "原型永远不会被合并。",
-        "bet_shares": "三个份额必须是加起来等于 100 的整数。"
+        "bet_shares": "三个份额必须是加起来等于 100 的整数。",
+        "bet_moved": "这个押注在此期间有了变化。请重新查看后再决定。",
+        "bet_trial_running": "试用正在构建或等待审查。请先停止或拒绝那次运行。",
+        "bet_not_a_trial": "这个押注不在试用阶段。",
+        "bet_reason": "无法读取理由。",
+        "bet_reason_too_long": "理由太长，无法逐字保留。",
+        "bet_unknown_step": "这个决定无法识别。",
+        "bet_too_many_cases": "已有三个提案在等待。请先对其中一个做出决定。"
       }
     },
     "shares": {

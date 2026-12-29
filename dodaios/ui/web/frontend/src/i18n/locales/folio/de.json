@@ -585,7 +585,7 @@
         "kept": "Behalten",
         "removed": "Entfernt",
         "dropped": "Nicht das",
-        "shelved": "Beim Prototyp beendet"
+        "shelved": "Beendet"
       },
       "row": {
         "prototype_ready": "Prototyp bereit zum Ansehen",
@@ -605,7 +605,8 @@
         "use": "Ich habe es benutzt",
         "reason_label": "Warum nicht diese",
         "reason_hint": "Warum nicht? Deine Worte bleiben so, wie du sie schreibst.",
-        "cancel": "Abbrechen"
+        "cancel": "Abbrechen",
+        "end": "Den Versuch beenden"
       },
       "prototype_wait": "Der Prototyp wird gebaut. Der Versuch kann starten, sobald du ihn ansehen kannst.",
       "one_at_a_time": "Eine andere Wette ist über ihren Fall hinaus ({n} von {total}). Diese wartet, bis jene endet.",
@@ -656,7 +657,8 @@
         "prototype_failed": "Beendet: Der Prototyp ist gescheitert.",
         "prototype_declined": "Beendet: Der Coding-Agent hat den Prototyp abgelehnt.",
         "prototype_closed": "Beendet: Der Prototyp wurde geschlossen.",
-        "trial_not_built": "Beendet: Der Versuch wurde nicht gebaut."
+        "trial_not_built": "Beendet: Der Versuch wurde nicht gebaut.",
+        "trial_stopped": "Beendet: Du hast den Versuch beendet, bevor er ankam."
       },
       "reason": "Dein Grund",
       "look_pr": "Pull Request #{number} öffnen",
@@ -697,7 +699,8 @@
         "trial": "Du hast den Versuch gestartet",
         "drop": "Du hast „nicht das“ gesagt",
         "shelve": "Du hast sie beim Prototyp entfernt",
-        "restore": "Du hast das Entfernen zurückgenommen"
+        "restore": "Du hast das Entfernen zurückgenommen",
+        "end": "Du hast den Versuch beendet"
       },
       "refused": {
         "group": "Abgelehnt",
@@ -732,7 +735,14 @@
         "bet_ended": "Diese Wette ist beendet.",
         "bet_measure_fixed": "Der Versuch hat begonnen: Sein Maß bleibt, wie es ist.",
         "bet_prototype_never_merges": "Ein Prototyp wird nie gemergt.",
-        "bet_shares": "Die drei Anteile müssen ganze Zahlen sein, die zusammen 100 ergeben."
+        "bet_shares": "Die drei Anteile müssen ganze Zahlen sein, die zusammen 100 ergeben.",
+        "bet_moved": "Diese Wette hat sich inzwischen geändert. Sieh sie dir noch einmal an und entscheide.",
+        "bet_trial_running": "Der Versuch wird gebaut oder wartet im Review. Halte diesen Lauf zuerst an oder lehne ihn ab.",
+        "bet_not_a_trial": "Diese Wette ist nicht in ihrem Versuch.",
+        "bet_reason": "Der Grund ließ sich nicht lesen.",
+        "bet_reason_too_long": "Der Grund ist zu lang, um ihn wörtlich zu behalten.",
+        "bet_unknown_step": "Diese Entscheidung ist unbekannt.",
+        "bet_too_many_cases": "Es warten schon drei Fälle. Entscheide zuerst über einen."
       }
     },
     "shares": {

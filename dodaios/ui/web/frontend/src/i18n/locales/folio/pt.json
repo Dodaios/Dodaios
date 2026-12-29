@@ -585,7 +585,7 @@
         "kept": "Mantida",
         "removed": "Removida",
         "dropped": "Esta não",
-        "shelved": "Parada no protótipo"
+        "shelved": "Parada"
       },
       "row": {
         "prototype_ready": "Protótipo pronto para ver",
@@ -605,7 +605,8 @@
         "use": "Usei-a",
         "reason_label": "Porque não esta",
         "reason_hint": "Porque não? As suas palavras ficam tal como as escreve.",
-        "cancel": "Cancelar"
+        "cancel": "Cancelar",
+        "end": "Terminar o ensaio"
       },
       "prototype_wait": "O protótipo está a ser construído. O ensaio pode começar quando o puder ver.",
       "one_at_a_time": "Outra aposta já passou do seu caso ({n} de {total}). Esta espera até que aquela termine.",
@@ -656,7 +657,8 @@
         "prototype_failed": "Parada: o protótipo falhou.",
         "prototype_declined": "Parada: o agente de código recusou o protótipo.",
         "prototype_closed": "Parada: o protótipo foi fechado.",
-        "trial_not_built": "Parada: o ensaio não foi construído."
+        "trial_not_built": "Parada: o ensaio não foi construído.",
+        "trial_stopped": "Parada: terminou o ensaio antes de ele chegar."
       },
       "reason": "O seu motivo",
       "look_pr": "Abrir o pull request #{number}",
@@ -697,7 +699,8 @@
         "trial": "Iniciou o ensaio",
         "drop": "Disse que esta não",
         "shelve": "Removeu-a no protótipo",
-        "restore": "Retirou a remoção"
+        "restore": "Retirou a remoção",
+        "end": "Terminou o ensaio"
       },
       "refused": {
         "group": "Recusadas",
@@ -732,7 +735,14 @@
         "bet_ended": "Esta aposta terminou.",
         "bet_measure_fixed": "O ensaio começou: a sua medida fica como está.",
         "bet_prototype_never_merges": "Um protótipo nunca é integrado.",
-        "bet_shares": "As três partes têm de ser números inteiros que somem 100."
+        "bet_shares": "As três partes têm de ser números inteiros que somem 100.",
+        "bet_moved": "Esta aposta mudou entretanto. Volte a vê-la e decida.",
+        "bet_trial_running": "O ensaio está a ser construído ou aguarda revisão. Pare ou rejeite essa execução primeiro.",
+        "bet_not_a_trial": "Esta aposta não está no seu ensaio.",
+        "bet_reason": "Não foi possível ler o motivo.",
+        "bet_reason_too_long": "O motivo é demasiado longo para o guardar palavra por palavra.",
+        "bet_unknown_step": "Esta decisão não é conhecida.",
+        "bet_too_many_cases": "Já aguardam três casos. Decida primeiro sobre um."
       }
     },
     "shares": {

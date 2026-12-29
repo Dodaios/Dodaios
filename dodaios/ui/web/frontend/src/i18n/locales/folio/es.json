@@ -585,7 +585,7 @@
         "kept": "Conservada",
         "removed": "Quitada",
         "dropped": "Esta no",
-        "shelved": "Detenida en el prototipo"
+        "shelved": "Detenida"
       },
       "row": {
         "prototype_ready": "Prototipo listo para ver",
@@ -605,7 +605,8 @@
         "use": "La he usado",
         "reason_label": "Por qué esta no",
         "reason_hint": "¿Por qué no? Tus palabras se guardan tal como las escribes.",
-        "cancel": "Cancelar"
+        "cancel": "Cancelar",
+        "end": "Terminar la prueba"
       },
       "prototype_wait": "El prototipo se está construyendo. La prueba puede empezar cuando puedas verlo.",
       "one_at_a_time": "Otra apuesta ya pasó de su caso ({n} de {total}). Esta espera hasta que aquella termine.",
@@ -656,7 +657,8 @@
         "prototype_failed": "Detenida: el prototipo falló.",
         "prototype_declined": "Detenida: el agente de código rechazó el prototipo.",
         "prototype_closed": "Detenida: el prototipo se cerró.",
-        "trial_not_built": "Detenida: la prueba no se construyó."
+        "trial_not_built": "Detenida: la prueba no se construyó.",
+        "trial_stopped": "Detenida: terminaste la prueba antes de que llegara."
       },
       "reason": "Tu motivo",
       "look_pr": "Abrir el pull request #{number}",
@@ -697,7 +699,8 @@
         "trial": "Empezaste la prueba",
         "drop": "Dijiste que esta no",
         "shelve": "La quitaste en el prototipo",
-        "restore": "Retiraste la eliminación"
+        "restore": "Retiraste la eliminación",
+        "end": "Terminaste la prueba"
       },
       "refused": {
         "group": "Rechazadas",
@@ -732,7 +735,14 @@
         "bet_ended": "Esta apuesta ha terminado.",
         "bet_measure_fixed": "La prueba ha empezado: su medida se queda como está.",
         "bet_prototype_never_merges": "Un prototipo nunca se fusiona.",
-        "bet_shares": "Las tres partes deben ser números enteros que sumen 100."
+        "bet_shares": "Las tres partes deben ser números enteros que sumen 100.",
+        "bet_moved": "Esta apuesta cambió mientras tanto. Vuelve a mirarla y decide.",
+        "bet_trial_running": "La prueba se está construyendo o espera revisión. Detén o rechaza esa ejecución primero.",
+        "bet_not_a_trial": "Esta apuesta no está en su prueba.",
+        "bet_reason": "No se pudo leer el motivo.",
+        "bet_reason_too_long": "El motivo es demasiado largo para guardarlo palabra por palabra.",
+        "bet_unknown_step": "Esta decisión no se conoce.",
+        "bet_too_many_cases": "Ya esperan tres casos. Decide primero sobre uno."
       }
     },
     "shares": {

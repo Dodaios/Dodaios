@@ -1012,8 +1012,10 @@ route answers 404, and the page shows nothing of bets.
 A click opens the bet over the list. Under its title stands the decision the
 stage takes: "Build a prototype" and "Not this" at the case; "Start the trial"
 (once the prototype can be looked at) and "Remove" at the prototype; "Keep it
-after all" for a removal; "I used it" while a trial measured by reported uses
-runs. "Not this" asks for the reason in the person's own words and sends it
+after all" for a removal; "End the trial" while a trial runs (step `end`: one
+that landed goes to its removal, one that did not stops); "I used it" while a
+trial measured by reported uses runs, after its change landed and before its
+days are over. "Not this" asks for the reason in the person's own words and sends it
 exactly as written, nothing trimmed; `bets.py` keeps it as sent, and the ended
 bet shows `result.reason` in a quotation. A case that waits
 while another bet is past its case says so ("1 of 1"); a removal that waits
