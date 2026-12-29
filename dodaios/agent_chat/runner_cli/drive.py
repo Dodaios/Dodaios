@@ -89,12 +89,7 @@ from dodaios.agent_chat.runner_cli.codex import (
 from dodaios.agent_chat.runner_cli.cursor import _CursorState, translate_cursor_line
 from dodaios.agent_chat.runner_cli.kimi import _KimiState, translate_kimi_line
 from dodaios.agent_chat.runner_cli.opencode import _OpenCodeState, translate_opencode_line
-from dodaios.agent_chat.runner_cli.plans import (
-    _LIST_AFTERWARDS,
-    _LISTED_THREADS,
-    _PLANNERS,
-    _release_plan,
-)
+from dodaios.agent_chat.runner_cli.plans import _PLANNERS, _release_plan
 from dodaios.agent_chat.runner_cli.reap import (
     _KILL_WAIT_S,
     _await_lingering,
@@ -112,6 +107,7 @@ from dodaios.agent_chat.runner_cli.titles import (
     _finish_cli_title,
     _sync_cli_title,
 )
+from dodaios.agent_chat.runner_cli.vendor_listing import VendorListing
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _READLINE_LIMIT: Final[int] = 16 * 1024 * 1024
@@ -339,44 +335,6 @@ async def _preflight_cli_turn(handle: TurnHandle, runner: str) -> _Outcome | Non
     return None
 
 
-def _wants_listing(handle: TurnHandle, prompt: str) -> bool:
-    """Whether the vendor's own apps should show the conversation this turn starts.
-
-    Only a coding thread of the person: a task without tools, a plain chat and
-    a slash command are not conversations anyone looks for in another app.
-    """
-    return (
-        getattr(handle.session, "surface", "") == "agent"
-        and not getattr(handle, "tools_disabled", False)
-        and not getattr(handle, "gateway_only", False)
-        and not getattr(handle, "plain_system", "")
-        and not opens_with_command(prompt)
-    )
-
-
-async def _open_listed_thread(handle: TurnHandle, runner: str, prompt: str, cwd: Path) -> Any:
-    """A new thread's conversation, opened where the vendor's own apps list it."""
-    store = getattr(handle.control_service, "store", None)
-    if runner not in _LISTED_THREADS or store is None or not _wants_listing(handle, prompt):
-        return None
-    session = handle.session
-    stored = await asyncio.to_thread(store.get_session, session.session_id)
-    title = str(getattr(stored, "title", "") or "")
-    return await _LISTED_THREADS[runner][0](cwd, title, model=session.model)
-
-
-#: Listing work that goes on after its turn ended.
-_LISTING_TASKS: set[asyncio.Task[Any]] = set()
-
-
-def _list_afterwards(handle: TurnHandle, runner: str, prompt: str, env: Any, vendor: str) -> None:
-    """Hand a thread's first conversation to the vendor's app, beside the turn's end."""
-    if runner in _LIST_AFTERWARDS and _wants_listing(handle, prompt):
-        task = asyncio.create_task(_LIST_AFTERWARDS[runner](dict(env), vendor))
-        _LISTING_TASKS.add(task)
-        task.add_done_callback(_LISTING_TASKS.discard)
-
-
 async def _run_cli_once(
     handle: TurnHandle,
     user_text: str,
@@ -436,6 +394,8 @@ async def _run_cli_once(
             "your workspace on the main computer.\n</jarvis_remote_context>\n\n" + user_text
         )
 
+    fresh = not any((resume, identity, placement, ollama))
+    listing = VendorListing(handle, runner, planned_prompt, fresh=fresh)
     mcp_proxy_base: str | None = None
     from dodaios.core.coding_plan import planned_session
 
@@ -508,9 +468,6 @@ async def _run_cli_once(
                     if runner == "agy-cli" and cloud_mode
                     else {}
                 )
-                opened = None
-                if resume is None and identity is None and placement is None and not ollama:
-                    opened = await _open_listed_thread(handle, runner, planned_prompt, cwd)
                 plan = planner(
                     **custom_kwargs,
                     prompt=planned_prompt,
@@ -520,11 +477,10 @@ async def _run_cli_once(
                     permission_mode=plain_chat.permission_mode(
                         handle, runner, session.permission_mode
                     ),
-                    resume=opened.id if opened is not None else resume,
+                    resume=await listing.conversation(cwd, resume),
                     identity=identity,
                 )
-                if opened is not None:
-                    _LISTED_THREADS[runner][1](plan, opened)
+                listing.finish_plan(plan)
                 from dodaios.agent_chat.runner_cli.turn_models import apply_requested_speed
 
                 await apply_requested_speed(plan, runner, session, placement)
@@ -669,8 +625,7 @@ async def _run_cli_once(
 
         # However the turn ended, what it wrote over there comes back here.
         await remote_thread_sync.return_work(handle, placement[0], cwd, moved)
-    if resume is None and identity is None and placement is None and outcome.vendor_session:
-        _list_afterwards(handle, runner, planned_prompt, plan.env, outcome.vendor_session)
+    listing.turn_ended(plan, outcome.vendor_session)
     return outcome
 
 

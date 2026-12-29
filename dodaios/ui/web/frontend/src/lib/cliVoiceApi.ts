@@ -39,3 +39,8 @@ export async function togglePaneVoice(name: string, workspaceId: string): Promis
     "voice-failed",
   );
 }
+
+/** Hand the thread's conversation to the coding agent's desktop app, through the CLI's own command. */
+export async function openThreadInApp(sessionId: string): Promise<void> {
+  await json(await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/open-in-app`, { method: "POST" }), "open-failed");
+}

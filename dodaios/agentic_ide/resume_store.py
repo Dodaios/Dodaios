@@ -206,7 +206,7 @@ class SnapshotTerminal:
             folder=str(data.get("folder") or "").strip(),
             branch=str(data.get("branch") or "").strip(),
             fork_from=ResumeHandle.from_dict(data.get("fork_from")),
-            thread_id=str(data.get("thread_id") or "").strip(),
+            thread_id=str(data.get("thread_id", "")),
             thread_since_ms=_as_int(data.get("thread_since_ms")),
             computer_id=str(data.get("computer_id") or "").strip(),
             remote_folder=str(data.get("remote_folder") or "").strip(),

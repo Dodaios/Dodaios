@@ -802,6 +802,72 @@ different models. They plan alone, challenge each other, agree on one plan,
 and one builds while the others review, all in one shared thread:
 [`agentic-ide-team-threads.md`](agentic-ide-team-threads.md).
 
+## Talking to the agent itself
+
+Some coding CLIs ship a voice mode of their own. The wave button beside the
+dictation microphone starts it, in a thread and in the title bar of a grid
+pane. Dodaios adds no speech engine there: the CLI opens the microphone,
+transcribes or speaks, and does it on the person's own subscription. An agent
+without a voice mode shows no button. Dictation next to it is Dodaios' own and
+works with every agent.
+
+No CLI offers its voice mode to the headless runs a thread is made of. So the
+button opens the thread's conversation in the CLI's own terminal, over the
+thread, and turns voice on there (`agentic_ide/thread_voice.py`):
+
+- The terminal continues the thread's conversation by its id, on the thread's
+  account, model and access mode. It has a workspace of its own, so the grid
+  keeps its layout.
+- While it runs, the thread takes no turn. A message sent there waits in the
+  thread's queue, because two processes must not write one conversation.
+- Closing it brings the thread back. What was said is read from the CLI's own
+  transcript and added to the thread, also when the CLI ended by itself or the
+  app restarted in between.
+
+What starts it is declared per CLI (`CliVoice` in `workspace/cli_voice.py`,
+values in `workspace/agents.py`) and pressed by `agentic_ide/pane_voice.py`.
+The start keys are toggles, so the pane's screen decides whether to press one.
+A typed command goes into an empty prompt box only: behind an unsent draft it
+would be sent as part of a message. When the CLI refuses, the person reads the
+CLI's own sentence.
+
+| CLI | Its voice mode | Started with |
+|---|---|---|
+| Claude Code | Dictation. A tap of the space bar records, a second one sends | `/voice tap`, then space |
+| Codex | Spoken conversation, on a ChatGPT login, 0.156 or later | F8 |
+| Antigravity | Spoken conversation, 1.5 or later, not with an API key | `/voice live` |
+| Grok Build | Dictation. Escape ends it and keeps the text | F8 |
+| GLM, Cursor CLI, OpenCode, Kimi, Devin | None | |
+| DeepSeek Harness | Dictation in its browser page only | |
+| Hermes, OpenClaw | None over the protocol Dodaios runs them with | |
+
+`/voice tap` is saved in the person's own Claude Code settings, as when they
+type it. A thread or pane on another computer has no button: its CLI would
+listen there. A thread that runs on an API key says that voice needs the
+subscription.
+
+## The same thread in the vendor's own app
+
+A thread is the vendor's own conversation, so it should show in the vendor's
+desktop app under the same folder. Whether it does is up to that app
+(`runner_cli/vendor_listing.py`):
+
+| CLI | In its desktop app |
+|---|---|
+| Codex | Listed under the thread's folder. Codex leaves `codex exec` conversations out of its list, so a new thread is opened and named through `codex app-server` and its turns resume it. Codex allows one writer: while the app has the thread loaded, a turn here says so |
+| Claude Code | "Open in the Claude app" in the thread's menu, through `claude --desktop --resume`. The app lists only its own chats and there is no supported way to add one silently |
+| Kimi | Imported for the app after the first turn, through Kimi's own local server, 2.10 or later |
+| OpenCode | Listed when the CLI and the app are the same major version |
+| Devin | Read from the same session store, by a user's report; not checked |
+| Antigravity | Not listed. The app keeps chats of the CLI out of its list, and the vendor has open requests for it |
+| Grok Build, Cursor CLI | Not listed. The CLI and the app keep separate stores |
+| Hermes, OpenClaw, DeepSeek Harness | Not listed, or without the folder |
+
+Dodaios writes to no app's private storage and never records another program
+as a conversation's author, even where that would make it show up. Only a
+person's own coding threads are listed, not the assistant's helper tasks. When
+listing fails the thread runs as before.
+
 ## Restarts do not stop a thread
 
 A thread's coding CLI does not run as a child of the app. It runs in the

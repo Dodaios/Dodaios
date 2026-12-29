@@ -14,7 +14,7 @@ import { agentName } from "./ThreadPickers";
 import { threadAgents, useThreadChat } from "./threadModel";
 
 /** Refusals the person can act on, each with its own sentence. */
-const REASONS = new Set(["busy", "remote", "signed_out", "no_conversation"]);
+const REASONS = new Set(["busy", "remote", "signed_out", "no_conversation", "not_found"]);
 
 /**
  * Starts the picked coding agent's OWN voice mode on this thread.

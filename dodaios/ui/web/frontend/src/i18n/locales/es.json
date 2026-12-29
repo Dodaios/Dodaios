@@ -12164,7 +12164,12 @@
       "remote": "Este chat se ejecuta en otro ordenador, donde no está tu micrófono.",
       "signed_out": "El modo de voz del agente necesita su suscripción, no una clave de API. Elige una cuenta de suscripción para este chat.",
       "no_conversation": "El agente aún no tiene una conversación que continuar. Envía primero un mensaje.",
-      "failed": "La voz no se inició: {reason}"
+      "failed": "La voz no se inició: {reason}",
+      "not_found": "No se encontró la conversación del agente en este ordenador. Su modo de voz sigue funcionando en un terminal."
+    },
+    "open_in_app": {
+      "action": "Abrir en la aplicación de {app}",
+      "opened": "Abierto en la aplicación de escritorio. Escribe solo en una de las dos a la vez."
     }
   },
   "plan_review": {

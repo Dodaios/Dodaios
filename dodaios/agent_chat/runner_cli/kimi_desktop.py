@@ -53,7 +53,8 @@ def _running_servers(env: dict[str, str]) -> Iterator[tuple[str, str]]:
     for record in (home / "server" / "instances").glob("*.json"):
         try:
             row = json.loads(record.read_text(encoding="utf-8"))
-        except (OSError, ValueError):  # A server that is starting or gone.
+        except (OSError, ValueError) as exc:
+            log.debug("agent chat: kimi server record unreadable (%s)", exc)
             continue
         if isinstance(row, dict) and row.get("port") and row.get("host") in _LOOPBACK:
             rows.append(row)
@@ -113,5 +114,6 @@ async def _import_once(env: dict[str, str], session_id: str) -> bool:
             try:
                 await asyncio.wait_for(proc.wait(), timeout=5.0)
             except TimeoutError:
+                log.debug("agent chat: kimi server did not stop on its own; killing")
                 proc.kill()
                 await proc.wait()

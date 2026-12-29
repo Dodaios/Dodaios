@@ -1,4 +1,4 @@
-"""A coding thread in its CLI's own voice mode."""
+"""A coding thread in its CLI's own voice mode, or in its vendor's desktop app."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
+from dodaios.agent_chat import desktop_app
 from dodaios.agentic_ide import thread_voice
 from dodaios.ui.web import agent_chat_routes as _r
 
@@ -29,6 +30,7 @@ async def start_cli_voice(session_id: str, request: Request) -> dict[str, Any]:
     except thread_voice.VoiceUnavailable as exc:
         status = 404 if exc.code == "gone" else 409
         raise HTTPException(status, detail={"code": exc.code, "message": str(exc)}) from exc
+    await _announce(request)
     return {"session_id": session_id, "pane": pane}
 
 
@@ -37,5 +39,34 @@ async def start_cli_voice(session_id: str, request: Request) -> dict[str, Any]:
     summary="End the coding agent's voice mode and return to the thread",
     description="Closes the terminal. What was said there is added to the thread.",
 )
-async def stop_cli_voice(session_id: str) -> dict[str, Any]:
-    return {"session_id": session_id, "closed": await thread_voice.close_pane(session_id)}
+async def stop_cli_voice(session_id: str, request: Request) -> dict[str, Any]:
+    closed = await thread_voice.close_pane(session_id)
+    if closed:
+        await _announce(request)
+    return {"session_id": session_id, "closed": closed}
+
+
+async def _announce(request: Request) -> None:
+    """Every open window learns that a terminal workspace came or went."""
+    from dodaios.agentic_ide.session import get_registry
+    from dodaios.ui.web.agentic_ide_routes import _announce_workspace
+
+    # "updated", not "opened": the grid must not come to the front for it.
+    await _announce_workspace(request, get_registry().session, "updated")
+
+
+@router.post(
+    "/sessions/{session_id}/open-in-app",
+    summary="Open this thread's conversation in the coding agent's desktop app",
+    description=(
+        "Runs the coding CLI's own command for it. The app continues the same "
+        "conversation, so write in one of the two at a time."
+    ),
+)
+async def open_in_app(session_id: str, request: Request) -> dict[str, Any]:
+    svc = await _r._async_service(request)
+    try:
+        await desktop_app.open_in_app(svc, session_id)
+    except desktop_app.HandoffRefused as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"session_id": session_id, "opened": True}

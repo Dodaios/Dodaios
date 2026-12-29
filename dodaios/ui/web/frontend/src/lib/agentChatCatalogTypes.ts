@@ -51,6 +51,8 @@ export interface AgentChatProvider {
   native_resume: boolean;
   /** The CLI's own voice mode; null or absent = it has none. */
   cli_voice?: import("./cliVoiceApi").CliVoice | null;
+  /** The desktop app this CLI can hand a chat to; "" or absent = none. */
+  opens_in_app?: string;
   /** Ascending ladder; "" means "provider default". */
   effort_levels: string[];
   default_effort: string;

@@ -359,6 +359,20 @@ async def test_a_thread_whose_conversation_is_gone_is_not_opened_empty(
     assert refused.value.code == "no_conversation"
 
 
+async def test_a_conversation_the_cli_keeps_elsewhere_is_named_as_such(
+    registry: Registry,
+    voice: None,
+    chat: AgentChatService,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("dodaios.agentic_ide.agent_sessions.has_conversation", lambda *_a: False)
+    with pytest.raises(thread_voice.VoiceUnavailable) as refused:
+        await thread_voice.open_pane(chat, _thread(chat, tmp_path))
+    assert refused.value.code == "not_found"
+    assert registry.sessions == []
+
+
 # ----------------------------------------------------------------- the import
 
 

@@ -12164,7 +12164,12 @@
       "remote": "This chat runs on another computer, where your microphone is not.",
       "signed_out": "The agent's voice mode needs its subscription, not an API key. Pick a subscription account for this chat.",
       "no_conversation": "The agent has no conversation to continue yet. Send a message first.",
-      "failed": "Voice did not start: {reason}"
+      "failed": "Voice did not start: {reason}",
+      "not_found": "The agent's conversation was not found on this computer. Its voice mode still works in a terminal."
+    },
+    "open_in_app": {
+      "action": "Open in the {app} app",
+      "opened": "Opened in the desktop app. Write in one of the two at a time."
     }
   },
   "plan_review": {

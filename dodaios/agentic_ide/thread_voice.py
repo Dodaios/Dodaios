@@ -92,6 +92,7 @@ async def open_pane(svc: Any, session_id: str) -> dict[str, Any]:
         # Its CLI has ended; the thread may have gone on since.
         await close_pane(session_id)
     _opening.add(session_id)
+    opened = False
     try:
         session = await asyncio.to_thread(svc.store.get_session, session_id)
         if session is None:
@@ -107,12 +108,12 @@ async def open_pane(svc: Any, session_id: str) -> dict[str, Any]:
             await registry.activate(front)
         term = workspace.terminals[0]
         registry.start_pending(_identity(term), workspace.id)
+        opened = True
     except SessionError as exc:
-        _opening.discard(session_id)
         raise VoiceUnavailable("failed", str(exc)) from exc
-    except BaseException:
-        _opening.discard(session_id)
-        raise
+    finally:
+        if not opened:
+            _opening.discard(session_id)
     _spawn(_start_voice(svc, registry, workspace, term), f"thread-voice-{session_id[:8]}")
     return _place(workspace, term)
 
@@ -160,8 +161,12 @@ def _pane_request(session: Any) -> dict[str, Any]:
     if handle is not None:
         homes = [account_home(agent, account), *seat_homes(agent)]
         if not any(has_conversation(agent, handle, home) for home in homes):
-            handle = None
-    if handle is None and session.message_count:
+            raise VoiceUnavailable(
+                "not_found",
+                "The agent's conversation was not found on this computer. "
+                "Its voice mode still works in a terminal.",
+            )
+    elif session.message_count:
         # Opening an empty conversation would look like the thread forgot everything.
         raise VoiceUnavailable(
             "no_conversation",
@@ -181,11 +186,12 @@ def _pane_request(session: Any) -> dict[str, Any]:
 
 async def _start_voice(svc: Any, registry: Any, workspace: Any, term: Terminal) -> None:
     from . import pane_voice
+    from .session import SessionError
 
     try:
         await _until_running(term)
         await pane_voice.start(registry, _identity(term), workspace_id=workspace.id)
-    except Exception as exc:  # noqa: BLE001 - said in the thread; the pane stays open
+    except (SessionError, OSError, RuntimeError) as exc:  # Said in the thread; the pane stays.
         if term.stopping:
             return  # The person closed it before it was up.
         logger.warning("Agentic IDE: voice did not start for a thread: {}", exc)
@@ -196,12 +202,11 @@ async def _start_voice(svc: Any, registry: Any, workspace: Any, term: Terminal) 
 
 async def _until_running(term: Terminal) -> None:
     from .pane_voice import READY_TIMEOUT_S
+    from .session import SessionError
 
     async with asyncio.timeout(READY_TIMEOUT_S):
         while not term.pty_id:
             if term.status in ("error", "exited"):
-                from .session import SessionError
-
                 raise SessionError(term.error or f"{term.display_name} ended while it started.")
             await asyncio.sleep(0.1)
 
@@ -248,7 +253,7 @@ async def _bring_back(term: Terminal) -> None:
             # A new thread's first conversation, or one the person started in the pane.
             if fresh and handle.id != session.vendor_session:
                 await asyncio.to_thread(svc.store.keep_vendor_session, session, handle.id)
-        except Exception as exc:  # noqa: BLE001 - the CLI still has them; the thread says so
+        except Exception as exc:  # broad-except: a background task; the CLI still has the turns
             logger.warning("Agentic IDE: voice turns did not reach their thread: {}", exc)
 
 

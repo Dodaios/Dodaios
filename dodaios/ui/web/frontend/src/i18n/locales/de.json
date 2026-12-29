@@ -12164,7 +12164,12 @@
       "remote": "Dieser Chat läuft auf einem anderen Computer, dort ist dein Mikrofon nicht.",
       "signed_out": "Der Voice-Modus des Agenten braucht sein Abo, keinen API-Schlüssel. Wähle für diesen Chat ein Abo-Konto.",
       "no_conversation": "Der Agent hat noch kein Gespräch, das er fortsetzen kann. Sende zuerst eine Nachricht.",
-      "failed": "Voice ist nicht gestartet: {reason}"
+      "failed": "Voice ist nicht gestartet: {reason}",
+      "not_found": "Das Gespräch des Agenten wurde auf diesem Computer nicht gefunden. Sein Voice-Modus funktioniert weiterhin im Terminal."
+    },
+    "open_in_app": {
+      "action": "In der {app}-App öffnen",
+      "opened": "In der Desktop-App geöffnet. Schreibe immer nur in einer der beiden."
     }
   },
   "plan_review": {

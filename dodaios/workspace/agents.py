@@ -134,6 +134,12 @@ class WorkspaceAgent:
     runtime_picks: RuntimePicks | None = None
     #: The CLI's own voice mode, started from its terminal; ``None`` = it has none.
     cli_voice: CliVoice | None = None
+    #: Arguments, before a conversation id, that make the CLI hand that
+    #: conversation to its vendor's desktop app. Empty = it has no such command,
+    #: or its app lists the CLI's conversations anyway.
+    app_resume_args: tuple[str, ...] = ()
+    #: That app's name.
+    app_name: str = ""
 
     trust: TrustSpec | None = None
     account: AccountSpec | None = None
@@ -573,6 +579,8 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         launch_picks=_CLAUDE_PICKS,
         runtime_picks=_CLAUDE_RUNTIME,
         cli_voice=_CLAUDE_VOICE,
+        app_resume_args=("--desktop", "--resume"),
+        app_name="Claude",
         binary="claude",
         npm_package="@anthropic-ai/claude-code",
         homepage="https://claude.com/claude-code",
