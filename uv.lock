@@ -1347,7 +1347,7 @@ requires-dist = [
     { name = "nvidia-cudnn-cu12", marker = "sys_platform != 'darwin' and extra == 'cuda'", specifier = ">=9,<10" },
     { name = "onnxruntime", marker = "sys_platform != 'darwin'", specifier = ">=1.17" },
     { name = "onnxruntime", marker = "python_full_version < '3.14' and platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=1.17,<1.24" },
-    { name = "openai", specifier = ">=1.30" },
+    { name = "openai", specifier = ">=1.30,<3" },
     { name = "opentelemetry-api", specifier = ">=1.45.1,<1.46" },
     { name = "opentelemetry-sdk", specifier = ">=1.28,<1.46" },
     { name = "packaging", specifier = ">=24.0" },
