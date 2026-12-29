@@ -8344,6 +8344,19 @@
     "settings_updated": "Aktualisiert: Einstellungen",
     "note_saved": "Notiert"
   },
+  "provider_errors": {
+    "missing_key": "Für dieses Modell ist kein API-Key hinterlegt. Verbinde einen Anbieter oder wähle ein anderes Modell.",
+    "bad_key": "Der Anbieter hat den API-Key für dieses Modell abgelehnt. Prüfe den Key oder wähle ein anderes Modell.",
+    "account_blocked": "Das Konto beim Anbieter ist gesperrt oder hat kein Guthaben mehr. Kläre das beim Anbieter oder verbinde einen anderen.",
+    "vision_unsupported": "Dieses Modell kann keine Bilder lesen. Wähle ein anderes Modell und sende noch einmal.",
+    "invalid_model": "Der Anbieter bietet dieses Modell nicht an. Wähle ein anderes Modell und sende noch einmal.",
+    "local_context": "Das Kontextfenster des lokalen Modells ist zu klein für dieses Gespräch. Wähle ein anderes Modell und sende noch einmal.",
+    "rate_limit": "Der Anbieter begrenzt gerade die Anfragen. Warte einen Moment und sende noch einmal.",
+    "unreachable": "Der Anbieter ist nicht erreichbar. Prüfe die Verbindung und sende noch einmal.",
+    "no_model": "Kein Modell hat geantwortet. Sende die Nachricht gleich noch einmal.",
+    "not_installed": "{runtime} ist auf diesem Computer nicht installiert. Installiere es oder verbinde einen anderen Anbieter.",
+    "signed_out": "Das Konto für dieses Modell ist abgemeldet. Melde dich neu an oder wähle ein anderes Modell."
+  },
   "thread_turn": {
     "model_fallback": {
       "switched_until": "{limit}-Limit erreicht bis {when} – weiter mit {model}",
