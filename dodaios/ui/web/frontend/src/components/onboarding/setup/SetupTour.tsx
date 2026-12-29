@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState } from "react";
 import type { useOnboarding } from "@/hooks/useOnboarding";
 import { useLocaleChunk, useUiLanguage, type UiLanguage } from "@/i18n";
-import { useAgentChatStore } from "@/store/agentChat";
-import { seatFirstChat, type FirstSeatPick } from "./firstSeat";
+import { moveFirstChat, useFirstSeatStore } from "@/store/firstSeat";
+import type { FirstSeatPick } from "@/lib/firstSeat";
 import { SectionWalk } from "./SectionWalk";
 import { SetupWizard } from "./SetupWizard";
 import { isWizardStep, resumeStep, type SetupStepId } from "./setupSteps";
@@ -62,7 +62,8 @@ export function SetupTour({
     finishing.current = true;
     if (!preview) {
       try {
-        if (await seatFirstChat(pickRef.current)) useAgentChatStore.getState().newChat();
+        await moveFirstChat(pickRef.current);
+        void useFirstSeatStore.getState().refresh();
       } catch (e) {
         // Setup still ends: the chat says itself when its provider cannot answer.
         console.warn("onboarding: the first chat keeps its provider", e);

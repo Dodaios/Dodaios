@@ -34,15 +34,18 @@ function wakePeers(): void {
   for (const peer of [...storePeers]) peer.wake();
 }
 
+/** What a chat can start on changed: every store reads its catalog again. */
+export function rereadCatalogs(): void {
+  for (const peer of [...storePeers]) peer.credentialsChanged();
+}
+
 export function joinPeers(peer: StorePeer): void {
   storePeers.add(peer);
   if (wakeListening || typeof window === "undefined") return;
   wakeListening = true;
   window.addEventListener("focus", wakePeers);
   window.addEventListener("online", wakePeers);
-  window.addEventListener(SUBSCRIPTION_CHANGED, () => {
-    for (const peer of [...storePeers]) peer.credentialsChanged();
-  });
+  window.addEventListener(SUBSCRIPTION_CHANGED, rereadCatalogs);
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", wakePeers);
 }
 
