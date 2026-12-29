@@ -32,7 +32,7 @@ import { EnvironmentStrip, type EnvironmentFilter } from "./EnvironmentStrip";
 import { CloudMark, ForkedBadge, StartedByBadge } from "./StartedByBadge";
 import { useComputerChoices } from "@/hooks/useComputers";
 import { useThreadSearchStore } from "@/store/threadSearch";
-import { showCodingGrid, showCodingThreads } from "./openCodingThread";
+import { SIDEBAR_FOLD_EVENT, showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
 import { useThreadGroupsFeed } from "./useThreadGroupsFeed";
 import { groupOfThread, useThreadGroupsStore } from "@/store/threadGroups";
@@ -308,6 +308,15 @@ export function ThreadTree() {
     saveExpansion(next);
     return next;
   });
+
+  useEffect(() => {
+    const onFold = (event: Event) => {
+      const { id, open } = (event as CustomEvent<{ id: string; open: boolean }>).detail;
+      setProjectOpen(id, open);
+    };
+    window.addEventListener(SIDEBAR_FOLD_EVENT, onFold);
+    return () => window.removeEventListener(SIDEBAR_FOLD_EVENT, onFold);
+  }, []);
 
   // A new thread moved to another folder (the composer's folder menu) shows
   // under it, also when that project was folded shut before.

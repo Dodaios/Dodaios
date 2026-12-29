@@ -8,6 +8,7 @@ import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadGroupsStore } from "@/store/threadGroups";
 import { ThreadTree } from "./ThreadTree";
+import { foldInSidebar } from "./openCodingThread";
 import { useThreadChatStore } from "./threadModel";
 
 vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
@@ -146,6 +147,16 @@ it("folds a group, remembers it, and says what its chats need", async () => {
   cleanup();
   render(<ThreadTree />);
   expect(headingButton("g1").getAttribute("aria-expanded")).toBe("false");
+});
+
+it("folds and opens a project or a group when something else in the app asks for it", async () => {
+  await show([group("g1", "Release", ["a"])]);
+
+  act(() => foldInSidebar("g1", false));
+  expect(rowsIn("thread-project-rows-p1")).toEqual(["b", "c"]);
+  act(() => { foldInSidebar("g1", true); foldInSidebar("p2", false); });
+  expect(rowsIn("thread-group-g1")).toEqual(["a"]);
+  expect(screen.queryByTestId("thread-project-rows-p2")).toBeNull();
 });
 
 it("takes a chat dropped on a heading, and lets it out beside a loose one", async () => {
