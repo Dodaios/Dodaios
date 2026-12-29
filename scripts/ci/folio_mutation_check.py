@@ -1065,6 +1065,15 @@ MUTANTS: tuple[Mutant, ...] = (
         "once its run settles, a decision holds how it ended, as the record counts it",
     ),
     Mutant(
+        "decision-ends-when-its-run-started",
+        "choice",
+        "decisions.py",
+        "(end, run.updated_ms, int(n)),",
+        "(end, run.started_ms, int(n)),",
+        (f"{_DECISIONS}::test_how_a_run_ended_is_attached_once_it_has", _REPLAY),
+        "once its run settles, a decision holds when it ended",
+    ),
+    Mutant(
         "held-run-logged-as-failed",
         "choice",
         "decisions.py",

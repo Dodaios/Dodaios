@@ -661,6 +661,13 @@ def decisions_logged(trace: Trace) -> list[str]:
                 f"the decision of run {start.run} says it ended {decision.outcome!r}, "
                 f"it ended {end!r}"
             )
+        run = store.run(start.run)
+        ended_ms = run.updated_ms if run is not None and decision.outcome else 0
+        if decision.ended_ms != ended_ms:
+            broken.append(
+                f"the decision of run {start.run} says it ended at {decision.ended_ms}, "
+                f"it ended at {ended_ms}"
+            )
     broken.extend(f"run {run} has a decision but the world never started it" for run in by_run)
     return broken
 

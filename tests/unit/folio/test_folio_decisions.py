@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import random
 import sqlite3
 from dataclasses import replace
@@ -13,6 +14,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from dodaios.folio import choice, decisions, loop, record
+from dodaios.folio import store as store_mod
 from dodaios.folio.choice import Candidate, Choice, choose
 from dodaios.folio.decisions import Decision, DecisionLog
 from dodaios.folio.store import FolioStore, Goal, Project, Proposal, Run, now_ms
@@ -756,7 +758,11 @@ def test_a_decision_holds_its_reason_and_the_seed_of_its_lot(tmp_path: Path) -> 
     assert (unseeded.reason, unseeded.seeded, unseeded.seed) == ("only", None, None)
 
 
-def test_how_a_run_ended_is_attached_once_it_has(tmp_path: Path) -> None:
+def test_how_a_run_ended_is_attached_once_it_has(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A clock a second a step: a run ends later than it started.
+    monkeypatch.setattr(store_mod, "now_ms", itertools.count(1_000, 1_000).__next__)
     store = FolioStore(tmp_path / "f.db")
     log = DecisionLog(store)
     runs = {
@@ -775,7 +781,11 @@ def test_how_a_run_ended_is_attached_once_it_has(tmp_path: Path) -> None:
         want = "" if how == "review" else how
         assert by_run[run.id].outcome == want, how
         assert by_run[run.id].known == (how in record.OUTCOMES)
-    assert by_run[runs["failed"].id].ended_ms == (store.run(runs["failed"].id) or run).updated_ms
+    for how in ("failed", "stopped"):
+        ended = store.run(runs[how].id)
+        assert ended is not None and ended.updated_ms > ended.started_ms
+        assert by_run[ended.id].ended_ms == ended.updated_ms, how
+    assert by_run[runs["review"].id].ended_ms == 0
     assert log.settle() == 0, "an outcome is attached once"
     end(store, runs["review"], "clean")
     assert log.settle() == 1
