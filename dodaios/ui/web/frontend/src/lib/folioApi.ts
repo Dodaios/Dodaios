@@ -5,8 +5,9 @@
  * reads their local coding projects, proposes work, starts a coding agent,
  * looks after it and ends with a pull request or a merge. The shapes below
  * mirror the backend's answer; the backend stays the authority. Errors arrive
- * as `{detail: "<sentence>"}` and are rethrown with the HTTP status, so a
- * control can show the sentence beside itself.
+ * as `{detail: "<sentence>"}`, or as `{detail: {code, message}}` where the page
+ * words the code itself, and are rethrown with the HTTP status (and the code),
+ * so a control can show the sentence beside itself.
  *
  * `normalizeOverview` fills what an answer leaves out, so a backend that is
  * older or younger than this page never takes the page down.
@@ -920,6 +921,8 @@ export class FolioApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** Why the backend refused, for the page to say in the person's language; "" when it sent none. */
+    readonly code = "",
   ) {
     super(message);
     this.name = "FolioApiError";
@@ -935,13 +938,16 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
+    let code = "";
     try {
       const body = (await res.json()) as { detail?: unknown };
-      if (typeof body.detail === "string" && body.detail.trim()) detail = body.detail;
+      const said = body.detail && typeof body.detail === "object" ? (body.detail as { code?: unknown; message?: unknown }) : { message: body.detail };
+      if (typeof said.message === "string" && said.message.trim()) detail = said.message;
+      if (typeof said.code === "string") code = said.code;
     } catch {
       /* not JSON: the status line is all there is to say */
     }
-    throw new FolioApiError(detail, res.status);
+    throw new FolioApiError(detail, res.status, code);
   }
   // An action may answer with nothing at all; that is still a success.
   const body = await res.text();

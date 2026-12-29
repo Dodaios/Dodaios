@@ -97,6 +97,17 @@ describe("folioApi routes", () => {
     expect((error as FolioApiError).status).toBe(409);
   });
 
+  it("rethrows a refusal with a code with its sentence, its status and its code", async () => {
+    answering({ detail: { code: "not_open", message: "this question is not open any more" } }, 409);
+    const error = await folioApi.answerWorth("run-r1", "worth").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(FolioApiError);
+    expect((error as FolioApiError).message).toBe("this question is not open any more");
+    expect((error as FolioApiError).status).toBe(409);
+    expect((error as FolioApiError).code).toBe("not_open");
+    answering({ detail: "No coding agent is signed in." }, 409);
+    expect(((await folioApi.seal("p-1").catch((e: unknown) => e)) as FolioApiError).code).toBe("");
+  });
+
   it("names the status when a failure carries no sentence", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>bad gateway</html>", { status: 502 })));
     const error = await folioApi.overview().catch((e: unknown) => e);

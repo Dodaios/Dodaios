@@ -85,12 +85,15 @@ export function GoalDetail({ goal, locale, worth = "", children }: { goal: Folio
       >
         <p className="flex items-center gap-2 text-body font-medium text-foreground" data-testid="folio-goal-state">
           {goalIcon(goal)}
-          {capital(t(`folio.goals.state.${goal.state}`), locale)}
-          {worth && (
-            <span className="font-normal text-muted-foreground" data-testid="folio-goal-worth">
-              · {worth}
-            </span>
-          )}
+          {/* The state and its answers are one text, which wraps as one: never two columns. */}
+          <span className="min-w-0">
+            {capital(t(`folio.goals.state.${goal.state}`), locale)}
+            {worth && (
+              <span className="font-normal text-muted-foreground" data-testid="folio-goal-worth">
+                {` · ${worth}`}
+              </span>
+            )}
+          </span>
         </p>
       </DetailHead>
       <Block>

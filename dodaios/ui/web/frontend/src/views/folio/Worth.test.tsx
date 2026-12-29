@@ -14,6 +14,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { FolioView } from "@/views/FolioView";
 import { loadLocaleChunk, setUiLanguage } from "@/i18n";
 import { normalizeOverview, type FolioOverview } from "@/lib/folioApi";
+import type { FolioWorthQuestion } from "@/lib/folioWorth";
 import { useEventStore } from "@/store/events";
 import { worthOverview } from "./testFixtures";
 
@@ -21,7 +22,8 @@ type Call = { url: string; method: string; body: Record<string, unknown> | undef
 
 let state: FolioOverview;
 let calls: Call[];
-let failing: [number, string] | null;
+/** The status and the `detail` the backend answers every `POST /worth` with while set. */
+let failing: [number, unknown] | null;
 
 /** The backend as the question needs it: the page, and `POST /worth` moving its state as the real one does. */
 function backend() {
@@ -75,6 +77,19 @@ beforeAll(async () => {
   await loadLocaleChunk("folio");
 });
 
+/** The weekly question about a goal for level 2 of Harbor Notes, met at a cost. */
+function goalQuestion(): FolioWorthQuestion {
+  const run = state.worth!.question!;
+  return {
+    ...run,
+    id: "goal-g-level",
+    about: "goal",
+    ref: "g-level",
+    topic: "goal:level",
+    facts: { ...run.facts, kind: "level", subject: "2", target: 3, span: 5, unit: "runs", state: "met_at_a_cost", title: "", source: "", level: 0 },
+  };
+}
+
 beforeEach(() => {
   state = worthOverview();
   calls = [];
@@ -86,6 +101,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  setUiLanguage("en");
 });
 
 describe("the weekly question about worth", () => {
@@ -128,6 +144,7 @@ describe("the weekly question about worth", () => {
     // No paragraph explains anything: the facts above the title and that one line are all the text there is.
     expect(Array.from(detail.querySelectorAll("p"), (line) => line.textContent)).toEqual([expect.stringMatching(/^Was it worth it\? · asked .*3 hours ago$/), about]);
     const note = within(detail).getByTestId("folio-worth-note") as HTMLTextAreaElement;
+    // As many characters as the backend keeps, which the question says (`note_chars`).
     expect(note.maxLength).toBe(1000);
     const said = "  Saved me an hour,\n but the dates were wrong first.  ";
     fireEvent.change(note, { target: { value: said } });
@@ -143,15 +160,37 @@ describe("the weekly question about worth", () => {
     expect(screen.queryAllByTestId("folio-row").filter((row) => row.dataset.type === "worth")).toEqual([]);
   });
 
+  it("takes as long a sentence as the question says the backend keeps", async () => {
+    state.worth!.question!.note_chars = 12;
+    renderView();
+    const pane = await openRow("worth:run-r-dates");
+    expect((within(pane).getByTestId("folio-worth-note") as HTMLTextAreaElement).maxLength).toBe(12);
+  });
+
+  it("about a goal, names the goal in its row and its detail, with how it ended", async () => {
+    state.worth!.question = goalQuestion();
+    renderView();
+    const needs = await screen.findByTestId("folio-group-needs");
+    const row = within(needs)
+      .getAllByTestId("folio-row")
+      .find((found) => found.dataset.type === "worth")!;
+    // A goal for level 2 reaches level 3, as the goal's own row names it.
+    expect(within(row).getByTestId("folio-row-title").textContent).toBe("A question for you: Was “Reach level 3” worth it?");
+    expect(within(row).getByTestId("folio-row-facts").textContent).toBe("Met at a cost");
+    fireEvent.click(row);
+    const detail = within(screen.getByTestId("folio-pane")).getByTestId("folio-worth");
+    expect(within(detail).getByRole("heading", { level: 2 }).textContent).toBe("Was “Reach level 3” worth it?");
+    cleanup();
+    // A kind of goal this page has no words for is named as a goal, never by its key.
+    state = worthOverview();
+    state.worth!.question = { ...goalQuestion(), facts: { ...goalQuestion().facts, kind: "tidiness" } };
+    renderView();
+    const other = (await screen.findAllByTestId("folio-row")).find((found) => found.dataset.type === "worth")!;
+    expect(within(other).getByTestId("folio-row-title").textContent).toBe("A question for you: Was “Goals Nova set itself” worth it?");
+  });
+
   it("says how a goal ended and the day, once each", async () => {
-    state.worth!.question = {
-      ...state.worth!.question!,
-      id: "goal-g-level",
-      about: "goal",
-      ref: "g-level",
-      topic: "goal:level",
-      facts: { ...state.worth!.question!.facts, kind: "level", subject: "1", target: 3, span: 5, unit: "runs", state: "met_at_a_cost", title: "", source: "", level: 0 },
-    };
+    state.worth!.question = { ...goalQuestion(), facts: { ...goalQuestion().facts, subject: "1" } };
     renderView();
     const pane = await openRow("worth:goal-g-level");
     const about = within(pane).getByTestId("folio-worth-about").textContent ?? "";
@@ -192,14 +231,72 @@ describe("the weekly question about worth", () => {
     expect(screen.getAllByTestId("folio-row").filter((row) => row.dataset.type === "worth")).toHaveLength(1);
   });
 
-  it("says a refused answer beside its buttons, never in a toast", async () => {
-    failing = [409, "this question is not open any more"];
+  it("says a refused answer beside its buttons in the person's language, never in a toast", async () => {
+    failing = [409, { code: "not_open", message: "this question is not open any more" }];
     renderView();
     const pane = await openRow("worth:run-r-dates");
     fireEvent.click(within(pane).getByTestId("folio-worth-yes"));
-    expect((await within(pane).findByRole("alert")).textContent).toBe("this question is not open any more");
+    expect((await within(pane).findByRole("alert")).textContent).toBe("This question is closed: it was answered already, or its time is up.");
     expect(writes()[0].body).toEqual({ question: "run-r-dates", answer: "worth", note: "" });
     expect(useEventStore.getState().toasts).toEqual([]);
+  });
+
+  it("says each refusal by its code, the longest sentence in the page's own numbers", async () => {
+    const said: Record<string, string> = {
+      wrong_answer: "The answer is “Worth it” or “Not worth it”.",
+      too_long: "The sentence is longer than 1,000 characters.",
+      no_question: "This question is not there any more.",
+      not_open: "This question is closed: it was answered already, or its time is up.",
+    };
+    for (const [code, line] of Object.entries(said)) {
+      failing = [409, { code, message: "an English sentence" }];
+      renderView();
+      const pane = await openRow("worth:run-r-dates");
+      fireEvent.click(within(pane).getByTestId("folio-worth-no"));
+      expect((await within(pane).findByRole("alert")).textContent, code).toBe(line);
+      cleanup();
+    }
+  });
+
+  it("says a refusal in German on a German page", async () => {
+    setUiLanguage("de");
+    await loadLocaleChunk("folio");
+    failing = [409, { code: "not_open", message: "this question is not open any more" }];
+    renderView();
+    const pane = await openRow("worth:run-r-dates");
+    fireEvent.click(within(pane).getByTestId("folio-worth-yes"));
+    expect((await within(pane).findByRole("alert")).textContent).toBe(
+      "Diese Frage ist geschlossen: Sie wurde schon beantwortet, oder ihre Zeit ist um.", // i18n-allow: German UI fixture.
+    );
+    cleanup();
+    failing = [409, { code: "too_long", message: "the sentence is longer than 1000 characters" }];
+    renderView();
+    const again = await openRow("worth:run-r-dates");
+    fireEvent.click(within(again).getByTestId("folio-worth-yes"));
+    expect((await within(again).findByRole("alert")).textContent).toBe("Der Satz ist länger als 1.000 Zeichen."); // i18n-allow: German UI fixture.
+  });
+
+  it("falls back to the backend's sentence for a refusal it has no words for", async () => {
+    failing = [409, { code: "something_new", message: "a reason this page does not know yet" }];
+    renderView();
+    const pane = await openRow("worth:run-r-dates");
+    fireEvent.click(within(pane).getByTestId("folio-worth-yes"));
+    expect((await within(pane).findByRole("alert")).textContent).toBe("a reason this page does not know yet");
+    cleanup();
+    failing = [409, "an older backend's sentence"];
+    renderView();
+    const again = await openRow("worth:run-r-dates");
+    fireEvent.click(within(again).getByTestId("folio-worth-yes"));
+    expect((await within(again).findByRole("alert")).textContent).toBe("an older backend's sentence");
+  });
+
+  it("says a refused Stop asking beside the question", async () => {
+    failing = [403, "Only the person at the app's window can do this."];
+    renderView();
+    const pane = await openRow("worth:run-r-dates");
+    fireEvent.click(within(pane).getByTestId("folio-worth-stop"));
+    expect((await within(pane).findByRole("alert")).textContent).toBe("Only the person at the app's window can do this.");
+    expect(within(pane).getByTestId("folio-worth")).toBeTruthy();
   });
 
   it("is switched off in its detail and on again where the answers are counted", async () => {
@@ -216,21 +313,54 @@ describe("the weekly question about worth", () => {
     expect(writes()[1].body).toEqual({ asking: true });
     await waitFor(() => expect(within(screen.getByTestId("folio-pane")).queryByTestId("folio-worth-off")).toBeNull());
   });
+
+  it("is switched on again in a kind of work's detail too", async () => {
+    state.worth = { asking: false, question: null };
+    renderView();
+    const cell = await openRow("cell:scout:fix:1");
+    expect(within(cell).getByTestId("folio-worth-off").textContent).toContain("You switched off the weekly question about worth.");
+    fireEvent.click(within(cell).getByTestId("folio-worth-on"));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0].body).toEqual({ asking: true });
+  });
+
+  it("says a refused Ask again where it was asked", async () => {
+    state.worth = { asking: false, question: null };
+    failing = [403, "Only the person at the app's window can do this."];
+    renderView();
+    const goal = await openRow("goal:g-level");
+    fireEvent.click(within(goal).getByTestId("folio-worth-on"));
+    expect((await within(goal).findByRole("alert")).textContent).toBe("Only the person at the app's window can do this.");
+    expect(within(goal).getByTestId("folio-worth-off")).toBeTruthy();
+  });
 });
 
 describe("the answers, counted", () => {
   it("stand beside how a goal ended, with too few said as such, and a resting kind says until when", async () => {
     renderView();
     const met = await openRow("goal:g-nudges");
-    expect(within(met).getByTestId("folio-goal-state").textContent).toBe("Met· worth it: 0 of 2 answers, too few to say");
+    expect(within(met).getByTestId("folio-goal-state").textContent).toBe("Met · worth it: 0 of 2 answers, too few to say");
     expect(within(met).getByTestId("folio-worth-rest").textContent).toMatch(/^Not worth it twice in a row: Nova sets no goal of this kind until .+\.$/);
     fireEvent.click(screen.getByTestId("folio-back"));
     const level = await openRow("goal:g-level");
-    expect(within(level).getByTestId("folio-goal-worth").textContent).toBe("· worth it: 1 of 1 answers, too few to say");
+    // One answer is "1 answer"; the count is part of the state's text, so the two wrap as one line, never two columns.
+    const counted = within(level).getByTestId("folio-goal-worth");
+    expect(counted.textContent).toBe(" · worth it: 1 of 1 answer, too few to say");
+    expect(counted.parentElement?.tagName).toBe("SPAN");
+    expect(counted.parentElement?.textContent).toBe("Open · worth it: 1 of 1 answer, too few to say");
+    expect(counted.parentElement?.parentElement).toBe(within(level).getByTestId("folio-goal-state"));
     expect(within(level).queryByTestId("folio-worth-rest")).toBeNull();
     fireEvent.click(screen.getByTestId("folio-back"));
     const source = await openRow("goal:g-source");
     expect(within(source).queryByTestId("folio-goal-worth")).toBeNull();
+  });
+
+  it("say one answer as one, in every language", async () => {
+    setUiLanguage("de");
+    await loadLocaleChunk("folio");
+    renderView();
+    const level = await openRow("goal:g-level");
+    expect(within(level).getByTestId("folio-goal-worth").textContent).toBe(" · hat sich gelohnt: 1 von 1 Antwort, zu wenige für eine Aussage"); // i18n-allow: German UI fixture.
   });
 
   it("stand beside the outcomes of a kind of work, as a count once there are enough", async () => {

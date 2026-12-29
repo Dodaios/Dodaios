@@ -582,10 +582,18 @@
       "note": "A sentence, if you like",
       "stop": "Stop asking",
       "count": "worth it: {n} of {total} answers",
+      "count_one": "worth it: {n} of {total} answer",
       "count_few": "worth it: {n} of {total} answers, too few to say",
+      "count_few_one": "worth it: {n} of {total} answer, too few to say",
       "rest": "Not worth it twice in a row: {name} sets no goal of this kind until {until}.",
       "off": "You switched off the weekly question about worth.",
-      "on": "Ask again"
+      "on": "Ask again",
+      "refused": {
+        "wrong_answer": "The answer is “Worth it” or “Not worth it”.",
+        "too_long": "The sentence is longer than {n} characters.",
+        "no_question": "This question is not there any more.",
+        "not_open": "This question is closed: it was answered already, or its time is up."
+      }
     }
   }
 }

@@ -73,6 +73,8 @@ export interface FolioWorthQuestion {
   asked_ms: number;
   /** It disappears unanswered then. */
   until_ms: number;
+  /** The longest sentence the backend keeps with the answer (it refuses a longer one); 0 when it did not say. */
+  note_chars: number;
 }
 
 /** Whether the question is on, and the one the page shows (at most one). */
@@ -129,6 +131,7 @@ function normalizeWorthQuestion(raw: unknown): FolioWorthQuestion | null {
     finished_ms: count(data.finished_ms),
     asked_ms: count(data.asked_ms),
     until_ms: count(data.until_ms),
+    note_chars: count(data.note_chars),
   };
 }
 

@@ -11,7 +11,8 @@ asked.
   asked also keeps it from being shown, and the other way round.
 * **What can be asked about** (:func:`candidates`): a goal of a project Folio looks
   after that ended ``met`` or ``met_at_a_cost``, and a run that was merged, in the last
-  :data:`PERIOD_MS`. Each is asked about once and never again.
+  :data:`PERIOD_MS`. Each is asked about once and never again. The pass reads only what
+  finished in that period, so its cost follows what changed, never the history.
 * **Which one** (:func:`choose`): every candidate belongs to a *topic* in its project:
   its kind of goal (``goal:level``) or its cell (``cell:scout/fix/1``). The topic with
   the fewest answers so far comes first; among those, the one whose answers are most
@@ -26,7 +27,8 @@ asked.
 * **Unanswered**: a question disappears after :data:`OPEN_MS`. That is no answer, not
   "no": it is counted nowhere.
 * **The answer** (:func:`answer`): ``worth`` or ``not_worth``, and an optional sentence
-  kept word for word.
+  kept word for word. A refusal carries a code (:data:`REFUSALS`) the page words in the
+  person's language.
 * **What follows**: the counts per kind of goal and per cell go into the record
   (:func:`counts`). Two "not worth it" in a row on one kind of goal rest that kind in
   its project for :data:`REST_MS` (:func:`resting`): Folio opens no goal of that kind
@@ -75,7 +77,8 @@ REST_AFTER: Final[int] = 2
 #: say: the three a goal's prediction needs (``goals.PREDICT_FROM``).
 ANSWERS_NEEDED: Final[int] = 3
 #: The longest sentence the person may add. Kept word for word, so a longer one is
-#: refused rather than cut.
+#: refused rather than cut. The route takes no longer one, and the page reads it from the
+#: question (:func:`to_json`), so the three never disagree.
 NOTE_CHARS: Final[int] = 1_000
 #: The two answers.
 ANSWERS: Final[tuple[str, ...]] = ("worth", "not_worth")
@@ -85,6 +88,8 @@ ASKED_GOALS: Final[tuple[str, ...]] = ("met", "met_at_a_cost")
 GOALS_READ: Final[int] = 200
 #: The switch, in ``meta``: ``"0"`` is off; anything else (and nothing) is on.
 META_ASKING: Final[str] = "worth.asking"
+#: Why an answer is refused, as the route sends it and the page words it.
+REFUSALS: Final[tuple[str, ...]] = ("wrong_answer", "too_long", "no_question", "not_open")
 
 _SCHEMA: Final[str] = """
 CREATE TABLE IF NOT EXISTS worth (
@@ -121,7 +126,12 @@ _READY: weakref.WeakSet[FolioStore] = weakref.WeakSet()
 
 
 class Refused(ValueError):
-    """An answer or a switch that cannot be taken; the message says why."""
+    """An answer that cannot be taken. ``code`` (one of :data:`REFUSALS`) says why for the
+    page, which words it in the person's language; the message says it in English."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,8 +303,8 @@ def candidates(
     since = now - PERIOD_MS
     asked = _asked(store, project)
     found: list[Candidate] = []
-    for goal in store.goals(project, states=ASKED_GOALS, limit=GOALS_READ):
-        if goal.settled_ms <= since or ("goal", goal.id) in asked:
+    for goal in store.goals(project, states=ASKED_GOALS, limit=GOALS_READ, settled_after=since):
+        if ("goal", goal.id) in asked:
             continue
         facts = {
             "kind": goal.kind,
@@ -416,22 +426,25 @@ def _ask(store: FolioStore, chosen: Candidate, now: int) -> Question:
 def step(
     store: FolioStore,
     projects: Sequence[Project],
-    facts: Callable[[str], tuple[list[Run], list[Proposal]]],
+    facts: Callable[[str, int], tuple[list[Run], list[Proposal]]],
     now: int,
 ) -> bool:
     """Blocking: end the question that is due, then ask this week's, if one may be asked.
 
-    ``projects``: the projects Folio looks after; ``facts``: one project's runs and
-    proposals. True when a question was asked or ended.
+    ``projects``: the projects Folio looks after; ``facts(project, since)``: one project's
+    runs merged after ``since`` and their proposals, so a pass reads what finished in the
+    last :data:`PERIOD_MS` and never the whole history. True when a question was asked or
+    ended.
     """
     changed = _close_open(store, now, only_due=True)
     looked_after = [project.key for project in projects]
     if not asking(store) or _waiting_review(store, looked_after) or not due(store, now):
         return changed
+    since = now - PERIOD_MS
     found = [
         candidate
         for project in projects
-        for candidate in candidates(store, project.key, *facts(project.key), now)
+        for candidate in candidates(store, project.key, *facts(project.key, since), now)
     ]
     chosen = choose(found, tally(store))
     if chosen is None:
@@ -444,14 +457,14 @@ def answer(store: FolioStore, question_id: str, said: str, note: str, now: int) 
     """The person's answer to an open question: ``worth`` or ``not_worth``, and their
     sentence word for word. Refused for a question that is not open any more."""
     if said not in ANSWERS:
-        raise Refused("the answer is worth or not_worth")
+        raise Refused("wrong_answer", "the answer is worth or not_worth")
     if len(note) > NOTE_CHARS:
-        raise Refused(f"the sentence is longer than {NOTE_CHARS} characters")
+        raise Refused("too_long", f"the sentence is longer than {NOTE_CHARS} characters")
     asked = question(store, question_id)
     if asked is None:
-        raise Refused("no such question")
+        raise Refused("no_question", "no such question")
     if asked.state != "open" or asked.until_ms <= now:
-        raise Refused("this question is not open any more")
+        raise Refused("not_open", "this question is not open any more")
     kept = note if note.strip() else ""
     conn, lock = _db(store)
     with lock:
@@ -462,7 +475,7 @@ def answer(store: FolioStore, question_id: str, said: str, note: str, now: int) 
         )
         conn.commit()
     if not done.rowcount:
-        raise Refused("this question is not open any more")
+        raise Refused("not_open", "this question is not open any more")
     asked.state, asked.answer, asked.note, asked.closed_ms = "answered", said, kept, now
     return asked
 
@@ -550,7 +563,7 @@ def shown(store: FolioStore, now: int, projects: Collection[str]) -> Question | 
 
 
 def to_json(asked: Question) -> dict[str, Any]:
-    """A question as the page gets it."""
+    """A question as the page gets it, with the longest sentence its answer may carry."""
     return {
         "id": asked.id,
         "project": asked.project,
@@ -561,6 +574,7 @@ def to_json(asked: Question) -> dict[str, Any]:
         "finished_ms": asked.finished_ms,
         "asked_ms": asked.asked_ms,
         "until_ms": asked.until_ms,
+        "note_chars": NOTE_CHARS,
     }
 
 

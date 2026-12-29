@@ -226,6 +226,15 @@ class Folio:
         runs = self.store.runs(project=project, limit=record.RUNS_READ)
         return runs, self.store.proposals(project=project, limit=record.PROPOSALS_READ)
 
+    def _merged_since(self, project: str, since_ms: int) -> tuple[list[Run], list[Proposal]]:
+        """One project's runs merged after ``since_ms`` and their proposals, read through an
+        index: what the question about worth may ask about, and nothing older."""
+        runs = self.store.runs(
+            project=project, states=("merged",), updated_after=since_ms, limit=record.RUNS_READ
+        )
+        wanted = dict.fromkeys(run.proposal for run in runs)
+        return runs, [found for found in map(self.store.proposal, wanted) if found is not None]
+
     def _level(self, project: str) -> dict[str, Any]:
         runs, proposals = self._facts(project)
         return capability.level(runs, {p.id: p for p in proposals})
@@ -274,7 +283,7 @@ class Folio:
         """Blocking: end the question about worth whose time is up, and ask this week's if
         one is due (:func:`.worth.step`). True when one was asked or ended."""
         looked_after = worth.looked_after(self.store.projects())
-        return worth.step(self.store, looked_after, self._facts, stamp)
+        return worth.step(self.store, looked_after, self._merged_since, stamp)
 
     def _give_up(self, project: Project, stamp: int) -> bool:
         """Blocking: a project that is gone or switched off fills no window any more, so its
@@ -588,14 +597,12 @@ class Folio:
 
     async def answer_worth(self, question: str, said: str, note: str = "") -> dict[str, Any]:
         """The person's answer to the question about a finished piece of work: ``worth`` or
-        ``not_worth``, and their sentence, kept word for word."""
+        ``not_worth``, and their sentence, kept word for word. :class:`.worth.Refused`, with
+        its code, when it cannot be taken."""
 
         def write() -> dict[str, Any]:
             stamp = now_ms()
-            try:
-                worth.answer(self.store, question, said, note, stamp)
-            except worth.Refused as exc:
-                raise BuildError(str(exc)) from exc
+            worth.answer(self.store, question, said, note, stamp)
             return self._worth_json(stamp, self.store.projects())
 
         shown = await asyncio.to_thread(write)

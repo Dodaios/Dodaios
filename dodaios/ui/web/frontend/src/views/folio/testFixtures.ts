@@ -690,7 +690,12 @@ export function worthOverview(now = Date.now()): FolioOverview {
       { kind: "level", worth: 1, not_worth: 0, answered: 1, too_few: true, needed: 3, rest_until_ms: 0 },
       { kind: "nudges", worth: 0, not_worth: 2, answered: 2, too_few: true, needed: 3, rest_until_ms: now + 20 * DAY },
     ],
-    cells: [{ source: "scout", kind: "fix", level: 1, worth: 3, not_worth: 1, answered: 4, too_few: false, needed: 3 }],
+    // Answers on the same kind of work from another source and at another level come first: a detail shows only its own.
+    cells: [
+      { source: "issue", kind: "fix", level: 1, worth: 0, not_worth: 1, answered: 1, too_few: true, needed: 3 },
+      { source: "scout", kind: "fix", level: 2, worth: 1, not_worth: 1, answered: 2, too_few: true, needed: 3 },
+      { source: "scout", kind: "fix", level: 1, worth: 3, not_worth: 1, answered: 4, too_few: false, needed: 3 },
+    ],
   };
   data.worth = {
     asking: true,
@@ -704,6 +709,7 @@ export function worthOverview(now = Date.now()): FolioOverview {
       finished_ms: now - 2 * DAY,
       asked_ms: now - 3 * HOUR,
       until_ms: now + 2 * DAY + 21 * HOUR,
+      note_chars: 1000,
     },
   };
   return data;

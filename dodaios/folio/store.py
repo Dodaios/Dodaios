@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS runs (
     updated_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS runs_state ON runs(state);
+CREATE INDEX IF NOT EXISTS runs_project ON runs(project, state, updated_ms);
 CREATE TABLE IF NOT EXISTS journal (
     id    INTEGER PRIMARY KEY AUTOINCREMENT,
     run   TEXT NOT NULL,
@@ -154,6 +155,7 @@ CREATE TABLE IF NOT EXISTS goals (
     reason     TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS goals_project ON goals(project, state);
+CREATE INDEX IF NOT EXISTS goals_settled ON goals(project, state, settled_ms);
 CREATE TABLE IF NOT EXISTS investigations (
     id TEXT PRIMARY KEY, project TEXT NOT NULL, question TEXT NOT NULL,
     revision TEXT NOT NULL, basis TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL,
@@ -912,7 +914,9 @@ class FolioStore:
         project: str = "",
         states: tuple[str, ...] | list[str] | None = None,
         limit: int = 100,
+        updated_after: int | None = None,
     ) -> list[Run]:
+        """Runs, the last updated first; with ``updated_after``, only those updated later."""
         where: list[str] = []
         args: list[Any] = []
         if project:
@@ -921,6 +925,9 @@ class FolioStore:
         if states:
             where.append(f"state IN ({', '.join('?' for _ in states)})")
             args.extend(states)
+        if updated_after is not None:
+            where.append("updated_ms > ?")
+            args.append(updated_after)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
@@ -1140,9 +1147,14 @@ class FolioStore:
         )
 
     def goals(
-        self, project: str = "", *, states: tuple[str, ...] = (), limit: int = 200
+        self,
+        project: str = "",
+        *,
+        states: tuple[str, ...] = (),
+        limit: int = 200,
+        settled_after: int | None = None,
     ) -> list[Goal]:
-        """Goals, the newest first."""
+        """Goals, the newest first; with ``settled_after``, only those settled later."""
         where: list[str] = []
         args: list[Any] = []
         if project:
@@ -1151,6 +1163,9 @@ class FolioStore:
         if states:
             where.append(f"state IN ({', '.join('?' for _ in states)})")
             args.extend(states)
+        if settled_after is not None:
+            where.append("settled_ms > ?")
+            args.append(settled_after)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(

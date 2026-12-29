@@ -501,7 +501,10 @@ finished piece of work. It is all counting; no model is asked.
 
 - **What can be asked about**: a goal of a project Folio looks after that
   ended `met` or `met_at_a_cost`, and a merged run, from the last 14 days. Each
-  is asked about once and never again.
+  is asked about once and never again. Folio's pass reads only what finished in
+  those 14 days, through an index on the runs and one on the goals, so while a
+  question is due and nothing qualifies, a pass costs the same however long the
+  history.
 - **Which one**: each candidate belongs to a *topic* in its project, its kind
   of goal (`goal:level`) or its cell (`cell:scout/fix/1`). The topic with the
   fewest answers comes first; among those, the one whose answers are most
@@ -521,14 +524,16 @@ finished piece of work. It is all counting; no model is asked.
 - **How**: as an ordinary row of "Needs you". Nothing is spoken and no notice
   is sent. Its detail has two answers, "Worth it" and "Not worth it", and an
   optional sentence of up to 1,000 characters, kept word for word (a longer one
-  is refused, never cut).
+  is refused, never cut). The question the page gets carries that number
+  (`note_chars`), so the text box, the route and `worth.py` take the same.
 - **Unanswered**: the question disappears 3 days after it was asked: from that
   moment the page no longer shows it and an answer is refused, even before
   Folio's next pass ends it. That is no answer, not "no": it is counted
   nowhere, rests nothing and does not break a run of answers.
 - **What follows**: the answers are counted per kind of goal and per cell, and
-  go into the record (`record[].worth`). The page shows them as "worth it:
-  x of n answers" beside how a goal ended and beside a kind of work's outcomes;
+  go into the record (`record[].worth`), each project's own. The page shows them
+  as "worth it: x of n answers" beside how a goal ended and beside a kind of
+  work's outcomes, in one line of text with the goal's state;
   with fewer than 3 answers it says too few to say. Two "not worth it" in a row
   on one kind of goal rest that kind in its project for 28 days, and the goal's
   detail says until when. A "worth it" on that kind ends the rest at once.
@@ -559,7 +564,10 @@ question being the one the page shows or `null`. `POST /api/folio/worth` takes
 either an answer (`{"question", "answer": "worth" | "not_worth", "note"}`) or
 the switch (`{"asking": true | false}`), only from the person at the app's
 window (403 otherwise). An answer to a question that has disappeared or was
-answered already is refused (409).
+answered already is refused (409) with `{"detail": {"code", "message"}}`: the
+code (`wrong_answer`, `too_long`, `no_question`, `not_open`; `worth.REFUSALS`)
+is what the page says, in the person's language; the message is the English
+sentence for everyone else.
 
 ### Which run starts next (`choice.py`)
 
@@ -809,8 +817,10 @@ at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
 The question about worth is tested on a fake clock (`test_folio_worth.py`):
 nine weeks of passes every three hours ask no more than one question in any
 7 days, an unanswered question counts nowhere, and two "not worth it" in a row
-rest the kind of goal. Its mutants are in the `folio-mutants` gate (area
-`worth`).
+rest the kind of goal. Its constants are pinned as "Was it worth it?" writes
+them (3 days, 14 days, 1,000 characters), and a pass while nothing
+qualifies is counted in SQLite's own steps: ten times the history takes about
+as many. Its mutants are in the `folio-mutants` gate (area `worth`).
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
 verification harness. Folio's own choice, goal, record, lesson, build and judge

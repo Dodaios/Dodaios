@@ -12,21 +12,19 @@
  * The answers are counts: "worth it: 2 of 3 answers", beside "met" in a goal's
  * detail and beside the outcomes in a kind of work's detail, with too few
  * answers said as such. The person switches the question off in its detail and
- * on again wherever the answers are counted.
+ * on again wherever the answers are counted. A refused answer is said in the
+ * person's language, by the code the backend gives for it.
  */
 import { useId, useState } from "react";
 import { MessageCircleQuestion } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import type { FolioActions } from "@/hooks/useFolio";
-import { folioApi } from "@/lib/folioApi";
+import { FolioApiError, folioApi } from "@/lib/folioApi";
 import type { FolioWorth, FolioWorthCount, FolioWorthQuestion } from "@/lib/folioWorth";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { Block, DetailHead, ErrorLine, PANE, TextLink, joinFacts, tone } from "./parts";
 import { capital, inkDay, word, type Translate } from "./words";
-
-/** The longest sentence the backend keeps (`worth.NOTE_CHARS`): it refuses a longer one rather than cut it. */
-export const NOTE_CHARS = 1000;
 
 /** The switch: one key for every place that turns the question off or on. */
 const SWITCH_KEY = "worth:asking";
@@ -62,9 +60,18 @@ export function worthAbout(t: Translate, question: FolioWorthQuestion, locale: s
   return joinFacts([capital(t(`folio.goals.state.${facts.state}`), locale), when && fill(t("folio.worth.finished_goal"), { when })]);
 }
 
-/** "worth it: 2 of 3 answers", and when there are too few to say anything, that too. */
+/** "worth it: 2 of 3 answers" ("of 1 answer" for one), and when there are too few to say anything, that too. */
 export function worthCount(t: Translate, counted: FolioWorthCount): string {
-  return fill(t(counted.too_few ? "folio.worth.count_few" : "folio.worth.count"), { n: counted.worth, total: counted.answered });
+  const key = `folio.worth.${counted.too_few ? "count_few" : "count"}${counted.answered === 1 ? "_one" : ""}`;
+  return fill(t(key), { n: counted.worth, total: counted.answered });
+}
+
+/** A refused answer in the person's language: the words for the backend's code, or its own sentence when this page has none for the code. */
+function refusal(t: Translate, error: unknown, question: FolioWorthQuestion, locale: string): Error {
+  const key = error instanceof FolioApiError && error.code ? `folio.worth.refused.${error.code}` : "";
+  const said = key ? t(key) : "";
+  if (said && said !== key) return new Error(fill(said, { n: question.note_chars.toLocaleString(locale) }));
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 /** The question in the reading pane: the two answers and a sentence, then what it is about. */
@@ -75,7 +82,12 @@ export function WorthDetail({ question, actions, locale }: { question: FolioWort
   const answerKey = `worth:${question.id}`;
   const busy = actions.busy(answerKey) || actions.busy(SWITCH_KEY);
   const error = actions.error(answerKey) || actions.error(SWITCH_KEY);
-  const answer = (said: "worth" | "not_worth") => void actions.run(answerKey, () => folioApi.answerWorth(question.id, said, note));
+  const answer = (said: "worth" | "not_worth") =>
+    void actions.run(answerKey, () =>
+      folioApi.answerWorth(question.id, said, note).catch((error: unknown) => {
+        throw refusal(t, error, question, locale);
+      }),
+    );
   const goal = question.about === "goal";
 
   return (
@@ -99,7 +111,7 @@ export function WorthDetail({ question, actions, locale }: { question: FolioWort
           id={noteId}
           value={note}
           rows={2}
-          maxLength={NOTE_CHARS}
+          maxLength={question.note_chars || undefined}
           disabled={busy}
           data-testid="folio-worth-note"
           onChange={(event) => setNote(event.target.value)}

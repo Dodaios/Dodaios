@@ -22,7 +22,8 @@
     POST   /projects/{key}/charter/discard   Drop what waits; what is in force stays
     POST   /worth                      The person's answer to "was it worth it?"
                                        (``{"question", "answer", "note"}``), or the switch
-                                       for the question (``{"asking": false}``)
+                                       for the question (``{"asking": false}``); a refused
+                                       answer is 409 ``{"detail": {"code", "message"}}``
 
 What raises how far Folio may go by itself is the person's alone: the choice
 of projects, the mode, a seal and an approval need the person at the app's
@@ -291,9 +292,12 @@ async def worth_answer(request: Request, body: WorthBody) -> dict[str, Any]:
         raise HTTPException(
             status_code=422, detail="send a question with its answer, or the switch"
         )
-    try:
-        if body.answer is not None:
-            return await folio.answer_worth(body.question, body.answer, body.note)
+    if body.answer is None:
         return await folio.ask_worth(bool(body.asking))
-    except BuildError as exc:
-        raise _refused(exc) from exc
+    try:
+        return await folio.answer_worth(body.question, body.answer, body.note)
+    except worth.Refused as exc:
+        # The code is for the page, which words it in the person's language.
+        raise HTTPException(
+            status_code=409, detail={"code": exc.code, "message": str(exc)}
+        ) from exc

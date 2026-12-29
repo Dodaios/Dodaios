@@ -573,19 +573,27 @@
       "title": "Hat sich „{what}“ gelohnt?",
       "asked": "gefragt {when}",
       "label": "Hat es sich gelohnt?",
-      "about_run": "Eine übernommene Änderung",
+      "about_run": "Eine zusammengeführte Änderung",
       "about_goal": "Ein erreichtes Ziel",
-      "finished_run": "übernommen am {when}",
+      "finished_run": "zusammengeführt am {when}",
       "finished_goal": "beendet am {when}",
       "worth": "Hat sich gelohnt",
       "not_worth": "Hat sich nicht gelohnt",
       "note": "Ein Satz dazu, wenn du magst",
       "stop": "Nicht mehr fragen",
       "count": "hat sich gelohnt: {n} von {total} Antworten",
+      "count_one": "hat sich gelohnt: {n} von {total} Antwort",
       "count_few": "hat sich gelohnt: {n} von {total} Antworten, zu wenige für eine Aussage",
+      "count_few_one": "hat sich gelohnt: {n} von {total} Antwort, zu wenige für eine Aussage",
       "rest": "Zweimal hintereinander nicht gelohnt: {name} setzt bis {until} kein Ziel dieser Art.",
       "off": "Du hast die wöchentliche Frage nach dem Nutzen ausgeschaltet.",
-      "on": "Wieder fragen"
+      "on": "Wieder fragen",
+      "refused": {
+        "wrong_answer": "Die Antwort ist „Hat sich gelohnt“ oder „Hat sich nicht gelohnt“.",
+        "too_long": "Der Satz ist länger als {n} Zeichen.",
+        "no_question": "Diese Frage gibt es nicht mehr.",
+        "not_open": "Diese Frage ist geschlossen: Sie wurde schon beantwortet, oder ihre Zeit ist um."
+      }
     }
   }
 }

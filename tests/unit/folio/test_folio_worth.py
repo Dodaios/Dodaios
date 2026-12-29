@@ -117,7 +117,9 @@ def _here(key: str = KEY) -> list[Project]:
 
 
 def _facts(runs: list[Run], proposals: list[Proposal]) -> Any:
-    return lambda key: (runs, proposals)
+    """What Folio's reader hands the pass: these runs and proposals, whatever the period
+    (the pass itself keeps only what finished in it)."""
+    return lambda key, since: (runs, proposals)
 
 
 def _met(
@@ -236,6 +238,20 @@ def test_what_can_be_asked_about(plain: FolioStore) -> None:
     assert by_ref["r-merged"].facts["title"] == "Work p1"
 
 
+def test_what_finished_in_the_last_fourteen_days_can_be_asked_about_and_nothing_older(
+    plain: FolioStore,
+) -> None:
+    """docs/folio.md: "from the last 14 days". A run merged and a goal met fourteen days
+    less a millisecond ago can be asked about; fourteen days ago to the millisecond, not."""
+    now = 60 * DAY
+    inside, edge = now - 14 * DAY + 1, now - 14 * DAY
+    _met(plain, "g-inside", "nudges", inside)
+    _met(plain, "g-edge", "nudges", edge)
+    runs = [ended("r-inside", "p1", "merged", inside), ended("r-edge", "p1", "merged", edge)]
+    found = worth.candidates(plain, KEY, runs, [proposal("p1")], now)
+    assert sorted(c.ref for c in found) == ["g-inside", "r-inside"]
+
+
 # ------------------------------------------------------------------ where the answer teaches most
 
 
@@ -267,6 +283,24 @@ def test_the_topic_with_the_fewest_answers_comes_first_then_the_most_even() -> N
     counted = {}
     assert worth.choose(found, counted) == found[0]
     assert worth.choose([], counted) is None
+
+
+def test_an_even_split_comes_before_a_lopsided_one_whichever_way_it_leans() -> None:
+    """Two answers each: 1 to 1 is the most even split, so it teaches more than 0 to 2
+    (all "not worth it") just as it does than 2 to 0 (all "worth it")."""
+    even = worth.Candidate(KEY, "run", "even", "cell:scout/fix/1", {}, 10)
+    against = worth.Candidate(KEY, "run", "against", "cell:scout/test/1", {}, 50)
+    in_favour = worth.Candidate(KEY, "run", "in-favour", "cell:scout/chore/1", {}, 40)
+    counted = {
+        (KEY, "cell:scout/fix/1"): (1, 1),
+        (KEY, "cell:scout/test/1"): (0, 2),
+        (KEY, "cell:scout/chore/1"): (2, 0),
+    }
+    assert worth.choose([against, even], counted) == even
+    assert worth.choose([in_favour, even], counted) == even
+    assert worth.choose([against, in_favour, even], counted) == even
+    # Between the two lopsided ones, the newer piece of work.
+    assert worth.choose([in_favour, against], counted) == against
 
 
 def test_answers_count_for_a_topic_in_its_own_project_only() -> None:
@@ -372,6 +406,32 @@ def test_the_counts_of_a_project_hold_only_its_own_answers(plain: FolioStore) ->
     assert numbers(there["cells"], "source", "kind", "level") == [("scout", "test", 1, 0, 1)]
 
 
+def test_each_project_s_record_on_the_page_holds_only_its_own_answers(
+    tmp_path: Path, clock: SimClock
+) -> None:
+    """What ``GET /api/folio`` carries under ``record[].worth`` for two projects, each with
+    a kind of work and a kind of goal answered: each record holds its own, never the
+    other's."""
+    store = _store(tmp_path)
+    _project(store)
+    _project(store, "other")
+    week = worth.WEEK_MS
+    _ask_and_answer(store, "g1", "level", "not_worth", 2 * DAY)
+    _answer_run(store, KEY, "r1", "fix", "worth", 2 * DAY + week)
+    _answer_run(store, "other", "r2", "test", "not_worth", 2 * DAY + 2 * week)
+    records = {known["project"]: known["worth"] for known in _folio(store)._overview()["record"]}
+    assert sorted(records) == ["k", "other"]
+    assert [(c["kind"], c["worth"], c["not_worth"]) for c in records["k"]["cells"]] == [
+        ("fix", 1, 0)
+    ]
+    assert [(g["kind"], g["not_worth"]) for g in records["k"]["goals"]] == [("level", 1)]
+    assert [(c["kind"], c["worth"], c["not_worth"]) for c in records["other"]["cells"]] == [
+        ("test", 0, 1)
+    ]
+    assert records["other"]["goals"] == []
+    store.close()
+
+
 def test_three_answers_are_enough_to_say_two_are_too_few(plain: FolioStore) -> None:
     """The line the page and the API draw: fewer than three answers on a topic are too few
     to say, three are enough."""
@@ -412,6 +472,36 @@ def test_an_unanswered_question_disappears_and_is_not_counted(plain: FolioStore)
     assert worth.question(plain, later.id).state == "open"  # type: ignore[union-attr]
     with pytest.raises(worth.Refused):
         worth.answer(plain, later.id, "worth", "", later.until_ms)
+
+
+def test_an_open_question_stays_through_every_pass_for_three_days(
+    tmp_path: Path, clock: SimClock
+) -> None:
+    """docs/folio.md: "the question disappears 3 days after it was asked". Folio's pass
+    comes every two minutes; none of them ends the question before its time, and the
+    first one from that moment does."""
+    store = _store(tmp_path)
+    _project(store)
+    folio = _folio(store)
+    _merge(store, 1)
+    clock.advance(HOUR)
+    assert folio.learn()
+    (asked,) = worth.questions(store)
+    assert asked.until_ms - asked.asked_ms == 3 * DAY
+    tick = int(loop.TICK_S * 1000)
+    for _ in range(3):  # the next passes, two minutes apart
+        clock.advance(tick)
+        assert folio.learn() is False
+        assert worth.question(store, asked.id).state == "open"  # type: ignore[union-attr]
+    assert folio._overview()["worth"]["question"]["id"] == asked.id
+    # On the step itself: open to the last millisecond of the third day, ended at its end.
+    almost = asked.asked_ms + 3 * DAY - 1
+    assert worth.step(store, _here(), _facts([], []), almost) is False
+    assert worth.shown(store, almost, {KEY}) == worth.question(store, asked.id)
+    assert worth.step(store, _here(), _facts([], []), almost + 1)
+    gone = worth.question(store, asked.id)
+    assert gone is not None and (gone.state, gone.closed_ms) == ("unanswered", almost + 1)
+    store.close()
 
 
 def test_unanswered_questions_neither_rest_nor_break_a_rest(plain: FolioStore) -> None:
@@ -556,6 +646,38 @@ def test_a_resting_level_kind_keeps_at_most_two_goals_open(
     assert sorted((g.kind, g.subject) for g in kept) == [("level", "1"), ("source", "issue")]
     assert unrested.goals(KEY, states=("superseded",))[0].id == "lv2"
     unrested.close()
+
+
+def test_a_resting_kind_other_than_level_still_lets_the_level_goal_be_replaced(
+    plain: FolioStore,
+) -> None:
+    """docs/folio.md: only while the *level* kind rests is a level goal kept when the
+    project falls a level. With "fewer follow-up orders" resting, a level-2 goal the
+    project fell below is superseded by one for level 1, as it is without any rest."""
+    now = 2 * DAY
+    _ask_and_answer(plain, "g1", "nudges", "not_worth", now)
+    second = _ask_and_answer(plain, "g2", "nudges", "not_worth", now + worth.WEEK_MS)
+    later = second.closed_ms + 1
+    assert worth.resting(plain, KEY, later) == {"nudges": second.closed_ms + worth.REST_MS}
+    plain.open_goal(
+        Goal(
+            id="lv2",
+            project=KEY,
+            kind="level",
+            subject="2",
+            metric="clean_runs",
+            target=3,
+            span=5,
+            unit="runs",
+            after_ms=later,
+            opened_ms=later,
+        )
+    )
+    runs, proposals = _wants_source_and_nudges()
+    goals.review(plain, KEY, runs, proposals, later + 1)
+    assert [g.id for g in plain.goals(KEY, states=("superseded",))] == ["lv2"]
+    open_now = plain.goals(KEY, states=("open",))
+    assert sorted((g.kind, g.subject) for g in open_now) == [("level", "1"), ("source", "issue")]
 
 
 # ------------------------------------------------------------------ never while a review waits
@@ -718,6 +840,37 @@ def test_a_sentence_of_exactly_the_longest_length_is_kept(plain: FolioStore) -> 
     assert worth.question(plain, asked.id).note == longest  # type: ignore[union-attr]
 
 
+def test_a_refusal_says_why_with_a_code_the_page_words(plain: FolioStore) -> None:
+    """Each refusal carries one of four codes, which the page puts in the person's
+    language; the English sentence stays for everyone else."""
+    asked = _ask_and_answer(plain, "g1", "level", "", 2 * DAY)
+
+    def code(question: str, said: str, note: str, at: int) -> str:
+        with pytest.raises(worth.Refused) as refused:
+            worth.answer(plain, question, said, note, at)
+        return refused.value.code
+
+    assert code(asked.id, "maybe", "", 2 * DAY + 1) == "wrong_answer"
+    assert code(asked.id, "worth", "x" * 1_001, 2 * DAY + 1) == "too_long"
+    assert code("no-such-question", "worth", "", 2 * DAY + 1) == "no_question"
+    worth.answer(plain, asked.id, "worth", "", 2 * DAY + 2)
+    assert code(asked.id, "worth", "", 2 * DAY + 3) == "not_open"
+    late = _ask_and_answer(plain, "g2", "level", "", 2 * DAY + worth.WEEK_MS)
+    assert code(late.id, "worth", "", late.until_ms) == "not_open"
+    assert worth.REFUSALS == ("wrong_answer", "too_long", "no_question", "not_open")
+
+
+def test_the_longest_sentence_is_a_thousand_characters(plain: FolioStore) -> None:
+    """docs/folio.md: "an optional sentence of up to 1,000 characters"; the page reads the
+    same number from the question it shows."""
+    asked = _ask_and_answer(plain, "g1", "level", "", 2 * DAY)
+    assert worth.to_json(asked)["note_chars"] == 1_000
+    with pytest.raises(worth.Refused):
+        worth.answer(plain, asked.id, "worth", "z" * 1_001, 2 * DAY + 1)
+    kept = worth.answer(plain, asked.id, "worth", "z" * 1_000, 2 * DAY + 2)
+    assert len(kept.note) == 1_000
+
+
 # ------------------------------------------------------------------ the switch
 
 
@@ -785,7 +938,18 @@ def test_the_page_carries_the_question_and_the_counts(
     assert question["facts"] == {"title": "Work 1", "source": "scout", "kind": "fix", "level": 1}
     assert question["until_ms"] - question["asked_ms"] == worth.OPEN_MS
     assert sorted(question) == sorted(
-        ("id", "project", "about", "ref", "topic", "facts", "finished_ms", "asked_ms", "until_ms")
+        (
+            "id",
+            "project",
+            "about",
+            "ref",
+            "topic",
+            "facts",
+            "finished_ms",
+            "asked_ms",
+            "until_ms",
+            "note_chars",
+        )
     )
     assert known["worth"] == {"goals": [], "cells": []}
 
@@ -806,9 +970,15 @@ def test_only_the_person_answers_and_the_answer_counts(
     (known,) = http.get("/api/folio").json()["record"]
     cells = known["worth"]["cells"]
     assert [(c["kind"], c["worth"], c["answered"]) for c in cells] == [("fix", 1, 1)]
-    # Answered once only.
+    # Answered once only: refused with the code the page words in the person's language.
     again = http.post("/api/folio/worth", json=body)
     assert again.status_code == 409
+    assert again.json()["detail"] == {
+        "code": "not_open",
+        "message": "this question is not open any more",
+    }
+    unknown = http.post("/api/folio/worth", json={**body, "question": "no-such-question"})
+    assert (unknown.status_code, unknown.json()["detail"]["code"]) == (409, "no_question")
 
 
 def test_get_api_folio_holds_the_question_back_for_the_projects_it_shows(
@@ -878,3 +1048,67 @@ def test_the_route_takes_an_answer_or_the_switch(
     }
     on = http.post("/api/folio/worth", json={"asking": True})
     assert on.status_code == 200 and on.json()["asking"] is True
+
+
+def test_the_page_and_the_route_take_the_same_thousand_characters(
+    client: tuple[TestClient, TestClient, FolioStore],
+) -> None:
+    """The text box takes as many characters as the question the page shows says, and the
+    route keeps exactly that many: 1,000, and one more is refused before it is read."""
+    http, _agent, store = client
+    question = http.get("/api/folio").json()["worth"]["question"]
+    assert question["note_chars"] == 1_000
+    body = {"question": question["id"], "answer": "worth"}
+    too_long = http.post("/api/folio/worth", json={**body, "note": "y" * 1_001})
+    assert too_long.status_code == 422
+    assert worth.question(store, question["id"]).state == "open"  # type: ignore[union-attr]
+    assert http.post("/api/folio/worth", json={**body, "note": "y" * 1_000}).status_code == 200
+    assert worth.question(store, question["id"]).note == "y" * 1_000  # type: ignore[union-attr]
+
+
+# ------------------------------------------------------------------ the pass reads what changed
+
+
+def _sqlite_steps(store: FolioStore, work: Any) -> int:
+    """The steps SQLite's machine takes on the store's connection while ``work`` runs: they
+    grow with every row a query visits or returns, and never with the wall clock."""
+    conn, _lock = store.database()
+    steps = [0]
+
+    def count() -> int:
+        steps[0] += 1
+        return 0
+
+    conn.set_progress_handler(count, 1)
+    try:
+        work()
+    finally:
+        conn.set_progress_handler(None, 1)
+    return steps[0]
+
+
+def test_a_pass_reads_what_finished_in_the_period_never_the_whole_history(
+    tmp_path: Path, clock: SimClock
+) -> None:
+    """docs/performance.md, "cost follows change": while a question is due and nothing
+    finished in the last fourteen days, Folio's pass (every two minutes) asks nothing,
+    and it takes about the same steps over ten times the history of merged runs and met
+    goals, instead of reading every project's runs and proposals again."""
+
+    def steps_with(history: int) -> int:
+        store = FolioStore(tmp_path / f"history-{history}.db")
+        for key in ("a", "b", "c"):
+            _project(store, key)
+            for n in range(history):
+                _merge(store, n, key=key)
+                _met(store, f"{key}-g{n}", "nudges", clock.peek(), key=key)
+        clock.advance(30 * DAY)
+        folio = _folio(store)
+        assert worth.due(store, clock.peek())
+        taken = _sqlite_steps(store, lambda: folio._ask_worth(clock()))
+        assert worth.questions(store) == []
+        store.close()
+        return taken
+
+    short, long = steps_with(10), steps_with(100)
+    assert long < 1.2 * short, (short, long)
