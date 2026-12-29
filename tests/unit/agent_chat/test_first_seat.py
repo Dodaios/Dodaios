@@ -159,3 +159,77 @@ def test_the_route_takes_the_pick(svc: AgentChatService, machine: Machine) -> No
     with TestClient(app) as client:
         assert client.post(URL, json={"provider": "codex"}).json() == {"changed": True}
         assert client.get("/api/agent-chat/lead").json()["provider"] == "openai-codex"
+
+
+def _state(svc: AgentChatService) -> tuple[str, str]:
+    return asyncio.run(first_seat.seat_state(svc, None))
+
+
+def _turn(svc: AgentChatService, status: str) -> None:
+    lead = svc.lead_session()
+    for event in (
+        {"kind": "user_message", "payload": {"text": "Say hi"}},
+        {"kind": "turn_finished", "payload": {"turn_id": "t", "status": status}},
+    ):
+        svc.store.append_event(lead.session_id, event)
+
+
+def test_the_state_says_whether_a_first_message_gets_an_answer(
+    svc: AgentChatService, machine: Machine
+) -> None:
+    machine.clis = {"claude": ds.ProviderAuth(ds.AUTH_SIGNED_OUT)}
+    assert _state(svc) == ("missing", "")
+    assert svc.lead_session().provider == "claude-api"
+    assert _state(svc) == ("missing", "")
+    machine.keys = {"openai": "saved"}
+    assert _state(svc) == ("movable", "")
+    assert _seat(svc)[0] == "openai"
+    assert _state(svc) == ("ready", "OpenAI")
+
+
+def test_a_cli_whose_login_nobody_can_check_is_never_called_ready(
+    svc: AgentChatService, machine: Machine
+) -> None:
+    machine.clis = {"opencode": ds.ProviderAuth(ds.AUTH_SELF_MANAGED)}
+    assert _seat(svc, "opencode")[0] == "opencode"
+    assert _state(svc) == ("unverified", "OpenCode")
+
+
+def test_a_key_the_seat_does_not_name_needs_a_move(
+    svc: AgentChatService, machine: Machine
+) -> None:
+    # The CLI is there but signed out; the seat still runs it, not the key.
+    machine.clis = {"claude": ds.ProviderAuth(ds.AUTH_SIGNED_OUT)}
+    machine.keys = {"claude-api": "saved"}
+    svc.lead_session()
+    assert _state(svc)[0] == "movable"
+
+
+def test_a_chat_that_only_ever_failed_moves_to_what_was_connected_since(
+    svc: AgentChatService, machine: Machine
+) -> None:
+    _turn(svc, "error")
+    assert _state(svc) == ("missing", "")
+    machine.clis = {"codex": _signed_in("codex")}
+    assert _state(svc)[0] == "movable"
+    assert _seat(svc)[0] == "openai-codex"
+
+
+@pytest.mark.parametrize("status", ["done", "interrupted"])
+def test_an_answered_chat_keeps_its_provider(
+    svc: AgentChatService, machine: Machine, status: str
+) -> None:
+    _turn(svc, status)
+    _turn(svc, "error")
+    machine.clis = {"codex": _signed_in("codex")}
+    assert _state(svc)[0] == "ready"
+    assert _seat(svc)[0] == "claude-api"
+
+
+def test_the_route_tells_the_state(svc: AgentChatService, machine: Machine) -> None:
+    app = FastAPI()
+    app.include_router(router)
+    app.state.agent_chat = svc
+    app.state.config = None
+    with TestClient(app) as client:
+        assert client.get(URL).json() == {"state": "missing", "label": ""}

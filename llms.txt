@@ -26,7 +26,7 @@ Install on Windows (PowerShell):
 irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex
 ```
 
-The install scripts need a 64-bit system (glibc-based on Linux), Python 3.11 to 3.14, and Git; macOS also needs the Xcode Command Line Tools. Start the app from the applications menu or with `dodaios`.
+The install scripts need a 64-bit system (glibc-based on Linux). They download a private Python 3.11 to 3.14 when none is found, and Git on Windows; on macOS and Linux they offer Git through the system package manager. The macOS desktop launcher also needs the Xcode Command Line Tools. Start the app from the applications menu or with `dodaios`.
 
 ## Install
 
