@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -533,6 +534,35 @@ async def test_a_refusal_the_person_can_act_on_is_not_covered_by_dictation(
     with pytest.raises(SessionError, match="ALSA"):
         await pane_voice.start(registry, term.name)
     assert _typed(registry) == ""
+
+
+@pytest.mark.parametrize(
+    ("reads", "record", "sent_s_ago", "expected"),
+    [
+        ("working", "working", 60, True),
+        ("stopped", "unknown", 1, True),
+        ("unknown", "unknown", 1, True),
+        ("stopped", "stopped", 1, False),
+        ("unknown", "unknown", 60, False),
+        ("waiting", "completed", 1, False),
+    ],
+)
+def test_a_message_counts_as_work_before_the_cli_wrote_of_it(
+    monkeypatch: pytest.MonkeyPatch, reads: str, record: str, sent_s_ago: float, expected: bool
+) -> None:
+    from dodaios.agentic_ide import task_state, voice_call
+    from dodaios.agentic_ide.activity import Reading
+    from dodaios.agentic_ide.pane_state import Terminal
+
+    term = Terminal("t1", "T1", "claude", "Claude Code", 0, thread_id="abc")
+    term.status, term.pty_id = "live", "p"
+    term.last_submit_at = time.time() - sent_s_ago
+    term.submit_generation = term.process_generation
+    monkeypatch.setattr(Terminal, "reading", lambda _self: Reading(reads, 0.0))  # type: ignore[arg-type]
+    monkeypatch.setattr(
+        task_state, "evidence", lambda _term, now=None: task_state.Evidence(record)
+    )
+    assert voice_call.working(term) is expected
 
 
 def test_the_glow_follows_the_clis_own_microphone_meter() -> None:

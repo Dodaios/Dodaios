@@ -162,7 +162,8 @@ async def press(session_id: str, button: Literal["mute", "send", "stop"]) -> Non
         raise VoiceUnavailable("gone", "This call has ended.")
     if button == "stop":
         # Escape, like the pane's own Stop.
-        get_registry().write(found[1].name, "\x1b", found[0].id)
+        if not get_registry().write(found[1].name, "\x1b", found[0].id):
+            raise VoiceUnavailable("gone", "This call has ended.")
         return
     act = pane_voice.mute if button == "mute" else pane_voice.send
     try:
@@ -349,7 +350,7 @@ async def _follow(svc: Any, term: Terminal) -> None:
                 # A spoken message is no typed line, so nothing else looks for the
                 # id of a conversation that began with it.
                 get_registry()._lookup_after_conversation(found[0], term)
-                working = str(term.reading().activity) == "working"
+                working = voice_call.working(term)
                 grown = (await asyncio.to_thread(_stamp, term), working)
                 began = clock()
                 if grown != mark:

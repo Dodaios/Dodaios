@@ -8,12 +8,13 @@ listens, speaks or works, and the words it takes down.
 from __future__ import annotations
 
 import re
+import time
 from typing import TYPE_CHECKING, Any, Final
 
 from dodaios.workspace import cli_voice
 
-from . import pane_voice
-from .activity import visible_rows
+from . import pane_voice, task_state
+from .activity import in_submit_wake, visible_rows
 
 if TYPE_CHECKING:
     from .pane_state import Terminal
@@ -50,7 +51,7 @@ def read(term: Terminal, *, starting: bool = False) -> dict[str, Any] | None:
     elif starting or not term.pty_id:
         phase = "starting"
     else:
-        phase = "working" if activity == "working" else "off"
+        phase = "working" if working(term) else "off"
     dictating = on is not None and bool(mode.send_keys)
     said = _dictated(term) if dictating else ""
     return {
@@ -60,6 +61,19 @@ def read(term: Terminal, *, starting: bool = False) -> dict[str, Any] | None:
         "can_mute": on is not None and bool(mode.mute),
         "can_send": dictating,
     }
+
+
+def working(term: Terminal) -> bool:
+    """Is the agent at it? A message that was just sent counts before the CLI wrote of it.
+
+    Until then the pane reads as ``unknown``, or as ``stopped`` by the turn before.
+    """
+    activity = str(term.reading().activity)
+    if activity not in ("stopped", "unknown"):
+        return activity == "working"
+    now = time.time()
+    proof = task_state.evidence(term, now=now)
+    return (proof is None or proof.state == "unknown") and in_submit_wake(term, now)
 
 
 def _phase(voice: cli_voice.CliVoice, line: str) -> str:
