@@ -43,14 +43,22 @@ Sha = Annotated[str, Query(pattern=r"^[a-f0-9]{40}$")]
 _MERGING = ("MERGE", "ENABLE")
 
 
-def _never_merged(request: Request, repo: str, number: int) -> bool:
-    """Is this pull request a feature bet's prototype? A prototype is looked at and never
-    merged (docs/folio.md, "Feature bets"): Folio refuses its merge here as well."""
+def _never_merged(request: Request, repo: str, number: int, branch: str) -> bool:
+    """Is this pull request (from ``branch`` of ``repo``, ``""`` for a fork's) a feature
+    bet's prototype? A prototype is looked at and never merged (docs/folio.md, "Feature
+    bets"): Folio refuses its merge here as well. Folio's file that cannot be read never
+    fails the IDE: the pull request is then taken for none (``bets.never_merged``)."""
     from dodaios.folio import bets
     from dodaios.folio import current as current_folio
 
     folio = getattr(request.app.state, "folio", None) or current_folio()
-    return folio is not None and bets.prototype_pull(folio.store, repo, number)
+    return folio is not None and bets.never_merged(folio.store, repo, number, branch)
+
+
+def _own_branch(repo: str, pr: dict[str, Any]) -> str:
+    """The pull request's head branch, when it lives in ``repo`` itself."""
+    head = str((pr.get("headRepository") or {}).get("nameWithOwner") or repo)
+    return str(pr.get("headRefName") or "") if head.casefold() == repo.casefold() else ""
 
 
 def _attribute(request: Request, rows: list[dict[str, Any]], *, investigate: bool = False) -> None:
@@ -198,7 +206,8 @@ def detail(request: Request, token: Token, repo: Repo, number: Number, lean: boo
     result = code_review.detail(token, repo, number, local=not lean)
     _attribute(request, [result], investigate=not lean)
     # The screen offers no merge for a pull request that is never merged.
-    result["neverMerged"] = _never_merged(request, repo, number)
+    shown = str(result.get("repo") or repo)
+    result["neverMerged"] = _never_merged(request, shown, number, _own_branch(shown, result))
     return result
 
 
@@ -273,9 +282,13 @@ class Decision(BaseModel):
 def submit(request: Request, token: Token, body: Decision) -> dict:
     from dodaios.ui.web.agentic_ide_git_routes import forget_status_answers
 
-    if body.action in _MERGING and _never_merged(request, body.repo, body.number):
-        raise HTTPException(409, "never_merged")
-    result = code_review.submit(token, **body.model_dump())
+    def veto(pr: dict[str, Any]) -> None:
+        # Asked of the revision GitHub has, so a prototype is known by its branch as well.
+        branch = str(pr.get("headRefName") or "")
+        if body.action in _MERGING and _never_merged(request, body.repo, body.number, branch):
+            raise HTTPException(409, "never_merged")
+
+    result = code_review.submit(token, **body.model_dump(), veto=veto)
     # The thread list asks again at once; it must not get the answer from before.
     forget_status_answers(request)
     return {"ok": True, **result}

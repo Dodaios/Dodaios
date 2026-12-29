@@ -19,7 +19,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dodaios.folio import bets, builder, charter, review
+from dodaios.folio import bet_steps, bets, builder, charter, review
 from dodaios.folio.choice import Candidate
 from dodaios.folio.context import BuildError
 from dodaios.folio.loop import Folio
@@ -757,13 +757,13 @@ async def test_a_bet_from_case_to_removal_and_back_on_a_project_without_github(
     world.store.set_project(key, scouted_ms=10**15)  # the scouts stay out of it
     store, folio = world.store, world.folio
 
-    shown = await bets.write_case(folio, key, case())
+    shown = await bet_steps.write_case(folio, key, case())
     bet_id = shown["id"]
     await world.folio.tick()
     assert store.runs() == [], "a case starts nothing, even in mode 3"
 
     # The person's go at the case: a prototype on its own branch, reviewed, never merged.
-    await bets.decide(folio, bet_id, "prototype")
+    await bet_steps.decide(folio, bet_id, "prototype")
     world.thread.script = [writes({"greet.py": GREET}, "A first greet; run greet('a').")]
     await world.folio.tick()
     await world.finish_runs()
@@ -776,11 +776,11 @@ async def test_a_bet_from_case_to_removal_and_back_on_a_project_without_github(
     await world.folio.tick()
     assert store.run(prototype.id).state == "review", "mode 3 does not merge a prototype"  # type: ignore[union-attr]
     assert not present(work / "greet.py")
-    page = (await bets.read(folio, key))["bets"][0]
+    page = (await bet_steps.read(folio, key))["bets"][0]
     assert page["prototype"]["ready"] and page["prototype"]["branch"] == prototype.data["branch"]
 
     # The person's go before the trial: the prototype ends, its branch stays.
-    await bets.decide(folio, bet_id, "trial")
+    await bet_steps.decide(folio, bet_id, "trial")
     closed = store.run(prototype.id)
     assert closed is not None and closed.state == "stopped"
     branch = str(prototype.data["branch"])
@@ -796,7 +796,7 @@ async def test_a_bet_from_case_to_removal_and_back_on_a_project_without_github(
     assert f"Its prototype is on branch {branch}" in world.thread.sent[-1]
     assert "week_export" in world.thread.sent[-1]
     with pytest.raises(BuildError, match="bet_measure_fixed"):
-        await bets.change_case(
+        await bet_steps.change_case(
             folio, bet_id, case(measure={"kind": "uses", "at_least": 1, "days": 7})
         )
 
@@ -804,7 +804,7 @@ async def test_a_bet_from_case_to_removal_and_back_on_a_project_without_github(
     await world.folio.tick()
     landed = bets.get(store, bet_id)
     assert landed is not None and landed.data["trial"]["landed_ms"]
-    await bets.use(folio, bet_id)
+    await bet_steps.use(folio, bet_id)
     project = store.project(key)
     assert project is not None
     deadline = int(landed.data["trial"]["deadline_ms"])
@@ -826,7 +826,7 @@ async def test_a_bet_from_case_to_removal_and_back_on_a_project_without_github(
     }
 
     # The person takes the removal back: its commits are reverted.
-    await bets.decide(folio, bet_id, "restore")
+    await bet_steps.decide(folio, bet_id, "restore")
     assert "git revert" in work_of(store, removed, "restore").prompt
     world.thread.script = [
         writes({"greet.py": GREET, "tests/test_greet.py": GREET_TEST}, "Reverted the removal.")
@@ -1493,8 +1493,8 @@ async def confirmed(world: World, tmp_path: Path, *, mode: int) -> str:
 
 
 async def prototype_in_review(world: World, key: str, title: str = "") -> tuple[str, Run]:
-    shown = await bets.write_case(world.folio, key, case(title=title) if title else case())
-    await bets.decide(world.folio, shown["id"], "prototype")
+    shown = await bet_steps.write_case(world.folio, key, case(title=title) if title else case())
+    await bet_steps.decide(world.folio, shown["id"], "prototype")
     world.thread.script = [writes({"greet.py": GREET}, "A first greet; run greet('a').")]
     await world.folio.tick()
     await world.finish_runs()
@@ -1508,7 +1508,7 @@ async def test_a_trial_stopped_and_discarded_at_folios_buttons_frees_the_project
     key = await confirmed(world, tmp_path, mode=2)
     store, folio = world.store, world.folio
     bet_id, _prototype = await prototype_in_review(world, key)
-    await bets.decide(folio, bet_id, "trial")
+    await bet_steps.decide(folio, bet_id, "trial")
 
     def the_person_stops(thread: FakeThread, sid: str, turn: str) -> None:
         building = next(r for r in store.runs() if r.state == "building")
@@ -1526,8 +1526,8 @@ async def test_a_trial_stopped_and_discarded_at_folios_buttons_frees_the_project
     ended = bets.get(store, bet_id)
     assert ended is not None and ended.stage == "shelved"
     assert ended.result["code"] == "trial_not_built"
-    second = await bets.write_case(folio, key, case(title="Export a month"))
-    assert (await bets.decide(folio, second["id"], "prototype"))["stage"] == "prototype"
+    second = await bet_steps.write_case(folio, key, case(title="Export a month"))
+    assert (await bet_steps.decide(folio, second["id"], "prototype"))["stage"] == "prototype"
 
 
 async def test_a_prototype_kept_for_the_trial_is_never_settled_as_closed(
@@ -1538,7 +1538,7 @@ async def test_a_prototype_kept_for_the_trial_is_never_settled_as_closed(
     bet_id, prototype = await prototype_in_review(world, key)
     stale = world.store.run(prototype.id)
     assert stale is not None
-    await bets.decide(world.folio, bet_id, "trial")
+    await bet_steps.decide(world.folio, bet_id, "trial")
     await review.settle(world.deps, stale, "closed")
     held = world.store.run(prototype.id)
     assert held is not None and held.state == "stopped"
@@ -1585,7 +1585,7 @@ async def test_a_prototype_kept_on_github_has_its_pull_request_closed_once_its_r
         closing(pull)
 
     monkeypatch.setattr(host, "close", close)
-    await bets.close_prototype(world.deps, store.run(run.id))
+    await bet_steps.close_prototype(world.deps, store.run(run.id))
     assert host.pulls[pull.number].state == "CLOSED"
     assert seen == ["stopped"], "the run is stopped before its pull request is closed"
     assert ("merge", pull.number) not in host.calls
@@ -1596,7 +1596,7 @@ async def test_a_trial_is_approved_and_merged_in_mode_one(world: World, tmp_path
     key = await confirmed(world, tmp_path, mode=1)
     store, folio = world.store, world.folio
     bet_id, prototype = await prototype_in_review(world, key)
-    await bets.decide(folio, bet_id, "trial")
+    await bet_steps.decide(folio, bet_id, "trial")
     world.thread.script = [
         writes({"greet.py": GREET, "tests/test_greet.py": GREET_TEST}, "Greet behind the switch.")
     ]
@@ -1625,8 +1625,8 @@ async def test_a_prototype_the_person_rejected_is_told_without_its_branch(
     branch = str(prototype.data["branch"])
     assert not git(Path(str(prototype.data["folder"])), "branch", "--list", branch)
 
-    second = await bets.write_case(folio, key, case(title="Export a month"))
-    await bets.decide(folio, second["id"], "prototype")
+    second = await bet_steps.write_case(folio, key, case(title="Export a month"))
+    await bet_steps.decide(folio, second["id"], "prototype")
     later = bets.get(store, second["id"])
     assert later is not None
     prompt = work_of(store, later, "prototype").prompt
@@ -2058,11 +2058,15 @@ def test_a_prototypes_pull_request_is_known_wherever_its_merge_is_asked(store: F
     ],
 )
 def test_a_line_that_rules_a_service_out_is_no_yes(line: str) -> None:
+    """A no outside the limits and the "not" list is never read as a yes, nor guessed into a
+    bar: the service is not clearly allowed until a plain line allows it. Only a limit or a
+    "not" line bars it, and it wins over any yes (the coordinator's rule, round 2)."""
     needs = case(services=["Redis"])
-    assert bets.charter_refusal(needs, {"principles": [line]}) == "bet_crosses_limit"
-    assert bets.charter_refusal(needs, {"principles": ["Redis keeps the job queue.", line]}) == (
-        "bet_crosses_limit"
-    ), "a prohibition wins over a yes"
+    for lang in ("en", "de", "es", "pt", "zh"):
+        assert bets.charter_refusal(needs, {"principles": [line]}, lang) == "bet_service_unclear"
+    plain = {"principles": ["Redis keeps the job queue.", line]}
+    assert bets.charter_refusal(needs, plain) == "", "a plain line is the yes"
+    assert bets.charter_refusal(needs, {**plain, "limits": [line]}) == "bet_crosses_limit"
 
 
 def test_a_line_names_a_service_as_a_word(store: FolioStore) -> None:
@@ -2254,26 +2258,28 @@ async def test_no_prototype_is_built_on_a_project_folio_cannot_read(
     world: World, tmp_path: Path
 ) -> None:
     key = await confirmed(world, tmp_path, mode=2)
-    shown = await bets.write_case(world.folio, key, case())
+    shown = await bet_steps.write_case(world.folio, key, case())
     conn, _lock = world.store.database()
     conn.execute("UPDATE projects SET blocked = 'no revision' WHERE key = ?", (key,))
     conn.commit()
     with pytest.raises(bets.Refused, match="bet_no_revision"):
-        await bets.decide(world.folio, shown["id"], "prototype")
+        await bet_steps.decide(world.folio, shown["id"], "prototype")
     assert world.store.proposals(project=key) == []
 
 
 async def test_shelving_at_the_window_ends_the_prototypes_run(world: World, tmp_path: Path) -> None:
     key = await confirmed(world, tmp_path, mode=2)
     store = world.store
-    shown = await bets.write_case(world.folio, key, case())
+    shown = await bet_steps.write_case(world.folio, key, case())
     held = bets.go_prototype(store, shown["id"], say=say, in_force=None)
     run = end_work(store, work_of(store, held, "prototype"), "review", branch="dodaios/p")
-    ended = await bets.decide(world.folio, shown["id"], "shelve")
+    ended = await bet_steps.decide(world.folio, shown["id"], "shelve")
     assert ended["stage"] == "shelved"
     stopped = store.run(run.id)
     assert stopped is not None and stopped.state == "stopped"
     assert (store.proposal(run.proposal) or work_of(store, held, "prototype")).state == "superseded"
+    told = [entry["text"] for entry in store.journal(run.id)]
+    assert any("stays on branch dodaios/p" in text for text in told), "its history says so"
 
 
 async def test_the_window_tells_a_later_prototype_of_a_branch_git_still_finds(
@@ -2284,12 +2290,12 @@ async def test_the_window_tells_a_later_prototype_of_a_branch_git_still_finds(
     project = store.project(key)
     assert project is not None
     git(Path(project.folder), "branch", "dodaios/earlier")
-    earlier = await bets.write_case(world.folio, key, case(title="Earlier"))
+    earlier = await bet_steps.write_case(world.folio, key, case(title="Earlier"))
     held = bets.go_prototype(store, earlier["id"], say=say, in_force=None)
     end_work(store, work_of(store, held, "prototype"), "review", branch="dodaios/earlier")
-    await bets.decide(world.folio, earlier["id"], "shelve")
-    later = await bets.write_case(world.folio, key, case(title="Later"))
-    moved = await bets.decide(world.folio, later["id"], "prototype")
+    await bet_steps.decide(world.folio, earlier["id"], "shelve")
+    later = await bet_steps.write_case(world.folio, key, case(title="Later"))
+    moved = await bet_steps.decide(world.folio, later["id"], "prototype")
     prompt = work_of(store, bets.get(store, moved["id"]) or held, "prototype").prompt
     assert "Earlier (its branch dodaios/earlier is still there)" in prompt
 
@@ -2329,13 +2335,13 @@ async def test_the_bets_routes_never_touch_folio_db_on_the_event_loop(
             return _real(*args, **kwargs)
 
         monkeypatch.setattr(store, name, spy)
-    await bets.read(folio, key)
-    await bets.write_case(folio, key, case(title="Third"))
-    await bets.change_case(folio, second.id, case(title="Second, reworded"))
-    await bets.change_shares(folio, key, {"upkeep": 60, "improvement": 30, "bets": 10})
-    await bets.decide(folio, first.id, "trial")  # its prototype's run ends too
-    await bets.decide(folio, first.id, "end")
-    await bets.decide(folio, second.id, "drop")
+    await bet_steps.read(folio, key)
+    await bet_steps.write_case(folio, key, case(title="Third"))
+    await bet_steps.change_case(folio, second.id, case(title="Second, reworded"))
+    await bet_steps.change_shares(folio, key, {"upkeep": 60, "improvement": 30, "bets": 10})
+    await bet_steps.decide(folio, first.id, "trial")  # its prototype's run ends too
+    await bet_steps.decide(folio, first.id, "end")
+    await bet_steps.decide(folio, second.id, "drop")
     assert on_loop == [], "every read and write of folio.db runs off the event loop"
 
 
@@ -2382,11 +2388,16 @@ async def test_the_ide_refuses_to_merge_a_prototypes_pull_request(
 # ------------------------------------------------------------------ one look at a time
 
 
-async def prototype_on_github(world: World, checks: str) -> tuple[bets.Bet, Run, Any]:
+async def prototype_on_github(
+    world: World, checks: str, *, pushed: str = "a" * 40, ci: bool | None = None
+) -> tuple[bets.Bet, Run, Any]:
+    """``pushed``: the head of its pull request (another than the run's is a commit it does
+    not know yet); ``ci``: what the run says of the project's CI before the look."""
     store, host = world.store, world.host
     pull = host.create(
         "me/proj", head="dodaios/proto-week", base="main", title="t", body="b", draft=False
     )
+    host.set(pull.number, head_oid=pushed)
     bet = bets.open_case(store, PROJECT, "Week export", case())
     bets.go_prototype(store, bet.id, say=say, in_force=None)
     run = end_work(
@@ -2401,6 +2412,8 @@ async def prototype_on_github(world: World, checks: str) -> tuple[bets.Bet, Run,
         head="a" * 40,
         session_id="s-proto",
     )
+    if ci is not None:
+        store.save_run(run, ci=ci)
     host.set(pull.number, checks=checks)
     if checks == "failing":  # the page's copy is current: the look goes on to the checks
         store.save_run(run, pr=builder.pull_json(host.pulls[pull.number]))
@@ -2410,18 +2423,28 @@ async def prototype_on_github(world: World, checks: str) -> tuple[bets.Bet, Run,
     return held, run, pull
 
 
-@pytest.mark.parametrize("checks", ["passing", "failing"])
+@pytest.mark.parametrize(
+    ("checks", "pushed", "ci"),
+    [
+        ("passing", "a" * 40, True),  # the look keeps the page's copy current
+        ("failing", "a" * 40, True),  # the look sends a follow-up for the failing check
+        ("passing", "a" * 40, None),  # the look marks that the project has CI
+        ("passing", "b" * 40, True),  # the look finds a commit the approval does not cover
+    ],
+    ids=["copy", "follow-up", "ci-mark", "another-commit"],
+)
 async def test_a_look_that_read_the_prototype_before_its_trial_writes_nothing_over_it(
-    world: World, monkeypatch: pytest.MonkeyPatch, checks: str
+    world: World, monkeypatch: pytest.MonkeyPatch, checks: str, pushed: str, ci: bool | None
 ) -> None:
     """The person takes the prototype to its trial while a pass waits for GitHub's answer
     about its pull request: the pass's copy is stale. It must neither write that copy back
     over ``stopped`` (the next pass would settle it as closed and delete its pushed branch)
-    nor send a follow-up for a failing check to a run that ended."""
+    nor send a follow-up for a failing check to a run that ended, whichever write of the
+    look comes first."""
     import asyncio
 
     store, host, deps = world.store, world.host, world.deps
-    bet, run, pull = await prototype_on_github(world, checks)
+    bet, run, pull = await prototype_on_github(world, checks, pushed=pushed, ci=ci)
     deleted: list[tuple[Any, ...]] = []
     monkeypatch.setattr(builder.code_builder, "remove_remote", lambda *a: deleted.append(a))
     loop = asyncio.get_running_loop()
@@ -2433,7 +2456,7 @@ async def test_a_look_that_read_the_prototype_before_its_trial_writes_nothing_ov
         if not meanwhile:  # the person's go before the trial, while GitHub answered the pass
             meanwhile.append("asked")
             _held, prototype = bets.go_trial(store, bet.id, say=say)
-            ended = bets.close_prototype(deps, prototype)  # what ``decide`` does next
+            ended = bet_steps.close_prototype(deps, prototype)  # what ``decide`` does next
             asyncio.run_coroutine_threadsafe(ended, loop).result(timeout=10)
             meanwhile.append((store.run(run.id) or run).state)
         return snapshot
@@ -2457,7 +2480,7 @@ async def test_a_follow_up_goes_only_to_a_run_still_in_review(world: World) -> N
     bet, run, _pull = await prototype_on_github(world, "passing")
     stale = world.store.run(run.id)
     assert stale is not None
-    await bets.close_prototype(world.deps, world.store.run(run.id))
+    await bet_steps.close_prototype(world.deps, world.store.run(run.id))
     world.folio._follow_up(stale, "The checks fail: fix them.")
     after = world.store.run(run.id)
     assert after is not None and after.state == "stopped" and run.id not in world.folio._runs
@@ -2473,7 +2496,7 @@ async def test_a_kept_prototypes_note_is_in_the_persons_language(
     _bet, run, _pull = await prototype_on_github(world, "passing")
     german = SimpleNamespace(ui=SimpleNamespace(language="de"))
     monkeypatch.setattr(world.deps, "config", lambda: german)
-    await bets.close_prototype(world.deps, world.store.run(run.id))
+    await bet_steps.close_prototype(world.deps, world.store.run(run.id))
     note = (world.store.run(run.id) or run).note
     assert note == t("folio.journal.prototype_kept", "de", branch="dodaios/proto-week")
     assert note != t("folio.journal.prototype_kept", "en", branch="dodaios/proto-week")
@@ -2508,7 +2531,7 @@ async def test_a_prototype_a_pass_settled_first_is_left_as_it_ended(world: World
     assert looked is not None and read_by_the_go is not None
     await review.settle(world.deps, looked, "closed")  # the pass saw it closed on GitHub first
     host.set(pull.number, state="OPEN")
-    await bets.close_prototype(world.deps, read_by_the_go)
+    await bet_steps.close_prototype(world.deps, read_by_the_go)
     after = store.run(run.id)
     assert after is not None and after.state == "closed", "the go writes nothing over its end"
     assert ("close", pull.number) not in host.calls
@@ -2551,3 +2574,851 @@ async def test_folios_pass_follows_the_bets(world: World, tmp_path: Path) -> Non
     end_work(store, work_of(store, bet, "prototype"), "review", branch="dodaios/p")
     assert world.folio.learn()
     assert (bets.get(store, bet.id) or bet).data["prototype"]["ready"]
+
+
+# ------------------------------------------------------------------ a step on what is true now
+
+
+async def github_prototype(world: World, key: str) -> tuple[bets.Bet, Run, Any]:
+    """A prototype of a project at the window, waiting in review in its pull request."""
+    store, host = world.store, world.host
+    pull = host.create(
+        "me/proj", head="dodaios/proto-week", base="main", title="t", body="b", draft=False
+    )
+    bet = bets.open_case(store, key, "Week export", case())
+    bets.go_prototype(store, bet.id, say=say, in_force=None)
+    run = end_work(
+        store,
+        work_of(store, bet, "prototype"),
+        "review",
+        host="github",
+        repo="me/proj",
+        branch="dodaios/proto-week",
+        pr={"number": pull.number},
+        head="a" * 40,
+        session_id="s-proto",
+    )
+    project = store.project(key)
+    assert project is not None
+    bets.review(store, project, say=say)
+    held = bets.get(store, bet.id)
+    assert held is not None and held.data["prototype"]["ready"]
+    return held, run, pull
+
+
+async def test_a_prototype_merged_on_github_unseen_is_never_taken_to_its_trial(
+    world: World, tmp_path: Path
+) -> None:
+    """Merged on github.com before any pass saw it: the go before the trial asks GitHub
+    first, settles the merge and is refused; the bet then ends ``prototype_merged``."""
+    key = await confirmed(world, tmp_path, mode=2)
+    store = world.store
+    bet, run, pull = await github_prototype(world, key)
+    world.host.set(pull.number, state="MERGED")
+    with pytest.raises(bets.Refused, match="bet_prototype_merged"):
+        await bet_steps.decide(world.folio, bet.id, "trial")
+    assert (store.run(run.id) or run).state == "merged", "the step read the merge on GitHub"
+    held = bets.get(store, bet.id)
+    assert held is not None and held.stage == "prototype" and "trial" not in held.data
+    assert held.trial_ms == 0
+    project = store.project(key)
+    assert project is not None and bets.review(store, project, say=say)
+    ended = bets.get(store, bet.id)
+    assert ended is not None and ended.stage == "shelved"
+    assert ended.result["code"] == "prototype_merged"
+
+
+async def test_a_prototype_merged_on_github_unseen_and_shelved_ends_as_merged(
+    world: World, tmp_path: Path
+) -> None:
+    key = await confirmed(world, tmp_path, mode=2)
+    store = world.store
+    bet, run, pull = await github_prototype(world, key)
+    world.host.set(pull.number, state="MERGED")
+    ended = await bet_steps.decide(world.folio, bet.id, "shelve")
+    assert ended["result"]["code"] == "prototype_merged"
+    assert (store.run(run.id) or run).state == "merged"
+    later = bets.open_case(store, key, "Later", case(title="Later", switch="later_x"))
+    prompt = bets.prototype_prompt(store, later, frozenset({"dodaios/proto-week"}))
+    assert "(it was merged: its change is on the default branch)" in prompt
+    assert "still there" not in prompt
+
+
+@pytest.mark.parametrize("step", ["trial", "shelve"])
+async def test_a_step_waits_while_github_does_not_answer(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    from dodaios.agentic_ide.github_link import GitHubError
+
+    key = await confirmed(world, tmp_path, mode=2)
+    store = world.store
+    bet, run, pull = await github_prototype(world, key)
+
+    def silent(repo: str, number: int) -> Any:
+        raise GitHubError("GitHub could not be reached.", code="unreachable")
+
+    monkeypatch.setattr(world.host, "get", silent)
+    with pytest.raises(bets.Refused, match="bet_pull_unread"):
+        await bet_steps.decide(world.folio, bet.id, step)
+    held = bets.get(store, bet.id)
+    assert held is not None and held.stage == "prototype" and "trial" not in held.data
+    assert (store.run(run.id) or run).state == "review", "nothing moved"
+    assert world.host.pulls[pull.number].state == "OPEN"
+
+
+async def test_the_go_and_the_stop_of_the_prototype_never_part(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pass computed a follow-up for a failing check; the person's go comes before the
+    pass sends it: the run is stopped with the go, so the follow-up finds it stopped and
+    nothing builds the prototype while its bet is in its trial."""
+    store, deps, folio = world.store, world.deps, world.folio
+    bet, run, pull = await prototype_on_github(world, "failing")
+    orders = await review.watch(deps)
+    assert [run_id for run_id, _order in orders] == [run.id]
+    held, prototype = bets.go_trial(store, bet.id, say=say)
+    assert held.stage == "trial"
+    stopped = store.run(run.id)
+    assert stopped is not None and (stopped.state, prototype.state) == ("stopped", "stopped")
+    assert (store.proposal(run.proposal) or work_of(store, bet, "prototype")).state == (
+        "superseded"
+    )
+    launched: list[str] = []
+    monkeypatch.setattr(folio, "_launch", lambda r, first="": launched.append(r.id))
+    for run_id, order in orders:
+        folio._follow_up(store.run(run_id) or run, order)
+    assert launched == [], "no follow-up for a prototype that ended with its go"
+    await bet_steps.close_prototype(deps, prototype)
+    assert world.host.pulls[pull.number].state == "CLOSED"
+    assert (store.run(run.id) or run).state == "stopped"
+
+
+async def test_a_go_after_the_follow_up_left_review_moves_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, deps, folio = world.store, world.deps, world.folio
+    bet, run, _pull = await prototype_on_github(world, "failing")
+    orders = await review.watch(deps)
+    monkeypatch.setattr(folio, "_launch", lambda r, first="": None)
+    for run_id, order in orders:
+        folio._follow_up(store.run(run_id) or run, order)
+    assert (store.run(run.id) or run).state == "building"
+    with pytest.raises(bets.Refused, match="bet_prototype_not_ready"):
+        bets.go_trial(store, bet.id, say=say)
+    held = bets.get(store, bet.id)
+    assert held is not None and held.stage == "prototype" and held.trial_ms == 0
+    assert (store.run(run.id) or run).state == "building"
+
+
+def test_a_stop_that_does_not_hold_moves_no_bet(store: FolioStore) -> None:
+    """The run's stop and the bet's move are one transaction: a run that left review
+    between the read and the write leaves the bet as it was, its work unqueued."""
+    bet = opened(store)
+    run = ready_prototype(store, bet)
+    real = store.stop_run_in
+    conn, _lock = store.database()
+
+    def moved_on(target: Run, states: Any, *, note: str) -> bool:
+        # A follow-up took it back meanwhile (on the same transaction: nothing commits).
+        conn.execute("UPDATE runs SET state = 'building' WHERE id = ?", (target.id,))
+        return real(target, states, note=note)
+
+    store.stop_run_in = moved_on  # type: ignore[method-assign]
+    with pytest.raises(bets.Moved):
+        bets.go_trial(store, bet.id, say=say)
+    held = bets.get(store, bet.id)
+    assert held is not None and held.stage == "prototype" and held.trial_ms == 0
+    assert [p.kind for p in store.proposals(project=PROJECT)] == ["prototype"]
+    with pytest.raises(bets.Moved):
+        bets.shelve(store, bet.id, say=say)
+    again = bets.get(store, bet.id)
+    assert again is not None and again.stage == "prototype"
+    assert (store.run(run.id) or run).state == "review", "nothing of either was written"
+
+
+@pytest.mark.parametrize("step", ["trial", "shelve"])
+async def test_a_prototype_merged_as_its_pull_request_closes_ends_its_bet_merged(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """GitHub said open at the step's look and merged at the close: the bet ends
+    ``prototype_merged``; a trial's work not started yet is withdrawn."""
+    key = await confirmed(world, tmp_path, mode=2)
+    store, host = world.store, world.host
+    bet, run, pull = await github_prototype(world, key)
+    real, asked = host.get, []
+
+    def get(repo: str, number: int) -> Any:
+        asked.append(number)
+        if len(asked) == 2:
+            host.set(number, state="MERGED")  # merged in the instant after the look
+        return real(repo, number)
+
+    monkeypatch.setattr(host, "get", get)
+    shown = await bet_steps.decide(world.folio, bet.id, step)
+    assert len(asked) == 2 and ("close", pull.number) not in host.calls
+    assert shown["stage"] == "shelved" and shown["result"]["code"] == "prototype_merged"
+    if step == "trial":
+        assert work_of(store, bets.get(store, bet.id) or bet, "trial").state == "superseded"
+    assert (store.run(run.id) or run).state == "stopped"
+
+
+def test_folio_db_lets_a_shelved_prototype_say_only_that_it_was_merged(
+    store: FolioStore,
+) -> None:
+    bet = opened(store)
+    ready_prototype(store, bet)
+    shelved, _waiting = bets.shelve(store, bet.id, say=say)
+    assert shelved.result["code"] == "shelved"
+    conn, _lock = store.database()
+    for result, stage in (
+        ({"code": "used"}, "shelved"),
+        ({"code": "prototype_merged"}, "trial"),
+    ):
+        with pytest.raises(sqlite3.IntegrityError, match="stays as it ended"):
+            conn.execute(
+                "UPDATE bets SET result = ?, stage = ? WHERE id = ?",
+                (json.dumps(result), stage, bet.id),
+            )
+    shelved.result = {**shelved.result, "code": "prototype_merged"}
+    assert bets._save(store, shelved, 9).result["code"] == "prototype_merged"
+    again = bets.get(store, bet.id)
+    assert again is not None and again.result["code"] == "prototype_merged"
+    again.result = {**again.result, "code": "shelved"}
+    with pytest.raises(sqlite3.IntegrityError):
+        bets._save(store, again, 10)
+
+
+#: The ``bets`` table and its guard of an ended bet as the previous head of this branch made
+#: them (9f5674bbb), written out so the test does not follow the code.
+OLDER_BETS = """
+CREATE TABLE bets (
+    id TEXT PRIMARY KEY, project TEXT NOT NULL, opportunity TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL, case_json TEXT NOT NULL, measure TEXT NOT NULL,
+    new_place INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL DEFAULT 'case',
+    removal TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', result TEXT NOT NULL DEFAULT '{}',
+    created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL,
+    trial_ms INTEGER NOT NULL DEFAULT 0, ended_ms INTEGER NOT NULL DEFAULT 0,
+    version INTEGER NOT NULL DEFAULT 0
+);
+CREATE TRIGGER bets_keep_their_end
+BEFORE UPDATE ON bets WHEN OLD.stage IN ('kept', 'dropped', 'shelved')
+    OR (OLD.stage = 'removed' AND NEW.stage <> 'restoring')
+BEGIN SELECT RAISE(ABORT, 'a bet that ended stays as it ended'); END;
+"""
+
+
+def test_an_older_folio_db_gets_the_guard_of_an_ended_bet_anew(tmp_path: Path) -> None:
+    path = tmp_path / "folio.db"
+    old = FolioStore(path)
+    conn, _lock = old.database()
+    conn.executescript(OLDER_BETS)
+    conn.commit()
+    store = FolioStore(path)
+    bet = opened(store)
+    ready_prototype(store, bet)
+    shelved, _waiting = bets.shelve(store, bet.id, say=say)
+    shelved.result = {**shelved.result, "code": "prototype_merged"}
+    assert bets._save(store, shelved, 9).result["code"] == "prototype_merged"
+
+
+# ------------------------------------------------------------------ the charter's word on a service
+
+LANGS = ("en", "de", "es", "pt", "zh")
+#: Prohibitions phrased outside the limits: never a yes, in any language of the person.
+NOS = (
+    "Redis is to be avoided: everything runs on this computer.",
+    "Redis is disallowed.",
+    "Redis is off-limits for this project.",
+    "Avoiding Redis keeps the app local.",
+    "Redis must stay out of this project.",
+    "No Redis.",
+    "Redis wird vermieden: alles läuft auf diesem Rechner.",  # i18n-allow: a German line under test
+    "Redis ist untersagt.",  # i18n-allow: a German line under test
+    "Nichts hier läuft auf Redis.",  # i18n-allow: a German line under test
+    "Wir verzichten auf Redis.",  # i18n-allow: a German line under test
+    "Evitamos Redis: todo corre en este equipo.",  # i18n-allow: a Spanish line under test
+    "Redis está prohibida.",  # i18n-allow: a Spanish line under test
+    "No usamos Redis.",  # i18n-allow: a Spanish line under test
+    "Redis no se usa aquí.",  # i18n-allow: a Spanish line under test
+    "Redis é proibida neste projeto.",  # i18n-allow: a Portuguese line under test
+    "Evitamos o Redis.",  # i18n-allow: a Portuguese line under test
+    "Sem Redis.",  # i18n-allow: a Portuguese line under test
+    "No Redis em produção, só ficheiros.",  # i18n-allow: a mixed line under test
+    "不使用Redis。",
+    "禁止使用 Redis。",
+    "我们避免用Redis。",
+)
+#: Plain permissions: a yes in every language of the person.
+YESES = (
+    "The job queue runs on Redis.",
+    "Die Warteschlange läuft auf Redis.",  # i18n-allow: a German line under test
+    "La cola de trabajos corre en Redis.",  # i18n-allow: a Spanish line under test
+    "Os dados ficam no Redis, neste computador.",  # i18n-allow: a Portuguese line under test
+    "任务队列运行在Redis上。",
+    "我们非常依赖Redis。",
+    "无论何时都用 Redis 做缓存。",
+    "Redis 不错，用它做队列。",
+)
+#: Permissions that hold a cue of a possible no: not a yes, and never a bar.
+CUED = (
+    "Use Redis, not Memcached.",
+    "The job queue runs on Redis instead of files.",
+    "Redis caches pages so we avoid slow reads.",
+    "Nothing is cached outside Redis.",
+)
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_a_no_outside_the_limits_is_never_a_yes(lang: str) -> None:
+    needs = case(services=["Redis"])
+    for line in NOS + CUED:
+        assert bets.charter_refusal(needs, {"principles": [line]}, lang) == (
+            "bet_service_unclear"
+        ), line
+        assert bets.charter_refusal(needs, {"limits": [line]}, lang) == "bet_crosses_limit"
+        assert bets.charter_refusal(needs, {"not": [line]}, lang) == "bet_crosses_limit"
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_a_plain_permission_is_a_yes_and_never_a_bar(lang: str) -> None:
+    needs = case(services=["Redis"])
+    for line in YESES:
+        assert bets.charter_refusal(needs, {"principles": [line]}, lang) == "", line
+        assert bets.charter_refusal(needs, {"jobs": [line], "audience": [line]}, lang) == ""
+    for line in CUED:
+        unclear = {"principles": [line]}
+        assert bets.charter_refusal(needs, {**unclear, "jobs": ["We use Redis."]}, lang) == ""
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_portuguese_no_is_the_contraction_only_in_portuguese(lang: str) -> None:
+    """ "roda no Redis" is "runs on the Redis": in a Portuguese line, or in the charter of a
+    person who speaks Portuguese, no cue; in a Spanish or English reading, "no" is one."""
+    needs = case(services=["Redis"])
+    line = "A fila de trabalhos roda no Redis."  # i18n-allow: a Portuguese line under test
+    expected = "" if lang == "pt" else "bet_service_unclear"
+    assert bets.charter_refusal(needs, {"principles": [line]}, lang) == expected
+    # A line the resolver cannot place is read in the person's language (docs/folio.md): in
+    # Portuguese, an English "no" between two words reads as the contraction too.
+    english = {"principles": ["Use no Redis anywhere."]}
+    assert bets.charter_refusal(needs, english, lang) == expected
+    assert bets.charter_refusal(needs, {"limits": english["principles"]}, lang) == (
+        "bet_crosses_limit"
+    ), "a limit needs no reading"
+    assert charter.may_negate("No servidor, nada de Redis.", "pt")  # i18n-allow: Portuguese
+    assert charter.may_negate("No Redis.", "pt"), "an English no at the start of a line"
+    assert not charter.may_negate("Redis hace la cola más rápida.", "es")  # i18n-allow
+
+
+def test_the_cues_are_read_by_their_stems_and_across_languages() -> None:
+    for line in (
+        "Redis is avoided.",
+        "Forbidding Redis.",
+        "We don’t run Redis.",
+        "Redis wird nicht genutzt.",  # i18n-allow: a German line under test
+        "Redis queda excluido.",  # i18n-allow: a Spanish line under test
+        "O Redis foi removido.",  # i18n-allow: a Portuguese line under test
+    ):
+        for lang in LANGS:
+            assert charter.may_negate(line, lang), (line, lang)
+    for word in ("非常", "不错", "无论", "免费"):
+        assert not charter.may_negate(f"Redis {word}。"), word
+    assert charter.may_negate("Redis 非常不好。"), "a no beside a plain word"
+
+
+def test_a_service_the_charter_does_not_clearly_allow_waits(store: FolioStore) -> None:
+    needs = case(services=["Redis"])
+    unclear = {"principles": ["Use Redis, not Memcached."], "limits": []}
+    bet = bets.open_case(store, PROJECT, needs["title"], needs, in_force=unclear)
+    assert bet.stage == "case", "a case may wait for a plain line"
+    with pytest.raises(bets.Refused, match="bet_service_unclear"):
+        bets.go_prototype(store, bet.id, say=say, in_force=unclear)
+    plain = {**unclear, "jobs": ["The job queue runs on Redis."]}
+    assert bets.go_prototype(store, bet.id, say=say, in_force=plain).stage == "prototype"
+    pt_line = {"principles": ["A fila de trabalhos roda no Redis."]}  # i18n-allow: Portuguese
+    later = bets.open_case(store, "p2", needs["title"], needs)
+    with pytest.raises(bets.Refused, match="bet_service_unclear"):
+        bets.go_prototype(store, later.id, say=say, in_force=pt_line, lang="en")
+    assert bets.go_prototype(store, later.id, say=say, in_force=pt_line, lang="pt").stage == (
+        "prototype"
+    )
+
+
+async def test_the_window_reads_the_charter_in_the_persons_language(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    key = await confirmed(world, tmp_path, mode=2)
+    line = "A fila de trabalhos roda no Redis."  # i18n-allow: a Portuguese line under test
+    confirm_charter(world, key, {"principles": [line]})
+    shown = await bet_steps.write_case(world.folio, key, case(services=["Redis"]))
+    with pytest.raises(bets.Refused, match="bet_service_unclear"):
+        await bet_steps.decide(world.folio, shown["id"], "prototype")
+    portuguese = SimpleNamespace(ui=SimpleNamespace(language="pt"))
+    monkeypatch.setattr(world.deps, "config", lambda: portuguese)
+    moved = await bet_steps.decide(world.folio, shown["id"], "prototype")
+    assert moved["stage"] == "prototype"
+
+
+def test_a_service_is_named_as_a_word_in_every_script() -> None:
+    assert not charter.names("Редиска на ужин.", "Редис")  # i18n-allow: a Russian line under test
+    assert charter.names("Используем Редис.", "Редис")  # i18n-allow: a Russian line under test
+    assert charter.names("任务队列运行在Redis上。", "Redis")
+    assert not charter.names("Redistribution of builds.", "Redis")
+    assert charter.names("Uses .NET and C++ libs.", ".NET") and charter.names("C++ libs", "C++")
+
+
+# ------------------------------------------------------------------ a prototype's pull request
+
+
+def test_a_prototypes_pull_request_is_known_by_its_runs_branch_in_every_state(
+    store: FolioStore,
+) -> None:
+    bet = opened(store)
+    bets.go_prototype(store, bet.id, say=say, in_force=None)
+    proposal = work_of(store, bet, "prototype")
+    first = store.open_run(proposal, 1)
+    # Its coding agent opened #240 from the run's branch; Folio has not seen it yet.
+    store.save_run(first, state="building", repo="me/proj", branch="dodaios/proto-week")
+    assert bets.prototype_pull(store, "me/proj", 240, "dodaios/proto-week")
+    assert not bets.prototype_pull(store, "me/proj", 240), "unknown by its number alone yet"
+    store.save_run(first, stage="judging", adopt=240)  # Folio adopted it
+    assert bets.prototype_pull(store, "me/proj", 240)
+    store.save_run(first, state="stopped", stage="done")
+    second = store.open_run(proposal, 1)
+    store.update_proposal(proposal.id, state="running", run=second.id)
+    store.save_run(second, state="review", repo="me/proj", pr={"number": 250})
+    assert bets.prototype_pull(store, "me/proj", 240), "an earlier run's pull request too"
+    assert bets.prototype_pull(store, "me/proj", 250)
+    assert not bets.prototype_pull(store, "me/other", 240, "dodaios/proto-week")
+    assert not bets.prototype_pull(store, "me/proj", 241, "dodaios/other")
+
+
+def test_the_ide_asks_folio_without_making_its_tables(tmp_path: Path) -> None:
+    store = FolioStore(tmp_path / "folio.db")
+    assert not bets.never_merged(store, "me/proj", 240, "dodaios/proto-week")
+    conn, _lock = store.database()
+    tables = {str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master")}
+    assert "bets" not in tables, "a read of the IDE creates nothing in folio.db"
+
+
+@pytest.mark.parametrize("damage", ["table", "cell", "run"])
+def test_folios_damaged_file_never_fails_the_ides_pull_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    """Folio cannot read its file: the IDE shows and merges every pull request as if none
+    were a prototype, and says so once in the log per kind of failure."""
+    from types import SimpleNamespace
+
+    from loguru import logger
+
+    from dodaios.agentic_ide import github_link
+    from dodaios.ui.web.code_review_routes import router as review_router
+
+    store = FolioStore(tmp_path / "folio.db")
+    conn, _lock = store.database()
+    if damage == "table":
+        conn.execute("CREATE TABLE bets (id TEXT PRIMARY KEY)")
+    elif damage == "cell":
+        bets.bets(store)
+        conn.execute(
+            "INSERT INTO bets (id, project, title, case_json, measure, removal, created_ms,"
+            " updated_ms, trial_ms) VALUES ('b1', 'p1', 't', '{}', '{}', '{}', 1, 1, 'x')"
+        )
+    else:
+        bet = opened(store)
+        bets.go_prototype(store, bet.id, say=say, in_force=None)
+        run = end_work(store, work_of(store, bet, "prototype"), "review", repo="me/proj")
+        conn.execute("UPDATE runs SET started_ms = 'x' WHERE id = ?", (run.id,))
+    conn.commit()
+    head, base = "a" * 40, "b" * 40
+    sent: list[str] = []
+    pr = {
+        "id": "PR",
+        "number": 3,
+        "state": "OPEN",
+        "headRefOid": head,
+        "baseRefOid": base,
+        "headRefName": "dodaios/proto-week",
+        "viewerDidAuthor": False,
+    }
+
+    def answer(token: str, query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
+        if query.lstrip().startswith("mutation"):
+            name = query.split("{")[1].split("(")[0].strip()
+            sent.append(name)
+            return {"data": {name: {"clientMutationId": None}}}
+        return {"data": {"repository": {"pullRequest": dict(pr)}}}
+
+    monkeypatch.setattr(github_link, "credential", lambda: github_link.Credential("t", "app"))
+    monkeypatch.setattr(github_link, "graphql", answer)
+    monkeypatch.setattr(bets, "_UNREAD", set())
+    told: list[str] = []
+    sink = logger.add(lambda message: told.append(str(message)), level="WARNING")
+    try:
+        app = FastAPI()
+        app.state.folio = SimpleNamespace(store=store)
+        app.include_router(review_router)
+        client = TestClient(app)
+        root = "/api/agentic-ide/git/github/review/submit"
+        for _ in range(2):
+            merged = client.post(
+                root,
+                json={
+                    "repo": "me/proj",
+                    "number": 3,
+                    "head": head,
+                    "base": base,
+                    "action": "MERGE",
+                },
+            )
+            assert merged.status_code == 200
+    finally:
+        logger.remove(sink)
+    assert sent == ["mergePullRequest", "mergePullRequest"]
+    expected = 1 if damage == "run" else 0
+    assert sum("prototypes not read for the IDE" in line for line in told) == expected
+
+
+async def test_folio_takes_a_prototypes_pull_request_out_of_the_merge_queue(
+    world: World,
+) -> None:
+    """Put into the merge queue on github.com, a prototype's pull request would merge at its
+    turn: Folio's look takes it out again. Another run's queued pull request is the
+    person's decision and stays."""
+    store, host, deps = world.store, world.host, world.deps
+    _bet, run, pull = await prototype_on_github(world, "passing")
+    host.set(pull.number, queued=True)
+    other = store.add_proposal(
+        Proposal(id="", project=PROJECT, source="scout", kind="fix", title="f", prompt="p")
+    )
+    assert other is not None
+    ordinary = host.create(
+        "me/proj", head="dodaios/fix", base="main", title="f", body="b", draft=False
+    )
+    host.set(ordinary.number, queued=True)
+    end_work(
+        store,
+        other,
+        "review",
+        host="github",
+        repo="me/proj",
+        branch="dodaios/fix",
+        pr={"number": ordinary.number},
+    )
+    await review.watch(deps)
+    assert ("dequeue", pull.number) in host.calls and not host.pulls[pull.number].queued
+    assert ("dequeue", ordinary.number) not in host.calls and host.pulls[ordinary.number].queued
+    noted = [e["text"] for e in store.journal(run.id)]
+    assert any("out of the merge queue" in text for text in noted)
+
+
+async def test_folio_takes_a_building_prototypes_own_pull_request_out_of_the_queue(
+    world: World,
+) -> None:
+    store, host, deps = world.store, world.host, world.deps
+    bet = bets.open_case(store, PROJECT, "Week export", case())
+    bets.go_prototype(store, bet.id, say=say, in_force=None)
+    run = store.open_run(work_of(store, bet, "prototype"), 1)
+    store.save_run(
+        run, host="github", repo="me/proj", branch="dodaios/proto-week", worktree=str(host.root)
+    )
+    pull = host.create(
+        "me/proj", head="dodaios/proto-week", base="main", title="t", body="b", draft=False
+    )
+    host.set(pull.number, queued=True)
+    await review.hold_building(deps, store.run(run.id) or run)
+    assert ("dequeue", pull.number) in host.calls and not host.pulls[pull.number].queued
+
+
+# ------------------------------------------------------------------ a bet that cannot be read
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("measure", "not json"),
+        ("measure", "{}"),
+        ("case_json", "[1]"),
+        ("data", "{"),
+        ("trial_ms", "x"),
+        ("stage", "lost"),
+    ],
+)
+async def test_one_bet_that_cannot_be_read_never_stops_the_pass(
+    world: World, tmp_path: Path, column: str, value: str
+) -> None:
+    key = await confirmed(world, tmp_path, mode=2)
+    store = world.store
+    damaged = bets.open_case(store, key, "Week export", case())
+    ready_prototype(store, damaged)
+    bets.go_trial(store, damaged.id, say=say)
+    end_work(store, work_of(store, damaged, "trial"), "merged", base="main")
+    healthy = bets.open_case(store, "p2", "Other", case(title="Other"))
+    ready_prototype(store, healthy)
+    conn, _lock = store.database()
+    conn.execute("DROP TRIGGER IF EXISTS bets_keep_their_measure")  # damage, not a write
+    conn.execute(f"UPDATE bets SET {column} = ? WHERE id = ?", (value, damaged.id))  # noqa: S608
+    conn.commit()
+    before = conn.execute("SELECT * FROM bets WHERE id = ?", (damaged.id,)).fetchone()
+    await world.folio.tick()  # the whole pass, every project
+    assert bets.review(store, project_of("p2"), say=say)
+    assert (bets.get(store, healthy.id) or healthy).data["prototype"]["ready"]
+    assert conn.execute("SELECT * FROM bets WHERE id = ?", (damaged.id,)).fetchone() == before
+    held = bets.get(store, damaged.id)
+    assert held is not None and held.unreadable
+    shown = {b["id"]: b for b in bets.page(store, key)["bets"]}
+    assert shown[damaged.id]["unreadable"]
+    for step in ("end", "trial", "shelve", "restore"):
+        with pytest.raises(bets.Refused, match="bet_unreadable"):
+            await bet_steps.decide(world.folio, damaged.id, step)
+    with pytest.raises(bets.Refused, match="bet_unreadable"):
+        bets.note_use(store, damaged.id)
+    if column != "stage":
+        dropped = await bet_steps.decide(world.folio, damaged.id, "drop")
+        assert (dropped["stage"], dropped["result"]) == ("dropped", {"code": "unreadable"})
+
+
+def test_a_bet_that_cannot_be_read_ended_is_not_dropped_again(store: FolioStore) -> None:
+    bet = opened(store)
+    bets.drop(store, bet.id)
+    conn, _lock = store.database()
+    conn.execute("DROP TRIGGER IF EXISTS bets_keep_their_end")  # damage, not a write
+    conn.execute("UPDATE bets SET measure = 'x' WHERE id = ?", (bet.id,))
+    conn.commit()
+    with pytest.raises(bets.Refused, match="bet_ended"):
+        bets.drop(store, bet.id)
+
+
+# ------------------------------------------------------------------ the shares' window
+
+
+def test_the_shares_read_only_their_window(store: FolioStore) -> None:
+    """Two thousand runs of the history and three in the window: one read of the window,
+    never of the history (no ``runs`` or ``proposals`` list is asked for)."""
+    stamp = 100 * DAY
+    for n in range(2_000):
+        proposal = store.add_proposal(
+            Proposal(id="", project=PROJECT, source="scout", kind="fix", title=f"o{n}", prompt="p")
+        )
+        assert proposal is not None
+        run = store.open_run(proposal, 2)
+        conn, _lock = store.database()
+        conn.execute("UPDATE runs SET started_ms = ? WHERE id = ?", (n, run.id))
+    for n, source in enumerate(("scout", "scout", "research")):
+        dedupe = f"investigation:{n}" if source == "research" else ""
+        proposal = store.add_proposal(
+            Proposal(
+                id="",
+                project=PROJECT,
+                source=source,
+                kind="fix",
+                title=f"w{n}",
+                prompt="p",
+                dedupe=dedupe,
+            )
+        )
+        assert proposal is not None
+        run = store.open_run(proposal, 2)
+        conn.execute("UPDATE runs SET started_ms = ? WHERE id = ?", (stamp - DAY, run.id))
+    conn.commit()
+
+    def history(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("the history is not read")
+
+    store.runs = history  # type: ignore[method-assign]
+    store.proposals = history  # type: ignore[method-assign]
+    store.proposal = history  # type: ignore[method-assign]
+    assert bets.starts(store, PROJECT, stamp) == {"upkeep": 2, "improvement": 1, "bets": 0}
+
+
+async def test_folio_chooses_its_next_run_off_the_event_loop(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    key = await confirmed(world, tmp_path, mode=2)
+    loop_thread = threading.current_thread()
+    asked: list[bool] = []
+    real = bets.within_shares
+
+    def within(*args: Any, **kwargs: Any) -> Any:
+        asked.append(threading.current_thread() is loop_thread)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(bets, "within_shares", within)
+    world.store.add_proposal(
+        Proposal(
+            id="",
+            project=key,
+            source="scout",
+            kind="test",
+            title="t",
+            prompt="p",
+            dedupe="test-setup",
+        )
+    )
+    await world.folio.tick()
+    assert asked and not any(asked), "the shares are counted off the event loop"
+
+
+def test_shelving_stops_the_prototypes_run_with_its_bet(store: FolioStore) -> None:
+    bet = opened(store)
+    run = ready_prototype(store, bet)
+    shelved, waiting = bets.shelve(store, bet.id, say=say)
+    assert shelved.stage == "shelved" and waiting is not None and waiting.state == "stopped"
+    stopped = store.run(run.id)
+    assert stopped is not None and (stopped.state, stopped.stage) == ("stopped", "done")
+    assert (store.proposal(run.proposal) or work_of(store, bet, "prototype")).state == (
+        "superseded"
+    )
+
+
+async def test_a_choice_that_moved_while_folio_chose_is_not_started(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Folio chooses off the event loop; the person discards the chosen work meanwhile:
+    nothing starts, the next pass chooses again."""
+    key = await confirmed(world, tmp_path, mode=2)
+    store, folio = world.store, world.folio
+    proposal = store.add_proposal(
+        Proposal(
+            id="",
+            project=key,
+            source="person",
+            kind="fix",
+            title="t",
+            prompt="p",
+            sealed=True,
+            state="queued",
+        )
+    )
+    assert proposal is not None
+    real = folio._next
+
+    def chose() -> Any:
+        chosen = real()
+        store.update_proposal(proposal.id, state="discarded")  # the person, meanwhile
+        return chosen
+
+    monkeypatch.setattr(folio, "_next", chose)
+    await folio.tick()
+    assert store.runs(project=key) == [], "what moved on is not started"
+
+
+async def test_folio_starts_nothing_when_a_run_began_while_it_chose(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    key = await confirmed(world, tmp_path, mode=2)
+    store, folio = world.store, world.folio
+    proposal = store.add_proposal(
+        Proposal(
+            id="",
+            project=key,
+            source="person",
+            kind="fix",
+            title="t",
+            prompt="p",
+            sealed=True,
+            state="queued",
+        )
+    )
+    assert proposal is not None
+    real = folio._next
+    begun: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+
+    def chose() -> Any:
+        folio._runs["elsewhere"] = begun  # type: ignore[assignment]  # a run began meanwhile
+        return real()
+
+    monkeypatch.setattr(folio, "_next", chose)
+    try:
+        await folio.tick()
+        assert store.runs(project=key) == [], "one run at a time"
+    finally:
+        folio._runs.pop("elsewhere", None)
+        begun.cancel()
+
+
+async def test_the_ide_refuses_to_merge_a_building_prototypes_own_pull_request(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its coding agent opened the pull request from the run's branch while the prototype is
+    built: the IDE knows it by that branch before Folio has adopted it."""
+    from dodaios.agentic_ide import github_link
+    from dodaios.ui.web.code_review_routes import router as review_router
+
+    store = world.store
+    bet = bets.open_case(store, PROJECT, "Week export", case())
+    bets.go_prototype(store, bet.id, say=say, in_force=None)
+    run = store.open_run(work_of(store, bet, "prototype"), 1)
+    store.save_run(run, stage="coding", host="github", repo="me/proj", branch="dodaios/proto-week")
+    head, base = "a" * 40, "b" * 40
+    sent: list[str] = []
+
+    def answer(token: str, query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
+        if query.lstrip().startswith("mutation"):
+            name = query.split("{")[1].split("(")[0].strip()
+            sent.append(name)
+            return {"data": {name: {"clientMutationId": None}}}
+        number = int((variables or {}).get("number") or 0)
+        branch = "dodaios/proto-week" if number == 260 else "someone/else"
+        pull = {"id": "PR", "state": "OPEN", "headRefOid": head, "baseRefOid": base}
+        return {"data": {"repository": {"pullRequest": {**pull, "headRefName": branch}}}}
+
+    monkeypatch.setattr(github_link, "credential", lambda: github_link.Credential("t", "app"))
+    monkeypatch.setattr(github_link, "graphql", answer)
+    app = FastAPI()
+    app.state.folio = world.folio
+    app.include_router(review_router)
+    client = TestClient(app)
+    root = "/api/agentic-ide/git/github/review/submit"
+    ref = {"repo": "me/proj", "head": head, "base": base}
+    refused = client.post(root, json={**ref, "number": 260, "action": "MERGE"})
+    assert refused.status_code == 409 and refused.json()["detail"] == "never_merged"
+    assert sent == []
+    assert client.post(root, json={**ref, "number": 261, "action": "MERGE"}).status_code == 200
+    assert sent == ["mergePullRequest"]
+
+
+async def test_a_local_prototype_merged_by_git_unseen_is_never_taken_to_its_trial(
+    world: World, tmp_path: Path
+) -> None:
+    """On a project that is not on GitHub: its branch merged into the default branch by git
+    outside Folio, before a pass saw it. The step asks git first."""
+    key = await confirmed(world, tmp_path, mode=2)
+    store = world.store
+    project = store.project(key)
+    assert project is not None
+    folder = Path(project.folder)
+    base_sha = git(folder, "rev-parse", "HEAD")
+    git(folder, "checkout", "-b", "dodaios/proto-week")
+    (folder / "week.py").write_text("WEEK = 7\n", encoding="utf-8")
+    git(folder, "add", "week.py")
+    git(folder, "commit", "-m", "prototype")
+    head = git(folder, "rev-parse", "HEAD")
+    git(folder, "checkout", "main")
+    bet = bets.open_case(store, key, "Week export", case())
+    bets.go_prototype(store, bet.id, say=say, in_force=None)
+    run = end_work(
+        store,
+        work_of(store, bet, "prototype"),
+        "review",
+        host="local",
+        folder=str(folder),
+        branch="dodaios/proto-week",
+        base="main",
+        base_sha=base_sha,
+        head=head,
+    )
+    bets.review(store, project, say=say)
+    git(folder, "merge", "--ff-only", "dodaios/proto-week")  # by hand, outside Folio
+    with pytest.raises(bets.Refused, match="bet_prototype_merged"):
+        await bet_steps.decide(world.folio, bet.id, "trial")
+    assert (store.run(run.id) or run).state == "merged"
+    assert bets.review(store, project, say=say)
+    ended = bets.get(store, bet.id)
+    assert ended is not None and ended.result["code"] == "prototype_merged"

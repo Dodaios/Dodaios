@@ -124,8 +124,13 @@ desktop app. To turn the work down, close the pull request on GitHub.
 The prototype of a feature bet is there to be looked at and is never merged: its
 review says "A prototype is never merged." instead of offering an approval, and on
 GitHub its pull request shows **Never merged**. Your next decision about the bet,
-its trial or its end, takes it on. A prototype merged on GitHub anyway ends its
-bet; take the change back in the repository.
+its trial or its end, takes it on, after a fresh look at GitHub (if GitHub does not
+answer, nothing moves and you can try again). A prototype merged on GitHub anyway
+ends its bet; take the change back in the repository.
+
+A feature bet that needs a service waits until its project's charter allows that
+service plainly: a line that names it and says no word that could mean "no". A
+limit, or a line of what the project is not, that names the service stops the bet.
 
 **History** keeps finished and abandoned work. **Learned** shows what your
 assistant counted about its own work: which kinds go well, which sources of ideas

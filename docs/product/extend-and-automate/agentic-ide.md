@@ -140,7 +140,9 @@ summary and files that you review first.
 
 The prototype of a feature bet from **Ideas & Implementation** is there to be looked
 at, never merged: its pull request shows **Never merged** instead of the merge button,
-and a merge of it is refused.
+and a merge of it is refused, also of one its coding agent opened while it works. Put
+into the merge queue on GitHub, it shows its place in the queue, with **Remove from
+queue** under **…**; Ideas & Implementation takes it out of the queue as well.
 
 ## Keep Many Chats in Order
 

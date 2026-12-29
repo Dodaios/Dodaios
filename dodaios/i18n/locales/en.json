@@ -671,6 +671,7 @@
       "pull_opened": "Opened pull request #{number}.",
       "pull_adopted": "The agent opened pull request #{number} itself; taken over.",
       "pull_held": "Kept auto-merge off on the open pull request, so nothing merges unseen.",
+      "pull_dequeued": "Took the pull request out of the merge queue: a feature bet's prototype is never merged.",
       "pull_moved": "The pull request has commits you have not approved. It waits for your approval.",
       "pull_left": "Pull request #{number} was opened during this run. Dodaios left it as it is and does not hold it back.",
       "pull_other": "Pull request #{number} holds commits of this run too. Its auto-merge is off now, so nothing merges unseen.",

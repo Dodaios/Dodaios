@@ -671,6 +671,7 @@
       "pull_opened": "Pull Request #{number} eröffnet.",
       "pull_adopted": "Der Agent hat Pull Request #{number} selbst eröffnet; übernommen.",
       "pull_held": "Auto-Merge am offenen Pull Request abgeschaltet, damit nichts ungesehen gemergt wird.",
+      "pull_dequeued": "Pull Request aus der Merge-Warteschlange genommen: Der Prototyp einer Wette wird nie gemergt.",
       "pull_moved": "Der Pull Request hat Commits, die du nicht freigegeben hast. Er wartet auf deine Freigabe.",
       "pull_left": "Pull Request #{number} wurde während dieses Laufs geöffnet. Dodaios lässt ihn, wie er ist, und hält ihn nicht zurück.",
       "pull_other": "Auch Pull Request #{number} enthält Commits dieses Laufs. Sein Auto-Merge ist jetzt aus, damit nichts ungesehen gemergt wird.",

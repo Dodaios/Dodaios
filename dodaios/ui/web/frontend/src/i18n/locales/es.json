@@ -516,6 +516,7 @@
     "armed_hint": "Auto-merge activo: GitHub lo fusiona por sí mismo cuando se cumplan los requisitos.",
     "never_merged": "Nunca se fusiona",
     "never_merged_hint": "El prototipo de una apuesta se revisa, nunca se fusiona. La apuesta sigue en Folio.",
+    "never_merged_queued_hint": "El prototipo de una apuesta nunca se fusiona: sácalo con Quitar de la cola en el menú …. Folio también lo saca en su próxima pasada.",
     "queued": "En la cola de fusión",
     "queued_at": "Cola de fusión #{position}",
     "queued_hint": "GitHub lo fusiona cuando le toque en la cola de fusión.",

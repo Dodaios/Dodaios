@@ -30,7 +30,7 @@ from dodaios.self_build.code.github import HELD_BACK
 
 _PULL_FIELDS: Final[str] = """
       id number url state isDraft headRefOid baseRefName mergeStateStatus mergeCommit { oid }
-      author { login } isCrossRepository createdAt
+      author { login } isCrossRepository createdAt isInMergeQueue
       autoMergeRequest { enabledAt }
       baseRef { target { ... on Commit { statusCheckRollup { state } } } }
       commits(last: 1) { nodes { commit { oid statusCheckRollup {
@@ -101,6 +101,11 @@ mutation($id: ID!) {
   disablePullRequestAutoMerge(input: {pullRequestId: $id}) { pullRequest { id } }
 }
 """
+_DEQUEUE: Final[str] = """
+mutation($id: ID!) {
+  dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { id } }
+}
+"""
 #: What the checks of a pull request's head commit say, as Folio and its page word it.
 #: Only ``passing`` lets a pull request merge on its checks.
 OUTCOMES: Final[tuple[str, ...]] = ("passing", "failing", "running", "pending", "none")
@@ -152,6 +157,8 @@ class Pull:
     #: Its branch lives in somebody's fork.
     fork: bool = False
     created_ms: int = 0
+    #: It waits in the repository's merge queue: GitHub merges it at its turn.
+    queued: bool = False
 
     @property
     def passing(self) -> bool:
@@ -181,6 +188,7 @@ class PullHost(Protocol):
         self, repo: str, *, head: str, base: str, title: str, body: str, draft: bool
     ) -> Pull: ...
     def hold(self, pull: Pull) -> Pull: ...
+    def dequeue(self, pull: Pull) -> Pull: ...
     def ready(self, pull: Pull) -> Pull: ...
     def release(self, pull: Pull) -> None: ...
     def merge(self, pull: Pull) -> None: ...
@@ -251,6 +259,7 @@ def _pull(node: dict[str, Any]) -> Pull:
         author=_text(node.get("author") or {}, "login"),
         fork=bool(node.get("isCrossRepository")),
         created_ms=_ms(_text(node, "createdAt")),
+        queued=bool(node.get("isInMergeQueue")),
         **_head_checks(node),
     )
 
@@ -328,6 +337,14 @@ class Pulls:
             return pull
         self._q(_NO_AUTO, {"id": pull.id})
         return replace(pull, auto_merge=False)
+
+    def dequeue(self, pull: Pull) -> Pull:
+        """Take an open pull request out of the merge queue, where GitHub would merge it
+        at its turn (a feature bet's prototype is never merged)."""
+        if pull.state != "OPEN" or not pull.queued:
+            return pull
+        self._q(_DEQUEUE, {"id": pull.id})
+        return replace(pull, queued=False)
 
     def ready(self, pull: Pull) -> Pull:
         """Mark a draft ready for review: a normal open pull request."""

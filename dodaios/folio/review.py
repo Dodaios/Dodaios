@@ -182,6 +182,7 @@ async def _keep_held(deps: Deps, run: Run, host: Any, pull: Any, released: bool)
             if not store.save_run_in(run, _LOOKED_AT, hold_noted=True):
                 return None
             builder._note(deps, run, "review", deps.say("journal.pull_held"))
+    pull = await _dequeue_prototype(deps, run, host, pull)
     if pull.checks != "none" and run.data.get("ci") is not True:
         if not store.save_run_in(run, _LOOKED_AT, ci=True):  # whatever the project's files say
             return None
@@ -189,6 +190,22 @@ async def _keep_held(deps: Deps, run: Run, host: Any, pull: Any, released: bool)
         if not store.save_run_in(run, _LOOKED_AT, pr=builder.pull_json(pull)):
             return None
         deps.changed()
+    return pull
+
+
+def _never_merged(deps: Deps, run: Run) -> bool:
+    from . import bets  # bets.py looks at runs through this module: imported where asked
+
+    return bets.never_merges(deps.store, run)
+
+
+async def _dequeue_prototype(deps: Deps, run: Run, host: Any, pull: Any) -> Any:
+    """A feature bet's prototype is never merged: put into the merge queue (on github.com),
+    it is taken out again, so GitHub does not merge it at its turn."""
+    if pull.state != "OPEN" or not pull.queued or not _never_merged(deps, run):
+        return pull
+    pull = await asyncio.to_thread(host.dequeue, pull)
+    builder._note(deps, run, "review", deps.say("journal.pull_dequeued"))
     return pull
 
 
@@ -300,25 +317,52 @@ async def _look_pull(deps: Deps, run: Run) -> str:
     return ""
 
 
-async def _look_local(deps: Deps, run: Run) -> None:
+def _local(run: Run) -> tuple[str, str]:
+    """Blocking: what git says of a local run's branch now, ``(state, tip)``: ``gone``
+    (deleted), ``merged`` (on the default branch) or ``open``; ``("", "")`` unknown."""
     folder = str(run.data.get("folder") or "")
     branch, base = str(run.data.get("branch") or ""), str(run.data.get("base") or "")
     if not folder or not branch:
-        return
-    tip = await asyncio.to_thread(
-        gitcmd.out, ["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], folder
-    )
+        return "", ""
+    tip = gitcmd.out(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], folder)
     if not tip:
-        await settle(deps, run, "closed")
-        return
-    merged = await asyncio.to_thread(
-        gitcmd.git, ["merge-base", "--is-ancestor", tip, f"refs/heads/{base}"], folder
-    )
+        return "gone", ""
+    merged = gitcmd.git(["merge-base", "--is-ancestor", tip, f"refs/heads/{base}"], folder)
     if merged.ok and tip != str(run.data.get("base_sha") or ""):
+        return "merged", tip
+    return "open", tip
+
+
+async def _look_local(deps: Deps, run: Run, *, land: bool = True) -> None:
+    state, tip = await asyncio.to_thread(_local, run)
+    if state == "gone":
+        await settle(deps, run, "closed")
+    elif state == "merged":
         head = str(run.data.get("head") or "")
         await settle(deps, run, "merged", corrected=bool(head) and tip != head)
-    elif run.mode >= 3:
+    elif state == "open" and land and run.mode >= 3:
         await land_local(deps, run)
+
+
+async def look_now(deps: Deps, run: Run) -> None:
+    """The person's step on a feature bet decides on what is true now, not on what the
+    last pass saw: a run in review is asked about once more, GitHub's pull request or the
+    local branch, and settled as a pass would settle it when it merged (or, on this
+    computer, when its branch is gone). Nothing else of a pass happens: no hold, no
+    follow-up, no merge. Raises when GitHub cannot say (``GitHubError`` or any error of the
+    connection): the step then waits for an answer."""
+    if run.state != "review":
+        return
+    if run.data.get("host") == "github" and run.data.get("pr"):
+        host = deps.host()
+        if host is None:
+            raise GitHubError("GitHub is not connected.", code="not_connected")
+        number = int((run.data.get("pr") or {}).get("number") or 0)
+        pull = await asyncio.to_thread(host.get, str(run.data.get("repo") or ""), number)
+        if pull.state == "MERGED":
+            await settle(deps, run, "merged", corrected=_corrected(run, pull))
+        return
+    await _look_local(deps, run, land=False)
 
 
 async def hold_building(deps: Deps, run: Run) -> None:
@@ -332,8 +376,10 @@ async def hold_building(deps: Deps, run: Run) -> None:
         host.find, str(run.data.get("repo") or ""), str(run.data["branch"])
     )
     if pull is not None and pull.state == "OPEN" and pull.auto_merge:
-        await asyncio.to_thread(host.hold, pull)
+        pull = await asyncio.to_thread(host.hold, pull)
         builder._note(deps, run, "review", deps.say("journal.pull_held"))
+    if pull is not None:
+        await _dequeue_prototype(deps, run, host, pull)
     await builder.hold_others(deps, run)
 
 

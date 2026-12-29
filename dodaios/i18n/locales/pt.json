@@ -671,6 +671,7 @@
       "pull_opened": "Pull request #{number} aberto.",
       "pull_adopted": "O agente abriu o pull request #{number} por conta própria; assumido.",
       "pull_held": "Merge automático desligado no pull request aberto, para que nada seja integrado sem ser visto.",
+      "pull_dequeued": "Pull request retirado da fila de merge: o protótipo de uma aposta nunca é integrado.",
       "pull_moved": "O pull request tem commits que não aprovaste. Espera pela tua aprovação.",
       "pull_left": "O pull request #{number} foi aberto durante esta execução. O Dodaios deixa-o como está e não o retém.",
       "pull_other": "O pull request #{number} também contém commits desta execução. O merge automático dele está agora desligado, para que nada seja integrado sem ser visto.",

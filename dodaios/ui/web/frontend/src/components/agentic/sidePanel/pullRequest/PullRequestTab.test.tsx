@@ -230,6 +230,31 @@ describe("the Pull request tab", () => {
     expect(posts).toEqual([]);
   });
 
+  it("keeps the way out of the merge queue for a queued prototype, and nothing that merges", async () => {
+    current = detail({ neverMerged: true, isInMergeQueue: true, mergeQueueEntry: { position: 1 } });
+    mount();
+    const queued = await screen.findByTestId("pr-state-queued");
+    expect(queued.textContent).toBe("Merge queue #1");
+    expect(screen.queryByTestId("pr-state-never-merged")).toBeNull();
+    fireEvent.mouseEnter(queued.parentElement as HTMLElement);
+    expect((await screen.findByRole("tooltip")).textContent).toContain("take it out with Remove from queue");
+    fireEvent.mouseLeave(queued.parentElement as HTMLElement);
+    fireEvent.click(screen.getByTestId("pr-more"));
+    const menu = screen.getByTestId("pr-menu");
+    for (const item of ["pr-menu-merge", "pr-menu-enable", "pr-method-squash"]) expect(within(menu).queryByTestId(item)).toBeNull();
+    fireEvent.click(within(menu).getByTestId("pr-menu-dequeue"));
+    await waitFor(() => expect(posts[0]).toMatchObject({ action: "DEQUEUE" }));
+  });
+
+  it("offers no auto-merge to a queued prototype, also to someone who cannot merge", async () => {
+    const reader = { ...detail().repository, viewerPermission: "READ" };
+    current = detail({ neverMerged: true, isInMergeQueue: true, repository: reader, viewerCanEnableAutoMerge: true });
+    mount();
+    fireEvent.click(await screen.findByTestId("pr-more"));
+    const menu = screen.getByTestId("pr-menu");
+    for (const item of ["pr-menu-merge", "pr-menu-enable", "pr-method-squash"]) expect(within(menu).queryByTestId(item)).toBeNull();
+  });
+
   it("says why the server refused to merge a prototype", async () => {
     refusal = json({ detail: "never_merged" }, 409);
     mount();

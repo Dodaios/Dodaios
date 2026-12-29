@@ -14,8 +14,8 @@ Folio drafts them; the person confirms them (docs/folio.md, "The charter").
 * **In force.** Nothing is in force until the person confirms it at the app's
   window. :func:`in_force` is the one reading the rest of Folio may use, and it
   answers ``None`` for everything short of a confirmation. :func:`names` and
-  :func:`rules_out` say what one of its lines names and whether it rules
-  something out (a feature bet asks them of the services its case needs).
+  :func:`may_negate` say what one of its lines names and whether it could say no
+  to it (a feature bet asks them of the services its case needs).
 * **The person's lines.** They can edit every line, remove one and add their
   own; their lines need no quote. A later draft keeps what they wrote and does
   not bring back what they removed. Every line carries the time it got its
@@ -39,11 +39,13 @@ import hashlib
 import json
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
+from dodaios.core.turn_language import detect_text_language
 from dodaios.self_build.code import gitcmd
 from dodaios.self_build.code.brief import INSTRUCTION_FILES
 
@@ -307,47 +309,155 @@ def in_force(path: Path, project: str) -> dict[str, list[str]] | None:
 
 # ------------------------------------------------------------------ reading a line
 
-#: A letter or digit of a Latin-script word: a line names something as a word of its
-#: own, never inside another ("Redistribution" names no Redis). Chinese, written without
-#: spaces, may stand right beside it.
-_WORDISH: Final[str] = r"0-9a-z_\u00c0-\u024f"
+#: A letter or digit of a word written with spaces, in any script: a line names something
+#: as a word of its own, never inside another ("Redistribution" names no Redis, "Редиска"
+#: no "Редис"). Chinese, Japanese and Korean, written without spaces, may stand right
+#: beside it ("任务队列运行在Redis上").
+_WORDISH: Final[str] = r"[^\W\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]"
 
 
 def names(line: str, name: str) -> bool:
     """Does ``line`` name ``name`` as a word of its own, in any case?"""
     folded = re.escape(name.casefold())
-    return bool(re.search(rf"(?<![{_WORDISH}]){folded}(?![{_WORDISH}])", line.casefold()))
+    return bool(re.search(rf"(?<!{_WORDISH}){folded}(?!{_WORDISH})", line.casefold()))
 
 
-#: Words that rule something out, in the interface's languages (English, German, Spanish,
-#: Portuguese; Chinese below): a feature bet reads a line that names a service beside one
-#: of them as barring it, in whichever list it stands (``bets.charter_refusal``). Input
-#: vocabulary read in the person's charter, never output.
-_RULES_OUT_WORDS: Final[frozenset[str]] = frozenset(
-    (
-        "no not never none nor neither without nothing nobody nowhere cannot avoid "
-        "avoids forbid forbids forbidden prohibit prohibits prohibited ban bans banned "
-        "exclude excludes excluded instead "
-        "nicht nie niemals kein keine keinen keinem keiner keines ohne "  # i18n-allow: input vocab
-        "statt anstatt weder verboten verbietet vermeiden nirgends "  # i18n-allow: input vocab
-        "nunca jamás sin ningún ninguna ninguno ni nada evitar evita "  # i18n-allow: input vocab
-        "prohibido prohibida prohíbe "  # i18n-allow: input vocab
-        "não nao jamais sem nenhum nenhuma nem evite "  # i18n-allow: input vocab
-        "proibido proibida proíbe"  # i18n-allow: input vocab
-    ).split()
+#: What may say no in a line, per language of the interface: stems (a word that starts with
+#: one: "avoid" in "avoided", "vermied" in "vermieden"), then whole words (``_`` joins the
+#: words of a phrase), written in lower case without accents. Input vocabulary read in the
+#: person's charter, never shown.
+#: The list is broad on purpose: a cue makes a line no yes, never a bar
+#: (``bets.charter_refusal``), so a word too many costs a plain line, a word too few a no
+#: read as a yes.
+_CUES: Final[dict[str, tuple[str, str]]] = {
+    "en": (
+        "avoid forbid forbad prohibit disallow disapprov exclud exclus except refus reject "
+        "deprecat discourag restrict limit replac remov abandon block stop drop ditch prevent "
+        "lack retir eliminat outlaw unwant unaccept unallow unsupport never",
+        "no not none nor neither nothing nobody nowhere nope cannot cant dont doesnt didnt "
+        "wont isnt arent wasnt werent shouldnt mustnt couldnt wouldnt hasnt havent hadnt "
+        "neednt aint without instead outside out off but rather unless against free less "
+        "fewer minus zero away apart ban bans banned banning deny denies denied denying veto "
+        "vetoed taboo",
+    ),
+    "de": (
+        "nicht kein verbot verbiet untersag vermeid vermied ausgeschl "  # i18n-allow: input vocab
+        "ausschl ausser ausnahm verzicht unzulass unerwunscht ablehn "  # i18n-allow: input vocab
+        "abgelehn entfern ersetz verwerf verworf sperr gesperr abschaff "  # i18n-allow: input vocab
+        "abgeschafft weglass weggelass nirgend verhinder",  # i18n-allow: input vocab
+        "nie niemals niemand weder ohne statt anstatt stattdessen aber "  # i18n-allow: input vocab
+        "sondern frei raus tabu nein",  # i18n-allow: input vocab
+    ),
+    "es": (
+        "ningun evit prohib exclu excep rechaz elimin reemplaz sustitu "  # i18n-allow: input vocab
+        "imped restring prescind retir abandon",  # i18n-allow: input vocab
+        "no ni nada nadie nunca jamas sin tampoco pero sino menos salvo "  # i18n-allow: input vocab
+        "fuera libre en_lugar_de en_vez_de dejar_de deja_de dejamos_de "  # i18n-allow: input vocab
+        "vetar vetado vetada",  # i18n-allow: input vocab
+    ),
+    "pt": (
+        "nenhum ningu evit proib exclu excet excec rejeit recus elimin "  # i18n-allow: input vocab
+        "remov substitu imped restring dispens abandon retir",  # i18n-allow: input vocab
+        "nao nem nada nunca jamais sem tampouco mas menos salvo fora "  # i18n-allow: input vocab
+        "livre em_vez_de ao_inves_de em_lugar_de deixar_de deixamos_de "  # i18n-allow: input vocab
+        "vetar vetado vetada",  # i18n-allow: input vocab
+    ),
+}
+#: Every language's cues count in every line: a charter may hold a line in a language other
+#: than the person's. A cue that is a plain word of the line's own language is not one there.
+_CUE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:"
+    + "|".join(
+        re.escape(word).replace("_", " ") for _s, words in _CUES.values() for word in words.split()
+    )
+    + r")\b|\b(?:"
+    + "|".join(re.escape(stem) for stems, _w in _CUES.values() for stem in stems.split())
+    + r")|n['’]t\b"
 )
-#: Chinese writes no spaces between words: these rule out wherever they stand in a line.
-_RULES_OUT_MARKS: Final[tuple[str, ...]] = ("不", "没", "无", "無", "非", "别", "勿", "禁", "避免")
-#: "don't", "can't", "mustn't": an English negation inside a word.
-_NOT_SUFFIX: Final[re.Pattern[str]] = re.compile(r"\wn['’]t\b")
+#: Words of a language that look like another language's cue: Portuguese "no" (in the: "roda
+#: no Redis") between two words of one clause, Spanish "más" (more) as "mas".
+_ORDINARY: Final[dict[str, str]] = {"pt": r"(?<=\w )no(?= \w)", "es": r"\bmas\b"}
+#: Chinese writes no spaces: these mark a no wherever they stand in a line.
+_MARKS: Final[tuple[str, ...]] = (
+    "不",
+    "没",
+    "沒",
+    "无",
+    "無",
+    "非",
+    "别",
+    "別",
+    "勿",
+    "禁",
+    "免",
+    "避",
+    "除",
+    "拒",
+    "弃",
+    "棄",
+    "替",
+    "停",
+    "删",
+    "刪",
+    "未",
+    "否",
+    "莫",
+    "移除",
+    "去掉",
+    "以外",
+    "之外",
+)
+#: Chinese words that hold a mark and say no no: "very", "good", "no matter", "on and on",
+#: "not only", "right", "doubtless", "free of charge", "soon".
+_PLAIN_MARKED: Final[tuple[str, ...]] = (
+    "非常",
+    "不错",
+    "不錯",
+    "无论",
+    "無論",
+    "不断",
+    "不斷",
+    "不仅",
+    "不僅",
+    "不但",
+    "没错",
+    "沒錯",
+    "无疑",
+    "無疑",
+    "免费",
+    "免費",
+    "不久",
+)
 
 
-def rules_out(line: str) -> bool:
-    """Does this line of the charter rule something out (a "never", a "no", a "without")?"""
-    folded = line.casefold()
-    if any(word in _RULES_OUT_WORDS for word in re.findall(r"\w+", folded)):
-        return True
-    return bool(_NOT_SUFFIX.search(folded)) or any(mark in folded for mark in _RULES_OUT_MARKS)
+def _fold(text: str) -> str:
+    """Lower case, without accents (a sharp s as ss), one space between words."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
+
+
+def may_negate(line: str, lang: str = "en", name: str = "") -> bool:
+    """Could this line of the charter say no to ``name``, the service it is asked about?
+
+    True when it holds a cue of any language of the interface (:data:`_CUES`: "never",
+    "don't", "without", "avoided", "untersagt", "evitamos", "não"), or a Chinese mark of a no
+    (:data:`_MARKS`, not inside a word like 非常). A word is no cue where it is a plain word of
+    the line's own language: the language the one resolver reads from the line, else the
+    person's (``lang``). So Portuguese "no" is none between two words of a line read as
+    Portuguese ("Os dados ficam no Redis, neste computador"), and, in a line the resolver
+    cannot place, right before ``name`` ("roda no Redis"); Spanish or English "no" is one.
+    Built to err towards True: such a line is no yes."""
+    placed = detect_text_language(line)
+    own = placed if placed != "unknown" else lang
+    text = _fold(line)
+    ordinary = _ORDINARY.get(own)
+    if ordinary is not None and own == "pt" and placed != "pt":
+        ordinary = rf"(?<=\w )no(?= {re.escape(_fold(name))}(?!\w))" if name else None
+    if ordinary is not None:
+        text = re.sub(ordinary, " ", text)
+    for word in _PLAIN_MARKED:
+        text = text.replace(word, " ")
+    return bool(_CUE.search(text)) or any(mark in text for mark in _MARKS)
 
 
 # ------------------------------------------------------------------ the files

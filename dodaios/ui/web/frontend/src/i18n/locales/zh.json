@@ -516,6 +516,7 @@
     "armed_hint": "自动合并已开启：满足要求后，GitHub 会自动合并。",
     "never_merged": "永不合并",
     "never_merged_hint": "功能押注的原型只供查看，永远不会合并。押注在 Folio 中继续。",
+    "never_merged_queued_hint": "功能押注的原型永远不会合并：请在 … 菜单中选择“移出队列”。Folio 也会在下一轮中将其移出。",
     "queued": "在合并队列中",
     "queued_at": "合并队列 #{position}",
     "queued_hint": "轮到它时，GitHub 会从合并队列中合并。",

@@ -671,6 +671,7 @@
       "pull_opened": "Se abrió el pull request #{number}.",
       "pull_adopted": "El agente abrió el pull request #{number} por su cuenta; adoptado.",
       "pull_held": "Fusión automática desactivada en el pull request abierto, para que nada se fusione sin verlo.",
+      "pull_dequeued": "Pull request retirado de la cola de fusión: el prototipo de una apuesta nunca se fusiona.",
       "pull_moved": "El pull request tiene commits que no has aprobado. Espera tu aprobación.",
       "pull_left": "El pull request #{number} se abrió durante esta ejecución. Dodaios lo deja como está y no lo retiene.",
       "pull_other": "El pull request #{number} también contiene commits de esta ejecución. Su fusión automática está ahora desactivada, para que nada se fusione sin verlo.",

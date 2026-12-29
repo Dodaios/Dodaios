@@ -55,6 +55,9 @@ describe("the primary control", () => {
     expect(control({ neverMerged: true })).toBe("never");
     expect(control({ ...withChecks({ name: "slow", status: "IN_PROGRESS" }), neverMerged: true })).toBe("never");
     expect(control({ neverMerged: true, state: "MERGED" })).toBe("merged");
+    // Queued all the same (on github.com), it may merge at its turn: it shows the queue.
+    expect(control({ neverMerged: true, isInMergeQueue: true, mergeQueueEntry: { position: 1 } })).toBe("queued");
+    expect(control({ neverMerged: true, mergeQueueEntry: { position: 2 } })).toBe("queued");
     expect(control({ ...withChecks({ name: "slow", status: "IN_PROGRESS" }), viewerCanEnableAutoMerge: false })).toBe("merge");
   });
 

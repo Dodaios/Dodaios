@@ -107,7 +107,7 @@ export function PrimaryAction({ pr, control, method, pending, run }: {
   }
   if (control === "queued") {
     const position = pr.mergeQueueEntry?.position;
-    return <QuickTooltip side="bottom" content={t("queued_hint")}>
+    return <QuickTooltip side="bottom" content={t(pr.neverMerged ? "never_merged_queued_hint" : "queued_hint")}>
       <Badge testId="pr-state-queued" tone={cn("border-border", PULL_REQUEST_TONE.queued)} icon={<StateIcon pr={pr} />}>
         {position ? t("queued_at", { position }) : t("queued")}
       </Badge>
@@ -302,9 +302,9 @@ export function MoreActions({ pr, control, methods, method, setMethod, pending, 
           ? <MenuItem testId="pr-menu-dequeue" icon={<X />} disabled={busy} onClick={() => act({ action: "DEQUEUE" })}>{t("dequeue")}</MenuItem>
           : pr.autoMergeRequest && pr.viewerCanDisableAutoMerge
             ? <MenuItem testId="pr-menu-disable" icon={<X />} disabled={busy} onClick={() => act({ action: "DISABLE" })}>{t("disable_auto")}</MenuItem>
-            : !pr.isDraft && control !== "auto" && control !== "never" && pr.viewerCanEnableAutoMerge
+            : !pr.isDraft && control !== "auto" && !pr.neverMerged && pr.viewerCanEnableAutoMerge
               && ask("ENABLE", t("enable_auto"), t("confirm_auto"), { action: "ENABLE", method }, <GitMerge />)}
-        {writer && control !== "never" && !pr.isMergeQueueEnabled && methods.length > 1 && <>
+        {writer && !pr.neverMerged && !pr.isMergeQueueEnabled && methods.length > 1 && <>
           <Separator />
           <div role="group" aria-label={t("merge_method")}>
             {methods.map((option) => <button key={option} type="button" role="menuitemradio" aria-checked={option === method}

@@ -51,7 +51,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from dodaios.core.trigger_context import CapacityDeferred
-from dodaios.folio import Folio, bets, charter
+from dodaios.folio import Folio, bet_steps, charter
 from dodaios.folio import current as current_folio
 from dodaios.folio.context import BuildError
 
@@ -307,7 +307,7 @@ class BetBody(BaseModel):
 @router.get("/projects/{key}/bets")
 async def bets_page(request: Request, key: str) -> dict[str, Any]:
     try:
-        return await bets.read(_folio(request), key)
+        return await bet_steps.read(_folio(request), key)
     except BuildError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -315,7 +315,7 @@ async def bets_page(request: Request, key: str) -> dict[str, Any]:
 @router.post("/projects/{key}/bets")
 async def bet_case(request: Request, key: str, body: BetBody) -> dict[str, Any]:
     try:
-        return await bets.write_case(_folio(request), key, body.model_dump())
+        return await bet_steps.write_case(_folio(request), key, body.model_dump())
     except BuildError as exc:
         raise _refused(exc) from exc
 
@@ -324,7 +324,7 @@ async def bet_case(request: Request, key: str, body: BetBody) -> dict[str, Any]:
 async def bet_shares(request: Request, key: str, body: dict[str, Any]) -> dict[str, Any]:
     _person(request)
     try:
-        return await bets.change_shares(_folio(request), key, body)
+        return await bet_steps.change_shares(_folio(request), key, body)
     except BuildError as exc:
         raise _refused(exc) from exc
 
@@ -333,7 +333,7 @@ async def bet_shares(request: Request, key: str, body: dict[str, Any]) -> dict[s
 async def bet_edit(request: Request, bet_id: str, body: BetBody) -> dict[str, Any]:
     _person(request)
     try:
-        return await bets.change_case(_folio(request), bet_id, body.model_dump())
+        return await bet_steps.change_case(_folio(request), bet_id, body.model_dump())
     except BuildError as exc:
         raise _refused(exc) from exc
 
@@ -342,7 +342,7 @@ async def bet_edit(request: Request, bet_id: str, body: BetBody) -> dict[str, An
 async def bet_use(request: Request, bet_id: str) -> dict[str, Any]:
     _person(request)
     try:
-        return await bets.use(_folio(request), bet_id)
+        return await bet_steps.use(_folio(request), bet_id)
     except BuildError as exc:
         raise _refused(exc) from exc
 
@@ -355,6 +355,6 @@ async def bet_decide(
 ) -> dict[str, Any]:
     _person(request)
     try:
-        return await bets.decide(_folio(request), bet_id, step)
+        return await bet_steps.decide(_folio(request), bet_id, step)
     except BuildError as exc:
         raise _refused(exc) from exc

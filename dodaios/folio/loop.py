@@ -642,8 +642,14 @@ class Folio:
             and not self.needs_seal(p, project, level_now, rested)
         ]
 
+    def _still(self, proposal: Proposal) -> bool:
+        """Is ``proposal`` still as it was read, waiting to be started?"""
+        now = self.store.proposal(proposal.id)
+        return now is not None and now.state == proposal.state
+
     def _next(self) -> Choice | None:
-        """What to start now: what the person sealed, else what Folio learns the most from."""
+        """Blocking: what to start now: what the person sealed, else what Folio learns the
+        most from."""
         store = self.store
         projects = {p.key: p for p in store.projects() if p.enabled and not p.blocked}
         for proposal in sorted(store.proposals(states=("queued",)), key=lambda p: p.updated_ms):
@@ -774,7 +780,13 @@ class Folio:
             await self.scout(min(due, key=lambda p: p.scouted_ms))
         if self._busy():
             return {"note": "a run is working", "key": ""}
-        chosen = self._next()
+        # It reads the projects' runs and proposals (the shares of each among them): off the
+        # loop. What it chose is started only if nothing started and nothing moved meanwhile.
+        chosen = await asyncio.to_thread(self._next)
+        if self._busy():
+            return {"note": "a run is working", "key": ""}
+        if chosen is not None and not self._still(chosen.proposal):
+            return {"note": "its choice moved on: chosen again next pass", "key": ""}
         if chosen is None:
             self._schedule_research()
             return {"note": "nothing to start", "key": "idle"}

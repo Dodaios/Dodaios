@@ -729,10 +729,13 @@ Limits fixed in code (`charter.py`): 6 drafted lines per list, 12 lines per
 list in all, 240 characters per line, 12,000 characters read per file (3,000
 per decision record).
 
-## Feature bets (`bets.py`)
+## Feature bets (`bets.py`, `bet_steps.py`)
 
 A new capability reaches a project as a bet with a stated end, never as an
-open-ended feature. A bet passes four stages, and the person decides at the
+open-ended feature. `bets.py` keeps the bets and their rules on `folio.db`;
+`bet_steps.py` is the side of a step that waits on something else: the routes,
+the look at GitHub or git before a step, and the close of a prototype's pull
+request, thread and worktree. A bet passes four stages, and the person decides at the
 first two:
 
 ```
@@ -759,25 +762,58 @@ or a service over 80 (whitespace counted once) is refused with `_too_long`
 after its name (`bet_case_title_too_long`, `bet_case_problem_too_long`, ...,
 `bet_case_services_too_long`), and nothing of it is stored.
 
-The charter decides what a bet may need, and neither its silence nor a
-prohibition is a yes. A case that names a service needs a charter in force
-(`bet_needs_charter`) and, for every service it names, a line of the
-audience, jobs or principles that names it as a word of its own
-("Redistribution" names no Redis; Chinese may stand right beside it) and
-rules nothing out (`bet_service_not_allowed`: the person allows a service by
-naming it plainly, "The job queue runs on Redis."). Any hard limit or "not"
-line that names a service, and any line of any list that names it beside a
-word that rules something out ("Everything runs on this computer: never
-Redis or any other server."), refuses the case (`bet_crosses_limit`), even
-when another line allows it: a prohibition wins. The words that rule out are
-read in the interface's languages (English: no, not, never, without, "don't",
-...; German, Spanish, Portuguese and Chinese likewise); a line that is unclear
-("no server but Redis") is read as a bar, and the person says it plainly to
-allow the service. In another language only the limits and the "not" list
-bar a service. A case that waits may wait for its charter, so only
-`bet_crosses_limit` refuses it then; from the go at the case on, the charter
-is asked again, in full, at every edit of the case and at the go before the
-trial. Every bet carries its removal from the case on: the prompt of the run
+The charter decides what a bet may need, and neither its silence nor a no is
+a yes. Nothing guesses what a sentence means; the rule is built so that a
+misreading costs the person a plain line, never a no read as a yes:
+
+- A case that names a service needs a charter in force (`bet_needs_charter`).
+- A **bar** comes only from the hard limits and the "not" list, the lists
+  whose whole meaning is a no: any line of them that names the service refuses
+  the case (`bet_crosses_limit`), whatever else it says, and wins over every
+  yes.
+- A **yes** comes only from a line of the audience, jobs or principles that
+  names the service and holds no cue of a possible no. A line names a service
+  as a word of its own, in any script ("Redistribution" names no Redis,
+  "Редиска" no "Редис"); Chinese, Japanese and Korean may stand right beside
+  it. The cues are broad on purpose, stems with their inflections and whole
+  words of every language of the interface, read in every line (a charter may
+  hold a line in a language other than the person's), in lower case and
+  without accents: English no, not, never, nor, nothing, without, instead,
+  outside, out, off, but, rather, unless, less, free, "n't" and the stems
+  avoid, forbid, prohibit, disallow, exclude, except, refuse, reject,
+  deprecate, restrict, limit, replace, remove, block, stop, drop, prevent and
+  more; German nicht, kein, nie, ohne, statt, aber, sondern and the stems <!-- i18n-allow: input vocabulary -->
+  of verbieten, untersagen, vermeiden, ausschließen, außer, verzichten, <!-- i18n-allow: input vocabulary -->
+  entfernen, ersetzen, sperren; Spanish no, ni, nada, nunca, jamás, sin, pero,
+  sino, menos, salvo, fuera, "en lugar de", "en vez de", "dejar de" and the
+  stems of evitar, prohibir, excluir, excepto, rechazar, eliminar, reemplazar,
+  sustituir, impedir; Portuguese não, nem, nada, nunca, jamais, sem, mas,
+  menos, fora, "em vez de", "ao invés de", "deixar de" and the stems of evitar,
+  proibir, excluir, exceto, rejeitar, recusar, eliminar, remover, substituir,
+  dispensar; Chinese 不, 没, 无, 非, 别, 勿, 禁, 免, 避, 除, 拒, 弃, 替, 停, 删, 未,
+  否, 莫, 移除, 去掉, 以外, 之外 wherever they stand, except inside 非常, 不错,
+  无论, 不断, 不仅, 不但, 没错, 无疑, 免费 and 不久, which say no no. A word is
+  no cue where it is a plain word of the line's own language: the language the
+  one resolver (`dodaios/core/turn_language.py`) reads from the line, else the
+  person's. So Spanish "más" is no cue in Spanish, and Portuguese "no" (in the)
+  is none between two words of a line read as Portuguese ("Os dados ficam no
+  Redis, neste computador.") and, in a line the resolver cannot place in the
+  charter of a person who speaks Portuguese, right before the service it is
+  asked about ("A fila de trabalhos roda no Redis."); Spanish and English "no"
+  are cues. One reading follows from that: in such a charter, an English "no"
+  right before the service in a line the resolver cannot place ("Use no Redis
+  anywhere.") reads as the Portuguese contraction; a no is said in the limits
+  or the "not" list, where nothing is read.
+- A service that no line of the other lists names is not allowed
+  (`bet_service_not_allowed`); one that only lines with a cue name is not
+  clearly allowed (`bet_service_unclear`): the case waits, and the person
+  allows the service with a plain line ("The job queue runs on Redis."). A
+  plain line beside a cued one is the yes ("Use Redis, not Memcached." with
+  "We use Redis.").
+
+A case that waits may wait for its charter, so only `bet_crosses_limit`
+refuses it then; from the go at the case on, the charter is asked again, in
+full, at every edit of the case and at the go before the trial. Every bet carries its removal from the case on: the prompt of the run
 that would take it out again.
 
 **Nothing starts by itself.** A case queues no work, in any mode. The person's
@@ -798,7 +834,19 @@ merge: Folio's review screen shows "A prototype is never merged." instead of
 an approval, the IDE's Pull request tab shows "Never merged" instead of
 Merge and Auto-merge, and the Code Review page offers no auto-merge (the
 server marks the pull request `neverMerged` in its detail and answers 409
-`never_merged` to a merge or an auto-merge of it, whoever asks). A
+`never_merged` to a merge or an auto-merge of it, whoever asks). The server
+knows a prototype's pull request in every state of every run of it, also a
+run stopped for another one: the one Folio opened, the one its coding agent
+opened and Folio adopted, and any opened from the run's branch, also before
+Folio saw it (a fork's branch of the same name is not the run's). It reads
+only Folio's runs, never creates a table, and when Folio's file cannot be read
+the IDE logs it once per kind of failure and goes on as if the pull request
+were none: its detail answers and a merge goes through, and a prototype merged
+that way is one merged anyway. Put into the merge queue on github.com, a
+prototype's pull request shows "In merge queue" with "Remove from queue" in
+the tab, never "Never merged" (it may merge at its turn), and Folio's next
+look, in review or while it is built, takes it out of the queue
+("Took the pull request out of the merge queue: ..." in its history). A
 prototype merged anyway, on github.com or by git outside Folio, is no
 prototype to try: its change is in the product without a switch. The go
 before the trial refuses it (`bet_prototype_merged`), the next pass ends the
@@ -806,14 +854,33 @@ bet `shelved` with code `prototype_merged` (the project is free for the next
 bet), and taking the change back is the person's, in the repository; a later
 prototype is told it was merged.
 
+**A step on what is true now.** Before the go before the trial, a shelve, the
+end of a trial or an undo moves a bet, the run it acts on (the prototype's,
+the trial's, the removal's) is asked about once more if it waits in review:
+GitHub's pull request, or on a project that is not on GitHub its local branch.
+One that merged meanwhile is settled as merged, as a pass would settle it, and
+the step is decided on that (a go before the trial is then refused with
+`bet_prototype_merged`, a shelve ends `prototype_merged`, an end queues the
+removal); on this computer a branch that is gone is settled as closed. When
+GitHub does not answer, nothing moves and the step is refused with
+`bet_pull_unread`: the person tries again.
+
 When the person moves on to the trial or stops the bet, the prototype's run
-ends as stopped (it counts neither for the level nor in the record), its
-pull request is closed and its worktree removed, and its branch stays. The
-run is stopped first, and only while it still waits in review; a pass that
-read it in review before writes nothing back over it (it writes a run only
-while the run is in review), so it does not settle it as closed, delete its
-branch or send it a follow-up. Its history says, in the person's language,
-that the prototype stays on its branch. A shelved prototype keeps its branch
+ends as stopped (it counts neither for the level nor in the record) in the
+transaction that moves the bet: the store is locked from the read on, so the
+two cannot part, and a run that left review all the same leaves the bet as it
+was (`bet_moved`). A pass that read the run in review before writes nothing
+back over it (it writes a run only while the run is in review), so it does not
+settle it as closed, delete its branch or send it a follow-up; one that
+started a follow-up before the step finds it building, and the step is
+refused (`bet_prototype_not_ready`, `bet_prototype_running`). Then its pull
+request is closed and its worktree removed, and its branch stays. Found merged
+at that close (merged in the instant between the look and the close), the bet
+ends `prototype_merged` all the same: one that went to its trial on it has its
+trial's work withdrawn while it has not started (else the trial goes on, and
+it is logged), and one shelved says `prototype_merged` instead of `shelved`,
+the only change `folio.db` lets an ended bet make. Its history says, in the
+person's language, that the prototype stays on its branch. A shelved prototype keeps its branch
 name and what it established; the next prototypes of the project (and only
 of that project, the 3 newest) are told what it established, and its branch
 while git still finds it there or as fetched from GitHub (asked before the
@@ -886,17 +953,25 @@ Each decision belongs to its stage: `bet_not_a_case` (go at the case, drop),
 `bet_not_a_prototype` (go before the trial, shelve), `bet_not_a_trial` (end),
 `bet_ended` (an edit of a bet past its prototype), `bet_prototype_not_ready`
 (a go before the trial with nothing in review to see). A step whose work was
-queued before is `bet_work_settled`.
+queued before is `bet_work_settled`; one whose work GitHub could not be asked
+about is `bet_pull_unread`.
 
 **One writer at a time.** The person's steps and Folio's pass can touch a bet
 at once. Every write names the version of the bet it read; a bet that changed
 in between is not overwritten, and the pass reads it again next time
 (`bet_moved`). A use the person reports while a pass reads the bet is kept. A
-bet the pass cannot read or write (a guard of the table refused it, a refusal
-of its work) is logged and waits; the other bets and the rest of the pass go
-on, and so does a pass whose `bets` table cannot be read at all. A `folio.db`
-whose `bets` table an earlier version made gets the columns it lacks on its
-first open.
+bet the pass cannot write (a guard of the table refused it, a refusal of its
+work) is logged and waits; the other bets and the rest of the pass go on, and
+so does a pass whose `bets` table cannot be read at all. A bet whose row cannot
+be read (a cell that is not JSON or not a number, a stage Folio does not know,
+a case or measure that no longer passes its check) is left as it is: the pass
+logs it once and goes on with every other bet and project, the page names the
+damaged cells (`unreadable`), every step and use on it is refused
+(`bet_unreadable`), and the person's way out is to drop it, at any open stage:
+it ends `dropped` with code `unreadable`, its cells as they were, and the work
+it queued is in the list as any other. A `folio.db` whose `bets` table an
+earlier version made gets the columns it lacks on its first open, and its
+guard of an ended bet anew.
 
 **Shares of self-started work.** The person splits what Folio starts by itself,
 per project, into upkeep, improvement (research's proposals) and bets; 70, 20
@@ -905,7 +980,10 @@ and 10 by default, whole numbers from 0 to 100 that make 100 (`PUT
 starts by itself comes from the share furthest behind its part over the last
 7 days, counting only that project's runs (a tie goes to upkeep, then
 improvement); a share with nothing to start yields its turn, and a share of 0
-starts nothing. Below 5 starts in the window, `GET
+starts nothing. The starts are counted off the event loop (Folio chooses its
+next run in a thread, and starts it only if nothing started and the work it
+chose did not move meanwhile), by one read of the window's runs, by their
+index, whatever the history holds. Below 5 starts in the window, `GET
 /api/folio/projects/{key}/bets` says the shares cannot be judged yet, with
 the starts so far of the 5 needed. A discovery round for new capabilities
 (#2358) counts against the bets share: one runs only while that share is
@@ -941,7 +1019,7 @@ a value of the wrong type) and an unknown step answer 422 before any check, and
 
 The page is `{project, bets, cases: {waiting, of: 3}, past_case: {open, of:
 1}, shares}`, the bets newest first. One bet is `{id, project, opportunity,
-title, case, measure, measure_fixed, new_place, stage, removal: {prompt,
+title, case, measure, measure_fixed, new_place, stage, unreadable, removal: {prompt,
 tries, waits}, prototype: {branch, run, ready, pr, established}, trial: {run,
 landed_ms, deadline_ms}, reading: {count, of, at_ms, unreadable}, result,
 decisions, created_ms, updated_ms, trial_ms, ended_ms}`: `case` holds the
@@ -949,8 +1027,10 @@ fields above with `services`, `switch` and `new_place`; `measure` is `{kind,
 at_least, days, name}`; `removal.waits` is `failed` or `declined` once a
 removal waits for the person; `reading` is "x of n", the use counted so far
 of the use that keeps it, and `unreadable` says git could not say at the
-trial's end; `decisions` are the person's steps `{step, at_ms}`; `result` is
-empty while the bet is open and then `{code, ...}`. The codes: `dropped`;
+trial's end; the bet's own `unreadable` names the cells of its row that cannot
+be read (empty when it is whole); `decisions` are the person's steps `{step, at_ms}`; `result` is
+empty while the bet is open and then `{code, ...}`. The codes: `dropped`,
+`unreadable` (dropped as it could not be read);
 `shelved`, `prototype_failed`, `prototype_declined`, `prototype_closed`,
 `prototype_discarded`, `prototype_merged` (with `branch` and `established`);
 `trial_stopped`, `trial_not_built`; `used`, `unused`, `ended`,

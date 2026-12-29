@@ -516,6 +516,7 @@
     "armed_hint": "Auto-Merge aktiv: GitHub mergt selbst, sobald die Anforderungen erfüllt sind.",
     "never_merged": "Wird nie gemergt",
     "never_merged_hint": "Der Prototyp einer Wette wird angesehen, nie gemergt. Die Wette geht in Folio weiter.",
+    "never_merged_queued_hint": "Der Prototyp einer Wette wird nie gemergt: Nimm ihn mit „Aus der Queue nehmen“ im Menü … heraus. Folio nimmt ihn auch beim nächsten Durchgang heraus.",
     "queued": "In der Merge-Queue",
     "queued_at": "Merge-Queue #{position}",
     "queued_hint": "GitHub mergt, sobald der Eintrag in der Merge-Queue an der Reihe ist.",
